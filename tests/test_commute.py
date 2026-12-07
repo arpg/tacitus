@@ -501,6 +501,200 @@ def test_a_letters_text_holds_its_facts_and_the_stories_to_gather_never_its_mate
     assert m2["items"][0]["view"] == "facts" and "Graduate program" not in kept and "Took two" not in kept
 
 
+def _plan_world(notes=None, **project):
+    """A dated task on a project, as the text reads it: its row's notes
+    and day, its project with a summary, people and decisions, and two
+    more open items on the project (one kept)."""
+    row = {"id": "t-trial", "description": "Plan the field trial", "date_identified": "2026-11-24T16:00:00Z",
+           "last_action": "2026-11-24: Read the meeting notes; kept them in /srv/ea/docs/trial/notes.md.",
+           "notes": notes if notes is not None else (
+               "The boat is booked for two days. Robin is to name who runs the second day. "
+               "Full notes: /srv/ea/docs/trial/notes.md. See https://example.org/trial for the site.")}
+    ctx = SimpleNamespace(level="full", packed={"row": row, "thread": {}, "people": {}, "owner_word": []},
+                          views={"row": "full"})
+    proj = C.Project(id="p1", name="Field trial", horizon="project", open_items=3,
+                     summary="A two-day test of the rover on the dunes with the coastal lab.",
+                     people=("Ari Moss (Boat and permits)", "Mira Okafor (Student)"),
+                     journal=(("2026-11-10T09:00:00Z", "The trial moves to spring if the permit is late."),
+                              ("2026-11-24T16:05:00Z", "Two days on site; the second day needs a lead."),
+                              ("2026-11-30T12:00:00Z", "The Thursday call moves to 3 pm.")), **project)
+    things = [C.Thing(key="row:t-trial", title="Plan the field trial", type="task", due="2026-12-14",
+                      project="p1", lead="t-trial", rows=("t-trial",)),
+              C.Thing(key="row:t-permit", title="Send the permit form", type="task", due="2026-12-09", project="p1"),
+              C.Thing(key="conv:kept", title="A kept message", level="local", project="p1"),
+              C.Thing(key="row:t-done", title="Order the batteries", state="done", project="p1"),
+              C.Thing(key="row:t-else", title="Grade the midterm", project="p2")]
+    c = _stored([{"label": "L1", "key": "row:t-trial", "kind": "plan", "level": "full", "minutes": 10}],
+                kind="plan", project="p1")
+    return c, _snap(things, projects={"p1": proj}), {"row:t-trial": ctx}
+
+
+def test_a_plan_carries_what_is_known_of_it_and_of_its_project(env):
+    c, snap, ctxs = _plan_world()
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs)
+    item = text[text.index("THE ITEMS"):]
+    # the row's notes, with no path and no link; a sentence that only names a file goes whole
+    assert ("What Tacitus knows: The boat is booked for two days. Robin is to name who runs the second day. "
+            "See a link for the site.") in item
+    assert "Last step: 2026-11-24: Read the meeting notes; kept them in a file." in item
+    assert "/srv/" not in text and "notes.md" not in text and "https://" not in text
+    # the project: what it is, who is on it, and the decision made with the row before the newest one
+    assert "Its project, Field trial: A two-day test of the rover on the dunes with the coastal lab." in item
+    assert "People on it: Ari Moss (Boat and permits); Mira Okafor (Student)." in item
+    first, second = [ln for ln in item.splitlines() if ln.startswith("Decided on it: ")]
+    assert first.endswith("Two days on site; the second day needs a lead.") and second.endswith("moves to 3 pm.")
+    # what else is open on it, dated first, a kept one in its fixed words; never itself, a done one, another project's
+    assert "Also open on it: Send the permit form (due Wed Dec 9); A kept message." in item
+    assert "Order the batteries" not in text and "Grade the midterm" not in text
+    assert item.rstrip().endswith("Open: what has to happen before it is due, the next step and its date, "
+                                  "and what to pass on.")
+    assert m["shed"] == [] and len(text) <= C.TEXT_CHARS
+    # the talk hears names through speech, and may go on after the work order
+    assert "A name that sounds like one in these notes is that name." in text
+    assert "talk about the other open work named here" in text
+    assert text.index("write the work order again") < text.index("TACITUS RETURN")
+
+
+def test_a_decision_that_names_the_row_comes_first_and_none_goes_below_full(env):
+    c, snap, ctxs = _plan_world()
+    p = snap.projects["p1"]
+    p.journal = (("2026-10-01T09:00:00Z", "Row t-trial waits for the permit."),) + p.journal
+    assert C._decided(p, 2, ("t-trial",), "2026-11-24T16:00:00Z") == [
+        "Row t-trial waits for the permit.", "Two days on site; the second day needs a lead."]
+    assert C._decided(p, 1) == ["The Thursday call moves to 3 pm."]          # a project's own plan: the newest
+    # an item read at Summary: a decision's words can echo its mail, so none goes
+    ctxs["row:t-trial"].level = "summary"
+    snap.things[0].level = "summary"
+    text, m = C.brief(dict(c, items=[dict(c["items"][0], level="summary")]), snap, contexts=lambda keys: ctxs)
+    assert m["items"][0]["view"] == "summary" and "Decided on it" not in text
+    assert "Its project, Field trial:" in text and "What Tacitus knows: The boat is booked" in text
+
+
+def test_the_background_is_shed_before_any_line_or_item(env):
+    c, snap, ctxs = _plan_world(notes="The boat is booked for two days and the crew is three. " * 40)
+    snap.projects["p1"].summary = "A two-day test of the rover on the dunes. " * 20
+    c["items"].append({"label": "L2", "key": "row:t-permit", "kind": "put_off", "level": "full", "minutes": 3})
+    ctxs["row:t-permit"] = ctxs["row:t-trial"]
+    whole = C._render(c, snap, ctxs, {}, 2, len(C.BACKGROUND) - 1)[0]
+    assert len(whole) > C.TEXT_CHARS
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs)
+    assert m["shed"] == ["background"] and m["dropped"] == [] and len(text) <= C.TEXT_CHARS
+    assert text.count("What Tacitus knows: The boat is booked") == 2 and "Last step:" in text
+    assert "L2. Send the permit form. Due Wed Dec 9." in text and "Open: do it, pass it on, or drop it." in text
+
+
+def test_a_project_plan_names_its_people_and_its_other_open_work(env):
+    c, snap, _ = _plan_world()
+    c = dict(c, items=[{"label": "L1", "key": "project:p1", "kind": "plan", "level": "full", "minutes": 10}])
+    text, _m = C.brief(c, snap)
+    item = text[text.index("THE ITEMS"):]
+    assert "L1. A plan for the project Field trial." in item
+    assert "The project, Field trial: A two-day test of the rover" in item and "People on it: Ari Moss" in item
+    assert "Decided on it: The Thursday call moves to 3 pm." in item and "Last decision:" not in item
+    assert "Also open on it: Send the permit form (due Wed Dec 9); Plan the field trial (due Mon Dec 14); " \
+           "A kept message." in item
+
+
+PLAN_READING = {"what": "The boat is booked for two days in the week of Dec 14. No one leads the second day yet.",
+                "facts": ["Ari Moss holds the boat and the permits.", "Mira Okafor is funded on the trial from January.",
+                          "See /srv/ea/docs/trial/notes.md and https://example.org/trial for more."],
+                "open": [{"point": "Who leads the second day?", "known": "Mira Okafor is funded from January."},
+                         {"point": "Does the trial move if the permit is late?", "known": ""}]}
+
+
+def _plan_model(seen):
+    def chat(convo, **kw):
+        seen.append((convo, kw))
+        return PLAN_READING, {}
+    return chat
+
+
+def test_a_plan_reading_is_made_here_from_the_notes_the_named_file_and_the_journal(env):
+    c, snap, ctxs = _plan_world()
+    docs = env / "ea" / "docs" / "trial"
+    docs.mkdir(parents=True)
+    (docs / "notes.md").write_text("Meeting notes: the second day is the long transect.\n")
+    ctxs["row:t-trial"].packed["row"]["notes"] = f"The boat is booked. Full notes: {docs / 'notes.md'}."
+    journal = lambda pid: [{"ts": "2026-11-20T10:00:00Z", "kind": "note",  # noqa: E731
+                            "text": "Mira Okafor is funded on the trial from January."}]
+    it, t, seen = c["items"][0], snap.things[0], []
+    got = C.make_plan_reading(it, t, snap, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL, journal=journal)
+    convo, kw = seen[0]
+    assert kw["purpose"] == "commute-plan-reading" and kw["schema"] is C.PLAN_SCHEMA and kw["cfg"] == MODEL
+    read = convo[1]["content"]
+    for part in ("Today is 2026-12-01.", "Title: Plan the field trial", "Due: 2026-12-14", "Notes: The boat is booked.",
+                 "=== Notes file: notes.md ===", "Meeting notes: the second day is the long transect.",
+                 "=== Its project: Field trial ===", "People: Ari Moss (Boat and permits); Mira Okafor (Student)",
+                 "Other open items: Send the permit form (due 2026-12-09); A kept message",
+                 "2026-11-20 [note] Mira Okafor is funded on the trial from January."):
+        assert part in read, part
+    assert "Order the batteries" not in read and "Robin" in convo[0]["content"]
+    # what comes back is cut to its bounds, with no path and no link
+    assert got["what"].startswith("The boat is booked") and got["open"][1] == {
+        "point": "Does the trial move if the permit is late?", "known": ""}
+    assert got["facts"][2] == "See a file and a link for more."
+    # no local model, nothing to read, a failed call: an error, never a raise
+    assert C.make_plan_reading(it, t, snap, context=ctxs.get, cfg={}) == {"error": "no local model"}
+    bare = C.Snap(today=TODAY, now=NOW, things=[C.Thing(key="row:t-trial", title="Plan the field trial")])
+    assert C.make_plan_reading(it, bare.things[0], bare, context=lambda k: None, cfg=MODEL,
+                               journal=lambda pid: []) == {"error": "no notes read"}
+
+    def down(convo, **kw):
+        raise RuntimeError("timed out")
+    assert "did not answer" in C.make_plan_reading(it, t, snap, context=ctxs.get, chat=down, cfg=MODEL,
+                                                   journal=journal)["error"]
+
+
+def test_a_plan_text_carries_its_reading_in_place_of_the_raw_notes(env):
+    c, snap, ctxs = _plan_world()
+    seen = []
+    assert C.readings_for(c, snap) == {}
+    assert C.ensure_readings(c, snap, NOW, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL,
+                             journal=lambda pid: []) == ["row:t-trial"]
+    assert C.ensure_readings(c, snap, NOW + 60, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL) == []
+    assert len(seen) == 1                                                    # kept for the item as it is now
+    readings = C.readings_for(c, snap)
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs, readings=readings)
+    item = text[text.index("THE ITEMS"):]
+    assert "The item, as Tacitus read its notes on this machine:" in item
+    assert "Where it stands: The boat is booked for two days in the week of Dec 14." in item
+    assert "What the notes say:\n- Ari Moss holds the boat and the permits." in item
+    assert "Left to decide:\n- Who leads the second day? The notes say: Mira Okafor is funded from January.\n" \
+           "- Does the trial move if the permit is late?\n" in item
+    assert "Also open on its project: Send the permit form (due Wed Dec 9); A kept message." in item
+    for raw in ("What Tacitus knows:", "Last step:", "Decided on it:", "People on it:"):
+        assert raw not in item
+    assert m["items"][0]["reading"] == "made" and "- For a plan, say where it stands" in text
+    assert C.versions(c, snap, readings)["row:t-trial"].endswith(":read")   # a text made before it is made again
+    # a plan's reading is its day's: the project's journal moves without the item
+    assert C.readings_for(dict(c, day="2026-12-02"), snap) == {}
+    # the item changed: no reading for it, and the text falls back to the notes
+    snap.things[0].version = "changed"
+    assert C.readings_for(c, snap) == {}
+    assert "What Tacitus knows: The boat is booked" in C.brief(c, snap, contexts=lambda keys: ctxs)[0]
+
+
+def test_a_plan_below_full_gets_no_reading_and_a_project_plan_gets_one(env):
+    c, snap, ctxs = _plan_world()
+    snap.things[0].level = "summary"
+    seen = []
+    assert not C.plan_readable(c["items"][0], snap.things[0], snap)
+    C.ensure_readings(c, snap, NOW, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL)
+    assert seen == [] and C.readings_for(c, snap) == {}
+    assert C.load_record()["readings"]["row:t-trial"]["error"] == "its notes stay on this machine"
+    assert not C._wants_reading(c, C.load_record(), NOW + 60)               # noted: no check on every tick
+    assert C.plan_readable(c["items"][0], snap.things[0], dataclasses.replace(snap, full=True))   # his own choice
+    # a project's own plan: read from its journal, shown in its text
+    pc = dict(c, items=[{"label": "L1", "key": "project:p1", "kind": "plan", "level": "full", "minutes": 10}])
+    journal = lambda pid: [{"ts": "2026-11-20T10:00:00Z", "kind": "decision", "text": "Two days on site."}]  # noqa: E731
+    assert C.ensure_readings(pc, snap, NOW, chat=_plan_model(seen), cfg=MODEL, journal=journal) == ["project:p1"]
+    read = seen[0][0][1]["content"]
+    assert "a plan for the whole project Field trial" in read and "2026-11-20 [decision] Two days on site." in read
+    text, m = C.brief(pc, snap, readings=C.readings_for(pc, snap))
+    assert "Where it stands: The boat is booked" in text and m["items"][0]["reading"] == "made"
+    assert text.rstrip().endswith("Open: the next action and its date, the to-dos before it, and any decision.")
+
+
 def test_the_text_stays_within_its_budget_shedding_in_order(env):
     long = "The sender asks whether the shared instrument time can move to the spring, and why. " * 4
     things, items, ctxs = [], [], {}
@@ -1099,6 +1293,63 @@ def test_a_trip_clears_no_mark(env):
 STAMPED = "2026-11-30T15:00:00Z"
 
 
+def test_with_two_texts_the_rules_are_one_and_the_items_another(env):
+    c, snap, ctxs = _plan_world(notes="The boat is booked for two days and the crew is three. " * 12)
+    c["items"].append({"label": "L2", "key": "row:t-permit", "kind": "put_off", "level": "full", "minutes": 3})
+    ctxs["row:t-permit"] = ctxs["row:t-trial"]
+    one, m1 = C.brief(c, snap, contexts=lambda keys: ctxs)
+    assert m1["cut"] == 0 and m1["texts"] == 1 and C.texts_of(one, m1) == [one] and m1["shed"] == ["background"]
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs, texts=2)
+    how, notes = C.texts_of(text, m)
+    assert m["texts"] == 2 and m["shed"] == [] and "\x00" not in text      # the items have their own bound
+    assert how.startswith("TACITUS COMMUTE for Robin, Tue Dec 1: What to say in 2 replies.")
+    assert "- This is part 1 of 2." in how and "Ready for the notes." in how
+    assert how.rstrip().splitlines()[-1].startswith("DO is one of: plan (the to-dos and the next action), ")
+    assert "THE ITEMS" not in how and "TACITUS RETURN" in how and "TACITUS RETURN" not in notes
+    assert notes.startswith("TACITUS COMMUTE for Robin, Tue Dec 1: the notes on the items, part 2 of 2.\n\nTHE ITEMS\n"
+                            "L1. Plan the field trial. Due Mon Dec 14.")
+    assert len(how) <= C.TEXT_CHARS and len(notes) <= C.TEXT_CHARS and "part 1 of 2" not in one
+    # the setting: 1 unless he asks for two
+    assert C.settings()["texts"] == 1 and P.check_value("commute.texts", 2) == 2
+
+
+def test_two_texts_are_two_files_and_the_card_walks_him_through_both(env, monkeypatch):
+    cfg = {**C.settings(), "texts": 2}
+    monkeypatch.setattr(C, "settings", lambda: cfg)
+    store = Store()
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    got = C.prepare(1, now=NOW, store=store, channel="D-owner", snap=_snap(_things()), contexts=lambda keys: {})
+    assert got["file"]["name"] == "commute-letter-points-2026-12-01.txt"
+    assert got["file2"]["name"] == "commute-letter-points-2026-12-01-notes.txt" and len(store.files) == 2
+    how, notes = (store.files[got[k]["id"]][2].decode() for k in ("file", "file2"))
+    assert "TACITUS RETURN" in how and notes.split("\n")[2] == "THE ITEMS"
+    c = C.today_commutes(NOW)[0]
+    assert c["brief"]["texts"] == 2 and c["brief"]["cut"] == len(how) and c["file2"]["id"] == got["file2"]["id"]
+    # made already for the same work: the same two, not made again
+    again = C.prepare(1, now=NOW, store=store, snap=_snap(_things()), contexts=lambda keys: {}, tap=True)
+    assert (again["file"], again["file2"]["id"], store.added) == (got["file"], got["file2"]["id"], 2)
+    card = C.card(NOW, cfg=cfg)
+    assert card["next"] is None and card["lines"][0]["file"]["id"] == got["file"]["id"]
+    assert card["lines"][0]["copied"] == "Copied. Paste it into Claude, then come back for the notes."
+    C.act(1, "start", now=NOW)
+    card = C.card(NOW, cfg=cfg)
+    assert card["said"][1] == ("Paste it into Claude. Then come back, copy the notes and paste them too. "
+                               "Then start voice.")
+    assert card["next"] == {"n": 1, "file": c["file2"], "button": "Copy the notes",
+                            "copied": "Copied. Paste it into Claude too, then start voice."}
+    assert card["again"]["button"] == "Copy part 1 again" and card["again"]["file"]["id"] == got["file"]["id"]
+    # back to one text: made again as one, the second file out of the store
+    cfg["texts"] = 1
+    C.update_record(lambda r: r["commutes"][c["id"]].update(state="prepared"))
+    one = C.prepare(1, now=NOW, store=store, snap=_snap(_things()), contexts=lambda keys: {}, tap=True)
+    assert one["file2"] is None and list(store.files) == [one["file"]["id"]]
+    assert "file2" not in C.today_commutes(NOW)[0]
+    # both texts leave the store with the window
+    cfg["texts"] = 2
+    C.prepare(1, now=NOW, store=store, snap=_snap(_things()), contexts=lambda keys: {})
+    assert len(store.files) == 2 and len(C.sweep(_at(11, 30), store)) == 2 and store.files == {}
+
+
 def _stores(env, monkeypatch):
     """A made-up ledger with one reply row, one letter case with an open
     question, and one project, as the stores keep them."""
@@ -1136,6 +1387,30 @@ def test_the_stamp_moves_with_a_row_a_case_or_a_project_and_with_nothing_else(en
         now = C.stamps(want)["x"]
         assert now not in seen, change
         seen.append(now)
+    c.close()
+
+
+def test_a_project_is_read_with_its_summary_its_people_and_its_decisions(env, monkeypatch):
+    c = _stores(env, monkeypatch)
+    c.execute("UPDATE projects SET summary = 'A two-day test on the dunes.' WHERE id = 'p1'")
+    for email, name, role in (("ari@example.org", "Ari Moss", "Boat and permits"), ("m@example.org", "", "Student"),
+                              ("mira@example.org", "Mira Okafor", "")):
+        c.execute("INSERT INTO people (email, name, role, created_at, updated_at) VALUES (?, ?, 'Collaborator', ?, ?)",
+                  (email, name, STAMPED, STAMPED))
+        c.execute("INSERT INTO project_people (project_id, email, role_in_project) VALUES ('p1', ?, ?)", (email, role))
+    for n in range(C.JOURNAL + 2):
+        c.execute("INSERT INTO project_events (project_id, ts, kind, text) VALUES ('p1', ?, 'decision', ?)",
+                  (f"2026-11-{n + 1:02d}T09:00:00Z", f"Decision {n}"))
+    c.execute("INSERT INTO project_events (project_id, ts, kind, text) VALUES ('p1', '2026-11-30T09:00:00Z', "
+              "'note', 'A note, not a decision')")
+    c.commit()
+    projects, _links = C._projects(c)
+    p = projects["p1"]
+    assert p.summary == "A two-day test on the dunes."
+    # a name and a role, the project's role first; never an address, and no one with no name
+    assert p.people == ("Ari Moss (Boat and permits)", "Mira Okafor (Collaborator)")
+    assert len(p.journal) == C.JOURNAL and p.journal[-1] == ("2026-11-14T09:00:00Z", "Decision 13")
+    assert p.decisions[-1] == "Decision 13"
     c.close()
 
 

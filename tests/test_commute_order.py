@@ -450,3 +450,10 @@ def test_each_item_turn_is_a_work_orders_run_in_its_own_conversation():
     assert "_owner_staged.remember" not in turn                        # never his typed words
     assert "_commute_order.set_hooks(turn=_commute_turn, post=_commute_post)" in BOT_SRC
     assert "_co.turn_ended(msg_ts, turn_end, run_drafts)" in BOT_SRC
+
+
+def test_the_summary_keeps_a_long_open_line_from_the_talk_after_the_items():
+    note = "Other: look through the network for people at two warehouse robot makers. " * 3
+    lines = CO.summary_text({"order": {"open": [note, "x" * 400]}}).splitlines()
+    assert f"Still open: {' '.join(note.split())}" in lines
+    assert max(len(ln) for ln in lines) <= len("Still open: ") + CO.OPEN_CHARS

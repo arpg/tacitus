@@ -617,6 +617,8 @@ SETTINGS: dict[str, Spec] = {
     "commute.minutes": Spec("minutes", "commute", "BATCH_MINUTES", "",
                             "rough minutes of talk one commute's work fills"),
     "commute.batches": Spec("count", "commute", "BATCHES", "", "the most choices of work Home offers a morning"),
+    "commute.texts": Spec("count", "commute", "TEXTS", "",
+                          "how many texts you copy for one commute: 1, or 2 (how to run the talk, then the notes)"),
     "commute.minutes.letter_points": Spec("minutes", "commute", "MINUTES", "letter_points",
                                           "rough minutes your points for one letter take"),
     "commute.minutes.letter_questions": Spec("minutes", "commute", "MINUTES", "letter_questions",

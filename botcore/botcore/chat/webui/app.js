@@ -1524,7 +1524,7 @@ function commuteText(f) {
   }
   return x;
 }
-function commuteCopy(c, n, f) {
+function commuteCopy(c, n, f, said) {
   const x = f && commuteText(f);
   const got = x ? x.got : call('POST', '/home/commute', { act: 'prepare', batch: n })
     .then((r) => (r.ok && r.file ? commuteText(r.file).got : Promise.reject(new Error(r.said || c.wait))));
@@ -1533,7 +1533,7 @@ function commuteCopy(c, n, f) {
     write = x && x.text != null ? navigator.clipboard.writeText(x.text)
       : navigator.clipboard.write([new ClipboardItem({ 'text/plain': got.then((t) => new Blob([t], { type: 'text/plain' })) })]);
   } catch (e) { write = Promise.reject(e); }
-  const done = () => { toast(c.copied); commuteStart(n); };
+  const done = () => { toast(said || c.copied); commuteStart(n); };
   if (!x) { S.commuteWait = n; renderThreads(); }
   write.then(done, () => got.then((t) => commuteSheet(c, t, done), (e) => toast(e.message)))
     .finally(() => { if (S.commuteWait === n) { S.commuteWait = 0; renderThreads(); } });
@@ -1564,12 +1564,13 @@ function commuteSheet(c, text, done) {
   box.select();
 }
 function commuteCard(c) {
-  const copy = (n, f, label, cls) => { if (f) commuteText(f); return h('button', { type: 'button', class: cls, onclick: () => commuteCopy(c, n, f) }, label); };
+  const copy = (n, f, label, cls, said) => { if (f) commuteText(f); return h('button', { type: 'button', class: cls, onclick: () => commuteCopy(c, n, f, said) }, label); };
   const line = (l) => h('li', { role: 'group', 'aria-labelledby': `cm-${l.n}` }, h('p', { id: `cm-${l.n}` }, l.line),
     l.left_out ? h('p', { class: 'h-detail' }, l.left_out) : null,
-    S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait) : copy(l.n, l.file, l.button, 'btn primary'));
+    S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait) : copy(l.n, l.file, l.button, 'btn primary', l.copied));
   return h('section', { class: 'h-card h-commute' }, h('h2', {}, c.title), c.under ? h('p', {}, c.under) : null,
     c.lines.length ? h('ul', {}, c.lines.map(line)) : null, ...c.said.map((t, i) => h('p', { class: i ? null : 'h-said' }, t)),
+    c.next ? copy(c.next.n, c.next.file, c.next.button, 'btn primary', c.next.copied) : null,
     c.again ? copy(c.again.n, c.again.file, c.again.button, 'btn') : null,
     c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
 }

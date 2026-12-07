@@ -112,6 +112,8 @@ MAX_CHARS = 20_000
 MAX_LINE = 600
 MAX_ITEMS = 12
 MAX_LIST = 20
+# An OPEN line in the summary: long enough for a note from the talk after the items.
+OPEN_CHARS = 320
 ITEM_ONE = ("DECISION", "WHY", "DO", "AVOID")
 ITEM_LISTS = ("ANSWERS", "TO-DOS", "FOR THE LETTER", "POINTS", "FEEDBACK", "FOR THE TEXT")
 PROJECT_ONE = ("NEXT", "DECISION")
@@ -997,7 +999,7 @@ def summary_text(x: dict) -> str:
         lines.append(f"Could not write {_c._n(len(bad), 'line')} of the order: " +
                      "; ".join(_c._one(s.get("said") or "", 60) for s in bad[:3]))
     for o in order.get("open") or []:
-        lines.append(f"Still open: {_c._one(o, 160)}")
+        lines.append(f"Still open: {_c._one(o, OPEN_CHARS)}")
     lines.append("Nothing was sent.")
     return "\n".join(lines)
 
