@@ -74,6 +74,22 @@ def test_a_leak_into_production_state_is_found_and_removed_only_when_it_is_ours(
     finally:
         provider.PRODUCTION_STATE = real
 
+def test_a_local_time_takes_the_zone_s_offset_for_its_moved_date():
+    """A fixture written in April (Mountain Daylight, -06:00) and run in
+    December reads 9:00 at -07:00: the wall clock stays and the offset
+    follows the season. A UTC stamp and another zone's offset are
+    instants and keep theirs."""
+    fx = {"briefing": {"generated_at": "2026-04-09T14:00:00Z",
+                       "availability_merged": [{"start": "2026-04-14T09:00:00-06:00",
+                                                "end": "2026-04-14T10:30:00-06:00"}],
+                       "guest": "2026-04-14T17:00:00+02:00"}}
+    winter, _ = provider.rebase_fixture(fx, dt.date(2026, 12, 8))
+    slot = winter["briefing"]["availability_merged"][0]
+    assert slot == {"start": "2026-12-15T09:00:00-07:00", "end": "2026-12-15T10:30:00-07:00"}
+    assert winter["briefing"]["generated_at"].endswith("Z")
+    assert winter["briefing"]["guest"].endswith("T17:00:00+02:00")
+    summer, _ = provider.rebase_fixture(fx, dt.date(2026, 6, 10))
+    assert summer["briefing"]["availability_merged"][0]["start"].endswith("T09:00:00-06:00")
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
