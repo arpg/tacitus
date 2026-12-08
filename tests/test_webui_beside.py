@@ -462,7 +462,8 @@ def test_a_file_dropped_on_home_is_given_and_its_receipt_comes_beside_home(app):
     expect(page.locator("#give-file")).to_be_hidden()
     page.evaluate(DROP, ["call.vtt", "WEBVTT"])
     wait_for(lambda: [[f for f, _ in i["files"]] for i in stub.intakes], equals=[["call.vtt"]])
-    m = next(x for x in stub.messages if (x.get("file") or {}).get("name") == "call.vtt")
+    # the stub records the intake before it adds the file's message
+    m = wait_for(lambda: next(x for x in stub.messages if (x.get("file") or {}).get("name") == "call.vtt"))
     expect(page).to_have_url(re.compile(re.escape(f"#/{quote(W.MAIN, safe='')}/{m['thread_key']}") + "$"))
     card = page.locator("#messages .card")
     expect(card).to_contain_text("Filed call.vtt under Harbor survey.")

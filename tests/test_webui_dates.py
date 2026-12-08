@@ -14,7 +14,10 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -70,8 +73,12 @@ def started(app, **kw):
 
 
 def opened(page, m):
-    """The request `m` in its topic of the DM, beside Home; its message and its card."""
+    """The request `m` in its topic of the DM, beside Home; its message and its card, once the topic's read is in.
+    The card shows first from the page's own copy or the stream's event; the read that lands after it draws the
+    topic again (renderThread), and a field focused before that redraw loses the focus (the known fault
+    test_a_redraw_of_the_topic_keeps_the_focus_on_the_open_day_field holds)."""
     block = open_dm_topic(page, m)
+    settled(page)
     return block, block.locator(".card")
 
 
@@ -186,6 +193,39 @@ def test_a_redraw_keeps_the_open_day_control_its_day_and_a_failed_press_keeps_th
     wait_for(lambda: stub.clicks)
     assert stub.clicks[0]["text"] == later.isoformat()
     assert not errors, errors
+
+
+class FocusLost(Exception):
+    """The known fault below: the topic's redraw took the focus from the day field."""
+
+
+@pytest.mark.xfail(strict=True, raises=FocusLost,
+                   reason="known web app fault: renderThread draws every message anew, the focused field's too")
+def test_a_redraw_of_the_topic_keeps_the_focus_on_the_open_day_field(app):
+    """Back in a topic seen before, the page draws it at once from its own
+    copy and reads it again. A tap on Yes, by another date before that read
+    is in opens the field with the focus; the read's redraw keeps the control
+    open with its day (by place, S.days) but draws the card anew, so the
+    field a person is in goes and the focus falls to the page. Only the
+    focus check raises FocusLost; any other step that fails fails the test."""
+    from playwright.sync_api import expect
+    page, stub, errors = started(app, context=CLOCK)
+    m = decision(stub)
+    opened(page, m)                           # the first visit: the page keeps the topic
+    page.evaluate("goTo(hashFor(HOME))")
+    settled(page)
+    stub.slow = {f"GET /channels/{quote(m['channel'], safe='')}/threads/": 3.0}
+    card = open_dm_topic(page, m).locator(".card")  # back: drawn from the page's copy, its read held
+    card.get_by_role("button", name=re.compile("Yes, by another date$")).click()
+    field = card.get_by_label("The date")
+    expect(field).to_be_focused()
+    expect(page.locator("html")).not_to_have_attribute("data-calls", "0")  # the read is still on its way
+    settled(page)                             # the read is in and drawn
+    expect(field).to_be_visible()
+    expect(field).to_have_value(PROPOSED.isoformat())
+    assert not errors, errors
+    if not field.evaluate("(el) => el === document.activeElement"):
+        raise FocusLost(page.evaluate("document.activeElement.tagName"))
 
 
 def test_the_lock_marks_only_a_card_whose_press_passes_the_confirmation_gate(app):

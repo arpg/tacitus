@@ -177,20 +177,22 @@ def _codex_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
                         num_turns=rec["num_turns"], duration_ms=rec["duration_ms"]), rec
 
 
-def _codex_fallback_notice(error: str) -> str:
-    """Explain the fallback without posting raw provider or host errors."""
+def _codex_fallback_notice(error: str, name: str = "Codex") -> str:
+    """Explain the fallback without posting raw provider or host errors:
+    a fixed sentence for the error the Codex harness gave, which names the
+    hosted model the turn was for (its registry name, `name`)."""
     reason = error.lower()
     if any(hint in reason for hint in ("usage limit", "rate limit", "weekly limit", "session limit",
                                        "quota", "out of credits")):
-        detail = "Codex hit a usage limit."
+        detail = f"{name} hit a usage limit."
     elif any(hint in reason for hint in ("401", "unauthorized", "not logged in", "sign in")):
-        detail = "The bot’s Codex account could not sign in."
+        detail = f"The bot’s {name} account could not sign in."
     elif "permission denied" in reason:
-        detail = "Codex could not access a file it needed on the bot’s host."
+        detail = f"{name} could not access a file it needed on the bot’s host."
     elif "timed out" in reason:
-        detail = "Codex timed out."
+        detail = f"{name} timed out."
     else:
-        detail = "Codex could not complete the request. The bot log has the details."
+        detail = f"{name} could not complete the request. The bot log has the details."
     return f":warning: {detail} The bot tried Claude as a fallback."
 
 

@@ -191,6 +191,8 @@ def bot(tmp_path, monkeypatch):
     transcript.write_text("{}\n")
     adopted: list = []
     monkeypatch.setattr(session_registry, "session_file", lambda sid: transcript)
+    # the bot asks whether the transcript is there with the resident's access
+    monkeypatch.setattr(session_registry, "session_exists", lambda sid: sid == SID and transcript.exists())
     monkeypatch.setattr(session_registry, "describe", lambda key: None)
     monkeypatch.setattr(session_registry, "find_thread", lambda sid: "")
     monkeypatch.setattr(session_registry, "has", lambda key: False)
