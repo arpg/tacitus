@@ -1008,7 +1008,7 @@ def _post(text: str) -> None:
     (chat_notify, Debug mode). The rows it found reach the morning card."""
     try:
         import chat_alerts
-        chat_alerts.post_to_chat(chat_alerts.health_channel_key(), text, diagnostic=True)
+        chat_alerts.post_to_chat(chat_alerts.health_channel_key(), text, diagnostic=True, light="reconcile")
     except Exception as e:
         print(f"ledger_reconcile: post failed: {str(e)[:160]}", file=sys.stderr)
 

@@ -41,24 +41,29 @@ frontend and to no quiet-hours queue: the call prints one line and
 returns True, so the caller's cursor moves on as after a post. A post
 with no mark (an alert: a service down, a sign-in that broke, a boundary
 check that fails) goes out either way. On the web chat the health
-channel leaves the drawer while debug mode is off (botcore's
+channel leaves the app while debug mode is off (botcore's
 WebFrontend.hidden_channels), so a health post that still goes out goes
-to the EA channel (_web_route). A poster whose report is the only use of
+to the status light (below), and to the EA channel only when the light
+is not running (_web_route). A poster whose report is the only use of
 its work asks diagnostic_muted() first and builds nothing while debug
 mode is off. docs/webchat.md, Debug mode, lists each poster and its kind.
 
 The status light (preprocessor/status_light.py, docs/webchat.md, Status
-light) carries the alerts that tell of a state or that the owner must
-read, on the web chat while debug mode is off. A poster names its alert
-(`light=`, one of LIGHT_KINDS) and post() then hands it to the light
-instead of the EA channel: a state kind (the sentinel, the boundary audit,
-a plugin's integrity) is read by the light from the poster's own record,
-so nothing is stored here; a notice kind (the sealed-mail tripwire, the
-persistence watch, an outbound review whose protection did not hold) is
-kept in the web chat's store with its full text until the owner marks it
-read. Only while the bot's light runs (its tick within LIGHT_ALIVE_S);
-otherwise, and on any failure, the alert posts as before. Slack and debug
-mode keep every post.
+light) carries the system's own alerts and reports on the web chat, in
+any mode: none is a post in a conversation. A poster names its alert
+(`light=`, one of LIGHT_KINDS) and post() then hands it to the light: a
+state kind (the sentinel, the boundary audit, a plugin's integrity) is
+read by the light from the poster's own record, so nothing is stored here;
+a notice kind (the sealed-mail tripwire, the persistence watch, an
+outbound review, a rule that changed) is kept in the web chat's store with
+its full text until the owner marks it read; an event kind (an eval
+report, the nightly reconcile, the housekeeping) is kept as a history
+entry. A scheduled run's status line (`notice="run:<job>"`) is an event
+too, and an alert under the health key that names no kind is a notice to
+read while the health room is hidden. In debug mode each one also goes to
+the health room as it was written: the room is the log. Only while the
+bot's light runs (its tick within LIGHT_ALIVE_S); otherwise, and on any
+failure, the alert posts as before. Slack keeps every post.
 
 Home (docs/webchat.md, Home) carries the morning briefing and the
 afternoon update on the web chat: run-agent.sh names the report
@@ -627,13 +632,20 @@ def web_direct(text: str) -> bool:
 
 
 # ── The status light ─────────────────────────────────────────────────
-# The alerts the web chat's status light carries while debug mode is off.
+# The alerts and reports the web chat's status light carries, in any mode.
 # A state kind: the light reads the poster's own record, so the post is
-# left out. A notice kind: kept in the store until the owner marks it read.
+# left out. A notice kind: kept in the store until the owner marks it read
+# (the security alerts he must see; docs/SECURITY.md). An event kind: kept
+# as a history entry, read as it comes (`event:<kind>` in the store).
 
 LIGHT_STATE_KINDS = ("sentinel", "boundary", "plugin-integrity")
-LIGHT_NOTICE_KINDS = ("tripwire", "persistence", "outbound", "outbound-check")
-LIGHT_KINDS = LIGHT_STATE_KINDS + LIGHT_NOTICE_KINDS
+LIGHT_NOTICE_KINDS = ("tripwire", "persistence", "outbound", "outbound-check", "preferences")
+LIGHT_EVENT_KINDS = ("eval", "release-tests", "reconcile", "closure-signals", "remote-report", "invite-eval",
+                     "housekeeping")
+LIGHT_KINDS = LIGHT_STATE_KINDS + LIGHT_NOTICE_KINDS + LIGHT_EVENT_KINDS
+# The notice an alert under the health key that names no kind becomes
+# while the health room is hidden (status_light.GENERIC_NOTICE's words).
+LIGHT_UNNAMED = "report"
 # The light runs when the bot's tick marked the store within this long.
 LIGHT_ALIVE_S = 300
 # The longest notice text kept; a report past it is cut with a mark.
@@ -642,15 +654,16 @@ LIGHT_NOTICE_MAX = 20_000
 
 def light_carries(kind: str) -> bool:
     """True when an alert of `kind` goes to the status light instead of a
-    post: the web chat, debug mode off, and a kind the light knows."""
-    return kind in LIGHT_KINDS and frontend_name() == "web" and not diagnostics_on()
+    post: the web chat, in any mode, and a kind the light knows (or a
+    scheduled run's `run:<job>`)."""
+    return (kind in LIGHT_KINDS or kind.startswith("run:")) and frontend_name() == "web"
 
 
 def _light(kind: str, text: str) -> bool:
-    """Hand an alert to the status light: a notice is stored for it, a
-    state kind needs nothing stored. False when the light cannot take it
-    (no light running, a process that is not the owner's, a store that
-    does not open), and the caller then posts it: no alert is dropped."""
+    """Hand an alert to the status light: a notice or an event is stored
+    for it, a state kind needs nothing stored. False when the light cannot
+    take it (no light running, a process that is not the owner's, a store
+    that does not open), and the caller then posts it: no alert is dropped."""
     try:
         fe = _web_sender()
         store = getattr(fe, "store", None)
@@ -659,15 +672,34 @@ def _light(kind: str, text: str) -> bool:
         if not store.light_alive(LIGHT_ALIVE_S):
             print(f"[status light] not running; the {kind} alert posts")
             return False
-        if kind in LIGHT_NOTICE_KINDS:
-            body = text if len(text) <= LIGHT_NOTICE_MAX else text[:LIGHT_NOTICE_MAX] + "\n[cut]"
+        body = text if len(text) <= LIGHT_NOTICE_MAX else text[:LIGHT_NOTICE_MAX] + "\n[cut]"
+        if kind in LIGHT_NOTICE_KINDS or kind == LIGHT_UNNAMED:
             store.light_notice_add(kind, body)
+        elif kind not in LIGHT_STATE_KINDS:
+            store.light_notice_add(f"event:{kind}", body, read=True)
         print(f"[status light] {kind} alert shown on the status light, not posted "
               f"({len(text)} characters)")
         return True
     except Exception as e:
         print(f"[status light] the {kind} alert could not go to the light ({e}); it posts")
         return False
+
+
+def _health_log(text: str) -> None:
+    """In debug mode, an alert the light carries also goes to the health
+    room as it was written: the room is the log (docs/webchat.md, Debug
+    mode). Nothing while debug mode is off or no health room is set up."""
+    if not diagnostics_on() or not _web_target(HEALTH_KEY):
+        return
+    parts = [p.strip() for p in text.split(SPLIT_MARKER) if p.strip()] or [text]
+    _send_web(HEALTH_KEY, parts, channel=_web_target(HEALTH_KEY))
+
+
+def _health_hidden() -> bool:
+    """True while the web chat's health room is out of the app (debug mode
+    off): an alert under the health key that names no kind then goes to
+    the light, never to the EA channel."""
+    return frontend_name() == "web" and bool(_web_target(HEALTH_KEY)) and not diagnostics_on()
 
 
 # ── Home ──────────────────────────────────────────────────────────────
@@ -773,8 +805,12 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
     mark, so a flush after debug mode went off drops it.
 
     `light` names an alert the web chat's status light can carry
-    (LIGHT_KINDS): on the web chat with debug mode off it goes to the light
-    and the call returns True; when the light cannot take it, it posts.
+    (LIGHT_KINDS): on the web chat it goes to the light (and in debug mode
+    to the health room as well, the log) and the call returns True; when
+    the light cannot take it, it posts. A scheduled run's status line
+    (`notice="run:<job>"`) that Home does not carry goes to the light as an
+    event, and an alert under the health key that names no kind as a
+    notice while the health room is hidden.
 
     `home` names a report Home carries (HOME_KINDS): on the web chat with
     Home on it goes to Home and the call returns True; when Home cannot
@@ -809,9 +845,17 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
         return _withheld(channel_key, text)
     if light and light_carries(light):
         if _light(light, text):
+            _health_log(text)
             return True
         notice = notice or f"light:{light}"
     if home and home_carries(home) and _home(home, text, home_run):
+        return True
+    run = notice if notice.startswith("run:") else ""
+    if run and light_carries(run) and _light(run, text):
+        _health_log(text)
+        return True
+    if channel_key == HEALTH_KEY and not light and not diagnostic and _health_hidden() \
+            and _light(LIGHT_UNNAMED, text):
         return True
     if not _bypass_quiet and channel_key not in DIGEST_KEYS:
         try:
@@ -943,7 +987,7 @@ def main(argv: Optional[list] = None) -> int:
     p.add_argument("--diagnostic", action="store_true",
                    help="one of the bot's own reports: posted only in debug mode")
     p.add_argument("--light", default="", choices=("",) + LIGHT_KINDS,
-                   help="an alert the web chat's status light carries while debug mode is off")
+                   help="an alert or report the web chat's status light carries")
     p.add_argument("--home", default="", choices=("",) + HOME_KINDS,
                    help="a report Home carries on the web chat instead of a post")
     p.add_argument("--home-run", default="", help="the run id that wrote that report")

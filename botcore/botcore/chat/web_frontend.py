@@ -479,8 +479,12 @@ LIGHT_MEMORY_KEY = "light_memory"
 LIGHT_TICK_KEY = "light_tick"
 LIGHT_TAG = "status"
 LIGHT_TICK_S = 30.0
-LIGHT_NOTICES_KEEP = 50
-LIGHT_NOTICE_READ_KEEP_S = 7 * 86400
+# The notices and reports kept: two weeks once read (the history's span,
+# status_light.HISTORY_KEEP_S), and past LIGHT_NOTICES_KEEP the oldest read
+# ones go (more than the history's entries, so each keeps its text).
+LIGHT_NOTICES_KEEP = 240
+LIGHT_NOTICE_READ_KEEP_S = 14 * 86400
+LIGHT_OPENED_KEY = "light_opened"
 LIGHT_DETAILS_REFUSED = f"Details show only in {_names.product()} on your own network."
 # Home (docs/webchat.md, Home): the meta keys the host keeps its records
 # under (`home:<name>`: the check-ins, the greeting, the briefing text the
@@ -2355,15 +2359,18 @@ class WebStore:
         except (TypeError, ValueError):
             return False
 
-    def light_notice_add(self, kind: str, text: str, at: float | None = None) -> int:
+    def light_notice_add(self, kind: str, text: str, at: float | None = None, *, read: bool = False) -> int:
         """Keep an alert the owner must read (chat_notify, a notice kind)
-        until it is marked read; its id. Read notices older than a week go,
-        and past LIGHT_NOTICES_KEEP the oldest read ones."""
+        until it is marked read, or with `read` a report that is a history
+        entry (an `event:<kind>`, read as it comes); its id. Read rows older
+        than LIGHT_NOTICE_READ_KEEP_S go, and past LIGHT_NOTICES_KEEP the
+        oldest read ones."""
         now = time.time() if at is None else float(at)
         with self._lock:
             with self._conn:
                 cur = self._conn.execute("INSERT INTO light_notices(kind, text, at, read_at) "
-                                         "VALUES (?,?,?,NULL)", (str(kind)[:40], str(text), now))
+                                         "VALUES (?,?,?,?)", (str(kind)[:60], str(text), now,
+                                                              now if read else None))
                 self._conn.execute("DELETE FROM light_notices WHERE read_at IS NOT NULL AND "
                                    "read_at < ?", (now - LIGHT_NOTICE_READ_KEEP_S,))
                 self._conn.execute(
@@ -2376,6 +2383,29 @@ class WebStore:
         rows = self._all("SELECT id, kind, text, at, read_at FROM light_notices"
                          + (" WHERE read_at IS NULL" if unread else "") + " ORDER BY id")
         return [dict(r) for r in rows]
+
+    def light_notice(self, nid: int) -> dict | None:
+        """One kept notice or report by its id, with its text; None when gone."""
+        row = self._one("SELECT id, kind, text, at, read_at FROM light_notices WHERE id=?", (int(nid),))
+        return dict(row) if row else None
+
+    def light_events_since(self, seq: int) -> list[dict]:
+        """The reports kept after id `seq` (kind `event:...`), oldest first,
+        without their text."""
+        return [dict(r) for r in self._all("SELECT id, kind, at FROM light_notices WHERE id > ? AND "
+                                           "kind LIKE 'event:%' ORDER BY id", (int(seq),))]
+
+    def light_opened(self) -> float | None:
+        """When the owner last opened the status sheet; None before any."""
+        try:
+            raw = self._meta_get(LIGHT_OPENED_KEY)
+            return None if raw is None else float(raw)
+        except (TypeError, ValueError):
+            return None
+
+    def light_open(self, at: float | None = None) -> None:
+        """The owner opened the status sheet now: the history's quiet mark goes."""
+        self._meta_set(LIGHT_OPENED_KEY, str(time.time() if at is None else float(at)))
 
     def light_notice_read(self, nid: int, at: float | None = None) -> dict | None:
         """Mark a notice read; its row, None when there is no such notice."""
@@ -3628,8 +3658,8 @@ class WebFrontend(ChatFrontend):
         `limit` rows and how many fit), ranked by find.rank; the messages
         are search()'s hits. `states` are the state words taken as a
         filter; when they leave nothing, they are read as words to find.
-        A hidden channel's rows are left out."""
-        hidden = self.hidden_channels()
+        A diagnostic channel's rows are left out, in any mode."""
+        hidden = self.diagnostic_channels()
         now = time.monotonic()
         seq = self.store.max_event_seq()
         kept = getattr(self, "_find_titles", None)
@@ -6104,7 +6134,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return None
             if segs == ["channels"]:
                 hidden, projects = fe.hidden_channels(), fe.projects_of_rooms()
+                backstage = fe.diagnostic_channels()
                 self._json(200, [{**c, **({"hidden": True} if c["id"] in hidden else {}),
+                                  **({"diagnostic": True} if c["id"] in backstage else {}),
                                   **({"project": projects[c["id"]]} if c["id"] in projects else {})}
                                  for c in store.channels()])
                 return None
@@ -6117,7 +6149,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if segs == ["everything"]:
                 limit = self._int(query, "limit", 50, 1, 200)
                 before = self._int(query, "before", None, 0, None)
-                out = store.everything(limit, before, hidden=fe.hidden_channels())
+                out = store.everything(limit, before, hidden=fe.diagnostic_channels())  # in any mode
                 fe.named(out["threads"])
                 fe.named(out["active"])
                 self._json(200, out)
@@ -6146,7 +6178,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return None
             if segs == ["recent"]:
                 out = store.recent(self._int(query, "limit", RECENT_LIMIT, 1, RECENT_CAP))
-                hidden = fe.hidden_channels()  # debug mode off: the health room's stay out
+                hidden = fe.diagnostic_channels()  # the health room's stay out in any mode
                 out["threads"] = [t for t in out["threads"] if t["channel"] not in hidden]
                 fe.named(out["threads"])
                 self._json(200, out)
@@ -6379,12 +6411,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         (`/api/status/<id>`: the technical detail and log lines) and marking
         a notice read (`POST /api/status/<id>/read`) answer only in the
         owner's own web chat, as a settings change does: a relayed request
-        gets 403 with the words the sheet shows."""
+        gets 403 with the words the sheet shows. An id is a condition's or
+        a history entry's key. `POST /api/status/seen` says the owner opened
+        the sheet (the history's quiet mark goes), from any device."""
         light = self.fe.light
         if light is None:
             raise _HttpError(404, "no status light")
         if method == "GET" and not rest:
             self._json(200, {**light.summary(), "details": not relayed})
+            return
+        if method == "POST" and rest == ["seen"]:
+            seen = getattr(light, "mark_seen", None)
+            self._json(200, {**(seen() if callable(seen) else light.summary()), "details": not relayed})
             return
         if len(rest) == 1 and method == "GET" or len(rest) == 2 and method == "POST" and rest[1] == "read":
             if relayed:

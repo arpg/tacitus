@@ -47,11 +47,21 @@ the fixed words here, with only checked fields (a known service name, a
 count, a time, a fixed kind of error) in its detail, never its text. A
 notice's text is the poster's own report, shown escaped in the drill-down.
 
-The light's memory (when each condition began, what pushed, what cleared)
+The light's memory (when each condition began, what pushed, its history)
 lives in the web chat's store (`light_memory`), so a restart keeps it. A
 condition that turns red and may interrupt (`push`) sends one notification
 that opens the status sheet; a second one waits at least PUSH_AGAIN_S, and
 the notification clears once every condition that pushed has cleared.
+
+The history (docs/webchat.md, Status light, History) is one entry per
+condition: its start, each change of its level or words, and its end (it
+cleared, or the owner read the notice), newest first, for HISTORY_KEEP_S
+and at most HISTORY_MAX entries. A condition back within REOPEN_S of its
+end continues its entry, so a check that flaps is one entry, not one a
+flap. A report a poster hands the light (chat_notify, an event kind) is an
+entry that starts and ends at once. Entries that ended after the owner
+last opened the sheet are the summary's `news`: the app marks the light
+quietly until he opens it.
 """
 from __future__ import annotations
 
@@ -91,9 +101,13 @@ RELAY_GRACE_S = 10 * 60
 # A plan reading older than this says nothing about now.
 USAGE_FRESH_S = 12 * 3600
 USAGE_WARN_PERCENT = 90.0
-# Recently cleared: what recovered in the last day, newest first.
-CLEARED_KEEP_S = 24 * 3600
-CLEARED_MAX = 20
+# The history: two weeks of entries, at most HISTORY_MAX (the open ones
+# always kept), each with its last CHANGES_MAX changes; a condition back
+# within REOPEN_S of its end continues its entry.
+HISTORY_KEEP_S = 14 * 86400
+HISTORY_MAX = 200
+CHANGES_MAX = 10
+REOPEN_S = 30 * 60
 # A condition that pushed does not push again for this long.
 PUSH_AGAIN_S = 6 * 3600
 # A summary asked for within this long of the last read is the cached one.
@@ -133,6 +147,8 @@ class Condition:
     action: dict | None = None
     notice: int | None = None
     grace_s: float = 0.0
+    # True when the condition makes Home out of date (STALE_HOME).
+    stale: bool = False
 
     def public(self) -> dict:
         out = {"id": self.id, "level": self.level, "title": self.title, "line": self.line,
@@ -141,7 +157,16 @@ class Condition:
             out["until"] = self.until
         if self.action:
             out["action"] = dict(self.action)
+        if self.stale:
+            out["stale"] = True
         return out
+
+
+# The conditions that leave Home out of date: Tacitus not running, its
+# schedule stopped, or no new mail read (signed out, the mail helper down,
+# the intake check failing). Any other problem leaves Home as true as it was.
+STALE_HOME = frozenset({"sentinel:service_active", "sentinel:cron_heartbeat", "sentinel:mail_sign_in",
+                        "sentinel:mail_mediator", "scheduled:intake-check"})
 
 
 @dataclass
@@ -302,8 +327,9 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
 
 
 def sentinel_cleared(ctx: Ctx) -> list[dict]:
-    """The sentinel's own recoveries in the last day, as cleared rows: they
-    explain a red light the bot did not see (it was down, say)."""
+    """The sentinel's own recoveries (results.json keeps two days), as
+    ended entries: they explain a red light the bot did not see (it was
+    down, say)."""
     try:
         doc = sentinel_results(ctx) or {}
     except Exception:
@@ -314,11 +340,11 @@ def sentinel_cleared(ctx: Ctx) -> list[dict]:
             continue
         check, until = str(c.get("check") or ""), _ts(c.get("until"))
         if not _NAME_RE.match(check) or check in SENTINEL_NOISE or not until \
-                or ctx.now - until > CLEARED_KEEP_S:
+                or ctx.now - until > HISTORY_KEEP_S:
             continue
         level, title, line, _todo, _push = _sentinel_words(check, "")
         out.append({"id": f"sentinel:{check}", "level": level, "title": title, "line": line,
-                    "since": _ts(c.get("since")), "until": until, "how": "fixed"})
+                    "since": _ts(c.get("since")), "until": until, "how": "fixed", "component": "sentinel"})
     return out
 
 
@@ -463,6 +489,10 @@ NOTICE_WORDS = {
     "outbound-check": ("warn", "Web requests to check",
                        f"The daily check of what {_brand.product()} fetched from the web found requests to look at.",
                        "Most are harmless: a new site, a long address. Read the list. Tap Got it once you have.", False),
+    "preferences": ("warn", "Your rules changed",
+                    f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
+                    f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "
+                    "Tap Got it once you have looked.", False),
 }
 GENERIC_NOTICE = ("warn", "A report to read", f"{_brand.product()} has a report for you to read.",
                   "Tap Got it once you have read it.", False)
@@ -470,6 +500,34 @@ GENERIC_NOTICE = ("warn", "A report to read", f"{_brand.product()} has a report 
 
 def _notice_words(kind: str) -> tuple:
     return NOTICE_WORDS.get(kind, GENERIC_NOTICE)
+
+
+# ── events: reports that are history entries, not conditions ─────────
+# (level, title, line) per kind a poster names (chat_notify.LIGHT_EVENT_KINDS),
+# stored as `event:<kind>`; `run:<job>` is a scheduled run that posted a
+# status line in place of its work. `info` marks an entry that tells, not
+# warns.
+
+EVENT_WORDS = {
+    "eval": ("warn", "Self-test report", f"The nightly test of {_brand.product()}'s own answers sent a report."),
+    "release-tests": ("warn", "Release test report", "The weekly release tests were not all green."),
+    "reconcile": ("info", "Nightly look at open items", f"{_brand.product()} went through the open items overnight."),
+    "closure-signals": ("info", "How items close changed",
+                        "A sign that an item is done now closes it, or asks you first."),
+    "remote-report": ("info", "Your own AI's report", "Your own AI model reported on the mail it read."),
+    "invite-eval": ("info", "Invite check report", "The nightly check of meeting invites sent a report."),
+    "housekeeping": ("info", "Old items tidied", f"{_brand.product()} tidied the notes on old items overnight."),
+}
+GENERIC_EVENT = ("info", "A report", f"One of {_brand.product()}'s own checks sent a report.")
+
+
+def _event_words(kind: str) -> tuple:
+    if kind.startswith("run:"):
+        job = kind[4:]
+        name = JOB_NAMES.get(job, "")
+        what = f"{_brand.assistant()}'s {name}" if name else f"One of {_brand.assistant()}'s scheduled jobs"
+        return ("warn", "A scheduled job did not run", f"{what} could not do its work this time.")
+    return EVENT_WORDS.get(kind, GENERIC_EVENT)
 
 
 def src_notices(ctx: Ctx) -> list[Condition]:
@@ -676,11 +734,31 @@ LOG_NAMES = {"nightly-eval": "eval-full"}
 JOB_AFTER = {
     "nightly-eval": "one of its answers is not the one the test expects",
 }
+# A job whose failure leaves the owner without his day's work is a problem;
+# a later update, a weekly review, a digest or the self-test (a warning for
+# whoever maintains Tacitus) is a warning. A job not named is a problem.
+JOB_LEVEL = {"afternoon-catchup": "warn", "weekly-audit": "warn", "list-digest": "warn",
+             "admissions-digest": "warn", "nightly-eval": "warn"}
+# The owner's switch for the nightly self-test (tests/evals/eval_gates.py).
+EVALS_FILE = "evals.json"
+
+
+def _evals_on(ctx: Ctx) -> bool:
+    """The nightly self-test's switch, as tests/evals/eval_gates.py reads
+    it: `eval_full_enabled` in the owner's evals.json, on when the file or
+    the key is absent, off when the file fails the owner checks or does not
+    parse. Off, its record never shows: the test does not run there."""
+    try:
+        doc = _owner_json(ctx.private / EVALS_FILE)
+    except Exception:
+        return False
+    return doc is None or doc.get("eval_full_enabled", True) is not False
 
 
 def src_scheduled(ctx: Ctx) -> list[Condition]:
     """Each scheduled job whose last scheduled_runs.FAIL_RUNS runs all
-    failed (the record run-agent.sh keeps); its next clean run clears it."""
+    failed (the record run-agent.sh keeps); its next clean run clears it.
+    The self-test shows only where its switch is on (_evals_on)."""
     try:
         import scheduled_runs
     except ModuleNotFoundError:
@@ -688,6 +766,8 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
     doc = _owner_json(ctx.private / scheduled_runs.FILE_NAME) or {}
     out = []
     for job, e in sorted(scheduled_runs.failing(doc).items()):
+        if job == "nightly-eval" and not _evals_on(ctx):
+            continue
         n = int(e.get("fails") or 0)
         name = JOB_NAMES.get(job, "")
         what = f"{_brand.assistant()}'s {name}" if name else f"One of {_brand.assistant()}'s scheduled jobs"
@@ -695,7 +775,8 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
         # nothing of the owner, as the breakers' own condition says.
         service = _error_kind(e.get("error")) != "another error"
         out.append(Condition(
-            f"scheduled:{job}", "warn" if service else "problem", "A scheduled job keeps failing",
+            f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
+            "A scheduled job keeps failing",
             f"{what} failed {n} times in a row: {JOB_AFTER[job]}." if job in JOB_AFTER else
             f"{what} failed {n} times in a row, so it does not do its work.",
             "Nothing to do. A service it uses is not answering, and it tries again on its next run."
@@ -730,6 +811,8 @@ def conditions(ctx: Ctx, sources=None) -> list[Condition]:
                                  f"{_brand.product()} could not read one of its own checks.",
                                  NEEDS_A_LOOK, "",
                                  f"The {name} source failed: {type(e).__name__}."))
+    for c in out:
+        c.stale = c.stale or c.id in STALE_HOME
     return out
 
 
@@ -884,20 +967,17 @@ class Light:
             rec.update(level=c.level, title=c.title, line=c.line, since=c.since,
                        notice=c.notice is not None)
             new_active[c.id] = rec
-        for cid, rec in active.items():
-            if cid not in new_active:
-                how = "read" if rec.get("notice") and self._read_notice(cid) else "fixed"
-                cleared.append({"id": cid, "level": rec.get("level", "warn"), "title": rec.get("title", ""),
-                                "line": rec.get("line", ""), "since": rec.get("since"), "until": now,
-                                "how": how})
-        cleared = self._merge_cleared(cleared, sentinel_cleared(ctx), now)
-        mem.update(seen=new_seen, active=new_active, cleared=cleared, pushed={
+        history = self._history(mem, shown, ctx)
+        mem.pop("cleared", None)  # the day's list from before the history, folded into it
+        mem.update(seen=new_seen, active=new_active, history=history, pushed={
             k: v for k, v in pushed.items() if isinstance(v, (int, float)) and now - v < PUSH_AGAIN_S})
         self._mem = mem
-        shown.sort(key=lambda c: (-RANK[c.level], c.since or now))
+        # The worst first; within a level, a notice the owner must read on top.
+        shown.sort(key=lambda c: (-RANK[c.level], c.notice is None, c.since or now))
         summary = {"level": worst(shown), "line": overall_line(shown),
                    "conditions": [c.public() for c in shown],
-                   "cleared": [dict(c) for c in cleared],
+                   "history": [_public_entry(e) for e in history],
+                   "news": self._news(history, now),
                    "as_of": now}
         self._cache = (now, summary, shown)
         return summary, shown
@@ -906,21 +986,86 @@ class Light:
         if not cid.startswith("notice:"):
             return False
         try:
-            rows = self.fe.store.light_notices(unread=False)
+            row = self.fe.store.light_notice(int(cid.partition(":")[2]))
         except Exception:
             return False
-        nid = cid.partition(":")[2]
-        return any(str(r["id"]) == nid and r.get("read_at") for r in rows)
+        return bool(row and row.get("read_at"))
 
-    @staticmethod
-    def _merge_cleared(cleared: list[dict], extra: list[dict], now: float) -> list[dict]:
-        rows = [c for c in cleared if now - float(c.get("until") or 0) <= CLEARED_KEEP_S]
-        for e in extra:
-            if not any(r["id"] == e["id"] and abs(float(r.get("until") or 0) - e["until"]) < 900
-                       for r in rows):
-                rows.append(e)
-        rows.sort(key=lambda r: -float(r.get("until") or 0))
-        return rows[:CLEARED_MAX]
+    def _history(self, mem: dict, shown: list[Condition], ctx: Ctx) -> list[dict]:
+        """The history after this look: each condition shown has its open
+        entry (a new one, or the one it left within REOPEN_S, or the one it
+        changed in), each open entry not shown ends, the sentinel's own
+        recoveries and the reports posted since the last look are added,
+        and what is past HISTORY_KEEP_S or HISTORY_MAX goes."""
+        now = ctx.now
+        history = [e for e in (mem.get("history") or []) if isinstance(e, dict) and e.get("key")]
+        if "history" not in mem:  # a memory from before the history: its day of cleared rows
+            history = [{**c, "key": f"{c.get('id')}@{int(float(c.get('since') or c.get('until') or now))}",
+                        "changes": []} for c in mem.get("cleared") or [] if isinstance(c, dict) and c.get("id")]
+        ids = {c.id for c in shown}
+        for e in history:
+            if e.get("until") is None and e["id"] not in ids:
+                read = e.get("notice") is not None and self._read_notice(e["id"])
+                e.update(until=now, how="read" if read else "fixed")
+        for c in shown:
+            e = next((x for x in history if x["id"] == c.id and x.get("until") is None), None)
+            if e is None:
+                e = next((x for x in history if x["id"] == c.id and x.get("how") == "fixed"
+                          and now - float(x.get("until") or 0) <= REOPEN_S), None)
+                if e is not None:
+                    _change(e, now, "back", c)
+                    e.update(until=None, how="")
+            if e is None:
+                e = {"key": f"{c.id}@{int(c.since or now)}", "id": c.id, "since": c.since or now,
+                     "until": None, "how": "", "changes": [], "component": c.component, "notice": c.notice}
+                history.append(e)
+            elif (e.get("level"), e.get("title")) != (c.level, c.title) and e.get("level"):
+                _change(e, now, "changed", c)
+            e.update(level=c.level, title=c.title, line=c.line)
+        for r in sentinel_cleared(ctx):
+            if not any(x["id"] == r["id"] and float(x.get("since") or 0) <= r["until"] + 900
+                       and (x.get("until") is None or float(x["until"]) >= float(r.get("since") or r["until"]) - 900)
+                       for x in history):
+                history.append({**r, "key": f"{r['id']}@{int(r.get('since') or r['until'])}", "changes": []})
+        history += self._events(mem)
+        history = [e for e in history if e.get("until") is None or now - float(e["until"]) <= HISTORY_KEEP_S]
+        history.sort(key=lambda e: -float(now if e.get("until") is None else e["until"]))
+        ended = [e for e in history if e.get("until") is not None]
+        drop = {id(e) for e in ended[max(0, HISTORY_MAX - (len(history) - len(ended))):]}
+        return [e for e in history if id(e) not in drop]
+
+    def _events(self, mem: dict) -> list[dict]:
+        """The reports posters handed the light since the last look
+        (chat_notify, an event kind), each an entry that starts and ends at
+        its time; `event_seq` remembers the last one taken."""
+        try:
+            rows = self.fe.store.light_events_since(int(mem.get("event_seq") or 0))
+        except Exception:
+            return []
+        out = []
+        for r in rows:
+            mem["event_seq"] = max(int(mem.get("event_seq") or 0), int(r["id"]))
+            level, title, line = _event_words(str(r["kind"])[len("event:"):])
+            at = float(r["at"])
+            out.append({"key": f"event:{int(r['id'])}", "id": f"event:{int(r['id'])}", "level": level,
+                        "title": title, "line": line, "since": at, "until": at, "how": "event",
+                        "changes": [], "notice": int(r["id"])})
+        return out
+
+    def _news(self, history: list[dict], now: float) -> int:
+        """The entries that ended since the owner last opened the sheet,
+        save the notices he read himself: the light's quiet mark. A store
+        with no mark yet takes now, so an update brings no mark."""
+        store = self.fe.store
+        try:
+            opened = store.light_opened()
+            if opened is None:
+                store.light_open(now)
+                opened = now
+        except Exception:
+            return 0
+        return sum(1 for e in history if e.get("until") is not None and e.get("how") != "read"
+                   and float(e["until"]) > opened)
 
     def _save(self) -> None:
         self.fe.store.set_light_memory(self._mem)
@@ -929,7 +1074,8 @@ class Light:
     def signature(summary: dict) -> str:
         key = [summary["level"], [(c["id"], c["level"], c["title"], c["line"], c["todo"])
                                   for c in summary["conditions"]],
-               [(c["id"], c.get("until")) for c in summary["cleared"]]]
+               [(e["key"], e.get("until"), e["level"], len(e.get("changes") or [])) for e in summary["history"]],
+               summary.get("news")]
         return hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     def tick(self) -> dict:
@@ -985,20 +1131,68 @@ class Light:
 
     def details(self, cid: str) -> dict | None:
         """A condition's technical detail and its log lines (redacted,
-        bounded), for the owner's own web chat; None for an id not shown."""
+        bounded), for the owner's own web chat, by a condition's id or a
+        history entry's key; None for neither."""
         c = self._current(cid)
         if c is None:
-            return None
+            return self._entry_details(cid)
         lines, source = log_lines(self._context(), c)
         return {"id": c.id, "detail": log_redact.redact(c.detail)[:DETAIL_CHARS],
                 "log": lines, "log_from": source}
 
+    def _entry_details(self, key: str) -> dict | None:
+        """A history entry's details: a report's or a notice's own text, or
+        a past condition's words, times and its part's log lines from its
+        start to its end."""
+        e = next((x for x in (self.fe.store.light_memory().get("history") or [])
+                  if isinstance(x, dict) and x.get("key") == key), None)
+        if e is None:
+            return None
+        if e.get("notice") is not None:
+            row = self.fe.store.light_notice(int(e["notice"])) or {}
+            return {"id": key, "detail": log_redact.redact(str(row.get("text") or ""))[:DETAIL_CHARS],
+                    "log": [], "log_from": ""}
+        ctx = self._context()
+        if e.get("until") is not None:
+            ctx.now = float(e["until"])
+        past = Condition(str(e["id"]), str(e.get("level") or "warn"), str(e.get("title") or ""),
+                         str(e.get("line") or ""), component=str(e.get("component") or ""),
+                         since=float(e.get("since") or ctx.now))
+        lines, source = log_lines(ctx, past)
+        return {"id": key, "detail": f"{past.title}: {past.line}\nFrom {_iso(past.since)} to "
+                                     f"{_iso(e.get('until')) if e.get('until') else 'now'}.",
+                "log": lines, "log_from": source}
+
     def mark_read(self, cid: str) -> dict | None:
-        """The owner read a notice: it leaves the light for Recently
-        cleared; the new summary. None for an id that is no notice shown."""
+        """The owner read a notice: it ends in the history as read; the new
+        summary. None for an id that is no notice shown."""
         c = self._current(cid)
         if c is None or c.notice is None:
             return None
         self.fe.store.light_notice_read(c.notice, self.clock())
         self._cache = None
         return self.tick()
+
+    def mark_seen(self) -> dict:
+        """The owner opened the sheet: the quiet mark goes; the new summary."""
+        self.fe.store.light_open(self.clock())
+        self._cache = None
+        return self.tick()
+
+
+def _change(entry: dict, at: float, what: str, c: Condition) -> None:
+    """A change in an entry: it came back (`back`) or its level or words
+    changed (`changed`), the last CHANGES_MAX kept."""
+    entry["changes"] = ([*(entry.get("changes") or []),
+                         {"at": at, "what": what, "level": c.level, "title": c.title}])[-CHANGES_MAX:]
+
+
+def _public_entry(e: dict) -> dict:
+    """An entry as the app reads it: its words, times, how it ended and its
+    changes; `details` when there is more to read (a report's text, a
+    notice's, or a part's log lines)."""
+    out = {k: e.get(k) for k in ("key", "id", "level", "title", "line", "since", "until", "how")}
+    out["changes"] = [dict(x) for x in e.get("changes") or []]
+    if e.get("notice") is not None or e.get("component"):
+        out["details"] = True
+    return out

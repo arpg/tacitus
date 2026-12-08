@@ -47,7 +47,7 @@ def main() -> int:
         # morning digest, like other non-urgent posts. An alert: a rule the
         # owner did not set must reach them, so it posts whether or not
         # debug mode is on (chat_notify, Debug mode).
-        posted = chat_notify.post(chat_notify.health_channel_key(), text)
+        posted = chat_notify.post(chat_notify.health_channel_key(), text, light="preferences")
 
     if posted:
         preferences.write_digest_cursor(new_seen)

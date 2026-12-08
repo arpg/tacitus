@@ -830,7 +830,7 @@ def _alert(text: str) -> None:
     (chat_notify, Debug mode); the run's record keeps it either way."""
     try:
         import chat_alerts as chat
-        chat.post_to_chat(chat.health_channel_key(), text, diagnostic=True)
+        chat.post_to_chat(chat.health_channel_key(), text, diagnostic=True, light="release-tests")
     except Exception as e:
         print(f"[alert] chat notify failed: {e}", file=sys.stderr)
 

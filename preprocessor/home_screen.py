@@ -339,6 +339,10 @@ class Sources:
     # web block's `home.commute` "on"); empty: no card.
     commute: dict = field(default_factory=dict)
     light: str = ""
+    # The red light's problem in the light's own words (its title, or how
+    # many), and whether it leaves Home out of date (status_light.STALE_HOME).
+    light_what: str = ""
+    light_stale: bool = False
     reports: list = field(default_factory=list)
     checkin: dict = field(default_factory=dict)
     recent: list = field(default_factory=list)
@@ -2044,7 +2048,8 @@ def leads(src: Sources, *, shown: list[dict], morning: list[dict], md: dict, eve
         return [x for x in pool if x.get("urgency") != "overdue" and x.get("due") is not None
                 and _local_day(x["due"], src.zone) == d]
     if (src.light or "ok") == "problem":
-        out.append({"lead": "problem"})
+        out.append({"lead": "problem", **({"what": src.light_what} if src.light_what else {}),
+                    **({"stale": True} if src.light_stale else {})})
     over = [x for x in shown if x.get("urgency") == "overdue"]
     if over:
         out.append({"lead": "overdue", "overdue": len(over), "what": word(over[0])})
@@ -2184,6 +2189,17 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
     if lead:
         out["lead"] = dict(lead)
     return out
+
+
+def light_words(summary: dict) -> tuple[str, str, bool]:
+    """(level, what, stale) from the status light's summary: its level,
+    the one problem's title or how many need a look, and whether any
+    condition leaves Home out of date (status_light.STALE_HOME)."""
+    conds = [c for c in summary.get("conditions") or [] if isinstance(c, dict)]
+    problems = [c for c in conds if c.get("level") == "problem"]
+    what = (str(problems[0].get("title") or "") if len(problems) == 1
+            else f"{len(problems)} things need a look" if problems else "")
+    return str(summary.get("level") or ""), what, any(c.get("stale") for c in conds)
 
 
 def quiet(f: dict) -> bool:
@@ -2379,8 +2395,16 @@ def _rest(f: dict) -> str:
 # the same lead another way, for when the first nearly repeats a card.
 
 def _line_problem(ld: dict, f: dict, voice: str, key: str) -> list[str]:
-    return [f"{_brand.assistant()} needs a look. This page may be out of date.",
-            f"Something is wrong on {_brand.assistant()}'s side. This page may be out of date."]
+    """The red light's problem in its own words (`what`: a condition's
+    title, or how many), and "This page may be out of date." only when it
+    stales Home (`stale`: Tacitus or its intake not running). A lead from
+    before the words (no `what`) keeps the old line."""
+    what = str(ld.get("what") or "").strip().rstrip(".")
+    if not what:
+        return [f"{_brand.assistant()} needs a look. This page may be out of date.",
+                f"Something is wrong on {_brand.assistant()}'s side. This page may be out of date."]
+    stale = " This page may be out of date." if ld.get("stale") else ""
+    return [f"{_cap(what)}.{stale}", f"On {_brand.assistant()}'s side: {what[:1].lower() + what[1:]}.{stale}"]
 
 
 def _line_overdue(ld: dict, f: dict, voice: str, key: str) -> list[str]:
@@ -3202,7 +3226,7 @@ class Home:
         light = getattr(fe, "light", None)
         if light is not None:
             try:
-                src.light = str(light.summary().get("level") or "")
+                src.light, src.light_what, src.light_stale = light_words(light.summary())
             except Exception:
                 src.light = ""
         src.reports = self.reports()

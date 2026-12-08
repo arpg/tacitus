@@ -43,10 +43,12 @@ and hash; `undo --id <row>` puts them back. A rewrite with no words, one
 over NOTES_MAX, or one that drops most of a long note (KEEP_SHARE) is
 refused. The write does not count as work on the row (no updated_at).
 
-Apply and tell: one message in the owner's EA channel names what was
-rewritten, what looks done and the questions (tell_text), posted only
-when there is something to say; a night's post waits for the morning
-under the quiet hours.
+Apply and tell: one message names what was rewritten, what looks done
+and the questions (tell_text), posted only when there is something to
+say; a night's post waits for the morning under the quiet hours. On the
+web chat what was rewritten and what looks done is an entry in the status
+light's history (chat_notify, the `housekeeping` event), and only the
+questions, which want his words, post in the EA channel (tell).
 
 Switch: `"housekeeping": "nightly"` in remote-llm.json (`remote_llm.py
 set housekeeping nightly`); off by default. The reconcile's cron line
@@ -513,31 +515,55 @@ def stored(rec: dict) -> dict:
             **{k: ids(k) for k in ("rewritten", "proposed", "asked", "kept", "refused")}}
 
 
-def tell_text(rec: dict) -> str:
+def tell_text(rec: dict, *, done: bool = True, asked: bool = True) -> str:
     """The one message that tells him what the night changed; '' when
-    nothing was rewritten, proposed or asked."""
-    if not (rec.get("rewritten") or rec.get("proposed") or rec.get("asked")):
+    nothing was rewritten, proposed or asked. `done` and `asked` keep the
+    part that tells what changed and the part that asks."""
+    said = (done and (rec.get("rewritten") or rec.get("proposed"))) or (asked and rec.get("asked"))
+    if not said:
         return ""
     n = len(rec.get("read") or [])
     lines = [f"Housekeeping: I read {n} old item{'' if n == 1 else 's'} last night."]
-    if rec.get("rewritten"):
+    if done and rec.get("rewritten"):
         lines.append("I rewrote the notes on these. The earlier notes are kept, and you can ask me to put them back.")
         lines += [f"- {x['title']}: {x['why']}" for x in rec["rewritten"]]
-    if rec.get("proposed"):
+    if done and rec.get("proposed"):
         lines.append(f"These look done. Each waits for your OK in {_rec._card_place()}.")
         lines += [f"- {x['title']}: {x['why']}" for x in rec["proposed"]]
-    if rec.get("asked"):
+    if asked and rec.get("asked"):
         lines.append("Only you know these. Answer here in a few words.")
         lines += [f"- {x['title']}: {x['question']}" for x in rec["asked"]]
     return "\n".join(lines)
 
 
-def _post(text: str) -> None:
+def _post(text: str, light: bool = False) -> None:
     try:
         import chat_alerts
-        chat_alerts.post_to_chat("personal", text)
+        chat_alerts.post_to_chat("personal", text, light="housekeeping" if light else "")
     except Exception as e:
         print(f"row_housekeeping: post failed: {str(e)[:160]}", file=sys.stderr)
+
+
+def tell(rec: dict) -> None:
+    """Tell him what the night did. On the web chat what changed goes to
+    the status light's history and only the questions post; elsewhere the
+    one message posts whole."""
+    try:
+        import chat_notify
+        light = chat_notify.light_carries("housekeeping")
+    except Exception:
+        light = False
+    if not light:
+        text = tell_text(rec)
+        if text:
+            _post(text)
+        return
+    done = tell_text(rec, asked=False)
+    if done:
+        _post(done, light=True)
+    questions = tell_text(rec, done=False)
+    if questions:
+        _post(questions)
 
 
 def night(*, post: bool = True) -> dict | None:
@@ -547,9 +573,8 @@ def night(*, post: bool = True) -> dict | None:
         return None
     rec = run()
     remote_llm.append(RUNS, stored(rec))
-    text = tell_text(rec)
-    if post and text:
-        _post(text)
+    if post:
+        tell(rec)
     return rec
 
 
@@ -585,7 +610,7 @@ def main(argv=None) -> int:
     text = tell_text(rec)
     print(text or "Nothing to tell.")
     if a.post and text and not a.dry_run:
-        _post(text)
+        tell(rec)
     return 0
 
 

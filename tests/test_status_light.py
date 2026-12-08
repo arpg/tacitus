@@ -1,11 +1,12 @@
 """The web chat's status light (preprocessor/status_light.py, docs/webchat.md,
 Status light), at the server: each source from fixture state (ok, warn,
 problem, untrusted input, a file missing or unreadable), the worst level,
-the grace, recovery and Recently cleared, the `light` event, the push once
-and its clear, marking a notice read, the routes and who may open the
-details, the log lines' bounds and masking, the alert routing with debug
-mode off and on and on Slack, and the sentinel's results. Made-up data
-only; nothing here runs git."""
+the grace, recovery and the history (one entry per condition, its changes,
+a flap kept as one, reports, the bounds, the quiet mark), the `light`
+event, the push once and its clear, marking a notice read, the routes and
+who may open the details, the log lines' bounds and masking, the alert
+routing in either mode and on Slack, and the sentinel's results and its
+fingerprint. Made-up data only; nothing here runs git."""
 from __future__ import annotations
 
 import ast
@@ -70,10 +71,11 @@ def test_every_plain_word_passes_the_gym_coach():
     """What the light says in plain words (titles, lines, what to do,
     action labels) uses none of the words the app never shows."""
     words = []
-    for table in (L.SENTINEL_WORDS, L.NOTICE_WORDS):
+    for table in (L.SENTINEL_WORDS, L.NOTICE_WORDS, L.EVENT_WORDS):
         for row in table.values():
             words += [w for w in row if isinstance(w, str)]
     words += list(L.GENERIC_CHECK[1:4]) + list(L.GENERIC_NOTICE[1:4]) + list(L._UNSAFE_TREE[1:4])
+    words += list(L.GENERIC_EVENT[1:]) + list(L._event_words("run:intake-check")[1:])
     for row in L.UPDATE_WORDS.values():
         words += list(row)
     src = (REPO / "preprocessor" / "status_light.py").read_text()
@@ -282,6 +284,86 @@ def test_drive_unconnected_offers_connect_and_names_no_address(ctx, monkeypatch)
     assert L.src_drive(ctx) == []
 
 
+def _runs(ctx, jobs: dict):
+    import scheduled_runs
+    _write(ctx.private / scheduled_runs.FILE_NAME, {job: {"fails": 3, "since": NOW - 86400, "last_run": NOW - 600,
+                                                          "rc": 1, "error": err} for job, err in jobs.items()})
+
+
+def test_each_scheduled_job_keeps_its_own_level_and_the_self_test_its_switch(ctx):
+    """A job that leaves the owner without his day's work is red; a later
+    update, a digest or the self-test is yellow (the self-test is the
+    maintainer's); a service that does not answer is yellow; the
+    self-test shows only where the owner's evals.json lets it run."""
+    _runs(ctx, {"intake-check": "Traceback: boom", "afternoon-catchup": "boom", "nightly-eval": "1 of 19 failed",
+                "priority-check": "Graph API HTTP 503", "some-plugin-job": "boom"})
+    got = {c.id: c for c in L.src_scheduled(ctx)}
+    assert {k: c.level for k, c in got.items()} == {
+        "scheduled:intake-check": "problem", "scheduled:afternoon-catchup": "warn",
+        "scheduled:nightly-eval": "warn", "scheduled:priority-check": "warn", "scheduled:some-plugin-job": "problem"}
+    _write(ctx.private / "evals.json", {"eval_full_enabled": False})
+    assert "scheduled:nightly-eval" not in {c.id for c in L.src_scheduled(ctx)}
+    _write(ctx.private / "evals.json", {"eval_full_enabled": True}, mode=0o666)  # fails the owner checks: off
+    assert "scheduled:nightly-eval" not in {c.id for c in L.src_scheduled(ctx)}
+    _write(ctx.private / "evals.json", {"eval_full_enabled": True})
+    assert "scheduled:nightly-eval" in {c.id for c in L.src_scheduled(ctx)}
+
+
+def test_only_the_bot_or_its_intake_stopping_leaves_home_out_of_date(ctx):
+    _runs(ctx, {"intake-check": "boom", "nightly-eval": "1 of 19 failed"})
+    sentinel(ctx, [{"check": "service_active", "ok": False, "detail": "inactive"},
+                   {"check": "briefing_posted", "ok": False, "detail": "none today"}])
+    got = {c.id: c.public().get("stale", False) for c in L.conditions(ctx, [("s", L.src_sentinel),
+                                                                           ("r", L.src_scheduled)])}
+    assert got == {"sentinel:service_active": True, "sentinel:briefing_posted": False,
+                   "scheduled:intake-check": True, "scheduled:nightly-eval": False}
+
+
+def test_home_says_what_is_wrong_and_out_of_date_only_when_it_is():
+    import home_screen as H
+    red = {"level": "problem", "conditions": [
+        {"id": "sentinel:ea_bot_login", "level": "problem", "title": "Claude sign-in needs you"},
+        {"id": "scheduled:nightly-eval", "level": "warn", "title": "A scheduled job keeps failing"}]}
+    assert H.light_words(red) == ("problem", "Claude sign-in needs you", False)
+    ld = {"lead": "problem", "what": "Claude sign-in needs you"}
+    assert H._line_problem(ld, {}, "facts", "k")[0] == "Claude sign-in needs you."
+    stale = {"lead": "problem", "what": "Tacitus stopped", "stale": True}
+    assert H._line_problem(stale, {}, "facts", "k")[0] == "Tacitus stopped. This page may be out of date."
+    two = {"level": "problem", "conditions": [
+        {"id": "sentinel:service_active", "level": "problem", "title": "Tacitus stopped", "stale": True},
+        {"id": "boundary", "level": "problem", "title": "A safety check failed"}]}
+    assert H.light_words(two) == ("problem", "2 things need a look", True)
+    assert H._line_problem({"lead": "problem", "what": "2 things need a look", "stale": True}, {}, "facts", "k") == [
+        "2 things need a look. This page may be out of date.",
+        "On Tacitus's side: 2 things need a look. This page may be out of date."]
+    # a failing self-test is yellow: no red lead at all
+    assert H.light_words({"level": "warn", "conditions": [red["conditions"][1]]}) == ("warn", "", False)
+
+
+def test_the_sentinel_keeps_one_breaker_outage_one_alert(tmp_path, monkeypatch):
+    """The kind of an open breaker's last error changes from probe to probe
+    in one outage; the fingerprint keeps its services alone, so the same
+    outage re-alerts only on the day's reminder, and another service
+    opening alerts at once."""
+    import sentinel as S
+    monkeypatch.setattr(S, "STATE_FILE", tmp_path / "s" / "state.json")
+    monkeypatch.setattr(S, "SENTINEL_LOG", tmp_path / "sentinel.log")
+    monkeypatch.setattr(S, "_ea_enabled", lambda: True)
+    posted, detail = [], {"d": ""}
+    monkeypatch.setattr(S, "CHECKS", [("circuit_breakers", lambda: (False, detail["d"]))])
+    monkeypatch.setattr(S, "_post_alert", lambda text: posted.append(text) or True)
+    for kind in ("timeout", "ConnectionError", "HTTP 5xx", "timeout", "remote-llm busy"):
+        detail["d"] = f"circuit breaker OPEN: remote-llm-chat ({kind}) \u2014 external service down; calls are failing fast"
+        S.cmd_check(as_json=True, force_alert=False)
+    assert len(posted) == 1
+    detail["d"] = ("circuit breaker OPEN: graph (HTTP 5xx), remote-llm-chat (timeout) \u2014 mail: x. "
+                   "remote-llm-chat: y")
+    S.cmd_check(as_json=True, force_alert=False)
+    assert len(posted) == 2
+    # any other check still alerts on a different failure of itself
+    assert S._fingerprint_detail("ea_bot_login", "a") != S._fingerprint_detail("ea_bot_login", "b")
+
+
 def test_worst_of_and_the_overall_line():
     w = L.Condition("a", "warn", "A", "a.")
     p = L.Condition("b", "problem", "B", "b.")
@@ -331,24 +413,129 @@ def _light(store, ctx, found: dict, *, push_on=True):
     return light, fe, clock
 
 
-def test_since_recovery_and_recently_cleared(ctx, store):
+def test_since_recovery_and_the_history(ctx, store):
+    """A condition is one entry: its start, a change of its level, its end,
+    newest first; two weeks later it is gone."""
     found = {}
     light, fe, clock = _light(store, ctx, found)
     assert light.tick()["level"] == "ok"
     found["x"] = L.Condition("x", "warn", "Plan nearly used", "Most of the plan is used.")
     s = light.tick()
     assert (s["level"], s["line"], s["conditions"][0]["since"]) == ("warn", "Plan nearly used", NOW)
+    [e] = s["history"]
+    assert (e["id"], e["since"], e["until"], e["how"], e["changes"]) == ("x", NOW, None, "", [])
     clock.t += 600
     assert light.tick()["conditions"][0]["since"] == NOW  # kept from the first sight
+    found["x"] = L.Condition("x", "problem", "Plan limit reached", "All of the plan is used.")
+    clock.t += 30
+    [e] = light.tick()["history"]
+    assert e["level"] == "problem" and e["changes"] == [
+        {"at": NOW + 630, "what": "changed", "level": "problem", "title": "Plan limit reached"}]
     del found["x"]
-    clock.t += 60
+    clock.t += 30
     s = light.tick()
     assert s["level"] == "ok" and s["conditions"] == []
-    assert s["cleared"] == [{"id": "x", "level": "warn", "title": "Plan nearly used",
-                             "line": "Most of the plan is used.", "since": NOW, "until": NOW + 660,
-                             "how": "fixed"}]
-    clock.t += L.CLEARED_KEEP_S + 1
-    assert light.tick()["cleared"] == []  # a day later
+    [e] = s["history"]
+    assert (e["key"], e["title"], e["since"], e["until"], e["how"]) == (
+        f"x@{int(NOW)}", "Plan limit reached", NOW, NOW + 660, "fixed")
+    clock.t += L.HISTORY_KEEP_S - 60
+    assert len(light.tick()["history"]) == 1  # kept for two weeks
+    clock.t += 120
+    assert light.tick()["history"] == []
+
+
+def test_a_condition_that_flaps_is_one_entry_and_a_later_one_a_new_entry(ctx, store):
+    """Back within REOPEN_S of its end, a condition continues its entry
+    with a mark that it came back; back later, it is a new entry."""
+    found = {"b": L.Condition("service:x", "warn", "A service is not answering", "x.")}
+    light, fe, clock = _light(store, ctx, found)
+    light.tick()
+    for _ in range(5):  # down, up, down: every few minutes, as an outage that flaps
+        gone = found.pop("b")
+        clock.t += 300
+        light.tick()
+        found["b"] = gone
+        clock.t += 300
+        light.tick()
+    [e] = light.tick()["history"]
+    assert e["until"] is None and [c["what"] for c in e["changes"]] == ["back"] * 5
+    del found["b"]
+    clock.t += 60
+    light.tick()
+    clock.t += L.REOPEN_S + 60
+    found["b"] = L.Condition("service:x", "warn", "A service is not answering", "x.")
+    hist = light.tick()["history"]
+    assert [(e["until"] is None, e["changes"] and e["changes"][-1]["what"]) for e in hist] == [(True, []), (False, "back")]
+
+
+def test_the_history_is_bounded(ctx, store, monkeypatch):
+    monkeypatch.setattr(L, "HISTORY_MAX", 5)
+    found = {"open": L.Condition("open", "warn", "Still here", "x.")}
+    light, fe, clock = _light(store, ctx, found)
+    for i in range(8):
+        found[f"c{i}"] = L.Condition(f"c{i}", "warn", f"Condition {i}", "x.")
+        light.tick()
+        del found[f"c{i}"]
+        clock.t += L.REOPEN_S + 1
+        light.tick()
+    hist = light.tick()["history"]
+    assert len(hist) == 5 and hist[0]["id"] == "open" and hist[0]["until"] is None
+    assert [e["id"] for e in hist[1:]] == ["c7", "c6", "c5", "c4"]
+    for e in hist:
+        assert len(e["changes"]) <= L.CHANGES_MAX
+    mem = store.light_memory()
+    assert "cleared" not in mem and len(mem["history"]) == 5
+
+
+def test_a_memory_from_before_the_history_keeps_its_cleared_rows(ctx, store):
+    store.set_light_memory({"cleared": [{"id": "x", "level": "warn", "title": "Old", "line": "x.",
+                                         "since": NOW - 900, "until": NOW - 600, "how": "fixed"}]})
+    light, fe, clock = _light(store, ctx, {})
+    [e] = light.tick()["history"]
+    assert (e["key"], e["title"], e["until"]) == (f"x@{int(NOW - 900)}", "Old", NOW - 600)
+    assert "cleared" not in store.light_memory()
+
+
+def test_reports_are_entries_with_their_text_in_the_details(ctx, store):
+    """A report a poster hands the light (an `event:` row) is an entry that
+    starts and ends at its time, taken once, its text read only as
+    details; a run's status line names its job."""
+    light, fe, clock = _light(store, ctx, {})
+    light.tick()
+    store.light_notice_add("event:eval", f"Full evals: 2 of 19 failed {TOKEN}", at=NOW + 5, read=True)
+    store.light_notice_add("event:run:intake-check", "The check could not run: Claude unavailable.",
+                           at=NOW + 6, read=True)
+    clock.t += 30
+    hist = light.tick()["history"]
+    assert [(e["title"], e["how"], e["level"], e["since"] == e["until"]) for e in hist] == [
+        ("A scheduled job did not run", "event", "warn", True), ("Self-test report", "event", "warn", True)]
+    assert "check for new mail" in hist[0]["line"] and "Claude" not in hist[0]["line"]
+    assert all(e["details"] for e in hist)
+    clock.t += 30
+    assert len(light.tick()["history"]) == 2  # taken once
+    d = light.details(hist[1]["key"])
+    assert d["detail"].startswith("Full evals: 2 of 19 failed") and TOKEN not in d["detail"]
+    assert store.light_notices(unread=True) == []  # a report wants no Got it
+    assert light.details("event:999") is None
+
+
+def test_the_quiet_mark_counts_what_ended_since_the_sheet_was_open(ctx, store):
+    """What came and went while he was away is `news` until he opens the
+    sheet; a notice he read himself is not; an update brings no mark."""
+    found = {}
+    light, fe, clock = _light(store, ctx, found)
+    assert light.tick()["news"] == 0 and store.light_opened() == NOW
+    found["x"] = L.Condition("x", "problem", "Tacitus stopped", "x.")
+    clock.t += 30
+    assert light.tick()["news"] == 0  # on the light: no mark needed
+    del found["x"]
+    clock.t += 30
+    store.light_notice_add("event:reconcile", "Reconcile: 3 rows.", at=clock.t, read=True)
+    s = light.tick()
+    assert s["news"] == 2 and s["level"] == "ok"
+    clock.t += 30
+    s = light.mark_seen()
+    assert s["news"] == 0 and store.light_opened() == clock.t
 
 
 def test_a_condition_inside_its_grace_does_not_show(ctx, store):
@@ -363,8 +550,10 @@ def test_the_sentinels_own_recoveries_explain_a_light_the_bot_did_not_see(ctx, s
     sentinel(ctx, [], cleared=[{"check": "service_active", "since": iso(NOW - 3000), "until": iso(NOW - 600)},
                                 {"check": "crontab_drift", "since": iso(NOW - 3000), "until": iso(NOW - 600)}])
     light, fe, clock = _light(store, ctx, {})
-    [row] = light.tick()["cleared"]
-    assert (row["id"], row["title"], row["how"]) == ("sentinel:service_active", "Tacitus stopped", "fixed")
+    [row] = light.tick()["history"]
+    assert (row["id"], row["title"], row["how"], row["until"]) == (
+        "sentinel:service_active", "Tacitus stopped", "fixed", NOW - 600)
+    assert light.tick()["history"] == [row]  # merged once, not again on each look
 
 
 def test_a_light_event_goes_out_only_when_the_summary_changes(ctx, store):
@@ -426,8 +615,19 @@ def test_marking_a_notice_read_moves_it_to_recently_cleared(ctx, store):
     assert (c["id"], c["read"], c["level"]) == (f"notice:{nid}", True, "problem")
     assert light.mark_read("sentinel:x") is None
     s = light.mark_read(f"notice:{nid}")
-    assert s["conditions"] == [] and s["cleared"][0]["how"] == "read"
+    assert s["conditions"] == [] and s["history"][0]["how"] == "read" and s["news"] == 0
     assert store.light_notices(unread=True) == []
+    assert "a web tool ran" in light.details(s["history"][0]["key"])["detail"]
+
+
+def test_a_notice_the_owner_must_read_sits_on_top_of_its_level(ctx, store):
+    found = {"w": L.Condition("drive", "warn", "Google Drive is not connected", "x.", since=NOW - 9000)}
+    light, fe, clock = _light(store, ctx, found)
+    nid = store.light_notice_add("persistence", "--- CLAUDE.md", at=NOW - 60)
+    light.sources = [("test", lambda c: list(found.values())), ("notices", L.src_notices)]
+    s = light.tick()
+    assert [c["id"] for c in s["conditions"]] == [f"notice:{nid}", "drive"]
+    assert s["conditions"][0]["read"] is True
 
 
 # ── the details: bounded, masked, owner logs only ─────────────────────
@@ -493,12 +693,16 @@ from test_web_frontend import call, make, owner  # noqa: E402
 
 class StaticLight:
     def __init__(self):
-        self.reads = []
+        self.reads, self.seen = [], 0
 
     def summary(self):
         return {"level": "warn", "line": "Plan nearly used", "conditions": [
             {"id": "usage", "level": "warn", "title": "Plan nearly used", "line": "x.", "todo": "",
-             "since": NOW, "read": False}], "cleared": [], "as_of": NOW}
+             "since": NOW, "read": False}], "history": [], "news": 0 if self.seen else 1, "as_of": NOW}
+
+    def mark_seen(self):
+        self.seen += 1
+        return self.summary()
 
     def details(self, cid):
         return {"id": cid, "detail": "d", "log": [], "log_from": ""} if cid == "usage" else None
@@ -536,6 +740,8 @@ def test_the_routes_and_who_may_open_the_details(served):
     assert owner(served, "POST", "/api/status/usage/read", {})[0] == 200
     assert served.light.reads == ["usage"]
     assert call(served, "GET", "/api/status")[0] == 401  # not the owner
+    status, _h, raw = owner(served, "POST", "/api/status/seen", {}, relay)  # opening the sheet: any device
+    assert status == 200 and json.loads(raw)["news"] == 0 and served.light.seen == 1
 
 
 def test_no_light_answers_404_and_status_is_no_channel_id(tmp_path):
@@ -558,21 +764,38 @@ def test_the_light_tag_clears_everywhere_when_the_sheet_is_seen(served, monkeypa
 
 # ── the alert routing ────────────────────────────────────────────────
 
-ROUTES = {  # docs/webchat.md, Status light: each alert kind on the web chat with debug mode off
+ROUTES = {  # docs/webchat.md, Status light: each alert kind on the web chat, in either mode
     "sentinel": "light", "boundary": "light", "plugin-integrity": "light",
     "tripwire": "light with read", "persistence": "light with read", "outbound": "light with read",
-    "outbound-check": "light with read",
+    "outbound-check": "light with read", "preferences": "light with read",
+    "eval": "history", "release-tests": "history", "reconcile": "history", "closure-signals": "history",
+    "remote-report": "history", "invite-eval": "history", "housekeeping": "history",
 }
 POSTERS = {
     "preprocessor/sentinel.py": "sentinel", "scripts/boundary-audit.py": "boundary",
     "preprocessor/plugin_registry.py": "plugin-integrity", "preprocessor/ghost_week.py": "tripwire",
     "preprocessor/persistence_digest.py": "persistence", "scripts/outbound-review.py": "outbound",
+    "scripts/preferences-digest.py": "preferences", "tests/release/run_release.py": "release-tests",
+    "preprocessor/ledger_reconcile.py": "reconcile", "preprocessor/closure_policy.py": "closure-signals",
+    "preprocessor/mail_privacy.py": "remote-report", "preprocessor/invite_eval.py": "invite-eval",
+    "preprocessor/row_housekeeping.py": "housekeeping",
 }
+# The security alerts the owner must read and mark seen (docs/SECURITY.md:
+# the sealed-mail tripwire, a protection on the web that did not hold, the
+# web requests to check, a change in the stores that steer later sessions,
+# a rule or setting that changed), and the two of them that push.
+MUST_READ = {"tripwire", "outbound", "outbound-check", "persistence", "preferences"}
+PUSHES = {"tripwire", "outbound"}
 
 
 def test_the_routing_table_names_every_kind():
     assert set(ROUTES) == set(chat_notify.LIGHT_KINDS)
-    assert {k for k, v in ROUTES.items() if v == "light with read"} == set(chat_notify.LIGHT_NOTICE_KINDS)
+    assert {k for k, v in ROUTES.items() if v == "light with read"} == set(chat_notify.LIGHT_NOTICE_KINDS) == MUST_READ
+    assert {k for k, v in ROUTES.items() if v == "history"} == set(chat_notify.LIGHT_EVENT_KINDS)
+    assert {k for k in MUST_READ if L.NOTICE_WORDS[k][4]} == PUSHES
+    assert all(L.NOTICE_WORDS[k][0] == "problem" for k in PUSHES)
+    assert set(L.EVENT_WORDS) == set(chat_notify.LIGHT_EVENT_KINDS)
+    assert "eval" in (REPO / "tests" / "evals" / "run_full_if_changed.sh").read_text().split("light=")[1][:8]
 
 
 @pytest.mark.parametrize("path,kind", sorted(POSTERS.items()))
@@ -618,16 +841,41 @@ def _texts(store, cid):
 def test_with_debug_mode_off_the_light_carries_each_alert_and_keeps_the_notices(web, capsys):
     web.store.light_mark()
     for kind in chat_notify.LIGHT_KINDS:
-        assert chat_notify.post("health", f"{kind} report", light=kind, _bypass_quiet=True) is True
+        assert chat_notify.post("health", f"{kind} words", light=kind, _bypass_quiet=True) is True
     assert _texts(web.store, "main") == [] and _texts(web.store, "r5") == []
     kept = web.store.light_notices()
     assert sorted(n["kind"] for n in kept) == sorted(chat_notify.LIGHT_NOTICE_KINDS)
-    assert {n["text"] for n in kept} == {f"{k} report" for k in chat_notify.LIGHT_NOTICE_KINDS}
+    assert {n["text"] for n in kept} == {f"{k} words" for k in chat_notify.LIGHT_NOTICE_KINDS}
+    events = web.store.light_events_since(0)
+    assert sorted(e["kind"] for e in events) == sorted(f"event:{k}" for k in chat_notify.LIGHT_EVENT_KINDS)
     out = capsys.readouterr().out
-    assert out.count("[status light]") == len(chat_notify.LIGHT_KINDS) and "report" not in out
-    # the preference digest names no kind: it still posts, in Ask Tacitus while the room is hidden
+    assert out.count("[status light]") == len(chat_notify.LIGHT_KINDS) and "words" not in out
+    # a diagnostic report while debug mode is off: no post, no entry, as before
+    assert chat_notify.post("health", "Reconcile: 3 rows.", diagnostic=True, light="reconcile")
+    assert len(web.store.light_events_since(0)) == len(events)
+    # an alert under the health key that names no kind: a notice to read, never Ask Tacitus
     assert chat_notify.post("health", "A rule was added.", _bypass_quiet=True)
-    assert _texts(web.store, "main") == ["A rule was added."]
+    assert _texts(web.store, "main") == [] and web.store.light_notices()[-1]["kind"] == chat_notify.LIGHT_UNNAMED
+
+
+def test_a_runs_status_line_is_a_history_entry_not_a_post(web):
+    """A scheduled run that posted a status line in place of its work
+    (run-agent.sh, notice run:<job>) is an entry in the history; its job's
+    condition comes from the record of scheduled runs as before."""
+    web.store.light_mark()
+    assert chat_notify.post("ea-assistant", "The check could not run: Claude is unavailable.",
+                            notice="run:scheduling-check", _bypass_quiet=True)
+    assert _texts(web.store, "main") == []
+    [e] = web.store.light_events_since(0)
+    assert e["kind"] == "event:run:scheduling-check"
+    assert L._event_words("run:scheduling-check")[2] == \
+        "Tacitus's check for meeting requests could not do its work this time."
+
+
+def test_with_the_light_not_running_a_runs_status_line_posts_as_before(web):
+    assert chat_notify.post("ea-assistant", "The check could not run.", notice="run:scheduling-check",
+                            _bypass_quiet=True)
+    assert _texts(web.store, "main") == ["The check could not run."]
 
 
 def test_an_alert_posts_when_the_light_is_not_running(web):
@@ -636,13 +884,19 @@ def test_an_alert_posts_when_the_light_is_not_running(web):
     assert web.store.light_notices() == []
 
 
-def test_with_debug_mode_on_the_health_room_gets_every_alert(web):
+def test_with_debug_mode_on_the_light_carries_each_alert_and_the_health_room_logs_it(web):
+    """Debug mode no longer turns the light off: each alert is on the light
+    (a notice still waits for Got it), a report is an entry, and the
+    health room gets each one as written, the log; Ask Tacitus gets none."""
     web.block(debug=True)
     web.store.light_mark()
     assert chat_notify.post("health", "A safety check failed.", light="boundary", _bypass_quiet=True)
     assert chat_notify.post("health", "A web check failed.", light="outbound", _bypass_quiet=True)
-    assert sorted(_texts(web.store, "r5")) == ["A safety check failed.", "A web check failed."]
-    assert web.store.light_notices() == []
+    assert chat_notify.post("health", "Reconcile: 3 rows.", diagnostic=True, light="reconcile")
+    assert sorted(_texts(web.store, "r5")) == ["A safety check failed.", "A web check failed.", "Reconcile: 3 rows."]
+    assert [n["kind"] for n in web.store.light_notices()] == ["outbound"]
+    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:reconcile"]
+    assert _texts(web.store, "main") == []
 
 
 def test_on_slack_nothing_changes(web, monkeypatch):
