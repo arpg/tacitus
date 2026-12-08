@@ -688,11 +688,19 @@ def _light(kind: str, text: str) -> bool:
 def _health_log(text: str) -> None:
     """In debug mode, an alert the light carries also goes to the health
     room as it was written: the room is the log (docs/webchat.md, Debug
-    mode). Nothing while debug mode is off or no health room is set up."""
-    if not diagnostics_on() or not _web_target(HEALTH_KEY):
+    mode). Nothing while debug mode is off, or where the health key names
+    no room of its own (the EA channel named for it gets no system post)."""
+    target = _web_target(HEALTH_KEY)
+    if not diagnostics_on() or not target:
         return
-    parts = [p.strip() for p in text.split(SPLIT_MARKER) if p.strip()] or [text]
-    _send_web(HEALTH_KEY, parts, channel=_web_target(HEALTH_KEY))
+    try:
+        fe = _web_sender()
+        rooms = fe.diagnostic_channels() if fe is not None else set()
+    except Exception:
+        return
+    if target in rooms:
+        parts = [p.strip() for p in text.split(SPLIT_MARKER) if p.strip()] or [text]
+        _send_web(HEALTH_KEY, parts, channel=target)
 
 
 def _health_hidden() -> bool:

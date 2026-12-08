@@ -927,6 +927,16 @@ def test_with_debug_mode_on_the_light_carries_each_alert_and_the_health_room_log
     assert light.mark_read(s["conditions"][0]["id"])["history"][0]["how"] == "read"
 
 
+def test_the_ea_channel_named_for_health_gets_no_log_in_debug_mode(web):
+    web.store.upsert_channel("main", "ea", "main")
+    chat_notify._ROOM_FE.clear()
+    _write(web.private / "chat.json", {"frontend": "web", "diagnostics": True,
+                                       "web": {"port": 0, "notify": {"health": {"channel": "main"}}}})
+    web.store.light_mark()
+    assert chat_notify.post("health", "A safety check failed.", light="boundary", _bypass_quiet=True)
+    assert _texts(web.store, "main") == []
+
+
 def test_on_slack_nothing_changes(web, monkeypatch):
     web.block(frontend="slack")
     sent = []
