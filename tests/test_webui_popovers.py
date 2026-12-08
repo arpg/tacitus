@@ -79,6 +79,7 @@ def _popovers(page, stub, size):
         ("to read's menu", click(".h-read-menu", home), "#room-menu[open]", ".h-read-menu", True),
         ("settings", click("#open-settings", home), "#settings[open]", "#open-settings", True),
         ("find", click("#search-open", home), "#find[open]", "#search-open", False),
+        ("the status sheet with its history", click("#light-nav", home), "#status[open]", "#light-nav", True),
         ("later on a home item", later, ".h-block[data-ref='item:deadline-w1'] .h-in > *",
          ".h-block[data-ref='item:deadline-w1'] .h-choices button:has-text('Later') >> nth=-1", False),
     ]

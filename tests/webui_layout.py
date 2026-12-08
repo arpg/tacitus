@@ -7,7 +7,8 @@ class, at every window size the app meets.
   - overlap: two controls a person can see (buttons, links, fields,
     options, toggles) never share pixels, and no control is partly under
     another element, save one that scrolls under an overlay above its
-    scroller (the conversation under its header, a list under a popover);
+    scroller (the conversation under its header, a list under a popover)
+    or under its scroller's own sticky header (a dialog's title bar);
   - clipped: a control is cut by its scroll container only along an axis
     that container scrolls and has room to show it (a row of chips that
     scrolls sideways may cut a chip at its end; a row a chip is taller
@@ -26,7 +27,8 @@ class, at every window size the app meets.
 owner's foldable among them) and the keyboard-up sizes of the short-screen
 tests. `open_app` opens the app at one of them on made-up data that
 reaches the edges: thirty projects, one with a long name, a topic with a
-long title, a long reply, a mail digest. Made-up data only.
+long title, a long reply, a mail digest, and a status light with a
+warning, a notice to read and a long history (status_summary). Made-up data only.
 """
 from __future__ import annotations
 
@@ -54,6 +56,41 @@ LONG_TITLE = ("Plan the spring review with every session, room, speaker and coff
               "long line so the header has to cut it somewhere")
 LONG_ASK = "Summarise the field notes"
 PROJECTS = [f"Project {i:02d}" for i in range(1, 29)] + [LONG_PROJECT]
+
+
+def status_summary():
+    """The status light's summary at the edges: a warning, a notice to read
+    with Got it, and two weeks of history (an entry still so, reports with
+    their details, entries with changes, long words), as the bot sends it."""
+    import time
+    now = time.time()
+    hist = [{"key": f"mail-service@{int(now - 7200)}", "id": "mail-service", "level": "warn",
+             "title": "Outlook is not answering", "line": "Outlook is not answering, so mail is not read for now.",
+             "since": now - 7200, "until": None, "how": "", "details": True,
+             "changes": [{"at": now - 3600, "what": "back", "level": "warn", "title": "Outlook is not answering"}]}]
+    for i in range(1, 25):
+        at = now - i * 13 * 3600
+        if i % 3 == 0:
+            hist.append({"key": f"event:{i}", "id": f"event:{i}", "level": "info", "title": "Nightly look at open items",
+                         "line": "Tacitus went through the open items overnight.", "since": at, "until": at,
+                         "how": "event", "changes": [], "details": True})
+        else:
+            hist.append({"key": f"service:x@{int(at)}", "id": "service:x", "level": "problem" if i % 2 else "warn",
+                         "title": "A service that keeps a rather long name is not answering at all",
+                         "line": "One of the services Tacitus uses is not answering.", "since": at - 5400, "until": at,
+                         "how": "read" if i % 5 == 0 else "fixed", "details": i % 4 == 0,
+                         "changes": [{"at": at - 3600, "what": "changed", "level": "problem",
+                                      "title": "A service that keeps a rather long name stopped answering"}]})
+    conds = [{"id": "notice:9", "level": "warn", "title": "Your rules changed",
+              "line": "A standing rule or a setting that guides Tacitus changed since yesterday.",
+              "todo": "Read the list. If you did not ask for a change, tell Tacitus to undo it. Tap Got it once you have looked.",
+              "since": now - 1800, "read": True},
+             {"id": "mail-service", "level": "warn", "title": "Outlook is not answering",
+              "line": "Outlook is not answering, so mail is not read for now.",
+              "todo": "Nothing to do. Tacitus keeps trying, and the light turns green when Outlook answers again.",
+              "since": now - 7200, "read": False}]
+    return {"level": "warn", "line": "2 things need a look", "conditions": conds, "history": hist, "news": 1,
+            "as_of": now}
 
 
 # The font a run draws with, for a layout another machine's fonts break (os.environ WEBUI_FONT).
@@ -100,6 +137,7 @@ def open_app(app, size, scheme="light", **kw):
     ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if touch(size) else {})}
     kw.setdefault("home", F.payload("normal", dm=W.DM, main=W.MAIN))
     kw.setdefault("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+    kw.setdefault("status", status_summary())
     font = os.environ.get("WEBUI_FONT")  # another machine's font (CI's is wider): WEBUI_FONT="DejaVu Sans"
     if font:
         ctx["bypass_csp"] = True
@@ -145,6 +183,22 @@ def keyboard_up(page, size, field="#text") -> None:
     page.set_viewport_size({"width": w, "height": kb})
     page.evaluate(f"__vv.height = {kb}; __vv.dispatchEvent(new Event('resize'))")
     wait_for(lambda: "kb" in page.evaluate("document.body.className").split())  # a pane's field takes the pane whole too
+    settled(page)
+
+
+def status_sheet(page, stub=None, deep: bool = False) -> None:
+    """The status sheet open on its history: with `deep`, scrolled to its
+    middle with a report's Details open (its text the stub's)."""
+    if stub is not None:
+        stub.status_details["event:12"] = {"id": "event:12", "log": [], "log_from": "",
+                                           "detail": "Reconcile: 12 rows in 3 groups; 2 notes rewritten.\n" * 6}
+    page.click("#light-nav")
+    page.wait_for_selector("#status[open] #status-history-list > li")
+    if deep:
+        item = page.locator("#status-history-list > li[data-key='event:12']")
+        item.scroll_into_view_if_needed()
+        item.locator("summary").click()
+        page.wait_for_selector("#status-history-list > li[data-key='event:12'] details[open]")
     settled(page)
 
 
@@ -218,6 +272,8 @@ RULES = r"""() => {
   const fill = (el) => parse(cs(el).backgroundColor);
   const under = (el) => { for (let a = el; a; a = a.parentElement) { const f = fill(a); if (f[3] >= 0.98) return f; } return [255, 255, 255, 1]; };
   const opaque = (el) => fill(el)[3] >= 0.98 || cs(el).backgroundImage !== 'none';
+  // In a sticky box inside the scroller `sc`: its own header, which what scrolls in `sc` passes under.
+  const stuckIn = (el, sc) => { for (let a = el; a && a !== sc; a = a.parentElement) if (cs(a).position === 'sticky') return true; return false; };
 
   // The controls a person can see, each with the part of it the screen shows and what covers it.
   const controls = [];
@@ -258,7 +314,7 @@ RULES = r"""() => {
     cuts.forEach((m) => say('clipped', m));
     controls.push({ el, vis, sc });
     for (const hit of over) {
-      if (sc && !sc.contains(hit)) continue; // it scrolls under an overlay above its scroller
+      if (sc && (!sc.contains(hit) || stuckIn(hit, sc))) continue; // it scrolls under an overlay above its scroller, or under its header
       const who = hit.closest(CONTROLS) || hit;
       say('overlap', `${label(el)} is partly under ${label(who)}`);
     }
@@ -269,6 +325,7 @@ RULES = r"""() => {
     const c = cut(a.vis, b.vis);
     if (c.r - c.l <= 2 || c.b - c.t <= 2) continue;
     if ((a.sc && !a.sc.contains(b.el)) || (b.sc && !b.sc.contains(a.el))) continue;
+    if (a.sc && a.sc === b.sc && stuckIn(a.el, a.sc) !== stuckIn(b.el, b.sc)) continue; // one scrolls under the other's header
     say('overlap', `${label(a.el)} and ${label(b.el)} share pixels`);
   }
 
@@ -309,7 +366,9 @@ RULES = r"""() => {
     if (!opaque(p) && !(p.children.length === 1 && opaque(p.children[0]))) say('popover', `${label(p)} is see-through`);
     let parts = [...p.children];
     if (parts.length === 1 && parts[0].children.length > 1) parts = [...parts[0].children];
-    parts = parts.filter((c) => seen(c) && !c.hidden && !['absolute', 'fixed'].includes(cs(c).position) && !none(R(c), 1));
+    // A sticky header over a popover that scrolls is an overlay (the rule above checks it is opaque), not a part beside the rest.
+    parts = parts.filter((c) => seen(c) && !c.hidden && !['absolute', 'fixed'].includes(cs(c).position)
+      && !(cs(c).position === 'sticky' && scrollsOn(p, 'y')) && !none(R(c), 1));
     const pin = inner(p);
     for (let i = 0; i < parts.length; i++) {
       const a = R(parts[i]);

@@ -1,0 +1,3 @@
+# The status light holds the system's alerts with a history (docs/webchat.md, Status light, History), and the health room is no project (Debug mode).
+
++30   the history in the status sheet (each entry's words, since when and still so, how long and how it ended, a report's line, its last changes, its Details on the owner's network), the quiet mark on the light and its end when the sheet opens, Open the health room in debug mode, and the health room left out of the colours, Everything, the explorer, the counts and Find in any mode

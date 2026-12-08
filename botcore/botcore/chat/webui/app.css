@@ -987,8 +987,9 @@ button.chip { cursor: pointer; }
 /* The status light (docs/webchat.md, Status light): a shape per level as well as a colour, calm while all
    is good, its words in a tooltip; one at a time: in the menu's column on a wide screen, in the list's bar
    below that, in a conversation's bar on a phone only when something needs a look. The sheet: a block per
-   condition, its edge in the level's colour, its details folded; then what cleared in the last day. */
-.lv-ok { color: var(--ok); } .lv-warn { color: var(--warn); } .lv-problem { color: var(--danger); } .lv-unknown { color: var(--muted); }
+   condition, its edge in the level's colour, its details folded; then the history, a past entry faded. A quiet
+   dot on the light (never a red badge) while the history has entries the sheet has not shown. */
+.lv-ok { color: var(--ok); } .lv-warn { color: var(--warn); } .lv-problem { color: var(--danger); } .lv-unknown, .lv-info { color: var(--muted); }
 :is(.light-btn, .lv) svg :is(.ring, .ink) { fill: none; stroke: currentColor; stroke-width: 1.8; }
 :is(.light-btn, .lv) svg .fill { fill: currentColor; stroke: currentColor; stroke-width: 1.2; }
 :is(.light-btn, .lv) svg .mark { fill: var(--panel); stroke: var(--panel); stroke-width: 2.2; }
@@ -996,6 +997,9 @@ button.chip { cursor: pointer; }
 .light-btn.lv-ok svg { opacity: .75; }
 .live.folded { display: none; } /* the light carries the connection */
 .light-btn.wait svg { animation: pulse 1.4s ease-in-out infinite; }
+.light-btn.news { position: relative; }
+.light-btn.news::after { content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
 .lv { display: inline-flex; flex: none; } .lv svg { width: 18px; height: 18px; fill: none; }
 .light-wrap { position: relative; display: inline-flex; flex: none; }
 .light-tip { display: none; position: absolute; top: calc(100% + 2px); right: 0; z-index: 6; width: max-content;
@@ -1003,7 +1007,7 @@ button.chip { cursor: pointer; }
   border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow); font-size: 14px; pointer-events: none; }
 .light-tip > span:not(.s-key) { display: flex; align-items: center; gap: 6px; }
 .light-tip p { margin: 0; max-width: 260px; }
-.light-tip .s-key, .cond .s-key, #status-cleared-list .s-key { font-size: 13px; color: var(--muted); }
+.light-tip .s-key, .cond .s-key, #status-history-list .s-key { font-size: 13px; color: var(--muted); }
 @media (hover: hover) { .light-btn:hover + .light-tip { display: grid; } }
 .light-btn:focus-visible + .light-tip { display: grid; }
 #light-nav { width: 36px; height: 36px; }
@@ -1018,9 +1022,14 @@ button.chip { cursor: pointer; }
 .cond summary { padding-block: 6px; color: var(--accent); font-weight: 600; cursor: pointer; }
 .cond-more pre { margin: 0; max-height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cond-more .btn { justify-self: start; }
-#status-cleared-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-#status-cleared-list li { display: flex; align-items: flex-start; gap: 8px; }
-@media (pointer: coarse) { #light-nav { width: 44px; height: 44px; } .cond summary { padding-block: 13px; } .cond-acts .btn { min-height: 44px; } }
+#status-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+#status-history-list li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+#status-history-list li > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+#status-history-list li.past > .lv { opacity: .6; }
+#status-history-list summary { padding-block: 4px; color: var(--accent); font-weight: 600; cursor: pointer; }
+#status-health { justify-self: start; }
+#status { scroll-padding-block: 64px 16px; } /* what scrolls into view keeps clear of the sticky header */
+@media (pointer: coarse) { #light-nav { width: 44px; height: 44px; } :is(.cond, #status-history-list) summary { padding-block: 13px; } :is(.cond-acts .btn, #status-health) { min-height: 44px; } }
 @media (min-width: 600px) { #status { width: min(calc(100% - 32px), 480px); } }
 
 /* Home: the screen the app opens on. The greeting, then cards: the day's

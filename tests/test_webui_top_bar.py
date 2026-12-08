@@ -9,6 +9,7 @@ tests/test_webui.py holds the checks that need no browser.
 """
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -65,15 +66,17 @@ def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
     wait_for(lambda: errors, equals=["Failed to load resource: the server responded with a status of 502 (Bad Gateway)"] * 3)
 
 
-def test_debug_mode_off_leaves_the_health_room_out_and_the_switch_brings_it_back(app):
-    """With debug mode off the bot marks the health room hidden: the top bar
-    leaves its colour out, and its unread report adds nothing to the title. The
-    Debug mode switch in the Settings menu shows the bot's answer when the
-    menu opens and saves at once; the bot's `channel` event then shows the
-    room, and turning the switch off hides it again."""
+def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_status_sheet(app):
+    """The health room is no project: in either mode the top bar leaves its
+    colour out, and its unread report adds nothing to the title. The Debug
+    mode switch in the Settings menu shows the bot's answer when the menu
+    opens and saves at once; with it on, the status sheet offers Open the
+    health room, which opens the room's list; turning the switch off takes
+    the offer away again."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = app(debug=False)
+    status = {"level": "ok", "line": "All good", "conditions": [], "history": [], "news": 0, "as_of": time.time()}
+    page, stub, errors = app(debug=False, status=status)
     page.wait_for_selector("html[data-placed]", state="attached")
     room = page.locator(f'#channel-list .chip[data-room="{W.HEALTH}"]')
     expect(page.locator("#channel-list .chip .c-name").first).to_be_visible()
@@ -89,18 +92,30 @@ def test_debug_mode_off_leaves_the_health_room_out_and_the_switch_brings_it_back
     row.click()
     expect(box).to_be_checked()  # at the click, before the save reaches the bot
     wait_for(lambda: stub.debug_posts == [{"on": True}])
-    expect(room).to_have_count(1)
-    expect(room.locator(".c-name")).to_have_text("health")
-    expect(page).to_have_title(f"({before + 1}) Tacitus")
     expect(box).to_be_enabled()  # the save answered: a tap before then is one the switch ignores
+    expect(room).to_have_count(0)  # still no colour, and no count in the title
+    expect(page).to_have_title(f"({before}) Tacitus" if before else "Tacitus")
+    page.locator("#settings-close").click()
+    page.locator("#light-nav").click()
+    offer = page.locator("#status-health")
+    expect(offer).to_be_visible()
+    offer.click()
+    expect(page.locator("#status")).to_be_hidden()
+    expect(page).to_have_url(re.compile(f"#/{W.HEALTH}$"))
+    expect(page.locator("#messages")).to_contain_text("Reconcile: 12 rows in 3 groups.")
+    expect(room).to_have_count(0)
+    page.locator("#open-settings").click()
     row.click()
     expect(box).not_to_be_checked()
     wait_for(lambda: stub.debug_posts[-1] == {"on": False})
+    page.locator("#settings-close").click()
+    page.locator("#light-nav").click()
+    expect(page.locator("#status-health")).to_be_hidden()
+    page.keyboard.press("Escape")
     expect(room).to_have_count(0)
     expect(page).to_have_title(f"({before}) Tacitus" if before else "Tacitus")
     # the menu opened again reads the switch from the bot
     stub.debug = True
-    page.locator("#settings-close").click()
     page.locator("#open-settings").click()
     expect(box).to_be_checked()
     assert not errors, errors
