@@ -1409,7 +1409,7 @@ function hold(ref, done, m = null) {
   clearTimeout(spot.ends);
   spot.done = done; // an answer that never comes lets go once a turn's window is past
   spot.busy = !done;
-  if (done) Object.assign(spot, { back: false, undo: '', card: true, said: plainLine((m && m.text) || '') || 'Done.' });
+  if (done) Object.assign(spot, { back: false, undo: '', card: true, said: plainLine(String((m && m.text) || '').replace(/^\s*:[a-z0-9_+-]+:\s*/, '')) || 'Done.' });
   spot.ends = setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, done ? SETTLE_MS : 180000);
   drawItem(ref);
 }
@@ -1849,7 +1849,7 @@ const ready = (x) => Boolean(x && x.deeper && x.deeper.state === 'ready' && !x.d
 const undoLeft = (until) => { const ms = until * 1000 - Date.now(); return ms > 0 && ms <= 60000 ? ms : S.undoMs; };
 const undoWords = (end) => `${Math.max(0, Math.ceil((end - Date.now()) / 1000))} seconds to undo`;
 const undoTick = () => { S.undoTick = S.undoTick || setInterval(() => { // the seconds left, on each card that offers Undo
-  const on = document.querySelectorAll('#thread-list [data-end], #item [data-end]');
+  const on = document.querySelectorAll('[data-end]'); // on a row and in its thread
   on.forEach((el) => { el.textContent = undoWords(Number(el.dataset.end)); });
   if (!on.length) S.undoTick = clearInterval(S.undoTick);
 }, 1000); };

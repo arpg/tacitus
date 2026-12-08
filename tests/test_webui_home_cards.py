@@ -274,7 +274,7 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     not_needed = reply.locator(".h-choices").get_by_role("button", name="No reply needed")
     not_needed.scroll_into_view_if_needed()  # in view: no scroll of the browser's own before the tap
     settled(page)
-    top = page.evaluate("$('thread-list').scrollTop")  # settled: the list under the thread, no read on its way
+    top = page.evaluate("$('thread-list').scrollTop")  # the list under the thread, where it stays
     stub.clock_offset = -26
     not_needed.click()
     wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)
