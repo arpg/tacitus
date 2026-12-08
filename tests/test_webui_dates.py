@@ -195,19 +195,12 @@ def test_a_redraw_keeps_the_open_day_control_its_day_and_a_failed_press_keeps_th
     assert not errors, errors
 
 
-class FocusLost(Exception):
-    """The known fault below: the topic's redraw took the focus from the day field."""
-
-
-@pytest.mark.xfail(strict=True, raises=FocusLost,
-                   reason="known web app fault: renderThread draws every message anew, the focused field's too")
 def test_a_redraw_of_the_topic_keeps_the_focus_on_the_open_day_field(app):
     """Back in a topic seen before, the page draws it at once from its own
     copy and reads it again. A tap on Yes, by another date before that read
-    is in opens the field with the focus; the read's redraw keeps the control
-    open with its day (by place, S.days) but draws the card anew, so the
-    field a person is in goes and the focus falls to the page. Only the
-    focus check raises FocusLost; any other step that fails fails the test."""
+    is in opens the field with the focus; the read's redraw keeps the card a
+    person is using as it is (the message unchanged), so the control stays
+    open with its day and the field keeps the focus."""
     from playwright.sync_api import expect
     page, stub, errors = started(app, context=CLOCK)
     m = decision(stub)
@@ -223,9 +216,8 @@ def test_a_redraw_of_the_topic_keeps_the_focus_on_the_open_day_field(app):
     settled(page)                             # the read is in and drawn
     expect(field).to_be_visible()
     expect(field).to_have_value(PROPOSED.isoformat())
+    expect(field).to_be_focused()
     assert not errors, errors
-    if not field.evaluate("(el) => el === document.activeElement"):
-        raise FocusLost(page.evaluate("document.activeElement.tagName"))
 
 
 def test_the_lock_marks_only_a_card_whose_press_passes_the_confirmation_gate(app):

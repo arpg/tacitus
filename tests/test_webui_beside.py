@@ -9,6 +9,7 @@ a folded phone) and a computer's, in light and dark. Made-up data only."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, echoed, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, echoed, settled, stub_factory, wait_for,
 )
 
 WIDTHS = {382: 800, 594: 820, 669: 820, 951: 700, 1280: 820}
@@ -236,7 +237,9 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     page.fill("#room-name", "Spring workshop")
     page.click("#room-open")
     wait_for(lambda: stub.posts[-1]["text"], equals="open a room for Spring workshop")
-    expect(page.locator("#channel-list .chip.room", has_text="Spring workshop")).to_be_visible(timeout=10000)  # its project, once bound
+    chip = page.locator("#channel-list .chip.room", has_text=re.compile(r"^Spring"))  # its project, once bound
+    expect(chip).to_be_visible(timeout=10000)
+    wait_for(lambda: "Spring workshop" in (chip.text_content(), chip.get_attribute("title")))  # its first words whole on a phone
     assert not errors, errors
 
 
@@ -286,12 +289,12 @@ def test_a_request_s_card_opens_in_place_on_home_and_sends_from_there(app, width
     href = f"#/{W.DM}/{card['thread_key']}/{card['id']}"
     p["left"][0]["href"] = href
     stub.set_home(p)
-    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}
+    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}
     wait_for(lambda: page.evaluate("S.home.left[0].href"), equals=href)  # Home read again after its event, a moment later
     first = page.locator(".h-main .h-block").first
     first.locator(".h-item").click()
     expect(first.locator(".h-req .card")).to_contain_text("Send this reply?")
-    expect(first.get_by_role("link", name="Open its card")).to_have_count(0)
+    expect(first.get_by_role("link", name="Open the card")).to_have_count(0)
     first.locator(".h-req .card").get_by_role("button", name="Send").click()
     wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["send"])
     first.locator(".h-item").click()

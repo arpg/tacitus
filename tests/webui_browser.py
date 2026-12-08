@@ -606,6 +606,14 @@ def request_home(app, size="desktop", workers=True):
                home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
 
 
+def card_block(stub, card) -> dict:
+    """{"req": the card's block as the bot gives it} (the stub's own Action
+    requests), which a request item's read carries; {} when it lists none."""
+    got = stub.requests()
+    block = next((r for r in got["waiting"] + got["done"] if r["id"] == card["id"]), None)
+    return {"req": block} if block else {}
+
+
 def open_on_home(page, stub, card):
     """Home's first item names `card`, as the bot's Home lists a request that waits, and is opened: the card in place."""
     from playwright.sync_api import expect
@@ -615,7 +623,7 @@ def open_on_home(page, stub, card):
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
     p["left"][0]["href"] = href
     stub.set_home(p)
-    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}
+    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}
     item = page.locator(".h-main .h-block").first
     expect(item.locator(".h-item")).to_be_visible()
     wait_for(lambda: page.evaluate(f"Boolean(reqOf({href!r}))"))

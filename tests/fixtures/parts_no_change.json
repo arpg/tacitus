@@ -1322,7 +1322,7 @@
    "brief": {
     "asked": "",
     "due": "",
-    "next": "Nothing on its own. Start it when you are ready.",
+    "next": "",
     "standing": [
      "You set it aside yesterday.",
      "It comes back in a week."
@@ -1383,7 +1383,7 @@
    "brief": {
     "asked": "",
     "due": "",
-    "next": "Nothing on its own. Start it when you are ready.",
+    "next": "",
     "standing": [
      "You set it aside yesterday.",
      "It comes back in a week, or sooner if new mail arrives.",

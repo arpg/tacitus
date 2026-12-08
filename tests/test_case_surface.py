@@ -759,7 +759,7 @@ def test_home_opens_a_case_item_and_its_choice_runs_the_case_hook(monkeypatch, t
     assert it["kind"] == "case" and it["label"] == "Review"
     assert it["brief"]["what"] == "Paper review for Pat Lee."
     # no card of its own in Action requests (one list, or none up yet): no
-    # Open its card, a button that would lead nowhere
+    # Open the card, a button that would lead nowhere
     assert [c["id"] for c in it["choices"]] == ["case:draft", "case:date_pick", "start"]
     f = I.find(src, "case:rv-1")
     f.item["href"] = "#/dm/t1/m1"

@@ -111,7 +111,10 @@ def test_the_renderers_build_elements_and_keep_text_as_text(app):
     wait_for(lambda: page.evaluate("clean('a\u202eb\u200bc')"), equals="a[U+202E]b[U+200B]c")
     family = "\U0001f468\u200d\U0001f469"
     wait_for(lambda: page.evaluate("(s) => clean(s)", family), equals=family)
-    wait_for(lambda: page.evaluate("oneLine('x'.repeat(400), 300)").endswith("[cut: 132 more characters]"))
+    # A long line ends on a word with an ellipsis; the bot's cut marker reads as the ellipsis too: never "[cut: ...]".
+    wait_for(lambda: page.evaluate("oneLine('x'.repeat(400), 300)"), equals="x" * 299 + "\u2026")
+    wait_for(lambda: page.evaluate("oneLine('word '.repeat(80), 60)"), equals=("word " * 11).strip() + "\u2026")
+    wait_for(lambda: page.evaluate("oneLine('Seeing through whiteo [cut: 60 more characters]', 300)"), equals="Seeing through\u2026")
     assert not errors, errors
 
 

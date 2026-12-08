@@ -923,7 +923,7 @@ def _next(f: Found, src=None) -> str:
             return "Find times on your calendar once you start it."
         if work in ITEM_WORK_NEXT:
             return ITEM_WORK_NEXT[work]
-        return "Nothing on its own. Start it when you are ready."
+        return ""  # nothing it does on its own: no line that says so
     return ""
 
 

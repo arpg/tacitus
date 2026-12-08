@@ -122,7 +122,7 @@ def test_a_cancel_shows_on_the_card_and_the_question_comes_under_it(app):
     assert not errors, errors
 
 
-def test_home_lists_the_card_with_a_link_to_its_conversation(app):
+def test_home_shows_the_card_in_its_item_with_a_link_to_its_conversation(app):
     from playwright.sync_api import expect
     held: dict = {}
 
@@ -147,8 +147,10 @@ def test_home_lists_the_card_with_a_link_to_its_conversation(app):
     block = page.locator(f".h-block[data-ref='request:{held['card']['id']}']")
     expect(block.locator(".h-label")).to_have_text("Send email")
     block.locator("> button").click()
-    link = block.locator("[data-part='choices'] a.btn")
-    expect(link).to_have_text("Open it in its conversation")
+    expect(block.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send", "Cancel"])  # the card, in its item
+    expect(block.locator("[data-part='choices'] .btn")).to_have_count(0)
+    link = block.locator("[data-part='req'] a.req-from")  # and where it lives
+    expect(link).to_have_text("Open the conversation")
     expect(link).to_have_attribute(
         "href", f"#/{quote(W.MAIN, safe='')}/{held['ask']['thread_key']}/{held['card']['id']}")
     link.click()

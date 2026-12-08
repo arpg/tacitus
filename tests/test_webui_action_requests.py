@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, open_on_home, open_thread, reply_quiet,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, card_block, open_on_home, open_thread, reply_quiet,
     request_home, settled, stub_factory, wait_for,
 )
 
@@ -83,7 +83,7 @@ def test_a_request_opens_in_its_home_item_as_the_card_is_with_its_own_buttons(ap
     expect(card.locator(".card-actions button")).to_have_text([re.compile("Send$"), re.compile("Edit$"), "Cancel"])
     wait_for(lambda: [card.locator(".card-actions button").nth(i).get_attribute("data-action") for i in range(3)],
              equals=["approve_send", "edit_draft", "cancel_send"])  # the card's own buttons
-    expect(item.get_by_role("link", name="Open its card")).to_have_count(0)
+    expect(item.get_by_role("link", name="Open the card")).to_have_count(0)
     if size == "phone":
         settled(page)
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
@@ -269,7 +269,7 @@ def test_a_send_on_its_way_keeps_its_card_through_a_redraw_and_goes_once(app):
     p["left"][0]["href"], p["left"][3]["href"] = href[over["id"]], href[calm["id"]]
     stub.set_home(p)
     for ref, m in (("request:w41", over), ("request:w42", calm)):
-        stub.items[ref] = {**stub.real.item(ref), "goto": href[m["id"]]}
+        stub.items[ref] = {**stub.real.item(ref), "goto": href[m["id"]], **card_block(stub, m)}
     wait_for(lambda: page.evaluate(f"Boolean(reqOf({href[calm['id']]!r}))"))
     item = page.locator('.h-main .h-block[data-ref="request:w42"]')
     item.locator(".h-item").click()

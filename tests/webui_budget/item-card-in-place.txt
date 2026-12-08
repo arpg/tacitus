@@ -1,0 +1,6 @@
+# A Home item that waits for a tap shows its card in place (docs/webchat.md, Home items, "A card in its item"), and the view around an open item is cleaned.
+
++60  the card from the item's own read (reqFor, the list's copy where newer), a card that lives in its conversation too, a card's change merged into the open item at once (reqNews), the item held in place while its press is worked on and a moment after its answer (hold), its status line in place, Open the card to the card's thread, the list read again after a failed read and on the stream's return
++28  a redraw keeps the field a person is using (heldMsg, keeps, keepField: the message unchanged kept as it is, a field drawn anew given its words, its cursor and the focus back) in a conversation, its rows, Home and an open item
++10  no cut marker on the screen (unCut, oneLine on a word with an ellipsis), a chip's long name in its first words whole (wordFit)
++10  around an open item: the bar at Home's foot a thin handle (itemOpen and its styles), Give a file as Home's first row, the quick briefing without what the head says (shownBrief), the note box's words per kind, no Claude or Done on a digest
