@@ -797,6 +797,9 @@ async function act(msg, body, box) {
   controls.forEach((c) => { c.disabled = true; });
   note.textContent = 'Working...';
   box.dataset.acting = ''; // on its way: a redraw keeps this card as it is (drawItem, renderThread)
+  // The item it is pressed from, known before the press goes: the answer can come by the stream before the reply does.
+  const ref = (box.closest('[data-item]') || {}).dataset?.item || (box.closest('.h-block') || {}).dataset?.ref || (box.closest('#item') ? S.item : '');
+  if (ref) S.pressed.set(msg.id, ref);
   try {
     // A send with a passkey installed: the first answer is the request to
     // sign (428); the tap goes again with the device's answer. A device
@@ -838,12 +841,12 @@ async function act(msg, body, box) {
     }
     if (r && r.pass) passSet(r.pass);
     say(`Received. The card updates when ${B.assistant} answers.`);
-    const ref = (box.closest('[data-item]') || {}).dataset?.item || (box.closest('.h-block') || {}).dataset?.ref || (box.closest('#item') ? S.item : '');
-    if (ref) { S.pressed.set(msg.id, ref); hold(ref, false); } // its row shows Working until the answer, then leaves (reqNews)
+    if (ref) hold(ref, false); // its row shows Working until the answer, then leaves (reqNews; an answer first holds)
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
     if (w && w.modal) { say(''); openModal(r.trigger, w.modal); }
   } catch (e) { // a refusal the bot words (a day out of its range) in its own words
+    S.pressed.delete(msg.id);
     say(e.status === 403 && T.relay ? noCards() : e.status === 400 ? e.message : `Nothing was done: ${e.message}`);
   } finally {
     controls.forEach((c) => { c.disabled = false; });
