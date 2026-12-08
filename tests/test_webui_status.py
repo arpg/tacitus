@@ -202,16 +202,18 @@ def test_what_came_and_went_marks_the_light_quietly_until_the_sheet_opens(app):
     expect(light).to_have_attribute("aria-label", "Status: All good. 2 new in the history")
     colour = "(v) => { const d = document.body.appendChild(document.createElement('i')); d.style.background = `var(${v})`;" \
              " const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }"
-    dot = page.evaluate("getComputedStyle($('light-nav'), '::after').backgroundColor")
-    assert dot == page.evaluate(colour, "--accent") != page.evaluate(colour, "--danger")  # quiet, never red
+    accent, danger = page.evaluate(colour, "--accent"), page.evaluate(colour, "--danger")  # settled: the page's own colours
+    wait_for(lambda: page.evaluate("getComputedStyle($('light-nav'), '::after').backgroundColor"), equals=accent)
+    assert accent != danger  # quiet, never red
     light.click()
     wait_for(lambda: stub.status_seen == 1)
     expect(light).to_have_class("icon light-btn lv-ok")
     expect(light).to_have_attribute("aria-label", "Status: All good")
     page.keyboard.press("Escape")
     light.click()  # nothing new: no second word to the bot
+    expect(page.locator("#status")).to_be_visible()
     page.wait_for_timeout(300)
-    assert stub.status_seen == 1
+    wait_for(lambda: stub.status_seen, equals=1)
     assert not errors, errors
 
 

@@ -268,7 +268,7 @@ def test_the_status_sheet_and_its_history_fit_a_short_screen(app, width, height)
     page, stub, errors = open_at(app, width, height, status=L.status_summary(), debug=True)
     L.status_sheet(page)
     wait_for(lambda: page.evaluate(inside, "#status"))
-    assert page.evaluate("(d => d.scrollHeight > d.clientHeight)($('status'))")  # the history scrolls inside it
+    wait_for(lambda: page.evaluate("(d => d.scrollHeight > d.clientHeight)($('status'))"))  # the history scrolls inside it
     last = page.locator("#status-history-list > li").last
     last.scroll_into_view_if_needed()
     wait_for(lambda: page.evaluate(inside, "#status-history-list > li:last-child"))

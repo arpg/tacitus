@@ -2118,9 +2118,10 @@ def test_is_conversation_is_the_rule_of_recent(kind, first_kind, author, text, o
     assert wf.is_conversation(kind, first_kind, author, text, owner_in) is want
 
 
-def test_recent_leaves_out_the_health_room_while_debug_mode_hides_it(tmp_path):
-    """While debug mode is off, Recent leaves out the hidden health room's
-    conversations; turned on, they come back."""
+def test_recent_leaves_out_the_health_room_in_either_mode(tmp_path):
+    """Recent leaves out the health room's conversations: hidden while
+    debug mode is off, and no project with it on (the status sheet opens
+    it)."""
     store = wf.WebStore(tmp_path / "priv" / "webchat.sqlite")
     store.upsert_channel("r5", "ea-health", "room")
     store.close()
@@ -2136,7 +2137,7 @@ def test_recent_leaves_out_the_health_room_while_debug_mode_hides_it(tmp_path):
         assert _hidden(f) == ["r5"]
         assert [t["channel"] for t in _recent(f)["threads"]] == ["main"]
         debug["on"] = True
-        assert [t["channel"] for t in _recent(f)["threads"]] == ["r5", "main"]
+        assert _hidden(f) == [] and [t["channel"] for t in _recent(f)["threads"]] == ["main"]
     finally:
         f.stop()
 
@@ -2881,8 +2882,8 @@ def test_find_names_the_conversations_the_messages_and_the_host_s_rows(fe):
     """GET /api/find (docs/webchat.md, Find or ask): the conversations by
     their names, the messages by their text, and the to-dos and people the
     host's Home names, each kind ranked and counted; a state word filters
-    the to-dos, and is read as a word when it leaves nothing; a hidden
-    channel's rows stay out."""
+    the to-dos, and is read as a word when it leaves nothing; a diagnostic
+    channel's rows (the health room's) stay out in either mode."""
     a = fe.post("main", "Budget table for the lab")
     fe.post("main", "the numbers are in", thread_ts=a.thread_key)
     fe.post("sched", "A visit in the spring\nwith the budget in hand")
@@ -2909,7 +2910,7 @@ def test_find_names_the_conversations_the_messages_and_the_host_s_rows(fe):
     out = json.loads(owner(fe, "GET", "/api/find?q=waiting%20numbers")[2])  # nothing waits: words to find
     assert out["states"] == [] and out["messages"]["n"] == 0 and out["items"]["n"] == 0
     assert json.loads(owner(fe, "GET", "/api/find?q=budget&limit=1")[2])["items"] == {"rows": [rows[0]], "n": 2}
-    fe.hidden_channels = lambda: {"sched"}
+    fe.diagnostic_channels = lambda: {"sched"}
     out = json.loads(owner(fe, "GET", "/api/find?q=budget")[2])
     assert [r["channel"] for r in out["messages"]["rows"]] == ["main"]
     assert all(r["channel"] == "main" for r in out["conversations"]["rows"])
