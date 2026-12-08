@@ -108,6 +108,12 @@ def test_a_stored_briefing_opens_complete_above_the_choices_with_each_action_onc
     more.click()
     expect(deeper.locator(".text")).not_to_have_class(re.compile(r"\bh-fold\b"))
     expect(deeper.get_by_role("button", name="Show less")).to_have_attribute("aria-expanded", "true")
+    expect(deeper.get_by_role("button", name="Show less")).to_be_focused()  # unfolded in place: the focus stays on it
+    page.keyboard.press("Enter")
+    expect(deeper.get_by_role("button", name="Show more")).to_be_focused()
+    expect(deeper.locator(".text")).to_have_class(re.compile(r"\bh-fold\b"))
+    page.keyboard.press("Enter")
+    expect(deeper.get_by_role("button", name="Show less")).to_be_focused()
     # A Done step and a Later step with a day would run the card's Done and
     # Later: waiting on them with nothing of their own, and Ask is the card's own: no step
     assert stub.real.item(ref)["deeper"]["steps"] == []

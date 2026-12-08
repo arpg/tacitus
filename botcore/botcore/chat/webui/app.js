@@ -1476,14 +1476,16 @@ function reqBody(r) {
     h('a', { class: 'req-from', href: hashFor(r.channel, r.thread_key) }, 'Open it')];
 }
 
+// Show more and Show less unfold the text just before them in place, so the focus stays on the button (a redraw
+// would take it to the page); `set` keeps which ones are open through a later redraw.
+const unfold = (set, key) => (e) => { const on = !set.has(key), b = e.currentTarget;
+  if (on) set.add(key); else set.delete(key);
+  b.previousSibling.classList.toggle('h-fold', !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
 // A case's briefing (the bot's, written ahead) above its card, folded past a few lines; Show more unfolds it in place.
 function caseBrief(r) {
   const t = String(r.briefing.text || ''), more = S.reqMore.has(r.id), long = t.length > 320 || t.split('\n').length > 8;
-  const flip = (e) => { const on = !S.reqMore.has(r.id), b = e.currentTarget;
-    if (on) S.reqMore.add(r.id); else S.reqMore.delete(r.id);
-    b.previousSibling.classList.toggle('h-fold', !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
   return h('div', { class: 'req-brief' }, h('p', { class: 'h-label' }, `What ${B.assistant} knows`), h('div', { class: `text${long && !more ? ' h-fold' : ''}` },
-    markdown(t)), long ? h('button', { type: 'button', class: 'btn plain small', 'aria-expanded': String(more), onclick: flip }, more ? 'Show less' : 'Show more') : null);
+    markdown(t)), long ? h('button', { type: 'button', class: 'btn plain small', 'aria-expanded': String(more), onclick: unfold(S.reqMore, r.id) }, more ? 'Show less' : 'Show more') : null);
 }
 
 // A question for the owner (a Replies row that waits on a decision, or Tacitus's one more question about it): the
@@ -2132,7 +2134,7 @@ function itemBody(it, o = {}) {
   const r = x && reqFor(x, it), c = r ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
   const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {};
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
-  const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails, S.homeMore.has(ref)], deeperPart(it, d, step && m)) : null;
+  const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),
     h('pre', { class: 'card-body' }, clean(mail.text)), mail.cut ? h('p', { class: 'h-quiet' }, 'The rest is in your mail.') : null)) : null,
   part('brief', [x && b, x && x.error], x ? [...[b.what, b.asked, b.due].filter(Boolean).map((t) => h('p', {}, t)),
@@ -2235,8 +2237,7 @@ function deeperPart(it, d, m) {
   const note = d.note || (d.state === 'failed' ? `${B.assistant} could not read the messages this time.` : d.state === 'unavailable' && d.text);
   return [...(d.text && d.state !== 'unavailable' ? [h('p', { class: 'h-label' }, 'From the messages'),
     h('div', { class: `text${long && !more ? ' h-fold' : ''}` }, markdown(d.text)), long ? h('button', { type: 'button', class: 'btn plain small',
-      'aria-expanded': String(more), onclick: () => { more ? S.homeMore.delete(ref) : S.homeMore.add(ref); drawItem(ref); } },
-    more ? 'Show less' : 'Show more') : null] : []),
+      'aria-expanded': String(more), onclick: unfold(S.homeMore, ref) }, more ? 'Show less' : 'Show more') : null] : []),
     busy ? h('p', { class: 'req-busy', role: 'status' }, 'Reading the messages...') : null,
     by ? h('p', { class: 'h-quiet' }, [by, d.at && when(d.at)].filter(Boolean).join(' · ')) : null,
     note ? h('p', { class: 'h-quiet' }, note, d.state === 'failed' ? h('button', { type: 'button', class: 'btn small',
