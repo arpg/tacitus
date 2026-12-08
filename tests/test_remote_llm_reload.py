@@ -384,12 +384,14 @@ def test_an_interactive_caller_gets_the_load_at_once_and_sends_nothing(env):
     # Meanwhile every interactive caller is told without a request.
     clock.run_until(T0 + 100)
     n = len(server.requests)
-    for purpose in ("tool-gateway", "mail-ask", "commute-reading"):
+    for purpose in ("tool-gateway", "draft-writer", "mail-ask", "commute-reading"):
         o = ask(env, server, purpose)
         assert o["loading"] and not o["sent"] and o["msg"] == "your own model is loading, about 2 minutes"
-    env.mp.setenv("EA_GRAPH_LANE", "interactive")      # the bot's own process
-    assert ask(env, server, "draft-writer")["loading"]
+    env.mp.setenv("EA_GRAPH_LANE", "interactive")      # the bot's own process, or a chat turn's
+    assert ask(env, server, "sched-agent")["loading"]
+    assert ask(env, server, "chat-thread-state")["loading"]
     assert len(server.requests) == n
+    assert all(o["waited"] == 0 for o in env.outcomes)
     # Past the estimate, with no one loading, the next call is the probe.
     clock.run_until(T0 + 260)
     assert ask(env, server, "chat-home")["ok"]

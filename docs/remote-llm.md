@@ -232,9 +232,10 @@ it (`remote_llm.call_lane`):
   waits, without a request, for the loader's outcome, then makes its call.
   A message the extraction tick meets during a load costs none of its
   three attempts, and the tick reads it next time.
-- **Interactive callers** (the writer for a card, the chat lane on the
-  local tier through the tool gateway, a question or an image read inside
-  a turn, the spoken commute, the bot's own small jobs): `ModelLoadingError`
+- **Interactive callers** (the writer, whose budget is shorter than a
+  load, the chat lane on the local tier through the tool gateway, a
+  question or an image read inside a turn, the spoken commute, the bot's
+  own small jobs): `ModelLoadingError`
   at once, "your own model is loading, about N minutes", and the caller's
   own fallback runs. The writer answers with its usual fallback; on a
   thread kept from hosted models the reason is fixed words and no body
@@ -617,8 +618,9 @@ dev go to Claude (Opus) with their scores and up to twelve failures
 (missed replies first); it writes two revised setups for each. Finalists
 are scored once on val. `freeze --candidate ID` writes the private
 `extract-prompt.json`; from then on the live tick uses that setup
-(instructions, thread context fetched per message, worked examples) and
-the reports cover mail received after the freeze only.
+(instructions, thread context fetched per message, worked examples) on
+the configured model, whatever model the setup was scored on, and the
+reports cover mail received after the freeze only.
 
 **Baseline frozen 2026-10-09 12:58 UTC: `c004`.** Four earlier thread
 messages, no thinking, one worked example (a "no reply needed" message),

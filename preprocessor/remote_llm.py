@@ -173,10 +173,12 @@ LOADER_LOCK = "loader.lock"
 INTERACTIVE = "interactive"
 BACKGROUND = "background"
 # Purposes someone waits on whatever the process: the chat lane on the
-# local tier (the tool gateway), the spoken commute, a question or an
-# image read inside a turn. The chat bot's small jobs (`chat-*`) are
-# interactive in the bot's process and ticks in a cron lane's.
-INTERACTIVE_PURPOSES = ("tool-gateway", "commute", "mail-ask", "mail-image")
+# local tier (the tool gateway), the writer (its budget, 105 s, is shorter
+# than a load, so a fallback at once beats a wait cut short), the spoken
+# commute, a question or an image read inside a turn. The chat bot's small
+# jobs (`chat-*`) are interactive in the bot's process and ticks in a cron
+# lane's.
+INTERACTIVE_PURPOSES = ("tool-gateway", "draft-writer", "draft-ab", "commute", "mail-ask", "mail-image")
 # Frequent ticks: one that finds another caller loading skips; it runs
 # again in minutes.
 TICK_PURPOSES = ("mail-tag", "mail-extract", "mail-tune", "chat-")
@@ -906,12 +908,15 @@ def reload_status(now: float | None = None) -> dict:
 
 
 def _rec_times(rec: dict) -> tuple[float, float] | None:
-    """(start, end) epoch seconds of a call record, or None."""
+    """(sent, answered) epoch seconds of a call record, or None: `ts` is
+    taken before the wait for a slot, so the request went out `queue_ms`
+    later."""
     try:
-        start = datetime.fromisoformat(str(rec.get("ts") or "")).timestamp()
+        sent = datetime.fromisoformat(str(rec.get("ts") or "")).timestamp()
     except ValueError:
         return None
-    return start, start + (_num(rec.get("latency_ms")) or 0) / 1000
+    sent += (_num(rec.get("queue_ms")) or 0) / 1000
+    return sent, sent + (_num(rec.get("latency_ms")) or 0) / 1000
 
 
 def replay(records: list[dict]) -> list[dict]:
@@ -1314,7 +1319,6 @@ def _attempt(messages: list[dict], payload: dict, *, purpose: str, use_model: st
         raise
     try:
         rec["queue_ms"] = int((time.monotonic() - waited) * 1000)
-        rec["ts"] = datetime.fromtimestamp(_clock()).astimezone().isoformat(timespec="seconds")
         started = _clock()
         try:
             data = _post(cfg["endpoint"] + "/chat/completions", key, payload,
