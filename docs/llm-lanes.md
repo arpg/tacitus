@@ -2336,7 +2336,7 @@ thread brief includes it.
 | Event | What happens | What the user sees |
 |---|---|---|
 | The endpoint is down | New mail is held. After 4 hours it passes as sender and subject. The tagger skips. The digests exit with an error and the mail stays in place. The writer falls back to the subagent. | `held_for_remote_read` above 0 in the lanes' JSON; a late digest |
-| The server is loading the model (3.5 to 5 minutes) | The inline read stops at its budget; the next run reads the mail. The writer times out and falls back. | A draft written by the subagent |
+| The server is loading the model (3.5 to 5 minutes; docs/remote-llm.md, "When the server reloads the model") | No breaker counts it. One background caller waits for the load and asks again; the other ticks skip and the jobs wait without asking. The inline read stops at its budget; the next run reads the mail, which costs it no attempt. The writer falls back at once. | A draft written by the subagent; nothing on the status light unless it lasts over 10 minutes |
 | The remote model files an actionable message as FYI | Claude never sees it. It is in `mail-digest`. | The item in the digest. Ask in `#ea` to act on it |
 | The gate itself fails | Unread mail is held. Raw text never passes. | `error` in the `mail_gate` block |
 | The mediator's kept check fails for a cron lane | The read is refused. | The lane reports a refused read |

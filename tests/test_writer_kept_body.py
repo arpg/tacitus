@@ -364,6 +364,30 @@ def test_notes_need_and_errors_on_a_kept_thread_are_fixed_words(box):
     assert box.runs == []
 
 
+def test_a_kept_thread_while_the_model_loads_gets_fixed_words_and_nothing_else(box):
+    """The owner's own model is loading: the writer answers at once with a
+    fallback in fixed words. No body, no draft, nothing at --out; the lane
+    falls back to its hosted author, which reads the thread only at the level
+    the keep rules give it, as for any other fallback."""
+    import remote_llm as rl
+    asked = []
+
+    def loading(messages, **kw):
+        asked.append(json.dumps(messages))
+        raise rl.ModelLoadingError(2e9 + 200, now=2e9, sent=False)
+    out = box.tmp / "o.txt"
+    ans, code = ew.write(PEER, BRIEF, str(out), conversation_id=CONV, graph=box.g, chat=loading,
+                         route=_route(box, to=PEER, message_id=MSG_ID))
+    assert code == 4 and ans == {"status": "fallback", "reason": ew.KEPT_REASONS["loading"]}
+    assert len(asked) == 1 and box.runs == [] and box.g.created == [] and not out.exists()
+    assert _leaks(json.dumps(ans), _resident_text(box)) == []
+    assert rl.read(ew.STORE)[-1]["status"] == "loading"
+    # On an open thread the reason is the plain line, minutes included.
+    ans, code = ew.write(OTHER, BRIEF, str(box.tmp / "p.txt"), conversation_id=OPEN_CONV, graph=box.g,
+                         chat=loading)
+    assert code == 4 and ans["reason"] == "remote failed: your own model is loading, about 4 minutes"
+
+
 def test_a_draft_verb_that_refuses_is_passed_on_without_the_body(box):
     def refuse(argv, timeout):
         return 0, {"status": "needs_owner", "reason": "the thread is kept on the owner's own model",

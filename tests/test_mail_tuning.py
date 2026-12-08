@@ -234,3 +234,19 @@ def test_votes_take_the_majority_of_one_n3_request(store):
     a, meta = mt.run_candidate(c, _row(1), [], chat=chat)
     assert a["needs_reply"] is True and meta["votes"] == 3
     assert len(calls) == 1 and calls[0]["n"] == 3
+
+
+def test_the_live_tick_asks_for_the_configured_model_not_the_frozen_one(store):
+    """The setup was frozen on another model; the server holds one model at a
+    time, so asking for the frozen one would evict the configured one for
+    every lane, and the next call would load it back."""
+    seen = []
+
+    def chat(messages, **kw):
+        seen.append(kw)
+        return dict(ANSWER), {"latency_ms": 900}
+    fz = {"candidate": "c001", "instructions": "Triage it.", "context": 0, "model": "older-model",
+          "thinking": False, "votes": 1, "shots": []}
+    a, _meta = mt.run_frozen(fz, _row(1), chat=chat)
+    assert a["needs_reply"] is True
+    assert seen[0]["model"] is None and seen[0]["purpose"] == "mail-tune"

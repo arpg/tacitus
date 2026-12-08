@@ -264,6 +264,27 @@ def test_errors_retry_then_stop(priv):
     assert mp.tick(graph=graph, chat=boom, now=NOW)["error"] == 0
 
 
+def test_a_load_costs_no_attempt_stops_the_pass_and_keeps_the_clock(priv):
+    """While the server loads the model, a message costs none of its
+    attempts, the rest of the pass waits for the next tick (which reads
+    from the same point), and no error record is stored."""
+    asked = []
+
+    def loading(messages, **kw):
+        asked.append(1)
+        raise rl.ModelLoadingError(1e12, now=1e12 - 200, sent=False)
+    graph = FakeGraph([_msg(1), _msg(2), _msg(3)])
+    for _ in range(mp.RETRY_LIMIT + 2):
+        res = mp.tick(graph=graph, chat=loading, now=NOW)
+        assert res["loading"] == 1 and res["error"] == 0 and res["ok"] == 0
+    assert len(asked) == mp.RETRY_LIMIT + 2, "one message a tick, then the pass stops"
+    st = mp.load_state()
+    assert st["attempts"] == {} and st["seen"] == {} and not st.get("last_tick")
+    assert rl.read(mp.EXTRACTIONS) == []
+    res = mp.tick(graph=graph, chat=_chat(), now=NOW)
+    assert res["ok"] == 3
+
+
 def test_note_release_classes_threads_and_never_raises(priv):
     conf = dict(GOOD, sensitivity="confidential", confidential_kind="student-record")
     mp.tick(graph=FakeGraph([_msg(1)]), chat=_chat(conf), now=NOW)

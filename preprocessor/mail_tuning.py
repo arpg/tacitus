@@ -1081,9 +1081,13 @@ def live_row(msg: dict, body: str, conv: list[dict], user: set[str]) -> dict:
 
 
 def run_frozen(fz: dict, row: dict, *, chat=None) -> tuple[dict, dict]:
-    """The frozen setup on one message: the live tick's path."""
+    """The frozen setup on one message: the live tick's path. Its
+    instructions, context, examples, thinking and votes, on the configured
+    model: the server holds one model at a time, so asking for the model
+    the setup was frozen on, once the owner has moved to another, evicts
+    the configured one for every lane, and the next call loads it back."""
     c = {"instructions": fz["instructions"], "context": int(fz.get("context") or 0),
-         "model": fz.get("model") or "", "thinking": bool(fz.get("thinking")),
+         "model": "", "thinking": bool(fz.get("thinking")),
          "votes": fz.get("votes", 1)}
     pairs = [(s["row"], s["label"]) for s in fz.get("shots") or []]
     return run_candidate(c, row, pairs, chat=chat)
