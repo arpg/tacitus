@@ -4882,7 +4882,10 @@ const badge = (level) => h('span', { class: `lv lv-${level}` }, lightIcon(level)
 
 async function loadLight() {
   if (!S.me || !S.me.light) return; // a bot from before the light has none
-  try { S.light = await call('GET', '/status'); } catch (e) { if (e.status === 404) S.light = null; }
+  try { // an answer older than the summary a `light` event brought meanwhile is left
+    const got = await call('GET', '/status');
+    if (!S.light || !(got.as_of < S.light.as_of)) S.light = got;
+  } catch (e) { if (e.status === 404) S.light = null; }
   drawLight();
 }
 

@@ -864,8 +864,11 @@ class Stub:
             self._event(typ, m)
 
     def set_status(self, summary: dict) -> None:
-        """The status light's new summary, sent as a `light` event."""
+        """The status light's new summary, sent as a `light` event; each one
+        newer than the last (`as_of`), as each tick's summary is."""
         with self.cond:
+            last = (self.status or {}).get("as_of") or 0
+            summary = {**summary, "as_of": max(float(summary.get("as_of") or 0), last + 1)}
             self.status = summary
             self.eseq += 1
             self.events.append((self.eseq, "light", dict(summary)))
