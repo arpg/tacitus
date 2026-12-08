@@ -821,6 +821,21 @@ def closes_on_reply(entry: dict) -> bool:
             or canonical_type(entry.get("type")) in REPLY_TYPES)
 
 
+def send_finishes(entry: dict) -> bool:
+    """A send of a draft written for this row finishes it: a row a reply
+    finishes (closes_on_reply), or one that closes by hand ("manual": his
+    word, or a draft, event or send that names it). Never a row waiting on
+    someone else, work beyond an email (a submission, a form), a work case's
+    row, a plugin's row (the plugin ends its own), or one declared to close
+    on a submission, an event or its date: the send only moves those on."""
+    if closes_on_reply(entry):
+        return True
+    if not is_core_row(entry) or is_waiting(entry) or _mail_completion.non_email_work(entry) \
+            or _cases.is_case_row(entry):
+        return False
+    return how_it_closes(entry)[0] == "manual"
+
+
 def checked_type(value: str | None, source: str | None) -> str:
     """The canonical type for a write; ValueError for a main-EA row whose
     type is not one of TYPES."""

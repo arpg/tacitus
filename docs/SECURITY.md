@@ -233,7 +233,11 @@ the API gives no bytes). One module computes it for Outlook and Gmail.
   when it runs a draft verb with `--ledger-id`), as the card's registry
   row kept it when the card went up. The journal may narrow that list,
   never widen it: a row only the journal names, or whose notes quote the
-  draft id, gets a close proposal for the owner to confirm.
+  draft id, gets a close proposal for the owner to confirm. The bot adds
+  the rows of the item a turn was about (`draft_events.bind`, from its own
+  frame or the owner-private record of the item's conversation, never from
+  the resident's files), which the journal does not narrow; each closes only
+  where a send may finish it (`ledger.send_finishes`).
 
 The same pattern applies for calendar invites (Create/Cancel),
 rescheduling (Reschedule/Cancel), and deletion (Delete/Cancel): the click
