@@ -61,6 +61,12 @@ EMPTY_MCP = '{"mcpServers":{}}'
 # every weekday named in the text stays true, and the prompt's run time is
 # that moved generated_at.
 _ISO_DATE_RE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)")
+# A local time with its UTC offset. A fixture written in one season and run
+# in another keeps its wall-clock times, so the offset has to follow the
+# moved date: 9:00 at -06:00 in April is 9:00 at -07:00 in December for
+# the same Mountain calendar.
+_ISO_LOCAL_RE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)T(\d\d):(\d\d)(:\d\d(?:\.\d+)?)?([+-]\d\d:\d\d)")
+EVAL_ZONE = "America/Denver"
 _MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
                 "August", "September", "October", "November", "December"]
 _MONTH_ABBR = {m[:3]: i + 1 for i, m in enumerate(_MONTH_NAMES)} | {"Sept": 9}
@@ -105,7 +111,29 @@ def rebase_fixture(fixture: dict, today: "datetime.date | None" = None) -> tuple
         out = _MONTH_NAMES[d.month - 1] if name in _MONTH_NAMES else _MONTH_NAMES[d.month - 1][:3]
         return f"{out}{dot}{space}{d.day}" + (f", {d.year}" if year else "")
 
-    text = _WORDED_DATE_RE.sub(worded, _ISO_DATE_RE.sub(iso, json.dumps(fixture)))
+    def local(mm):
+        """A time written at the eval zone's offset for its own date gets
+        the zone's offset for the moved date; any other offset (UTC, a
+        guest's zone) is an instant, so it keeps its offset."""
+        y, mo, d, hh, mi, sec, off = mm.groups()
+        try:
+            from zoneinfo import ZoneInfo
+            zone = ZoneInfo(EVAL_ZONE)
+            was = _dt.datetime(int(y), int(mo), int(d), int(hh), int(mi), tzinfo=zone)
+        except (ValueError, KeyError):
+            return mm.group(0)
+
+        def text_of(when):
+            total = int(when.utcoffset().total_seconds() // 60)
+            sign = "-" if total < 0 else "+"
+            return f"{sign}{abs(total) // 60:02d}:{abs(total) % 60:02d}"
+        if text_of(was) != off:
+            return mm.group(0)
+        now = _dt.datetime.combine(was.date() + delta, was.time(), tzinfo=zone)
+        return f"{y}-{mo}-{d}T{hh}:{mi}{sec or ''}{text_of(now)}"
+
+    dumped = _ISO_LOCAL_RE.sub(local, json.dumps(fixture))
+    text = _WORDED_DATE_RE.sub(worded, _ISO_DATE_RE.sub(iso, dumped))
     moved = json.loads(text)
     return moved, str(moved["briefing"].get("generated_at") or "")
 
