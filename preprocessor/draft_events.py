@@ -66,7 +66,9 @@ mediator's child that ran the draft verb, or the bot), it also keeps the
 draft's ledger ids in the owner-private LINKS_FILE (owner_ledger_ids).
 The bot closes on a send only the rows that record names; the journal may
 narrow that list, never widen it, and a row only the journal names gets a
-proposal instead (ea-chat-bot.py _ledger_rows_for_draft).
+proposal instead (ea-chat-bot.py _ledger_rows_for_draft). The bot adds the
+rows of the item a turn was about (bind, item_drafts): its own word, which
+the journal does not narrow.
 """
 from __future__ import annotations
 
@@ -197,6 +199,7 @@ def _note_owner_links(draft_id: str, ids: list[str], verb: str) -> None:
                 "ledger_ids": have + [i for i in ids if i not in have],
                 "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "verbs": verbs + ([verb] if verb and verb not in verbs else []),
+                **({"bound": entry["bound"]} if entry.get("bound") else {}),
             }
             cutoff = (now - timedelta(days=LINKS_KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
             kept = sorted(((k, v) for k, v in drafts.items()
@@ -209,6 +212,48 @@ def _note_owner_links(draft_id: str, ids: list[str], verb: str) -> None:
             os.close(lock)
     except Exception:
         pass
+
+
+def bind(draft_id: str, ids) -> None:
+    """The bot's own word on the rows a draft delivers: the item a turn was
+    about (item_drafts.turn_rows), bound in code when the turn's draft is
+    made, whatever the model passed as `--ledger-id`. Kept in the owner's
+    record beside the draft's named rows (`bound`), in an owner process
+    only. The journal never narrows them; a send closes each one only where
+    its own rule lets a send finish it (ledger.send_finishes). Never raises."""
+    ids = parse_ledger_ids(ids)
+    if not draft_id or not ids or fcntl is None:
+        return
+    try:
+        if not _is_owner():
+            return
+        priv = _owner_trust.private_dir()
+        lock = os.open(str(priv / LINKS_LOCK),
+                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            drafts = _read_links()
+            entry = dict(drafts.get(draft_id)) if isinstance(drafts.get(draft_id), dict) else {}
+            have = parse_ledger_ids(entry.get("bound") or ())
+            entry["bound"] = have + [i for i in ids if i not in have]
+            entry.setdefault("ledger_ids", [])
+            entry["ts"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            drafts[draft_id] = entry
+            _owner_trust.write_owner_file(_links_path(), json.dumps({"version": 1, "drafts": drafts}),
+                                          mode=0o600)
+        finally:
+            os.close(lock)
+    except Exception:
+        pass
+
+
+def bound_ledger_ids(draft_id: str) -> list[str]:
+    """The rows the bot bound to the draft (bind), in order; [] when none or
+    the store cannot be read."""
+    if not draft_id:
+        return []
+    entry = _read_links().get(draft_id)
+    return parse_ledger_ids(entry.get("bound") or ()) if isinstance(entry, dict) else []
 
 
 def owner_ledger_ids(draft_id: str) -> list[str]:

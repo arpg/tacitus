@@ -1808,12 +1808,14 @@ def conversation(fe, key: str) -> tuple[str, str] | None:
         return None
 
 
-def keep_conversation(key: str, channel: str, thread: str) -> None:
-    """Name `thread` as the item's one conversation."""
+def keep_conversation(key: str, channel: str, thread: str, rows=()) -> None:
+    """Name `thread` as the item's one conversation, with the ledger rows the
+    item stands for (`rows`): a draft a turn there makes delivers them
+    (item_drafts)."""
     if not (key and channel and thread):
         return
     try:
-        _threads().record(key, channel, thread)
+        _threads().record(key, channel, thread, rows=[r for r in rows if r])
     except Exception as e:
         log.warning("home: the item's conversation was not kept: %s", e)
 
@@ -2185,7 +2187,7 @@ class Acts:
                 parts = str(got.get("goto") or "").split("/")
                 if key and len(parts) == 3 and parts[0] == "#":
                     from urllib.parse import unquote
-                    keep_conversation(key, unquote(parts[1]), unquote(parts[2]))
+                    keep_conversation(key, unquote(parts[1]), unquote(parts[2]), rows=[f.lid])
                 return {k: v for k, v in got.items() if k in ("ok", "said", "goto")}
         channel = _room(fe, f)
         try:
@@ -2195,7 +2197,7 @@ class Acts:
             return {"ok": False, "said": "Nothing was done. Try again in a minute."}
         thread = getattr(ref, "thread_key", None) or getattr(ref, "id", "")
         channel = getattr(ref, "channel", "") or channel
-        keep_conversation(key, channel, thread)
+        keep_conversation(key, channel, thread, rows=[f.lid])
         log.info("home: Ask opened a conversation for %s", f.lid or f.item.get("id"))
         return {"ok": True, "said": "Opened a conversation about it. Write what you need.",
                 "goto": _conversation_route(channel, thread)}

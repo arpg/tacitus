@@ -15,7 +15,12 @@ and takes its place. Only owner processes read or write the record, through
 owner_trust; a record that fails the owner checks counts as none.
 
     {"<conversation id>": {"channel": "main", "thread": "t812", "at": 1790000000,
-                           "messages": ["<message id>", ...]}}
+                           "messages": ["<message id>", ...], "rows": ["<ledger id>"]}}
+
+Home keeps an item's one conversation here too (home_items.keep_conversation:
+under its mail conversation id, `row:<id>` or `case:<id>`), with the ledger
+rows the item stands for (`rows`). A turn in that thread is about that item,
+so a draft it makes delivers those rows (item_drafts, item_of).
 """
 from __future__ import annotations
 
@@ -111,22 +116,50 @@ def carries(conversation_id: str, message_id: str) -> bool:
     return bool(row and message_id and message_id in row["messages"])
 
 
+def item_of(channel: str, thread: str, *, now: float | None = None) -> dict | None:
+    """{"key", "rows"} of the item whose one conversation is `thread` in
+    `channel` (the newest such record within KEEP_DAYS), or None. `rows` are
+    the ledger rows recorded with it, else the row a `row:<id>` key names."""
+    if not (channel and thread):
+        return None
+    now = now or time.time()
+    best = None
+    for k, v in _load().items():
+        if str(v.get("channel")) != str(channel) or str(v.get("thread")) != str(thread):
+            continue
+        if now - float(v.get("at") or 0) > KEEP_DAYS * 86400:
+            continue
+        if best is None or float(v.get("at") or 0) > float(best[1].get("at") or 0):
+            best = (k, v)
+    if best is None:
+        return None
+    key, v = best
+    rows = [str(r) for r in v.get("rows") or [] if r]
+    if not rows and key.startswith("row:"):
+        rows = [key[4:]]
+    return {"key": key, "rows": rows}
+
+
 def record(conversation_id: str, channel: str, thread: str, message_ids=(), *,
-           now: float | None = None) -> None:
+           now: float | None = None, rows=()) -> None:
     """Name `thread` in `channel` as the conversation's one thread and add
-    the messages it now carries. Entries past KEEP_DAYS fall off."""
+    the messages it now carries, and the ledger rows its item stands for
+    (`rows`). Entries past KEEP_DAYS fall off."""
     if not (conversation_id and channel and thread):
         return
     now = now or time.time()
     with _locked():
-        rows = {k: v for k, v in _load().items()
-                if now - float(v.get("at") or 0) <= KEEP_DAYS * 86400}
-        row = rows.get(conversation_id) or {}
-        msgs = [] if row.get("thread") != thread else list(row.get("messages") or [])
+        entries = {k: v for k, v in _load().items()
+                   if now - float(v.get("at") or 0) <= KEEP_DAYS * 86400}
+        row = entries.get(conversation_id) or {}
+        same = row.get("thread") == thread
+        msgs = list(row.get("messages") or []) if same else []
         msgs += [m for m in message_ids if m and m not in msgs]
-        rows[conversation_id] = {"channel": channel, "thread": thread, "at": now,
-                                 "messages": msgs[-MESSAGES_MAX:]}
+        held = [str(r) for r in row.get("rows") or [] if r] if same else []
+        held += [str(r) for r in rows if r and str(r) not in held]
+        entries[conversation_id] = {"channel": channel, "thread": thread, "at": now,
+                                    "messages": msgs[-MESSAGES_MAX:], **({"rows": held} if held else {})}
         p = path()
         p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        owner_trust.write_owner_file(p, json.dumps(rows, indent=1, sort_keys=True) + "\n",
+        owner_trust.write_owner_file(p, json.dumps(entries, indent=1, sort_keys=True) + "\n",
                                      mode=0o600)

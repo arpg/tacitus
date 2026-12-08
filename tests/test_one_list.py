@@ -427,7 +427,7 @@ def _reply_ns(queue, fe, **kw):
               _home_push=lambda keys, line: calls.setdefault("home_pushes", []).append((list(keys), line)) or True,
               _item_conversation=lambda key, rid="", conv="", case_rows=(), room=True:
                   calls.setdefault("rooms", []).append(room) or kept.get(key, ("main", "")),
-              _keep_item_conversation=lambda key, ch, th: kept.__setitem__(key, (ch, th)))
+              _keep_item_conversation=lambda key, ch, th, rows=(): kept.__setitem__(key, (ch, th)))
     return ns, calls, turns, kept
 
 
@@ -505,7 +505,7 @@ def _case_ns(monkeypatch, cases, fe):
               _strip_slack_markup=lambda t: __import__("re").sub(r"[*_`~]|:[a-z_]+:", "", t).strip(),
               _item_conversation=lambda key, rid="", conv="", case_rows=(), room=True:
                   kept.get(key, ("main" if not room else "r-room", "") if case_rows else ("main", "")),
-              _keep_item_conversation=lambda key, ch, th: kept.__setitem__(key, (ch, th)))
+              _keep_item_conversation=lambda key, ch, th, rows=(): kept.__setitem__(key, (ch, th)))
     return ns, calls, store, kept
 
 
@@ -660,7 +660,7 @@ def _edit_ns(one=True):
           "_draft_account": lambda v: ("outlook", ""),
           "_delivery_channel": lambda key: "dm" if key.startswith("dm") else "main",
           "_item_conversation": lambda key, rid="", conv="", room=True: kept.get(key, ("main" if not room else "r-room", "")),
-          "_keep_item_conversation": lambda key, ch, th: kept.__setitem__(key, (ch, th)),
+          "_keep_item_conversation": lambda key, ch, th, rows=(): kept.__setitem__(key, (ch, th)),
           "app": types.SimpleNamespace(action=lambda name: (lambda fn: fn))}
     ns["_card_value"] = lambda ev: ev.value
     exec(compile(src[start:end], "bot[edit]", "exec"), ns)
