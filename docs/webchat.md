@@ -891,7 +891,7 @@ within. Everything else is in the one fold at the foot, the fold travel
 and "Open, not now" use, under "For the morning (N)" ("For Monday morning"
 on a Friday, "Until 8:00" before the day begins) with "These wait for the
 morning.", what the owner set aside after it. Nothing is hidden, snoozed
-or changed: the evening only places items, and each opens in place with
+or changed: the evening only places items, and each opens in its thread with
 its choices. The greeting says what is there for tonight and when the rest
 comes back; the ring counts what got done today and what is on the short
 list. "Show the whole list" shows the day's list for this evening only:
@@ -1336,7 +1336,7 @@ What the post carried, and where it is now:
 app's name in the top bar leads there. Home is always on screen, with the
 conversation beside it (Home beside the conversation). Each
 waiting item is a block with its edge in the urgency colour, as a
-request's, that opens in place (Home items, below); a Send card opens in
+request's, that opens in its thread on the right (Home items, below); a Send card opens in
 its item too, with its own buttons. A conversation opened from Home goes
 back to Home. The
 app reads Home on a visit (`checkin=1`), on each `home` event, on a card
@@ -2984,7 +2984,7 @@ lists the archived rooms.
 
 **What a row opens.** A place or a conversation opens in its pane. A
 message opens its conversation with that message ringed and its words
-marked. A to-do that Home lists opens in place on Home. A to-do Home
+marked. A to-do that Home lists opens in its thread on the right. A to-do Home
 does not list (a row that waits on someone, an older closed row) opens a
 new conversation in the EA channel with `About "<title>" (<state>): ` in
 the composer. A person puts the name in the field and shows that

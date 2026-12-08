@@ -231,7 +231,8 @@ def test_an_items_thread_takes_the_screen_and_with_the_keyboard_up_all_it_leaves
         return got
     page, stub, errors = open_at(app, width, height, one_list=True, home_src=one_list)
     page.locator(".h-block[data-ref='reply:response-r2'] > a").click()
-    expect(page.locator("#item .i-ctx[data-item='reply:response-r2']")).to_be_visible()
+    expect(page.locator("#item .i-ctx[data-item='reply:response-r2'] [data-part='brief'] p").first).to_be_visible()
+    expect(page.locator("#item-text")).to_be_visible()  # the item read in: its box shows
     side = page.evaluate("WIDE.matches || document.body.classList.contains('side')")  # beside Home: the list in view
     if side:
         wait_for(lambda: (b := page.evaluate(ITEM_BOXES))["home"] is not None and b["item"][2] >= b["home"][3] - 1)

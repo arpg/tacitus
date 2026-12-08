@@ -495,7 +495,7 @@ a.file-link .file-name { color: var(--accent); }
 .i-next p { margin: 0; font-weight: 600; } .i-next .btn { min-height: 44px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 #item-box { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border); background: var(--panel); }
-#item-chips { flex: 1 0 100%; } #item-chips[hidden] { display: none; }
+#item-chips { flex: 1 0 100%; } #item-chips[hidden], #item-box[hidden] { display: none; }
 #item-text { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; padding: 10px 16px; border: 1px solid var(--border);
   border-radius: 22px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; line-height: 22px; }
 #item-text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }

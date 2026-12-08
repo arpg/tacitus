@@ -1936,7 +1936,7 @@ function showItem(ref) {
   shape();
   if (was === ref) return;
   loadItem(ref, true);
-  setTimeout(() => $('item-title').focus({ preventScroll: true }));
+  setTimeout(() => { if (!$('item').contains(document.activeElement)) $('item-title').focus({ preventScroll: true }); }); // never over its box
 }
 function hideItem() {
   const was = S.item;
@@ -2001,7 +2001,7 @@ function drawItemView() {
     patch(old, [...fresh.children].map((k) => [...old.children].find((x) => x.dataset.part && x.dataset.part === k.dataset.part
       && (x.dataset.sig === k.dataset.sig || Boolean(x.querySelector('[data-acting]')))) || k));
     return old; };
-  keepField(box, () => patch(box, [kept('i-ctx', itemBody(it, { inConv, conv: Boolean(S.itemConv) })),
+  keepField(box, () => patch(box, [kept('i-ctx', itemBody(it, { inConv, conv: Boolean(S.itemConv), left: gone })),
     ...msgs.map((m) => (keeps(held, m) ? held : renderMsg(m))),
     S.itemConv && r && !inConv ? kept('i-card', [reqPart(r)]) : null,
     last.state === 'working' ? h('p', { class: 'req-busy i-busy', role: 'status' }, `${B.assistant} is working on it.`) : null,
@@ -2023,6 +2023,7 @@ function itemBox(it, x) {
   const off = !open && x ? (S.itemLeft ? '' : reqFor(x, it) ? 'Nothing goes out until you tap its button above.' : '') : '';
   Object.assign($('item-off'), { hidden: !off, textContent: off });
   const chips = open ? (n.chips || []) : [];
+  $('item-box').hidden = !open && !off; // nothing to type and nothing to say: no box
   if ($('item-chips').dataset.sig !== JSON.stringify(chips)) {
     $('item-chips').dataset.sig = JSON.stringify(chips);
     $('item-chips').replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
@@ -2089,12 +2090,12 @@ function itemBody(it, o = {}) {
     (b.standing || []).length ? h('ul', {}, b.standing.map((t) => h('li', {}, t))) : null, b.next ? h('p', { class: 'h-then' }, b.next) : null,
     x.error ? h('p', { class: 'answer-failed', role: 'alert' }, x.error) : null] : h('p', { class: 'h-quiet' }, 'Loading...')),
   c !== x && !o.conv && !o.inConv ? reqPart(r) : null,
-  top ? deep : null, c && !none && !held ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
-  part('in', !step && m && [m.id, m.mode], !step && m ? inputRow(it, m) : null),
+  top && !o.left ? deep : null, c && !none && !held && !o.left ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
+  part('in', !step && m && [m.id, m.mode], !step && m && !o.left ? inputRow(it, m) : null), // an item off the list offers nothing more
   x && x.note && !o.conv && !held ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, saidLine(said),
   part('links', [none, c !== x], none && c === x && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
     none && it.link ? h('a', { class: 'req-from', href: it.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Outlook') : null),
-  top ? null : deep,
+  top || o.left ? null : deep,
   held && !held.card ? part('outcome', [held.said, held.undo, held.end], h('p', { class: 'h-said', role: 'status' }, held.said), held.undo ? h('p', { class: 'h-undo' },
     h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/undo-i`, onclick: () => undoItem(ref, held.undo) }, 'Undo'),
     h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null) : null];
