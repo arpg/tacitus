@@ -567,6 +567,12 @@ def about(*, task: str = "", items=None, purpose: str = "", template: str = "", 
             parent["calls"].extend(frame["calls"])
 
 
+def current() -> dict:
+    """The frame the code runs in now (about): {"task", "items", ...}, or {}."""
+    frame = _FRAME.get()
+    return dict(frame) if isinstance(frame, dict) else {}
+
+
 # Lanes (remote_llm purposes, hosted_text tasks) and the task each is.
 TASKS = (("briefing-morning", "plan"), ("briefing-afternoon", "plan"),
          ("briefing-backlog", "reply_queue"), ("briefing-review", "review"),

@@ -4498,6 +4498,14 @@ mediator's child (or the bot) that ran the draft verb keeps its
 them as they were when the card went up, and the resident's
 `draft-events.jsonl` may narrow them, never widen them. A row only the
 journal names, or whose notes quote the draft id, is proposed instead.
+A turn about one Home item (a note, a tap, Draft, or any turn in the
+item's one conversation) binds that item's rows to its drafts in code
+(`preprocessor/item_drafts.py`, `draft_events.bind`), so a send closes the
+item the owner acted from whatever the model passed as `--ledger-id`. A
+bound row closes only where a send may finish it (`ledger.send_finishes`:
+a reply row, or one that closes by hand); one that closes on a submission
+or an event, work beyond an email or a row that waits on someone else stays
+open with no proposal.
 
 A proposal leaves the row open with `close_proposal` in its metadata. The
 bot's router puts new proposals on one card in the owner's DM (Close all,

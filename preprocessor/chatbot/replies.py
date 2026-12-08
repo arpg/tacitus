@@ -1760,7 +1760,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
             got.append(ts)
             _reply_begin(row, state, channel, thread or ts, "", "", answer or words, ts)
             if not thread:
-                _keep_item_conversation(key, channel, ts)
+                _keep_item_conversation(key, channel, ts, rows=[rid])
         try:
             ok = _dispatch_reply_draft(row, channel, thread, OWNER_USER_ID, answer, words,
                                        started=began)
@@ -1799,9 +1799,9 @@ def _item_conversation(key: str, *, rid: str = "", conv: str = "", case_rows=(),
     return _hi.place(FRONTEND, rid or next(iter(case_rows or ()), ""), conv), ""
 
 
-def _keep_item_conversation(key: str, channel: str, thread: str) -> None:
+def _keep_item_conversation(key: str, channel: str, thread: str, rows=()) -> None:
     from preprocessor import home_items as _hi
-    _hi.keep_conversation(key, channel, thread)
+    _hi.keep_conversation(key, channel, thread, rows=rows)
 
 
 def _home_turns() -> dict:
@@ -2143,7 +2143,9 @@ def _home_note(item: dict, words: str, tap: str = "") -> dict:
             root = FRONTEND.post(channel=channel, thread_ts=None, text=str(item.get("opening") or "")
                                  or f"*{_chat.card_text.short(str(item.get('title') or ''), 200)}*")
             thread = str(getattr(root, "thread_key", "") or root.id)
-            _keep_item_conversation(key, channel, thread)
+            _keep_item_conversation(key, channel, thread, rows=[lid])
+        elif lid and item.get("kind") != "conversation":
+            _keep_item_conversation(key, channel, thread, rows=[lid])  # its row on a conversation kept without one
         # His words as his own message (a tap's words marked as a tap's);
         # the turn below is its one turn, so its own dispatch is not run.
         row, _dispatch = (FRONTEND.web_message(channel, words, thread, tap=True) if tap

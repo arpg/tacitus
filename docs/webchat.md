@@ -1630,6 +1630,18 @@ bot (`home_items.Hooks`):
   new one opens in the item's project room, as Ask's does; never for an
   item kept from hosted models below Summary, which has no Ask and whose
   case turn opens in Ask Tacitus.
+- **A draft for an item delivers the item.** A turn Home starts for one
+  item (a note, Reply with times, Draft) and any turn in the item's one
+  conversation is about that item; the bot binds the item's rows to each
+  draft the turn makes (`item_drafts.bind_turn`, `draft_events.bind`; the
+  conversation's record keeps the rows, `item_threads.item_of`). The send
+  closes the item as well as the reply row on the draft's thread, whatever
+  the model passed as `--ledger-id`, where a send may finish the row
+  (`ledger.send_finishes`); a row that closes on a submission or an event,
+  or that waits on someone else, stays open with no proposal. While the
+  send is under way its request is not listed and holds its row's place,
+  so the row's own item never comes back under the same ref in the seconds
+  before the send closes it.
 - **Edit stays in that conversation.** Edit on a Send card asks for the
   change in the conversation that asked for the draft, as before; a draft
   whose conversation is in Action requests, or that has none, is asked
