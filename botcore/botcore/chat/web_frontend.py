@@ -3429,6 +3429,9 @@ class WebFrontend(ChatFrontend):
         # an object with get() -> dict and save(body) -> dict, whose
         # ValueError refuses the body.
         self.settings_pages: dict[str, Any] = {}
+        # The host's hook for the addresses the owner's passkeys for Send are
+        # for (origins), which /api/me carries with the app at each one.
+        self.passkey_origins: Callable[[], list] | None = None
         # The host's hook for a tap that needs the owner's device to sign
         # (a send, with a passkey installed for the Graph gate):
         # proof(event, the device's answer or None) is None when the tap
@@ -4474,6 +4477,52 @@ class WebFrontend(ChatFrontend):
         if pub is not None and name == pub[1]:
             return (port if port is not None else (443 if pub[0] == "https" else 80)) == pub[2]
         return name in LOOPBACK_HOSTS and (port if port is not None else 80) == self.port
+
+    def canonical_page(self, host: str, rest: str, query: str) -> str:
+        """Where a browser that asked for the app's page by another name of
+        this server should go: public_url, when it is https and `host` is
+        one of this server's other names (a loopback name on its own port,
+        the public name with a trailing dot or its short first label on the
+        public port); else "". One install, one origin: a passkey, a day
+        pass and the service worker are the origin's, so a laptop and a
+        phone must not end up on two names for one bot. The relay's copy
+        and the hosted copy are other servers, never asked here."""
+        pub, got = self.public_origin(), _hostport(host)
+        if pub is None or pub[0] != "https" or got is None:
+            return ""
+        name, port = got
+        bare = name.rstrip(".")
+        alias = (name in LOOPBACK_HOSTS and (port if port is not None else 80) == self.port) or (
+            (port if port is not None else 443) == pub[2] and name != pub[1]
+            and (bare == pub[1] or (bare == pub[1].split(".")[0] and "." in pub[1])))
+        if not alias:
+            return ""
+        page = "/" if rest in ("", "/") else rest
+        return f"{self.public_url}{page}" + (f"?{query}" if query else "")
+
+    def passkey_apps(self) -> list[dict]:
+        """[{"origin", "app"}] for each address the owner's passkeys are for
+        (the host's passkey_origins hook), with the app's address there:
+        public_url on this server's own origin, the relay's copy or the
+        hosted copy on theirs, else the origin itself. [] with no hook."""
+        if not callable(self.passkey_origins):
+            return []
+        try:
+            got = [str(o) for o in self.passkey_origins() or [] if o]
+        except Exception as e:
+            log.warning("web chat: the passkeys' addresses were not read: %s", e)
+            return []
+        apps = {}
+        if self.public_url:
+            apps[_origin_key(self.public_url)] = self.public_url.rstrip("/") + "/"
+        if self.relay is not None:
+            from .relay_client import relay_app_url
+            ru, ha = str(getattr(self.relay, "relay_url", "") or ""), str(getattr(self.relay, "hosted_app", "") or "")
+            if ru:
+                apps.setdefault(_origin_key(ru), relay_app_url(ru))
+            if ha:
+                apps.setdefault(_origin_key(ha), ha)
+        return [{"origin": o, "app": apps.get(_origin_key(o)) or o.rstrip("/") + "/"} for o in got if _origin_key(o)]
 
     def public_origin(self) -> tuple[str, str, int] | None:
         """(scheme, host, port) of public_url; None when there is none."""
@@ -6052,6 +6101,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 segs = [urllib.parse.unquote(s) for s in rest.split("/")[2:]]
                 query = urllib.parse.parse_qs(parts.query)
                 after = self._api(method, segs, query)
+            elif method == "GET" and rest in ("/", "/index.html") and self._navigation() and (
+                    to := self.fe.canonical_page(self.headers.get("Host") or "", rest, parts.query)):
+                # The app's page asked for by another name of this server: the
+                # install's one address, before the app loads.
+                self._send(302, b"", "text/plain", (("Location", to), ("Cache-Control", "no-store")))
+                return
             elif method == "GET":
                 self._static(rest)
             else:
@@ -6111,6 +6166,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                  "light": fe.light is not None,
                                  "home": fe.home is not None,
                                  "one_list": fe.one_list,
+                                 **({"passkeys": keys} if (keys := fe.passkey_apps()) else {}),
                                  "brand": fe.brand()})
                 return None
             if n == 2 and segs[0] == "modals":
@@ -6971,6 +7027,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return ""
         morsel = jar.get(name)
         return morsel.value if morsel is not None else ""
+
+    def _navigation(self) -> bool:
+        """A browser's own load of a page (typed, a link, the installed app
+        opening), never a script's fetch: Sec-Fetch-Mode navigate."""
+        return (self.headers.get("Sec-Fetch-Mode") or "").strip().lower() == "navigate"
 
     def _check_host(self) -> None:
         """An API request names this server: public_url's host and port, or
