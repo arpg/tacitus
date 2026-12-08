@@ -4911,6 +4911,7 @@ function drawLight() {
 
 async function openStatus() {
   if (!$('status').open) $('status').showModal();
+  drawStatus.hist = ''; // its "still so" lines read the clock again
   drawStatus();
   seenHere(STATUS).catch(() => {}); // its notification is done with here and on the owner's other devices
   if (S.light && S.light.news) { // the history's quiet mark goes once the sheet is open
@@ -4953,7 +4954,9 @@ function drawStatus() {
   $('status-list').replaceChildren(...(level === 'unknown' ? [] : conds.map((c) => condBlock(c, openIds.has(c.id)))));
   $('status-off').hidden = !conds.length || !S.light || S.light.details !== false;
   $('status-history').hidden = !hist.length;
-  $('status-history-list').replaceChildren(...hist.map((e) => histItem(e, openIds.has(e.key))));
+  // Drawn again only when an entry changed: a late answer never takes an entry from under a press or a scroll.
+  const sig = JSON.stringify([hist.map((e) => [e.key, e.until, e.level, (e.changes || []).length]), S.light && S.light.details]);
+  if (sig !== drawStatus.hist) { drawStatus.hist = sig; $('status-history-list').replaceChildren(...hist.map((e) => histItem(e, openIds.has(e.key)))); }
   const room = S.channels.find((c) => c.diagnostic && !c.hidden && !c.archived); // debug mode: the log of every report
   $('status-health').hidden = !room;
   $('status-health').onclick = () => { $('status').close(); goTo(hashFor(room.id)); };

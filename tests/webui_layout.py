@@ -194,6 +194,7 @@ def status_sheet(page, stub=None, deep: bool = False) -> None:
                                            "detail": "Reconcile: 12 rows in 3 groups; 2 notes rewritten.\n" * 6}
     page.click("#light-nav")
     page.wait_for_selector("#status[open] #status-history-list > li")
+    wait_for(lambda: "news" not in (page.get_attribute("#light-nav", "class") or ""))  # the bot heard the sheet open
     if deep:
         item = page.locator("#status-history-list > li[data-key='event:12']")
         item.scroll_into_view_if_needed()
