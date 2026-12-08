@@ -94,6 +94,21 @@ def test_a_red_light_leads_and_a_second_look_does_not_move_it():
     assert lead(src) == {"lead": "problem"}
 
 
+def test_a_red_light_names_its_problem_and_says_out_of_date_only_when_home_is():
+    """The light's own words lead (status_light's title for the one
+    problem); "This page may be out of date." only for a problem that stales
+    Home, such as Tacitus not running; a failing self-test is no red light."""
+    src = src_at(13, 10, state="red", prev=at(WED, 8, 12))
+    src.light_what = "Claude sign-in needs you"
+    p = build(src)
+    assert p["facts"]["lead"] == {"lead": "problem", "what": "Claude sign-in needs you"}
+    assert p["greeting"]["text"] == "Claude sign-in needs you."
+    src.light_what, src.light_stale = "Tacitus stopped", True
+    p = build(src)
+    assert p["greeting"]["text"] == "Tacitus stopped. This page may be out of date."
+    assert p["greeting"]["plain"] is True
+
+
 def test_something_overdue_is_named_by_its_kind_and_never_gives_way():
     src = quiet_since(src_at(13, 10, state="overdue", prev=at(WED, 8, 12)))
     p = build(src)

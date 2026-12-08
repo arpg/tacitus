@@ -214,6 +214,24 @@ def test_notices_stay_until_read(ctx, store):
     assert [c.id for c in L.src_notices(ctx)] == [f"notice:{nid + 1}"]
 
 
+def test_the_store_keeps_reports_as_read_for_the_historys_span(store, monkeypatch):
+    """A report is kept read as it comes, its text readable by id; read rows
+    go after two weeks and past LIGHT_NOTICES_KEEP; an unread notice stays."""
+    t0 = time.time()
+    nid = store.light_notice_add("tripwire", "must read", at=t0 - 20 * 86400)
+    eid = store.light_notice_add("event:eval", "a report", at=t0 - 20 * 86400, read=True)
+    assert store.light_notice(eid)["read_at"] and [e["id"] for e in store.light_events_since(0)] == [eid]
+    store.light_notice_add("event:reconcile", "a newer report", read=True)
+    assert store.light_notice(eid) is None and store.light_notice(nid)["text"] == "must read"
+    monkeypatch.setattr(wf, "LIGHT_NOTICES_KEEP", 3)
+    for i in range(5):
+        store.light_notice_add("event:reconcile", f"report {i}", read=True)
+    assert [r["text"] for r in store.light_notices(unread=False)] == ["must read", "report 2", "report 3", "report 4"]
+    assert store.light_opened() is None
+    store.light_open(t0)
+    assert store.light_opened() == t0
+
+
 def _usage(ctx, windows, taken=NOW - 300):
     import rate_limits
     ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(taken))
@@ -897,6 +915,16 @@ def test_with_debug_mode_on_the_light_carries_each_alert_and_the_health_room_log
     assert [n["kind"] for n in web.store.light_notices()] == ["outbound"]
     assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:reconcile"]
     assert _texts(web.store, "main") == []
+    # the must-read alert still notifies: red, one push, on top, and it stays until Got it
+    fe = FakeFE(web.store)
+    light = L.Light(fe, ctx=lambda: L.Ctx(now=time.time(), private=web.private, logs=web.private,
+                                          sentinel_dir=web.private, boundary_file=web.private / "none.json",
+                                          ea=web.private, live=web.private, store=web.store),
+                    sources=[("notices", L.src_notices)])
+    s = light.tick()
+    assert s["level"] == "problem" and s["conditions"][0]["read"] is True and len(fe.pushes) == 1
+    assert light.tick()["conditions"] and len(fe.pushes) == 1
+    assert light.mark_read(s["conditions"][0]["id"])["history"][0]["how"] == "read"
 
 
 def test_on_slack_nothing_changes(web, monkeypatch):

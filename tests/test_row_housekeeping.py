@@ -223,3 +223,27 @@ def test_the_switch_is_off_by_default_and_its_signal_only_proposes(priv, monkeyp
     monkeypatch.setattr(lr, "active", lambda: False)
     assert lr.main(["run"]) == 0 and ran == [1]            # the reconcile's cron line runs it, the reconcile off
     assert lr.main(["run", "--dry-run"]) == lr.EXIT_OFF and ran == [1]
+
+
+def test_on_the_web_chat_what_changed_goes_to_the_light_and_only_the_questions_post(monkeypatch):
+    """Where the status light carries the housekeeping, what was rewritten
+    and what looks done is a history entry (a `housekeeping` report) and
+    only the questions, which want his words, post; elsewhere the one
+    message posts whole."""
+    import chat_notify
+    rec = {"read": ["t-a", "t-b", "t-c"], "rewritten": [{"id": "t-a", "title": "A made-up row", "why": "the day passed"}],
+           "proposed": [], "asked": [{"id": "t-c", "title": "Another made-up row", "question": "Did it happen?"}]}
+    sent = []
+    monkeypatch.setattr(hk, "_post", lambda text, light=False: sent.append((light, text)))
+    monkeypatch.setattr(chat_notify, "light_carries", lambda kind: kind == "housekeeping")
+    hk.tell(rec)
+    assert [light for light, _t in sent] == [True, False]
+    assert "A made-up row: the day passed" in sent[0][1] and "Did it happen?" not in sent[0][1]
+    assert "Did it happen?" in sent[1][1] and "the day passed" not in sent[1][1]
+    sent.clear()
+    hk.tell({**rec, "asked": []})
+    assert [light for light, _t in sent] == [True]  # nothing to ask: no post
+    sent.clear()
+    monkeypatch.setattr(chat_notify, "light_carries", lambda kind: False)  # Slack
+    hk.tell(rec)
+    assert sent == [(False, hk.tell_text(rec))]
