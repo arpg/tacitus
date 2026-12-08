@@ -1,11 +1,14 @@
 """The status light in the web app, as a person sees it (docs/webchat.md,
 Status light): the light per level with its shape and words, the tooltip
 under a mouse and the keyboard, the sheet with its conditions, details,
-Got it and Recently cleared, a device that may not open the details, the
-live `light` event, the connection the light carries, the sheet a
-notification opens, and a phone's top bar at 382 px with nothing
-overlapping. The bot's side is in tests/test_status_light.py; the
-fixtures are tests/webui_browser.py's. Made-up data only."""
+Got it and the history (an entry still so, one that cleared, a report
+with its details, the changes), the quiet mark for what came and went
+and its end once the sheet opens, the health room reached from the sheet
+in debug mode, a device that may not open the details, the live `light`
+event, the connection the light carries, the sheet a notification opens,
+and a phone's top bar at 382 px with nothing overlapping. The bot's side
+is in tests/test_status_light.py; the fixtures are tests/webui_browser.py's.
+Made-up data only."""
 from __future__ import annotations
 
 import sys
@@ -19,7 +22,7 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures)
 )
 
 NOW = time.time()
-OK = {"level": "ok", "line": "All good", "conditions": [], "cleared": [], "as_of": NOW}
+OK = {"level": "ok", "line": "All good", "conditions": [], "history": [], "news": 0, "as_of": NOW}
 SIGN_IN = {"id": "sentinel:mail_sign_in", "level": "problem", "title": "Mail sign-in needs you",
            "line": "Tacitus is signed out of Outlook, so it cannot read or send mail.",
            "todo": "Sign in to Outlook again on Tacitus's computer. The details say how.",
@@ -35,15 +38,26 @@ DRIVE = {"id": "drive", "level": "warn", "title": "Google Drive is not connected
          "line": "Tacitus cannot open the Google Drive files your mail links to.",
          "todo": "Tap Connect, and Tacitus sends you a link to sign in.", "since": NOW - 86400,
          "read": False, "action": {"label": "Connect", "say": "connect Google Drive"}}
-CLEARED = [{"id": "sentinel:cron_heartbeat", "level": "problem", "title": "Scheduled work stopped",
-            "line": "", "since": NOW - 7200, "until": NOW - 3600, "how": "fixed"}]
+HISTORY = [
+    {"key": f"sentinel:mail_sign_in@{int(NOW - 3 * 3600)}", "id": "sentinel:mail_sign_in", "level": "problem",
+     "title": "Mail sign-in needs you", "line": SIGN_IN["line"], "since": NOW - 3 * 3600, "until": None, "how": "",
+     "changes": [], "details": True},
+    {"key": "event:7", "id": "event:7", "level": "info", "title": "Nightly look at open items",
+     "line": "Tacitus went through the open items overnight.", "since": NOW - 5400, "until": NOW - 5400,
+     "how": "event", "changes": [], "details": True},
+    {"key": f"sentinel:cron_heartbeat@{int(NOW - 7200 - 3600)}", "id": "sentinel:cron_heartbeat", "level": "problem",
+     "title": "Scheduled work stopped", "line": "", "since": NOW - 10800, "until": NOW - 3600, "how": "fixed",
+     "changes": [{"at": NOW - 7200, "what": "back", "level": "problem", "title": "Scheduled work stopped"}]},
+]
+CLEARED = HISTORY[1:]
 
 
-def summary(*conds, cleared=()):
+def summary(*conds, cleared=(), news=0):
     rank = ["ok", "warn", "problem"]
     level = max((c["level"] for c in conds), key=rank.index, default="ok")
     line = "All good" if not conds else conds[0]["title"] if len(conds) == 1 else f"{len(conds)} things need a look"
-    return {"level": level, "line": line, "conditions": list(conds), "cleared": list(cleared), "as_of": NOW}
+    return {"level": level, "line": line, "conditions": list(conds), "history": list(cleared), "news": news,
+            "as_of": NOW}
 
 
 def _shape(page, sel):
@@ -110,9 +124,9 @@ def test_the_tooltip_shows_under_a_mouse_and_the_keyboard(app):
 def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through_a_redraw(app):
     """A press opens the sheet: the conditions in plain words, since when,
     what to do, Details folded until opened (the bot's detail and log lines,
-    Copy); Got it moves a notice to Recently cleared; an action posts its
-    words in a new Ask Tacitus conversation. A `light` event redraws the
-    open sheet and an opened Details stays open."""
+    Copy); Got it ends a notice in the history; an action posts its words
+    in a new Ask Tacitus conversation. A `light` event redraws the open
+    sheet and an opened Details stays open."""
     from playwright.sync_api import expect
     page, stub, errors = app(status=summary(SIGN_IN, NOTICE, DRIVE, cleared=CLEARED))
     stub.status_details["sentinel:mail_sign_in"] = {
@@ -133,18 +147,93 @@ def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through
     expect(first.locator("pre").first).to_have_text("Sentinel check mail_sign_in: Outlook sign-in is GONE")
     expect(first.locator("pre").nth(1)).to_contain_text("PROBLEM mail_sign_in")
     expect(first.get_by_role("button", name="Copy")).to_be_visible()
-    expect(sheet.locator("#status-cleared")).to_contain_text("Scheduled work stopped")
+    expect(sheet.locator("#status-history")).to_contain_text("Scheduled work stopped")
     stub.set_status(summary(SIGN_IN, NOTICE, DRIVE, SLOW, cleared=CLEARED))
     expect(conds).to_have_count(4)
     expect(sheet.locator('.cond[data-id="sentinel:mail_sign_in"] details')).to_have_attribute("open", "")
     sheet.locator('.cond[data-id="notice:4"]').get_by_role("button", name="Got it").click()
     wait_for(lambda: stub.status_reads == ["notice:4"])
     expect(sheet.locator('.cond[data-id="notice:4"]')).to_have_count(0)
-    expect(sheet.locator("#status-cleared")).to_contain_text("A setting changed")
+    expect(sheet.locator("#status-history li").first).to_contain_text("A setting changed")
+    expect(sheet.locator("#status-history li").first).to_contain_text("You marked it seen")
     sheet.locator('.cond[data-id="drive"]').get_by_role("button", name="Connect").click()
     wait_for(lambda: [p for p in stub.posts if p.get("text") == "connect Google Drive"])
     wait_for(lambda: stub.post_taps[-1] is True)        # a tap's canned text: never his typed words (owner_words)
     expect(sheet).to_be_hidden()
+    assert not errors, errors
+
+
+def test_the_history_says_what_since_when_how_long_and_how_it_ended(app):
+    """The history lists, newest first, a condition still so (since when,
+    and how long it has lasted), a report at its time with its line and its
+    text in Details, and a condition that came back and then cleared (its
+    times, how long, that it cleared, and when it came back)."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(status=summary(SIGN_IN, cleared=HISTORY))
+    stub.status_details["event:7"] = {"id": "event:7", "detail": "Reconcile: 12 rows in 3 groups.", "log": [],
+                                      "log_from": ""}
+    page.click("#light-nav")
+    items = page.locator("#status-history-list > li")
+    expect(items).to_have_count(3)
+    expect(page.locator("#status-history h3")).to_have_text("History")
+    expect(items.nth(0)).to_contain_text("Mail sign-in needs you")
+    expect(items.nth(0)).to_contain_text("Still so after 3 hours.")
+    expect(items.nth(1)).to_contain_text("Nightly look at open items")
+    expect(items.nth(1)).to_contain_text("Tacitus went through the open items overnight.")
+    expect(items.nth(1).locator(".lv-info")).to_have_count(1)
+    items.nth(1).locator("summary").click()
+    expect(items.nth(1).locator("pre").first).to_have_text("Reconcile: 12 rows in 3 groups.")
+    expect(items.nth(2)).to_contain_text("2 hours. It cleared.")
+    expect(items.nth(2)).to_contain_text("it came back")
+    expect(items.nth(2).locator("details")).to_have_count(0)  # nothing more to read
+    expect(items.nth(2)).to_have_class("hist past")
+    assert not errors, errors
+
+
+def test_what_came_and_went_marks_the_light_quietly_until_the_sheet_opens(app):
+    """A condition that came and went while he was away leaves a quiet dot
+    on the light (the light's colour is still the level's, never a red
+    badge) and words in its label; opening the sheet tells the bot, and the
+    mark goes on this device and, by the `light` event, on every other."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(status=summary(cleared=CLEARED, news=2))
+    light = page.locator("#light-nav")
+    expect(light).to_have_class("icon light-btn lv-ok news")
+    expect(light).to_have_attribute("aria-label", "Status: All good. 2 new in the history")
+    colour = "(v) => { const d = document.body.appendChild(document.createElement('i')); d.style.background = `var(${v})`;" \
+             " const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }"
+    accent, danger = page.evaluate(colour, "--accent"), page.evaluate(colour, "--danger")  # settled: the page's own colours
+    wait_for(lambda: page.evaluate("getComputedStyle($('light-nav'), '::after').backgroundColor"), equals=accent)
+    assert accent != danger  # quiet, never red
+    light.click()
+    wait_for(lambda: stub.status_seen == 1)
+    expect(light).to_have_class("icon light-btn lv-ok")
+    expect(light).to_have_attribute("aria-label", "Status: All good")
+    page.keyboard.press("Escape")
+    light.click()  # nothing new: no second word to the bot
+    expect(page.locator("#status")).to_be_visible()
+    page.wait_for_timeout(300)
+    wait_for(lambda: stub.status_seen, equals=1)
+    assert not errors, errors
+
+
+def test_debug_mode_offers_the_health_room_from_the_sheet_and_everything_never_lists_it(app):
+    """With debug mode on, the health room is in no list of conversations
+    (Everything, the colours, Recent, Find): the sheet's Open the health
+    room opens its list, and Back from its thread comes to that list."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(status=summary(), debug=True)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    stub.add(W.HEALTH, ":rotating_light: EA SENTINEL: a made-up problem.")
+    page.wait_for_timeout(300)
+    expect(page.locator(f'#channel-list .chip[data-room="{W.HEALTH}"]')).to_have_count(0)
+    expect(page.locator("#messages")).not_to_contain_text("EA SENTINEL")
+    expect(page.locator(f"#messages .trow[data-channel='{W.HEALTH}']")).to_have_count(0)
+    page.click("#light-nav")
+    page.click("#status-health")
+    expect(page.locator("#messages")).to_contain_text("EA SENTINEL")
+    expect(page.locator("#messages")).to_contain_text("Reconcile: 12 rows in 3 groups.")
     assert not errors, errors
 
 
@@ -160,6 +249,9 @@ def test_a_device_away_from_home_reads_the_plain_words_without_details(app):
     expect(sheet.locator(".cond details")).to_have_count(0)
     expect(sheet.get_by_role("button", name="Got it")).to_have_count(0)
     expect(page.locator("#status-off")).to_have_text("Details show only in Tacitus on your own network.")
+    stub.set_status(summary(SIGN_IN, NOTICE, cleared=HISTORY))
+    expect(sheet.locator("#status-history-list > li")).to_have_count(3)
+    expect(sheet.locator("#status-history details")).to_have_count(0)
     assert not errors, errors
 
 

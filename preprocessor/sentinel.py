@@ -42,11 +42,17 @@ Alerting:
     most every REALERT_HOURS; a changed fingerprint — a new check failing,
     OR a different failure of an already-failing check — alerts
     immediately; full recovery posts a single all-clear and resets state.
+    An open breaker's digest is of the services that are open alone
+    (_fingerprint_detail): the kind of its last error changes from probe
+    to probe in one outage (no answer, a refusal, a 5xx), and each change
+    re-alerted the same outage.
   - Every run also writes its results (results.json beside the state, mode
     0600): each check, when each failing one began, and the checks that
     recovered in the last two days. The web chat's status light reads it
-    (preprocessor/status_light.py), and on the web chat with debug mode off
-    the light carries the alert instead of a post (chat_notify, `light`).
+    (preprocessor/status_light.py), and on the web chat the light carries
+    the alert instead of a post, one history entry per failing check from
+    its start to its recovery (chat_notify, `light`; in debug mode the
+    health room logs the post too).
 
 Usage:
     python3 preprocessor/sentinel.py check [--json] [--force-alert]
@@ -141,7 +147,7 @@ GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
 GRAPH_SIGN_IN_FIX = ("sign in again as the owner in a terminal: python3 preprocessor/graph_client.py "
                      "(docs/AUTHENTICATION.md), or refresh the token an owner plugin's auth source supplies")
 MEDIATOR_UNIT = "ea-mail-mediator"
-# The recoveries results.json keeps, for the status light's Recently cleared.
+# The recoveries results.json keeps, for the status light's history.
 CLEARED_KEEP_S = 2 * 24 * 3600
 CLEARED_MAX = 30
 
@@ -972,8 +978,9 @@ def _post_alert(text: str) -> bool:
     """Post to the health channel (the main EA channel when none is
     configured); retry once; fall back to 'personal'. An alert: it posts
     whether or not debug mode is on (chat_notify, Debug mode). On the web
-    chat with debug mode off the status light shows it instead, from
-    results.json (chat_notify, `light`), and the call counts as delivered.
+    chat the status light shows it instead, from results.json (chat_notify,
+    `light`; the health room logs it in debug mode), and the call counts
+    as delivered.
 
     Returns True if any channel accepted the message."""
     try:
@@ -1063,6 +1070,21 @@ def write_results(results: list[dict], now: float | None = None) -> None:
         _log_local({"ts": _iso(now), "event": "results_not_written", "error": str(e)[:200]})
 
 
+# A service's name in the breaker check's detail: first, or after the
+# closing of the one before it ("graph (HTTP 5xx), remote-llm-chat (...)").
+_BREAKER_SERVICE = re.compile(r"(?:^|\), )([\w.-]+) \(")
+
+
+def _fingerprint_detail(check: str, detail: str) -> str:
+    """The part of a failure's detail its fingerprint keeps: an open
+    breaker's services alone (one outage changes its kind of error from
+    probe to probe), the whole detail for any other check."""
+    if check == "circuit_breakers" and detail.startswith("circuit breaker OPEN:"):
+        head = detail.split(" \u2014 ", 1)[0][len("circuit breaker OPEN: "):]
+        return "open: " + ",".join(sorted(set(_BREAKER_SERVICE.findall(head))))
+    return detail
+
+
 def run_checks() -> list[dict]:
     results = []
     for name, fn in CHECKS:
@@ -1088,7 +1110,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
     # already-failing check must alert immediately; only the byte-identical
     # condition is held to the REALERT_HOURS reminder cadence.
     fingerprint = ",".join(sorted(
-        f"{r['check']}:{hashlib.sha256(r['detail'].encode()).hexdigest()[:10]}"
+        f"{r['check']}:{hashlib.sha256(_fingerprint_detail(r['check'], r['detail']).encode()).hexdigest()[:10]}"
         for r in failing))
     state = _load_state()
     prev_fp = state.get("fingerprint", "")

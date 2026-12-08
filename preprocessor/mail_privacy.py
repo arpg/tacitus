@@ -3205,7 +3205,7 @@ def report(post: bool = False) -> dict:
             try:
                 import chat_alerts
                 chat_alerts.post_to_chat(chat_alerts.health_channel_key(), text,
-                                             diagnostic=True)
+                                             diagnostic=True, light="remote-report")
             except Exception as e:
                 print(f"mail_privacy: post failed: {e}", file=sys.stderr)
         if last_day:
@@ -3215,7 +3215,7 @@ def report(post: bool = False) -> dict:
                 chat_alerts.post_to_chat(
                     chat_alerts.health_channel_key(),
                     "The shadow run ended today. The final report and the grading sheets "
-                    f"are in {path.parent} (private).", diagnostic=True)
+                    f"are in {path.parent} (private).", diagnostic=True, light="remote-report")
             except Exception:
                 pass
     return {"text": text, "metrics": m, "scheduling": s}

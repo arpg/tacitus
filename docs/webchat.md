@@ -268,12 +268,12 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/manifest.sig.json` | the signed manifest of the app's files, without auth (Code integrity); 404 when the bot signs none |
 | GET | `/api/bundle` | the same document, for the owner: the route the relay reaches |
 | GET | `/api/app/{file}` | a file that the signed manifest names, its bytes as on disk (`headers.json` as the bot writes it), as an attachment with the sandbox policy and the type of its name; 404 for any other name. A phone off the tailnet, or on the relay's origin, takes a new release here, through the relay (Code integrity) |
-| GET | `/api/channels` | `[{"id","name","kind","archived","description","muted","color","last_at","unread","unread_threads","as_of"}]`; `color` is a room's (Rooms; "" for a fixed place); `unread_threads` maps each thread with unread messages to its count, `unread` is their sum, and `as_of` is the last event the counts take in (Unread); a row the app leaves out also has `"hidden": true` (Debug mode); the DM's row also has `waiting`, the cards there whose buttons still act (Action requests); a project room's row also has `project`, `{"id", "name"}` (Home beside the conversation) |
+| GET | `/api/channels` | `[{"id","name","kind","archived","description","muted","color","last_at","unread","unread_threads","as_of"}]`; `color` is a room's (Rooms; "" for a fixed place); `unread_threads` maps each thread with unread messages to its count, `unread` is their sum, and `as_of` is the last event the counts take in (Unread); a row the app leaves out also has `"hidden": true` (Debug mode), and the health room's has `"diagnostic": true` in any mode (it is no project: Debug mode); the DM's row also has `waiting`, the cards there whose buttons still act (Action requests); a project room's row also has `project`, `{"id", "name"}` (Home beside the conversation) |
 | PATCH | `/api/channels/{ch}` | `{"color"}` alone → the room's row with that color, one of `ROOM_COLORS` in any case (400 for another color or a fixed place, 404 for an unknown place; a `channel` event when it changed; the same color answers the row as it is). `{"name"}` → the room's row: the owner renames a room (Rooms). Its spaces are collapsed and a leading `#` dropped; 400 for an empty name, one over 60 characters or one with a control character, and for a fixed place (kind `main`, `dm`, `sched` or `digest`); 404 for an unknown room; 409 for a name another channel has; the same name answers the row as it is. A chat action: a relayed device that may chat may take it |
 | POST | `/api/channels/{ch}/archive`, `/api/channels/{ch}/unarchive` | `{}` → the room's row with `archived` set or cleared; a room in that state already is answered as it is. 400 for a fixed place, 404 for an unknown room. A chat action, as the rename |
 | POST | `/api/channels/{ch}/mute`, `/api/channels/{ch}/unmute` | `{}` → the channel's row with `muted` set or cleared; a channel in that state already is answered as it is. 400 for the EA channel and the DM, 404 for an unknown channel. A chat action, as the rename (Muted channels) |
 | GET | `/api/channels/{ch}/threads?limit=50&before=<seq>` | thread parents, newest first, each with `reply_count`, `last_at` and the thread's state: `state`, `state_by`, `state_reason`, `state_at`, `stale` (State); `title` on a conversation the owner named (Recent); `waiting`, the cards there that wait for a tap, and `cards`, those cards whole; `last` on a thread with replies, its newest one (`author`, `kind`, one line of it as `text`, `at`), for the reply line (Threads) |
-| GET | `/api/everything?limit=50&before=<seq>` | `{"threads": [...], "active": [...], "as_of"}`: Everything's list (Home beside the conversation, Everything), one snapshot. `threads` is the threads of the EA channel and of every room that is not archived (a muted one too), and Scheduling's that wait on the owner (`needs_you`, or a card that waits for a tap), never the DM's, the digests' or a room debug mode hides; each a threads row (with its `channel`), newest first message first, `limit` (1 to 200) of them before the first message `before`. `active` (on the first page only) is Active now: the threads of the same places that wait on the owner (`needs_you` not on the shelf, or a card), then those begun before the last day with a reply in it, the newest move first in each, each a threads row, at most 30. It moves no read mark |
+| GET | `/api/everything?limit=50&before=<seq>` | `{"threads": [...], "active": [...], "as_of"}`: Everything's list (Home beside the conversation, Everything), one snapshot. `threads` is the threads of the EA channel and of every room that is not archived (a muted one too), and Scheduling's that wait on the owner (`needs_you`, or a card that waits for a tap), never the DM's, the digests' or the health room's (in any mode: Debug mode); each a threads row (with its `channel`), newest first message first, `limit` (1 to 200) of them before the first message `before`. `active` (on the first page only) is Active now: the threads of the same places that wait on the owner (`needs_you` not on the shelf, or a card), then those begun before the last day with a reply in it, the newest move first in each, each a threads row, at most 30. It moves no read mark |
 | GET | `/api/recent?limit=20` | `{"threads": [...], "as_of"}`: the bot's Recent list (the app no longer shows it), conversations only, one snapshot whose `as_of` is the last event it takes in; each a threads row with `channel_name` and `unread` (the thread's count); `limit` 1 to 50 (Recent). It moves no read mark |
 | GET | `/api/requests?limit=40` | `{"waiting": [...], "done": [...], "as_of"}`: Action requests as blocks, one snapshot. Each a message JSON (a card, a status line, or a thread's first plain message) with `waiting`, the folded words `action`, `who`, `what`, `when`, `urgency` (`overdue`, `soon`, `calm`) with `why` (`due`, `starts`, `expires`, `waited`, "") and `at`, `project`, and `origin` (`{"channel", "thread_key", "kind", "name"}`) for a card that names its conversation; `working` for a status line that says Tacitus is acting on the press (listed with the waiting ones, never counted as waiting), `next` for one that links to another request in the place, and `lines`, the bot's lines that belong to it (`{"id", "text", "posted_at"}`, by tag); waiting ones (at work first) by urgency, then newest first; `done` newest first, `limit` (1 to 200) at most. It moves no read mark (Action requests) |
 | GET | `/api/needs` | `{"threads": [...]}`: the conversations whose state is `needs_you` or `waiting` in channels that are not archived, less what waits on a tap (Action requests), each a threads row with `channel_name` (and `title`, as there); `needs_you` first, then newest first; at most 200; it moves no read mark (State). `needs` is never a channel id |
@@ -310,9 +310,10 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
 | GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.repeats`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
-| GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
-| GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked (Status light); 404 for an id the light does not show; 403 "Details show only in Tacitus on your own network." for a relayed request |
-| POST | `/api/status/{id}/read` | `{}` → the summary as `GET /api/status` gives it: the owner read a notice, which leaves the light for Recently cleared; 404 for an id that is no notice on the light; 403 for a relayed request, as above |
+| GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
+| GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked, by a condition's id or a history entry's `key` (a report's or a notice's own text, or a past condition's words, times and log lines) (Status light); 404 for neither; 403 "Details show only in Tacitus on your own network." for a relayed request |
+| POST | `/api/status/{id}/read` | `{}` → the summary as `GET /api/status` gives it: the owner read a notice, which ends in the history as read; 404 for an id that is no notice on the light; 403 for a relayed request, as above |
+| POST | `/api/status/seen` | `{}` → the summary with `news` 0: the owner opened the sheet, so the light's quiet mark goes on every device (History); any device that reads |
 | POST | `/api/relay/attest` | `{"bundle": "<hash>"}`, from a phone through the relay only → `{"ok": true, "bundle_verified": true, "release"}`, or 409 `{"error", "bundle_verified": false}` for another hash; it records the check and grants nothing (Code integrity) |
 
 The owner routes under `/api/relay/`, and `/api/pair`, answer only in
@@ -499,20 +500,29 @@ owner-private `chat.json` alone, so the resident's copy in
   the owner must see does not wait on debug mode: the nightly eval's
   verdict also goes to the record of scheduled runs, and three runs in a
   row with a failed case show on the status light (Status light).
-- **The top bar.** While debug mode is off, `/api/channels` marks the
-  health room (the web block's `notify.health`, when it is a room: never
-  the EA channel, the DM, Scheduling or the digests) `hidden`, and the app
-  leaves its colour out of the top bar, its conversations out of Recent
-  and its count out of the title. Its threads stay in the store. A save sends the room's row with
-  `hidden` as a `channel` event, so every open app shows or hides it at
-  once. The Mail digests channel stays: it holds the list and admissions
-  digests as well.
-- **Alerts.** A post with no mark goes out in any mode. An alert the
-  status light can carry (`light=`, Status light) goes to the light
-  instead while debug mode is off on the web chat; in debug mode it posts
-  to the health room as before. While the health room is hidden, any other
-  post under the `health` key goes to the EA channel
-  (`chat_notify._web_route`). On Slack the health webhook keeps its alerts.
+- **The health room is no project.** `/api/channels` marks the health
+  room (the web block's `notify.health`, when it is a room: never the EA
+  channel, the DM, Scheduling or the digests) `diagnostic` in any mode,
+  and the app never lists it among the conversations: not a colour in the
+  top bar, not a row of Everything or Active now, not a place in the
+  project explorer or Find, not in Recent, and its count not in the
+  title. `/api/everything`, `/api/recent` and `/api/find` leave its
+  threads out on the bot's side too. Debug mode means the owner can open
+  it: with debug mode on the status sheet offers Open the health room,
+  which opens its list; with it off the room is also `hidden`, and the
+  sheet offers nothing. Its threads stay in the store. A save sends the
+  room's row with `hidden` as a `channel` event, so every open app takes
+  the offer away or brings it back at once. The Mail digests channel
+  stays: it holds the list and admissions digests as well.
+- **Alerts.** A post with no mark goes out in any mode. On the web chat
+  an alert or report the status light can carry (`light=`, Status light)
+  goes to the light in either mode, and in debug mode the health room
+  gets it as well, as it was written: the room is the log. While the
+  health room is hidden, a post under the `health` key that names no kind
+  is a notice to read on the light (GENERIC_NOTICE's words), never a post
+  in Ask Tacitus; only while the light is not running does it go to the
+  EA channel (`chat_notify._web_route`). On Slack the health webhook keeps
+  its alerts.
 - **An install from before the switch** has no `diagnostics` key, so it
   reads off: its diagnostics stop with the update, and its health room
   leaves the top bar with its history kept. Turning debug mode on shows the
@@ -620,13 +630,14 @@ sign-in), the condition carries that button instead.
 | Private mail check failed (the sealed-mail tripwire) | a notice | problem, pushes, until read |
 | A web safety check failed (an outbound review where a protection did not hold) | a notice | problem, pushes, until read |
 | A setting changed (the persistence watch) | a notice | warn, until read |
+| Your rules changed (a standing rule added or retired, or a setting he or the assistant changed: the preference digest) | a notice | warn, until read |
 | Claude plan limit reached / Claude plan nearly used (90%) | the saved rate-limit reading of the Claude plan (`rate_limits.py`), when under 12 hours old and its window has not reset | problem, pushes / warn |
 | Your own AI model is not answering | `model_routing.local_status`: a failure after 10 minutes; never while its server loads it; loading answers past 10 minutes show at once, the detail naming what the server answered | warn, with Open Models |
 | Away from home is down (the relay client not connected) | the relay client, after 10 minutes | warn |
 | An update did not install, stopped, waits for a new key, is on hold, or was not looked for in two days | the updater's status (`update_status.doctor_row`), on the release layout | warn, with Show version |
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
 | Briefing not checked (the pre-send review failed on three days in a row, with no good check on those days) | `briefing-review-state.json` in the remote-LLM store (docs/llm-lanes.md, "The pre-send review") | warn |
-| A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem; warn when its last error is a service that does not answer |
+| A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem for a job that leaves the owner without his day's work (the briefing, the checks for urgent mail, new mail and meeting requests, a job not named); warn for the afternoon update, the weekly review, the digests and the nightly self-test (the maintainer's; it shows only where `eval_full_enabled` in the owner's `evals.json` lets it run), and for any job whose last error is a service that does not answer |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -645,18 +656,44 @@ service, a count, a time, a fixed kind of error) in its detail, never its
 text. A notice's text is the poster's own report, shown escaped in the
 drill-down.
 
-**Memory and Recently cleared.** The store keeps what the light showed
+**Memory and the history.** The store keeps what the light showed
 (`light_memory`): when each condition began (the source's own time where
-it has one), and the conditions that cleared in the last day, with how
-(`fixed`, or `read` for a notice). The sentinel keeps its own recoveries
-of the last two days in `results.json`, which the light adds, so a light
-that was red while the bot itself was down still explains itself. A
-condition with a grace (the local model, the relay) shows once it has
-lasted that long.
+it has one), and the history. A condition with a grace (the local model,
+the relay) shows once it has lasted that long.
+
+**History.** The light keeps two weeks (`HISTORY_KEEP_S`), at most 200
+entries (`HISTORY_MAX`, the open ones always kept), newest first:
+
+- *One entry per condition*: its start, each change of its level or
+  words (the last ten, `CHANGES_MAX`), and its end: `fixed` when it
+  cleared, `read` when the owner marked a notice seen. While it lasts,
+  the sheet says since when and "Still so after 3 hours", so a sentinel
+  alert that stays the same is one entry whose line grows, not an alert
+  every few hours; the recovery ends it.
+- *A flap is one entry.* A condition back within 30 minutes of its end
+  (`REOPEN_S`) continues its entry with a change that says it came back.
+- *A report is an entry* that starts and ends at its time (`how`
+  `event`): what a poster names with an event kind (Alerts that the light
+  carries, below) and a scheduled run's status line, its words fixed by
+  its kind (`status_light.EVENT_WORDS`, `info` for one that tells, `warn`
+  for a failure) and its text in the store (`light_notices`, kind
+  `event:<kind>`, read as it comes), shown only as its Details.
+- *The sentinel's own recoveries* (two days in `results.json`) are added
+  when no entry covers them, so a light that was red while the bot
+  itself was down still explains itself.
+- *The quiet mark.* `news` counts the entries that ended since the owner
+  last opened the sheet (the store's `light_opened` mark), save notices he
+  read himself: what came and went while he was away. The app puts a
+  small dot in the accent colour on the light (never a red badge) and
+  says "N new in the history" in its label; opening the sheet sends
+  `POST /api/status/seen` and the mark goes on every device.
+- A memory from before the history keeps its day of cleared rows as
+  ended entries.
 
 **The `light` event.** When the level or a condition changes (its id,
-level or words) or something clears, the tick sends the summary as a
-`light` event, and every open app redraws the light and an open sheet.
+level or words), an entry starts, changes or ends, or `news` changes, the
+tick sends the summary as a `light` event, and every open app redraws the
+light and an open sheet.
 
 **Notifications.** A condition marked to push sends one notification
 when it turns red: "Tacitus" and its sentence (or "N things need a
@@ -688,24 +725,41 @@ bearer value, the value after a secret-looking name, then the doctor's
 `--share` masking (addresses, home-path names, URLs, hosts, long ids).
 
 **Alerts that the light carries** (`chat_notify.post(..., light=<kind>)`,
-on the web chat with debug mode off, while the bot's light ticked in the
-last five minutes; otherwise, and on any failure, the alert posts as
-before):
+on the web chat in either mode, while the bot's light ticked in the last
+five minutes; otherwise, and on any failure, the alert posts as before).
+No system alert or report is a post in a conversation: what goes to Ask
+Tacitus is what answers something the owner asked, and the questions only
+he can answer (the housekeeping's).
 
 | Alert | Poster | Now |
 |---|---|---|
-| The sentinel's problems and its recovery | `sentinel.py check` | light; a push once for the conditions marked so above |
+| The sentinel's problems and its recovery | `sentinel.py check` | light, one history entry per check from its start to its recovery; a push once for the conditions marked so above |
+| An open breaker (through the sentinel) | `sentinel.py check` | the breakers' own condition (Outlook, another service; the owner's own model on its own line); the sentinel's fingerprint keys an open breaker on its services alone, so one outage is one alert |
 | The boundary audit, on a change | `scripts/boundary-audit.py` | light (its state); a push once on a FAIL |
 | A plugin whose files changed | `plugin_registry.alert_integrity_failures` | light |
-| The sealed-mail tripwire | `ghost_week.tripwire` | light with Got it; a push once |
-| An outbound review where a protection did not hold | `scripts/outbound-review.py` | light with Got it; a push once |
-| An outbound review with requests to look at | `scripts/outbound-review.py` | light with Got it ("Web requests to check"); no push |
-| The persistence watch | `scripts/persistence-digest.py` | light with Got it |
-| A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | still a post in Ask Tacitus (the owner answers it there); a setting the learner moved is a line in the script's log, not a post |
+| The sealed-mail tripwire | `ghost_week.tripwire` | must read: red, a push once, Got it |
+| An outbound review where a protection did not hold | `scripts/outbound-review.py` | must read: red, a push once, Got it |
+| An outbound review with requests to look at | `scripts/outbound-review.py` | must read: yellow ("Web requests to check"), Got it; no push |
+| The persistence watch | `scripts/persistence-digest.py` | must read: yellow, Got it; no push |
+| A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | must read: yellow ("Your rules changed"), Got it; no push; a setting the learner moved is a line in the script's log |
+| Full-mode and remote briefing evals that failed or could not run | `tests/evals/run_full_if_changed.sh` | a history entry ("Self-test report"), in debug mode only; three failed runs in a row are a yellow condition where the eval switch is on |
+| Release tests that are not green | `tests/release/run_release.py --alert` | a history entry, in debug mode only |
+| The nightly reconcile's summary | `ledger_reconcile.py run` | a history entry, in debug mode only |
+| A closure signal that now closes or proposes | `closure_policy.py` | a history entry, in debug mode only |
+| The remote model's report | `mail_privacy.py report --post` | a history entry, in debug mode only |
+| The invite eval | `invite_eval.py --post` | a history entry, in debug mode only |
+| The night's housekeeping | `row_housekeeping.py` | a history entry ("Old items tidied") with the list in its Details; only its questions, which want his words, post in Ask Tacitus |
+| A scheduled run that posted a status line in place of its work | `run-agent.sh`, `run-plugin.sh` (`notice="run:<job>"`) | a history entry ("A scheduled job did not run"); Home carries a briefing's, as before; three in a row are a condition |
 
-In debug mode every one of them posts to the health room as before (and
-the light shows the same state). On Slack nothing changes: there is no
-light, and the health webhook keeps every alert.
+The must-read kinds are the security alerts of docs/SECURITY.md (Owner
+trust): `tripwire`, `outbound`, `outbound-check`, `persistence` and
+`preferences` (`chat_notify.LIGHT_NOTICE_KINDS`). Each stays on the light,
+on top of its level, until the owner taps Got it, and ends in the history
+as read; the tripwire and a protection that did not hold are red and push.
+A report (`chat_notify.LIGHT_EVENT_KINDS`) asks nothing: it is an entry in
+the history. In debug mode the health room also gets each one as written,
+the log. On Slack nothing changes: there is no light, and the health
+webhook keeps every alert.
 
 **The app.** The light sits in the top bar: beside the name in the
 menu's column from 1000 px wide, in the list's bar below that, and in a
@@ -726,7 +780,10 @@ condition with its edge in the level's colour, its sentence, since when,
 what to do, its action (Connect posts its words in a new Ask Tacitus
 conversation, Open Models opens Settings), Got it on a notice, and
 Details folded, which reads the drill-down when opened and has Copy; then
-Recently cleared, each with when and after how long. The app asks for
+the history (History, above: each entry's title, since when and still
+so, or its times, how long and how it ended, a report's line, its last
+three changes, Details on the owner's own network), and in debug mode Open
+the health room. The app asks for
 the status when it starts (where `/api/me` says `light`) and each time
 its stream opens, and redraws on each `light` event; a Details left open
 stays open through a redraw. `#/status` opens the sheet over the place
@@ -781,9 +838,14 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   thing that holds (an insight, the calendar), else nothing, and there is
   no gap to fill.
 - Red light or anything overdue: the greeting is the plain line ("A
-  reply is overdue. Start there.", "Tacitus needs a look. This page may
-  be out of date."), no thumbs; a red light also puts "Something needs a
-  look before the rest." with See what (the status sheet) at the top.
+  reply is overdue. Start there.", "Claude sign-in needs you."), no
+  thumbs: a red light's line is its problem in the light's words (the one
+  condition's title, or "2 things need a look"), and it adds "This page
+  may be out of date." only when the problem stales Home: Tacitus stopped,
+  its schedule stopped, mail not read (signed out, the mail helper down,
+  the intake check failing: `status_light.STALE_HOME`). A red light also
+  puts "Something needs a look before the rest." with See what (the
+  status sheet) at the top.
 - Travel: "You are away until Saturday. Only what cannot wait shows
   here. Tacitus holds 4 other things for when you are back." Left for you
   holds what is overdue or due before the day after the trip; the rest
@@ -2611,7 +2673,9 @@ join only while they wait on him (Needs you, or a card that waits for a
 tap), since Home already lists each meeting as an item and the rest of
 Scheduling's threads are the bot's own work. The DM's cards are Home's
 items, and the digests are reading (To read on Home) the bot takes no
-reply to, so neither is in the list; nor is a room debug mode hides.
+reply to, so neither is in the list; nor is the health room, in either
+mode: it is the log of the system's own posts, reached from the status
+sheet (Debug mode).
 `GET /api/everything` pages it (`WebStore.everything`): the newest 50 by
 first message, then 50 before the oldest one shown, read from the
 messages newest first so a page costs the same however large the store
@@ -2840,7 +2904,7 @@ leaves no to-do, the bot reads it as a word.
   new event comes, 30 seconds at most.
 - Messages are `WebStore.search`'s hits for the words; the index
   forgives no typing error.
-- A channel hidden while debug mode is off gives no row.
+- The health room gives no row, in any mode (Debug mode).
 
 The app ranks the places itself (it names them: `fits` in app.js, the
 same rule without the typing error) and shows them at once; "archived"
@@ -3023,15 +3087,16 @@ tick settles them, at most once in five minutes:
 | Notice | Poster | Now |
 |---|---|---|
 | A priority alert | the priority check (`chat_alerts.notify_priority_emails`) | stays in Ask Tacitus, saying why it fired; stops counting once its mail is answered (the next check sees the reply in its conversation) or no ledger row on its message is open (archived, closed), or after three days |
-| A run that could not do its work (Claude unavailable, a remote briefing that failed, a digest left in the inbox, a plugin that could not collect) | `run-agent.sh`, `run-plugin.sh` | the run is recorded as failed (`scheduled_runs.py`), so three in a row show on the status light as before; the post (Home carries a briefing's) stops counting once a later run of the same job ends cleanly, or after three days |
-| An alert for the status light that posted because the light was not running: the sentinel, the boundary audit, a plugin's integrity | `chat_notify.post(..., light=)` | stops counting once the light runs again, since it shows the same state |
-| The same for a check the owner must read: the sealed-mail tripwire, the persistence watch, an outbound review | `chat_notify.post(..., light=)` | counts until he reads it |
+| A run that could not do its work (Claude unavailable, a remote briefing that failed, a digest left in the inbox, a plugin that could not collect) | `run-agent.sh`, `run-plugin.sh` | on the web chat an entry in the status light's history, no post (Status light, History); only while the light is not running does it post, and then stops counting once a later run of the same job ends cleanly, or after three days; Home carries a briefing's; the run is recorded as failed (`scheduled_runs.py`), so three in a row show on the light as before |
+| An alert for the status light that posted because the light was not running: the sentinel, the boundary audit, a plugin's integrity, a report | `chat_notify.post(..., light=)` | stops counting once the light runs again, since it shows the same state |
+| The same for a check the owner must read: the sealed-mail tripwire, the persistence watch, an outbound review, a rule that changed | `chat_notify.post(..., light=)` | counts until he reads it |
 | The posts quiet hours held, delivered as one | `quiet_hours.py flush` | stops counting after three days |
 | "Nothing new since last run" | `run-agent.sh` | a diagnostic: posted only in debug mode |
 
-A standing rule added or retired, a weekly tip and the replies to the
-owner's own messages are not system notices: they keep the unread rules
-above. On Slack nothing changes.
+A weekly tip and the replies to the owner's own messages are not
+system notices: they keep the unread rules above. A standing rule added
+or retired is a notice on the status light (Your rules changed). On Slack
+nothing changes.
 
 **From before the record.** Notices posted before it have no entry. The
 owner marks the old ones read once, by hand:
@@ -3072,7 +3137,7 @@ the bot's.
   bot's answer shows none.
 - A conversation's place in it is the time of its newest message.
 - Archived and muted channels' conversations are left out (Muted
-  channels), and so are a hidden channel's (Debug mode).
+  channels), and so are the health room's, in any mode (Debug mode).
 - The answer is one read transaction with `as_of`, as the counts are
   (Unread). The app keeps an answer only when its `as_of` is no older
   than the list it shows, and asks again 300 ms after a message, a card's

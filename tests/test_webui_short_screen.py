@@ -5,8 +5,9 @@ on a phone on its side; with the keyboard up the pane that holds the field
 takes all the keyboard leaves, its header one row and its box at the
 visual viewport's foot; under 480px tall an open conversation takes the
 screen; the project tag's list, Earlier and the dialogs fit what the
-screen shows. The keyboard comes two ways: the window shrinks with it
-(iOS 27), or only the visual viewport does (older iOS). Made-up data only.
+screen shows, and so does the status sheet with its history. The keyboard
+comes two ways: the window shrinks with it (iOS 27), or only the visual
+viewport does (older iOS). Made-up data only.
 
 The browser fixtures and the helpers more than one file uses are in
 tests/webui_browser.py.
@@ -21,6 +22,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
+import webui_layout as L  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
     FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, settled, stub_factory, wait_for,
 )
@@ -250,6 +252,33 @@ def test_with_the_keyboard_up_a_dialog_sits_in_what_the_keyboard_leaves(app, wid
     expect(page.locator("#find-q")).to_be_focused()
     keyboard(page, width, kb, field="#find-q", resize=False)
     wait_for(lambda: page.evaluate(inside, "#find") and page.evaluate(inside, "#find-q"))
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width,height", [(594, 360), (669, 380), (951, 400), (382, 678)])
+def test_the_status_sheet_and_its_history_fit_a_short_screen(app, width, height):
+    """The status sheet with two weeks of history on a short screen: it lies
+    inside what the screen shows and scrolls inside itself, so its last
+    entry and Open the health room can be scrolled into view and pressed,
+    and nothing scrolls sideways."""
+    from playwright.sync_api import expect
+    inside = ("(sel) => { const r = document.querySelector(sel).getBoundingClientRect(), v = window.visualViewport;"
+              " return r.top >= v.offsetTop - 1 && r.bottom <= v.offsetTop + v.height + 1 && r.left >= -1"
+              " && r.right <= innerWidth + 1; }")
+    page, stub, errors = open_at(app, width, height, status=L.status_summary(), debug=True)
+    L.status_sheet(page)
+    wait_for(lambda: page.evaluate(inside, "#status"))
+    wait_for(lambda: page.evaluate("(d => d.scrollHeight > d.clientHeight)($('status'))"))  # the history scrolls inside it
+    last = page.locator("#status-history-list > li").last
+    last.scroll_into_view_if_needed()
+    wait_for(lambda: page.evaluate(inside, "#status-history-list > li:last-child"))
+    offer = page.locator("#status-health")
+    offer.scroll_into_view_if_needed()
+    expect(offer).to_be_in_viewport(ratio=1)
+    wait_for(lambda: page.evaluate(inside, "#status"))
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    offer.click()
+    expect(page.locator("#status")).to_be_hidden()
     assert not errors, errors
 
 

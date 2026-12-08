@@ -25,8 +25,10 @@ OUTSIDE = r"""(sel) => {
   const CONTROLS = 'button, a[href], input, textarea, select, summary, label, [role=option], [tabindex]';
   for (let y = 12; y < bottom - 4; y += 9) for (let x = 6; x < innerWidth - 4; x += 11) {
     if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2) continue;
-    // clear of every control by a finger's width: a touch screen moves a tap onto a control near it
-    const near = [[0, 0], [-22, 0], [22, 0], [0, -22], [0, 22], [-16, -16], [16, 16], [-16, 16], [16, -16]].map(([dx, dy]) => document.elementFromPoint(x + dx, y + dy));
+    // clear of every control by a finger's width: a touch screen moves a tap onto a control near it. The inner ring
+    // finds a control that shows only as a sliver (one scrolled under the top bar), which the outer ring steps over.
+    const ring = (r, d) => [[-r, 0], [r, 0], [0, -r], [0, r], [-d, -d], [d, d], [-d, d], [d, -d]];
+    const near = [[0, 0], ...ring(22, 16), ...ring(8, 6)].map(([dx, dy]) => document.elementFromPoint(x + dx, y + dy));
     if (near.some((hit) => !hit || (pop.contains(hit) && hit !== pop) || (hit !== pop && hit.closest(CONTROLS)))) continue;
     return [x, y];
   }
@@ -79,6 +81,7 @@ def _popovers(page, stub, size):
         ("to read's menu", click(".h-read-menu", home), "#room-menu[open]", ".h-read-menu", True),
         ("settings", click("#open-settings", home), "#settings[open]", "#open-settings", True),
         ("find", click("#search-open", home), "#find[open]", "#search-open", False),
+        ("the status sheet with its history", click("#light-nav", home), "#status[open]", "#light-nav", True),
         ("later on a home item", later, ".h-block[data-ref='item:deadline-w1'] .h-in > *",
          ".h-block[data-ref='item:deadline-w1'] .h-choices button:has-text('Later') >> nth=-1", False),
     ]

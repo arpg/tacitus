@@ -122,4 +122,4 @@ def test_a_day_with_no_invite_posts_nothing(monkeypatch, tmp_path):
     turns.append(dict(REC, ts=datetime.now(timezone.utc).isoformat()))
     assert ie.run(1, post=True, json_path=str(tmp_path / "b.json"))["invites"] == 1
     assert [k for k, _t, _kw in posts] == ["health"] and "1 invite" in posts[0][1]
-    assert posts[0][2] == {"diagnostic": True}   # posted only in debug mode
+    assert posts[0][2] == {"diagnostic": True, "light": "invite-eval"}   # posted only in debug mode, a report in the light's history

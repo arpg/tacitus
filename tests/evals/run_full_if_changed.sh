@@ -111,7 +111,7 @@ alert() {
 import sys
 sys.path.insert(0, '$REPO_ROOT/preprocessor')
 import chat_alerts as alerts
-alerts.post_to_chat(alerts.health_channel_key(), sys.stdin.read(), diagnostic=True)
+alerts.post_to_chat(alerts.health_channel_key(), sys.stdin.read(), diagnostic=True, light='eval')
 " <<< "$1" >>"$LOG_FILE" 2>&1 || echo "[alert] Slack notify failed (see $LOG_FILE)"
 }
 

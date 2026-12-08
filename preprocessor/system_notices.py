@@ -14,8 +14,10 @@ The kinds (`notice=` on chat_notify.post and chat_alerts.post_to_chat):
                  check saw the reply: note_answered) or no ledger row on its
                  message is open any more (archived, closed)
   run:<job>      a scheduled run that could not do its work (run-agent.sh,
-                 run-plugin.sh): settled once a later run of the same job
-                 ended cleanly (the record of scheduled runs, last_ok)
+                 run-plugin.sh), posted only while the status light is not
+                 running (it is an entry in the light's history otherwise):
+                 settled once a later run of the same job ended cleanly
+                 (the record of scheduled runs, last_ok)
   held           the posts quiet hours held, delivered as one (quiet_hours):
                  settled by age alone
   light:<kind>   an alert for the status light that posted because the

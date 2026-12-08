@@ -84,10 +84,11 @@ hold a key of `hints` (by default "example project") answers with
 
 `debug` (True or False; None, the default, leaves both out) adds the
 health room, with a made-up report in it, and the Debug mode switch in
-the Settings menu (/api/me names `debug`). While it is False the room's
-row carries `hidden`, as the bot's does with debug mode off; a POST to
-/api/settings/debug sets it, records the body in `debug_posts` and sends
-the room's row as a `channel` event, as the bot does.
+the Settings menu (/api/me names `debug`). Its row carries `diagnostic`
+in any mode, and `hidden` while debug is False, as the bot's does; a POST
+to /api/settings/debug sets it, records the body in `debug_posts` and
+sends the room's row as a `channel` event, as the bot does. Everything
+and Recent leave its threads out in any mode.
 
 `details` (True or False; None, the default, leaves it out) adds the
 "Show agent and model details" switch to the Settings menu (/api/me names
@@ -104,10 +105,12 @@ in `quick_posts`.
 default, answers /api/status with 404, as a bot without the light does)
 serves the light: GET /api/status adds `details` (`status_details_ok`,
 True by default, False as for a device away from home), GET
-/api/status/<id> answers `status_details[id]` (403 where details are
-refused), and POST /api/status/<id>/read moves a notice to Recently
-cleared, recorded in `status_reads`. `set_status` changes the summary and
-sends it as a `light` event, as the bot's tick does.
+/api/status/<id> answers `status_details[id]` (a condition's id or a
+history entry's key; 403 where details are refused), POST
+/api/status/<id>/read ends a notice in the history as read, recorded in
+`status_reads`, and POST /api/status/seen clears the summary's `news`,
+counted in `status_seen`. `set_status` changes the summary and sends it
+as a `light` event, as the bot's tick does.
 
 `home` (Home as the bot builds it; None, the default, leaves /api/me's
 `home` false and answers /api/home with 404, as a bot without Home does)
@@ -546,6 +549,7 @@ class Stub:
         self.status_details_ok = True
         self.status_reads: list[str] = []
         self.status_gets = 0
+        self.status_seen = 0
         self.public_url = public_url
         # /api/me's `rooms`: None leaves it out, as a bot from before it did
         self.rooms = rooms
@@ -743,7 +747,8 @@ class Stub:
     def channel_row(self, cid: str) -> dict:
         """A channel's row as /api/channels and a `channel` event give it."""
         last = max((m["posted_at"] for m in self.messages if m["channel"] == cid), default=None)
-        hidden = {"hidden": True} if cid == HEALTH and self.debug is False else {}
+        hidden = ({"diagnostic": True, **({"hidden": True} if self.debug is False else {})}
+                  if cid == HEALTH else {})
         waiting = ({"waiting": sum(self.waiting(cid).values()) + sum(1 for j in self.elsewhere() if j["waiting"])}
                    if self.channels[cid]["kind"] == "dm" else {})
         return {**self.channels[cid], "last_at": last, **self.counts(cid), **hidden, **waiting}
@@ -861,8 +866,11 @@ class Stub:
             self._event(typ, m)
 
     def set_status(self, summary: dict) -> None:
-        """The status light's new summary, sent as a `light` event."""
+        """The status light's new summary, sent as a `light` event; each one
+        newer than the last (`as_of`), as each tick's summary is."""
         with self.cond:
+            last = (self.status or {}).get("as_of") or 0
+            summary = {**summary, "as_of": max(float(summary.get("as_of") or 0), last + 1)}
             self.status = summary
             self.eseq += 1
             self.events.append((self.eseq, "light", dict(summary)))
@@ -1206,7 +1214,7 @@ class Stub:
         with self.cond:
             rows, now = [], time.time()
             for cid, c in self.channels.items():
-                if c["archived"] or c["kind"] not in ("main", "room", "sched") or (cid == HEALTH and self.debug is False):
+                if c["archived"] or c["kind"] not in ("main", "room", "sched") or cid == HEALTH:  # in any mode
                     continue
                 for p in self.parents(cid, 10 ** 6, None):
                     waits = p["state"] == "needs_you" or p["waiting"]
@@ -1225,7 +1233,7 @@ class Stub:
             rows = []
             for cid, c in self.channels.items():
                 counts = self.counts(cid)["unread_threads"]
-                for p in [] if c["archived"] or c.get("muted") else self.parents(cid, 10 ** 6, None):
+                for p in [] if c["archived"] or c.get("muted") or cid == HEALTH else self.parents(cid, 10 ** 6, None):
                     if self.conversation(c, p):
                         rows.append({**p, "channel_name": c["name"],
                                      "unread": counts.get(p["thread_key"], 0)})
@@ -1652,10 +1660,11 @@ class Stub:
         talks = [{"kind": "conversation", "channel": ch, "channel_name": self.channels[ch]["name"], "thread_key": tk,
                   "title": ((m.get("card") or {}).get("title") or m["text"] or "").split("\n")[0][:120],
                   "at": max(x["posted_at"] for x in self.thread(ch, tk))}
-                 for (ch, tk), m in firsts.items() if not m["deleted"] and self.channels[ch]["kind"] != "digest"]
+                 for (ch, tk), m in firsts.items() if not m["deleted"] and self.channels[ch]["kind"] != "digest"
+                 and ch != HEALTH]  # the health room's stay out in any mode
 
         def answer(terms: list, states: list) -> dict:
-            hits = [] if states or not terms else self.search(" ".join(terms), 200)
+            hits = [] if states or not terms else [x for x in self.search(" ".join(terms), 200) if x.get("channel") != HEALTH]
             return {"states": states,
                     "items": rule.rank(terms, states, [r for r in things if r["kind"] == "item"], limit),
                     "people": rule.rank(terms, [], [] if states else [r for r in things if r["kind"] == "person"], limit),
@@ -1957,10 +1966,19 @@ class Handler(BaseHTTPRequestHandler):
             s.status_reads.append(parts[1])
             rest = [c for c in s.status["conditions"] if c is not cond]
             worst = max((c["level"] for c in rest), key=["ok", "warn", "problem"].index, default="ok")
+            now = time.time()
+            ended = {"key": f"{cond['id']}@{int(cond.get('since') or now)}", "id": cond["id"], "level": cond["level"],
+                     "title": cond["title"], "line": cond["line"], "since": cond.get("since"), "until": now,
+                     "how": "read", "changes": [], "details": True}
             s.set_status({**s.status, "conditions": rest, "level": worst,
                           "line": rest[0]["title"] if len(rest) == 1 else f"{len(rest)} things need a look" if rest else "All good",
-                          "cleared": [{**cond, "until": time.time(), "how": "read"}, *s.status.get("cleared", [])]})
+                          "history": [ended, *[e for e in s.status.get("history", []) if e["id"] != cond["id"]]]})
             return self._json(200, s.status)
+        if parts == ["status", "seen"] and s.status is not None:
+            self._body()
+            s.status_seen += 1
+            s.set_status({**s.status, "news": 0})
+            return self._json(200, {**s.status, "details": s.status_details_ok})
         if parts == ["intake"]:
             # A drop with no conversation chosen, as the bot takes it (web_intake).
             got = self._parts()

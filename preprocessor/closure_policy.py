@@ -903,7 +903,7 @@ def _post(lines: list[str]) -> bool:
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import chat_notify
         return bool(chat_notify.post(chat_notify.health_channel_key(), "\n".join(lines),
-                                     diagnostic=True))
+                                     diagnostic=True, light="closure-signals"))
     except Exception as e:
         print(f"closure_policy: the health post failed: {e}", file=sys.stderr)
         return False

@@ -1135,8 +1135,11 @@ function readSoon() {
 // a chip in its own colour with its unread count; More holds every room's options, the archived ones and New project.
 // A chip narrows Home to its project and puts its conversation beside it. In a project the Everything chip counts
 // what waits on Home outside it, so a colour never hides work. A muted room shows its count in grey and adds nothing
-// to the title; a hidden one (the health room while debug mode is off) is left out.
-const rooms = () => S.channels.filter((c) => c.kind === 'room' && !c.archived && !c.hidden).sort((a, b) => channelName(a).localeCompare(channelName(b)));
+// to the title. The health room is no project (docs/webchat.md, Debug mode): hidden while debug mode is off, and in any
+// mode left out of the colours, Everything, the explorer, the counts and Find; the status sheet opens it.
+const backstage = (c) => Boolean(c && (c.hidden || c.diagnostic));
+const projectRoom = (c) => Boolean(c) && c.kind === 'room' && !backstage(c);
+const rooms = () => S.channels.filter((c) => projectRoom(c) && !c.archived).sort((a, b) => channelName(a).localeCompare(channelName(b)));
 // The picked colour (S.pick: a room's id, or '' for Everything) is the page's own, apart from the conversation on show:
 // a thread opened from Everything leaves Everything picked (route).
 Object.assign(S, { pick: '' });
@@ -1183,7 +1186,7 @@ function renderChannels() {
     let full = false; // in order: a chip that does not fit ends the line, so a later one never takes an earlier one's place
     return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (full || used + w > room) { full = true; return false; } used += w; return true; }) : chips; };
   // One or two projects: their chips alone, unless the line cannot hold them; archived ones count, the explorer is where they wait.
-  $('all-rooms').hidden = S.channels.filter((c) => c.kind === 'room' && !c.hidden).length < 3;
+  $('all-rooms').hidden = S.channels.filter(projectRoom).length < 3;
   const label = (left) => { $('all-rooms').replaceChildren('Projects', left ? h('span', { class: 'badge muted', 'aria-label': `${left} more` }, String(left)) : '');
     $('all-rooms').setAttribute('aria-label', left ? `Projects: ${left} more not shown` : 'Projects'); };
   let keep = [];
@@ -1204,7 +1207,7 @@ function renderChannels() {
   const back = had && [...row.children].find((el) => el.getAttribute('href') === had);
   if (back) back.focus({ preventScroll: true });
   S.chipW = row.clientWidth;
-  S.titleCount = S.channels.reduce((n, c) => n + (!c.archived && !c.muted && !c.hidden ? countFor(c) : 0), 0);
+  S.titleCount = S.channels.reduce((n, c) => n + (!c.archived && !c.muted && !backstage(c) ? countFor(c) : 0), 0);
   document.title = pageTitle();
   talkHead();
 }
@@ -1244,7 +1247,7 @@ const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
 // Everything (docs/webchat.md, Everything): with Everything picked the list beside Home holds the threads of every
 // conversation (GET /api/everything): the EA channel's and each room's, and Scheduling's that wait on the owner; never
 // the DM's or the digests'. One list in a channel's order, each row with its project's colour and name.
-const everyPlace = (c) => Boolean(c) && !c.archived && !c.hidden && ['main', 'room', 'sched'].includes(c.kind);
+const everyPlace = (c) => Boolean(c) && !c.archived && !backstage(c) && ['main', 'room', 'sched'].includes(c.kind);
 const listKey = () => (!lensRoom() && (chan(S.channel) || {}).kind === 'main' ? EVERY : S.channel);
 const sameRow = (x, ch, tk) => (x.channel || ch) === ch && threadOf(x) === tk;
 // Scheduling's threads are Everything's while they wait on the owner: Needs you, or a card that waits for a tap.
@@ -1469,14 +1472,16 @@ function reqBody(r) {
     h('a', { class: 'req-from', href: hashFor(r.channel, r.thread_key) }, 'Open it')];
 }
 
+// Show more and Show less unfold the text just before them in place, so the focus stays on the button (a redraw
+// would take it to the page); `set` keeps which ones are open through a later redraw.
+const unfold = (set, key) => (e) => { const on = !set.has(key), b = e.currentTarget;
+  if (on) set.add(key); else set.delete(key);
+  b.previousSibling.classList.toggle('h-fold', !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
 // A case's briefing (the bot's, written ahead) above its card, folded past a few lines; Show more unfolds it in place.
 function caseBrief(r) {
   const t = String(r.briefing.text || ''), more = S.reqMore.has(r.id), long = t.length > 320 || t.split('\n').length > 8;
-  const flip = (e) => { const on = !S.reqMore.has(r.id), b = e.currentTarget;
-    if (on) S.reqMore.add(r.id); else S.reqMore.delete(r.id);
-    b.previousSibling.classList.toggle('h-fold', !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
   return h('div', { class: 'req-brief' }, h('p', { class: 'h-label' }, `What ${B.assistant} knows`), h('div', { class: `text${long && !more ? ' h-fold' : ''}` },
-    markdown(t)), long ? h('button', { type: 'button', class: 'btn plain small', 'aria-expanded': String(more), onclick: flip }, more ? 'Show less' : 'Show more') : null);
+    markdown(t)), long ? h('button', { type: 'button', class: 'btn plain small', 'aria-expanded': String(more), onclick: unfold(S.reqMore, r.id) }, more ? 'Show less' : 'Show more') : null);
 }
 
 // A question for the owner (a Replies row that waits on a decision, or Tacitus's one more question about it): the
@@ -1994,7 +1999,7 @@ function itemBody(it) {
   const r = x && reqFor(x, it), c = r ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
   const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {}, row = ((x || it).acts || []).length;
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
-  const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails, S.homeMore.has(ref)], deeperPart(it, d, step && m)) : null;
+  const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),
     h('pre', { class: 'card-body' }, clean(mail.text)), mail.cut ? h('p', { class: 'h-quiet' }, 'The rest is in your mail.') : null)) : null,
   part('brief', [x && b, x && x.error], x ? [...[b.what, b.asked, b.due].filter(Boolean).map((t) => h('p', {}, t)),
@@ -2117,8 +2122,7 @@ function deeperPart(it, d, m) {
   const note = d.note || (d.state === 'failed' ? `${B.assistant} could not read the messages this time.` : d.state === 'unavailable' && d.text);
   return [...(d.text && d.state !== 'unavailable' ? [h('p', { class: 'h-label' }, 'From the messages'),
     h('div', { class: `text${long && !more ? ' h-fold' : ''}` }, markdown(d.text)), long ? h('button', { type: 'button', class: 'btn plain small',
-      'aria-expanded': String(more), onclick: () => { more ? S.homeMore.delete(ref) : S.homeMore.add(ref); drawItem(ref); } },
-    more ? 'Show less' : 'Show more') : null] : []),
+      'aria-expanded': String(more), onclick: unfold(S.homeMore, ref) }, more ? 'Show less' : 'Show more') : null] : []),
     busy ? h('p', { class: 'req-busy', role: 'status' }, 'Reading the messages...') : null,
     by ? h('p', { class: 'h-quiet' }, [by, d.at && when(d.at)].filter(Boolean).join(' · ')) : null,
     note ? h('p', { class: 'h-quiet' }, note, d.state === 'failed' ? h('button', { type: 'button', class: 'btn small',
@@ -2478,9 +2482,9 @@ async function route() {
   // (Everything holds every thread) and moves it only from a project the thread is not in. Back and forward, and a
   // reload, take the one the history entry kept.
   const kept = history.state && typeof history.state.pick === 'string' ? history.state.pick : null;
-  if (kept !== null && (kept ? kept === ch && c.kind === 'room' : inThread() || c.kind !== 'room')) S.pick = kept;
-  else if (!inThread()) S.pick = c.kind === 'room' ? ch : '';
-  else if (S.pick && S.pick !== ch) S.pick = c.kind === 'room' ? ch : '';
+  if (kept !== null && (kept ? kept === ch && projectRoom(c) : inThread() || !projectRoom(c))) S.pick = kept;
+  else if (!inThread()) S.pick = projectRoom(c) ? ch : '';
+  else if (S.pick && S.pick !== ch) S.pick = projectRoom(c) ? ch : '';
   if (kept !== S.pick) try { history.replaceState({ ...(history.state || {}), pick: S.pick }, ''); } catch { /* the pick lasts this page */ }
   if (!quiet && !first) openTalk();
   if (left && $('thread').classList.contains('searching')) talkFind(false);
@@ -3334,7 +3338,7 @@ function findPlaces(q) {
   while (FIND_STATES.includes(terms[0])) states.add(terms.shift());
   while (FIND_STATES.includes(terms.at(-1))) states.add(terms.pop());
   if (states.size && !states.has('archived')) return [];
-  return S.channels.filter((c) => !c.hidden && c.kind !== 'dm' && (!states.size || c.archived)) // the DM is no place: its cards are on Home
+  return S.channels.filter((c) => !backstage(c) && c.kind !== 'dm' && (!states.size || c.archived)) // the DM is no place: its cards are on Home
     .map((c) => [terms.length ? fits(terms, `${channelName(c)} ${c.kind === 'room' ? roomSlug(c) : ''}`) : 1, c]).filter(([n]) => n)
     .sort((a, b) => Number(a[1].archived) - Number(b[1].archived) || b[0] - a[0]).map(([, c]) => findPlace(c));
 }
@@ -3348,7 +3352,7 @@ function findRows() {
     if (F.scope === 'all' || F.scope === kind) rows.push(...list.slice(0, cap).map((r) => ({ ...r, kind })));
   };
   if (!q) {
-    const shown = (c) => c && !c.archived && !c.hidden;
+    const shown = (c) => c && !c.archived && !backstage(c);
     add('places', S.channels.filter((c) => shown(c) && c.kind !== 'dm').sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
       || channelName(a).localeCompare(channelName(b))).map(findPlace));
     add('conversations', [...new Map([...S.threads.values()].flatMap((t) => t.list)
@@ -4898,8 +4902,10 @@ async function saveShowDetails(e) {
 
 // The bot's answer to "is everything working": a light in the top bar with a shape and words as well as a
 // colour, its words in a tooltip under a mouse or the keyboard, and a sheet a tap opens: each condition in plain
-// words with what to do, its details on the owner's own network, and what cleared in the last day. The `light`
-// event redraws it on every device; while the app is not connected the light says it does not know.
+// words with what to do, its details on the owner's own network, and the history of two weeks (each condition's
+// start, changes and end, and the system's reports), with a quiet mark on the light for what came and went since
+// the sheet was last open. The `light` event redraws it on every device; while the app is not connected the light
+// says it does not know.
 const STATUS = 'status'; // the sheet's route (#/status), which the light's notification opens
 const MARK = (y1, y2, dot) => [['path', { d: `M12 ${y1}v${y2 - y1}`, class: 'mark' }], ['circle', { cx: 12, cy: dot, r: 0.5, class: 'mark' }]];
 const LIGHT_SHAPES = {
@@ -4907,6 +4913,7 @@ const LIGHT_SHAPES = {
   warn: [['path', { d: 'M12 3.6l9.4 16.4H2.6z', class: 'fill' }], ...MARK(9.6, 14, 17.1)],
   problem: [['circle', { cx: 12, cy: 12, r: 9, class: 'fill' }], ...MARK(7.2, 12.8, 16.5)],
   unknown: [['circle', { cx: 12, cy: 12, r: 8, class: 'ring dash' }]],
+  info: [['circle', { cx: 12, cy: 12, r: 4, class: 'fill' }]], // a report in the history: it tells, it does not warn
 };
 
 function lightIcon(level) {
@@ -4925,7 +4932,10 @@ const badge = (level) => h('span', { class: `lv lv-${level}` }, lightIcon(level)
 
 async function loadLight() {
   if (!S.me || !S.me.light) return; // a bot from before the light has none
-  try { S.light = await call('GET', '/status'); } catch (e) { if (e.status === 404) S.light = null; }
+  try { // an answer older than the summary a `light` event brought meanwhile is left
+    const got = await call('GET', '/status');
+    if (!S.light || !(got.as_of < S.light.as_of)) S.light = got;
+  } catch (e) { if (e.status === 404) S.light = null; }
   drawLight();
 }
 
@@ -4933,14 +4943,14 @@ async function loadLight() {
 // stream opens again, and turns to the dashed ring once the stream has been down past the dot's grace.
 function drawLight() {
   const level = lightLevel(), line = lightLine(), conds = (S.light && S.light.conditions) || [];
-  const away = level === 'unknown' || $('live').classList.contains('wait');
+  const away = level === 'unknown' || $('live').classList.contains('wait'), news = (S.light && S.light.news) || 0;
   $('live').classList.toggle('folded', Boolean(S.light));
   for (const id of ['light-nav']) {
     const b = $(id);
     b.hidden = !S.light;
-    b.className = `icon light-btn lv-${level}${away && level !== 'unknown' ? ' wait' : ''}`;
+    b.className = `icon light-btn lv-${level}${away && level !== 'unknown' ? ' wait' : ''}${news ? ' news' : ''}`;
     b.replaceChildren(lightIcon(level));
-    b.setAttribute('aria-label', `Status: ${line}${away && level !== 'unknown' ? `. ${connWords()}` : ''}`);
+    b.setAttribute('aria-label', `Status: ${line}${away && level !== 'unknown' ? `. ${connWords()}` : ''}${news ? `. ${news} new in the history` : ''}`);
   }
   // One condition: its sentence under its name; more: a name each, the first four.
   const rows = () => (level === 'unknown' || !conds.length ? [] : conds.length === 1 ? [h('p', {}, conds[0].line)]
@@ -4954,28 +4964,55 @@ function drawLight() {
 
 async function openStatus() {
   if (!$('status').open) $('status').showModal();
+  drawStatus.hist = ''; // its "still so" lines read the clock again
   drawStatus();
   seenHere(STATUS).catch(() => {}); // its notification is done with here and on the owner's other devices
+  if (S.light && S.light.news) { // the history's quiet mark goes once the sheet is open
+    try { S.light = { ...(await call('POST', '/status/seen', {})), details: S.light.details }; drawLight(); return; } catch { /* the read below */ }
+  }
   await loadLight();
 }
 
-const lasted = (s) => { const [n, unit] = s < 3600 ? [Math.max(1, Math.round(s / 60)), 'minute'] : [Math.round(s / 3600), 'hour'];
+const lasted = (s) => { const [n, unit] = s < 3600 ? [Math.max(1, Math.round(s / 60)), 'minute'] : s < 172800 ? [Math.round(s / 3600), 'hour'] : [Math.round(s / 86400), 'day'];
   return `${n} ${unit}${n === 1 ? '' : 's'}`; };
-const clearedWhen = (c) => (c.how === 'read' ? `Read ${when(c.until)}`
-  : `Cleared ${when(c.until)}${c.since && c.until > c.since ? ` after ${lasted(c.until - c.since)}` : ''}`);
+// An entry's times and end in plain words: since when and still so, how long it lasted and how it ended, or a report's time.
+function histWhen(e) {
+  if (e.how === 'event') return when(e.until);
+  if (!e.until) return `Since ${when(e.since)}. Still so after ${lasted(Date.now() / 1000 - e.since)}.`;
+  if (e.how === 'read') return `${when(e.since)}. You marked it seen ${when(e.until)}.`;
+  return `${e.since ? `${when(e.since)} to ${when(e.until)}, ${lasted(e.until - e.since)}` : when(e.until)}. It cleared.`;
+}
+const changeWords = (x) => `${when(x.at)}: ${x.what === 'back' ? 'it came back' : `changed to ${x.title}`}`;
+
+function histItem(e, wasOpen) {
+  const li = h('li', { class: `hist${e.until ? ' past' : ''}`, 'data-key': e.key }, badge(e.level),
+    h('div', {}, h('strong', {}, e.title), h('p', { class: 's-key' }, histWhen(e)), e.how === 'event' && e.line ? h('p', {}, e.line) : null,
+      ...(e.changes || []).slice(-3).map((x) => h('p', { class: 's-key' }, changeWords(x)))));
+  if (e.details && S.light.details) {
+    const d = h('details', { 'data-id': e.key }, h('summary', {}, 'Details'), h('div', { class: 'cond-more' }));
+    d.addEventListener('toggle', () => { if (d.open) loadDetails({ id: e.key }, d); });
+    d.open = wasOpen;
+    li.lastChild.append(d);
+  }
+  return li;
+}
 
 function drawStatus() {
-  const level = lightLevel(), conds = (S.light && S.light.conditions) || [], cleared = (S.light && S.light.cleared) || [];
-  const openIds = new Set([...$('status-list').querySelectorAll('details[open]')].map((d) => d.dataset.id));
+  const level = lightLevel(), conds = (S.light && S.light.conditions) || [], hist = (S.light && S.light.history) || [];
+  const openIds = new Set([...$('status').querySelectorAll('details[open]')].map((d) => d.dataset.id));
   const away = level === 'unknown' || $('live').classList.contains('wait');
   $('status-head').replaceChildren(badge(level), h('strong', {}, level === 'ok' ? 'Everything is working.' : lightLine()),
     ...(away ? [h('span', { class: 's-key' }, connWords())] : []),
     ...(S.light && level !== 'unknown' ? [h('span', { class: 's-key' }, `Checked ${when(S.light.as_of)}`)] : []));
   $('status-list').replaceChildren(...(level === 'unknown' ? [] : conds.map((c) => condBlock(c, openIds.has(c.id)))));
   $('status-off').hidden = !conds.length || !S.light || S.light.details !== false;
-  $('status-cleared').hidden = !cleared.length;
-  $('status-cleared-list').replaceChildren(...cleared.map((c) => h('li', {}, badge('ok'),
-    h('span', {}, h('strong', {}, c.title), h('br'), h('span', { class: 's-key' }, clearedWhen(c))))));
+  $('status-history').hidden = !hist.length;
+  // Drawn again only when an entry changed: a late answer never takes an entry from under a press or a scroll.
+  const sig = JSON.stringify([hist.map((e) => [e.key, e.until, e.level, (e.changes || []).length]), S.light && S.light.details]);
+  if (sig !== drawStatus.hist) { drawStatus.hist = sig; $('status-history-list').replaceChildren(...hist.map((e) => histItem(e, openIds.has(e.key)))); }
+  const room = S.channels.find((c) => c.diagnostic && !c.hidden && !c.archived); // debug mode: the log of every report
+  $('status-health').hidden = !room;
+  $('status-health').onclick = () => { $('status').close(); goTo(hashFor(room.id)); };
 }
 
 function condBlock(c, wasOpen) {
@@ -5068,7 +5105,7 @@ const EX = { by: 'active', at: 0, rows: [] };
 const EX_BY = [['active', 'Active'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
 function exDraw() {
-  const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter((c) => c.kind === 'room' && !c.hidden);
+  const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom);
   const counts = Object.fromEntries(EX_BY.map(([k]) => [k, places.filter((c) => exState(c) === k).length]));
   $('ex-by').replaceChildren(...EX_BY.filter(([k]) => k === 'active' || counts[k]).map(([k, label]) => h('button', { type: 'button',
     class: 'chip-f' + (EX.by === k ? ' on' : ''), 'aria-pressed': String(EX.by === k), onclick: () => { EX.by = k; EX.at = 0; exDraw(); $('ex-q').focus(); } },

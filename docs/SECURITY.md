@@ -1242,9 +1242,10 @@ Even if a malicious email convinces the LLM to act:
   Note that `~/.ea/config/` itself is ea-bot-owned (preferences,
   autonomy tiers, profile, VIP list): an injection can change those
   preferences, and so the EA's later behaviour, but not a gate. The
-  daily persistence digest (`scripts/persistence-digest.py`) posts every
+  daily persistence digest (`scripts/persistence-digest.py`) reports every
   change to those files, and to the other ea-bot stores that steer later
-  sessions, to the health channel
+  sessions, as a notice the owner must mark seen (the health channel on
+  Slack)
 - **Cannot turn its own reply into an instruction**: the bot never
   dispatches a message it posted, live or in the restart catch-up, so a
   reply an email steered cannot come back as the owner's request
@@ -1536,11 +1537,16 @@ while debug mode keeps the web chat's health room out of the top bar. Debug
 mode, off by default, holds back only the bot's own reports: each check
 above posts in any mode, and so does an outbound review that finds a
 protection that did not hold (docs/webchat.md, Debug mode). On the web
-chat with debug mode off, the status light carries them instead of a post
+chat, in either mode, the status light carries them instead of a post
 (docs/webchat.md, Status light): the sentinel's, the audit's and a
-plugin's state from their own owner-private records, and the tripwire,
-the outbound review and the persistence watch as notices kept in the
-owner's store until read; when the light is not running, each one posts.
+plugin's state from their own owner-private records, and the alerts the
+owner must read as notices kept in the owner's store until he marks each
+one seen (Got it): the sealed-mail tripwire and an outbound review where a
+protection did not hold (red, with a push), an outbound review with
+requests to look at, the persistence watch and the preference-rule digest
+(yellow). Each also stays in the light's two-week history; in debug mode
+the health room logs each post as written; when the light is not
+running, each one posts.
 The light reads what comes from the resident's space (the breakers,
 user-profile.json) as a condition in fixed words only, shows a
 condition's log lines only in the owner's own web chat (never through

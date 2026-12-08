@@ -107,9 +107,12 @@ def test_active_now_holds_what_waits_and_what_the_order_buries(tmp_path):
     assert active == [("r1", hour["thread_key"]), ("r1", old["thread_key"])]  # what waits first, then what a reply woke
 
 
-def test_the_route_answers_the_list_with_hidden_rooms_left_out(tmp_path):
+def test_the_route_answers_the_list_with_the_health_room_left_out_even_in_debug_mode(tmp_path):
+    """The health room is the log of the system's own posts, no project:
+    Everything leaves it out with debug mode on as well as off."""
     from test_web_frontend import make, owner
-    fe = make(tmp_path)
+    fe = make(tmp_path, notify={"health": {"channel": "r8"}})
+    fe.debug_on = lambda: True
     fe.start()
     try:
         fe.store.upsert_channel("main", "Ask", "main")
@@ -119,11 +122,13 @@ def test_the_route_answers_the_list_with_hidden_rooms_left_out(tmp_path):
         _say(fe.store, "main", "What is on Thursday?", now - 60)
         _say(fe.store, "r8", "Health report.", now - 50, author="bot")
         _say(fe.store, "r9", "Draft the abstract.", now - 40)
-        fe.hidden_channels = lambda: {"r8"}
+        assert fe.hidden_channels() == set() and fe.diagnostic_channels() == {"r8"}
         status, _h, body = owner(fe, "GET", "/api/everything?limit=10")
         assert status == 200, body
         out = json.loads(body)
         assert [r["channel"] for r in out["threads"]] == ["r9", "main"] and out["active"] == [] and out["as_of"] > 0
+        rows = {r["id"]: r for r in json.loads(owner(fe, "GET", "/api/channels")[2])}
+        assert rows["r8"].get("diagnostic") is True and not rows["r8"].get("hidden") and "diagnostic" not in rows["r9"]
         status, _h, body = owner(fe, "GET", "/api/everything?limit=0")
         assert status == 400
     finally:
