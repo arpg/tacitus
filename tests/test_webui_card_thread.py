@@ -132,7 +132,11 @@ def test_home_shows_the_card_in_its_item_with_a_link_to_its_conversation(app):
         if "card" in held:
             c, ask = held["card"], held["ask"]
             item = F.request(c["id"], "send", "Send email", "Re: Tuesday", "To Pat", dm=W.MAIN)
-            item.update(thread_key=ask["thread_key"], elsewhere=True,
+            # the item's copy is as old as the card: the fixture's own stamp is
+            # 8:30 today, later than a card posted in a run before that hour,
+            # and the app keeps the newer copy
+            item.update(thread_key=ask["thread_key"], elsewhere=True, posted_at=c["posted_at"],
+                        updated_at=c["updated_at"],
                         place={"channel": W.MAIN, "thread_key": ask["thread_key"], "kind": "main", "name": "ea"})
             got.requests = {"waiting": [item], "done": []}
         return got
