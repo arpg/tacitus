@@ -1,0 +1,3 @@
+# The passkey for Send on another address of the app (docs/webchat.md, A passkey for Send).
+
++53  where the passkeys work (from /api/me and the 428): the line and Open this there under a Send card on another address, its Send not offered, the tapped notice with Use a passkey on this address too, and the hosts in Settings' passkey row

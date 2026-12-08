@@ -622,6 +622,8 @@ class Stub:
                               "command": "sudo bash deploy/enable-graph-gate.sh --passkey"}
         self.passkey_posts: list[dict] = []
         self.proof_ask: dict | None = None
+        # /api/me's `passkeys`: [{"origin", "app"}], where the gate's passkeys work (none by default)
+        self.passkey_apps: list[dict] = []
         # The day pass: a signed press is answered with `day_pass` when one
         # is set; a press that carries another pass is answered 428 with
         # `pass_ended` and its pass kept in `passes_refused`.
@@ -1833,6 +1835,7 @@ class Handler(BaseHTTPRequestHandler):
                                     **({"brand": s.brand} if s.brand is not None else {}),
                                     **({"rooms": s.rooms} if s.rooms is not None else {}),
                                     **({"relay": True} if s.relay_pairing else {}),
+                                    **({"passkeys": s.passkey_apps} if s.passkey_apps else {}),
                                     **({"owner_routes": s.owner_routes, "handoff": s.handoff} if s.owner_routes else {})})
         if parts == ["settings", "routing"] and "routing" in s.settings:
             return self._json(200, {**s.routing, "simple": simple(s.routing, s.ready)})

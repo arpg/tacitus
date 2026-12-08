@@ -452,6 +452,9 @@ th { background: var(--code-bg); font-weight: 600; }
   padding: 6px 28px 6px 10px; /* the text stops short of the arrow */
 }
 .card-note { color: var(--muted); font-size: 13px; margin-top: 8px; }
+.card-away { margin-top: 8px; font-size: 14px; }
+.card-away p { margin: 0 0 6px; }
+.card-away[role=note] p { color: var(--muted); font-size: 13px; }
 .card-note:empty { display: none; }
 /* The day control: the native date field and Use with the day in words on one row where they fit, the hint under them. */
 .day-pick .card-ask { flex: 1 1 10em; max-width: 18em; min-height: 44px; } .day-use { flex: 0 0 auto; min-height: 44px; }
