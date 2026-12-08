@@ -117,7 +117,7 @@ def test_a_passkey_of_another_address_says_where_and_sends_nothing(app):
     expect(away).to_contain_text(f"Your passkey works at chat.example.org. This window is at {here}.")
     expect(away).to_contain_text("Your draft is safe; nothing was sent.")
     there = away.locator("a:has-text('Open this there')")
-    assert there.get_attribute("href") == f"https://chat.example.org/#/stream%3A7/{req['thread_key']}/{req['id']}"
+    expect(there).to_have_attribute("href", f"https://chat.example.org/#/stream%3A7/{req['thread_key']}/{req['id']}")
     expect(card.locator("button[data-action='approve_send']")).to_be_disabled()
     assert stub.clicks == []
     # Use a passkey on this address too: Settings, at its passkey row.
@@ -139,8 +139,8 @@ def test_where_send_works_shows_before_a_tap_and_opens_the_same_card_there(app):
     card = _send_card(page, stub)
     away = card.locator(".card-away")
     expect(away).to_have_text(re.compile(r"Sending needs your passkey, which works at chat\.example\.org\."))
-    href = away.locator("a:has-text('Open this there')").get_attribute("href")
-    assert re.fullmatch(r"https://chat\.example\.org/chat/#/stream%3A7/[^/]+/[^/]+", href)
+    expect(away.locator("a:has-text('Open this there')")).to_have_attribute(
+        "href", re.compile(r"^https://chat\.example\.org/chat/#/stream%3A7/[^/]+/[^/]+$"))
     send = card.locator("button[data-action='approve_send']")
     expect(send).to_be_disabled()
     send.click(force=True)
