@@ -220,6 +220,12 @@ the bot's rules would; each change is a `thread_state` event. A state
 carries `stale` as the bot's stale shelf sets it; `add_stale` adds made-up
 threads whose state is days old and on the shelf.
 
+GET /api/everything pages Everything's list as the bot does
+(WebStore.everything): the threads of the main channel and of each room
+that is not archived (nor hidden), and Scheduling's that wait on the
+owner, with Active now beside the first page; `everything_gets` records
+each read's `before`.
+
 GET /api/recent lists the latest conversations of every channel that is
 neither archived nor muted, newest first, as the bot does (is_conversation:
 a thread the owner wrote in, in a talk place, or a briefing the bot opened
@@ -642,6 +648,7 @@ class Stub:
         self.reads: dict[tuple[str, str], int] = {}  # (channel, thread key) -> its read mark
         self.read_posts: list[dict] = []  # each POST .../read: channel, thread key and body
         self.thread_gets: list[tuple[str, str]] = []  # each GET of one thread
+        self.everything_gets: list[int | None] = []  # each GET of Everything's list: its `before`
         self.recent_gets = 0
         self.requests_gets = 0
         self.reply_flow = False  # a Replies row answered goes as the bot's web path goes (reply_answered)
@@ -1185,6 +1192,29 @@ class Stub:
                                                                   or ((last.get("file") or {}).get("name")) or "")[:160]}}
                    if last else {}),
                 **({"title": name} if name else {})}
+
+    def everything(self, limit: int = 50, before: int | None = None) -> dict:
+        """Everything's list, as the bot gives it (WebStore.everything): the
+        threads of the EA channel and of each room that is not archived (nor
+        hidden), and Scheduling's that wait on the owner (needs you, or a
+        card that waits), newest first message first, a page before
+        `before`; `active` (the first page only) the ones that wait on the
+        owner, then the ones begun before the last day with a reply in it,
+        the newest move first in each."""
+        with self.cond:
+            rows, now = [], time.time()
+            for cid, c in self.channels.items():
+                if c["archived"] or c["kind"] not in ("main", "room", "sched") or (cid == HEALTH and self.debug is False):
+                    continue
+                for p in self.parents(cid, 10 ** 6, None):
+                    waits = p["state"] == "needs_you" or p["waiting"]
+                    if c["kind"] != "sched" or waits:
+                        rows.append((p, c["kind"], waits and not (p["state"] == "needs_you" and p["stale"] and not p["waiting"])))
+            page = sorted([p for p, _k, _w in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
+            moved = [(not w, -p["last_at"], p) for p, k, w in rows if w or (
+                k != "sched" and p["reply_count"] and p["last_at"] > now - 86400 and p["posted_at"] < now - 86400)]
+            moved.sort(key=lambda x: x[:2])
+            return {"threads": page, "active": [p for *_k, p in moved[:30]] if before is None else [], "as_of": self.eseq}
 
     def recent(self, limit: int = 20) -> dict:
         """The drawer's Recent list in one snapshot, as the bot gives it."""
@@ -1862,6 +1892,10 @@ class Handler(BaseHTTPRequestHandler):
             before = q.get("before", [None])[0]
             return self._json(200, s.parents(parts[1], int(q.get("limit", ["50"])[0]),
                                              int(before) if before else None))
+        if parts == ["everything"]:
+            before = q.get("before", [None])[0]
+            s.everything_gets.append(int(before) if before else None)
+            return self._json(200, s.everything(int(q.get("limit", ["50"])[0]), int(before) if before else None))
         if len(parts) == 4 and parts[0] == "channels" and parts[2] == "threads":
             s.thread_gets.append((parts[1], parts[3]))
             rows = [s.view(m) for m in s.thread(parts[1], parts[3])]

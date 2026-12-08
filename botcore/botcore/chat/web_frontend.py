@@ -170,6 +170,11 @@ briefing's slice in a room the owner has not answered, a notice and
 anything in Action requests (the DM) but a thread the owner opened there
 are not. A hidden channel's (Debug mode) are left out by the app.
 
+Everything (docs/webchat.md, Everything): `/api/everything` pages the
+threads of every conversation (the EA channel's and every open room's,
+and Scheduling's that wait on the owner) in a channel's order, with
+Active now beside the first page, in one snapshot (WebStore.everything).
+
 Action requests (docs/webchat.md, Action requests): the DM channel takes
 button presses only. Its row carries `waiting`, the cards whose buttons
 still act there (thread_state._live), and its threads rows `waiting` per
@@ -252,7 +257,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from dataclasses import replace as _replace
 from datetime import datetime
@@ -391,6 +396,13 @@ REQUESTS_CAP = 200
 # request may ask.
 RECENT_LIMIT = 20
 RECENT_CAP = 50
+# Everything's list (docs/webchat.md, Everything): the channel kinds it
+# holds (Scheduling's threads only where they wait on the owner), the
+# threads Active now carries at most, and how long a reply keeps a thread
+# there.
+EVERYTHING_KINDS = ("main", "room")
+ACTIVE_CAP = 30
+ACTIVE_S = 86400
 # Seconds the push_sent table keeps a text check (ten seconds count), and
 # push_shown a push delivered under a tag, which a notification may show
 # for days.
@@ -601,6 +613,7 @@ CREATE TABLE IF NOT EXISTS card_link(
 CREATE INDEX IF NOT EXISTS card_link_card ON card_link(card_id);
 CREATE INDEX IF NOT EXISTS messages_id ON messages(id);
 CREATE INDEX IF NOT EXISTS messages_kind ON messages(kind, posted_at);
+CREATE INDEX IF NOT EXISTS messages_posted ON messages(posted_at);
 CREATE TABLE IF NOT EXISTS message_tags(
     channel TEXT, id TEXT, tag TEXT, PRIMARY KEY (channel, id));
 CREATE TABLE IF NOT EXISTS nudges(
@@ -1356,12 +1369,15 @@ class WebStore:
         action or a select, no undo mark, younger than the card registry
         keeps it). With one list on, a card of a kind Home holds waits
         there, not here (action_requests.on_home)."""
-        now = time.time()
-        gated = self.one_list()
+        return self._live_of(self._all("SELECT * FROM messages WHERE channel=? AND kind='card' AND "
+                                       "deleted_at IS NULL AND posted_at > ? ORDER BY seq",
+                                       (channel, time.time() - _ts.CARD_LIVE_S)))
+
+    def _live_of(self, rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
+        """Of the card rows, the ones that wait for a tap (_live_cards)."""
+        now, gated = time.time(), self.one_list()
         out = []
-        for r in self._all("SELECT * FROM messages WHERE channel=? "
-                           "AND kind='card' AND deleted_at IS NULL AND posted_at > ? ORDER BY seq",
-                           (channel, now - _ts.CARD_LIVE_S)):
+        for r in rows:
             card = _loads(r["card"])
             if _ts.is_live_card({"kind": r["kind"], "card": card, "posted_at": r["posted_at"]}, now) \
                     and not (gated and _requests.on_home(card)):
@@ -1529,20 +1545,108 @@ class WebStore:
             "ON s.channel = m.channel AND s.thread_key = m.thread_key "
             "WHERE (? IS NULL OR m.seq < ?) "
             "ORDER BY m.seq DESC LIMIT ?", (channel, before, before, int(limit)))
-        out = [self._thread_json(r) for r in rows]
-        live = self._live_cards(channel)
-        waiting: dict[str, int] = {}
+        return self._lined([self._thread_json(r) for r in rows], self._live_cards(channel))
+
+    def _lined(self, out: list[dict], live: list[sqlite3.Row]) -> list[dict]:
+        """The thread rows, each with `waiting` (its cards in `live`, the
+        cards that wait for a tap), `cards` (those cards whole) and `last`
+        (its newest reply), as threads() gives them."""
+        waiting: dict[tuple[str, str], int] = {}
         for r in live:
-            waiting[r["thread_key"]] = waiting.get(r["thread_key"], 0) + 1
-        last = self._last_replies(channel, [j["thread_key"] for j in out if j["reply_count"]])
+            waiting[(r["channel"], r["thread_key"])] = waiting.get((r["channel"], r["thread_key"]), 0) + 1
+        keys: dict[str, list[str]] = {}
         for j in out:
-            k = j["thread_key"]
-            j["waiting"] = waiting.get(k, 0)
-            if k in last:
-                j["last"] = last[k]
+            if j["reply_count"]:
+                keys.setdefault(j["channel"], []).append(j["thread_key"])
+        last = {(ch, k): v for ch, ks in keys.items() for k, v in self._last_replies(ch, ks).items()}
+        for j in out:
+            at = (j["channel"], j["thread_key"])
+            j["waiting"] = waiting.get(at, 0)
+            if at in last:
+                j["last"] = last[at]
             if j["waiting"]:
-                j["cards"] = [self._msg_json(r, 0) for r in live if r["thread_key"] == k and r["seq"] != j["seq"]]
+                j["cards"] = [self._msg_json(r, 0) for r in live
+                              if (r["channel"], r["thread_key"]) == at and r["seq"] != j["seq"]]
         return out
+
+    def everything(self, limit: int = 50, before: int | None = None, *,
+                   hidden: Iterable[str] = ()) -> dict:
+        """Everything's list (docs/webchat.md, Everything) in one snapshot,
+        {"threads", "active", "as_of"}: the threads of every conversation
+        the owner has, each row as threads() gives it. It holds the EA
+        channel and every room that is not archived (a muted one too: a
+        mute quiets its counts, not its threads), and Scheduling's threads
+        only where they wait on the owner (needs_you, or a card that waits
+        for a tap); never the DM (its cards are Home's items), the digests
+        (To read on Home) or a channel in `hidden`. `threads` is a page in a
+        channel's order, newest first message first, `limit` of them before
+        the first message `before`; `active` (on the first page) Active now
+        (_active). The page reads messages from the newest back and stops
+        at `limit` first messages, so its time grows with the page, not with
+        the store. It moves no read mark."""
+        def read() -> dict:
+            hide = set(hidden)
+            places = {r["id"]: r["kind"] for r in self._all(
+                "SELECT id, kind FROM channels WHERE archived = 0 AND kind IN ('main', 'room', 'sched')")
+                if r["id"] not in hide}
+            if not places:
+                return {"threads": [], "active": [], "as_of": self.max_event_seq()}
+            live = [r for r in self._live_of(self._all(
+                "SELECT * FROM messages WHERE kind='card' AND deleted_at IS NULL AND posted_at > ? ORDER BY seq",
+                (time.time() - _ts.CARD_LIVE_S,))) if r["channel"] in places]
+            talks = [c for c, k in places.items() if k in EVERYTHING_KINDS]
+            sched = [c for c, k in places.items() if k == "sched"]
+            tapped = sorted({r["thread_key"] for r in live if r["channel"] in sched})
+            marks = lambda xs: ",".join("?" * len(xs)) or "NULL"  # noqa: E731
+            # `+m.channel` keeps the channel terms off the indexes: the plan
+            # walks messages by seq, newest first, and stops at the limit.
+            rows = self._all(
+                "SELECT m.*, (SELECT COUNT(*) FROM messages x WHERE x.channel = m.channel AND "
+                "x.thread_key = m.thread_key) AS n, (SELECT MAX(posted_at) FROM messages x WHERE "
+                "x.channel = m.channel AND x.thread_key = m.thread_key) AS last_at, s.state AS st_state, "
+                "s.by AS st_by, s.reason AS st_reason, s.at AS st_at, s.stale AS st_stale "
+                "FROM messages m LEFT JOIN thread_state s ON s.channel = m.channel AND s.thread_key = m.thread_key "
+                f"WHERE (+m.channel IN ({marks(talks)}) OR (+m.channel IN ({marks(sched)}) AND "
+                f"(s.state = 'needs_you' OR m.thread_key IN ({marks(tapped)})))) AND m.seq < ? "
+                "AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.channel = m.channel AND "
+                "o.thread_key = m.thread_key AND o.seq < m.seq) ORDER BY m.seq DESC LIMIT ?",
+                (*talks, *sched, *tapped, (1 << 62) if before is None else int(before), int(limit)))
+            page = self._lined([self._thread_json(r) for r in rows], live)
+            return {"threads": page, "active": self._active(places, live) if before is None else [],
+                    "as_of": self.max_event_seq()}
+        return self._snapshot(read)
+
+    def _active(self, places: dict[str, str], live: list[sqlite3.Row]) -> list[dict]:
+        """Everything's Active now (everything): the threads in `places`
+        that wait on the owner (a needs_you state not on the shelf, or a
+        card in `live`), and the ones begun before the last ACTIVE_S with a
+        reply in it, which a channel's order leaves where they began (one
+        begun since is at the list's foot); Scheduling's only for the
+        first. What waits first, then newest move first, ACTIVE_CAP at most,
+        each a thread row."""
+        moved: dict[tuple[str, str], float] = {}
+        for r in self._all("SELECT channel, thread_key, MAX(posted_at) AS t FROM messages "
+                           "WHERE posted_at > ? GROUP BY channel, thread_key", (time.time() - ACTIVE_S,)):
+            if places.get(r["channel"]) in EVERYTHING_KINDS:
+                moved[(r["channel"], r["thread_key"])] = r["t"] or 0.0
+        waits = {(r["channel"], r["thread_key"]) for r in live}
+        for r in self._all("SELECT s.channel, s.thread_key, (SELECT MAX(posted_at) FROM messages x WHERE "
+                           "x.channel = s.channel AND x.thread_key = s.thread_key) AS t FROM thread_state s "
+                           "WHERE s.state = 'needs_you' AND s.stale = 0"):
+            if r["channel"] in places and r["t"] is not None:
+                waits.add((r["channel"], r["thread_key"]))
+                moved.setdefault((r["channel"], r["thread_key"]), r["t"])
+        for r in live:
+            moved[(r["channel"], r["thread_key"])] = max(moved.get((r["channel"], r["thread_key"]), 0.0), r["posted_at"] or 0.0)
+        out, since = [], time.time() - ACTIVE_S
+        for (ch, key), _t in sorted(moved.items(), key=lambda kv: (kv[0] not in waits, -kv[1])):
+            if len(out) >= ACTIVE_CAP:
+                break
+            got = self._all(self._THREAD_ROW, (ch, key))
+            # A thread begun in the last day is at the list's foot already, its reply line with it.
+            if got and ((ch, key) in waits or (int(got[0]["n"]) > 1 and (got[0]["posted_at"] or 0) < since)):
+                out.append(self._thread_json(got[0]))
+        return self._lined(out, live)
 
     def _last_replies(self, channel: str, keys: list[str]) -> dict[str, dict]:
         """{thread key: its newest message, as the reply line shows it}: who
@@ -6009,6 +6113,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 limit = self._int(query, "limit", 50, 1, 200)
                 before = self._int(query, "before", None, 0, None)
                 self._json(200, fe.named(store.threads(segs[1], limit, before)))
+                return None
+            if segs == ["everything"]:
+                limit = self._int(query, "limit", 50, 1, 200)
+                before = self._int(query, "before", None, 0, None)
+                out = store.everything(limit, before, hidden=fe.hidden_channels())
+                fe.named(out["threads"])
+                fe.named(out["active"])
+                self._json(200, out)
                 return None
             if n == 4 and segs[0] == "channels" and segs[2] == "threads":
                 self._need_channel(segs[1])

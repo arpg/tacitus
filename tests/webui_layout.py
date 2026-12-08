@@ -81,6 +81,11 @@ def seed(stub) -> None:
     stub.add(W.ROOM, "\n\n".join(f"Note {i}: the sensor on the north ridge read a steady value through the "
                                  f"night and the battery held." for i in range(1, 41)), thread_key=ask["thread_key"])
     stub.add(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
+    # Everything's list holds the long project's thread, woken by a reply: its tag, the header's and Active now's.
+    import time
+    long_room = room_of(stub, LONG_PROJECT)
+    woke = stub.add(long_room, LONG_ASK + " for the long project", author="owner", at=time.time() - 2 * 86400)
+    stub.add(long_room, "One more note on it this morning.", thread_key=woke["thread_key"], at=time.time() - 3600)
     for i in range(1, 15):  # enough topics that Earlier's list must scroll
         for ch in (W.MAIN, W.ROOM):
             t = stub.add(ch, f"Topic {i:02d}: a question about the plan for week {i}", author="owner")
