@@ -27,7 +27,7 @@ import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, settled, stub_factory, wait_for,
+    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, open_item, settled, stub_factory, wait_for,
 )
 
 # The widths the brief names, each at a height a phone or a computer has.
@@ -83,12 +83,8 @@ def item_app(app, size, state, **kw):
 
 
 def opened(page, ref):
-    from playwright.sync_api import expect
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(block.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
-    return block
+    """The item's thread on the right (open_item): its pane."""
+    return open_item(page, ref)
 
 
 def drafted(page, stub, state, actions=SEND_ACTS):
@@ -124,7 +120,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     ref = "reply:response-r1"
     block = opened(page, ref)
     send = drafted(page, stub, state)
-    expect(block.locator(".h-item .h-label")).to_have_text("Send email")
+    expect(page.locator(f".h-block[data-ref='{ref}'] .h-item .h-label")).to_have_text("Send email")
     asked = list(stub.deeper_posts)  # the reply's, asked for as it opened
     card = block.locator("[data-part='req'] .card")
     expect(card.locator(".card-fields dd")).to_have_text(["sam.rivera@example.org", "Re: Seminar date"])
@@ -251,38 +247,34 @@ def test_open_the_card_goes_where_the_card_is_when_the_app_cannot_draw_it(app, s
 
 
 @pytest.mark.parametrize("size", [(382, 678), (594, 820), (867, 587)], ids=["382x678", "594x820", "867x587"])
-def test_with_an_item_open_the_bar_at_homes_foot_is_a_thin_handle_and_give_a_file_scrolls_away(app, size):
-    """On a phone, an open item makes the conversation at Home's foot a
-    thin handle (its name, no last line, no box): a line typed there would
-    not be about the item. A tap on the handle opens the conversation as
-    before. Give a file is Home's first row and scrolls away with it. A
-    phone on its side has the conversation beside Home, as it was."""
+def test_on_a_phone_an_items_thread_takes_the_screen_with_its_way_back(app, size):
+    """On a phone the list is the screen and a row opens its item's thread
+    over all of it, Back at its top; Back shows the list as it was, and
+    the conversation's bar at its foot. Give a file is under the list. A
+    phone on its side shows the thread beside Home, as a computer does."""
     from playwright.sync_api import expect
     page, stub, errors = item_app(app, size, {})
     expect(page.locator("#composer")).to_be_visible()
-    bar = page.locator("#thread > .bar").bounding_box()["height"]
-    block = opened(page, "item:deadline-w1")
-    if page.evaluate("document.body.classList.contains('flat')"):  # beside Home: nothing at its foot to change
-        expect(page.locator("#composer")).to_be_visible()
-        found = L.violations(page)
-        assert not found and not errors, (found, errors)
-        return
-    expect(page.locator("#composer")).to_be_hidden()
-    expect(page.locator("#talk-last")).to_be_hidden()
-    expect(page.locator("#talk-name")).to_be_visible()
-    wait_for(lambda: page.locator("#thread").bounding_box()["height"] < bar + 60)
-    give = page.locator("#give-file")
-    wait_for(lambda: page.evaluate("$('thread-list').contains($('give'))"))  # Home's first row, in its scroller
-    page.evaluate("$('thread-list').scrollTop = 200")
-    wait_for(lambda: give.bounding_box()["y"] + give.bounding_box()["height"]
-             <= page.locator("#thread-list").bounding_box()["y"] + 1)  # scrolled away, over nothing
+    give = page.locator("#give")
+    wait_for(lambda: page.evaluate("$('give').compareDocumentPosition(document.querySelector('.h-list')) & Node.DOCUMENT_POSITION_PRECEDING"))
+    pane = opened(page, "item:deadline-w1")
     found = L.violations(page)
     assert not found, found
-    page.click("#thread > .bar .t-heads")
-    expect(page.locator("#composer")).to_be_visible()  # the conversation, as before
-    page.click("#back")
-    block.locator("> button").click()  # the item shut: the bar as it was
-    expect(page.locator("#composer")).to_be_visible()
+    if page.evaluate("document.body.classList.contains('side')"):  # beside Home: the list stays in view
+        expect(page.locator(".h-block[data-ref='item:deadline-w1']")).to_be_visible()
+        expect(page.locator("#item")).to_be_visible()
+        assert not errors, errors
+        return
+    expect(page.locator("#threads")).to_be_hidden()          # the whole screen: no list behind it
+    expect(page.locator("#channels")).to_be_hidden()
+    wait_for(lambda: page.locator("#item").bounding_box()["width"], equals=size[0])
+    expect(page.locator("#item-back")).to_be_visible()
+    page.click("#item-back")
+    expect(pane).to_be_hidden()
+    expect(page.locator(".h-block[data-ref='item:deadline-w1']")).to_be_visible()   # the list, as it was
+    expect(page.locator("#composer")).to_be_visible()                              # the bar at its foot, not slid up
+    wait_for(lambda: page.evaluate("document.body.classList.contains('talk')"), equals=False)
+    expect(give).to_be_attached()
     assert not errors, errors
 
 

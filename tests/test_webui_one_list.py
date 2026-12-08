@@ -1,13 +1,14 @@
 """One list in the web app, as a person sees it (docs/webchat.md, Home, "One
-list"): Home holds a decision, a close proposal ("Looks done": Done with
-its Undo, Not done) and a letter, each answered in place; a reply Home
-started says it is being written and then, in the same block, becomes the
-way to its Send card; Action requests and its count hold only what needs
-the lock; Settings, Home, Where you answer turns it back. With one list
-off, Action requests holds every card as before. An item unfolds in place:
-its mail folded as a Send card folds it, what Tacitus has, and one note box
-whose quick answers fill it and whose Ask sends it once; the note's answer
-shows on the item. The row keeps Done, Later and No reply needed.
+list", "The action list and the item's thread"): Home holds a decision, a
+close proposal ("Looks done": Done with its Undo, Not done) and a letter,
+each answered from its row or its thread; a reply Home started says it is
+being written and then becomes the way to its Send card; Action requests
+and its count hold only what needs the lock; Settings, Home, Where you
+answer turns it back. With one list off, Action requests holds every card
+as before. An item opens in its thread on the right: its mail folded as a
+Send card folds it, what Tacitus has, its conversation and one box whose
+quick answers fill it and which sends a note once; the note's turn shows in
+the thread. The row keeps Done, Later and No reply needed.
 
 The bot's own code answers (tests/webui_stub_server.py, `home_src`,
 `one_list`): Home, the items and the choices are home_screen's and
@@ -23,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    _request, app, browser, reply_quiet, settled, stub_factory, wait_for,
+    _request, app, browser, open_item, reply_quiet, settled, stub_factory, wait_for,
 )
 from test_webui_case_briefing import a_case  # noqa: E402
 
@@ -68,12 +69,12 @@ def one_list_app(app, state=None, **kw):
 
 
 def opened(page, ref):
-    from playwright.sync_api import expect
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(block.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
-    return block
+    """The item's thread on the right (open_item): its pane."""
+    return open_item(page, ref)
+
+
+def row_of(page, ref):
+    return page.locator(f".h-block[data-ref='{ref}']")
 
 
 def cards(stub):
@@ -93,64 +94,69 @@ def test_home_holds_a_decision_a_close_proposal_and_a_letter_each_answered_in_pl
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app, **PHONE)
     wait_for(lambda: {"Looks done", "Answer needed", "Letter"} <= set(page.locator(".h-main .h-block .h-label").all_inner_texts()))
-    block = opened(page, "proposal:task-s2")
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])
-    expect(block.locator("[data-part='tell'] textarea")).to_be_visible()                   # Ask is the note's
-    expect(block.locator("[data-part='brief']")).to_contain_text("Tacitus thinks it is done: The slides went out on Friday")
-    block.get_by_role("button", name="Not done").click()
+    row = row_of(page, "proposal:task-s2")
+    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])
+    pane = opened(page, "proposal:task-s2")
+    expect(page.locator("#item-text")).to_be_visible()                                      # Ask is the note's
+    expect(pane.locator("[data-part='brief']")).to_contain_text("Tacitus thinks it is done: The slides went out on Friday")
+    page.click("#item-back")                                                                # the list again
+    row.get_by_role("button", name="Not done").click()
     wait_for(lambda: stub.home_presses == [("close", "task-s2", True)])
-    expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")  # its line alone
+    expect(row.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")  # its line alone
     letter = opened(page, "letter:lc-made-up-1")
     expect(letter.locator("[data-part='choices'] .btn").first).to_be_visible()
     wait_for(lambda: not {"Open the card", "Ask"} & set(letter.locator("[data-part='choices'] .btn")
                                                                      .all_inner_texts()))  # no card to open: its answers here
-    expect(letter.locator("[data-part='tell'] textarea")).to_be_visible()                    # and the note in Ask's place
+    expect(page.locator("#item-text")).to_be_visible()                                      # and the note in Ask's place
     assert not errors, errors
 
 
 def test_the_opened_item_stands_out_from_its_neighbours(app):
-    page, stub, errors, _state = one_list_app(app, **PHONE)
-    look = "el => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopColor, c.borderLeftColor] }"
+    page, stub, errors, _state = one_list_app(app)
+    look = "el => { const c = getComputedStyle(el); return [c.backgroundColor, c.boxShadow, c.borderLeftColor] }"
+    row = row_of(page, "proposal:task-s2")
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
-        shut = page.locator(".h-main .h-block:not(.open)").first.evaluate(look)
-        block = opened(page, "proposal:task-s2")
-        ground, edge, left = wait_for(lambda: (g := block.evaluate(look))[0] != shut[0] and g[1] != shut[1] and g,
-                                      msg=scheme)                                    # a tinted ground, an accent edge
-        block.locator("> button").click()                                            # shut again: as its neighbours
-        wait_for(lambda: block.evaluate(look)[:2] == shut[:2] and block.evaluate(look)[2] == left, msg=scheme)   # its urgency edge kept
+        shut = wait_for(lambda: row.evaluate(look))
+        opened(page, "proposal:task-s2")
+        wait_for(lambda: (g := row.evaluate(look))[0] != shut[0] and g[1] != shut[1] and g, msg=scheme)  # a tinted ground, an accent ring
+        page.click("#item-back")                                                     # closed again: as its neighbours
+        wait_for(lambda: row.evaluate(look) == shut, msg=scheme)                     # its urgency edge kept
     assert not errors, errors
 
 
 def test_done_on_a_close_proposal_waits_for_its_undo(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app)
-    block = opened(page, "proposal:task-s2")
-    block.get_by_role("button", name="Done", exact=True).click()
-    expect(block.locator(".h-said")).to_have_text("Done. It is off your list.")
-    expect(block.get_by_role("button", name="Undo")).to_be_visible()
+    row = row_of(page, "proposal:task-s2")
+    row.get_by_role("button", name="Done", exact=True).click()                     # on its row: it leaves the list at once
+    expect(row.locator(".h-said")).to_have_text("Done. It is off your list.")
+    expect(row.get_by_role("button", name="Undo")).to_be_visible()
     assert stub.home_presses == []                              # the close waits for the Undo window
     assert not errors, errors
 
 
-def test_a_reply_being_written_turns_into_its_send_card_in_the_same_block(app):
+def test_a_reply_being_written_turns_into_its_send_card_in_the_same_thread(app):
     from playwright.sync_api import expect
     state: dict = {}
     page, stub, errors, state = one_list_app(app, state)
     ref = "reply:response-r1"
-    block = opened(page, ref)
+    pane = opened(page, ref)
+    row = row_of(page, ref)
     state["turns"] = {"response-r1": {"state": "writing"}}
     stub.set_home(stub.real_payload())
-    expect(block.locator(".h-detail")).to_have_text("Drafting the reply.")
-    expect(block.locator("[data-part='brief'] .h-then")).to_have_text("Drafting the reply.")
-    expect(block.locator(".h-acts .btn, [data-part='choices'] .btn, textarea")).to_have_count(0)
+    expect(row.locator(".h-detail")).to_have_text("Drafting the reply.")
+    expect(row.locator(".sticker.st-working")).to_have_text("Working")
+    expect(pane.locator("[data-part='brief'] .h-then")).to_have_text("Drafting the reply.")
+    expect(row.locator(".h-acts .btn")).to_have_count(0)
+    expect(pane.locator("[data-part='choices'] .btn")).to_have_count(0)
     send = F.request("w61", "send", "Send email", "Re: Seminar date", "To Sam Rivera", dm=W.DM)
     send["card"]["actions"][0]["value"] = '{"conversation_id": "conv-r1", "draft_id": "d1"}'
     state.update(turns={}, requests={"waiting": [send], "done": []})
     stub.set_home(stub.real_payload())
-    expect(block.locator(".h-label")).to_have_text("Send email")
-    expect(block.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send"])  # its Send card, in place
-    expect(block.locator("[data-part='choices'] .btn")).to_have_count(0)  # nothing to open: the item holds the card
+    expect(row.locator(".h-label")).to_have_text("Send email")
+    expect(pane.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send"])  # its Send card, in its thread
+    expect(pane.locator("[data-part='choices'] .btn")).to_have_count(0)  # nothing to open: the thread holds the card
     wait_for(lambda: page.locator(f".h-block[data-ref='{ref}']").count(), equals=1)
     assert not errors, errors
 
@@ -204,10 +210,10 @@ def test_needs_you_is_part_of_home_with_one_count(app):
     block = page.locator(".h-block[data-ref^='thread:']")
     expect(block.locator(".h-label")).to_have_text("Answer needed")
     expect(block.locator(".h-title")).to_have_text("Which project is the new grant for?")
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done"])                  # on its folded row
-    block.locator("> button").click()
-    expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_disabled()             # the note's, empty
-    block.get_by_role("link", name="Open it there").click()
+    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done"])                  # on its row
+    pane = opened(page, block.evaluate("(e) => e.dataset.ref"))
+    expect(page.locator("#item-send")).to_be_disabled()                                     # the note's, empty
+    pane.get_by_role("link", name="Open it there").click()
     expect(page.locator("#talk-name")).to_have_text("Example project")       # its room, its thread
     page.evaluate("location.hash = '#/needs'")
     expect(page.locator("#talk-name")).to_have_text("Example project")       # no Needs you place: the conversation stays
@@ -215,7 +221,7 @@ def test_needs_you_is_part_of_home_with_one_count(app):
     assert not errors, errors
 
 
-# ── an item unfolds in place: its mail, what Tacitus has, one note box ──
+# ── an item opens in its thread: its mail, what Tacitus has, its conversation, one box ──
 
 MAIL = {"conv-r1": [{"id": "m-1", "from": {"name": "Sam Rivera", "address": "sam.rivera@example.org"},
                      "sent": "2026-11-20T15:00:00Z", "subject": "Seminar date",
@@ -228,46 +234,48 @@ def _unfold(app, **kw):
     return page, stub, errors, state
 
 
-def test_a_reply_unfolds_in_place_with_its_mail_what_tacitus_has_and_one_note_box(app):
+def test_a_reply_opens_in_its_thread_with_its_mail_what_tacitus_has_and_one_box(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app, **PHONE)
-    block = page.locator(".h-block[data-ref='reply:response-r1']")
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # folded
-    expect(block.locator(".h-body")).to_be_hidden()
-    wait_for(lambda: block.get_by_role("button", name="Draft").count(), equals=0)
-    hash_before = page.evaluate("location.hash")
-    block = opened(page, "reply:response-r1")
-    wait_for(lambda: page.evaluate("location.hash"), equals=hash_before)          # in place: no new page
-    wait_for(lambda: (parts := block.locator(".h-body > [data-part]").evaluate_all("(ns) => ns.map((n) => n.dataset.part)"))
-             .index("mail") < parts.index("brief") < parts.index("tell"))      # mail, what Tacitus has, the note
-    mail = block.locator("details.card-quoted")
+    row = row_of(page, "reply:response-r1")
+    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # on its row
+    expect(page.locator("#item")).to_be_hidden()
+    wait_for(lambda: row.get_by_role("button", name="Draft").count(), equals=0)
+    pane = opened(page, "reply:response-r1")
+    wait_for(lambda: page.evaluate("location.hash"), equals="#/item/reply%3Aresponse-r1")   # its own address
+    wait_for(lambda: (parts := pane.locator(".i-ctx > [data-part]").evaluate_all("(ns) => ns.map((n) => n.dataset.part)"))
+             .index("mail") < parts.index("brief"))                              # mail, then what Tacitus has
+    expect(page.locator("#item-text")).to_have_attribute("placeholder", "Tell Tacitus what to do with this")
+    mail = pane.locator("details.card-quoted")
     expect(mail.locator("summary")).to_have_text("The email from Sam Rivera, Nov 20")
     wait_for(lambda: mail.get_attribute("open") is None)                                    # folded, as on a Send card
     mail.locator("summary").click()
     expect(mail.locator("pre.card-body")).to_have_text("Could you give the seminar in March?\nAny Thursday works for us.")
-    wait_for(lambda: stub.mail_reads == ["conv-r1"] and stub.note_presses == [] and stub.acts == [])   # no turn on unfold
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # the row keeps them
+    wait_for(lambda: stub.mail_reads == ["conv-r1"] and stub.note_presses == [] and stub.acts == [])   # opening starts no turn
+    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # the row keeps them
     wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))    # the phone's width
+    page.click("#item-back")
+    expect(page.locator("#item")).to_be_hidden()
+    expect(row).to_be_visible()                                                  # the list, as it was
     assert not errors, errors
 
 
-def test_quick_answers_fill_the_note_box_and_an_empty_note_cannot_be_sent(app):
+def test_quick_answers_fill_the_box_and_an_empty_note_cannot_be_sent(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app)
-    block = opened(page, "reply:response-r1")
-    box, ask = block.locator("[data-part='tell'] textarea"), block.get_by_role("button", name="Tell Tacitus", exact=True)
-    expect(block.locator("label").filter(has_text="Tell Tacitus what to do")).to_be_visible()
-    expect(ask).to_be_disabled()
+    opened(page, "reply:response-r1")
+    box, send = page.locator("#item-text"), page.locator("#item-send")
+    expect(send).to_be_disabled()
     box.fill("   ")
-    expect(ask).to_be_disabled()
-    block.get_by_role("button", name="Yes", exact=True).click()
+    expect(send).to_be_disabled()
+    page.locator("#item-chips").get_by_role("button", name="Yes", exact=True).click()
     expect(box).to_have_value("Yes")
     expect(box).to_be_focused()
     page.keyboard.type(", but after Dec 21")
     expect(box).to_have_value("Yes, but after Dec 21")
-    block.get_by_role("button", name="No", exact=True).click()
+    page.locator("#item-chips").get_by_role("button", name="No", exact=True).click()
     expect(box).to_have_value("No")                                              # a chip replaces the words
-    expect(ask).to_be_enabled()
+    expect(send).to_be_enabled()
     wait_for(lambda: stub.acts == [] and stub.note_presses == [])                           # a chip never acts
     assert not errors, errors
 
@@ -275,54 +283,57 @@ def test_quick_answers_fill_the_note_box_and_an_empty_note_cannot_be_sent(app):
 def test_a_note_on_its_way_never_comes_back_into_the_box(app):
     """The owner sends a note on a slow network: the item is drawn again
     (its turn has started) before the answer to the send comes. The box is
-    empty then and after, and the words show once, as what he asked."""
+    empty then and after, and the words show once, as his message in the
+    item's thread."""
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app, **PHONE)
     stub.deeper_delay = 0.3
-    block = opened(page, "reply:response-r1")
-    box = block.locator("[data-part='tell'] textarea")
+    pane = opened(page, "reply:response-r1")
+    box = page.locator("#item-text")
     box.fill("When is the seminar room free?")
     stub.act_gate.clear()  # the answer to the send waits
-    block.get_by_role("button", name="Tell Tacitus", exact=True).click()
+    page.locator("#item-send").click()
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["note"])
     stub.emit_item("reply:response-r1")  # the item, its turn working, drawn again meanwhile
-    expect(block.locator(".h-asked")).to_have_text("You asked: When is the seminar room free?")
-    expect(box).to_have_value("")  # main's app put the words back here
+    expect(pane.locator("#item-body .msg", has_text="When is the seminar room free?")).to_have_count(1)
+    expect(box).to_have_value("")
     stub.act_gate.set()
     settled(page)
     expect(box).to_have_value("")
     assert not errors, errors
 
 
-def test_a_note_sends_once_and_its_answer_shows_on_the_item(app):
+def test_a_note_sends_once_and_its_turn_shows_in_the_items_thread(app):
+    """The owner's case: what he does about an item happens where he can
+    see it. His note is his message in the item's thread, the row and the
+    thread say Working, and the answer comes in the thread."""
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app, **PHONE)
     stub.deeper_delay = 0.3                                                      # its briefing comes as Tacitus works
-    block = opened(page, "reply:response-r1")
-    box = block.locator("[data-part='tell'] textarea")
+    pane = opened(page, "reply:response-r1")
+    box, send = page.locator("#item-text"), page.locator("#item-send")
     box.fill("When is the seminar room free?")
-    block.get_by_role("button", name="Tell Tacitus", exact=True).click()
-    expect(block.locator(".h-tell .req-busy")).to_have_text("Tacitus is working on it.")
-    expect(block.locator(".h-asked")).to_have_text("You asked: When is the seminar room free?")
+    send.click()
+    expect(pane.locator(".i-busy")).to_have_text("Tacitus is working on it.")
+    expect(pane.locator("#item-body .msg").last).to_contain_text("When is the seminar room free?")
+    expect(page.locator("#item-meta .st-working")).to_have_text("Working")
     expect(box).to_have_value("")
-    expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_disabled()
     box.fill("And the date?")
+    expect(send).to_be_disabled()                                                # one turn at a time
     box.press("Enter")
-    expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_disabled()  # one turn at a time
     wait_for(lambda: [w for _i, w in stub.note_presses], equals=["When is the seminar room free?"])
     ((info, _w),) = stub.note_presses
     assert info["key"] == "conv-r1" and info["lid"] == "response-r1"
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["note"])
     expect(page.locator(".h-block[data-ref='reply:response-r1'] .h-detail")).to_have_text("Tacitus is working on your note.")
-    stub.notes[0].update(state="answered", said="It is free on March 5 and March 12.")
-    stub.emit_item("reply:response-r1")
-    expect(block.locator(".h-answer")).to_have_text("It is free on March 5 and March 12.")
-    link = block.get_by_role("link", name="Open the conversation")
-    wait_for(lambda: link.get_attribute("href").endswith("/t-note"))                       # the conversation stays reachable
-    expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_enabled()   # the words typed are kept
-    expect(block.locator(".h-deeper .text")).to_be_visible()                     # the briefing is in
-    expect(block.locator(".req-busy")).to_have_count(0)                          # no line says Tacitus still reads
-    wait_for(lambda: page.evaluate("document.body.classList.contains('talk')"), equals=False)  # he stays on Home
+    expect(page.locator(".h-block[data-ref='reply:response-r1'] .st-working")).to_have_count(1)   # the row says Working
+    stub.note_answer("reply:response-r1", "It is free on March 5 and March 12.")
+    expect(pane.locator("#item-body .msg").last).to_contain_text("It is free on March 5 and March 12.")
+    expect(send).to_be_enabled()                                                 # the words typed are kept
+    expect(box).to_have_value("And the date?")
+    expect(pane.locator(".h-deeper .text")).to_be_visible()                      # the briefing is in
+    expect(pane.locator(".req-busy")).to_have_count(0)                           # no line says Tacitus still works
+    wait_for(lambda: page.evaluate("document.body.classList.contains('talk')"), equals=False)
     assert not errors, errors
 
 
@@ -330,27 +341,28 @@ def test_with_one_list_off_an_item_opens_as_before(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app, {"one_list": False})
     stub.mails = MAIL
-    block = page.locator(".h-block[data-ref='reply:response-r1']")
-    wait_for(lambda: block.locator(".h-acts").count(), equals=0)
-    block = opened(page, "reply:response-r1")
-    expect(block.locator("[data-part='choices'] .btn").first).to_have_text("Draft")
-    wait_for(lambda: block.locator("textarea, details.card-quoted").count() == 0 and stub.mail_reads == [])
+    row = row_of(page, "reply:response-r1")
+    wait_for(lambda: row.locator(".h-acts").count(), equals=0)
+    pane = opened(page, "reply:response-r1")
+    expect(pane.locator("[data-part='choices'] .btn").first).to_have_text("Draft")
+    wait_for(lambda: pane.locator("details.card-quoted").count() == 0 and stub.mail_reads == [])
+    expect(page.locator("#item-text")).to_be_hidden()
     assert not errors, errors
 
 
-def test_the_folded_rows_buttons_act_without_unfolding(app):
+def test_the_rows_buttons_act_without_opening_it(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app, **PHONE)
-    block = page.locator(".h-block[data-ref='reply:response-r1']")
+    block = row_of(page, "reply:response-r1")
     block.locator("[data-part='row']").get_by_role("button", name="Later").click()
     days = block.locator(".h-acts [data-part='in']")
-    expect(days.get_by_role("button", name="Tomorrow")).to_be_visible()          # under the row, still folded
-    expect(block.locator(".h-body")).to_be_hidden()
+    expect(days.get_by_role("button", name="Tomorrow")).to_be_visible()          # under the row
+    expect(page.locator("#item")).to_be_hidden()
     days.get_by_role("button", name="Tomorrow").click()
     expect(block.locator(".h-said")).to_have_text("Later. It comes back tomorrow, or sooner if new mail arrives.")
     expect(block.get_by_role("button", name="Undo")).to_be_visible()
     wait_for(lambda: [a["choice"] for a in stub.acts] == ["later"] and stub.note_presses == [] and stub.mail_reads == [])
-    other = page.locator(".h-block[data-ref='reply:response-r2']")
+    other = row_of(page, "reply:response-r2")
     other.locator("[data-part='row']").get_by_role("button", name="No reply needed").click()
     expect(other.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     assert not errors, errors

@@ -31,7 +31,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_on_home, request_home, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_item, open_on_home, request_home, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -120,12 +120,8 @@ def case_app(app, *, stored_briefing=True, steps=None, drafted=False, work=(), *
 
 
 def opened(page, ref=REF):
-    from playwright.sync_api import expect
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(block.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
-    return block
+    """The item's thread on the right (open_item): its pane."""
+    return open_item(page, ref)
 
 
 def order(block):

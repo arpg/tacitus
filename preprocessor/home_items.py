@@ -134,6 +134,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
@@ -370,6 +371,9 @@ class Hooks:
     room(project id) -> {"ok", "said"}
         a new project's Open a room (room_offers): the room `open a channel
         for <project>` opens, by the project's own id, one at a time.
+    sent() -> [{"rows", "at"}]
+        one list: the drafts sent lately, each with the rows its card named
+        (the draft's own and its item's, item_drafts) and when (sent_of).
     """
     draft: Callable[[str, str, str], dict] | None = None
     not_needed: Callable[[str, str], dict] | None = None
@@ -385,6 +389,23 @@ class Hooks:
     notes: Callable[[], list] | None = None
     mail: Callable[[str], list] | None = None
     room: Callable[[str], dict] | None = None
+    sent: Callable[[], list] | None = None
+
+
+def sent_of(confirms: dict, now: float | None = None, keep_s: float = 36 * 3600) -> list[dict]:
+    """The sent drafts of the bot's record of its Send cards (draft id ->
+    its entry): {"rows", "at"} for each one sent (`consumed`) within
+    `keep_s`, its rows as the card recorded them."""
+    now = time.time() if now is None else now
+    out = []
+    for entry in (confirms or {}).values():
+        if not isinstance(entry, dict) or entry.get("status") != "consumed":
+            continue
+        at = float(entry.get("status_at") or 0)
+        rows = [str(r) for r in entry.get("rows") or [] if r]
+        if rows and at and now - at <= keep_s:
+            out.append({"rows": rows, "at": at})
+    return out
 
 
 # ── finding the item ────────────────────────────────────────────────
@@ -1368,6 +1389,9 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
     goto = _goto(f)
     if goto:
         out["goto"] = goto
+    thread = item_thread(f, fe)
+    if thread:
+        out["thread"] = thread
     card = card_of(f)
     if card is not None:
         # The request's own block, as GET /api/requests gives it: the app draws
@@ -1401,6 +1425,28 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
     elif f.note:
         out["note"] = {"open": False, "chips": [], "last": _last(f, fe)}
     return out
+
+
+def item_thread(f: Found, fe) -> dict | None:
+    """{"channel", "thread_key"} of the item's one conversation, where the
+    app shows its turns beside it (docs/webchat.md, The item's thread): a
+    conversation item's own thread, the one kept for the item
+    (item_threads), else the one its last note went to; None while it has
+    none."""
+    x = f.item
+    if x.get("kind") == "conversation":
+        ch, tk = (list(x.get("_thread") or []) + ["", ""])[:2]
+        return {"channel": str(ch), "thread_key": str(tk)} if ch and tk else None
+    if fe is not None:
+        got = conversation(fe, thread_key(f))
+        if got:
+            return {"channel": got[0], "thread_key": got[1]}
+    route = str((f.note or {}).get("route") or "")
+    parts = route.split("/")
+    if len(parts) == 3 and parts[0] == "#" and parts[1] and parts[2]:
+        from urllib.parse import unquote
+        return {"channel": unquote(parts[1]), "thread_key": unquote(parts[2])}
+    return None
 
 
 def note_block(f: Found, src, fe, out: dict) -> dict:

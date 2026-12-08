@@ -103,7 +103,7 @@ def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
              equals=["h-hello", "h-list", "h-tally", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
     stub.set_home(payload("2026-12-03T08:00"))  # the whole list: the day's Home again
     expect(page.locator(".h-question")).to_have_count(1)
-    expect(page.locator("section.h-since h2")).to_have_text("Since you last checked in at 8:12 AM")
+    expect(page.locator("details.h-since summary")).to_contain_text("Since you last checked in at 8:12 AM")  # a line by day too
     assert not errors, errors
 
 

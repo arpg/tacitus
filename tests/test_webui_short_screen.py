@@ -59,7 +59,7 @@ def open_at(app, width, height, **kw):
     page, stub, errors = app(viewport={"width": width, "height": height}, init=FAKE_VIEWPORT, setup=setup,
                              context={"timezone_id": F.ZONE_NAME, **TOUCH},
                              home=F.payload("normal", dm=W.DM, main=W.MAIN),
-                             home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN), **kw)
+                             home_src=kw.pop("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN)), **kw)
     page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate(f"__vv.width = {width}; __vv.height = {height}; dispatchEvent(new Event('resize'))")  # the screen with no keyboard
     first_drawn(page)
@@ -194,6 +194,62 @@ def test_a_phone_on_its_side_has_home_and_the_conversation_side_by_side(app, wid
     page.evaluate("__vv.width = 669; __vv.height = 867; __vv.dispatchEvent(new Event('resize'))")
     expect(page.locator("#messages")).to_be_hidden()
     expect(page.locator("#talk-last")).to_be_visible()
+    assert not errors, errors
+
+
+ITEM_BOXES = """() => { const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect();
+    return r.width && r.height ? [r.top, r.bottom, r.left, r.right] : null; };
+  const vv = window.visualViewport;
+  return { item: box('#item'), head: box('#item-head'), body: box('#item-body'), box: box('#item-box'), home: box('#threads'),
+    top: box('#channels'), seen: [vv.offsetTop, vv.offsetTop + vv.height] }; }"""
+
+
+def item_fills(b, height, width) -> bool:
+    """An item's thread fills what the screen leaves: no top bar and no list
+    behind it, its header at the top, its box at the visual viewport's foot,
+    its context and conversation every pixel between."""
+    return (b["top"] is None and b["home"] is None and b["item"] is not None and abs(b["item"][0]) <= 1
+            and abs(b["item"][3] - b["item"][2] - width) <= 1 and abs(b["head"][0]) <= 1 and b["head"][1] <= b["body"][0] + 0.5
+            and abs(b["body"][1] - b["box"][0]) <= 1 and abs(b["box"][1] - b["seen"][1]) <= 1 and abs(b["seen"][1] - height) <= 1)
+
+
+@pytest.mark.parametrize("resize", [True, False], ids=["window-shrinks", "viewport-only"])
+@pytest.mark.parametrize("width,height,kb", KEYBOARD)
+def test_an_items_thread_takes_the_screen_and_with_the_keyboard_up_all_it_leaves(app, width, height, kb, resize):
+    """An item opened from the list on a phone (docs/webchat.md, The action
+    list and the item's thread): its thread takes the whole screen with its
+    way back at the top (beside Home on a phone on its side, as on a
+    computer); with its box focused and the keyboard up, the thread takes
+    all the keyboard leaves, its header at the top and its box at the
+    visual viewport's foot. The keyboard down, the screen's own layout."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+
+    def one_list(tz=""):
+        got = F.sources("normal", dm=W.DM, main=W.MAIN)
+        got.one_list = True
+        return got
+    page, stub, errors = open_at(app, width, height, one_list=True, home_src=one_list)
+    page.locator(".h-block[data-ref='reply:response-r2'] > a").click()
+    expect(page.locator("#item .i-ctx[data-item='reply:response-r2']")).to_be_visible()
+    side = page.evaluate("WIDE.matches || document.body.classList.contains('side')")  # beside Home: the list in view
+    if side:
+        wait_for(lambda: (b := page.evaluate(ITEM_BOXES))["home"] is not None and b["item"][2] >= b["home"][3] - 1)
+    else:
+        try:
+            wait_for(lambda: item_fills(page.evaluate(ITEM_BOXES), height, width))
+        except AssertionError as e:
+            raise AssertionError(f"{e}\n  boxes {page.evaluate(ITEM_BOXES)}") from None
+    keyboard(page, width, kb, field="#item-text", resize=resize)
+    try:
+        wait_for(lambda: item_fills(page.evaluate(ITEM_BOXES), kb, width))
+    except AssertionError as e:
+        raise AssertionError(f"{e}\n  boxes {page.evaluate(ITEM_BOXES)}") from None
+    expect(page.locator("#item-text")).to_be_focused()
+    keyboard_down(page, width, height)
+    wait_for(lambda: page.evaluate("document.body.classList.contains('kb')"), equals=False)
+    expect(page.locator("#item-head")).to_be_visible()
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 

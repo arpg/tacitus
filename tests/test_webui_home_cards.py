@@ -29,7 +29,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -64,14 +64,13 @@ def home_app(app, state="normal", decision=False, **kw):
 
 
 def opened(page, ref):
-    """The block of item `ref`, opened with a tap on its head, once its card
-    is drawn from the bot's answer."""
-    from playwright.sync_api import expect
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(block.locator("[data-part='brief'] .h-quiet")).to_have_count(0)  # no longer Loading...
-    return block
+    """Item `ref` opened in its thread on the right with a tap on its row,
+    once its card is drawn from the bot's answer: the pane (open_item)."""
+    return open_item(page, ref)
+
+
+def row_of(page, ref):
+    return page.locator(f".h-block[data-ref='{ref}']")
 
 
 def act(stub, ref, choice, arg=None):
@@ -131,13 +130,12 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     page, stub, errors = home_app(app)
     stub.deeper_stored, stub.deeper_delay = False, None  # none written ahead; the job works until the test ends it
     ref = "reply:response-r2"
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    head = block.locator(".h-item")
-    expect(head).to_have_attribute("aria-expanded", "false")
-    expect(block.locator(".h-body")).to_be_hidden()
+    head = row_of(page, ref).locator(".h-item")
+    expect(head).not_to_have_attribute("aria-current", "true")
+    expect(page.locator("#item")).to_be_hidden()
     head.click()
-    expect(head).to_have_attribute("aria-expanded", "true")
-    expect(head).to_have_attribute("aria-controls", f"hb-{ref}")
+    expect(head).to_have_attribute("aria-current", "true")  # the row marked; the item in its thread on the right
+    block = page.locator("#item")
     brief = block.locator(".h-brief")
     # under its head ("Reply owed", the subject, "From Alex Kim · Waiting 4 days"): nothing the head says again
     expect(brief.locator("p")).to_have_text(["Sign the data access form and send it back.",
@@ -168,17 +166,16 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     settled(page)
     # nothing a thumb was about to tap has moved: the deeper briefing comes in below it
     wait_for(lambda: [choices.nth(i).bounding_box() for i in range(5)], equals=thumb)
-    # one open at a time; Enter on a head opens it too
-    other = page.locator(".h-block[data-ref='request:w42']")
+    # one open at a time; Enter on a row opens it too
+    other = row_of(page, "request:w42")
     other.locator(".h-item").focus()
     page.keyboard.press("Enter")
-    expect(other.locator(".h-item")).to_have_attribute("aria-expanded", "true")
-    expect(head).to_have_attribute("aria-expanded", "false")
-    expect(block.locator(".h-body")).to_be_hidden()
-    expect(other.locator(".h-choices .btn")).to_have_count(0)  # its card is in the item (its read carries it): no Open
-    expect(other.locator(".h-req .card .card-actions button")).to_have_text(["Send"])
-    page.keyboard.press("Tab")  # the card's own controls follow its head
-    expect(other.locator(".h-req .card .card-actions button").first).to_be_focused()
+    expect(other.locator(".h-item")).to_have_attribute("aria-current", "true")
+    expect(head).not_to_have_attribute("aria-current", "true")
+    expect(block.locator(".i-ctx[data-item='request:w42']")).to_be_visible()
+    expect(block.locator(".h-choices .btn")).to_have_count(0)  # its card is in the item (its read carries it): no Open
+    expect(block.locator(".h-req .card .card-actions button")).to_have_text(["Send"])
+    expect(page.locator("#item-title")).to_be_focused()  # the thread's title: the card's controls follow it
     # a tap again shows the briefing the bot keeps, at once, above the choices, and asks for none
     gets = stub.item_gets.count(ref)
     head.click()
@@ -261,8 +258,8 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     stub.act_gate.set()
     expect(todo.locator(".h-said")).to_have_text("Done. It is off your list.")
     wait_for(lambda: stub.acts, equals=[act(stub, ref, "done")])
-    expect(page.locator(".h-main .h-items > li")).to_have_count(6)  # it keeps its place while Undo lasts
-    expect(todo).to_have_class(re.compile(r"\bu-done\b"))
+    expect(page.locator(".h-main .h-items > li")).to_have_count(6)  # its line keeps its place while Undo lasts
+    expect(row_of(page, ref)).to_have_class(re.compile(r"\bh-gone\b"))  # off the list at once: its line and Undo
     left = todo.locator(".h-undo .h-quiet")
     expect(left).to_have_text(re.compile(r"^(29|30) seconds to undo$"))
     expect(left).to_have_text(re.compile(r"^(27|28) seconds to undo$"))  # it counts down
@@ -277,14 +274,13 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     not_needed = reply.locator(".h-choices").get_by_role("button", name="No reply needed")
     not_needed.scroll_into_view_if_needed()  # in view: no scroll of the browser's own before the tap
     settled(page)
-    top = page.evaluate("$('thread-list').scrollTop")  # settled: the item scrolled into view, no read on its way
-    assert top > 0
+    top = page.evaluate("$('thread-list').scrollTop")  # settled: the list under the thread, no read on its way
     stub.clock_offset = -26
     not_needed.click()
     wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)
     expect(reply.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     expect(reply.locator(".h-undo .h-quiet")).to_have_text(re.compile(r"^[1-4] seconds to undo$"))
-    expect(reply).to_have_count(0, timeout=8000)
+    expect(row_of(page, "reply:response-r2")).to_have_count(0, timeout=8000)
     expect(page.locator(".h-main .h-items > li")).to_have_count(5)
     wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)  # the list does not jump
     assert not errors, errors
@@ -393,7 +389,7 @@ def test_a_home_read_and_the_deeper_briefing_arriving_keep_the_open_card_and_the
     expect(reply.locator(".h-deeper .text")).to_be_visible()
     expect(field).to_have_value("Thursday at 2 works for me.")
     wait_for(lambda: page.evaluate("[document.activeElement.dataset.mine, document.activeElement.selectionStart]"), equals=["1", 27])
-    expect(reply.locator(".h-item")).to_have_attribute("aria-expanded", "true")
+    expect(row_of(page, ref).locator(".h-item")).to_have_attribute("aria-current", "true")
     wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)
     # words typed in a decision stay through a redraw
     q = opened(page, "reply:response-r2")
@@ -419,12 +415,13 @@ def test_the_deeper_briefing_keeps_working_while_the_owner_is_away_and_shows_on_
     page.click("#channel-list .chip.room")  # a project's Home: the item is not its
     expect(page.locator(".h-lens")).to_be_visible()
     page.locator("#channel-list .chip").first.click()
-    expect(todo.locator(".h-item")).to_have_attribute("aria-expanded", "true")
+    todo = opened(page, ref)  # a colour picked closes the item's thread; opened again, its briefing still at work
     expect(todo.locator(".req-busy")).to_have_text(BUSY)  # still at work
     page.click("#channel-list .chip.room")
     expect(page.locator(".h-lens")).to_be_visible()
     finish(stub, ref)  # it comes while the owner is in the project
     page.locator("#channel-list .chip").first.click()
+    todo = opened(page, ref)
     expect(todo.locator(".h-deeper .text")).to_contain_text("The thread has three messages.")
     expect(todo.locator(".req-busy")).to_have_count(0)
     wait_for(lambda: stub.deeper_posts, equals=[ref])  # one job
@@ -488,8 +485,8 @@ def test_errors_are_plain_words_in_the_card(app):
     expect(done).to_be_enabled()
     expect(todo.locator(".h-said")).to_have_count(0)
     # an item the bot no longer lists, opened: its words, and the way to its place
-    req = page.locator(".h-block[data-ref='request:w42']")
-    req.locator(".h-item").click()
+    page.locator(".h-block[data-ref='request:w42'] > a").click()
+    req = page.locator("#item")
     expect(req.locator(".answer-failed")).to_have_text("Tacitus could not open this item: This is not on your list any more.")
     expect(req.get_by_role("link", name="Open it there")).to_have_attribute("href", "#/stream%3A7/tw42/w42")
     assert stub.deeper_posts == []
@@ -503,10 +500,11 @@ def test_the_ring_opens_the_first_items_card(app):
     expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 6 left for you. Open the first one.")
     page.click(".h-tally")
     first = page.locator(".h-main .h-block").first
-    expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
-    expect(first.locator(".h-item")).to_be_focused()
-    expect(first.locator(".h-req .card")).to_be_visible()  # a draft that waits for Send: its card, in the item
-    expect(first.locator(".h-choices .btn")).to_have_count(0)
+    expect(first.locator(".h-item")).to_have_attribute("aria-current", "true")
+    expect(page.locator("#item-title")).to_be_focused()
+    pane = page.locator("#item")
+    expect(pane.locator(".h-req .card")).to_be_visible()  # a draft that waits for Send: its card, in its thread
+    expect(pane.locator(".h-choices .btn")).to_have_count(0)
     assert not errors, errors
 
 
@@ -542,7 +540,7 @@ def test_a_device_that_may_not_press_card_buttons_sees_homes_choices_locked_too(
 
 
 @pytest.mark.parametrize("width", [382, 390, 1280])
-def test_an_open_card_fits_a_phone_and_the_desktop_keeps_two_columns(app, width):
+def test_an_open_item_fits_a_phone_and_sits_beside_home_on_a_desktop(app, width):
     from playwright.sync_api import expect
     phone = width < 600
     page, stub, errors = home_app(app, viewport={"width": width, "height": 800},
@@ -555,12 +553,12 @@ def test_an_open_card_fits_a_phone_and_the_desktop_keeps_two_columns(app, width)
     wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
     if phone:
-        page.evaluate("$('thread-list').style.height = 'auto'; $('thread-list').style.overflow = 'visible'")
         wait_for(lambda: page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item, .h-body input")),
                  equals=[], msg=width)
+        wait_for(lambda: page.locator("#item").bounding_box()["width"], equals=width)  # its thread takes the screen
     else:
-        wait_for(lambda: (main := page.locator(".h-main").bounding_box()) and (side := page.locator(".h-side").bounding_box())
-                 and side["x"] >= main["x"] + main["width"] and side["y"] == main["y"])  # side by side
+        wait_for(lambda: (home := page.locator("#threads").bounding_box()) and (pane := page.locator("#item").bounding_box())
+                 and pane["x"] >= home["x"] + home["width"] - 1)  # beside Home, the list in view
     assert not errors, errors
 
 
@@ -568,14 +566,15 @@ def test_a_row_of_so_far_today_opens_in_place_and_not_done_yet_reopens_it(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
     ref = "closed:row-c3"
+    page.locator(".h-done summary").click()  # So far today: a line under the list until opened
     row = opened(page, ref)
-    expect(row.locator(".h-row")).to_contain_text("Newsletter sign-up")
+    expect(page.locator("#item-title")).to_contain_text("Newsletter sign-up")
     expect(row.locator(".h-brief p")).to_have_text(["Tacitus closed it at 12:02."])
     # a draft that waits for Send is left for you, never also under So far today
     wait_for(lambda: page.locator(".h-block[data-ref='drafted:w41']").count(), equals=0)
     waiting = opened(page, "request:w41")
     expect(waiting.locator(".h-req .card")).to_be_visible()  # its card, in the item
-    expect(row.locator(".h-body")).to_be_hidden()  # one open at a time, across both lists
+    expect(waiting.locator(".i-ctx[data-item='closed:row-c3']")).to_have_count(0)  # one open at a time, across both lists
     row = opened(page, ref)
     row.get_by_role("button", name="Not done").click()
     wait_for(lambda: stub.acts == [act(stub, ref, "reopen")])

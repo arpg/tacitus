@@ -614,8 +614,24 @@ def card_block(stub, card) -> dict:
     return {"req": block} if block else {}
 
 
+def open_item(page, ref):
+    """An item's thread on the right (docs/webchat.md, The action list and
+    the item's thread): a tap on its row, then the pane once the item's read
+    is in. The pane's locator (#item); the row stays `.h-block[data-ref]`."""
+    from playwright.sync_api import expect
+    row = page.locator(f".h-block[data-ref='{ref}'] > a")
+    if page.locator("#item").is_visible() and not row.is_visible():
+        page.click("#item-back")  # a phone: another item's thread has the screen, Back shows the list
+    row.click()
+    pane = page.locator("#item")
+    expect(pane.locator(f".i-ctx[data-item='{ref}']")).to_be_visible()
+    expect(pane.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
+    return pane
+
+
 def open_on_home(page, stub, card):
-    """Home's first item names `card`, as the bot's Home lists a request that waits, and is opened: the card in place."""
+    """Home's first item names `card`, as the bot's Home lists a request that
+    waits, and is opened: its thread on the right, the card in it."""
     from playwright.sync_api import expect
     import home_fixtures as F
     import webui_stub_server as W
@@ -627,12 +643,9 @@ def open_on_home(page, stub, card):
     item = page.locator(".h-main .h-block").first
     expect(item.locator(".h-item")).to_be_visible()
     wait_for(lambda: page.evaluate(f"Boolean(reqOf({href!r}))"))
-    if item.locator(".h-item").get_attribute("aria-expanded") == "true":
-        item.locator(".h-item").click()
-        expect(item.locator(".h-item")).to_have_attribute("aria-expanded", "false")
-    item.locator(".h-item").click()
-    expect(item.locator(".h-req .card")).to_be_visible()
-    return item
+    pane = open_item(page, "request:w41")
+    expect(pane.locator(".h-req .card")).to_be_visible()
+    return pane
 
 
 def open_dm_topic(page, m):

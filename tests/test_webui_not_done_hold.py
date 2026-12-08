@@ -59,7 +59,7 @@ def held_app(app, state=None, **kw):
     return page, stub, errors
 
 
-def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_unfolds_in_place(app):
+def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_opens_its_thread(app):
     from playwright.sync_api import expect
     page, stub, errors = held_app(app, **PHONE)
     held = page.locator(HELD)
@@ -79,13 +79,13 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_unfolds_in_place(
         expect(line.locator(".h-acts")).to_be_hidden()
         wait_for(lambda: line.bounding_box()["height"] < 64)
     slides = held.locator(".h-block[data-ref='item:task-s2']")
-    slides.locator("> button").click()
-    expect(slides.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(slides.locator("[data-part='brief']")).to_contain_text("You set it aside yesterday.")
-    expect(slides.locator("[data-part='brief']")).to_contain_text("It comes back in a week.")
+    slides.locator("> a").click()                                              # its thread, the phone's screen
+    pane = page.locator("#item")
+    expect(pane.locator("[data-part='brief']")).to_contain_text("You set it aside yesterday.")
+    expect(pane.locator("[data-part='brief']")).to_contain_text("It comes back in a week.")
     expect(slides.locator("[data-part='row'] .btn")).to_have_text(["Done", "Later", "Later: waiting on them"])
-    expect(slides.locator("[data-part='tell'] textarea")).to_be_visible()
-    expect(slides.locator(".h-top .h-label")).to_have_text("To do")            # unfolded, it is a whole item
+    expect(page.locator("#item-text")).to_be_visible()
+    expect(page.locator("#item-meta .h-label")).to_have_text("To do")          # opened, it is a whole item
     wait_for(lambda: stub.item_gets[-1], equals="item:task-s2")                               # read from the bot when it opens
     assert not errors, errors
 
@@ -94,8 +94,7 @@ def test_not_done_on_what_looks_done_says_its_line_alone(app):
     from playwright.sync_api import expect
     page, stub, errors = held_app(app, {"proposal": True})
     block = page.locator(".h-main .h-block[data-ref='proposal:deadline-w1']")
-    block.locator("> button").click()
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])
+    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])  # on its row: no need to open it
     block.get_by_role("button", name="Not done").click()
     wait_for(lambda: stub.home_presses == [("close", "deadline-w1", True)])
     expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")

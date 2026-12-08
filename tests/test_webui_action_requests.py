@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, card_block, open_on_home, open_thread, reply_quiet,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, card_block, open_item, open_on_home, open_thread, reply_quiet,
     request_home, settled, stub_factory, wait_for,
 )
 
@@ -271,8 +271,7 @@ def test_a_send_on_its_way_keeps_its_card_through_a_redraw_and_goes_once(app):
     for ref, m in (("request:w41", over), ("request:w42", calm)):
         stub.items[ref] = {**stub.real.item(ref), "goto": href[m["id"]], **card_block(stub, m)}
     wait_for(lambda: page.evaluate(f"Boolean(reqOf({href[calm['id']]!r}))"))
-    item = page.locator('.h-main .h-block[data-ref="request:w42"]')
-    item.locator(".h-item").click()
+    item = open_item(page, "request:w42")
     card = item.locator(".h-req .card")
     send = card.locator("button:has-text('Send')")
     expect(send).to_be_enabled()

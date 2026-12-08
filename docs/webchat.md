@@ -819,19 +819,20 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 
 **What each state shows.**
 
-- Normal: the greeting with its thumbs, on a commute morning the card
-  "For your commute" (The commute, below), Left for you, the question of
-  the day, then (beside them from 1200 px) Since you last checked in, So
-  far today, Today's calendar (an event that has ended muted) and the
-  briefing, each folded where it is long; at the foot of the page, across
-  it, "Open, not now (N)" folded, when the owner holds anything (below).
-  The header and its sky span the page, both columns from 1200 px. Left
+- Normal: the greeting with its thumbs, Left for you, on a commute
+  morning the card "For your commute" (The commute, below), then each
+  folded to one line: the question of the day, Since you last checked in,
+  So far today, Today's calendar (an event that has ended muted) and the
+  briefing; at the foot of the page "Open, not now (N)" folded, when the
+  owner holds anything (below). One column at every width (The action list
+  and the item's thread). Left
   for you is one card: its name and count, with the ring (small) and
   what is done so far at the right of its head, the next gap as a strip
-  under the head with Open the first one, then the items as rows with a
-  line between them (an item keeps its urgency edge, the open one its
-  tinted ground). With nothing left the ring and the next gap are cards
-  of their own. The parts beside the list are plain: a muted name and
+  under the head with Open the first one (left out where the pane is
+  narrow: the first row is right under it), then the items as rows with a
+  line between them (an item keeps its urgency edge, the one open on the
+  right its tinted ground). With nothing left the ring and the next gap are
+  cards of their own. The parts under the list are plain: a muted name and
   their lines, no box.
 - Done (nothing left): "You are clear for today. Nothing waits for you.
   Close the app and go do something else." The greeting says the next
@@ -1667,10 +1668,10 @@ bot (`home_items.Hooks`):
   you." from the reply tick's hour, "This looks done." or "N items look
   done.", a case's card title. Once per reply, proposal or case step
   (`home-pushed.json`, owner-private).
-- **An item unfolds in place, and a note is the one way to start a turn**
-  (Home items, The item unfolded). Its row keeps Done, Later and No reply
-  needed, folded or not; Draft and Ask leave it. Unfolded, the item shows
-  its mail, what Tacitus has, and one note box whose words start one turn
+- **An item opens in its thread, and a note is the one way to start a
+  turn** (The action list and the item's thread). Its row keeps Done, Later
+  and No reply needed; Draft and Ask leave it. Its thread shows its mail,
+  what Tacitus has, its conversation and one box whose words start one turn
   in the item's one conversation.
 - **A reply Home starts stays with its item.** A reply turn Home started
   before the note box (Draft a reply, Tell Tacitus what to say or an
@@ -1781,11 +1782,83 @@ bot (`home_items.Hooks`):
   requests, until the owner picks the choice (`home_screen.card_place`).
   A save of Settings, Home writes the place in force as `cards`.
 
+### The action list and the item's thread
+
+Home at the left is an action list; the conversation pane at the right is
+where anything that asks the assistant happens. The owner's report that
+set this shape: he acted on an item on the left, sent its email, and
+nothing showed on the right and the item did not leave the list.
+
+- **The list.** Left for you is one compact list. A row is its kind, how
+  urgent, its project (a chip in the project's colour), its title, who and
+  why now, its mark (Working while a turn or a press is under way; "Sent
+  11:34. Still open: due Friday." where a send moved the row on and did
+  not finish it: `after`, below), and at most the buttons that need no
+  model (Done, Not done, Later and its days, Later: waiting on them, No
+  reply needed: the row's `acts`). Rows never open in place. Above the
+  list only the header: the day, the greeting line (smaller than before)
+  and its thumbs, over the sky; then, under the list, the commute card,
+  Give a file (where there is no drag), and each secondary part folded to
+  one line: the question of the day, Since you last checked in, So far
+  today, Today's calendar, To read, today's briefings, and what waits for
+  later. Home is one column at every width.
+- **The item's thread.** A tap on a row (or Enter on it) opens the item on
+  the right (`#/item/<ref>`; the row is marked): a header with Back, the
+  item's title, its kind, how urgent, its project in its colour and its
+  state; then its context (the email in its fold, what Tacitus has, the
+  deeper briefing, the choices that are not on the row, such as Reply with
+  times); then its conversation with the assistant (the item's one
+  conversation, `item_threads`; GET /api/home/item carries it as `thread`:
+  `{"channel", "thread_key"}`, else the one its last note went to; Tacitus's
+  first line about the item is the context above and is not drawn twice);
+  then its card where it has one, with the card's own renderer and press
+  path (a card in its conversation among its messages, a card in the card
+  channel under them); then a box whose placeholder says what typing does,
+  "Tell Tacitus what to do with this", with its quick answers above it. What
+  is typed there is the item's note (`POST /api/home/act`, choice `note`):
+  his words go to the item's one conversation and one turn reads them,
+  answers, drafts or both, and the right pane shows the turn as it comes
+  (the stream's messages in that thread) and Working until it ends. An item
+  that takes no words (a request, a room) says what to do instead. An item
+  with no conversation yet gets one on the first thing typed or tapped
+  that asks the model, in its project's room or the main conversation,
+  never in the card channel: opening an item to read it starts nothing, so
+  ten looks leave no ten threads in Everything.
+- **Every choice that asks the model runs in the thread.** A note, Reply
+  with times, Send an invite and an answer chip open the item's thread when
+  they are pressed elsewhere; the row shows Working; the right shows the
+  owner's words, the turn and its result (the draft's card).
+- **Acting finishes the item.** Done, No reply needed and Later take the
+  row off the list at once: it is its line and Undo until the window ends
+  (`undo_until`), then it goes. A card pressed in the thread (Send, Create,
+  Not needed) shows Working on the row until the bot's answer, then the row
+  is the card's status line ("Sent.") for a moment and leaves. The press is
+  tracked by the card's own id (`S.pressed`), so the answer settles the row
+  whatever the item's read says meanwhile. The thread stays on the item
+  with its outcome until the owner moves on; once Home no longer lists it,
+  it says so and offers the next item ("Next: <title>").
+- **What a send leaves open says so.** A row a send moved on but did not
+  close (one that closes on a submission or an event: `ledger.send_finishes`)
+  carries `after` on Home's list, in code's words: "Sent 11:34. Still open:
+  due Friday." (`home_screen._after`, from the bot's record of its sent
+  Send cards and the rows each named, `Hooks.sent`, `home_items.sent_of`,
+  for a day and a half).
+- **Back.** Back in the thread's header, Escape, and the browser's Back
+  return the right pane to the conversation's list as it was; a row tapped
+  while another item is open replaces it in the history, so Back goes to
+  the list. A link to an item (`#/item/<ref>`, a card's pointer, a push)
+  opens it this way; a fresh page opens the conversation under it.
+- **A phone.** Under 900px the list is the screen; a tap opens the item's
+  thread over the whole screen (`talk-full`) with Back at its top. A phone
+  on its side shows it in the right pane, as a computer does. With the
+  keyboard up the thread takes all the keyboard leaves, as a conversation
+  does.
+
 ### Home items
 
-A tap on an item of Left for you or So far today opens it in place, as
-a block of Action requests opens: a quick briefing at once, then the
-item's choices (`preprocessor/home_items.py`). Every item Home lists has
+A tap on an item of Left for you or So far today opens it in its thread
+on the right (The action list and the item's thread, above): a quick
+briefing at once, then the item's choices (`preprocessor/home_items.py`). Every item Home lists has
 a `ref` (its `id`), which these routes take:
 
 | Route | What it does |
@@ -2092,9 +2165,9 @@ stopped or cut off before its end) has none, so Home asks the owner once
 
 ### The item unfolded (one list)
 
-With one list on, a Home item has three parts when it unfolds, top to
-bottom, and its row keeps the buttons that need no model. No new page,
-pane or route: the item opens where it is, as before.
+With one list on, a Home item's thread (The action list and the item's
+thread) has these parts, top to bottom, and its row on the left keeps the
+buttons that need no model.
 
 - **The row.** The item's choices that act with no model are on its row,
   folded or not, in this order: Done, Not done (a close proposal), Later
@@ -2190,10 +2263,9 @@ pane or route: the item opens where it is, as before.
 With one list off, an item opens as before: no row buttons, no mail, no
 note, and Draft, Draft with my words and Ask in its choices.
 
-**In the app.** A tap or Enter on an item opens its card in place, one
-at a time, as a request's block opens (the head stays under the finger
-when a card above it closes); the ring and Open the first one open the
-first item's card. The card shows, in this order: the quick briefing
+**In the app.** A tap or Enter on an item opens it in its thread on the
+right (The action list and the item's thread), one at a time; the ring and
+Open the first one open the first item. The card shows, in this order: the quick briefing
 (`what`, `asked`, `due`, `standing` as a list, `next`); the deeper
 briefing when it was there and current as the card opened (its text,
 folded past a few lines behind Show more, then its next steps as
@@ -2396,7 +2468,8 @@ next tick), the copied one too.
 
 The card. Home's payload carries it as `commute`, ready to draw
 (`commute.card`; `GET /api/home/commute` answers the same), placed under
-the greeting, the sky and the next gap and above Left for you. It shows on
+Left for you, so the action list comes first (The action list and the
+item's thread). It shows on
 his days inside the window, on a normal day (never on a trip or a
 vacation), not once his work day has ended, and not after Not today; the
 hours before his work day begins are when it is meant for. A device that
@@ -2488,10 +2561,9 @@ left and the conversation beside it (a third of the width, 380 to 560px).
 Below 900px (a phone, a folded phone, a small window) Home takes the
 width, the colours scroll in a row of their own under the bar, and the
 conversation is a bar at Home's foot: its name, its last line, its count
-of unread messages in its other topics, and its box. While an item is open
-on Home the bar is a thin handle with the conversation's name alone (no
-last line, no box: a line typed there would not be about the item; the
-item's own box and its card are). A tap on the bar, or
+of unread messages in its other topics, and its box. An item's thread
+takes the whole screen there (The action list and the item's thread). A
+tap on the bar, or
 in the box, slides it up over Home (to just under the colours on a narrow
 phone, to a third of the height from 594px, so Home stays in view); the
 chevron slides it down. A link to a topic opens the bar; Home's own link
@@ -2765,9 +2837,9 @@ it.
 
 **Give a file.** A file dropped anywhere on Home is given to the
 assistant, the way one forwards something with "FYI"; where there is no
-drag (below 900px, or a touch screen with no pointer that hovers) Home's
-first row is a Give a file button, which scrolls away with Home, so it
-never sits over an open item. Under Everything the files go to
+drag (below 900px, or a touch screen with no pointer that hovers) a Give
+a file button sits under the action list, so it never pushes the list
+down. Under Everything the files go to
 `POST /api/intake` (the upload's form: 1 to 10 `file` parts and a
 `nonce`, never a `thread_key`), which starts a thread in the EA channel and
 files each one with its project by what it holds (Filing a dropped
@@ -2786,7 +2858,7 @@ puts the files in its box.
 
 | Before | Now |
 |---|---|
-| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in place in the item, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
+| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread on the right, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
 | Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Everything's list, which holds Scheduling's threads while they wait on the owner. |
 | Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a colour's menu uses. |
 | Recent | The conversation's rows, the newest by the box. |

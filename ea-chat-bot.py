@@ -3554,6 +3554,8 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _home_of.hooks.notes = _home_notes
         _home_of.hooks.mail = _home_mail
         _home_of.hooks.room = _home_room
+        from preprocessor import home_items as _home_items_mod
+        _home_of.hooks.sent = lambda: _home_items_mod.sent_of(_load_draft_confirms())  # a send's line on the row it left open
 
 
 def _toggle_quoted(ev: "_chat.ActionEvent", show: bool):

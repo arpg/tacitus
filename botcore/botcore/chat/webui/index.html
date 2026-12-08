@@ -62,6 +62,15 @@
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
   </header>
   <div id="talk-scrim" class="scrim" hidden></div>
+  <section id="item" aria-labelledby="item-title" hidden>
+    <header id="item-head"><button type="button" id="item-back" class="icon" aria-label="Back to the conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="i-heads"><h2 id="item-title" tabindex="-1"></h2><p id="item-meta"></p></div></header>
+    <div id="item-body" class="scroll" aria-live="polite"></div>
+    <form id="item-box" autocomplete="off"><div id="item-chips" class="answer-picks" role="group" aria-label="Quick answers"></div>
+      <textarea id="item-text" rows="1" placeholder="What to do with this" aria-label="What to do with this" enterkeyhint="send" maxlength="600"></textarea>
+      <button type="submit" id="item-send" class="icon send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button>
+      <p id="item-off" hidden></p></form>
+  </section>
   <div id="messages" class="scroll" aria-live="polite"></div>
   <div id="active" role="group" aria-label="Active now" hidden></div>
   <form id="composer" autocomplete="off">

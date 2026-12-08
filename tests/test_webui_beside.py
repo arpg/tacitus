@@ -19,7 +19,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, echoed, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, echoed, open_item, settled, stub_factory, wait_for,
 )
 
 WIDTHS = {382: 800, 594: 820, 669: 820, 951: 700, 1280: 820}
@@ -277,10 +277,11 @@ def test_a_new_topic_that_names_a_project_offers_to_move_it_there(app):
 
 
 @pytest.mark.parametrize("width", [382, 1280])
-def test_a_request_s_card_opens_in_place_on_home_and_sends_from_there(app, width):
+def test_a_request_s_card_opens_in_its_thread_and_sends_from_there(app, width):
     """A request that waits for a tap is an item on Home; a tap opens its
-    card there, in place, with the same buttons on the card's own route.
-    A link to the card (the bot's pointer) opens the item."""
+    thread on the right (the whole screen on a phone), its card there with
+    the same buttons on the card's own route. Back returns to the
+    conversation; a link to the card (the bot's pointer) opens the item."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
@@ -291,16 +292,16 @@ def test_a_request_s_card_opens_in_place_on_home_and_sends_from_there(app, width
     stub.set_home(p)
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}
     wait_for(lambda: page.evaluate("S.home.left[0].href"), equals=href)  # Home read again after its event, a moment later
-    first = page.locator(".h-main .h-block").first
-    first.locator(".h-item").click()
-    expect(first.locator(".h-req .card")).to_contain_text("Send this reply?")
-    expect(first.get_by_role("link", name="Open the card")).to_have_count(0)
-    first.locator(".h-req .card").get_by_role("button", name="Send").click()
+    pane = open_item(page, "request:w41")
+    expect(pane.locator(".h-req .card")).to_contain_text("Send this reply?")
+    expect(pane.get_by_role("link", name="Open the card")).to_have_count(0)
+    pane.locator(".h-req .card").get_by_role("button", name="Send").click()
     wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["send"])
-    first.locator(".h-item").click()
-    expect(first.locator(".h-body")).to_be_hidden()
+    page.click("#item-back")
+    expect(pane).to_be_hidden()
     page.evaluate(f"goTo({json.dumps(href)})")
-    expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
+    expect(page.locator(".h-main .h-block[data-ref='request:w41'] > a")).to_have_attribute("aria-current", "true")
+    expect(pane.locator(".h-req .card")).to_be_visible()
     assert not errors, errors
 
 
@@ -312,6 +313,7 @@ def test_to_read_lists_the_digests_and_opens_one_beside_home(app):
     page, stub, errors = open_at(app, 1280)
     stub.emit_bot(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
     read = page.locator(".h-read")
+    read.locator("summary").click()  # folded under the action list, a line until opened
     expect(read.locator(".h-title").first).to_contain_text("Your morning digest: two worth a look.")
     read.locator("a.h-row").first.click()
     expect(page.locator("#talk-name")).to_have_text("Mail digests")

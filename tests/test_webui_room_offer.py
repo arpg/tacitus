@@ -24,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, app, browser, settled, stub_factory, wait_for,
+    SIDEWAYS, app, browser, open_item, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -89,11 +89,11 @@ def test_home_asks_once_about_a_room_for_a_new_project(app, size):
                              b.bounding_box()["x"] + b.bounding_box()["width"] <= SIZES[size]["viewport"]["width"]
                              for b in page.locator(sel).locator("[data-part='row'] .btn").all()), msg=sel)
     # opened, it says what a room is; nothing reads further, no model is asked
-    block.locator("> button").click()
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(block.locator("[data-part='brief'] p").first).to_have_text(
+    pane = open_item(page, "room:harbor-survey")
+    expect(block.locator("> a")).to_have_attribute("aria-current", "true")
+    expect(pane.locator("[data-part='brief'] p").first).to_have_text(
         "Harbor survey is a new project. It has no room yet.")
-    expect(block.locator("[data-part='brief'] li").last).to_have_text(
+    expect(pane.locator("[data-part='brief'] li").last).to_have_text(
         "A room keeps the talk about one project in one place.")
     settled(page)
     assert stub.deeper_posts == []
@@ -157,8 +157,7 @@ def test_a_device_that_may_not_press_card_buttons_sees_the_offer_locked(app):
     page, stub, errors = offer_app(app, "phone")
     page.evaluate("S.me.card_actions = false")
     block = page.locator(OFFER)
-    block.locator("> button").click()                                   # drawn again with the device's rule
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
+    page.evaluate("renderThreads()")                                    # drawn again with the device's rule
     for name in ("Open a room", "Not now"):
         expect(block.get_by_role("button", name=name, exact=True)).to_be_disabled()
     expect(block.locator("[data-part='row'] .card-note")).to_contain_text("does not press card buttons")

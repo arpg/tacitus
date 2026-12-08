@@ -323,7 +323,7 @@ body.popped #thread { z-index: 16; }
 .req-body { padding: 0 12px 12px; border-top: 1px solid var(--border); }
 .req-body:empty { display: none; }
 .req-body .card { margin-top: 10px; }
-.req-body .card-body { max-height: none; overflow: visible; } /* the page scrolls, never a small box */
+.req-body .card-body, #item .card-body { max-height: none; overflow: visible; } /* the page scrolls, never a small box */
 .req-line { margin-top: 8px; color: var(--muted); font-size: 14px; }
 .req-from { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); }
 #composer-off a { display: inline-block; min-height: 44px; line-height: 44px; color: var(--accent); }
@@ -474,6 +474,38 @@ th { background: var(--code-bg); font-weight: 600; }
 a.file-link .file-name { color: var(--accent); }
 .size { color: var(--muted); font-size: 12px; }
 
+/* An item's thread (docs/webchat.md, The item's thread): over the conversation pane while it is open, its own header
+   (back, title, where it stands), its context and conversation scrolling, and its box at the foot. */
+#thread.item-on > :not(#item) { display: none; }
+#item { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+#item[hidden] { display: none; }
+#item-head { display: flex; align-items: flex-start; gap: 4px; padding: max(6px, env(safe-area-inset-top)) 12px 8px 4px;
+  border-bottom: 1px solid var(--border); background: var(--panel); }
+#item-back { flex: none; }
+.i-heads { flex: 1; min-width: 0; padding-top: 6px; }
+#item-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; outline: none;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 0; }
+#item-meta:empty { display: none; }
+#item-meta a.req-proj { text-decoration: none; }
+#item-body { padding: 8px 12px 16px; }
+.i-ctx { padding: 2px 14px 14px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel); }
+.i-card { padding: 0 2px; } .i-busy { margin: 12px 0 0; }
+.i-next { display: grid; gap: 8px; justify-items: start; margin-top: 16px; padding: 12px 14px; border-radius: var(--r-l); background: var(--accent-soft); }
+.i-next p { margin: 0; font-weight: 600; } .i-next .btn { min-height: 44px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+#item-box { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border); background: var(--panel); }
+#item-chips { flex: 1 0 100%; } #item-chips[hidden] { display: none; }
+#item-text { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; padding: 10px 16px; border: 1px solid var(--border);
+  border-radius: 22px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; line-height: 22px; }
+#item-text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+#item-text::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#item-send { padding: 4px; background: var(--accent); background-clip: content-box; color: var(--accent-text); }
+#item-send svg { width: 20px; height: 20px; } #item-text:placeholder-shown + #item-send { background: transparent; color: var(--accent); }
+#item-text[hidden], #item-send[hidden] { display: none; }
+#item-off { flex: 1; margin: 0; padding: 8px; color: var(--muted); font-size: 14px; } #item-off[hidden] { display: none; }
+body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
+
 /* composer: a rounded field, the send button filled once there is text */
 
 #composer {
@@ -521,7 +553,7 @@ a.file-link .file-name { color: var(--accent); }
 #composer.has-files #send { background: var(--accent); color: var(--accent-text); }
 #thread.dropping #messages, #threads.dropping #thread-list { box-shadow: inset 0 0 0 2px var(--accent); }
 /* Give a file: a drop on Home gives it to Tacitus; where there is no drag, a button at Home's top. */
-.give { display: none; justify-content: flex-end; margin: 0; padding: 8px 12px 0; }
+.give { display: none; justify-content: flex-start; margin: 0; padding: 0 4px; }
 @media (max-width: 899px), (hover: none) { .give { display: flex; } }
 /* The project tag beside the box: its colour once picked; its list over the box. The bot's offer to move a topic. */
 #tag { color: var(--muted); } #tag.on { color: var(--text); } #tag.on svg { fill: var(--room-color); }
@@ -736,10 +768,6 @@ a.file-link .file-name { color: var(--accent); }
   body.talk .back-btn { display: inline-flex; }
   body:not(.no-home):not(.flat) #messages { padding-top: 4px; background: var(--bg); }
   #thread-list { padding-bottom: 150px; } /* the bar at the foot covers none of Home */
-  /* An item open on Home: the bar is a thin handle with the conversation's name; no last line, no box (body.item-open). */
-  body.item-open:not(.no-home):not(.talk):not(.flat) :is(#composer, #composer-off, #talk-last) { display: none; }
-  body.item-open:not(.no-home):not(.talk):not(.flat) #thread > .bar { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
-  body.item-open:not(.side) #thread-list { padding-bottom: 72px; }
   #talk-count:not([hidden]) { display: inline-block; }
   /* A phone on its side, 640px wide and up: Home and the conversation side by side, as on a computer. */
   body.side { grid-template-columns: minmax(0, 1fr) var(--talk-w, clamp(360px, 46%, 440px)); }
@@ -1040,13 +1068,10 @@ button.chip { cursor: pointer; }
 
 .h-page { display: grid; gap: 12px; max-width: 760px; margin: 0 auto; padding: 0 12px 16px; }
 .h-main, .h-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
-@container (min-width: 740px) { /* Home's own width, beside the conversation */
-  .h-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); max-width: 1120px; align-items: start; }
-}
 .h-hello { padding: 8px 4px 0; }
 .h-page > .h-hello { grid-column: 1 / -1; }
 .h-day { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
-.h-greet { margin: 4px 0 0; font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.h-greet { margin: 2px 0 0; font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .h-vote { display: flex; align-items: center; gap: 2px; margin: 2px 0 0 -10px; }
 .h-vote-btn { font-size: 18px; filter: grayscale(.6); opacity: .8; }
 .h-vote-btn[aria-pressed="true"] { filter: none; opacity: 1; background: var(--accent-soft); }
@@ -1069,7 +1094,7 @@ button.chip { cursor: pointer; }
 .h-card > * + p, .h-card > p + * { margin-top: 8px; }
 details.h-card > summary { display: flex; align-items: center; min-height: 44px; margin: -10px 0; font-weight: 700; cursor: pointer; }
 details.h-card > summary::before { content: "\25B8"; margin-right: 8px; color: var(--muted); transition: transform .15s; }
-details.h-card[open] > summary { margin-bottom: 8px; }
+details.h-card[open] > summary { margin-bottom: 8px; } details.h-card:not([open]) > :not(summary) { display: none; } /* a folded part: its line alone */
 details.h-card[open] > summary::before { transform: rotate(90deg); }
 .h-tally { display: flex; align-items: center; gap: 16px; }
 .h-ring { width: 64px; height: 64px; flex: none; }
@@ -1112,10 +1137,15 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
 .h-detail { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .h-peek > .h-items { margin-top: 4px; }
 /* The item the owner opened stands out from its neighbours: a tinted ground and an accent edge; its left edge keeps the urgency colour. */
-.h-block.open { background: var(--accent-soft); border-top-color: var(--accent); border-right-color: var(--accent); border-bottom-color: var(--accent); border-radius: var(--r-m); box-shadow: var(--shadow); }
+.h-block.sel, .h-list .h-block.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); } /* open on the right */
+.h-after { color: var(--text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.h-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 44px; padding: 6px 12px;
+  border-top: 1px solid var(--border); background: var(--hover); } .h-gone .h-said { margin: 0; } .h-gone .h-undo { margin: 0; }
+.req-proj.room::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; background: var(--room-color, var(--muted)); }
+.h-item .sticker { grid-column: auto; }
 /* What waits for later (Open, not now; what travel holds) is folded across the foot of the page, one line an item until a tap opens it. */
-.h-page > .h-peek { grid-column: 1 / -1; } .h-peek .h-block:not(.open) :is(.h-top, .h-detail), .h-peek .h-block:not(.open) > .h-acts { display: none; }
-.h-peek .h-block:not(.open) > .h-item { grid-template-columns: minmax(0, 1fr); } .h-peek .h-block:not(.open) .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.h-peek .h-block:not(.sel) :is(.h-top, .h-detail), .h-peek .h-block:not(.sel) > .h-acts { display: none; }
+.h-peek .h-block:not(.sel) > .h-item { grid-template-columns: minmax(0, 1fr); } .h-peek .h-block:not(.sel) .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .h-question .btn { margin-top: 12px; min-height: 44px; }
 /* The commute card: each choice's line with its control under it, then Not today; its sheet when a copy is refused. */
 #commute-sheet textarea { width: 100%; height: 40vh; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); font-size: 16px; resize: none; }
@@ -1152,22 +1182,30 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-list .h-tally { flex: none; width: auto; min-height: 44px; gap: 8px; padding: 0; border: 0; background: none; font-size: 13px; }
 .h-list .h-ring { width: 22px; height: 22px; } .h-list .h-count b { font-size: inherit; }
 .h-list .h-count span + span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.h-list > .h-next { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 8px 16px;
-  border-top: 1px solid var(--border); background: var(--accent-soft); font-size: 14px; }
-.h-list > .h-next h2 { flex: 0 0 100%; margin: 0; font-size: 14px; } .h-list > .h-next p { flex: 1 1 220px; margin: 0; } .h-list > .h-next .btn { margin: 0; }
+.h-list > .h-next { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 0; padding: 6px 16px;
+  border-top: 1px solid var(--border); background: var(--accent-soft); font-size: 13px; }
+.h-list > .h-next h2 { flex: 0 0 100%; margin: 0; font-size: 13px; } .h-list > .h-next p { flex: 1 1 200px; margin: 0; }
+@container (max-width: 559px) { .h-list > .h-next .btn { display: none; } } /* the first row is right under it */
+.h-list > .h-next .btn { margin: 0; padding: 4px 12px; font-size: 13px; }
+/* The action list (docs/webchat.md, The action list): a row is its head and, where the pane is wide enough, its buttons
+   that need no model at its right; Later's days and a choice's line take the row's width under it. */
+.h-list .h-acts .btn { padding: 4px 12px; font-size: 14px; }
+@container (min-width: 560px) {
+  .h-list .h-block:has(> .h-acts) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .h-list .h-block > .h-acts { padding: 6px 12px 6px 0; }
+  .h-list .h-block > .h-acts:has(.h-in:not(:empty), .h-note:not(:empty)) { grid-column: 1 / -1; padding-left: 12px; }
+}
 .h-list > .h-items { gap: 0; }
 .h-list .h-block { border-width: 1px 0 0 6px; border-radius: 0; box-shadow: none; }
-.h-list .h-block.open { border-radius: 0; box-shadow: none; }
 .h-side > .h-card { padding: 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .h-side > details.h-card > summary { margin: 0; } .h-side > .h-card + .h-card { padding-top: 12px; border-top: 1px solid var(--border); }
 .h-side > .h-card h2 { color: var(--muted); font-size: 13px; }
 @container (min-width: 740px) {
-  .h-greet { max-width: 760px; font-size: 26px; } .h-list > .h-next h2 { flex: none; }
-  .h-hello.scene ~ .h-side { padding-top: 32px; } /* the plain parts start under the land */
+  .h-greet { max-width: 760px; font-size: 19px; } .h-list > .h-next h2 { flex: none; }
 }
 @media (hover: hover) {
-  .h-block:not(.open):hover, button.h-tally:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
-  .h-list .h-block:not(.open):hover { border-top-color: var(--border); box-shadow: none; background: var(--hover); }
+  .h-block:not(.sel):hover, button.h-tally:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
+  .h-list .h-block:not(.sel):hover { border-top-color: var(--border); box-shadow: none; background: var(--hover); }
   .h-list button.h-tally:hover { box-shadow: none; color: var(--text); }
   .h-block.u-soon:hover { border-left-color: var(--u-soon); }
   .h-block.u-overdue:hover { border-left-color: var(--u-overdue); }

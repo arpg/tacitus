@@ -796,8 +796,8 @@ async function act(msg, body, box) {
     }
     if (r && r.pass) passSet(r.pass);
     say(`Received. The card updates when ${B.assistant} answers.`);
-    const item = box.closest('.h-block');
-    if (item) hold(item.dataset.ref, false); // a Home item keeps its place, open, until the answer (reqNews)
+    const ref = (box.closest('[data-item]') || {}).dataset?.item || (box.closest('.h-block') || {}).dataset?.ref || (box.closest('#item') ? S.item : '');
+    if (ref) { S.pressed.set(msg.id, ref); hold(ref, false); } // its row shows Working until the answer, then leaves (reqNews)
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
     if (w && w.modal) { say(''); openModal(r.trigger, w.modal); }
@@ -1178,13 +1178,10 @@ const CARD_KINDS = new Set(['card', 'status']);
 function renderThreads() {
   if (homeOn()) keepField($('thread-list'), () => renderHome($('thread-list')));
   if (S.ready && S.placed && !inThread()) drawRows();
-  itemOpen();
+  if (S.item) itemSoon();
 }
-// Give a file (a phone has no drag) is Home's first row, so it scrolls away with Home and never floats over an item.
+// Give a file (a phone has no drag) is Home's first row, so it scrolls away with Home.
 const giveRow = () => (S.giveRow ||= $('give'));
-// An item open on Home: on a phone the conversation at Home's foot is a thin handle while it is (a line typed there would
-// not be about the item; the item's own box and its card are), and Give a file scrolls away with Home.
-const itemOpen = () => document.body.classList.toggle('item-open', Boolean(S.homeOpen && itemLi(S.homeOpen)));
 
 /* -- The conversation beside Home (docs/webchat.md, Home beside the conversation) -- */
 
@@ -1380,37 +1377,41 @@ const reqFor = (x, it) => { const own = x && x.req, kept = x && reqOf(own ? `${h
 async function loadRequests() {
   try { S.reqs = await call('GET', '/requests'); } catch { return; } // the list keeps what it had
   const ref = S.homeOpen, r = ref && reqFor(S.homeCards.get(ref), listed(ref) || {});
-  if (r && S.homeActed.has(ref) && r.kind === 'status' && !r.working) hold(ref, true); // its answer, the event missed
+  if (r && S.homeActed.has(ref) && r.kind === 'status' && !r.working) hold(ref, true, r); // its answer, the event missed
   if (ref) drawItem(ref);
 }
 function openRequest(ch, tk, id) {
   const it = S.home && S.home.left.find((x) => (x.href || '').split('/').at(-1) === enc(id));
-  if (it && S.homeOpen !== refOf(it)) openOnHome(refOf(it)); else goTo(hashFor(ch, tk));
+  if (it) openItem(refOf(it)); else goTo(hashFor(ch, tk));
 }
 // A card's change reaches the open item that shows it at once, merged into the item's copy (the bot's block fields
 // stay); a card still waiting reads its item again, an answered one keeps its place until its line has been read.
 function reqNews(m) {
-  const ref = S.homeOpen, x = ref && S.homeCards.get(ref);
-  if (!x || !x.req || x.req.id !== m.id || x.req.channel !== m.channel || (m.updated_at || 0) < (x.req.updated_at || 0)) return;
+  const pressed = S.pressed.get(m.id), ref = pressed || S.homeOpen, x = ref && S.homeCards.get(ref);
   const busy = m.kind === 'status' && /^\s*:hourglass/.test(m.text || ''); // thread_state.outcome's `busy`: Tacitus acts on the press
+  if (pressed && !liveCard(m) && !busy) { S.pressed.delete(m.id); hold(ref, true, m); } // answered: the row leaves with its line
+  if (!x || !x.req || x.req.id !== m.id || x.req.channel !== m.channel || (m.updated_at || 0) < (x.req.updated_at || 0)) { if (pressed) drawItem(ref); return; }
   x.req = { ...x.req, ...m, waiting: liveCard(m), working: busy };
   const kept = reqOf(`${hashFor(m.channel, x.req.thread_key)}/${enc(m.id)}`); // the list's copy too, its lines kept
   if (kept) Object.assign(kept, m, { waiting: x.req.waiting, working: busy });
-  if (liveCard(m)) loadItem(ref); else hold(ref, !busy);
+  if (liveCard(m)) loadItem(ref); else if (!pressed) hold(ref, !busy, m);
   drawItem(ref);
 }
-// An item whose card was pressed here keeps its place, open, while Tacitus works on the press (Home lists no such
-// request), then shows the card's status line a moment and leaves.
+// An item whose card was pressed here shows Working on its row while Tacitus works on the press (Home lists no such
+// request), then leaves the list at once as the card's status line ("Sent.") for a moment; its thread keeps the outcome.
 const SETTLE_MS = 5000;
-function hold(ref, done) {
+function hold(ref, done, m = null) {
   const at = listOf(ref) || 'left';
-  const spot = S.homeActed.get(ref) || { it: listed(ref), list: at, at: Math.max(0, (S.home[at] || []).findIndex((y) => refOf(y) === ref)), back: true };
+  const spot = S.homeActed.get(ref) || { it: listed(ref) || S.itemSeen.get(ref), list: at, at: Math.max(0, (S.home[at] || []).findIndex((y) => refOf(y) === ref)), back: true };
   if (!spot.it) return;
   S.homeActed.set(ref, spot);
   if (spot.ends && (spot.done || !done)) return;
   clearTimeout(spot.ends);
   spot.done = done; // an answer that never comes lets go once a turn's window is past
-  spot.ends = setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); } }, done ? SETTLE_MS : 180000);
+  spot.busy = !done;
+  if (done) Object.assign(spot, { back: false, undo: '', card: true, said: plainLine((m && m.text) || '') || 'Done.' });
+  spot.ends = setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, done ? SETTLE_MS : 180000);
+  drawItem(ref);
 }
 
 // Opened: the card as the bot posted it, with its buttons while they act; its status line once answered (Tacitus at
@@ -1518,8 +1519,8 @@ async function loadHome(checkin = false) {
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
   if (S.ready) { renderThreads(); renderChannels(); drawItem(S.homeOpen); } // the open block kept, its line new; Everything's count
-  const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
-  if ((c.deeper || {}).state === 'working' || (o && c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail))) loadItem(S.homeOpen); // turned (written, now its Send card)
+  const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listOf(S.homeOpen) && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
+  if (o && ((c.deeper || {}).state === 'working' || (c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail)))) loadItem(S.homeOpen); // turned (written, now its Send card)
 }
 // A change the page hears of: Home is read again in a moment while it shows, and on the next visit otherwise.
 const homeSoon = () => {
@@ -1566,23 +1567,34 @@ function tally(x, inList) {
     h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'), h('span', {}, h('b', {}, String(left)), ` ${x.tally.say}`)));
 }
 
-// An item: a block as a request's, its edge by urgency, opened in place (Home items, below); a row of So far today
-// opens the same way under its line. A kept item (Kept mail, below Summary) has the fixed words alone. With one list its
-// buttons that need no model (Done, Later, No reply needed) are on the row, folded or not.
+// An item (docs/webchat.md, The action list): one row as a request's block, its edge by urgency: its kind, how urgent,
+// its project's colour, its title, who and why now, its mark (Working; Sent and what still waits), and the buttons that
+// need no model (Done, Later, No reply needed). A tap opens it on the right, in its own thread (#/item/<ref>); the row
+// never opens in place. A row a choice took off Home is its line and its Undo until the window ends, then it goes.
+const itemHash = (ref) => `#/item/${enc(ref)}`;
+const busyOn = (it, x) => it.state === 'working' || ((x.note || {}).last || {}).state === 'working' || Boolean((S.homeActed.get(refOf(it)) || {}).busy);
 const homeItem = (it) => {
-  const ref = refOf(it), a = S.homeActed.get(ref), open = S.homeOpen === ref || Boolean(a && !a.back), id = `hb-${ref}`;
-  const row = DONE_KINDS.has(it.kind), word = !row && URGENT[it.urgency], x = (open && S.homeCards.get(ref)) || it;
-  const acts = !(a && !a.back) && !x.pending ? x.acts || [] : []; // the open item's own, else the list's
-  return h('li', { class: `${row ? '' : `req u-${a && !a.back ? 'done' : it.urgency || 'calm'} `}h-block${open ? ' open' : ''}`, 'data-ref': ref },
-    h('button', { type: 'button', class: row ? 'h-row' : 'req-head h-item', 'aria-expanded': String(open), 'aria-controls': id,
-      'data-key': `${ref}/head`, 'data-pane': 'head', onclick: () => toggleItem(ref) }, ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : B.assistant),
-      h('span', { class: 'h-title' }, it.title), h('time', {}, hm(it.at))]
+  const ref = refOf(it), a = S.homeActed.get(ref), sel = S.item === ref, row = DONE_KINDS.has(it.kind);
+  if (a && !a.back) { // its line in its place, Undo while the window runs
+    undoTick();
+    return h('li', { class: 'h-block h-gone', 'data-ref': ref }, h('p', { class: 'h-said', role: 'status' }, a.said),
+      a.undo ? h('p', { class: 'h-undo' }, h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/undo`, onclick: () => undoItem(ref, a.undo) }, 'Undo'),
+        h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
+  }
+  const x = S.homeCards.get(ref) || it, word = !row && URGENT[it.urgency], busy = busyOn(it, x), c = projOf(it);
+  const acts = !x.pending ? x.acts || it.acts || [] : [];
+  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}`, 'data-ref': ref },
+    h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null,
+      'data-key': `${ref}/head`, 'data-pane': 'head', onclick: (e) => { e.preventDefault(); openItem(ref); } },
+    ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : B.assistant), h('span', { class: 'h-title' }, it.title), h('time', {}, hm(it.at))]
       : [h('span', { class: 'h-top' }, h('span', { class: 'h-label' }, it.label), word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
-        it.project ? h('span', { class: 'req-proj' }, it.project) : null), h('span', { class: 'h-title' }, it.title),
-      it.detail ? h('span', { class: 'h-detail' }, it.detail) : null])),
-    acts.length ? h('div', { class: 'h-acts', 'data-pane': 'acts' }, actsRow(it, x, acts)) : null,
-    h('div', { class: 'req-body h-body', id, hidden: !open, 'data-pane': 'body' }, open ? itemBody(it) : null));
+        it.project ? h('span', { class: 'req-proj' + (c ? ' room' : ''), css: c && c.color ? { '--room-color': c.color } : null }, it.project) : null,
+        busy ? h('span', { class: 'sticker st-working' }, 'Working') : null), h('span', { class: 'h-title' }, it.title),
+      it.after ? h('span', { class: 'h-after' }, it.after) : it.detail ? h('span', { class: 'h-detail' }, it.detail) : null])),
+    acts.length ? h('div', { class: 'h-acts', 'data-pane': 'acts' }, actsRow(it, x, acts)) : null);
 };
+// The room of an item's project, for its colour (inLens's rule).
+const projOf = (it) => (it.project ? rooms().find((r) => inLens(it, r)) : null);
 const items = (list, label, kind) => h('ul', { class: 'h-items', 'aria-label': label }, withActed(list, kind).map(homeItem));
 
 // The greeting's thumbs: the owner's vote on the line, which Tacitus keeps and the next lines follow.
@@ -1707,7 +1719,7 @@ function commuteCard(c) {
 
 function renderHome(box) {
   const x = S.home, lens = lensRoom();
-  if (!x) { box.replaceChildren(giveRow(), h('p', { class: 'empty' }, 'Loading...')); return; }
+  if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...'), giveRow()); return; }
   if (lens) { lensHome(box, x, lens); return; }
   const g = x.greeting || {}, md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
@@ -1730,11 +1742,12 @@ function renderHome(box) {
   const gap = x.next ? h('section', { class: some ? 'h-next' : 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
     some ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null) : null;
   if (gap && !some) main.push(gap);
-  if (x.commute && x.commute.show) main.push(commuteCard(x.commute));
   if (some) {
     main.push(h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), tally(x, true)),
       gap, items(x.left, x.heads.left, 'left')));
   }
+  if (x.commute && x.commute.show) main.push(commuteCard(x.commute)); // under the list, which is first
+  main.push(giveRow()); // Give a file, where there is no drag: under the list, never over it
   const ev = x.evening; // after work: the whole list this evening, or the short one again
   if (ev) main.push(h('p', { class: 'h-shape' }, h('button', { type: 'button', class: 'btn plain small', onclick: () => { fullKey(ev.full ? '' : ev.key); loadHome(); } }, ev.button)));
   if (x.tomorrow) main.push(h('section', { class: 'h-card h-next h-tomorrow' }, h('h2', {}, x.tomorrow.head), h('p', {}, x.tomorrow.line)));
@@ -1742,18 +1755,20 @@ function renderHome(box) {
   const f = x.fold;
   const held = f ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, f.summary),
     f.line ? h('p', { class: 'h-fold-line' }, f.line) : null, items(x.held, f.label, 'held'), doneAll(x.held)) : null;
+  // Under the list, each a line that opens in place: the question of the day, what changed, what got done, the calendar,
+  // what to read and today's briefings. Nothing above the list but the header: the list is the left pane's purpose.
+  const side = [];
+  const sideCard = (cls) => ['details', { class: `h-card ${cls}`, open: was(cls) }];
+  const foldHead = (text) => h('summary', {}, text);
   const q = x.question;
   if (q) {
-    main.push(h('section', { class: 'h-card h-question' }, h('h2', {}, `One question (${q.left} left)`), h('p', {}, q.text),
+    side.push(h(...sideCard('h-question'), foldHead(`One question (${q.left} left)`), h('p', {}, q.text),
       q.why ? h('p', { class: 'h-detail' }, q.why) : null, q.example ? h('p', { class: 'h-detail' }, `For example: ${q.example}`) : null,
       h('button', { type: 'button', class: 'btn primary', onclick: () => askAbout(q.ask) }, 'Ask'),
       h('p', { class: 'h-detail' }, 'Say skip to pass it, or stop asking to end the questions.')));
   }
-  const side = [];
-  const folds = x.shape === 'evening', sideCard = (cls) => [folds ? 'details' : 'section', { class: `h-card ${cls}`, open: folds ? was(cls) : null }];
-  const foldHead = (text) => h(folds ? 'summary' : 'h2', {}, text); // after work, Since you last checked in and So far today are a line each
   if (x.since) {
-    side.push(h(...sideCard('h-since'), foldHead(`Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)}${folds ? ` (${x.since.lines.length})` : ''}`),
+    side.push(h(...sideCard('h-since'), foldHead(`Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)} (${x.since.lines.length})`),
       h('ul', {}, x.since.lines.map((l) => h('li', {}, h(l.href ? 'a' : 'span', { class: 'h-row', href: l.href || null },
         h('span', { class: 'h-title' }, l.text)))))));
   }
@@ -1773,8 +1788,8 @@ function renderHome(box) {
   // mutes or unmutes the digests, as a colour's menu does a project.
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden), reads = dg ? newest(topicsOf(dg.id)).slice(0, 4) : [];
   if (reads.length) {
-    side.push(h('section', { class: 'h-card h-read' }, h('div', { class: 'h-read-head' }, h('h2', {}, 'To read'), h('button', { type: 'button',
-      class: 'icon h-read-menu', 'aria-label': 'Mail digests: options', 'aria-haspopup': 'dialog', onclick: () => roomMenu(dg.id) }, '⋯')),
+    side.push(h(...sideCard('h-read'), h('summary', { class: 'h-read-head' }, h('span', {}, `To read (${reads.length})`), h('button', { type: 'button',
+      class: 'icon h-read-menu', 'aria-label': 'Mail digests: options', 'aria-haspopup': 'dialog', onclick: (e) => { e.preventDefault(); roomMenu(dg.id); } }, '⋯')),
     h('ul', {}, reads.map((p) => {
       const n = countOf(tkey(dg.id, threadOf(p)));
       return h('li', {}, h('a', { class: 'h-row' + (n ? ' unread' : ''), href: hashFor(dg.id, threadOf(p)) }, h('span', { class: 'h-title' }, threadTitle(p)),
@@ -1786,7 +1801,7 @@ function renderHome(box) {
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
       h('button', { type: 'button', class: 'btn small', onclick: () => askAbout(`About ${r.title.toLowerCase()}: `) }, 'Ask')));
   }
-  keepOpen(box, [giveRow(), h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, head, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, head, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
     S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
   const focus = S.homeFocus && $(`home-${S.homeFocus}`);
   if (focus) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
@@ -1803,21 +1818,21 @@ function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
   const out = waitingOut(room), done = mine(x.done), held = mine(x.held), f = x.fold;
-  keepOpen(box, [giveRow(), h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
     h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
-  h('div', { class: 'h-main' }, h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${left.length})`)),
+  h('div', { class: 'h-main' }, out && main ? h('p', { class: 'h-shape' }, `${out} ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
+    h('a', { href: hashFor(main.id) }, 'Show everything')) : null,
+  h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${left.length})`)),
     left.length ? items(left, x.heads.left, 'left') : h('p', { class: 'h-quiet' }, 'Nothing waits for you in this project.')),
   late.length ? h('section', { class: 'h-card h-list h-late' }, h('div', { class: 'h-list-head' }, h('h2', {}, `Overdue elsewhere (${late.length})`)),
-    items(late, 'Overdue elsewhere', 'late')) : null,
-  out && main ? h('p', { class: 'h-shape' }, `${out} ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
-    h('a', { href: hashFor(main.id) }, 'Show everything')) : null),
-  h('div', { class: 'h-side' }, done.length ? h('section', { class: 'h-card h-done' }, h('h2', {}, `So far today (${done.length})`),
+    items(late, 'Overdue elsewhere', 'late')) : null, giveRow()),
+  h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `So far today (${done.length})`),
     h('ul', {}, withActed(done, 'done').map(homeItem))) : null),
   held.length && f ? h('details', { class: 'h-card h-peek' }, h('summary', {}, f.summary), items(held, f.label, 'held')) : null))],
   S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
 }
 
-/* -- Home items, opened in place (docs/webchat.md, Home) ------------- */
+/* -- Home items (docs/webchat.md, Home) ------------------------------ */
 
 // A tap opens an item in place, one at a time, as a request's block (GET /api/home/item): the quick briefing the bot
 // builds in code, the deeper briefing a model wrote ahead of the tap with its next steps, then the item's own choices
@@ -1834,7 +1849,7 @@ const ready = (x) => Boolean(x && x.deeper && x.deeper.state === 'ready' && !x.d
 const undoLeft = (until) => { const ms = until * 1000 - Date.now(); return ms > 0 && ms <= 60000 ? ms : S.undoMs; };
 const undoWords = (end) => `${Math.max(0, Math.ceil((end - Date.now()) / 1000))} seconds to undo`;
 const undoTick = () => { S.undoTick = S.undoTick || setInterval(() => { // the seconds left, on each card that offers Undo
-  const on = $('thread-list').querySelectorAll('[data-end]');
+  const on = document.querySelectorAll('#thread-list [data-end], #item [data-end]');
   on.forEach((el) => { el.textContent = undoWords(Number(el.dataset.end)); });
   if (!on.length) S.undoTick = clearInterval(S.undoTick);
 }, 1000); };
@@ -1868,16 +1883,18 @@ function keepOpen(box, kids, sel) {
   for (let i = 1; i < A.length; i++) { patch(A[i], [...B[i].childNodes].map((n) => (n === B[i - 1] ? A[i - 1] : n))); sameAttrs(A[i], B[i]); }
   patch(box, [...wrap.childNodes].map((n) => (n === B[B.length - 1] ? A[A.length - 1] : n)));
 }
-// One item drawn again where it is: its head, and each part of its row and its card whose data changed (`data-sig`).
-// A part with a card on its way (a Send, a device's prompt) stays as it is until the answer comes (act).
+// One item drawn again where it is: its row's head and the parts of its row whose data changed (`data-sig`), and its
+// thread on the right while it is open there. A part with a card on its way stays as it is until the answer comes (act).
 function drawItem(ref) {
+  if (ref && ref === S.item) drawItemView();
   const old = ref && itemLi(ref), it = old && listed(ref);
   if (!it) return;
   const fresh = homeItem(it);
+  if (old.classList.contains('h-gone') !== fresh.classList.contains('h-gone')) { old.replaceWith(fresh); return; }
   sameAttrs(old, fresh);
   keepField(old, () => patch(old, [...fresh.children].map((n) => {
     const o = old.querySelector(`:scope > [data-pane="${n.dataset.pane}"]`);
-    if (!o) return n;
+    if (!o || !n.dataset.pane) return n;
     sameAttrs(o, n);
     if (n.dataset.pane === 'head') o.replaceChildren(...n.childNodes);
     else patch(o, [...n.children].map((k) => [...o.children].find((x) => x.dataset.part && x.dataset.part === k.dataset.part
@@ -1886,26 +1903,145 @@ function drawItem(ref) {
   })));
 }
 
-// The tapped item opens and the open one closes; the tapped one stays under the finger while one above it closes.
-function toggleItem(ref) {
-  const head = () => itemLi(ref) && itemLi(ref).querySelector('.h-block > button'), top = head() ? head().getBoundingClientRect().top : 0;
-  const was = S.homeOpen;
-  S.homeOpen = was === ref ? '' : ref;
-  if (POP.open && POP.open.homeIn) popClose(false);
-  S.homeIn = null; // a line or the days a choice opened close with it
-  S.homeSaid.delete(ref);
-  S.homeMore.delete(ref);
-  S.homeTop = { ref, top: ready(S.homeCards.get(ref)) }; // the bot's first answer on this open may move it
-  if (was !== ref) drawItem(was);
+/* -- An item's thread, on the right (docs/webchat.md, The item's thread) -- */
+
+// A row opens its item on the right, where the conversation is: its title, project and state over its context (the
+// email folded, what Tacitus has, the deeper briefing), its card where it has one (the real Send or Create card, on its
+// own route), its conversation with Tacitus and a box that tells Tacitus what to do with it. Everything that asks the
+// model runs there, visibly; Back, Escape or the browser's Back return to the conversation's list. On a phone it takes
+// the screen. The address is #/item/<ref>, so a link opens it the same way.
+const ITEM = 'item';
+Object.assign(S, { item: '', itemConv: null, itemSeen: new Map(), pressed: new Map() });
+function openItem(ref) {
+  if (!ref) return;
+  if (S.item === ref) { loadItem(ref); $('item-title').focus({ preventScroll: true }); return; } // its row again: read anew
+  if (S.item) location.replace(itemHash(ref)); else goTo(itemHash(ref)); // one entry from the list to the items (route shows it)
+}
+function showItem(ref) {
+  const was = S.item;
+  if (was !== ref) {
+    if (was) S.homeNotes[was] = $('item-text').value; // what he typed stays with its item
+    $('item-text').value = S.homeNotes[ref] || '';
+    growItem();
+    Object.assign(S, { item: ref, homeOpen: ref, itemConv: null, homeIn: null });
+    S.homeSaid.delete(ref); S.homeMore.delete(ref);
+    S.homeTop = { ref, top: ready(S.homeCards.get(ref)) };
+    if (POP.open && POP.open.homeIn) popClose(false);
+  }
+  $('item').hidden = false;
+  $('thread').classList.add('item-on');
+  document.body.classList.add('item-view');
+  if (was && was !== ref) drawItem(was);
   drawItem(ref);
-  itemOpen();
-  if (head()) { $('thread-list').scrollTop += head().getBoundingClientRect().top - top; head().focus({ preventScroll: true }); }
-  if (S.homeOpen) loadItem(ref, true);
+  shape();
+  if (was === ref) return;
+  loadItem(ref, true);
+  setTimeout(() => $('item-title').focus({ preventScroll: true }));
+}
+function hideItem() {
+  const was = S.item;
+  Object.assign(S, { item: '', homeOpen: '', itemConv: null, homeIn: null });
+  $('item').hidden = true;
+  $('thread').classList.remove('item-on');
+  document.body.classList.remove('item-view');
+  if (was) drawItem(was);
+  shape();
+}
+const itemBack = () => { const c = chan(S.channel) || mainChannel(); S.quiet = true; // the list as it was: a phone's sheet stays down
+  goTo(c ? hashFor(c.id, S.channel === c.id ? S.thread : '') : hashFor(HOME)); };
+// Its title, its project in its colour, and where it stands (its kind, how urgent, Working, what a send left open).
+function itemHead(it, x) {
+  const c = projOf(it), word = URGENT[it.urgency], busy = busyOn(it, x || {});
+  $('item-title').textContent = (x && x.title) || it.title || 'An item';
+  $('item-meta').replaceChildren(...[h('span', { class: 'h-label' }, (x && x.label) || it.label || ''),
+    word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
+    it.project ? h('a', { class: 'req-proj' + (c ? ' room' : ''), href: c ? hashFor(c.id) : null, css: c && c.color ? { '--room-color': c.color } : null }, it.project) : null,
+    busy ? h('span', { class: 'sticker st-working' }, 'Working') : null,
+    S.itemLeft ? h('span', { class: 'sticker st-done' }, 'Done here') : null].filter(Boolean));
+  $('item-back').setAttribute('aria-label', `Back to ${channelName(chan(S.channel) || mainChannel() || {}) || B.assistant}`);
+}
+// The item's conversation (its turns with Tacitus), read once and then kept by the stream; the first line Tacitus wrote
+// when it opened is the context above, said once.
+const OPENING = /From Home \((?:item|case) /;
+async function loadConv(ch, tk) {
+  const key = tkey(ch, tk);
+  if (S.msgs.has(key) && S.msgs.get(key).read) return;
+  if (!S.msgs.has(key)) S.msgs.set(key, []);
+  try {
+    const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
+    rows.forEach(remember);
+    const held = new Map(S.msgs.get(key).map((m) => [m.id, m]));
+    const merged = rows.map((r) => { const mine = held.get(r.id); held.delete(r.id); return mine && (mine.updated_at || 0) > (r.updated_at || 0) ? mine : r; })
+      .concat([...held.values()]).sort((x, y) => (x.seq || 0) - (y.seq || 0));
+    S.msgs.set(key, Object.assign(merged, { read: true }));
+  } catch { return; }
+  if (S.itemConv && tkey(...S.itemConv) === key) drawItemView();
+}
+const itemSoon = () => { clearTimeout(S.itemTimer); S.itemTimer = setTimeout(drawItemView, 60); };
+function drawItemView() {
+  const ref = S.item;
+  if (!ref) return;
+  const it = listed(ref) || S.itemSeen.get(ref) || { id: ref, kind: '', title: '' };
+  if (listed(ref)) S.itemSeen.set(ref, it);
+  const x = S.homeCards.get(ref), gone = !listOf(ref) && Boolean(x) && !S.homeActed.has(ref);
+  S.itemLeft = gone;
+  const th = x && x.thread;
+  S.itemConv = th && th.channel && th.thread_key ? [th.channel, th.thread_key] : null;
+  if (S.itemConv) loadConv(...S.itemConv);
+  itemHead(it, x);
+  const box = $('item-body'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120, held = heldMsg(box);
+  const msgs = S.itemConv ? (S.msgs.get(tkey(...S.itemConv)) || []).filter((m, i) => !(i === 0 && m.author !== 'owner' && OPENING.test(m.text || ''))) : [];
+  const r = x && reqFor(x, it), inConv = r && S.itemConv && msgs.some((m) => m.id === r.id && m.channel === r.channel);
+  const last = (x && x.note && x.note.last) || {}, next = gone ? (S.home ? S.home.left.find((y) => refOf(y) !== ref) : null) : null;
+  // Each part drawn again only where its data changed, so a field in use, an answer chosen or a card on its way stays.
+  const kept = (cls, kids) => { const fresh = h('div', { class: `${cls} h-body`, 'data-item': ref }, ...kids);
+    const old = box.querySelector(`:scope > .${cls}[data-item="${CSS.escape(ref)}"]`);
+    if (!old) return fresh;
+    sameAttrs(old, fresh);
+    patch(old, [...fresh.children].map((k) => [...old.children].find((x) => x.dataset.part && x.dataset.part === k.dataset.part
+      && (x.dataset.sig === k.dataset.sig || Boolean(x.querySelector('[data-acting]')))) || k));
+    return old; };
+  keepField(box, () => patch(box, [kept('i-ctx', itemBody(it, { inConv, conv: Boolean(S.itemConv) })),
+    ...msgs.map((m) => (keeps(held, m) ? held : renderMsg(m))),
+    S.itemConv && r && !inConv ? kept('i-card', [reqPart(r)]) : null,
+    last.state === 'working' ? h('p', { class: 'req-busy i-busy', role: 'status' }, `${B.assistant} is working on it.`) : null,
+    gone ? h('div', { class: 'i-next', role: 'status' }, h('p', {}, 'This item is off your list.'),
+      next ? h('a', { class: 'btn primary', href: itemHash(refOf(next)), onclick: (e) => { e.preventDefault(); openItem(refOf(next)); } }, `Next: ${next.title}`)
+        : h('a', { class: 'btn', href: '#', onclick: (e) => { e.preventDefault(); itemBack(); } }, 'Back to the conversation')) : null].filter(Boolean)));
+  if (stick) box.scrollTop = box.scrollHeight;
+  itemBox(it, x);
+}
+// The box under the item: what typing does for this kind (a note: one turn in the item's thread that answers, drafts or
+// both), its quick answers above it; an item that takes no words says what to do instead.
+function itemBox(it, x) {
+  const n = (x && x.note) || null, open = Boolean(n && n.open) && !S.itemLeft, busy = ((n || {}).last || {}).state === 'working';
+  const words = `Tell ${B.assistant} what to do with this`, ta = $('item-text');
+  ta.hidden = !open; $('item-send').hidden = !open;
+  if (ta.placeholder !== words) Object.assign(ta, { placeholder: words }), ta.setAttribute('aria-label', words);
+  S.itemSendable = open && !busy && !cardsOff();
+  sendable();
+  const off = !open && x ? (S.itemLeft ? '' : reqFor(x, it) ? 'Nothing goes out until you tap its button above.' : '') : '';
+  Object.assign($('item-off'), { hidden: !off, textContent: off });
+  const chips = open ? (n.chips || []) : [];
+  if ($('item-chips').dataset.sig !== JSON.stringify(chips)) {
+    $('item-chips').dataset.sig = JSON.stringify(chips);
+    $('item-chips').replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
+      ta.value = S.homeNotes[S.item] = c; growItem(); ta.focus(); ta.setSelectionRange(c.length, c.length); } }, c)));
+  }
+  $('item-chips').hidden = !chips.length;
+}
+const growItem = () => { const ta = $('item-text'); ta.style.height = ''; if (ta.value) ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`; sendable(); };
+const sendable = () => { $('item-send').disabled = !S.itemSendable || !$('item-text').value.trim(); }; // words, and no turn at work
+async function itemSend() {
+  const ref = S.item, ta = $('item-text'), words = ta.value.trim(), it = listed(ref) || S.itemSeen.get(ref);
+  if (!words || !it || $('item-send').disabled) return;
+  ta.value = ''; delete S.homeNotes[ref]; growItem();
+  const o = await homeAct(it, 'note', words);
+  if (o.ok) loadItem(ref); else if (!ta.value.trim()) { ta.value = words; S.homeNotes[ref] = words; growItem(); }
 }
 function openFirst() {
   const ref = S.home.left[0] && refOf(S.home.left[0]);
-  if (ref && S.homeOpen !== ref) toggleItem(ref);
-  if (ref) { itemLi(ref).scrollIntoView({ block: 'start' }); itemLi(ref).querySelector('.req-head').focus({ preventScroll: true }); }
+  if (ref) openItem(ref);
 }
 
 // The item from the bot (the last answer asked for wins). An open asks for a deeper briefing the bot lacks, holds from
@@ -1914,7 +2050,7 @@ async function loadItem(ref, opened = false) {
   const n = (S.itemSeq[ref] = (S.itemSeq[ref] || 0) + 1);
   let x;
   try { x = await call('GET', `/home/item?ref=${enc(ref)}&tz=${enc(homeZone())}`); } catch (e) {
-    if (e.status === 404 && S.homeActed.has(ref)) return; // it left Home after its answer here: its line holds a moment
+    if (e.status === 404 && (S.homeActed.has(ref) || (S.item === ref && S.homeCards.has(ref)))) { drawItem(ref); return; } // it left Home: its thread stays
     x = { ...S.homeCards.get(ref), error: `${B.assistant} could not open this item: ${e.message}` };
   }
   if (n !== S.itemSeq[ref]) return;
@@ -1936,20 +2072,15 @@ async function deeper(ref) {
 // The card: the quick briefing, the deeper briefing (here when it was ready as the card opened), the choices, the line
 // or the date a choice asks for, the bot's line (and the deeper briefing that came later). Ask is one of the choices. An act Undo
 // can take back: the bot's line and Undo.
-function itemBody(it) {
+function itemBody(it, o = {}) {
   const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = shownBrief((x && x.brief) || {}, x || it);
   const held = a && !a.back ? a : x && x.pending && { ...x.pending, end: Date.now() + undoLeft(x.pending.until) };
-  if (held) {
-    undoTick();
-    return [h('p', { class: 'h-said', role: 'status' }, held.said), held.undo ? h('p', { class: 'h-undo' }, h('button', { type: 'button',
-      class: 'btn small', 'data-key': `${ref}/undo`, onclick: () => undoItem(ref, held.undo) }, 'Undo'),
-    h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null];
-  }
+  if (held) undoTick();
   const m = S.homeIn && S.homeIn.ref === ref && !onRow(x || it, S.homeIn.id) ? S.homeIn : null, step = Boolean(m && m.id.startsWith('step:'));
-  // A request's card opens here, in its item: its Send or Create with the card's own route, in place of Open it, also one
-  // that lives in a conversation (a link to that conversation under it).
+  // A request's card shows in its item's thread: its Send or Create with the card's own route, in place of Open it (with
+  // a conversation, under it: reqPart), also one that lives in a conversation.
   const r = x && reqFor(x, it), c = r ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
-  const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {}, row = ((x || it).acts || []).length;
+  const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {};
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
   const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails, S.homeMore.has(ref)], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),
@@ -1957,14 +2088,18 @@ function itemBody(it) {
   part('brief', [x && b, x && x.error], x ? [...[b.what, b.asked, b.due].filter(Boolean).map((t) => h('p', {}, t)),
     (b.standing || []).length ? h('ul', {}, b.standing.map((t) => h('li', {}, t))) : null, b.next ? h('p', { class: 'h-then' }, b.next) : null,
     x.error ? h('p', { class: 'answer-failed', role: 'alert' }, x.error) : null] : h('p', { class: 'h-quiet' }, 'Loading...')),
-  c !== x ? part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff()], reqBody(r)) : null,
-  top ? deep : null, c && !none ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
+  c !== x && !o.conv && !o.inConv ? reqPart(r) : null,
+  top ? deep : null, c && !none && !held ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
   part('in', !step && m && [m.id, m.mode], !step && m ? inputRow(it, m) : null),
-  x && x.note ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, row ? null : saidLine(said),
+  x && x.note && !o.conv && !held ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, saidLine(said),
   part('links', [none, c !== x], none && c === x && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
     none && it.link ? h('a', { class: 'req-from', href: it.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Outlook') : null),
-  top ? null : deep];
+  top ? null : deep,
+  held && !held.card ? part('outcome', [held.said, held.undo, held.end], h('p', { class: 'h-said', role: 'status' }, held.said), held.undo ? h('p', { class: 'h-undo' },
+    h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/undo-i`, onclick: () => undoItem(ref, held.undo) }, 'Undo'),
+    h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null) : null];
 }
+const reqPart = (r) => part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff()], reqBody(r));
 // The quick briefing under the item's head says nothing the head says: a reply's or a question's `what` (the head names
 // who and what), how long it waited where the head says Waiting, a due line the head's detail has already.
 const WAIT_LINE = /^(It came in today\.|It has waited \d+ days? for your reply\.)$/;
@@ -1984,42 +2119,17 @@ function actsRow(it, x, acts) {
     acts.filter(named).map((c) => choiceBtn(it, c, x))), cardsOff() ? h('p', { class: 'card-note' }, noCards()) : null),
   part('in', m && [m.id, m.mode], m ? inputRow(it, m) : null), saidLine(S.homeSaid.get(ref) || {})];
 }
-// One list: the note box. What the owner writes goes to the item's own conversation, where one turn answers a question,
-// drafts to a direction, or both. A quick answer fills the box (it replaces what is there) and never acts; Tell
-// Tacitus sends it. The last note's turn shows above: Tacitus working, then its answer, or that a draft is ready.
+// The last note's turn where the item has no thread to show it in yet: what he asked, Tacitus working, then its answer
+// or that a draft is ready. The box that takes a note is the item thread's own (itemBox).
 function tellPart(it, x) {
-  const ref = refOf(it), n = x.note, last = n.last || {}, busy = last.state === 'working', id = `hn-${ref}`, out = [];
-  if (last.state) {
-    out.push(h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, last.tap ? 'You tapped: ' : 'You asked: '), last.asked),
-      busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
-        : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
-      last.state === 'drafted' && !x.req ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
-        href: last.card }, 'Open the card')] : null) : null, // with its card in the item, the card is the line
-      last.goto ? h('a', { class: 'req-from', href: last.goto }, 'Open the conversation') : null);
-  }
-  if (!n.open) return out;
-  const box = Object.assign(h('textarea', { id, class: 'card-ask', rows: 2, maxlength: 600, 'data-key': `${ref}/tell`, enterkeyhint: 'send',
-    placeholder: NOTE_HINT[x.kind] || NOTE_HINT.item, oninput: () => { S.homeNotes[ref] = box.value; sync(); },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } }), { value: S.homeNotes[ref] || '' });
-  const go = h('button', { type: 'button', class: 'btn primary', 'data-key': `${ref}/tell-go`, onclick: () => send() }, `Tell ${B.assistant}`);
-  const sync = () => { go.disabled = busy || cardsOff() || !box.value.trim(); };
-  const send = () => { // the words leave the box as they go, so a redraw while they are on their way draws it empty
-    if (go.disabled) return;
-    const words = box.value.trim();
-    box.value = ''; delete S.homeNotes[ref]; sync();
-    homeAct(it, 'note', words).then((o) => { const now = $(id);
-      if (o.ok) loadItem(ref); else if (now && !now.value.trim()) { now.value = words; now.dispatchEvent(new Event('input')); } });
-  };
-  const chips = (n.chips || []).map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
-    box.value = S.homeNotes[ref] = c; sync(); box.focus(); box.setSelectionRange(c.length, c.length); } }, c));
-  sync();
-  return [...out, h('label', { for: id, class: 'h-label' }, `Tell ${B.assistant} what to do`),
-    chips.length ? h('div', { class: 'answer-picks', role: 'group', 'aria-label': 'Quick answers' }, chips) : null, box, h('div', { class: 'card-actions' }, go)];
+  const last = x.note.last || {}, busy = last.state === 'working';
+  if (!last.state) return [];
+  return [h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, last.tap ? 'You tapped: ' : 'You asked: '), last.asked),
+    busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
+      : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
+    last.state === 'drafted' && !x.req ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
+      href: last.card }, 'Open the card')] : null) : null];
 }
-// What the note box does, in its own words for each kind of item.
-const NOTE_HINT = { reply: 'A question, or what the reply should say', question: 'A question, or what the reply should say',
-  item: 'A question, or what to do next', case: 'A question, or what to do next', letter: 'A question, or what the letter needs',
-  proposal: 'A question, or why it is not done', conversation: 'What to say in the conversation' };
 // The choices as buttons, as Action requests' decision draws its answers for an item that waits on one.
 function choiceRow(it, x) {
   if (x.kind === 'question' && x.choices.some((c) => /^answer/.test(c.id))) {
@@ -2053,7 +2163,8 @@ function inputRow(it, m) {
   if (m.mode === 'later') {
     return h('div', { class: 'card-actions', role: 'group', 'aria-label': 'Later' }, (m.options || [{ arg: 'tomorrow', label: 'Tomorrow' },
       { arg: 'monday', label: 'Monday' }, { arg: 'date', label: 'Pick a date' }]).map((o) => btn(o.label, () => (o.arg !== 'date' ? go(o.arg)
-      : (Object.assign(m, { mode: 'date', min: o.min, max: o.max }), drawItem(ref), itemLi(ref).querySelector('.day-pick input').focus())))));
+      : (Object.assign(m, { mode: 'date', min: o.min, max: o.max }), drawItem(ref),
+        itemNodes(ref).map((n) => n.querySelector('.day-pick input')).find(Boolean)?.focus())))));
   }
   if (m.mode === 'date') return dayPick(`${ref}/${m.id}`, { ...m, min: m.min || new Date(Date.now() + 864e5).toLocaleDateString('en-CA') }, go);
   const f = h('input', { class: 'card-ask', maxlength: 300, autocomplete: 'off', 'data-key': `${ref}/in`, 'aria-label': m.label,
@@ -2093,11 +2204,13 @@ function choose(it, c, arg) {
     S.homeIn = again ? null : { ...c, ref, mode: c.input, text: '' }; // a day's: min, max, proposed
     S.days.delete(`${ref}/${c.id}`); // a day control opens at its proposed day
     drawItem(ref);
-    const li = itemLi(ref), own = li.querySelector(`[data-key="${CSS.escape(`${ref}/${c.id}`)}"]`);
+    const key = `[data-key="${CSS.escape(`${ref}/${c.id}`)}"]`, li = itemNodes(ref).find((n) => n.querySelector(key)); // its row or its thread
+    if (!li) return Promise.resolve();
+    const own = li.querySelector(key);
     li.querySelectorAll('.h-acts [aria-expanded], .h-body [aria-expanded]').forEach((el) => el.setAttribute('aria-expanded', String(el === own && Boolean(S.homeIn))));
     if (again) return Promise.resolve();
-    popOpen({ from: own, homeIn: true, inside: (t) => Boolean(t.closest(`.h-block[data-ref="${CSS.escape(ref)}"] :is(.h-in, .h-deeper [role="group"], .day-pick)`)),
-      close: () => { if (S.homeIn && S.homeIn.ref === ref) { S.homeIn = null; if (itemLi(ref)) drawItem(ref); } } });
+    popOpen({ from: own, homeIn: true, inside: (t) => Boolean(t.closest(`:is(.h-block[data-ref="${CSS.escape(ref)}"], #item) :is(.h-in, .h-deeper [role="group"], .day-pick)`)),
+      close: () => { if (S.homeIn && S.homeIn.ref === ref) { S.homeIn = null; drawItem(ref); } } });
     const f = li.querySelector('.h-in input, .h-in button, .h-deeper input, .h-deeper [role="group"][aria-label="Later"] button') || own;
     if (f) f.focus(); // within the tap, so a phone's keyboard comes up
     return Promise.resolve();
@@ -2107,22 +2220,30 @@ function choose(it, c, arg) {
 // The choices whose turn the item shows as a note's: the note box, and a meeting thread's fixed notes (Reply with times,
 // Send an invite), so the bot's line is the note's and not a second line under the row.
 const NOTED = ['note', 'times', 'invite'];
+// A choice from the row or the item's thread: the row shows Working while it goes; the bot's line shows in both. One the
+// bot takes off Home (Done, Later, a send) leaves the list at once as its line and its Undo; the thread stays open on
+// the item with the outcome. A choice that starts a turn (a note, Reply with times) runs in the item's thread, on show.
+const itemNodes = (ref) => [itemLi(ref), S.item === ref ? $('item') : null].filter(Boolean);
 async function homeAct(it, choice, arg) {
-  const ref = refOf(it), ctl = [...itemLi(ref).querySelectorAll('.h-acts button, .h-body button, .h-body input, .h-body textarea')];
-  const note = () => itemLi(ref).querySelector('.h-note');
-  const list = listOf(ref) || 'left', spot = { it, list, at: Math.max(0, (S.home[list] || []).findIndex((x) => refOf(x) === ref)), back: true };
+  const ref = refOf(it), ctl = itemNodes(ref).flatMap((n) => [...n.querySelectorAll('.h-acts button, .h-body button, .h-body input, .h-body textarea')]);
+  const note = (text) => itemNodes(ref).forEach((n) => n.querySelectorAll('.h-note').forEach((el) => { el.textContent = text; }));
+  const list = listOf(ref) || 'left', spot = { it, list, at: Math.max(0, (S.home[list] || []).findIndex((x) => refOf(x) === ref)), back: true, busy: true };
   S.homeActed.set(ref, spot);
+  if (S.item !== ref && NOTED.includes(choice)) openItem(ref); // its turn runs where it can be seen
   ctl.forEach((c) => { c.disabled = true; });
-  note().textContent = 'Working...';
+  drawItem(ref);
+  note('Working...');
   let out;
   try {
     out = await call('POST', '/home/act', { ref, choice, version: (S.homeCards.get(ref) || {}).version, ...(arg == null ? {} : { arg }) });
   } catch (e) { out = { said: e.status === 403 && T.relay ? noCards() : `That did not work: ${e.message}` }; }
+  spot.busy = false;
   ctl.forEach((c) => { c.disabled = cardsOff(); });
   if (out.item) S.homeCards.set(ref, out.item); // a refusal carries the item as it is now
   if (!out.ok) {
     if (S.homeActed.get(ref) === spot) S.homeActed.delete(ref);
-    if (itemLi(ref)) { drawItem(ref); note().textContent = out.said || 'That did not work.'; }
+    drawItem(ref);
+    note(out.said || 'That did not work.');
     return out;
   }
   if (POP.open && POP.open.homeIn) popClose(false);
@@ -2131,12 +2252,12 @@ async function homeAct(it, choice, arg) {
   const req = /^#\//.test(out.goto || '') && (chan(decodeURIComponent(out.goto.split('/')[1] || '')) || {}).kind === 'dm';
   if (out.undo || out.held || out.gone) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done, a room opened: its line alone
   else S.homeSaid.set(ref, { text: NOTED.includes(choice) ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
-  if (NOTED.includes(choice) && choice !== 'note') loadItem(ref); // a fixed note shows as a note's turn, as the box's does
-  setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); } }, ms);
+  if (NOTED.includes(choice)) loadItem(ref); // the turn in its thread: Working, then its answer or its card
+  setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, ms);
   homeSoon();
   if (out.goto && /^https:/.test(out.goto)) window.open(out.goto, '_blank', 'noopener');
   else if (out.goto && !req) { goTo(out.goto); if (out.said) toast(out.said); } // a conversation where the work goes on
-  else if (itemLi(ref)) drawItem(ref); else renderThreads();
+  else { drawItem(ref); if (!itemLi(ref)) renderThreads(); }
   return out;
 }
 async function undoItem(ref, token) {
@@ -2146,13 +2267,9 @@ async function undoItem(ref, token) {
   if (!out.ok && a && !a.back) Object.assign(a, { said: out.said || 'Could not undo.', undo: '' });
   else if (!out.ok) toast(out.said || 'Could not undo.');
   else {
-    if (a) a.back = true; // the open card again, until Home lists it again
+    if (a) a.back = true; // the row again, until Home lists it again
     if (x) delete x.pending;
     S.homeSaid.set(ref, { text: out.said || 'Undone.' });
-    const was = S.homeOpen;
-    S.homeOpen = ref;
-    drawItem(was !== ref && was); // the one opened since closes
-    itemOpen();
     homeSoon();
     loadItem(ref);
   }
@@ -2306,10 +2423,11 @@ function heldMsg(box) {
 const keeps = (held, m) => Boolean(held) && held.dataset.id === m.id && (held.matches(':has([data-acting])') || held.dataset.at === stamp(m));
 const fieldKey = (f) => [f.tagName, f.type, f.getAttribute('aria-label'), f.dataset.key, f.dataset.action, f.placeholder].join('|');
 function keepField(box, draw) {
-  const a = document.activeElement, host = a && box.contains(a) && a.matches(FIELDS) && a.closest('.msg[data-id], .h-block[data-ref]');
+  const a = document.activeElement, host = a && box.contains(a) && a.matches(FIELDS) && a.closest('.msg[data-id], .h-block[data-ref], [data-item]');
   draw();
   if (!host || box.contains(a)) return;
-  const sel = host.dataset.id ? `.msg[data-id="${CSS.escape(host.dataset.id)}"]` : `.h-block[data-ref="${CSS.escape(host.dataset.ref)}"]`;
+  const sel = host.dataset.id ? `.msg[data-id="${CSS.escape(host.dataset.id)}"]` : host.dataset.item
+    ? `[data-item="${CSS.escape(host.dataset.item)}"]` : `.h-block[data-ref="${CSS.escape(host.dataset.ref)}"]`;
   const twin = [...box.querySelectorAll(`${sel} :is(${FIELDS})`)].find((f) => fieldKey(f) === fieldKey(a) && !f.disabled);
   if (!twin) return;
   if (twin.tagName !== 'SELECT' && twin.type !== 'date' && !twin.value && a.value) { twin.value = a.value; twin.dispatchEvent(new Event('input')); }
@@ -2407,7 +2525,17 @@ function parseHash() {
 // to a card in the DM (the bot's pointer, a notification) opens its item on Home. Any other topic opens the bar.
 async function route() {
   if (!S.ready) return;
-  const { ch, tk, id } = parseHash(), c = chan(ch), quiet = S.quiet;
+  let { ch, tk, id } = parseHash();
+  // An item's thread (#/item/<ref>) opens over the conversation pane; on a fresh page the conversation is placed under it.
+  if (ch === ITEM) {
+    if (!homeOn() || !tk) { location.replace(hashFor(HOME)); return; }
+    S.quiet = false;
+    showItem(tk);
+    const m = mainChannel();
+    if (S.placed || !m) return;
+    [ch, tk, id] = [m.id, '', ''];
+  } else if (S.item) { hideItem(); S.quiet = true; } // back from an item: the list as it was, the phone's sheet left down
+  const c = chan(ch), quiet = S.quiet;
   S.quiet = false;
   // A notification of the status light opens its sheet over the conversation beside Home.
   if (ch === STATUS) { S.quiet = true; location.replace(S.channel ? hashFor(S.channel, S.thread) : hashFor(HOME)); openStatus(); return; }
@@ -2660,6 +2788,7 @@ function ingest(m, created = true, seq = 0) {
   renderChannels();
   if ((chan(m.channel) || {}).kind === 'digest') renderThreads();
   if (viewing) drawSuggest();
+  if (S.itemConv && key === tkey(...S.itemConv)) itemSoon(); // the item's thread on the right: its turn as it comes
 }
 
 // The channel on show draws one row again (a new thread joins at the foot), the reading place kept. A row older than
@@ -2777,7 +2906,7 @@ function swapDraft() {
 // A move to another place changes the hash and the composer in one step.
 // The route runs a task after the hash changes; words typed in between
 // would go to the old place's draft while Send posts to the new place.
-function goTo(hash) { location.hash = hash; swapDraft(); }
+function goTo(hash) { if (S.item && !hash.startsWith(`#/${ITEM}/`)) hideItem(); location.hash = hash; swapDraft(); } // the item's pane leaves at once
 
 // The files waiting for Send, a chip each: its name, its size, and a cross
 // that takes it off. An edit hides them: they wait for the draft's send.
@@ -3275,14 +3404,8 @@ function fits(terms, text) {
 const newMessage = (text) => newTopic(text || '');
 
 // An item Home lists opens there, in place; Home may still be on its way.
-function openOnHome(ref, tries = 30) {
-  openTalk(false);
-  const li = itemLi(ref);
-  if (!li) { if (tries) setTimeout(() => openOnHome(ref, tries - 1), 100); return; }
-  for (let d = li.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
-  if (S.homeOpen !== ref) toggleItem(ref);
-  li.scrollIntoView({ block: 'center' });
-}
+// A link to an item's card (the bot's pointer, a notification, Find): the item's thread on the right.
+const openOnHome = (ref) => openItem(ref);
 
 const findPlace = (c) => ({ title: channelName(c), detail: c.archived ? 'Archived room' : c.kind === 'room' ? 'Room' : '',
   go: () => goTo(hashFor(c.id)) });
@@ -3471,6 +3594,7 @@ function ownerActions() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.querySelector('dialog[open]') || POP.open) return;
     if (S.editing && document.activeElement === $('text')) endEdit();
+    else if (S.item && !e.defaultPrevented) { e.preventDefault(); itemBack(); } // an item's thread: back to the list
   });
   // Cmd+K (Ctrl+K on Windows and Linux) opens Find or ask from anywhere, the reply box too;
   // / opens it outside a text field. Neither acts over another open dialog.
@@ -3726,7 +3850,7 @@ function shape() {
   const side = home && narrow && window.innerWidth >= 640 && bare > 0 && bare < window.innerWidth;
   if (side !== b.contains('side')) { b.toggle('side', side); if (side) b.remove('talk'); }
   const holds = (pane) => wasKeyboard && Boolean(lastField && lastField.isConnected && $(pane).contains(lastField)); // a dialog's field: neither
-  const full = holds('thread') || (home && narrow && !side && bare < 480 && b.contains('talk'));
+  const full = holds('thread') || (home && narrow && !side && (Boolean(S.item) || (bare < 480 && b.contains('talk')))); // an item's thread: the screen
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full], ['home-full', home && holds('threads')],
     ['flat', side || full]].forEach(([c, on]) => b.toggle(c, on));
   const bar = $('channels').getBoundingClientRect(), top = `${Math.round(bar.bottom)}px`; // the sheet stops under the colours
@@ -5622,6 +5746,11 @@ async function init() {
     if (a) { e.preventDefault(); goTo(a.getAttribute('href')); }
   });
   $('composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
+  // An item's thread: its box tells Tacitus what to do with the item; Back returns to the conversation's list.
+  $('item-box').addEventListener('submit', (e) => { e.preventDefault(); itemSend(); });
+  $('item-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); itemSend(); } });
+  $('item-text').addEventListener('input', () => { S.homeNotes[S.item] = $('item-text').value; growItem(); });
+  $('item-back').addEventListener('click', itemBack);
   $('text').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
