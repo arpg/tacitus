@@ -883,7 +883,8 @@ def test_a_draft_the_note_made_is_its_send_card_in_the_items_place():
     src = one_list(cases=[], notes=_noted("drafted", "The draft says yes, after Dec 21.", ["dm", "w52"]))
     src.requests = {"waiting": [send], "done": []}
     it = I.item(src, "reply:response-r1", fe=_FE())
-    assert it["kind"] == "request" and ids(it) == ["open"]                       # Send stays in Action requests
+    assert it["kind"] == "request" and ids(it) == ["open"]                       # Send stays on its card
+    assert it["req"]["id"] == "w52"                                               # which the item shows in place
     assert it["note"]["open"] is False and it["note"]["last"]["state"] == "drafted"
     assert it["note"]["last"]["said"] == "The draft says yes, after Dec 21." and it["note"]["last"]["card"]
 

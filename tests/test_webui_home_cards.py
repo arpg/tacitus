@@ -139,9 +139,10 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     expect(head).to_have_attribute("aria-expanded", "true")
     expect(head).to_have_attribute("aria-controls", f"hb-{ref}")
     brief = block.locator(".h-brief")
-    expect(brief.locator("p")).to_have_text(["A reply you owe Alex Kim.", "Sign the data access form and send it back.",
+    # under its head ("Reply owed", the subject, "From Alex Kim · Waiting 4 days"): nothing the head says again
+    expect(brief.locator("p")).to_have_text(["Sign the data access form and send it back.",
                                              "This needs a form filled in, not just a reply. Ask Tacitus to start it."])
-    expect(brief.locator("li")).to_have_text(["It has waited 4 days for your reply.", "You last wrote on it 5 days ago."])
+    expect(brief.locator("li")).to_have_text(["You last wrote on it 5 days ago."])
     choices = block.locator(".h-choices button")
     expect(choices).to_have_text(["Draft", "Draft with my words", "Later", "No reply needed", "Ask"])
     expect(block.locator(".h-choices [role='group']")).to_have_attribute("aria-label", "Next step")

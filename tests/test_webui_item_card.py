@@ -134,8 +134,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     expect(block.locator("[data-part='brief']")).to_have_text("Nothing goes out until you tap Send.")  # one line
     expect(block.locator("details.card-quoted summary").first).to_have_text("The email from Sam Rivera, Nov 20")
     wait_for(lambda: order(block), equals=["mail", "brief", "req"])  # the mail folded, one line, then the card
-    for words in NEVER:
-        assert words not in block.inner_text(), words
+    wait_for(lambda: [w for w in NEVER if w in block.inner_text()], equals=[])
     if size[0] < 900:
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
         wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
@@ -155,7 +154,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     stub.set_home(stub.real_payload())  # Home lists it no more: it holds its place a moment, then goes
     expect(page.locator(f".h-block[data-ref='{ref}']")).to_have_count(1)
     wait_for(lambda: page.locator(f".h-block[data-ref='{ref}']").count(), equals=0, timeout=12)
-    assert stub.deeper_posts == asked  # a card is the item: no deeper briefing beside it
+    wait_for(lambda: stub.deeper_posts, equals=asked)  # a card is the item: no deeper briefing beside it
     assert [e for e in errors if "ERR_FAILED" not in e] == [], errors
 
 
@@ -183,8 +182,7 @@ def test_a_meeting_waits_in_its_item_with_create_and_says_what_create_does(app, 
     expect(block.locator("[data-part='brief']")).to_have_text("Your calendar does not change until you tap Create.")
     expect(block.locator("[data-part='req'] .card .card-actions button")).to_have_text([re.compile("Create$")])
     expect(block.locator(".req-proj")).to_have_text("Seeing through drifting snow at the\u2026")  # whole words, no count
-    for words in NEVER:
-        assert words not in text_of(page), words
+    wait_for(lambda: [w for w in NEVER if w in text_of(page)], equals=[])
     block.locator("button[data-action='approve_event']").click()
     wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["approve_event"])
     expect(block.locator("[data-part='req'] [role='status']")).to_have_text(re.compile(r"Done: approve_event\.$"))
@@ -301,7 +299,7 @@ def test_a_long_project_name_is_never_cut_mid_word_or_with_a_count(app, width):
     page.goto(page.url.split("#")[0])  # read again with the rooms in
     page.wait_for_selector("#channel-list .chip.room")
     settled(page)
-    names = page.locator("#channel-list .chip.room .c-name").all_inner_texts()
+    names = page.locator("#channel-list .chip.room .c-name").all_inner_texts()  # settled: the bar drawn from the read after the reload
     full = [f"Project {i:02d}" for i in range(6)] + [LONG, LONG[:30], "Example project"]
     for n in names:
         assert "[cut:" not in n and "more characters" not in n, n
@@ -310,10 +308,10 @@ def test_a_long_project_name_is_never_cut_mid_word_or_with_a_count(app, width):
             assert any(f.startswith(head) and (len(f) == len(head) or f[len(head)] == " ") for f in full), n  # whole words
         else:
             assert n in full, n
-        assert page.evaluate("(n) => [...document.querySelectorAll('#channel-list .c-name')].find((e) => e.textContent === n)"
-                             ".scrollWidth <= [...document.querySelectorAll('#channel-list .c-name')].find((e) => e.textContent === n)"
-                             ".clientWidth + 1", n), n  # no ellipsis drawn over it: what shows is the whole text
-    assert "[cut:" not in text_of(page)
+        wait_for(lambda: page.evaluate("(n) => { const e = [...document.querySelectorAll('#channel-list .c-name')]"
+                                       ".find((x) => x.textContent === n); return e.scrollWidth <= e.clientWidth + 1; }", n),
+                 msg=n)  # no ellipsis drawn over it: what shows is the whole text
+    wait_for(lambda: "[cut:" not in text_of(page))
     assert not errors, errors
 
 

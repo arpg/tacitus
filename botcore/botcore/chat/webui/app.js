@@ -1990,8 +1990,8 @@ function tellPart(it, x) {
     out.push(h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, last.tap ? 'You tapped: ' : 'You asked: '), last.asked),
       busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
         : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
-      last.state === 'drafted' ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
-        href: last.card }, 'Open the card')] : null) : null,
+      last.state === 'drafted' && !x.req ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
+        href: last.card }, 'Open the card')] : null) : null, // with its card in the item, the card is the line
       last.goto ? h('a', { class: 'req-from', href: last.goto }, 'Open the conversation') : null);
   }
   if (!n.open) return out;

@@ -1376,6 +1376,8 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
         # read beside it (the mail is in its fold, the draft on the card).
         out["req"] = f.request
         out["deeper"] = {"state": "off"}
+        if f.note:  # the note that made the draft: what he asked and what came back, above nothing to type
+            out["note"] = {"open": False, "chips": [], "last": _last(f, fe)}
         return out
     if pending:
         out["choices"] = []
