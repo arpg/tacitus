@@ -113,7 +113,7 @@ def _letter_card(spec: dict) -> "_chat.ConfirmationCard":
     select = _chat.CardSelect(sel[0], sel[1], list(sel[2])) if sel else None
     lines = [inert(ln, 300) if not ln.startswith("<https://") else ln for ln in spec["lines"]]
     # A field's value is plain: every frontend renders it as inert text.
-    fields = [_chat.CardField(k, _chat.card_text.one_line(v, 120))
+    fields = [_chat.CardField(k, _chat.card_text.short(v, 120))
               for k, v in spec.get("fields") or []]
     return _chat.ConfirmationCard(
         kind=spec["kind"], title=spec["title"], lines=lines, fields=fields, actions=actions,
@@ -522,7 +522,7 @@ def _case_card_failed(surface, case: dict, channel: str, card_id: str, said: str
     build = {"ask": surface.decision_spec, "date": surface.date_spec, "case": surface.case_spec}[rec["kind"]]
     try:
         card = _letter_card(build(case, today, lv))
-        card.failed = _chat.card_text.one_line(said, 200)
+        card.failed = _chat.card_text.short(said, 200)
         ref = _card_ref(channel, card_id)
         FRONTEND.update_card(ref, card)
         if not FRONTEND.supports("registers_cards"):
@@ -574,7 +574,7 @@ def _press_case(ev: "_chat.ActionEvent", surface, cases: list, choice: str, gone
         except Exception as e:
             log.warning(f"case answer {choice} on {case.get('id')}: {e}")
             got = {"ok": False, "said": f"Nothing was done. Ask me in Ask {_brand.assistant()}."}
-        said = _chat.card_text.one_line(str(got.get("said") or ""), 200) or "Done."
+        said = _chat.card_text.short(str(got.get("said") or ""), 200) or "Done."
         if got.get("turn") and not _letter_turn(str(got["turn"]), channel, thread, ev.user_id,
                                                 str(case.get("id")), said):
             said = f"It did not start. Ask me in Ask {_brand.assistant()}."

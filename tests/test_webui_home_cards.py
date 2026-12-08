@@ -139,9 +139,10 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     expect(head).to_have_attribute("aria-expanded", "true")
     expect(head).to_have_attribute("aria-controls", f"hb-{ref}")
     brief = block.locator(".h-brief")
-    expect(brief.locator("p")).to_have_text(["A reply you owe Alex Kim.", "Sign the data access form and send it back.",
+    # under its head ("Reply owed", the subject, "From Alex Kim · Waiting 4 days"): nothing the head says again
+    expect(brief.locator("p")).to_have_text(["Sign the data access form and send it back.",
                                              "This needs a form filled in, not just a reply. Ask Tacitus to start it."])
-    expect(brief.locator("li")).to_have_text(["It has waited 4 days for your reply.", "You last wrote on it 5 days ago."])
+    expect(brief.locator("li")).to_have_text(["You last wrote on it 5 days ago."])
     choices = block.locator(".h-choices button")
     expect(choices).to_have_text(["Draft", "Draft with my words", "Later", "No reply needed", "Ask"])
     expect(block.locator(".h-choices [role='group']")).to_have_attribute("aria-label", "Next step")
@@ -174,9 +175,10 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     expect(other.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     expect(head).to_have_attribute("aria-expanded", "false")
     expect(block.locator(".h-body")).to_be_hidden()
-    expect(other.locator(".h-choices .btn")).to_have_text(["Open its card"])  # a card the app does not hold: its link
+    expect(other.locator(".h-choices .btn")).to_have_count(0)  # its card is in the item (its read carries it): no Open
+    expect(other.locator(".h-req .card .card-actions button")).to_have_text(["Send"])
     page.keyboard.press("Tab")  # the card's own controls follow its head
-    expect(other.get_by_role("link", name="Open its card")).to_be_focused()
+    expect(other.locator(".h-req .card .card-actions button").first).to_be_focused()
     # a tap again shows the briefing the bot keeps, at once, above the choices, and asks for none
     gets = stub.item_gets.count(ref)
     head.click()
@@ -185,23 +187,23 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     wait_for(lambda: order(block), equals=["brief", "deeper", "choices"])
     wait_for(lambda: stub.item_gets.count(ref) == gets + 1)
     settled(page)
-    wait_for(lambda: stub.deeper_posts, equals=[ref, "request:w42"])
+    wait_for(lambda: stub.deeper_posts, equals=[ref])  # a request's card is the item: no deeper briefing beside it
     wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)  # Home never sends
     assert not errors, errors
 
 
 def test_a_to_do_and_a_request_lead_to_their_places(app):
     """A to-do's Ask opens a conversation where Tacitus names the item and
-    the owner writes next (nothing is sent for him); a request's link to
-    its card opens the request's own item."""
+    the owner writes next (nothing is sent for him); a request opens with
+    its card in the item, nothing to open elsewhere (tests/test_webui_item_card.py)."""
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
     stub.deeper_stored, stub.deeper_delay = False, None  # no briefing yet: Ask opens on the quick one
     owners = len([m for m in stub.messages if m["author"] == "owner"])
     todo = opened(page, "item:deadline-w1")
     expect(todo.locator(".h-choices button")).to_have_text(["Ask", "Done", "Later: waiting on them", "Later"])
-    expect(todo.locator(".h-brief p")).to_have_text(["A deadline, from Jo Rivera.", "Send your review of the four workshop papers.",
-                                                     "Due tomorrow.", "Nothing on its own. Start it when you are ready."])
+    expect(todo.locator(".h-brief p")).to_have_text(["A deadline, from Jo Rivera.", "Send your review of the four workshop papers."])
+    # (its head says "Due tomorrow"; nothing it does on its own: no line says so)
     todo.get_by_role("button", name="Ask", exact=True).click()
     expect(page.locator("#toast")).to_have_text("Opened a conversation about it. Write what you need.")
     first = wait_for(lambda: next((m for m in stub.messages if "workshop" in m["text"] and m["channel"] == W.MAIN), None))
@@ -212,9 +214,9 @@ def test_a_to_do_and_a_request_lead_to_their_places(app):
     wait_for(lambda: stub.acts, equals=[act(stub, "item:deadline-w1", "start")])
     page.click("#channels .brand")
     req = opened(page, "request:w41")
-    req.get_by_role("link", name="Open its card").click()  # its item, with nothing to ask the bot
-    expect(req.locator(".h-item")).to_have_attribute("aria-expanded", "true")
-    wait_for(lambda: len(stub.acts), equals=1)
+    expect(req.locator(".h-req .card .card-actions button")).to_have_text(["Send"])  # its card, in the item
+    expect(req.locator(".h-choices .btn")).to_have_count(0)
+    wait_for(lambda: len(stub.acts), equals=1)  # nothing asked of the bot
     assert not errors, errors
 
 
@@ -503,7 +505,8 @@ def test_the_ring_opens_the_first_items_card(app):
     first = page.locator(".h-main .h-block").first
     expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     expect(first.locator(".h-item")).to_be_focused()
-    expect(first.locator(".h-choices .btn")).to_have_text(["Open its card"])
+    expect(first.locator(".h-req .card")).to_be_visible()  # a draft that waits for Send: its card, in the item
+    expect(first.locator(".h-choices .btn")).to_have_count(0)
     assert not errors, errors
 
 
@@ -571,7 +574,7 @@ def test_a_row_of_so_far_today_opens_in_place_and_not_done_yet_reopens_it(app):
     # a draft that waits for Send is left for you, never also under So far today
     wait_for(lambda: page.locator(".h-block[data-ref='drafted:w41']").count(), equals=0)
     waiting = opened(page, "request:w41")
-    expect(waiting.get_by_role("link", name="Open its card")).to_have_attribute("href", "#/stream%3A7/tw41/w41")
+    expect(waiting.locator(".h-req .card")).to_be_visible()  # its card, in the item
     expect(row.locator(".h-body")).to_be_hidden()  # one open at a time, across both lists
     row = opened(page, ref)
     row.get_by_role("button", name="Not done").click()

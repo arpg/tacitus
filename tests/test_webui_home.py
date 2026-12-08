@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, first_drawn, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, first_drawn, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -86,7 +86,7 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
     href = f"#/{W.DM}/{card['thread_key']}/{card['id']}"
     p["left"][0]["href"] = href
     stub.set_home(p)
-    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}  # the card the stub holds
+    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}  # the card the stub holds
     first = page.locator(".h-main .h-block").first
     first.locator(".h-item").click()
     expect(first.locator(".h-req .card button:has-text('Send')")).to_be_visible()

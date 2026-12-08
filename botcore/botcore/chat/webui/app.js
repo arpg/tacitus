@@ -284,13 +284,16 @@ function clean(text, keepInert) {
   });
 }
 
+// One line of `text` to read, cut on a word with an ellipsis past `limit`. The bot's cut marker (card_text.CUT_MARK: a
+// value cut for a model, or upstream) reads as the ellipsis too: a person never sees "[cut: N more characters]".
+const CUT_RE = /\s*\[cut: \d+ more characters\](\uE001?)$/;
+const unCut = (t) => { const m = CUT_RE.exec(t || ''); return m ? `${t.slice(0, m.index).replace(/\s+\S*$/, '')}\u2026${m[1]}` : t || ''; };
 function oneLine(text, limit = 300, keepInert = false) {
-  const flat = clean(text, keepInert).split(/\s+/).filter(Boolean).join(' ');
+  const flat = unCut(clean(text, keepInert).split(/\s+/).filter(Boolean).join(' '));
   if (!limit || flat.length <= limit) return flat;
-  const keep = Math.max(1, limit - 32);
-  let head = flat.slice(0, keep).trimEnd();
+  let head = flat.slice(0, limit - 1).replace(/\s+\S*$/, (m) => (m.length < limit / 2 ? '' : m)).replace(/[\s,;:-]+$/, '');
   if (head.lastIndexOf('\uE000') > head.lastIndexOf('\uE001')) head += '\uE001';
-  return `${head} [cut: ${flat.length - keep} more characters]`;
+  return `${head}\u2026`;
 }
 
 const stripInert = (s) => String(s ?? '').replace(/[\uE000\uE001]/g, '');
@@ -493,7 +496,7 @@ function markdown(text) {
 // kept literal, each line inline only, so nothing in it opens a block.
 function cardText(text, cls) {
   const box = h('div', { class: cls || 'card-line' });
-  clean(text, true).split('\n').filter((ln) => ln.trim()).forEach((ln, k) => {
+  clean(text, true).split('\n').filter((ln) => ln.trim()).map(unCut).forEach((ln, k) => {
     if (k) box.append(h('br'));
     inline(ln, true, box);
   });
@@ -793,6 +796,8 @@ async function act(msg, body, box) {
     }
     if (r && r.pass) passSet(r.pass);
     say(`Received. The card updates when ${B.assistant} answers.`);
+    const item = box.closest('.h-block');
+    if (item) hold(item.dataset.ref, false); // a Home item keeps its place, open, until the answer (reqNews)
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
     if (w && w.modal) { say(''); openModal(r.trigger, w.modal); }
@@ -1007,7 +1012,8 @@ function renderMsg(m) {
   const own = m.author === 'owner';
   // The message being edited keeps its ring when an event draws it again (a reaction, the bot's check).
   const editing = S.editing && S.editing.id === m.id ? ' editing' : '';
-  const el = h('article', { class: `msg ${own ? 'own' : 'bot'} kind-${m.kind || 'message'}${m.deleted ? ' removed' : ''}${editing}`, 'data-id': m.id });
+  const el = h('article', { class: `msg ${own ? 'own' : 'bot'} kind-${m.kind || 'message'}${m.deleted ? ' removed' : ''}${editing}`, 'data-id': m.id,
+    'data-at': stamp(m) });
   const edited = m.kind === 'message' && !m.deleted && m.updated_at && m.posted_at && m.updated_at - m.posted_at > 1;
   el.append(h('header', { class: 'meta' },
     h('span', { class: 'who' }, own ? 'You' : B.assistant),
@@ -1036,7 +1042,7 @@ const KIND_NAMES = { main: 'Ask Tacitus', dm: 'Action requests', sched: 'Schedul
 const kindName = (kind) => (kind === 'main' ? `Ask ${B.assistant}` : KIND_NAMES[kind]); // Ask takes the assistant's own name
 // A project room shows its project's name (the room row's `project`); a room with none, its own name with no "ea-".
 const roomSlug = (c) => String(c.name || c.id).replace(/^ea-(?=.)/, '');
-const channelName = (c) => (c ? kindName(c.kind) || (c.project || {}).name || roomSlug(c) : '');
+const channelName = (c) => (c ? kindName(c.kind) || unCut((c.project || {}).name) || roomSlug(c) : '');
 const hashFor = (ch, tk) => '#/' + enc(ch) + (tk ? '/' + enc(tk) : '');
 
 // The thread on screen shows no count while the page is in view: the owner is reading it (readSoon).
@@ -1108,6 +1114,13 @@ function chipOrder(lens, all) {
   [...all].sort((a, b) => (b.last_at || 0) - (a.last_at || 0)).forEach(add);
   return out;
 }
+// A chip's name that does not fit its chip shows its first words whole and an ellipsis, never a word cut in two (a
+// first word too long for the line is cut); the whole name is its title.
+function wordFit(el) {
+  const nm = el.querySelector('.c-name'), words = nm.textContent.split(' ');
+  if (nm.scrollWidth > nm.clientWidth + 1) el.title = nm.textContent;
+  while (words.length > 1 && nm.scrollWidth > nm.clientWidth + 1) { words.pop(); nm.textContent = `${words.join(' ').replace(/[\s,;:-]+$/, '')}…`; }
+}
 function renderChannels() {
   const lens = lensRoom(), main = mainChannel(), all = rooms(), away = lens ? waitingOut(lens) : 0;
   const chip = (c, label, n, grey, on) => h('a', { class: 'chip' + (on ? ' on' : '') + (c.kind === 'room' ? ' room' : ''), href: hashFor(c.id),
@@ -1130,10 +1143,12 @@ function renderChannels() {
   let keep = [];
   for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again until they agree
     row.replaceChildren(...[every, ...chips].filter(Boolean));
+    if (!pass) chips.forEach(wordFit); // a long name: its first words whole
     keep = fit();
     if ($('all-rooms').hidden && keep.length < chips.length) { $('all-rooms').hidden = false; keep = fit(); }
     if (room && chips.length && !keep.includes(chips[0]) && (lens || !keep.length)) { // the picked one (or the first) always shows: its name shortened to the room left
       Object.assign(chips[0].style, { flex: '0 1 auto', minWidth: '0', maxWidth: `${Math.max(0, room - (every ? every.offsetWidth + gap : 0))}px` });
+      wordFit(chips[0]);
       keep.splice(0, keep.length, chips[0]);
     }
     label(all.length - keep.length);
@@ -1158,9 +1173,15 @@ const CARD_KINDS = new Set(['card', 'status']);
 
 // The left of the screen is Home; the channel on show draws again with it (its rows' marks and counts).
 function renderThreads() {
-  if (homeOn()) renderHome($('thread-list'));
+  if (homeOn()) keepField($('thread-list'), () => renderHome($('thread-list')));
   if (S.ready && S.placed && !inThread()) drawRows();
+  itemOpen();
 }
+// Give a file (a phone has no drag) is Home's first row, so it scrolls away with Home and never floats over an item.
+const giveRow = () => (S.giveRow ||= $('give'));
+// An item open on Home: on a phone the conversation at Home's foot is a thin handle while it is (a line typed there would
+// not be about the item; the item's own box and its card are), and Give a file scrolls away with Home.
+const itemOpen = () => document.body.classList.toggle('item-open', Boolean(S.homeOpen && itemLi(S.homeOpen)));
 
 /* -- The conversation beside Home (docs/webchat.md, Home beside the conversation) -- */
 
@@ -1265,12 +1286,15 @@ function drawRows() {
   const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
     .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
-  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom();
+  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
-  box.replaceChildren(...[th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
+  const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
     ...rows.map(threadRow),
-    rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, terms.length ? 'Nothing here has those words.' : 'Nothing here yet. Write below to start.')].filter(Boolean));
+    rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, terms.length ? 'Nothing here has those words.' : 'Nothing here yet. Write below to start.')].filter(Boolean);
+  const twin = held && S.nodes.get(held.dataset.id); // a card on a row a person is using stays as it is while unchanged
+  if (twin && twin !== held && (held.matches(':has([data-acting])') || twin.dataset.at === held.dataset.at)) { twin.replaceWith(held); S.nodes.set(held.dataset.id, held); }
+  keepField(box, () => patch(box, kids));
   box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
   talkHead();
   drawActive();
@@ -1341,28 +1365,60 @@ function talkFind(on) {
 
 // The DM holds Action requests (GET /api/requests), a place no more: each request that waits is an item on Home (its
 // `href` names the card), and a tap opens the card there, in place, with the same buttons, the same route and the same
-// rules. A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread.
+// rules. The item's own read carries its card (`req`); the list's copy counts where it is newer (an answer since). A
+// link to a card (the bot's pointer, a notification) opens its item; one Home does not list, or the item already open,
+// opens the card's thread where it is.
 Object.assign(S, { reqs: null, reqMore: new Set() });
 const URGENT = { overdue: 'Overdue', soon: 'Soon' };
 const reqOf = (href) => { const [, ch, , id] = /^#\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(href || '') || [];
-  return ch && (chan(decodeURIComponent(ch)) || {}).kind === 'dm' && S.reqs ? [...S.reqs.waiting, ...S.reqs.done].find((r) => r.id === decodeURIComponent(id)) : null; };
+  return ch && S.reqs ? [...S.reqs.waiting, ...S.reqs.done].find((r) => r.id === decodeURIComponent(id) && r.channel === decodeURIComponent(ch)) : null; };
+const reqFor = (x, it) => { const own = x && x.req, kept = x && reqOf(own ? `${hashFor(own.channel, own.thread_key)}/${enc(own.id)}` : x.goto || it.href);
+  return own && kept ? ((kept.updated_at || 0) >= (own.updated_at || 0) ? { ...own, ...kept } : own) : own || kept; };
 async function loadRequests() {
   try { S.reqs = await call('GET', '/requests'); } catch { return; } // the list keeps what it had
-  if (S.homeOpen) drawItem(S.homeOpen);
+  const ref = S.homeOpen, r = ref && reqFor(S.homeCards.get(ref), listed(ref) || {});
+  if (r && S.homeActed.has(ref) && r.kind === 'status' && !r.working) hold(ref, true); // its answer, the event missed
+  if (ref) drawItem(ref);
 }
 function openRequest(ch, tk, id) {
   const it = S.home && S.home.left.find((x) => (x.href || '').split('/').at(-1) === enc(id));
-  if (it) openOnHome(refOf(it)); else goTo(hashFor(ch, tk));
+  if (it && S.homeOpen !== refOf(it)) openOnHome(refOf(it)); else goTo(hashFor(ch, tk));
+}
+// A card's change reaches the open item that shows it at once, merged into the item's copy (the bot's block fields
+// stay); a card still waiting reads its item again, an answered one keeps its place until its line has been read.
+function reqNews(m) {
+  const ref = S.homeOpen, x = ref && S.homeCards.get(ref);
+  if (!x || !x.req || x.req.id !== m.id || x.req.channel !== m.channel || (m.updated_at || 0) < (x.req.updated_at || 0)) return;
+  const busy = m.kind === 'status' && /^\s*:hourglass/.test(m.text || ''); // thread_state.outcome's `busy`: Tacitus acts on the press
+  x.req = { ...x.req, ...m, waiting: liveCard(m), working: busy };
+  const kept = reqOf(`${hashFor(m.channel, x.req.thread_key)}/${enc(m.id)}`); // the list's copy too, its lines kept
+  if (kept) Object.assign(kept, m, { waiting: x.req.waiting, working: busy });
+  if (liveCard(m)) loadItem(ref); else hold(ref, !busy);
+  drawItem(ref);
+}
+// An item whose card was pressed here keeps its place, open, while Tacitus works on the press (Home lists no such
+// request), then shows the card's status line a moment and leaves.
+const SETTLE_MS = 5000;
+function hold(ref, done) {
+  const at = listOf(ref) || 'left';
+  const spot = S.homeActed.get(ref) || { it: listed(ref), list: at, at: Math.max(0, (S.home[at] || []).findIndex((y) => refOf(y) === ref)), back: true };
+  if (!spot.it) return;
+  S.homeActed.set(ref, spot);
+  if (spot.ends && (spot.done || !done)) return;
+  clearTimeout(spot.ends);
+  spot.done = done; // an answer that never comes lets go once a turn's window is past
+  spot.ends = setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); } }, done ? SETTLE_MS : 180000);
 }
 
-// Opened: the card as the bot posted it, with its buttons while they act; its status line once answered; then the
-// bot's lines under it (a question, a pointer) and a link to the conversation it came from.
+// Opened: the card as the bot posted it, with its buttons while they act; its status line once answered (Tacitus at
+// work on the press while it says so); then the bot's lines under it (a question, a pointer) and a link to the
+// conversation it came from, or lives in (a card the conversation asked for).
 function reqBody(r) {
   // Only the lines the bot says are this request's own (a thread several requests share shows each its own).
-  const lines = (r.lines || []).map((m) => h('div', { class: 'req-line' }, markdown(m.text)));
-  const from = r.origin ? h('a', { class: 'req-from', href: hashFor(r.origin.channel, r.origin.thread_key) }, 'Open the conversation') : null;
+  const lines = (r.lines || []).map((m) => h('div', { class: 'req-line' }, markdown(m.text))), at = r.place || r.origin;
+  const from = at ? h('a', { class: 'req-from', href: hashFor(at.channel, at.thread_key) + (r.place ? `/${enc(r.id)}` : '') }, 'Open the conversation') : null;
   if (r.kind === 'card' && r.card) return [r.briefing ? caseBrief(r) : null, (r.card.question || {}).text ? answerCard(r) : renderCard(r), ...lines, from];
-  if (r.kind === 'status') return [r.working ? null : cardText(r.text, 'card status'), ...lines, from]; // at work: its head says so
+  if (r.kind === 'status') return [h('div', { role: 'status' }, cardText(r.text, `card status${r.working ? ' req-busy' : ''}`)), ...lines, from];
   return [h('div', { class: 'text' }, markdown(r.text || '')), r.file ? renderFile(r.file) : null, ...lines,
     h('a', { class: 'req-from', href: hashFor(r.channel, r.thread_key) }, 'Open it')];
 }
@@ -1432,7 +1488,7 @@ function tapSoon() {
   clearTimeout(S.tapTimer);
   S.tapTimer = setTimeout(() => {
     loadChannels().then(redraw, () => {});
-    if (S.reqs) loadRequests();
+    if (S.reqs || homeOn()) loadRequests(); // a first read that failed is made again here
   }, 300);
 }
 
@@ -1648,7 +1704,7 @@ function commuteCard(c) {
 
 function renderHome(box) {
   const x = S.home, lens = lensRoom();
-  if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...')); return; }
+  if (!x) { box.replaceChildren(giveRow(), h('p', { class: 'empty' }, 'Loading...')); return; }
   if (lens) { lensHome(box, x, lens); return; }
   const g = x.greeting || {}, md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
@@ -1727,7 +1783,7 @@ function renderHome(box) {
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
       h('button', { type: 'button', class: 'btn small', onclick: () => askAbout(`About ${r.title.toLowerCase()}: `) }, 'Ask')));
   }
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, head, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
+  keepOpen(box, [giveRow(), h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, head, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
     S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
   const focus = S.homeFocus && $(`home-${S.homeFocus}`);
   if (focus) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
@@ -1744,7 +1800,7 @@ function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
   const out = waitingOut(room), done = mine(x.done), held = mine(x.held), f = x.fold;
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
+  keepOpen(box, [giveRow(), h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
     h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
   h('div', { class: 'h-main' }, h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${left.length})`)),
     left.length ? items(left, x.heads.left, 'left') : h('p', { class: 'h-quiet' }, 'Nothing waits for you in this project.')),
@@ -1816,7 +1872,7 @@ function drawItem(ref) {
   if (!it) return;
   const fresh = homeItem(it);
   sameAttrs(old, fresh);
-  patch(old, [...fresh.children].map((n) => {
+  keepField(old, () => patch(old, [...fresh.children].map((n) => {
     const o = old.querySelector(`:scope > [data-pane="${n.dataset.pane}"]`);
     if (!o) return n;
     sameAttrs(o, n);
@@ -1824,7 +1880,7 @@ function drawItem(ref) {
     else patch(o, [...n.children].map((k) => [...o.children].find((x) => x.dataset.part && x.dataset.part === k.dataset.part
       && (x.dataset.sig === k.dataset.sig || Boolean(x.querySelector('[data-acting]')))) || k));
     return o;
-  }));
+  })));
 }
 
 // The tapped item opens and the open one closes; the tapped one stays under the finger while one above it closes.
@@ -1839,6 +1895,7 @@ function toggleItem(ref) {
   S.homeTop = { ref, top: ready(S.homeCards.get(ref)) }; // the bot's first answer on this open may move it
   if (was !== ref) drawItem(was);
   drawItem(ref);
+  itemOpen();
   if (head()) { $('thread-list').scrollTop += head().getBoundingClientRect().top - top; head().focus({ preventScroll: true }); }
   if (S.homeOpen) loadItem(ref, true);
 }
@@ -1854,6 +1911,7 @@ async function loadItem(ref, opened = false) {
   const n = (S.itemSeq[ref] = (S.itemSeq[ref] || 0) + 1);
   let x;
   try { x = await call('GET', `/home/item?ref=${enc(ref)}&tz=${enc(homeZone())}`); } catch (e) {
+    if (e.status === 404 && S.homeActed.has(ref)) return; // it left Home after its answer here: its line holds a moment
     x = { ...S.homeCards.get(ref), error: `${B.assistant} could not open this item: ${e.message}` };
   }
   if (n !== S.itemSeq[ref]) return;
@@ -1876,7 +1934,7 @@ async function deeper(ref) {
 // or the date a choice asks for, the bot's line (and the deeper briefing that came later). Ask is one of the choices. An act Undo
 // can take back: the bot's line and Undo.
 function itemBody(it) {
-  const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = (x && x.brief) || {};
+  const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = shownBrief((x && x.brief) || {}, x || it);
   const held = a && !a.back ? a : x && x.pending && { ...x.pending, end: Date.now() + undoLeft(x.pending.until) };
   if (held) {
     undoTick();
@@ -1885,8 +1943,9 @@ function itemBody(it) {
     h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null];
   }
   const m = S.homeIn && S.homeIn.ref === ref && !onRow(x || it, S.homeIn.id) ? S.homeIn : null, step = Boolean(m && m.id.startsWith('step:'));
-  // A request's card opens here, in its item: its Send or Create with the card's own route, in place of Open it.
-  const r = x && reqOf(x.goto || it.href), c = r && !r.elsewhere ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
+  // A request's card opens here, in its item: its Send or Create with the card's own route, in place of Open it, also one
+  // that lives in a conversation (a link to that conversation under it).
+  const r = x && reqFor(x, it), c = r ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
   const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {}, row = ((x || it).acts || []).length;
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
   const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails, S.homeMore.has(ref)], deeperPart(it, d, step && m)) : null;
@@ -1902,6 +1961,14 @@ function itemBody(it) {
   part('links', [none, c !== x], none && c === x && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
     none && it.link ? h('a', { class: 'req-from', href: it.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Outlook') : null),
   top ? null : deep];
+}
+// The quick briefing under the item's head says nothing the head says: a reply's or a question's `what` (the head names
+// who and what), how long it waited where the head says Waiting, a due line the head's detail has already.
+const WAIT_LINE = /^(It came in today\.|It has waited \d+ days? for your reply\.)$/;
+function shownBrief(b, x) {
+  const detail = String(x.detail || '').toLowerCase(), due = String(b.due || '').replace(/\.$/, '').toLowerCase();
+  return { ...b, what: ['reply', 'question'].includes(x.kind) ? '' : b.what, due: due && detail.includes(due) ? '' : b.due,
+    standing: /waiting/.test(detail) ? (b.standing || []).filter((t) => !WAIT_LINE.test(t)) : b.standing };
 }
 const part = (name, sig, ...kids) => h('div', { class: `h-${name}`, 'data-part': name, 'data-sig': JSON.stringify(sig) }, ...kids);
 const onRow = (x, id) => (x.acts || []).some((c) => c.id === id);
@@ -1923,13 +1990,13 @@ function tellPart(it, x) {
     out.push(h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, last.tap ? 'You tapped: ' : 'You asked: '), last.asked),
       busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
         : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
-      last.state === 'drafted' ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
-        href: last.card }, 'Open the card')] : null) : null,
+      last.state === 'drafted' && !x.req ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
+        href: last.card }, 'Open the card')] : null) : null, // with its card in the item, the card is the line
       last.goto ? h('a', { class: 'req-from', href: last.goto }, 'Open the conversation') : null);
   }
   if (!n.open) return out;
   const box = Object.assign(h('textarea', { id, class: 'card-ask', rows: 2, maxlength: 600, 'data-key': `${ref}/tell`, enterkeyhint: 'send',
-    placeholder: 'A question, or what the reply should say', oninput: () => { S.homeNotes[ref] = box.value; sync(); },
+    placeholder: NOTE_HINT[x.kind] || NOTE_HINT.item, oninput: () => { S.homeNotes[ref] = box.value; sync(); },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } }), { value: S.homeNotes[ref] || '' });
   const go = h('button', { type: 'button', class: 'btn primary', 'data-key': `${ref}/tell-go`, onclick: () => send() }, `Tell ${B.assistant}`);
   const sync = () => { go.disabled = busy || cardsOff() || !box.value.trim(); };
@@ -1946,6 +2013,10 @@ function tellPart(it, x) {
   return [...out, h('label', { for: id, class: 'h-label' }, `Tell ${B.assistant} what to do`),
     chips.length ? h('div', { class: 'answer-picks', role: 'group', 'aria-label': 'Quick answers' }, chips) : null, box, h('div', { class: 'card-actions' }, go)];
 }
+// What the note box does, in its own words for each kind of item.
+const NOTE_HINT = { reply: 'A question, or what the reply should say', question: 'A question, or what the reply should say',
+  item: 'A question, or what to do next', case: 'A question, or what to do next', letter: 'A question, or what the letter needs',
+  proposal: 'A question, or why it is not done', conversation: 'What to say in the conversation' };
 // The choices as buttons, as Action requests' decision draws its answers for an item that waits on one.
 function choiceRow(it, x) {
   if (x.kind === 'question' && x.choices.some((c) => /^answer/.test(c.id))) {
@@ -1960,8 +2031,9 @@ function choiceRow(it, x) {
 // portal) is; the rest are buttons, a step's with its words.
 function choiceBtn(it, c, x) {
   const ref = refOf(it), cls = `btn${{ primary: ' primary', danger: ' danger', plain: ' plain' }[c.style] || ''}`;
-  if (['open', 'outlook'].includes(c.id) && x.goto) {
-    return h('a', { class: cls, href: x.goto, ...(/^https:/.test(x.goto) ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, c.label);
+  if (['open', 'outlook'].includes(c.id) && x.goto) { // Open the card: its thread, where it is (the item is open already)
+    const to = c.id === 'open' ? x.goto.replace(/^(#\/[^/]+\/[^/]+)\/[^/]+$/, '$1') : x.goto;
+    return h('a', { class: cls, href: to, ...(/^https:/.test(to) ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, c.label);
   }
   if (/^https:\/\/[^\s<>|]+$/.test(c.href || '')) {
     return h('a', { class: cls, href: c.href, target: '_blank', rel: 'noopener noreferrer', 'data-key': `${ref}/${c.id}` }, c.label,
@@ -2077,6 +2149,7 @@ async function undoItem(ref, token) {
     const was = S.homeOpen;
     S.homeOpen = ref;
     drawItem(was !== ref && was); // the one opened since closes
+    itemOpen();
     homeSoon();
     loadItem(ref);
   }
@@ -2116,7 +2189,7 @@ function stateShown() {
   renderChannels();
   if (S.placed && !inThread()) drawRows(); // a row's mark
   const btn = $('thread-state');
-  btn.hidden = !inThread();
+  btn.hidden = !inThread() || (chan(S.channel) || {}).kind === 'digest'; // a digest: no turn reads it, nothing to hand off or finish
   $('to-claude').hidden = btn.hidden;
   const label = stateOf(S.channel, S.thread) === 'done' ? 'Not done' : 'Done', key = tkey(S.channel, S.thread);
   if (key === shown.key && label !== shown.label) shown.at = Date.now();
@@ -2218,16 +2291,38 @@ async function loadThreads(ch, older) {
   if (ch === listKey()) { talkHead(); if (S.placed && !inThread()) drawRows(); }
 }
 
+// A redraw keeps what a person is using: the message that holds the focused field (or a card on its way, act) stays the
+// same node while it is unchanged (`data-at`), and a field drawn anew gets the focus back with its words and where the
+// cursor was, found by its place (its message, its item) and its own name. The open day control keeps itself (S.days).
+const stamp = (m) => String(m.updated_at || m.posted_at || 0);
+const FIELDS = 'input:not([type=hidden]), textarea, select';
+function heldMsg(box) {
+  const a = document.activeElement, own = a && a !== document.body && box.contains(a) && a.closest('.msg');
+  return box.querySelector('.msg:has([data-acting])') || (own && own.dataset.id ? own : null);
+}
+const keeps = (held, m) => Boolean(held) && held.dataset.id === m.id && (held.matches(':has([data-acting])') || held.dataset.at === stamp(m));
+const fieldKey = (f) => [f.tagName, f.type, f.getAttribute('aria-label'), f.dataset.key, f.dataset.action, f.placeholder].join('|');
+function keepField(box, draw) {
+  const a = document.activeElement, host = a && box.contains(a) && a.matches(FIELDS) && a.closest('.msg[data-id], .h-block[data-ref]');
+  draw();
+  if (!host || box.contains(a)) return;
+  const sel = host.dataset.id ? `.msg[data-id="${CSS.escape(host.dataset.id)}"]` : `.h-block[data-ref="${CSS.escape(host.dataset.ref)}"]`;
+  const twin = [...box.querySelectorAll(`${sel} :is(${FIELDS})`)].find((f) => fieldKey(f) === fieldKey(a) && !f.disabled);
+  if (!twin) return;
+  if (twin.tagName !== 'SELECT' && twin.type !== 'date' && !twin.value && a.value) { twin.value = a.value; twin.dispatchEvent(new Event('input')); }
+  twin.focus({ preventScroll: true });
+  try { twin.setSelectionRange(a.selectionStart, a.selectionEnd); } catch { /* a field with no cursor */ }
+}
 function renderThread() {
   const box = $('messages');
   const list = S.msgs.get(tkey(S.channel, S.thread)) || [];
-  const busy = box.querySelector('.msg:has([data-acting])'); // a card on its way stays as it is until its answer (act)
+  const held = heldMsg(box); // a card on its way, or one a person is using, stays as it is (act, keepField)
   S.nodes = new Map();
-  box.replaceChildren(...list.map((m) => {
-    const el = busy && busy.dataset.id === m.id ? busy : renderMsg(m);
+  keepField(box, () => patch(box, list.map((m) => { // patch: a node kept stays in the page, its focus too
+    const el = keeps(held, m) ? held : renderMsg(m);
     S.nodes.set(m.id, el);
     return el;
-  }));
+  })));
   $('thread-title').textContent = threadTitle(list[0]) || 'Conversation';
   drawSuggest();
   talkHead();
@@ -2388,7 +2483,7 @@ function connect() {
   let opened;
   const handle = { ready: new Promise((resolve) => { opened = resolve; }) };
   const es = T.events(S.lastSeq, {
-    open: () => { S.retry = 0; setLive('on'); opened(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); } },
+    open: () => { S.retry = 0; setLive('on'); opened(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); tapSoon(); } },
     event: onEvent,
     down: (closed) => {
       setLive('down');
@@ -2486,7 +2581,7 @@ function apply(type, data, seq = 0) {
     if (S.threads.has(EVERY) && ['main', 'room', 'sched'].includes((chan(data.id) || {}).kind)) everySoon(); // a room archived, back or renamed
     return;
   }
-  if (data.channel && data.id) { ingest(data, CREATED.has(type), seq); passed(data.channel, seq); }
+  if (data.channel && data.id) { reqNews(data); ingest(data, CREATED.has(type), seq); passed(data.channel, seq); }
 }
 
 // Takes one message (from the stream or a post's answer) into every view
@@ -2549,7 +2644,7 @@ function ingest(m, created = true, seq = 0) {
     }
     const el = renderMsg(merged);
     const old = S.nodes.get(m.id);
-    if (old) old.replaceWith(el);
+    if (old) keepField($('messages'), () => old.replaceWith(el));
     else {
       if (!S.nodes.size) $('messages').replaceChildren();
       $('messages').append(el);

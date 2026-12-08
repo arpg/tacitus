@@ -225,15 +225,25 @@ DRAFT_KINDS = frozenset({"send", "bulk", "schedule"})
 _NUM_RE = re.compile(r"\d+")
 _SHORTCODE_RE = re.compile(r":[a-z0-9_+-]+:")
 _MARK_RE = re.compile(r"[*_`~]+")
+# card_text.CUT_MARK at a text's end (card_text is botcore's; the pattern is its CUT_RE).
+_CUT_RE = re.compile(r"\s*\[cut: \d+ more characters\]$")
 
 
 # ── small helpers ────────────────────────────────────────────────────
 
 def _plain(text: Any, limit: int = 120) -> str:
     """A record's text on one line, without emoji shortcodes or marks, cut on
-    a word."""
-    t = _MARK_RE.sub("", _SHORTCODE_RE.sub("", str(text or "")))
+    a word. A card's cut marker (a value cut upstream) ends it with an
+    ellipsis instead: a person never reads the marker."""
+    raw = str(text or "").rstrip()
+    cut_up = _CUT_RE.search(raw)
+    if cut_up:  # the cut upstream fell anywhere: the last word may be part of one
+        raw = raw[:cut_up.start()].rstrip()
+        raw = raw[:raw.rfind(" ")] if " " in raw else raw
+    t = _MARK_RE.sub("", _SHORTCODE_RE.sub("", raw))
     t = " ".join(t.split()).strip(" -:")
+    if cut_up and len(t) < limit:
+        return t.rstrip(" ,;:-") + "…"
     if len(t) <= limit:
         return t
     cut = t[:limit - 1]

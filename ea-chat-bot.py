@@ -2836,7 +2836,7 @@ def _home_push(keys, line: str) -> bool:
     if not callable(notify):
         return False
     try:
-        notify(HOME_PUSH_TITLE, _chat.card_text.one_line(line, 200),
+        notify(HOME_PUSH_TITLE, _chat.card_text.short(line, 200),
                f"{FRONTEND.app_url()}#/home", "home", urgency="high")
     except Exception as e:
         log.warning(f"Home push failed: {e}")

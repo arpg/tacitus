@@ -197,10 +197,17 @@ ASK = {"id": "start", "label": "Ask"}
 START = dict(ASK, style="primary")
 DONE = {"id": "done", "label": "Done"}
 WAITING = {"id": "waiting", "label": "Later: waiting on them"}
-OPEN = {"id": "open", "label": "Open its card", "style": "primary"}
-# The same for a card that lives in the conversation that asked for it
-# (Where you answer: in the conversation): its link goes there.
+# A request's card shows in its item (`req`), and the app draws no Open
+# then. These are for an app that cannot draw it: Open the card goes to the
+# card where it is (the DM's thread that holds it); a card that lives in the
+# conversation that asked for it (Where you answer: in the conversation)
+# goes to that conversation.
+OPEN = {"id": "open", "label": "Open the card", "style": "primary"}
 OPEN_THERE = {"id": "open", "label": "Open it in its conversation", "style": "primary"}
+# The card kinds whose press passes the bot's confirmation gate
+# (botcore's action_requests.GATED).
+GATED_CARDS = frozenset({"send", "bulk", "schedule", "event", "event_update", "event_delete",
+                         "plugin", "publish", "browser"})
 OUTLOOK = {"id": "outlook", "label": "Open in Outlook", "style": "primary"}
 REOPEN = {"id": "reopen", "label": "Not done"}
 # A close proposal's answers on Home (one list): Done confirms it, after the
@@ -872,13 +879,17 @@ def _next(f: Found, src=None) -> str:
     row, thread, queued = f.row or {}, _thread(f), _queued(f)
     reply = f.reply or {}
     if kind == "request":
-        card = (f.request or {}).get("card") if isinstance((f.request or {}).get("card"), dict) else {}
-        ck = str(card.get("kind") or "")
+        # one line on what the card's button does, the card under it
+        card = card_of(f) or {}
+        if not card or (f.request or {}).get("kind") == "status":
+            return ""  # a notice says what it is; an answered card's status line says what happened
+        ck, word = str(card.get("kind") or ""), _button_word(card)
         if ck in ("send", "bulk", "schedule"):
-            return "Nothing goes out until you tap Send on its card."
+            return f"Nothing goes out until you tap {word or 'Send'}."
         if ck in ("event", "event_update", "event_delete"):
-            return "Your calendar does not change until you tap the button on its card."
-        return "It waits for your tap on its card."
+            return f"Your calendar does not change until you tap {word}." if word else \
+                "Your calendar does not change until you tap its button."
+        return f"Nothing happens until you tap {word}." if word and ck in GATED_CARDS else ""
     if kind == "question":
         if _decision(f):
             return f"Once you answer, {_brand.assistant()} writes the reply. You check it before it goes."
@@ -912,7 +923,7 @@ def _next(f: Found, src=None) -> str:
             return "Find times on your calendar once you start it."
         if work in ITEM_WORK_NEXT:
             return ITEM_WORK_NEXT[work]
-        return "Nothing on its own. Start it when you are ready."
+        return ""  # nothing it does on its own: no line that says so
     return ""
 
 
@@ -1061,19 +1072,25 @@ def brief(f: Found, src) -> dict:
     row, thread, reply = f.row or {}, _thread(f), f.reply or {}
     who, subject = _who(f), _subject(f)
     if kind == "request":
+        # A card shows in the item (`req`, shape): its title, To, Subject and
+        # body say what it is, the head says who, and the project is the
+        # head's colour tag. The briefing adds only what the card does not:
+        # when it is due, how long it has waited (never "today"), and one line
+        # on what its button does. A request with no card (a notice) says
+        # what it is.
         req = f.request or {}
-        action, what = _plain(req.get("action"), 40), _plain(req.get("what") or req.get("text"), 120)
-        who_ = _plain(req.get("who"), 80)
-        out["what"] = _sentence(": ".join(x for x in (action, what) if x)
-                                + (f", {who_[0].lower() + who_[1:]}" if who_ else ""))
+        if not card_of(f):
+            action, what = _plain(req.get("action"), 40), _plain(req.get("what") or req.get("text"), 120)
+            who_ = _plain(req.get("who"), 80)
+            out["what"] = _sentence(": ".join(x for x in (action, what) if x)
+                                    + (f", {who_[0].lower() + who_[1:]}" if who_ else ""))
         if req.get("why") in ("due", "starts") and req.get("at"):
             d = datetime.fromtimestamp(float(req["at"]), src.zone).date()
             out["due"] = _due_words(d, today) if req["why"] == "due" else \
                 f"It starts {_when(d, today)} at {hs.clock(float(req['at']), src.zone)}."
         posted = hs._ts(req.get("posted_at"))
-        out["standing"] = [x for x in (_since_words(posted, src),
-                                       f"Project: {_plain(req.get('project'), 60)}." if req.get("project")
-                                       else "") if x]
+        if posted and datetime.fromtimestamp(posted, src.zone).date() < today:
+            out["standing"] = [_since_words(posted, src)]
         out["next"] = _next(f, src)
         return out
     if kind in ("closed", "answered"):
@@ -1284,6 +1301,24 @@ def choices(f: Found, src) -> list[dict]:
     return out
 
 
+def card_of(f: Found) -> dict | None:
+    """The card a request item opens with in place (its block as Action
+    requests gives it, `req` in shape), or None for a request with no card
+    (a notice) and for any other kind; an answered one (So far today) its
+    status line."""
+    req = f.request if f.item.get("kind") in ("request", "answered") and isinstance(f.request, dict) else {}
+    card = req.get("card")
+    return card if req.get("kind") in ("card", "status") and isinstance(card, dict) else None
+
+
+def _button_word(card: dict) -> str:
+    """The word on a card's main button ("Send", "Create", "Reschedule"):
+    its primary action's label without its emoji, else the first action's."""
+    acts = [a for a in card.get("actions") or [] if isinstance(a, dict)]
+    main = next((a for a in acts if a.get("style") == "primary"), acts[0] if acts else {})
+    return _plain(main.get("label"), 30)
+
+
 def _open_choice(f: Found, src) -> dict:
     """Open it: in Action requests, or in its conversation for a card that
     lives there (the request's `elsewhere`, kept on the item as `_there`)."""
@@ -1333,6 +1368,17 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
     goto = _goto(f)
     if goto:
         out["goto"] = goto
+    card = card_of(f)
+    if card is not None:
+        # The request's own block, as GET /api/requests gives it: the app draws
+        # the card in the item with its renderer and its route, whatever list
+        # of requests it holds. The card is the item: no deeper briefing to
+        # read beside it (the mail is in its fold, the draft on the card).
+        out["req"] = f.request
+        out["deeper"] = {"state": "off"}
+        if f.note:  # the note that made the draft: what he asked and what came back, above nothing to type
+            out["note"] = {"open": False, "chips": [], "last": _last(f, fe)}
+        return out
     if pending:
         out["choices"] = []
         out.pop("acts", None)

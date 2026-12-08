@@ -200,3 +200,4 @@ def test_nothing_collides_in_the_dark(app, scheme):
         found += [f"[{name}] {v}" for v in L.violations(page)]
     assert not found, "\n  ".join(found)
     assert not errors, errors
+

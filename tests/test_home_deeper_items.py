@@ -106,7 +106,7 @@ def test_a_kept_item_with_no_local_model_reads_unavailable_with_its_line(real, m
     monkeypatch.setattr(D, "local_ready", lambda cfg=None: False)
     fe, h, _bot, clock = home("kept")
     fe._home_deeper = D.Jobs(fe, clock=lambda: clock[0], background=False)
-    kept = [x for x in h.payload()["left"] if x.get("kept")]
+    kept = [x for x in h.payload()["left"] if x.get("kept") and x["kind"] != "request"]  # a request's card is its item
     assert kept
     it = h.item(kept[0]["ref"])
     assert it["deeper"]["state"] == "unavailable" and "own model" in it["deeper"]["note"]

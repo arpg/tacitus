@@ -1087,8 +1087,10 @@ Tacitus does not know, and two or three next steps.
 - *Code's check of the words.* Code checks every sentence and every step's
   words. A number, a weekday, a month or a name that the packet does not
   hold, a link, an address, or a word tied to the moment (today, ago, a
-  count of days) turns that sentence into "Tacitus could not check this."
-  and drops that step. An answer with nothing checked is not stored.
+  count of days) leaves that sentence out, and drops that step. One plain
+  line after the sections counts what was left out ("Tacitus left out one
+  line it could not check."); a line never leads a section with that. An
+  answer with nothing checked is not stored.
 - *Code's check of the steps* (`allowed_kinds`, `check_step`):
   - No draft where the answer is the owner's choice or the ask is work, not
     a reply (`draft_gate.owner_choice`, `mail_completion.non_email_work`).
@@ -1754,7 +1756,7 @@ Reply with times or Send an invite: The item unfolded, below):
 | question (no reply) | Answer, Later, Ask | a new conversation with the owner's answer, sent; Ask as on an item |
 | conversation (one list) | Ask, Done | Ask opens the conversation; Done is the thread header's Done, after the Undo window |
 | item | Ask, Done, Later: waiting on them, Later | Ask: a new conversation in Ask Tacitus (the row's project room when it has one) that opens with Tacitus's message about the item (the deeper briefing when it is ready, else the quick briefing) and waits for the owner's words; nothing runs until he writes |
-| request | Open it in Action requests (a card that lives in its conversation: Open it in its conversation) | nothing: Send and Create stay on the card |
+| request | its card itself, in the item (A card in its item, below); Open the card (or Open it in its conversation) only for an app that cannot draw the card | nothing: Send and Create stay on the card |
 | proposal (one list) | Done, Not done, Ask | the close card's Done (after the Undo window) and Not done |
 | which (one list) | its answers | the "Which one was it?" card's pick |
 | room | Open a room, Not now | Open a room: the room `open a channel for <project>` opens (`Hooks.room`); Not now: after the Undo window, kept in Home's store for good (A room for a new project, below) |
@@ -1799,6 +1801,51 @@ tell `home_briefing_queue` of each open row they write (`ledger._row_written`, t
 `ledger.ROW_WRITTEN_HOOKS`, each loaded only when its source defines
 `row_written`, since the resident's process cannot cache bytecode in the
 install tree); a hook that is missing or fails never fails the write.
+
+### A card in its item
+
+An item that waits for a tap on a card (a request: a drafted reply's Send
+card, a meeting's Create card, any gated card, and the card of a reply
+that turned into its Send card while it was open) shows that card in
+place. The person never goes anywhere to send.
+
+- **From its own read.** `GET /api/home/item` carries the request's block
+  as `GET /api/requests` gives it (`req`, `home_items.card_of`; an answered
+  one in So far today its status line), so the app draws the card from the
+  item alone, whatever list of requests it holds; the list's copy counts
+  where it is as new or newer (an answer since). A card's change from the
+  stream (`card`, `status`, `update`) reaches the open item at once. The
+  list is read again after a read that failed and when the stream comes
+  back. A card that lives in its conversation (Where you answer: in the
+  conversation) shows in its item too, with Open the conversation under it.
+- **What it shows**, top to bottom: the email it answers, folded; one line
+  on what the card's button does, in that button's word ("Nothing goes out
+  until you tap Send.", "Your calendar does not change until you tap
+  Create."), and the due date or how long it has waited where the card
+  does not say it (never "today"); then the card with its renderer: its
+  fields, its whole body (what goes out is what the person reads), the
+  attachments line, and its own buttons (Send, Edit, Not needed or
+  Cancel) on the card's own route, with the passkey and the confirmation
+  as on any card. No line repeats the head or the card, no project line
+  (the head's colour tag), and no deeper briefing beside the card.
+- **A press.** It keeps Working until the bot's answer. The item keeps its
+  place while Tacitus works on the press (Home lists no request at work),
+  shows the card's status line, and leaves Home a moment after. A card
+  answered here settles everywhere it shows: Home's list, the thread's row
+  of a card that lives in its conversation, the list of requests.
+- **No card to draw** (a bot from before): Open the card goes to the
+  card's thread where it is, which a phone slides up; a link to the card
+  while its item is open does the same, never the open item again.
+
+A person never reads card_text's cut marker ("[cut: N more characters]"):
+what sits beside a card (a project's name, a line on Home, a status line,
+a push) is cut on a word with an ellipsis (`card_text.short`), the app
+ends any line it cuts with an ellipsis, and a marker from a cut upstream
+reads as one. The marker stays in text a model reads. A project chip too
+long for its place shows its first words whole (its title the whole
+name). Under the item's head the quick briefing leaves out what the head
+says already: a reply's or a question's `what`, how long it waited where
+the head says Waiting, a due line the head's detail has.
 
 ### Still open
 
@@ -2106,7 +2153,12 @@ requests' line. Home drawn again (a `home` event, a read every five
 minutes) keeps the open card's block itself, so a choice made, words
 typed and the focus stay, and the card draws again its line and only the
 parts whose data changed; Action requests keeps its open block the same way while
-its request has not changed.
+its request has not changed. Every redraw of a list (a conversation, its
+rows, Home, an open item) keeps what a person is using: the message that
+holds the focused field, or a card on its way, stays the same element
+while it is unchanged, and a field drawn anew (its card changed) gets its
+words, its cursor and the focus back, found by its message or item and its
+own name; an open day control keeps itself by place.
 
 ### The commute
 
@@ -2362,7 +2414,10 @@ left and the conversation beside it (a third of the width, 380 to 560px).
 Below 900px (a phone, a folded phone, a small window) Home takes the
 width, the colours scroll in a row of their own under the bar, and the
 conversation is a bar at Home's foot: its name, its last line, its count
-of unread messages in its other topics, and its box. A tap on the bar, or
+of unread messages in its other topics, and its box. While an item is open
+on Home the bar is a thin handle with the conversation's name alone (no
+last line, no box: a line typed there would not be about the item; the
+item's own box and its card are). A tap on the bar, or
 in the box, slides it up over Home (to just under the colours on a narrow
 phone, to a third of the height from 594px, so Home stays in view); the
 chevron slides it down. A link to a topic opens the bar; Home's own link
@@ -2635,7 +2690,8 @@ it.
 **Give a file.** A file dropped anywhere on Home is given to the
 assistant, the way one forwards something with "FYI"; where there is no
 drag (below 900px, or a touch screen with no pointer that hovers) Home's
-top has a Give a file button. Under Everything the files go to
+first row is a Give a file button, which scrolls away with Home, so it
+never sits over an open item. Under Everything the files go to
 `POST /api/intake` (the upload's form: 1 to 10 `file` parts and a
 `nonce`, never a `thread_key`), which starts a thread in the EA channel and
 files each one with its project by what it holds (Filing a dropped
@@ -3341,7 +3397,7 @@ bullet below about one list off holds only in shadow mode.
   and the install overlay, which tells the model to say that where its
   guides say the user's DM, and never to say itself where a card is (the
   pointer does). A case's line says "Answer on its card.", and its Home
-  choice is Open its card. The pointer reading (`thread_state.POINTER_RE`,
+  item shows that card in place (A card in its item). The pointer reading (`thread_state.POINTER_RE`,
   `closure_labels`) takes every name the store holds: "your list on
   Home", "Action requests" and "your DM"; a state stored with the old
   reason ("Its request in Action requests waits for you.") still reads as

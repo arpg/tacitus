@@ -199,7 +199,7 @@ def subject_of(offer: dict) -> str:
     except ImportError:  # pragma: no cover
         from preprocessor import card_text  # type: ignore
     meeting = offer.get("meeting") if isinstance(offer.get("meeting"), dict) else {}
-    return card_text.one_line(str(meeting.get("subject") or ""), SUBJECT_CHARS)
+    return card_text.short(str(meeting.get("subject") or ""), SUBJECT_CHARS)
 
 
 def offer_sentence(offer: dict, now: datetime | None = None, tz=None, *, inert: bool = False) -> str:

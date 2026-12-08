@@ -103,7 +103,13 @@ def open_app(app, size, scheme="light", **kw):
     font = os.environ.get("WEBUI_FONT")  # another machine's font (CI's is wider): WEBUI_FONT="DejaVu Sans"
     if font:
         ctx["bypass_csp"] = True
-    page, stub, errors = app(viewport={"width": w, "height": h}, context=ctx, setup=seed,
+    more = kw.pop("setup", None)  # a test's own data, after the edge data
+
+    def setup(stub):
+        seed(stub)
+        if more:
+            more(stub)
+    page, stub, errors = app(viewport={"width": w, "height": h}, context=ctx, setup=setup,
                              init=(FAKE_VIEWPORT if touch(size) else "") + (FONT % json.dumps(font) if font else "") or None, **kw)
     page.wait_for_selector("html[data-placed]", state="attached")
     if touch(size):

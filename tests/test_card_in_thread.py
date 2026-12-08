@@ -430,7 +430,7 @@ def test_home_opens_a_card_in_its_conversation_by_name():
     here = types.SimpleNamespace(item={"href": "#/dm/t5/w9"})
     src = types.SimpleNamespace(dm="dm")
     assert I._open_choice(there, src)["label"] == "Open it in its conversation"
-    assert I._open_choice(here, src)["label"] == "Open its card"
+    assert I._open_choice(here, src)["label"] == "Open the card"
     assert I._open_choice(there, src)["id"] == I._open_choice(here, src)["id"] == "open"
 
 

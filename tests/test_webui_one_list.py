@@ -102,7 +102,7 @@ def test_home_holds_a_decision_a_close_proposal_and_a_letter_each_answered_in_pl
     expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")  # its line alone
     letter = opened(page, "letter:lc-made-up-1")
     expect(letter.locator("[data-part='choices'] .btn").first).to_be_visible()
-    wait_for(lambda: not {"Open its card", "Ask"} & set(letter.locator("[data-part='choices'] .btn")
+    wait_for(lambda: not {"Open the card", "Ask"} & set(letter.locator("[data-part='choices'] .btn")
                                                                      .all_inner_texts()))  # no card to open: its answers here
     expect(letter.locator("[data-part='tell'] textarea")).to_be_visible()                    # and the note in Ask's place
     assert not errors, errors
@@ -149,7 +149,8 @@ def test_a_reply_being_written_turns_into_its_send_card_in_the_same_block(app):
     state.update(turns={}, requests={"waiting": [send], "done": []})
     stub.set_home(stub.real_payload())
     expect(block.locator(".h-label")).to_have_text("Send email")
-    expect(block.locator("[data-part='choices'] a.btn")).to_have_text("Open its card")  # a card the app does not hold
+    expect(block.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send"])  # its Send card, in place
+    expect(block.locator("[data-part='choices'] .btn")).to_have_count(0)  # nothing to open: the item holds the card
     wait_for(lambda: page.locator(f".h-block[data-ref='{ref}']").count(), equals=1)
     assert not errors, errors
 

@@ -736,6 +736,10 @@ a.file-link .file-name { color: var(--accent); }
   body.talk .back-btn { display: inline-flex; }
   body:not(.no-home):not(.flat) #messages { padding-top: 4px; background: var(--bg); }
   #thread-list { padding-bottom: 150px; } /* the bar at the foot covers none of Home */
+  /* An item open on Home: the bar is a thin handle with the conversation's name; no last line, no box (body.item-open). */
+  body.item-open:not(.no-home):not(.talk):not(.flat) :is(#composer, #composer-off, #talk-last) { display: none; }
+  body.item-open:not(.no-home):not(.talk):not(.flat) #thread > .bar { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  body.item-open:not(.side) #thread-list { padding-bottom: 72px; }
   #talk-count:not([hidden]) { display: inline-block; }
   /* A phone on its side, 640px wide and up: Home and the conversation side by side, as on a computer. */
   body.side { grid-template-columns: minmax(0, 1fr) var(--talk-w, clamp(360px, 46%, 440px)); }
