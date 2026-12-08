@@ -625,6 +625,7 @@ class Stub:
                               "user": {"id": "b3duZXI", "name": "owner"},
                               "command": "sudo bash deploy/enable-graph-gate.sh --passkey"}
         self.passkey_posts: list[dict] = []
+        self.item_threads: dict = {}   # an item's key -> (channel, thread) of its one conversation (Stub._note)
         self.proof_ask: dict | None = None
         # /api/me's `passkeys`: [{"origin", "app"}], where the gate's passkeys work (none by default)
         self.passkey_apps: list[dict] = []
@@ -1082,13 +1083,29 @@ class Stub:
         self.roomed.add(pid)
         return {"ok": True, "said": f"Opened a room for {name}. It is in your list of rooms."}
 
-    def _note(self, info: dict, words: str) -> dict:
-        """Home's hooks.note: recorded, and the item's note is working."""
-        self.note_presses.append((info, words))
+    def _item_thread(self, info: dict) -> tuple[str, str]:
+        """The item's one conversation, as the bot's _home_note keeps it: a
+        new thread in the main channel that opens with Tacitus's line about
+        the item, the first time."""
+        key = str(info.get("key") or info.get("ref") or "")
+        if key not in self.item_threads:
+            root = self.add(MAIN, f"*{info.get('title') or 'An item'}*\n\nFrom Home (item {info.get('lid') or key}).",
+                            event="message")
+            self.item_threads[key] = (MAIN, root["thread_key"])
+        return self.item_threads[key]
+
+    def _note(self, info: dict, words: str, tap: str = "") -> dict:
+        """Home's hooks.note: recorded, the owner's words posted in the item's
+        one conversation, and the item's note is working (note_answer ends it)."""
+        if not tap:
+            self.note_presses.append((info, words))
+        ch, tk = self._item_thread(info)
+        self.add(ch, words, author="owner", thread_key=tk, event="message")
         self.notes = [n for n in self.notes if n.get("key") != info.get("key")]
         self.notes.insert(0, {"ref": info.get("ref"), "key": info.get("key"), "lid": info.get("lid"),
                               "conv": info.get("conv"), "case": info.get("case"), "state": "working",
-                              "asked": words, "said": "", "at": time.time(), "route": f"#/{quote(MAIN, safe='')}/t-note"})
+                              "asked": words, "said": "", "at": time.time(), **({"tap": tap} if tap else {}),
+                              "route": f"#/{quote(ch, safe='')}/{quote(tk, safe='')}"})
         return {"ok": True, "said": "Tacitus is working on it."}
 
     def _tap(self, info: dict, which: str) -> dict:
@@ -1096,12 +1113,23 @@ class Stub:
         the tap's fixed words as what was asked."""
         import home_items as I
         self.tap_presses.append((info, which))
-        self.notes = [n for n in self.notes if n.get("key") != info.get("key")]
-        self.notes.insert(0, {"ref": info.get("ref"), "key": info.get("key"), "lid": info.get("lid"),
-                              "conv": info.get("conv"), "case": info.get("case"), "state": "working",
-                              "asked": I.TAPS[which], "said": "", "at": time.time(), "tap": which,
-                              "route": f"#/{quote(MAIN, safe='')}/t-note"})
-        return {"ok": True, "said": "Tacitus is working on it."}
+        return self._note(info, I.TAPS[which], tap=which)
+
+    def note_answer(self, ref: str, text: str, card: dict | None = None) -> dict | None:
+        """The turn a note started ends: its answer in the item's thread, and
+        with `card` a Send card under it (Where you answer: in the
+        conversation); the note answered or drafted; a `home-item` event."""
+        n = next((x for x in self.notes if x.get("ref") == ref), None)
+        if n is None:
+            return None
+        ch, tk = self.item_threads[str(n.get("key") or ref)]
+        self.add(ch, text, thread_key=tk, event="message")
+        posted = self.add(ch, "", kind="card", thread_key=tk, card=card, event="card") if card else None
+        n.update(state="drafted" if card else "answered", said=text,
+                 **({"card": [ch, posted["id"]]} if posted else {}))
+        self.set_home(self.real_payload())
+        self.emit_item(ref)
+        return posted
 
     class _CaseStore:
         """case_briefing's store for the stub: the one stored briefing

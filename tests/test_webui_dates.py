@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, open_dm_topic, settled, stub_factory, wait_for,
+    SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, open_dm_topic, open_item, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -264,8 +264,7 @@ def test_an_action_an_option_or_a_choice_with_no_name_is_never_drawn(app):
     stub.items[ref] = dict(item, choices=[{"id": "start", "label": "Start it with Tacitus", "style": "primary"},
                                           {"id": "gone", "label": "Submitted: "}, {"id": "blank", "label": ""}])
     page.evaluate("location.hash = '#/home'")
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
+    block = open_item(page, ref)
     expect(block.locator(".h-choices .btn")).to_have_text(["Start it with Tacitus"])
     assert not errors, errors
 
@@ -285,8 +284,7 @@ def test_a_home_choice_and_later_ask_for_their_day_with_the_same_control(app):
          "max": LAST.isoformat(), "proposed": PROPOSED.isoformat()}, later])
     stub.act_answers["case_date"] = {"ok": True, "said": "Due date set."}
     page.wait_for_selector(".h-main .h-block")
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
+    block = open_item(page, ref)
     pick = block.get_by_role("button", name="Yes, by another date")
     pick.click()
     expect(pick).to_have_attribute("aria-expanded", "true")

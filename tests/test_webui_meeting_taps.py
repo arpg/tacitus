@@ -25,7 +25,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import home_items as I  # noqa: E402
 import webui_stub_server as W  # noqa: E402
-from webui_browser import app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import app, browser, open_item, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
 # The owner's folded phone: its widths folded and open, and the inner
@@ -80,12 +80,8 @@ def taps_app(app, sched="request", times=(), width=390):
 
 
 def opened(page, ref="reply:response-r1"):
-    from playwright.sync_api import expect
-    block = page.locator(f".h-block[data-ref='{ref}']")
-    block.locator("> button").click()
-    expect(block.locator("> button")).to_have_attribute("aria-expanded", "true")
-    expect(block.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
-    return block
+    """The item's thread on the right (open_item): its pane."""
+    return open_item(page, ref)
 
 
 @pytest.mark.parametrize("width", WIDTHS)
@@ -95,14 +91,16 @@ def test_reply_with_times_has_its_own_row_and_no_row_holds_more_than_three(app, 
     block = page.locator(".h-block[data-ref='reply:response-r1']")
     expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # folded: no turn
     wait_for(lambda: block.get_by_role("button", name="Reply with times").count(), equals=0)
+    row = block
     block = opened(page)
     times = block.locator("[data-part='choices'] .btn")
     expect(times).to_have_text(["Reply with times"])
     expect(times).to_have_class("btn primary")
     wait_for(lambda: (parts := block.locator(".h-body > [data-part]").evaluate_all(
         "(ns) => ns.filter((n) => n.childElementCount).map((n) => n.dataset.part)"))
-        .index("brief") < parts.index("choices") < parts.index("tell"))          # under what Tacitus has, above the note
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])
+        .index("brief") < parts.index("choices"))                               # under what Tacitus has
+    expect(page.locator("#item-text")).to_be_visible()                           # the note: the thread's box, under it
+    expect(row.locator("[data-part='row'] .btn")).to_have_count(2)
     settled(page)
     wait_for(lambda: 0 < block.evaluate(MOST_IN_A_ROW) <= 3)
     wait_for(lambda: (box := times.bounding_box())["height"] >= 36 and box["width"] >= 44)   # a thumb's target
@@ -117,8 +115,9 @@ def test_a_tap_sends_once_and_the_item_shows_its_turn_as_a_notes(app):
     block = opened(page)
     block.get_by_role("button", name="Reply with times").click()
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["times"])
-    expect(block.locator(".h-asked")).to_have_text(f"You tapped: {I.TAPS['times']}")
-    expect(block.locator(".h-tell .req-busy")).to_have_text("Tacitus is working on it.")
+    # its turn in the item's thread, on show: the tap's words, then Tacitus at work
+    expect(block.locator("#item-body .msg").last).to_contain_text(I.TAPS["times"])
+    expect(block.locator(".i-busy")).to_have_text("Tacitus is working on it.")
     expect(block.get_by_role("button", name="Reply with times")).to_have_count(0)   # gone while it works
     ((info, which),) = stub.tap_presses
     assert which == "times" and info["lid"] == "response-r1" and info["key"] == "conv-r1"
@@ -141,7 +140,7 @@ def test_send_an_invite_shows_where_they_took_a_time_and_carries_it(app):
     wait_for(lambda: len(stub.tap_presses), equals=1)
     ((info, which),) = stub.tap_presses
     assert which == "invite" and info["time"] == when
-    expect(block.locator(".h-asked")).to_have_text(f"You tapped: {I.TAPS['invite']}")
+    expect(block.locator("#item-body .msg").last).to_contain_text(I.TAPS["invite"])
     assert not errors, errors
 
 
@@ -149,7 +148,7 @@ def test_a_thread_with_no_meeting_has_neither(app):
     from playwright.sync_api import expect
     page, _stub, errors = taps_app(app, "none", width=951)
     block = opened(page)
-    expect(block.locator("[data-part='tell'] textarea")).to_be_visible()
+    expect(page.locator("#item-text")).to_be_visible()
     expect(block.get_by_role("button", name="Reply with times")).to_have_count(0)
     expect(block.get_by_role("button", name="Send an invite")).to_have_count(0)
     assert not errors, errors

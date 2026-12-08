@@ -122,7 +122,7 @@ def test_no_card_when_the_bot_says_it_does_not_show(app):
     assert home(card(now=at(11, 0)))["commute"] is None  # after the window the bot sends none
 
 
-def test_three_choices_sit_under_the_greeting_and_the_sky_and_above_left_for_you(app):
+def test_three_choices_sit_under_the_greeting_and_under_left_for_you(app):
     from playwright.sync_api import expect
     page, stub, errors = open_home(app, home(card()))
     box = page.locator(".h-commute")
@@ -136,7 +136,8 @@ def test_three_choices_sit_under_the_greeting_and_the_sky_and_above_left_for_you
     expect(box.get_by_role("button", name="Not today")).to_be_visible()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
     left = page.locator(".h-card", has=page.locator("h2", has_text=re.compile(r"^Left for you")))
-    wait_for(lambda: top(".h-greet") < top(".h-commute") and top(".h-sky") < top(".h-commute") < left.bounding_box()["y"])
+    # The action list comes first (docs/webchat.md, The action list): the card under it, never pushing it down.
+    wait_for(lambda: top(".h-greet") < left.bounding_box()["y"] < top(".h-commute") and top(".h-sky") < top(".h-commute"))
     assert stub.commute_posts == []  # drawing the card asks the bot for nothing
     assert not errors, errors
 

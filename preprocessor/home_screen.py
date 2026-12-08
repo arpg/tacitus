@@ -372,6 +372,10 @@ class Sources:
     # "conv", "case", "state" (working, answered, drafted, failed),
     # "asked", "said", "at", "route", "card"?}. note_of() finds an item's.
     notes: list = field(default_factory=list)
+    # One list: the drafts sent in the last day and a half (the bot's hook,
+    # Hooks.sent): {"rows" (the rows the draft named or its item's turn
+    # bound), "at"}. A row a send moved on but left open says so (_after).
+    sent: list = field(default_factory=list)
     # What build() listed, before the app's copy (_public): "left" (what is
     # left, travel's own included), "held" (what the owner holds), "done",
     # and "hidden" (the items a choice took off while its undo runs). The
@@ -1235,6 +1239,7 @@ def _left_all(src: Sources) -> list[dict]:
         _writing(out, src)
         _conversations(out, src, set(held), held_convs)
         _noted(out, src)
+        _after(out, src)
     _rooms_left(out, src)
     _filed(out)
     rank = {"overdue": 0, "soon": 1, "calm": 2}
@@ -1515,6 +1520,7 @@ def _writing(out: list[dict], src: Sources) -> None:
         t = (src.turns or {}).get(x.get("_lid") or "") if x.get("kind") in ("reply", "question") else None
         if isinstance(t, dict) and t.get("state") == "writing" and not x.get("kept"):
             x["detail"] = WRITING_LINE
+            x["state"] = "working"
 
 
 # The line of an item whose reply is being written (one list).
@@ -1549,6 +1555,42 @@ def _noted(out: list[dict], src: Sources) -> None:
         if line and x.get("kind") != "request":
             x["_detail"] = x.get("detail") or ""
             x["detail"] = line
+            if n.get("state") == "working":
+                x["state"] = "working"  # the row's Working mark (docs/webchat.md, The action list)
+
+
+# How long a send's line stays on the row it moved on (the bot keeps the
+# record of a sent draft a week; Home reads the last day and a half).
+SENT_LINE_S = 36 * 3600
+
+
+def _after(out: list[dict], src: Sources) -> None:
+    """One list: a row a send moved on but did not close (a row that closes
+    on a submission or an event, a form still due: ledger.send_finishes)
+    says what was done and what still waits, in code's words, so an item
+    the owner sent from never looks as if nothing happened: "Sent 11:34.
+    Still open: due Friday." The newest send that named the row."""
+    sent = {}
+    for s_ in src.sent or []:
+        at = float((s_ or {}).get("at") or 0)
+        if not at or src.now - at > SENT_LINE_S:
+            continue
+        for lid in (s_ or {}).get("rows") or []:
+            if lid and at > sent.get(lid, 0):
+                sent[lid] = at
+    if not sent:
+        return
+    zone, today = here(src), _today(src)
+    for x in out:
+        at = sent.get(str(x.get("_lid") or ""))
+        if not at or x.get("kind") == "request" or x.get("kept"):
+            continue
+        when_ = datetime.fromtimestamp(at, zone)
+        day = "" if when_.date() == datetime.fromtimestamp(src.now, zone).date() else f" {when_.strftime('%a')}"
+        due = x.get("due")
+        still = (f"due {_day_name(datetime.fromtimestamp(due, src.zone).date(), today)}" if due
+                 else "it needs more than an email")
+        x["after"] = f"Sent{day} {clock(at, zone)}. Still open: {still}."
 
 
 def _conversations(out: list[dict], src: Sources, held_ids: set = frozenset(),
@@ -3213,6 +3255,11 @@ class Home:
                 src.notes = [n for n in self.hooks.notes() or [] if isinstance(n, dict)]
             except Exception as e:
                 log.warning("home: the notes on items could not be read: %s", e)
+        if src.one_list and getattr(self.hooks, "sent", None) is not None:
+            try:
+                src.sent = [x for x in self.hooks.sent() or [] if isinstance(x, dict)]
+            except Exception as e:
+                log.warning("home: the sent drafts could not be read: %s", e)
         if src.one_list:
             try:
                 src.conversations = _needs(fe)

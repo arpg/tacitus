@@ -4505,7 +4505,9 @@ item the owner acted from whatever the model passed as `--ledger-id`. A
 bound row closes only where a send may finish it (`ledger.send_finishes`:
 a reply row, or one that closes by hand); one that closes on a submission
 or an event, work beyond an email or a row that waits on someone else stays
-open with no proposal.
+open with no proposal; Home's row for it then says what was sent and what
+still waits (`home_screen._after`, from the sent Send cards' rows the bot
+hands Home, `Hooks.sent`, `home_items.sent_of`).
 
 A proposal leaves the row open with `close_proposal` in its metadata. The
 bot's router puts new proposals on one card in the owner's DM (Close all,

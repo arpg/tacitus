@@ -61,12 +61,11 @@ def _popovers(page, stub, size):
             loc.click(button="right" if right else "left")
         return step
 
-    def later():
+    def later():  # in the item's thread on the right (the phone's whole screen)
         home()
-        block = page.locator(".h-block[data-ref='item:deadline-w1']")
-        if block.locator("> button").get_attribute("aria-expanded") != "true":
-            block.locator("> button").click()
-        block.locator(".h-choices button", has_text="Later").last.click()
+        if not page.locator("#item .i-ctx[data-item='item:deadline-w1']").is_visible():
+            page.locator(".h-block[data-ref='item:deadline-w1'] > a").click()
+        page.locator("#item .h-choices button", has_text="Later").last.click()
 
     def strip():
         notes_talk()
@@ -82,8 +81,8 @@ def _popovers(page, stub, size):
         ("settings", click("#open-settings", home), "#settings[open]", "#open-settings", True),
         ("find", click("#search-open", home), "#find[open]", "#search-open", False),
         ("the status sheet with its history", click("#light-nav", home), "#status[open]", "#light-nav", True),
-        ("later on a home item", later, ".h-block[data-ref='item:deadline-w1'] .h-in > *",
-         ".h-block[data-ref='item:deadline-w1'] .h-choices button:has-text('Later') >> nth=-1", False),
+        ("later in an item's thread", later, "#item .h-in > *",
+         "#item .h-choices button:has-text('Later') >> nth=-1", False),
     ]
     if hover:
         found.append(("message options", strip, "#msg-strip", "#messages .msg >> nth=0 >> .msg-act", False))
@@ -148,18 +147,23 @@ def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
 
 @pytest.mark.parametrize("size", [(1187, 857, 0), (382, 678, 0)], ids=L.size_id)
 def test_opening_another_closes_the_first(app, size):
-    """One popover at a time: a Home item's Later days open, the project tag
-    closes them; the tag open, Projects closes it; the explorer open, nothing
-    else is pressable."""
+    """One popover at a time: an item's Later days open in its thread,
+    Projects closes them; the project tag open, Projects closes it; the
+    explorer open, nothing else is pressable."""
     from playwright.sync_api import expect
     page, stub, errors = L.open_app(app, size)
-    later = next(step for name, step, *_ in _popovers(page, stub, size) if name == "later on a home item")
+    later = next(step for name, step, *_ in _popovers(page, stub, size) if name == "later in an item's thread")
     later()
-    expect(page.locator(".h-block[data-ref='item:deadline-w1'] .h-in > *").first).to_be_visible()
+    days = page.locator("#item .h-in > *")
+    expect(days.first).to_be_visible()
+    page.evaluate("$('all-rooms').click()")  # Projects, as a press reaches it
+    expect(page.locator("#explorer")).to_be_visible()
+    expect(days).to_have_count(0)
+    L.reset(page)
+    L.go(page, "#/home")
     L.talk(page)
     page.evaluate("$('tag').click()")  # the tag, as a press reaches it
     expect(page.locator("#tag-box")).to_be_visible()
-    expect(page.locator(".h-block[data-ref='item:deadline-w1'] .h-in > *")).to_have_count(0)
     page.evaluate("$('all-rooms').click()")
     expect(page.locator("#explorer")).to_be_visible()
     expect(page.locator("#tag-box")).to_be_hidden()

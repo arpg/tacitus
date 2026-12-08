@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, first_drawn, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, first_drawn, open_item, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -55,7 +55,7 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     expect(items).to_have_count(6)
     expect(items.nth(0)).to_contain_text("Send email")
     expect(items.nth(0)).to_contain_text("Soon")
-    expect(items.nth(1).locator(".h-item")).to_have_attribute("aria-expanded", "false")  # it opens in place
+    expect(items.nth(1).locator(".h-item")).to_have_attribute("href", re.compile(r"^#/item/"))  # it opens in its thread on the right
     # Home has no Send of its own: the buttons stay in the request's block
     wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)
     expect(page.locator("#thread")).to_be_visible()  # the conversation beside Home on a wide screen
@@ -75,9 +75,9 @@ def test_a_bot_without_home_opens_on_the_conversation(app):
 
 
 def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_conversation(app):
-    """Opened in place, a request's item shows its card there, with its
-    Send; any other item's one Ask opens a topic where Tacitus names it,
-    and nothing is sent for the owner."""
+    """Opened in its thread on the right, a request's item shows its card
+    there, with its Send; any other item's one Ask opens a topic where
+    Tacitus names it, and nothing is sent for the owner."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = home_app(app)
@@ -87,12 +87,9 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
     p["left"][0]["href"] = href
     stub.set_home(p)
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}  # the card the stub holds
-    first = page.locator(".h-main .h-block").first
-    first.locator(".h-item").click()
-    expect(first.locator(".h-req .card button:has-text('Send')")).to_be_visible()
-    first.locator(".h-item").click()
-    second = page.locator(".h-main .h-items > li").nth(1)
-    second.locator(".h-item").click()
+    pane = open_item(page, "request:w41")
+    expect(pane.locator(".h-req .card button:has-text('Send')")).to_be_visible()
+    second = open_item(page, page.locator(".h-main .h-items > li").nth(1).get_attribute("data-ref"))
     expect(second.get_by_role("button", name="Ask", exact=True)).to_have_count(1)  # one Ask on the card
     second.get_by_role("button", name="Ask", exact=True).click()
     expect(page.locator("#messages .msg").first).to_contain_text("Data access form")
@@ -106,8 +103,8 @@ def test_the_next_gap_opens_the_first_things_card(app):
     page, stub, errors = home_app(app)
     page.click(".h-next .btn")
     first = page.locator(".h-main .h-block").first
-    expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
-    expect(first.locator(".h-item")).to_be_focused()
+    expect(first.locator(".h-item")).to_have_attribute("aria-current", "true")  # its thread on the right
+    expect(page.locator("#item-title")).to_be_focused()
     assert not errors, errors
 
 
@@ -171,8 +168,7 @@ def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app)
     opens Outlook and nothing starts a conversation about it."""
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, "kept")
-    linked = page.locator(".h-block[data-ref='item:row-k1']")  # the post's own line, with its link
-    linked.locator(".h-item").click()
+    linked = open_item(page, "item:row-k1")  # the post's own line, with its link
     outlook = linked.get_by_role("link", name="Open in Outlook")
     expect(outlook).to_have_attribute("href", "https://outlook.example.com/mail/k1")
     expect(outlook).to_have_attribute("rel", "noopener noreferrer")
@@ -180,10 +176,11 @@ def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app)
     wait_for(lambda: linked.locator(".h-brief *, .h-links *").count(), equals=0)
     expect(page.locator(".h-item", has_text="Seminar date")).to_have_count(0)  # a local reply names no subject
     expect(page.locator(".h-item", has_text="A kept message from Alex Kim on")).to_contain_text("Data access form")
-    for block in page.locator(".h-block:has-text('kept')").all():  # So far today's rows too
-        block.locator("> button").click()
-        expect(block.locator(".h-body")).to_be_visible()
-        expect(block.get_by_role("button", name="Ask", exact=True)).to_have_count(0)
+    page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")  # So far today's rows too
+    for ref in page.locator(".h-block:has-text('kept')").evaluate_all("(ns) => ns.map((n) => n.dataset.ref)"):
+        pane = open_item(page, ref)
+        expect(pane.locator(".i-ctx")).to_be_visible()
+        expect(pane.get_by_role("button", name="Ask", exact=True)).to_have_count(0)
     expect(page.locator(".h-main")).not_to_contain_text("Seminar date")
     expect(page.locator(".h-main")).not_to_contain_text("Pat Example")
     assert not errors, errors
@@ -222,7 +219,7 @@ def test_the_briefing_waits_at_the_bottom_and_a_link_opens_it(app):
     rep = page.locator("#home-morning-briefing")
     expect(rep.locator("summary")).to_have_text("This morning's briefing")
     expect(rep).not_to_have_attribute("open", "")
-    page.locator(".h-since a", has_text="new cards").wait_for()
+    page.locator(".h-since a", has_text="new cards").wait_for(state="attached")
     page.evaluate("goTo('#/home/morning-briefing')")
     expect(rep).to_have_attribute("open", "")
     expect(rep.locator(".text")).to_contain_text("Get done today")
@@ -240,6 +237,7 @@ def test_since_and_done_link_to_their_places_and_back_returns_home(app):
     href = page.evaluate("([c, t]) => hashFor(c, t)", [W.MAIN, W.WEEKLY])  # the stub's weekly plan
     p["since"]["lines"][-1]["href"] = href
     stub.set_home(p)
+    page.locator(".h-since summary").click()  # folded under the action list
     page.locator(f".h-since a[href='{href}']").click()
     expect(page.locator("#messages .msg").first).to_be_visible()
     page.click("#back")  # the conversation slides down: Home in view
@@ -252,6 +250,7 @@ def test_the_question_of_the_day_opens_a_conversation_for_the_answer(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
     q = page.locator(".h-question")
+    q.locator("summary").click()  # folded under the action list
     expect(q).to_contain_text("What counts as urgent for you?")
     expect(q).to_contain_text("(9 left)")
     q.locator(".btn").click()

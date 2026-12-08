@@ -108,8 +108,20 @@ def _states(page, stub, size):
 
     def to_read():
         home()
-        page.click(".h-read-menu")
+        page.click(".h-read-menu")  # on its folded line, under the action list
         page.wait_for_selector("#room-menu[open]")
+
+    def item():  # an item's thread on the right (on a phone, the whole screen)
+        L.go(page, "#/item/reply%3Aresponse-r2")
+        page.wait_for_selector("#item .i-ctx[data-item='reply:response-r2'] [data-part='brief'] p")
+
+    def item_half():
+        item()
+        page.evaluate("(b => { b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })($('item-body'))")
+
+    def folds_open():  # every part under the list unfolded
+        home()
+        page.evaluate("document.querySelectorAll('.h-page details.h-card').forEach((d) => { d.open = true; })")
 
     def settings(sub=None):
         def step():
@@ -153,7 +165,7 @@ def _states(page, stub, size):
                 ("long title", keyed(long_title)),
                 ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
                 ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag)),
-                ("the project explorer", keyed(more, "#ex-q"))]
+                ("the project explorer", keyed(more, "#ex-q")), ("an item's thread", keyed(item, "#item-text"))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
               ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
               ("a project's thread from everything", from_everything), ("active now, narrowed", active_now),
@@ -161,7 +173,8 @@ def _states(page, stub, size):
               ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),
               ("settings: home", settings("home")), ("settings: models", settings("routing")),
-              ("settings: transcripts", settings("transcripts")), ("find", find)]
+              ("settings: transcripts", settings("transcripts")), ("find", find),
+              ("an item's thread", item), ("an item's thread halfway", item_half), ("the parts under the list unfolded", folds_open)]
     if hover:
         states += [("a colour hovered", hovered), ("message options", strip)]
     states.append(("the move offer", offer))  # last: its topic becomes the newest

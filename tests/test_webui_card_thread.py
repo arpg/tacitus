@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 sys.path.insert(0, str(TESTS.parent / "preprocessor"))
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, settled, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, open_item, settled, stub_factory, wait_for,
 )
 
 import home_fixtures as F  # noqa: E402
@@ -150,10 +150,10 @@ def test_home_shows_the_card_in_its_item_with_a_link_to_its_conversation(app):
                              context=CLOCK)
     block = page.locator(f".h-block[data-ref='request:{held['card']['id']}']")
     expect(block.locator(".h-label")).to_have_text("Send email")
-    block.locator("> button").click()
-    expect(block.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send", "Cancel"])  # the card, in its item
-    expect(block.locator("[data-part='choices'] .btn")).to_have_count(0)
-    link = block.locator("[data-part='req'] a.req-from")  # and where it lives
+    pane = open_item(page, f"request:{held['card']['id']}")
+    expect(pane.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send", "Cancel"])  # the card, in its item
+    expect(pane.locator("[data-part='choices'] .btn")).to_have_count(0)
+    link = pane.locator("[data-part='req'] a.req-from")  # and where it lives
     expect(link).to_have_text("Open the conversation")
     expect(link).to_have_attribute(
         "href", f"#/{quote(W.MAIN, safe='')}/{held['ask']['thread_key']}/{held['card']['id']}")

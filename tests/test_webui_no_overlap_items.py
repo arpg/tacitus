@@ -1,8 +1,9 @@
-"""Nothing collides around an item opened on Home (tests/webui_layout.py,
-RULES), as tests/test_webui_no_overlap.py checks the other states: an item
-of each kind a person meets with one list on, at every size of the grid,
-its head in view and scrolled halfway through it, and with the keyboard up
-the box of a reply owed. Made-up data only.
+"""Nothing collides around an item's thread (tests/webui_layout.py, RULES),
+as tests/test_webui_no_overlap.py checks the other states: an item of each
+kind a person meets with one list on, opened in its thread on the right (on
+a phone, the whole screen), at every size of the grid, its context in view
+and its thread scrolled halfway, the list beside it scrolled halfway, and
+with the keyboard up its box. Made-up data only.
 """
 from __future__ import annotations
 
@@ -75,11 +76,10 @@ def _with_items(held, kind):
 
 
 @pytest.mark.parametrize("size", L.SIZES, ids=L.size_id)
-def test_an_opened_item_of_each_kind_collides_with_nothing(app, size):
-    """Each kind of item opened on Home at this size (with the keyboard up,
-    the box of a reply owed): no break of RULES with its head in view and
-    scrolled halfway through it, where Give a file and the bar at Home's
-    foot met it before."""
+def test_an_items_thread_of_each_kind_collides_with_nothing(app, size):
+    """Each kind of item opened in its thread at this size (with the keyboard
+    up, the box of a reply owed): no break of RULES with its context in view,
+    its thread scrolled halfway, and the list beside it scrolled halfway."""
     from playwright.sync_api import expect
     w, _h, kb = size
     found = []
@@ -87,18 +87,20 @@ def test_an_opened_item_of_each_kind_collides_with_nothing(app, size):
         held: dict = {}
         page, stub, errors = L.open_app(app, size, one_list=True, home_src=_item_sources(held, kind),
                                         setup=_with_items(held, kind))
-        block = page.locator(f".h-block[data-ref='{ref}']")
-        block.locator("> button").scroll_into_view_if_needed()
-        block.locator("> button").click()
-        expect(block.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
+        page.locator(f".h-block[data-ref='{ref}'] > a").click()
+        pane = page.locator("#item")
+        expect(pane.locator(f".i-ctx[data-item='{ref}']")).to_be_visible()
+        expect(pane.locator("[data-part='brief'] .h-quiet")).to_have_count(0)
         if kind in ("send", "meeting"):
-            expect(block.locator("[data-part='req'] .card")).to_be_visible()  # its card, in the item
+            expect(pane.locator("[data-part='req'] .card")).to_be_visible()  # its card, in its thread
         found += [f"[{kind}, opened] {v}" for v in L.violations(page)]
-        page.evaluate("""(r) => { const b = document.querySelector(`.h-block[data-ref="${r}"]`), s = $('thread-list');
-            s.scrollTop += b.getBoundingClientRect().top - s.getBoundingClientRect().top + b.offsetHeight / 2 - s.clientHeight / 2; }""", ref)
-        found += [f"[{kind}, halfway] {v}" for v in L.violations(page)]
+        page.evaluate("(b => { b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })($('item-body'))")
+        found += [f"[{kind}, its thread halfway] {v}" for v in L.violations(page)]
+        if page.evaluate("getComputedStyle($('threads')).display !== 'none'"):  # the list beside it
+            page.evaluate("(b => { b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })($('thread-list'))")
+            found += [f"[{kind}, the list halfway] {v}" for v in L.violations(page)]
         if kb:
-            L.keyboard_up(page, size, f".h-block[data-ref='{ref}'] [data-part='tell'] textarea")
+            L.keyboard_up(page, size, "#item-text")
             found += [f"[{kind}, its box with the keyboard up] {v}" for v in L.violations(page)]
         found += [f"[{kind}] page error: {e}" for e in errors]
         page.context.close()
