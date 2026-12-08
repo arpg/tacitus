@@ -193,10 +193,74 @@ shadow` (and moves `shadow_until` for the latter).
   of every request, never prompt or completion text.
 - All requests from every process share one lock, so the crons and the
   agent never stack calls on the server. A circuit breaker pauses calls
-  after three failures in a row.
+  after three failures in a row; an answer that says the model is loading
+  is not a failure (below).
 - `<private_dir>/routing.json` (owner-only) is the routing table over
   these switches: per task `local`, `hosted` or `auto`, with the stakes
   and keep floors in code (`docs/llm-lanes.md` 1.1).
+
+### When the server reloads the model
+
+A server shared with other people may keep one model loaded at a time.
+When someone asks it for another model, yours is evicted, and your next
+call makes it load yours again: about 3.5 minutes (218 s measured; the
+slowest first answer after a load took 287 s). Meanwhile the server
+answers in a few ways, and `remote_llm.classify` sorts them:
+
+| Answer | Class |
+|---|---|
+| 503 "backend ... was reloaded N s ago; not reloading again for M s" | loading; the hint sets when to ask again |
+| 503 "model-switcher could not make ... ready: ... a switch is already in progress; retry shortly" | loading |
+| 503 "model-switcher unreachable ... while loading", a read timeout, a 5xx whose backend dropped its connection | loading while a load is on or was just seen, or when the last call succeeded (within a day); else down |
+| Any of the above for longer than 10 minutes (two slow loads back to back) | down |
+| Connection refused, the endpoint's name does not resolve, HTTP 401 or 403 | down |
+| Anything else (another 5xx, an answer from another model, bad JSON) | error |
+
+A loading answer never counts toward a breaker; down and error count as
+every failure did before. The load in progress is kept in
+`<private_dir>/remote-llm/reload-state.json` (since when, about until
+when, the last answer's form). What a caller does depends on who waits on
+it (`remote_llm.call_lane`):
+
+- **Background lanes** (the cron ticks, the briefings, the digests, the
+  audit, the reconcile): one process is the loader. It holds
+  `remote-llm/loader.lock`, sleeps until about when the model is up, and
+  asks again with a read timeout of 330 seconds, long enough for the first
+  answer after a load; it gives up after that long in all. A tick that
+  finds a loader at work (the tagger, the extraction tick, a chat job run
+  by a cron lane) skips without a request and runs again in minutes; a job
+  waits, without a request, for the loader's outcome, then makes its call.
+  A message the extraction tick meets during a load costs none of its
+  three attempts, and the tick reads it next time.
+- **Interactive callers** (the writer for a card, the chat lane on the
+  local tier through the tool gateway, a question or an image read inside
+  a turn, the spoken commute, the bot's own small jobs): `ModelLoadingError`
+  at once, "your own model is loading, about N minutes", and the caller's
+  own fallback runs. The writer answers with its usual fallback; on a
+  thread kept from hosted models the reason is fixed words and no body
+  leaves the owner's side, as for any other fallback. The tool gateway
+  answers 503 with `x-should-retry: false`, so the harness stops and the
+  bot redoes the turn on its hosted model. A load never sends kept mail to
+  a hosted model: every fallback keeps the keep levels it keeps for any
+  other failure.
+
+`calls.jsonl` records each failure's `class` and `form`, and the answer
+that ends a load its `reload_s` (time lost) or, past 10 minutes,
+`outage_s`. `remote_llm.py reloads [--days N]` prints reloads, time lost
+and the failures apart from them, by day; the weekly report has the same
+line. The status light says nothing while the model loads; loading
+answers past 10 minutes show at once, the detail naming what the server
+answered.
+
+The extraction setup the tuning harness froze names the model it was
+tuned on; the live tick asks for the configured model whatever that name
+says, since on a one-model server a request for another model evicts the
+configured one for every lane.
+
+What only the server's owner can change: keeping the model loaded (a
+pinned model is never evicted), and removing retired model names from the
+server's list, so no one asks for one by accident and evicts the model in
+use.
 
 ## Keep from frontier models (`preprocessor/privacy_rules.py`)
 

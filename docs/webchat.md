@@ -621,7 +621,7 @@ sign-in), the condition carries that button instead.
 | A web safety check failed (an outbound review where a protection did not hold) | a notice | problem, pushes, until read |
 | A setting changed (the persistence watch) | a notice | warn, until read |
 | Claude plan limit reached / Claude plan nearly used (90%) | the saved rate-limit reading of the Claude plan (`rate_limits.py`), when under 12 hours old and its window has not reset | problem, pushes / warn |
-| Your own AI is not answering | `model_routing.local_status`, after 10 minutes | warn, with Open Models |
+| Your own AI model is not answering | `model_routing.local_status`: a failure after 10 minutes; never while its server loads it; loading answers past 10 minutes show at once, the detail naming what the server answered | warn, with Open Models |
 | Away from home is down (the relay client not connected) | the relay client, after 10 minutes | warn |
 | An update did not install, stopped, waits for a new key, is on hold, or was not looked for in two days | the updater's status (`update_status.doctor_row`), on the release layout | warn, with Show version |
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
