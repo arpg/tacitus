@@ -149,3 +149,20 @@ def test_group_chats_and_whole_messages_are_read_meeting_chats_skipped(monkeypat
     msg = chat["messages"][0]
     assert msg["body"] == long.strip() and len(msg["body_preview"]) == 300
 
+
+
+def test_one_chat_that_fails_leaves_the_others_listed(monkeypatch):
+    # A Graph 504 on one chat's messages names that chat with its error;
+    # the other chats still come back.
+    def get(path, token, params):
+        if path == "/chats/bad/messages":
+            raise RuntimeError("504 Server Error: Gateway Timeout")
+        return {"/me/chats": {"value": [_chat("bad", _ago(hours=1), other="Ana Example"),
+                                        _chat("c2", _ago(hours=2))]},
+                "/chats/c2/messages": {"value": [_msg("m1", _ago(hours=2))]}}[path]
+    monkeypatch.setattr(graph_client, "_chat_get", get)
+    chats = graph_client.get_graph_teams_chats(days_back=1, token=_token())
+    assert [(c["chat_id"], c["display_name"], c["messages"]) for c in chats][0] == \
+        ("bad", "Ana Example", [])
+    assert "504" in chats[0]["messages_error"]
+    assert [m["id"] for m in chats[1]["messages"]] == ["m1"] and "messages_error" not in chats[1]

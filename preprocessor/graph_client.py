@@ -3168,24 +3168,30 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
                   if m.get("userId") and m.get("userId") != me]
         raw = _chat_items(f"/chats/{chat['id']}/messages", token, {
             "$top": 20, "$orderby": "createdDateTime desc"})
-        messages = []
-        for m in raw:
-            created = _graph_time(m.get("createdDateTime"))
-            if created is not None and created < cutoff:
-                break
-            if m.get("messageType") != "message" or m.get("deletedDateTime") \
-                    or created is None or created < cutoff:
-                continue
-            body = _strip_html((m.get("body") or {}).get("content", "") or "")
-            messages.append({
-                "id": m.get("id", ""),
-                "from": ((m.get("from") or {}).get("user") or {}).get("displayName") or "?",
-                "body": body,
-                "body_preview": body[:300],
-                "created": m.get("createdDateTime", ""),
-                "message_type": "message",
-            })
-        if not messages:
+        messages, error = [], ""
+        try:
+            for m in raw:
+                created = _graph_time(m.get("createdDateTime"))
+                if created is not None and created < cutoff:
+                    break
+                if m.get("messageType") != "message" or m.get("deletedDateTime") \
+                        or created is None or created < cutoff:
+                    continue
+                body = _strip_html((m.get("body") or {}).get("content", "") or "")
+                messages.append({
+                    "id": m.get("id", ""),
+                    "from": ((m.get("from") or {}).get("user") or {}).get("displayName") or "?",
+                    "body": body,
+                    "body_preview": body[:300],
+                    "created": m.get("createdDateTime", ""),
+                    "message_type": "message",
+                })
+        except Exception as e:
+            # One chat's messages failing (a Graph 504) must not hide every
+            # other chat: list this one with what was read and the error.
+            error = str(e)[:200]
+            log.warning(f"Teams chat {chat['id'][:24]}: messages unread: {error}")
+        if not messages and not error:
             continue
         if kind == "group":
             name = chat.get("topic") or ", ".join(
@@ -3195,7 +3201,8 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
             other = others[0] if others else {}
             name, email = other.get("displayName") or "Unknown", other.get("email") or ""
         out.append({"chat_id": chat["id"], "chat_type": kind, "display_name": name,
-                    "email": email, "messages": messages})
+                    "email": email, "messages": messages,
+                    **({"messages_error": error} if error else {})})
     return out
 
 
