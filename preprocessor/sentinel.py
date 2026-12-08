@@ -147,7 +147,7 @@ GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
 GRAPH_SIGN_IN_FIX = ("sign in again as the owner in a terminal: python3 preprocessor/graph_client.py "
                      "(docs/AUTHENTICATION.md), or refresh the token an owner plugin's auth source supplies")
 MEDIATOR_UNIT = "ea-mail-mediator"
-# The recoveries results.json keeps, for the status light's Recently cleared.
+# The recoveries results.json keeps, for the status light's history.
 CLEARED_KEEP_S = 2 * 24 * 3600
 CLEARED_MAX = 30
 
