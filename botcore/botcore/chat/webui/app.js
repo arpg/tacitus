@@ -2072,7 +2072,7 @@ function itemBox(it, x) {
   $('item-box').hidden = !open && !off; // nothing to type and nothing to say: no box
   if ($('item-chips').dataset.sig !== JSON.stringify(chips)) {
     $('item-chips').dataset.sig = JSON.stringify(chips);
-    $('item-chips').replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
+    $('item-chips').replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'btn answer-pick', title: c, onclick: () => {
       ta.value = S.homeNotes[S.item] = c; growItem(); ta.focus(); ta.setSelectionRange(c.length, c.length); } }, c)));
   }
   $('item-chips').hidden = !chips.length;

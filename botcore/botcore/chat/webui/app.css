@@ -498,7 +498,13 @@ a.file-link .file-name { color: var(--accent); }
 .i-next p { margin: 0; font-weight: 600; } .i-next .btn { min-height: 44px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 #item-box { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border); background: var(--panel); }
-#item-chips { flex: 1 0 100%; } #item-chips[hidden], #item-box[hidden] { display: none; }
+/* The quick answers are one row that scrolls sideways, so the foot never grows past one row of them: the box holds on a
+   short screen with any font, and the conversation takes what is left. */
+#item-chips { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+#item-chips::-webkit-scrollbar { display: none; } /* a chip longer than the row: its first words, the whole in its title and the box */
+#item-chips .answer-pick { flex: none; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#item-chips[hidden], #item-box[hidden] { display: none; }
+body.low #item-title { -webkit-line-clamp: 1; } /* under 480px tall the header is the title's one line and its marks */
 #item-text { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; padding: 10px 16px; border: 1px solid var(--border);
   border-radius: 22px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; line-height: 22px; }
 #item-text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
