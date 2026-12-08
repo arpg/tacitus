@@ -314,7 +314,9 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
              "needs my attention", "need my attention", "needs attention",
              "inbox zero"},
     "drafting": {"draft*", "reply to", "respond to", "write to", "write back",
-                 "email to", "compose"},
+                 "email to", "compose",
+                 # a Teams chat message: the guide (teams-chat.md) rides on drafting
+                 "teams", "team's", "team’s", "teams chat", "teams message"},
     # Working documents reviewed as GitHub pull requests: anything that may
     # produce or revise one.
     "docreview": {"doc_review", "doc-review", "pull request", "review repo",
