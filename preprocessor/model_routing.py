@@ -606,7 +606,7 @@ def _signal(rec: dict) -> bool | None:
         return True
     err = str(rec.get("error") or "")
     if err.startswith(("no free request slot", "empty completion", "completion is not")) or \
-            (err.startswith("HTTP 4") and not err.startswith(("HTTP 408", "HTTP 429"))):
+            (err.startswith("HTTP 4") and not err.startswith(("HTTP 401", "HTTP 403", "HTTP 408", "HTTP 429"))):
         return None
     return False
 
@@ -646,13 +646,21 @@ def _ago(ts: str) -> str:
     return f"{secs / 86400:.0f} days"
 
 
+def _minutes(seconds: float) -> int:
+    return max(1, int(seconds // 60))
+
+
 def local_status(cfg: dict | None = None, *, verbose: bool = False) -> dict:
     """{"configured", "model", "reachable", "detail"}: the endpoint's state
-    from what the lanes already record (the request breaker and the last
-    call in calls.jsonl), with no call of its own. `reachable` is None
-    when nothing says either way. `detail` is plain words, or with
-    `verbose` the technical cause (the file, the secret, the last error).
-    `remote_llm.py ping` makes a live call."""
+    from what the lanes already record (the reload state, the request
+    breaker and the last call in calls.jsonl), with no call of its own.
+    `reachable` is None when nothing says either way. While the server
+    loads the model (remote_llm, "A reload") it is None with `loading`
+    true and `until`; loading answers past remote_llm.DOWN_AFTER_S are
+    False with `down_since`, the episode's start. `detail` is plain words,
+    or with `verbose` the technical cause (the file, the secret, the
+    server's answers, the last error). `remote_llm.py ping` makes a live
+    call."""
     cfg = _remote_cfg(cfg)
 
     def say(plain: str, tech: str) -> str:
@@ -667,22 +675,48 @@ def local_status(cfg: dict | None = None, *, verbose: bool = False) -> dict:
         out.update(reachable=False, detail=say(
             "Its access key is missing.", f"{remote_llm.SECRET_NAME} is not in the private secrets.env."))
         return out
+    now = remote_llm._clock()
+    load = remote_llm.reload_status(now)
+    words = remote_llm.FORM_WORDS.get(load.get("form") or "", "")
+    if load["state"] == "loading":
+        m = load["minutes"]
+        out.update(loading=True, until=load["until"], detail=say(
+            f"It is loading on its server and answers again in about {m} min.",
+            f"The server is loading the model: {words or 'loading'}; it began "
+            f"{_minutes(now - load['since'])} min ago, about {m} min left."))
+        return out
     breaker = remote_llm._breaker("")
-    if breaker is not None and breaker.is_open():
-        out.update(reachable=False, detail=say(
-            f"It failed several times in a row; {_brand.assistant()} tries it again in 15 minutes.",
-            "It failed several times in a row; calls pause for 15 minutes."))
+    paused = breaker is not None and breaker.is_open()
+    if load["state"] == "down":
+        n = _minutes(now - load["since"])
+        out.update(reachable=False, down_since=load["since"], detail=say(
+            f"It has not answered for {n} min."
+            + (f" {_brand.assistant()} tries it again in 15 minutes." if paused else ""),
+            f"Down for {n} min: {words or 'no answer'}, past a load's worth of time "
+            f"({remote_llm.DOWN_AFTER_S // 60} min)." + (" Calls pause for 15 minutes." if paused else "")))
         return out
     rec = _last_call(remote_llm.store_dir() / "calls.jsonl")
+    form_words = remote_llm.FORM_WORDS.get(str((rec or {}).get("form") or ""), "")
+    if paused:
+        out.update(reachable=False, detail=say(
+            f"It failed several times in a row; {_brand.assistant()} tries it again in 15 minutes.",
+            "It failed several times in a row; calls pause for 15 minutes."
+            + (f" The last failure: {form_words}." if form_words and rec and not rec.get("ok") else "")))
+        return out
     if rec is None:
         out["detail"] = say(f"{_brand.assistant()} has not used it yet.", "No call yet.")
     elif rec.get("ok"):
         out.update(reachable=True, detail=f"Answered {_ago(rec.get('ts'))} ago.")
+    elif rec.get("class") == "loading":
+        # A load no one asked about since: nothing says it is down.
+        out["detail"] = say(f"It was loading when last asked, {_ago(rec.get('ts'))} ago.",
+                            f"The last call, {_ago(rec.get('ts'))} ago, found it loading: {form_words}.")
     else:
         ago = _ago(rec.get("ts"))
         out.update(reachable=False, detail=say(
             f"It did not answer when last asked, {ago} ago.",
-            f"The last call failed {ago} ago: {str(rec.get('error') or '')[:120]}"))
+            f"The last call failed {ago} ago" + (f" ({form_words})" if form_words else "")
+            + f": {str(rec.get('error') or '')[:120]}"))
     return out
 
 

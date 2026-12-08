@@ -48,6 +48,11 @@ MAX_BODY = 8 * 1024 * 1024
 MAX_TOKENS_CAP = 8000
 DEFAULT_MAX_TOKENS = 4000
 UPSTREAM_TIMEOUT_S = 330
+# The answer while the server loads the model: 503 with `x-should-retry:
+# false`, which Claude Code and the Anthropic and OpenAI clients read as
+# "do not retry".
+LOADING_STATUS = 503
+NO_RETRY = {"x-should-retry": "false"}
 THINKING = os.environ.get("EA_TOOL_GATEWAY_THINKING", "") == "1"
 PURPOSE = "tool-gateway"
 
@@ -720,6 +725,13 @@ def answer(path: str, req: dict, *, chat=None, model: str = "") -> tuple[int, di
                                                temperature=temperature, chat=chat, var=var)
         except _rl.ModelOutputError:
             text, finish, usage = "", "stop", {}
+        except _rl.ModelLoadingError as e:
+            # The server is loading the model: a 503 the harness does not
+            # retry (LOADING_STATUS), so the turn ends now and the bot's
+            # fallback takes it, instead of the harness asking for minutes.
+            _log(f"loading: {e}")
+            return LOADING_STATUS, {"type": "error", "error": {
+                "type": "api_error", "message": str(e)[:1].upper() + str(e)[1:300] + "."}}, False
         except _rl.RemoteLLMError as e:
             return 502, {"type": "error", "error": {"type": "api_error", "message": str(e)[:300]}}, False
     names = {t["name"] for t in tools}
@@ -765,6 +777,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        if status == LOADING_STATUS:
+            for k, v in NO_RETRY.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 

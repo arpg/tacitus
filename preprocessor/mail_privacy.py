@@ -100,6 +100,8 @@ TICK_OVERLAP = timedelta(minutes=10)
 FIRST_LOOKBACK = timedelta(hours=1)
 TICK_CAP = 40
 RETRY_LIMIT = 3
+# The weekly report's reload line covers this many days.
+RELOAD_DAYS = 7
 SEEN_TTL = timedelta(days=40)
 REPLY_WINDOW = timedelta(days=3)
 COLD_MS = 60_000
@@ -402,7 +404,10 @@ def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = Non
             if rec is not None:
                 return _under_id(rec, msg), False
             rec = process(msg, graph=graph, cfg=cfg, chat=chat, **extra)
-            remote_llm.append(EXTRACTIONS, rec)
+            if not rec.get("loading"):
+                # A message met while the server loads the model has no
+                # record yet: the next reader asks again.
+                remote_llm.append(EXTRACTIONS, rec)
             return rec, True
     except _Busy:
         return None, False
@@ -916,6 +921,11 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
             rec["setup"] = fz.get("candidate", "")
         else:
             result, meta = extract(msg, model_body, cfg, chat=chat)
+    except remote_llm.ModelLoadingError as e:
+        # The server is loading the model: not this message's fault, so it
+        # costs no attempt (run_pass).
+        rec.update(status="error", error=str(e)[:300], loading=True)
+        return rec
     except remote_llm.RemoteLLMError as e:
         rec.update(status="error", error=str(e)[:300])
         return rec
@@ -964,7 +974,7 @@ def _received_since(graph, since: datetime) -> list[dict]:
 
 def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None,
              user: set[str], chat=None, log=print) -> dict:
-    counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0}
+    counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0, "loading": 0}
     done = 0
     for msg in msgs:
         if cap is not None and done >= cap:
@@ -985,6 +995,12 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
             state["seen"][key] = _iso(_now())
             counts["skipped"] += 1
             continue
+        if rec.get("loading"):
+            # The server is loading the model: the rest of the pass would
+            # only wait or skip too. The message keeps its attempts, and the
+            # next tick reads it.
+            counts["loading"] += 1
+            break
         done += 1
         counts[rec["status"]] += 1
         counts["kept"] += bool(kept_reason(rec))
@@ -1090,10 +1106,10 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                               user=user, chat=chat)
             if engaged:
                 counts["engaged_new"] = engaged
-            # A capped pass, or one that met a message another reader
-            # still held, leaves the clock where it was, so the next tick
-            # picks up the rest.
-            if counts["ok"] + counts["error"] < TICK_CAP and not counts["held"]:
+            # A capped pass, one that met a message another reader still
+            # held, or one the model's load stopped, leaves the clock where
+            # it was, so the next tick picks up the rest.
+            if counts["ok"] + counts["error"] < TICK_CAP and not counts["held"] and not counts["loading"]:
                 st["last_tick"] = _iso(now)
             save_state(st)
     except _Busy:
@@ -1151,7 +1167,7 @@ def backfill(days: int, *, graph=None, chat=None) -> dict:
                 st["last_tick"] = _iso(start)
             save_state(st)
             msgs = _received_since(graph, start - timedelta(days=days))
-            counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0}
+            counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0, "loading": 0}
             user = _user_addresses()
             for i in range(0, len(msgs), 25):
                 part = run_pass(msgs[i:i + 25], graph=graph, cfg=cfg, state=st, cap=None,
@@ -2858,7 +2874,14 @@ def measure(*, graph=None, now: datetime | None = None, with_mail: bool = True) 
     out["confidential_kinds"] = kinds
     out["tone_flags"] = sum(1 for r in ok if r["result"].get("tone"))
 
-    calls = [c for c in remote_llm.read("calls.jsonl") if c.get("purpose") == "mail-extract"]
+    all_calls = remote_llm.read("calls.jsonl")
+    # The model's reloads apart from its failures, the past week by day
+    # (remote_llm.reload_stats): counts and minutes only.
+    try:
+        out["reloads"] = remote_llm.reload_stats(all_calls, days=RELOAD_DAYS)
+    except Exception as e:
+        out["reloads"] = {"error": type(e).__name__}
+    calls = [c for c in all_calls if c.get("purpose") == "mail-extract"]
     lat = [c["latency_ms"] / 1000 for c in calls if c.get("ok") and c.get("latency_ms") is not None]
     out["calls"] = len(calls)
     out["call_errors"] = sum(1 for c in calls if not c.get("ok"))
@@ -3009,6 +3032,24 @@ def _switch_text(cfg: dict) -> str:
     return ", ".join(parts)
 
 
+def _reload_line(r: dict) -> str:
+    """The report's line on the model's reloads (remote_llm.reload_stats):
+    how many a day, the minutes lost to them, and the failures apart from
+    them. '' with no numbers."""
+    if not r or "reloads" not in r:
+        return ""
+    days = int(r.get("days") or RELOAD_DAYS)
+    per_day = ", ".join(f"{d[5:]} {v['reloads']}" for d, v in sorted((r.get("by_day") or {}).items())
+                        if v.get("reloads") or v.get("loading"))
+    line = (f"Own model reloads: {r['reloads']} in {days} days ({r['reloads'] / days:.1f} a day"
+            + (f"; {per_day}" if per_day else "") + f"), {round(r['lost_s'] / 60)} min lost to them, "
+            f"{r['loading']} answers while loading. Failures apart from reloads: {r['down'] + r['error']}")
+    if r.get("outages"):
+        n = int(r["outages"])
+        line += f" ({n} outage{'' if n == 1 else 's'}, {round(r['outage_s'] / 60)} min)"
+    return line + "."
+
+
 def summary_text(m: dict, s: dict, day_n: int, cfg: dict | None = None) -> str:
     """The report's lines. A line whose measure is not running (the
     briefing reduction outside `shadow`, the drafting A/B once the remote
@@ -3023,6 +3064,9 @@ def summary_text(m: dict, s: dict, day_n: int, cfg: dict | None = None) -> str:
     lines.append(
         f"Mail: {m['messages']} messages. {m['ok']} extracted, {m['errors']} errors. "
         f"Warm p95 {_fmt(m.get('latency_p95_s'))} s. {m.get('cold_starts', 0)} cold starts.")
+    reload_line = _reload_line(m.get("reloads") or {})
+    if reload_line:
+        lines.append(reload_line)
     kr = m.get("kept_by_reason") or {}
     kl = m.get("kept_by_level") or {}
     lines.append(

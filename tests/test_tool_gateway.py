@@ -4,6 +4,7 @@ fake upstream. Nothing reaches the network beyond loopback."""
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -205,6 +206,35 @@ def test_the_server_takes_the_token_only_and_streams_both_faces(served):
     p = owner_trust.private_dir() / gw.TOKEN_FILE
     assert p.read_text().strip() == tok and (p.stat().st_mode & 0o777) == 0o600
     assert gw.token() == tok
+
+
+def test_a_load_ends_the_turn_at_once_with_a_503_the_harness_does_not_retry(served, monkeypatch):
+    """While the server loads the model the gateway answers 503 with
+    `x-should-retry: false` and the plain words, so the harness stops at
+    once and the bot's own fallback takes the turn."""
+    srv, url, tok = served
+    asked = []
+
+    def loading(messages, **kw):
+        asked.append(1)
+        raise rl.ModelLoadingError(2e9 + 150, now=2e9, sent=False)
+    monkeypatch.setattr(srv.RequestHandlerClass, "chat", staticmethod(loading))
+    for path in ("/v1/messages", "/v1/chat/completions"):
+        req = urllib.request.Request(url + path, data=json.dumps({"model": "x", "messages": [
+            {"role": "user", "content": "hi"}]}).encode(), method="POST",
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=10)
+        assert err.value.code == gw.LOADING_STATUS == 503
+        assert err.value.headers.get("x-should-retry") == "false"
+        body = json.loads(err.value.read())
+        assert body["error"]["message"] == "Your own model is loading, about 3 minutes."
+    assert len(asked) == 2
+    # Any other upstream failure stays a 502 the harness may retry.
+    def down(messages, **kw):
+        raise rl.RemoteLLMError("circuit open after repeated failures")
+    status, _body, _s = gw.answer("/v1/messages", {"messages": [{"role": "user", "content": "hi"}]}, chat=down)
+    assert status == 502
 
 
 def test_env_names_the_gateway_and_turns_the_side_traffic_off(served, capsys):

@@ -87,6 +87,19 @@ CLI (as the owner):
                                   write one switch (validated, 0600, other keys kept)
     remote_llm.py status          switches, model, store sizes, last calls
     remote_llm.py ping            one tiny request; prints latency and model
+    remote_llm.py reloads [--days N]
+                                  reloads of the model apart from failures, from
+                                  the call log (counts), and the load in force
+
+A reload (the section "A reload" in the code): the server keeps one model
+loaded, and another user's request for a different one evicts ours. The
+next call makes the server load it again, about 3.5 minutes. The answers
+it gives meanwhile are classified `loading` and never count toward a
+breaker; one background caller waits for the load while the others skip or
+wait without asking, and an interactive caller gets ModelLoadingError at
+once, so its fallback runs. calls.jsonl records each failure's `class`
+(loading, down, error) and `form`, and the answer that ends a load its
+`reload_s`.
 """
 from __future__ import annotations
 
@@ -125,6 +138,48 @@ GHOST_DAYS = 7
 # A model the server has swapped out takes four to five minutes to answer
 # its first request; a warm one answers in seconds. One limit covers both.
 TIMEOUT_S = 330
+# A reload (the section "A reload" below). A load takes about LOAD_S
+# (218 s measured); the slowest first answer after a load took 287 s, so
+# LOAD_MAX_S. Loading answers for longer than DOWN_AFTER_S, two slow loads
+# back to back (a switch to another model in progress, then ours), mean
+# the server is down. The loader asks with a read timeout of
+# LOADER_TIMEOUT_S, so the first answer after a load is not cut off, and
+# waits at most that long in all.
+LOAD_S = 220
+LOAD_MAX_S = 300
+DOWN_AFTER_S = 2 * LOAD_MAX_S
+LOADER_TIMEOUT_S = LOAD_MAX_S + 30
+# A timeout or an unreachable switcher reads as a load when the last call
+# succeeded within this long (the model is evicted while the owner's lanes
+# sleep, so a quiet night's first call finds it gone).
+RECENT_OK_S = 24 * 3600
+# The loader's next ask after a loading answer with no hint of its own:
+# RETRY_FIRST_S, doubled on each answer of the same load, at most
+# RETRY_MAX_S.
+RETRY_FIRST_S = 20
+RETRY_MAX_S = 120
+# A job that finds another caller loading checks the state this often,
+# without a request, until the load ends or its wait does.
+POLL_S = 5.0
+# An episode with no answer for this long is forgotten: the next loading
+# answer starts a new one.
+STALE_S = 3600
+# A success writes the state only when the last one it wrote is older.
+OK_WRITE_S = 60
+MAX_LOAD_TRIES = 12
+RELOAD_FILE = "reload-state.json"
+RELOAD_LOCK = "reload-state.lock"
+LOADER_LOCK = "loader.lock"
+INTERACTIVE = "interactive"
+BACKGROUND = "background"
+# Purposes someone waits on whatever the process: the chat lane on the
+# local tier (the tool gateway), the spoken commute, a question or an
+# image read inside a turn. The chat bot's small jobs (`chat-*`) are
+# interactive in the bot's process and ticks in a cron lane's.
+INTERACTIVE_PURPOSES = ("tool-gateway", "commute", "mail-ask", "mail-image")
+# Frequent ticks: one that finds another caller loading skips; it runs
+# again in minutes.
+TICK_PURPOSES = ("mail-tag", "mail-extract", "mail-tune", "chat-")
 # Requests in flight at once, across every process (the live tick, the
 # scheduling agent, tuning runs). vLLM batches concurrent requests on the
 # GPU, so a few at a time cost the server little; a caller beyond the
@@ -154,6 +209,29 @@ class ModelOutputError(RemoteLLMError):
 class NoSlotError(RemoteLLMError):
     """Every request slot stayed taken for the caller's whole wait. Says
     nothing about the server, so it never counts toward the breaker."""
+
+
+class ModelLoadingError(RemoteLLMError):
+    """The server is loading the model (the section "A reload" below):
+    the caller gets this at once, or after its share of the wait, and its
+    own fallback runs. Never counts toward the breaker. `until` is about
+    when the model answers again (epoch seconds), `sent` whether this call
+    sent a request at all."""
+
+    def __init__(self, until: float, *, now: float, form: str = "", sent: bool = False):
+        self.until, self.form, self.sent = float(until or 0), form, sent
+        self.minutes = loading_minutes(self.until, now)
+        super().__init__(loading_line(self.minutes))
+
+
+def loading_minutes(until: float, now: float) -> int:
+    """Whole minutes until `until`, at least one."""
+    return max(1, int(-(-max(0.0, float(until or 0) - now) // 60)))
+
+
+def loading_line(minutes: int) -> str:
+    """The plain words of a load: what an interactive caller passes on."""
+    return f"your own model is loading, about {minutes} minute{'' if minutes == 1 else 's'}"
 
 
 # ── config ────────────────────────────────────────────────────────────
@@ -546,6 +624,458 @@ def purge(names: list[str] | None = None) -> list[str]:
     return removed
 
 
+# ── a reload: the server loading the model ────────────────────────────
+#
+# The server keeps one model loaded. When another user asks it for a
+# different one, ours is evicted, and our next call makes the server load
+# it again (about LOAD_S). While it loads, the server answers in a few ways
+# (classify): a 503 that the backend was reloaded N seconds ago and will
+# not be reloaded again for M seconds, a 503 that a switch is already in
+# progress, a 503 that the model switcher cannot be reached, a read
+# timeout, now and then a 500. Those are `loading` and never count toward a
+# breaker. The same answers for longer than DOWN_AFTER_S, a refused
+# connection, an endpoint whose name does not resolve and a refused key
+# are `down`; anything else is an ordinary `error`. Both count, as before.
+#
+# The episode lives in <store>/RELOAD_FILE: since when, until about when
+# (the server's hint), the form of the last answer. A background caller
+# (call_lane) lets one process do the waiting: the loader, who holds
+# <store>/LOADER_LOCK, sleeps until the estimate and asks again with a read
+# timeout long enough for the first answer after a load; a tick that finds
+# a loader at work skips without a request, and a job waits for the
+# loader's outcome without one. An interactive caller never waits: it gets
+# ModelLoadingError at once, and its own fallback runs.
+
+_clock = time.time
+_sleep = time.sleep
+
+_RELOADED_RE = re.compile(r"was reloaded (\d+)\s*s ago; not reloading again for (\d+)\s*s", re.I)
+_SWITCHING_RE = re.compile(r"switch is already in progress|retry shortly", re.I)
+_SWITCHER_RE = re.compile(r"model-switcher (?:unreachable|could not make)", re.I)
+_TIMEOUT_RE = re.compile(r"timed out|timeout", re.I)
+_REFUSED_RE = re.compile(r"connection refused|errno 111\b|errno 61\b", re.I)
+_DNS_RE = re.compile(r"name or service not known|temporary failure in name resolution|"
+                     r"nodename nor servname|errno -[235]\b|getaddrinfo failed", re.I)
+# A 5xx from the gateway whose backend dropped the connection: the model
+# behind it being swapped.
+_CONNECTION_RE = re.compile(r"connection error|connecterror|connection reset|server disconnected", re.I)
+
+# The forms, in words for the light's detail line.
+FORM_WORDS = {
+    "reloaded": "the server answered that it is loading the model",
+    "switching": "the server answered that a model switch is in progress",
+    "switcher": "the server could not reach its model switcher",
+    "timeout": "no answer in time",
+    "connection": "the server lost its connection to the model (HTTP 5xx)",
+    "server-error": "a server error (HTTP 5xx)",
+    "refused": "the server refused the connection",
+    "dns": "the server's name does not resolve",
+    "auth": "the server refused the key (HTTP 401 or 403)",
+    "other": "another error",
+}
+LOADING_FORMS = ("reloaded", "switching")
+# Loading when the state says a load is likely: a live episode, a load
+# just seen, or (all but the last) a recent success.
+MAYBE_LOADING = ("switcher", "timeout", "connection", "server-error")
+
+
+def error_form(error: str) -> tuple[str, tuple[int, int] | None]:
+    """(form, hint) of one failed call's error text: the hint is (N, M) of
+    "reloaded N s ago; not reloading again for M s", else None."""
+    text = str(error or "")
+    m = _RELOADED_RE.search(text)
+    if m:
+        return "reloaded", (int(m.group(1)), int(m.group(2)))
+    if _SWITCHING_RE.search(text):
+        return "switching", None
+    if _SWITCHER_RE.search(text):
+        return "switcher", None
+    code = re.match(r"HTTP (\d{3})", text)
+    if code and code.group(1) in ("401", "403"):
+        return "auth", None
+    if (code and code.group(1).startswith("5")) or text.startswith("server error"):
+        return ("connection" if _CONNECTION_RE.search(text) else "server-error"), None
+    if _REFUSED_RE.search(text):
+        return "refused", None
+    if _DNS_RE.search(text):
+        return "dns", None
+    if _TIMEOUT_RE.search(text):
+        return "timeout", None
+    return "other", None
+
+
+def _num(value) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _clean_state(raw) -> dict:
+    """The fields of a reload state with the types this module writes."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for k in ("last_ok", "last_bad", "last_load"):
+        if _num(raw.get(k)) is not None:
+            out[k] = _num(raw[k])
+    ep = raw.get("episode")
+    if isinstance(ep, dict) and _num(ep.get("since")) is not None:
+        clean = {k: _num(ep.get(k)) for k in ("since", "until", "seen") if _num(ep.get(k)) is not None}
+        clean.update({k: int(ep.get(k)) for k in ("answers", "skips") if _num(ep.get(k)) is not None})
+        if isinstance(ep.get("form"), str) and ep["form"] in FORM_WORDS:
+            clean["form"] = ep["form"]
+        out["episode"] = clean
+    return out
+
+
+def reload_state() -> dict:
+    """The reload state ({} when there is none or it cannot be read)."""
+    try:
+        return _clean_state(json.loads(_owner_trust.read_owner_file(store_dir() / RELOAD_FILE)))
+    except Exception:
+        return {}
+
+
+def _edit_reload(fn) -> dict:
+    """Read, change (fn(state)) and write the reload state under its lock.
+    Never raises: the state is a help, never a reason for a call to fail."""
+    fd = None
+    try:
+        fd = os.open(store_dir() / RELOAD_LOCK,
+                     os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        st = reload_state()
+        fn(st)
+        _owner_trust.write_owner_file(store_dir() / RELOAD_FILE,
+                                      (json.dumps(st) + "\n").encode(), mode=0o600)
+        return st
+    except Exception as e:
+        print(f"remote_llm: the reload state was not written: {str(e)[:120]}", file=sys.stderr)
+        return {}
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def live_episode(st: dict, now: float) -> dict | None:
+    """The load in progress, or None. A load no one followed up (no answer
+    for DOWN_AFTER_S past its estimate, its answers all within
+    DOWN_AFTER_S) is over: the next loading answer starts a new one. One
+    whose answers went on past DOWN_AFTER_S (the server down) lasts until a
+    success, or STALE_S without any answer."""
+    ep = st.get("episode")
+    if not ep:
+        return None
+    since = ep["since"]
+    seen = ep.get("seen") or since
+    if seen - since > DOWN_AFTER_S:
+        return None if now - seen > STALE_S else ep
+    return None if now - max(seen, ep.get("until") or since) > DOWN_AFTER_S else ep
+
+
+def _down(ep: dict, now: float) -> bool:
+    return now - ep["since"] > DOWN_AFTER_S
+
+
+def classify(error: str, st: dict | None = None, now: float | None = None) -> tuple[str, str, tuple | None]:
+    """(class, form, hint) of a failed call: class `loading`, `down` or
+    `error` (the section "A reload"), from the error text and the reload
+    state as it stood before this answer."""
+    st = st if st is not None else reload_state()
+    now = _clock() if now is None else now
+    form, hint = error_form(error)
+    ep = live_episode(st, now)
+    young = ep is not None and not _down(ep, now)
+    if form in ("refused", "dns", "auth"):
+        return "down", form, hint
+    if form not in LOADING_FORMS + MAYBE_LOADING:
+        return "error", form, hint
+    if ep is not None and not young:
+        return "down", form, hint
+    if form in LOADING_FORMS or young:
+        return "loading", form, hint
+    load_seen = (st.get("last_load") or 0) > now - LOAD_MAX_S
+    if load_seen:
+        return "loading", form, hint
+    if form == "server-error":
+        return "error", form, hint
+    last_ok = st.get("last_ok") or 0
+    if last_ok > now - RECENT_OK_S and last_ok >= (st.get("last_bad") or 0):
+        return "loading", form, hint
+    return "down", form, hint
+
+
+def _estimate(form: str, hint, ep: dict, now: float) -> float:
+    """About when the model answers again, from the server's hint and the
+    episode so far."""
+    step = min(RETRY_MAX_S, RETRY_FIRST_S * 2 ** max(0, int(ep.get("answers") or 1) - 1))
+    if form == "reloaded" and hint:
+        return now + min(LOAD_MAX_S, max(step, LOAD_S - hint[0]))
+    return max(now + step, ep["since"] + LOAD_S)
+
+
+def apply_failure(st: dict, error: str, now: float, started: float | None = None) -> tuple[str, str]:
+    """Classify a failed call against the state `st` and change it in
+    place: a loading answer opens or moves the episode, another failure
+    marks last_bad (and moves a live episode's last answer). Returns
+    (class, form)."""
+    cls, form, hint = classify(error, st, now)
+    ep = live_episode(st, now)
+    if cls == "loading":
+        if ep is None:
+            since = now - hint[0] if form == "reloaded" and hint else \
+                (started or now) if form == "timeout" else now
+            ep = {"since": since, "answers": 0, "skips": 0}
+        ep["answers"] = int(ep.get("answers") or 0) + 1
+        ep["seen"], ep["form"] = now, form
+        ep["until"] = _estimate(form, hint, ep, now)
+        st["episode"] = ep
+        return cls, form
+    st["last_bad"] = now
+    if ep is not None:
+        ep["seen"], ep["form"] = now, form
+        st["episode"] = ep
+    else:
+        st.pop("episode", None)
+    return cls, form
+
+
+def apply_ok(st: dict, now: float, started: float | None = None) -> dict:
+    """An answer from the server (its request sent at `started`), on the
+    state `st` in place: the episode, if any, is over. Returns, when this
+    answer ended one, {"reload_s" or "outage_s", "reload_answers",
+    "reload_skips"}, else {}. An episode whose answers went on past
+    DOWN_AFTER_S was an outage, its length up to this answer. A load is
+    its time lost: up to this answer when the answer was asked for near the
+    estimate, else up to the estimate (no one asked meanwhile)."""
+    got: dict = {}
+    ep = live_episode(st, now)
+    st.pop("episode", None)
+    if ep:
+        since = ep["since"]
+        seen, until = ep.get("seen") or since, ep.get("until") or since
+        got.update(reload_answers=int(ep.get("answers") or 0), reload_skips=int(ep.get("skips") or 0))
+        if seen - since > DOWN_AFTER_S:
+            got["outage_s"] = int(round(now - since))
+        else:
+            asked = started if started is not None else now
+            end = now if asked <= max(until, seen) + RETRY_MAX_S else max(until, seen)
+            got["reload_s"] = int(round(max(0.0, min(end, now) - since)))
+            st["last_load"] = now
+    st["last_ok"] = now
+    return got
+
+
+def _note_failure(error: str, *, started: float) -> tuple[str, str]:
+    """apply_failure on the stored state. Returns (class, form)."""
+    now = _clock()
+    got = {"v": ("error", error_form(error)[0])}
+    _edit_reload(lambda st: got.update(v=apply_failure(st, error, now, started)))
+    return got["v"]
+
+
+def _note_ok(started: float | None = None) -> dict:
+    """apply_ok on the stored state; no write when there is no episode and
+    the last success it records is recent."""
+    now = _clock()
+    st = reload_state()
+    if not st.get("episode") and (st.get("last_ok") or 0) > now - OK_WRITE_S:
+        return {}
+    got: dict = {}
+    _edit_reload(lambda st: got.update(apply_ok(st, now, started)))
+    return got
+
+
+def _note_skip() -> None:
+    def edit(st):
+        ep = st.get("episode")
+        if ep:
+            ep["skips"] = int(ep.get("skips") or 0) + 1
+    _edit_reload(edit)
+
+
+def reload_status(now: float | None = None) -> dict:
+    """The load in force, for the light and the bot: {"state": "loading" |
+    "down" | "", "since", "until", "minutes", "form"}. `down`: loading
+    answers for longer than DOWN_AFTER_S."""
+    now = _clock() if now is None else now
+    ep = live_episode(reload_state(), now)
+    if ep is None:
+        return {"state": ""}
+    until = ep.get("until") or now
+    return {"state": "down" if _down(ep, now) else "loading", "since": ep["since"], "until": until,
+            "minutes": loading_minutes(until, now), "form": ep.get("form") or ""}
+
+
+def _rec_times(rec: dict) -> tuple[float, float] | None:
+    """(start, end) epoch seconds of a call record, or None."""
+    try:
+        start = datetime.fromisoformat(str(rec.get("ts") or "")).timestamp()
+    except ValueError:
+        return None
+    return start, start + (_num(rec.get("latency_ms")) or 0) / 1000
+
+
+def replay(records: list[dict]) -> list[dict]:
+    """The call records in the order their answers came, each with the
+    `class` and `form` it has or (a record from before the
+    classification) would have had, and `reload_s` on the answer that
+    ended a load. A record that says nothing about the server (a full
+    queue, a bad request) is left out."""
+    rows = []
+    for rec in records:
+        times = _rec_times(rec) if isinstance(rec, dict) else None
+        if times is None:
+            continue
+        err = str(rec.get("error") or "")
+        if not rec.get("ok") and (err.startswith(("no free request slot", "circuit open"))
+                                  or _client_fault(RemoteLLMError(err))):
+            continue
+        rows.append((times[1], times[0], rec))
+    rows.sort(key=lambda r: r[0])
+    st: dict = {}
+    out = []
+    for end, start, rec in rows:
+        err = str(rec.get("error") or "")
+        row = {"ts": rec.get("ts"), "end": end, "purpose": rec.get("purpose") or "", "ok": bool(rec.get("ok"))}
+        if rec.get("ok") or err.startswith("empty completion"):
+            got = apply_ok(st, end, start)
+            for k in ("reload_s", "outage_s"):
+                if _num(rec.get(k)) is not None:
+                    row[k] = int(rec[k])
+            if got and not ("reload_s" in row or "outage_s" in row):
+                row.update({k: v for k, v in got.items() if k in ("reload_s", "outage_s")})
+        else:
+            cls, form = apply_failure(st, err, end, start)
+            row["class"] = rec.get("class") if rec.get("class") in ("loading", "down", "error") else cls
+            row["form"] = rec.get("form") if rec.get("form") in FORM_WORDS else form
+        out.append(row)
+    return out
+
+
+def reload_stats(records: list[dict] | None = None, *, days: int = 7, now: float | None = None) -> dict:
+    """Reloads apart from failures over the last `days`, counts only:
+    {"days", "reloads", "lost_s", "outages", "outage_s", "loading", "down",
+     "error", "by_day": {YYYY-MM-DD: the same counts}}. `loading`, `down`
+    and `error` count failed calls by class; a reload is a load that ended
+    in an answer (apply_ok: its time lost), an outage an episode that went
+    on past DOWN_AFTER_S."""
+    now = _clock() if now is None else now
+    records = records if records is not None else read("calls.jsonl")
+    lo = now - days * 86400
+    keys = ("reloads", "lost_s", "outages", "outage_s", "loading", "down", "error")
+    out: dict = {"days": days, **{k: 0 for k in keys}, "by_day": {}}
+    for row in replay(records):
+        if row["end"] < lo or row["end"] > now + 60:
+            continue
+        day = datetime.fromtimestamp(row["end"]).astimezone().date().isoformat()
+        d = out["by_day"].setdefault(day, {k: 0 for k in keys})
+        for t in (out, d):
+            if row.get("reload_s") is not None:
+                t["reloads"] += 1
+                t["lost_s"] += int(row["reload_s"])
+            elif row.get("outage_s") is not None:
+                t["outages"] += 1
+                t["outage_s"] += int(row["outage_s"])
+            elif not row["ok"]:
+                t[row["class"]] += 1
+    return out
+
+
+def call_lane(purpose: str, wait: bool | None = None) -> str:
+    """INTERACTIVE when someone waits on the answer, else BACKGROUND: `wait`
+    when the caller says (True: background), a purpose in
+    INTERACTIVE_PURPOSES, else the process's lane (retry_policy.graph_lane:
+    a chat turn's CLIs and the mediator's children for them are
+    interactive, cron lanes background)."""
+    if wait is not None:
+        return BACKGROUND if wait else INTERACTIVE
+    if str(purpose or "").startswith(INTERACTIVE_PURPOSES):
+        return INTERACTIVE
+    try:
+        try:
+            import retry_policy
+        except ModuleNotFoundError:
+            from preprocessor import retry_policy
+        return INTERACTIVE if retry_policy.graph_lane() == retry_policy.INTERACTIVE else BACKGROUND
+    except Exception:
+        return BACKGROUND
+
+
+def _take_loader() -> int | None:
+    """The loader's lock, or None when another caller holds it."""
+    fd = os.open(store_dir() / LOADER_LOCK,
+                 os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except BlockingIOError:
+        os.close(fd)
+        return None
+
+
+def _let_go(fd: int | None) -> None:
+    if fd is None:
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _loader_busy() -> bool:
+    fd = _take_loader()
+    _let_go(fd)
+    return fd is None
+
+
+def _loading_error(ep: dict | None, now: float, *, sent: bool) -> ModelLoadingError:
+    ep = ep or {}
+    return ModelLoadingError(ep.get("until") or now + RETRY_FIRST_S, now=now, form=ep.get("form") or "",
+                             sent=sent)
+
+
+def _await_loader(deadline: float) -> int | None:
+    """A job's wait while another caller loads: no request, a look at the
+    state every POLL_S. Returns None once the load is over (or turned
+    down), the loader's lock when the loader let go of it with the load
+    still on, and raises ModelLoadingError at the deadline."""
+    while True:
+        _sleep(POLL_S)
+        now = _clock()
+        ep = live_episode(reload_state(), now)
+        if ep is None or _down(ep, now):
+            return None
+        fd = _take_loader()
+        if fd is not None:
+            return fd
+        if now >= deadline:
+            _note_skip()
+            raise _loading_error(ep, now, sent=False)
+
+
+def _gate(lane: str, purpose: str) -> int | None:
+    """Before a call, while a load is on: an interactive caller gets
+    ModelLoadingError (unless the estimate passed and no one is loading,
+    when its call is the probe), a background one becomes the loader
+    (returns the lock), or skips (a tick) or waits for the loader (a job).
+    None: call as usual."""
+    now = _clock()
+    ep = live_episode(reload_state(), now)
+    if ep is None or _down(ep, now):
+        return None
+    if lane == INTERACTIVE:
+        if now < (ep.get("until") or 0) or _loader_busy():
+            _note_skip()
+            raise _loading_error(ep, now, sent=False)
+        return None
+    fd = _take_loader()
+    if fd is not None:
+        return fd
+    if purpose.startswith(TICK_PURPOSES):
+        _note_skip()
+        raise _loading_error(ep, now, sent=False)
+    return _await_loader(now + LOADER_TIMEOUT_S)
+
+
 # ── the client ────────────────────────────────────────────────────────
 
 def _breaker(purpose: str = ""):
@@ -622,8 +1152,11 @@ def _post(url: str, key: str, payload: dict, timeout: float, opener=None) -> dic
 
 
 def _client_fault(e: Exception) -> bool:
+    """A 4xx answer this caller caused (a bad request), which says nothing
+    about the server. A refused key (401, 403) is the server down for every
+    caller, and too-many-requests (408, 429) is the server's own state."""
     m = re.match(r"HTTP (\d{3})", str(e))
-    return bool(m) and m.group(1).startswith("4") and m.group(1) not in ("408", "429")
+    return bool(m) and m.group(1).startswith("4") and m.group(1) not in ("401", "403", "408", "429")
 
 
 def _acquire_slot(n: int, wait_s: float | None = None) -> int:
@@ -660,18 +1193,27 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
          timeout: float = TIMEOUT_S, cfg: dict | None = None, opener=None,
          model: str | None = None, thinking: bool = False,
          temperature: float = 0.0, n: int = 1, sampling: dict | None = None,
-         slot_wait: float | None = None) -> dict:
+         slot_wait: float | None = None, wait: bool | None = None) -> dict:
     """One chat completion. Returns {"content", "contents", "usage",
     "latency_ms", "model"}. With `schema`, the server constrains the reply
     to that JSON schema. `model` overrides the configured one for this call
-    (the tuning harness compares models); thinking is off and temperature 0
-    unless asked. `n` asks for that many answers in one request
-    (`contents`). Raises RemoteLLMError.
+    (the tuning harness compares models; on a server that holds one model a
+    request for another evicts ours for every caller); thinking is off and
+    temperature 0 unless asked. `n` asks for that many answers in one
+    request (`contents`). Raises RemoteLLMError.
 
     At most max_parallel() requests are in flight across all processes;
     a caller beyond that waits for a slot. `slot_wait` bounds that wait
     (NoSlotError past it); a `chat-*` purpose defaults to CHAT_SLOT_WAIT_S,
-    every other purpose waits as long as it takes."""
+    every other purpose waits as long as it takes.
+
+    While the server loads the model (the section "A reload"), `wait`
+    says what this caller does: True a background lane's (it may be the
+    one loader, a tick skips while another loads, a job waits for it),
+    False an interactive one's (ModelLoadingError at once, so its fallback
+    runs); None reads it from the purpose and the process (call_lane). The
+    loader's request gets a read timeout of up to LOADER_TIMEOUT_S, so the
+    first answer after a load is not cut off. A `ping` always asks."""
     if not _owner():
         raise RemoteLLMError("the remote endpoint is used by owner processes only")
     cfg = cfg if cfg is not None else config()
@@ -703,13 +1245,66 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
     if schema is not None:
         payload["response_format"] = {"type": "json_schema", "json_schema": {
             "name": schema_name, "schema": schema, "strict": True}}
-
-    prompt_chars = sum(_content_chars(m.get("content")) for m in messages)
-    rec = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"),
-           "purpose": purpose, "model": use_model, "prompt_chars": prompt_chars}
-    waited = time.monotonic()
     if slot_wait is None and purpose.startswith("chat-"):
         slot_wait = CHAT_SLOT_WAIT_S
+
+    def attempt(read_timeout: float) -> dict:
+        return _attempt(messages, payload, purpose=purpose, use_model=use_model, cfg=cfg, key=key,
+                        timeout=read_timeout, opener=opener, slot_wait=slot_wait, breaker=breaker)
+
+    lane = call_lane(purpose, wait)
+    loader = None
+    try:
+        if purpose != "ping":
+            loader = _gate(lane, purpose)
+        deadline = None
+        for _try in range(MAX_LOAD_TRIES):
+            read_timeout = timeout
+            if loader is not None:
+                # The loader: wait until about when the model is up, then
+                # ask with a read timeout the first answer after a load fits.
+                now = _clock()
+                ep = live_episode(reload_state(), now)
+                if ep is not None and not _down(ep, now):
+                    if deadline is None:
+                        deadline = min(now + LOADER_TIMEOUT_S, ep["since"] + DOWN_AFTER_S)
+                    wake = min(ep.get("until") or now, deadline)
+                    if wake > now:
+                        _sleep(wake - now)
+                        now = _clock()
+                    if now >= deadline:
+                        raise _loading_error(live_episode(reload_state(), now), now, sent=_try > 0)
+                    read_timeout = max(timeout, LOADER_TIMEOUT_S)
+            try:
+                return attempt(read_timeout)
+            except RemoteLLMError as e:
+                if getattr(e, "load_class", "") != "loading" or purpose == "ping":
+                    raise
+                now = _clock()
+                ep = live_episode(reload_state(), now)
+                if lane == INTERACTIVE:
+                    raise _loading_error(ep, now, sent=True) from None
+                if loader is None:
+                    loader = _take_loader()
+                    if loader is None:
+                        if purpose.startswith(TICK_PURPOSES):
+                            raise _loading_error(ep, now, sent=True) from None
+                        loader = _await_loader(now + LOADER_TIMEOUT_S)
+        raise _loading_error(live_episode(reload_state(), _clock()), _clock(), sent=True)
+    finally:
+        _let_go(loader)
+
+
+def _attempt(messages: list[dict], payload: dict, *, purpose: str, use_model: str, cfg: dict,
+             key: str, timeout: float, opener, slot_wait: float | None, breaker) -> dict:
+    """One request: a slot, the post, the answer checked, the call record,
+    the breaker and the reload state. A failure the server caused carries
+    `load_class` and `load_form` (classify) on the RemoteLLMError it
+    raises; only `down` and `error` count toward the breaker."""
+    prompt_chars = sum(_content_chars(m.get("content")) for m in messages)
+    rec = {"ts": datetime.fromtimestamp(_clock()).astimezone().isoformat(timespec="seconds"),
+           "purpose": purpose, "model": use_model, "prompt_chars": prompt_chars}
+    waited = time.monotonic()
     try:
         lock_fd = _acquire_slot(max_parallel(cfg), slot_wait)
     except NoSlotError as e:
@@ -719,7 +1314,8 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
         raise
     try:
         rec["queue_ms"] = int((time.monotonic() - waited) * 1000)
-        t0 = time.monotonic()
+        rec["ts"] = datetime.fromtimestamp(_clock()).astimezone().isoformat(timespec="seconds")
+        started = _clock()
         try:
             data = _post(cfg["endpoint"] + "/chat/completions", key, payload,
                          timeout, opener=opener)
@@ -736,14 +1332,22 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
             if not content.strip():
                 raise ModelOutputError(f"empty completion (finish: {choice.get('finish_reason')})")
         except RemoteLLMError as e:
-            rec.update(ok=False, error=str(e)[:300],
-                       latency_ms=int((time.monotonic() - t0) * 1000))
+            rec.update(ok=False, error=str(e)[:300], latency_ms=int((_clock() - started) * 1000))
+            # An empty completion is the model's answer: the server is up.
+            # A bad request (4xx other than a refused key or too-many-
+            # requests) is this caller's fault, not the endpoint's. Neither
+            # counts toward the breaker, nor does a loading answer.
+            counts = not isinstance(e, ModelOutputError) and not _client_fault(e)
+            if isinstance(e, ModelOutputError):
+                _note_ok(started)
+            elif counts:
+                cls, form = _note_failure(str(e), started=started)
+                rec.update({"class": cls, "form": form})
+                e.load_class, e.load_form = cls, form
+                counts = cls != "loading"
             _log_call(rec)
             _work_record(messages, payload, rec, timeout=timeout)
-            # A bad request (4xx other than too-many-requests) is this
-            # caller's fault, not the endpoint's: it does not count
-            # toward opening the breaker.
-            if breaker is not None and not isinstance(e, ModelOutputError) and not _client_fault(e):
+            if breaker is not None and counts:
                 breaker.record_failure(str(e))
             raise
     finally:
@@ -752,12 +1356,15 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
         finally:
             os.close(lock_fd)
 
-    latency_ms = int((time.monotonic() - t0) * 1000)
+    latency_ms = int((_clock() - started) * 1000)
     usage = data.get("usage") or {}
     rec.update(ok=True, latency_ms=latency_ms,
                prompt_tokens=usage.get("prompt_tokens"),
                completion_tokens=usage.get("completion_tokens"),
                finish=choice.get("finish_reason"))
+    # The answer that ends a load carries how long the load cost (the
+    # weekly report's reloads and time lost).
+    rec.update(_note_ok(started))
     _log_call(rec)
     _work_record(messages, payload, rec, timeout=timeout, contents=contents, usage=usage)
     if breaker is not None:
@@ -1009,7 +1616,12 @@ def main(argv=None) -> int:
                     help="set a cutover value (mail sealed, scheduling enforce) without a GO")
     sub.add_parser("status")
     sub.add_parser("ping")
+    rp = sub.add_parser("reloads", help="reloads of the model apart from failures, from the call log (counts)")
+    rp.add_argument("--days", type=int, default=7)
     a = ap.parse_args(argv)
+    if a.cmd == "reloads":
+        print(json.dumps({**reload_stats(days=max(1, a.days)), "now": reload_status()}, indent=2))
+        return 0
     if a.cmd == "switches":
         print(json.dumps(switches(), indent=2))
         return 0
@@ -1038,7 +1650,8 @@ def main(argv=None) -> int:
         res = chat([{"role": "user", "content": "Reply with the single word: ready"}],
                    purpose="ping", max_tokens=20)
     except RemoteLLMError as e:
-        print(f"ping failed: {e}", file=sys.stderr)
+        cls = getattr(e, "load_class", "")
+        print(f"ping failed{f' ({cls}: {e.load_form})' if cls else ''}: {e}", file=sys.stderr)
         return 1
     print(json.dumps({"model": res["model"], "latency_ms": res["latency_ms"],
                       "reply": res["content"].strip()[:40]}))
