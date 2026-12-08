@@ -80,6 +80,19 @@ def test_one_line_folds_and_cuts_with_a_marker():
     assert CT.field_limit("Subject") == CT.FIELD_CHARS
 
 
+def test_short_text_for_a_person_is_cut_on_a_word_with_an_ellipsis_never_the_marker():
+    """What a person reads beside a card (a project's name, a line on Home,
+    a status line, a push) is whole when it fits, else cut on a word with an
+    ellipsis; a marker from a cut upstream becomes the ellipsis too."""
+    name = "Seeing through drifting snow at the ridge station on the long made-up survey"
+    assert CT.short(name, 120) == name
+    assert CT.short(name, 40) == "Seeing through drifting snow at the…"
+    assert CT.short("x" * 90, 40) == "x" * 39 + "…"
+    assert CT.short(CT.one_line(name, 48), 60) == "Seeing through…"  # 48 keeps 16 letters, then the marker
+    assert "more characters" not in CT.short(CT.one_line(name, 48), 60)
+    assert CT.short("pay‮etad", 40) == "pay[U+202E]etad"  # cleaned as one_line is
+
+
 def test_an_inert_value_cannot_close_its_own_span():
     span = CT.inert("a\ue001b\ue000c")
     assert span.count(CT.INERT_OPEN) == 1 and span.count(CT.INERT_CLOSE) == 1

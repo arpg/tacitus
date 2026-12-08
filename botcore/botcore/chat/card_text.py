@@ -15,7 +15,10 @@ place that makes such text inert.
   newlines.
 - `one_line` cleans, folds every run of white space (newlines included)
   into one space, and cuts at `limit` characters with a visible marker
-  naming how much was cut.
+  naming how much was cut: for a card's own fields and for text a model
+  reads.
+- `short` is the same for what a person reads beside a card (a name, a
+  line on Home, a status line, a push): cut on a word, with an ellipsis.
 - `inert` wraps `one_line`'s result in two private-use sentinels. A card
   builder puts it around each model or mail value it writes into card
   markup (a plugin template, a proposal line, a commit subject). The
@@ -121,6 +124,28 @@ def one_line(text, limit: int = FIELD_CHARS, keep_inert: bool = False) -> str:
             head += INERT_CLOSE
         return head + " " + CUT_MARK.format(n=len(flat) - keep)
     return flat
+
+
+def short(text, limit: int = 120) -> str:
+    """`text` cleaned and on one line for a person to read beside a card (a
+    project's name, a title, a line on Home, a status line, a push): whole
+    when it fits, else cut on the last word before `limit` and ended with
+    an ellipsis. one_line's marker is for a card's own fields and for text
+    a model reads; a person never sees it here. A marker already in the
+    text (a value cut upstream) becomes the ellipsis too."""
+    flat = " ".join(clean(text).split())
+    marked = CUT_RE.search(flat)
+    if marked:  # the cut upstream fell anywhere: the last word may be part of one
+        flat = flat[:marked.start()].rstrip()
+        flat = flat[:flat.rfind(" ")] if " " in flat else flat
+        if len(flat) < limit or not limit:
+            return flat.rstrip(" ,;:-") + "…"
+    if not limit or len(flat) <= limit:
+        return flat
+    cut = flat[:max(1, min(len(flat), limit - 1))]
+    if len(flat) > limit - 1 and " " in cut[limit // 2:]:
+        cut = cut[:cut.rfind(" ")]
+    return cut.rstrip(" ,;:-") + "…"
 
 
 def was_cut(text: str) -> bool:

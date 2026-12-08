@@ -274,16 +274,36 @@ def test_a_question_with_no_reply_behind_it_is_answered_in_a_conversation():
     assert it["brief"]["asked"] == ""  # the question is the title
 
 
-def test_a_request_opens_in_action_requests_and_carries_no_token():
-    it = I.item(F.sources(), "request:w41")
+def test_a_request_opens_with_its_card_in_place_and_carries_no_token():
+    """A request's item carries its own block (`req`, as Action requests
+    gives it), so the app draws the card in the item whatever list it holds.
+    The briefing says only what the card does not: no line that repeats the
+    card or the head, no project line (the head's tag), no "today"; one line
+    on its button. No deeper briefing beside the card. Open is there for an
+    app that cannot draw the card, and its link names the card's thread."""
+    src = F.sources()
+    it = I.item(src, "request:w41")
     assert ids(it) == ["open"] and it["goto"] == "#/dm/tw41/w41"
-    assert it["brief"]["what"] == "Send email: Re: Lab budget, to Pat Example."
-    assert it["brief"]["due"] == "Due tomorrow."
-    assert it["brief"]["next"] == "Nothing goes out until you tap Send on its card."
+    assert it["req"] == src.requests["waiting"][0] and it["req"]["card"]["kind"] == "send"
+    assert it["brief"] == {"what": "", "asked": "", "due": "Due tomorrow.", "standing": [],
+                           "next": "Nothing goes out until you tap Send."}
+    assert it["deeper"] == {"state": "off"}
     raw = json.dumps(it)
     assert "token" not in raw and "confirm" not in raw
-    ev = I.item(F.sources(), "request:w42")
-    assert ev["brief"]["next"] == "Your calendar does not change until you tap the button on its card."
+    ev = I.item(src, "request:w42")
+    assert ev["brief"]["next"] == "Your calendar does not change until you tap Send."  # the card's own button word
+    src.requests["waiting"][1]["card"]["actions"] = [{"id": "approve_event", "label": ":calendar: Create",
+                                                      "style": "primary"}]
+    assert I.item(src, "request:w42")["brief"]["next"] == "Your calendar does not change until you tap Create."
+    src.requests["waiting"][0] = dict(src.requests["waiting"][0], posted_at=F.at(9, 0, -3))
+    assert I.item(src, "request:w41")["brief"]["standing"][0].startswith("It has waited since ")
+    note = {"id": "w43", "channel": "dm", "thread_key": "tw43", "kind": "message", "author": "bot", "waiting": True,
+            "working": False, "action": "Notice", "what": "A made-up notice", "who": "", "when": "",
+            "urgency": "calm", "why": "", "at": 0, "posted_at": F.at(8, 0), "updated_at": F.at(8, 0)}
+    src.requests["waiting"].append(note)
+    plain = I.item(src, "request:w43")
+    assert plain is not None and "req" not in plain
+    assert plain["brief"]["what"] == "Notice: A made-up notice."  # no card: it says what it is
 
 
 def test_so_far_today_opens_too():

@@ -1319,7 +1319,7 @@ def _reply_turn_text(channel: str, thread: str, after: str, rid: str = "") -> st
         at = next((m["seq"] for m in got if m["id"] == after), None)
         said = [m["text"] for m in got if at is not None and m["seq"] > at and m["text"]
                 and not m["text"].lstrip().startswith(":hourglass")]
-        return _chat.card_text.one_line(_strip_slack_markup(said[-1]), 300) if said else ""
+        return _chat.card_text.short(_strip_slack_markup(said[-1]), 300) if said else ""
     try:
         msgs = FRONTEND.thread_replies(channel, thread)
     except Exception as e:
@@ -1330,7 +1330,7 @@ def _reply_turn_text(channel: str, thread: str, after: str, rid: str = "") -> st
         return ""
     said = [m.text for m in msgs if (m.is_bot or m.is_self) and m.posted_at > at and m.text
             and not m.text.lstrip().startswith(":hourglass")]
-    return _chat.card_text.one_line(_strip_slack_markup(said[-1]), 300) if said else ""
+    return _chat.card_text.short(_strip_slack_markup(said[-1]), 300) if said else ""
 
 
 def _strip_slack_markup(text: str) -> str:
@@ -1405,7 +1405,7 @@ def _reply_turn_ended(progress: str, how: str, drafts=()) -> None:
         return
     rec = _reply_record(fresh, float(t.get("started") or 0))
     kind = rec.get("outcome") or ""
-    note = _chat.card_text.one_line(str(rec.get("note") or ""), 300)
+    note = _chat.card_text.short(str(rec.get("note") or ""), 300)
     shown = ("question" if kind == "decision" else "done" if kind in ("left", "escalated")
              else "drafted" if kind == "drafted" and state == "draft" else "problem")
     if not card_id:
@@ -1599,7 +1599,7 @@ def handle_reply_discuss(ev: "_chat.ActionEvent"):
     rid, _batch, row = _reply_click(ev)
     channel, card_id = ev.card.channel, ev.card.id
     v = ev.value if isinstance(ev.value, dict) else {}
-    problem = _chat.card_text.one_line(str(v.get("why") or ""), 200)
+    problem = _chat.card_text.short(str(v.get("why") or ""), 200)
     if row is None:
         _reply_status(channel, card_id, REPLY_ROW_GONE)
         return
@@ -2141,7 +2141,7 @@ def _home_note(item: dict, words: str, tap: str = "") -> dict:
         if not thread:
             # a new conversation opens with Tacitus's line about the item
             root = FRONTEND.post(channel=channel, thread_ts=None, text=str(item.get("opening") or "")
-                                 or f"*{_chat.card_text.one_line(str(item.get('title') or ''), 200)}*")
+                                 or f"*{_chat.card_text.short(str(item.get('title') or ''), 200)}*")
             thread = str(getattr(root, "thread_key", "") or root.id)
             _keep_item_conversation(key, channel, thread)
         # His words as his own message (a tap's words marked as a tap's);

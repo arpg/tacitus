@@ -295,7 +295,8 @@ def test_the_answer_keeps_what_code_can_check_and_says_so_for_the_rest(env):
     got = D.check_answer(obj, prep["packet"], allowed=prep["allowed"], today=TODAY, due=prep["due"],
                          cand=prep["cand"])
     assert got["ok"] and got["unchecked"] == 2
-    assert "What is at stake\n- Tacitus could not check this.\n- The reply is due by December 4." in got["text"]
+    assert "What is at stake\n- The reply is due by December 4." in got["text"]  # never a line that leads
+    assert got["text"].endswith("\n\nTacitus left out 2 lines it could not check.")  # one plain line at the end
     assert "4000" not in got["text"] and "Jordan" not in got["text"]
     assert got["steps"] == [] and got["rejected"] == [{"kind": "explode", "why": "unknown kind"}]
     plain(got["text"])
@@ -649,7 +650,7 @@ def test_a_kept_item_never_opens_a_conversation(env):
 
 def test_every_line_the_owner_reads_is_plain():
     for name in dir(D):
-        if name.startswith("NOTE_") or name in ("UNCHECKED", "CONTINUE_LABEL", "LOCAL_NAME"):
+        if name.startswith("NOTE_") or name in ("UNCHECKED", "UNCHECKED_N", "CONTINUE_LABEL", "LOCAL_NAME"):
             plain(getattr(D, name).format(n=100, hosted="Claude"))
     for _key, head, _n in D.SECTIONS:
         plain(head)

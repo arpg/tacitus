@@ -967,8 +967,9 @@ def check_step(raw: dict, *, allowed: list[dict], known, today: date) -> tuple[d
 
 def check_answer(obj: dict, packet: dict, *, allowed: list[dict], today: date) -> dict:
     """The answer checked: {"text", "steps", "unchecked", "rejected", "ok"},
-    the words as home_deeper checks a row's (a number, a day, a month or a
-    name the packet does not hold reads "Tacitus could not check this.")."""
+    the words as home_deeper checks a row's (a line with a number, a day, a
+    month or a name the packet does not hold is left out, and one line
+    under the sections counts them)."""
     D = _hd()
     known = D.Known(packet)
     sections: dict[str, list[str]] = {}
@@ -983,9 +984,7 @@ def check_answer(obj: dict, packet: dict, *, allowed: list[dict], today: date) -
                 lines.append(line)
                 shown += 1
             else:
-                unchecked += 1
-                if not lines or lines[-1] != D.UNCHECKED:
-                    lines.append(D.UNCHECKED)
+                unchecked += 1  # left out; render's last line counts them
         sections[key] = lines
     steps, rejected, seen = [], [], set()
     for raw in (obj.get("steps") if isinstance(obj.get("steps"), list) else [])[:5]:
@@ -1001,7 +1000,7 @@ def check_answer(obj: dict, packet: dict, *, allowed: list[dict], today: date) -
         seen.add(key)
         step["id"] = f"s{len(steps) + 1}"
         steps.append(step)
-    return {"text": D.render(sections), "steps": steps, "unchecked": unchecked, "rejected": rejected,
+    return {"text": D.render(sections, unchecked), "steps": steps, "unchecked": unchecked, "rejected": rejected,
             "ok": shown > 0}
 
 

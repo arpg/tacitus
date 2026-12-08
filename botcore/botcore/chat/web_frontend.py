@@ -3593,7 +3593,7 @@ class WebFrontend(ChatFrontend):
             # a project room's project by its name, else the room's own name
             room = ((projects.get(str(origin.get("channel") or "")) or {}).get("name")
                     or str(origin.get("name") or "").removeprefix("ea-")) if origin.get("kind") == "room" else ""
-            j["project"] = card_text.one_line(str(mine.get("project") or room), 60)
+            j["project"] = card_text.short(str(mine.get("project") or room), 60)
             brief = mine.get("briefing")
             if isinstance(brief, dict) and isinstance(brief.get("text"), str) and brief["text"].strip():
                 # a case's briefing (the host's), shown above its card as plain text
@@ -4336,9 +4336,9 @@ class WebFrontend(ChatFrontend):
         except Exception as e:
             log.warning("web chat: the rooms' projects could not be read: %s", e)
             return {}
-        return {str(k): {"id": str(v.get("id") or ""), "name": card_text.one_line(str(v.get("name") or ""), 60),
+        return {str(k): {"id": str(v.get("id") or ""), "name": card_text.short(str(v.get("name") or ""), 60),
                          "status": str(v.get("status") or "active") if str(v.get("status") or "active") in PROJECT_STATUSES else "active",
-                         "domain": card_text.one_line(str(v.get("domain") or ""), 30)}
+                         "domain": card_text.short(str(v.get("domain") or ""), 30)}
                 for k, v in (got or {}).items() if isinstance(v, dict) and v.get("id")}
 
     def room_hint(self, channel: str, text: str) -> dict | None:
@@ -4357,7 +4357,7 @@ class WebFrontend(ChatFrontend):
         if not room or room.get("kind") != "room" or room.get("archived"):
             return None
         return {"channel": room["id"], "project": str(got.get("project") or ""),
-                "name": card_text.one_line(str(got.get("name") or room.get("name") or ""), 60)}
+                "name": card_text.short(str(got.get("name") or room.get("name") or ""), 60)}
 
     def hidden_channels(self) -> set[str]:
         """The channels the drawer leaves out now: the diagnostic channels
@@ -5449,8 +5449,8 @@ class WebFrontend(ChatFrontend):
             card = m.get("card") if isinstance(m.get("card"), dict) else {}
             title = _ts.plain(card.get("title") or m.get("text"), 80) or "a request"
             fields = "; ".join(
-                f"{card_text.one_line(str(f.get('label') or ''), 30)}: "
-                f"{card_text.one_line(str(f.get('value') or ''), 120)}"
+                f"{card_text.short(str(f.get('label') or ''), 30)}: "
+                f"{card_text.short(str(f.get('value') or ''), 120)}"
                 for f in (card.get("fields") or [])[:3] if isinstance(f, dict))
             line = (f"You wrote this about a card on Home: "
                     f"[{title.replace(']', ')')}]({self._permalink(channel, key, m['id'])})"

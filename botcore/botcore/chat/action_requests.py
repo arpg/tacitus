@@ -80,7 +80,7 @@ def _fields(card: dict) -> dict[str, str]:
     out: dict[str, str] = {}
     for f in card.get("fields") or []:
         if isinstance(f, dict) and f.get("label") and f.get("label") not in out:
-            out[str(f["label"])] = card_text.one_line(
+            out[str(f["label"])] = card_text.short(
                 card_text.strip_inert(str(f.get("value") or "")), 300)
     return out
 
@@ -112,21 +112,21 @@ def block(msg: dict) -> dict:
         if msg.get("author") == "owner":
             return {"action": "Your message", "who": "", "what": title, "when": ""}
         if file:
-            return {"action": "A file for you", "who": "", "what": title or card_text.one_line(
+            return {"action": "A file for you", "who": "", "what": title or card_text.short(
                 str(file.get("name") or ""), 120), "when": ""}
         device = _ts.device_code(msg.get("text"))
         return {"action": "Approve a device" if device else "Notice", "who": "", "what": title,
                 "when": ""}
     problem = card.get("problem") if isinstance(card.get("problem"), dict) else {}
     if problem.get("text"):
-        who = card_text.one_line(str(problem.get("from") or ""), 80)
+        who = card_text.short(str(problem.get("from") or ""), 80)
         return {"action": "Not drafted", "who": f"From {who}" if who else "",
-                "what": card_text.one_line(str(problem["text"]), 300), "when": ""}
+                "what": card_text.short(str(problem["text"]), 300), "when": ""}
     question = card.get("question") if isinstance(card.get("question"), dict) else {}
     if question.get("text"):
-        who = card_text.one_line(str(question.get("from") or ""), 80)
+        who = card_text.short(str(question.get("from") or ""), 80)
         return {"action": "Answer needed", "who": f"From {who}" if who else "",
-                "what": card_text.one_line(str(question["text"]), 300), "when": ""}
+                "what": card_text.short(str(question["text"]), 300), "when": ""}
     kind = str(card.get("kind") or "")
     fields = _fields(card)
     label, who = _first(fields, WHO)

@@ -318,7 +318,7 @@ def test_the_answer_is_checked_against_the_packet(env):
     got = CB.check_answer(dict(ANSWER, stakes=["Juniper Labs wants it by Friday the 13th."],
                                steps=ANSWER["steps"] + [{"kind": "mark_delivered", "part": "p1", "date": "", "why": ""}]),
                           prep["packet"], allowed=prep["allowed"], today=TODAY)
-    assert "Tacitus could not check this." in got["text"] and "Juniper" not in got["text"]
+    assert got["text"].endswith("Tacitus left out one line it could not check.") and "Juniper" not in got["text"]
     assert [s["kind"] for s in got["steps"]] == ["draft", "open_link", "set_due"]
     assert got["rejected"][0]["why"].startswith("mark_delivered p1")
 
@@ -897,7 +897,8 @@ def test_a_case_cards_block_carries_its_briefing(env):
                  {"id": "case_draft", "value": json.dumps({"case": fid, "rows": []})}]}}]
     got = wr.context(cards)
     assert "What happened" in got["m1"]["briefing"]["text"] and "The destinations" not in got["m1"]["briefing"]["text"]
-    assert "What happened" in got["m2"]["briefing"]["text"] and "The forms" not in got["m2"]["briefing"]["text"]
+    form = got["m2"]["briefing"]["text"]  # its history names nothing the form's records hold: left out, and counted
+    assert "What Tacitus does not know" in form and "The forms" not in form and form.endswith("could not check.")
 
 
 def test_the_web_chat_puts_the_briefing_on_the_block():

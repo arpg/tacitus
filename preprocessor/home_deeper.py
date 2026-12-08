@@ -143,7 +143,10 @@ OWN_STEPS = ("work_on_it", "hold_slot")
 CONTINUE = "continue"
 CONTINUE_LABEL = "Ask"
 
-UNCHECKED = f"{_brand.assistant()} could not check this."
+# A line code cannot check is left out, never shown as a line of its own
+# that leads a section: one plain line after the sections says how many.
+UNCHECKED = f"{_brand.assistant()} left out one line it could not check."
+UNCHECKED_N = f"{_brand.assistant()} left out {{n}} lines it could not check."
 SECTIONS = (("history", "What happened", 4), ("stakes", "What is at stake", 3),
             ("unknown", f"What {_brand.assistant()} does not know", 3))
 LINE_MAX = 240
@@ -737,15 +740,21 @@ def _clean_line(text: Any) -> str:
     return _one(str(text or "").replace("\u2014", ", ").replace("\u2013", "-"), LINE_MAX).strip(" -")
 
 
-def render(sections: dict[str, list[str]]) -> str:
+def render(sections: dict[str, list[str]], left_out: int = 0) -> str:
     """The card's text: a heading line per section and its lines as
-    bullets, sections split by a blank line."""
+    bullets, sections split by a blank line; then, when code left lines
+    out, one plain line that says how many."""
     parts = []
     for key, head, _n in SECTIONS:
         lines = sections.get(key) or []
         if lines:
             parts.append(head + "\n" + "\n".join(f"- {x}" for x in lines))
-    return "\n\n".join(parts)
+    return "\n\n".join(parts + [left_out_line(left_out)] if parts and left_out else parts)
+
+
+def left_out_line(n: int) -> str:
+    """The one line under a briefing whose lines code could not check."""
+    return UNCHECKED if n == 1 else UNCHECKED_N.format(n=n)
 
 
 # ── code's check of the steps ────────────────────────────────────────
@@ -826,8 +835,9 @@ def check_step(raw: dict, *, allowed, known: Known, today: date, due: date | Non
 def check_answer(obj: dict, packet: dict, *, allowed, today: date, due: date | None,
                  cand: dict) -> dict:
     """The answer, checked: {"text", "steps", "unchecked", "rejected",
-    "ok"}. A sentence code cannot check reads UNCHECKED (once in a row);
-    a step code refuses is left out with its reason in `rejected`."""
+    "ok"}. A sentence code cannot check is left out, and one plain line
+    after the sections counts them (render); a step code refuses is left
+    out with its reason in `rejected`."""
     known = Known(packet)
     sections: dict[str, list[str]] = {}
     unchecked = shown = 0
@@ -842,8 +852,6 @@ def check_answer(obj: dict, packet: dict, *, allowed, today: date, due: date | N
                 shown += 1
             else:
                 unchecked += 1
-                if not lines or lines[-1] != UNCHECKED:
-                    lines.append(UNCHECKED)
         sections[key] = lines
     steps, rejected, seen = [], [], set()
     for raw in (obj.get("steps") if isinstance(obj.get("steps"), list) else [])[:5]:
@@ -859,7 +867,7 @@ def check_answer(obj: dict, packet: dict, *, allowed, today: date, due: date | N
         seen.add(key)
         step["id"] = f"s{len(steps) + 1}"
         steps.append(step)
-    return {"text": render(sections), "steps": steps, "unchecked": unchecked,
+    return {"text": render(sections, unchecked), "steps": steps, "unchecked": unchecked,
             "rejected": rejected, "ok": shown > 0}
 
 
