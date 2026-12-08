@@ -1072,7 +1072,17 @@ def _left_all(src: Sources) -> list[dict]:
     # owner opened, a reply being written, turns into its Send card).
     stand_ins: list[dict] = []
     for r in (src.requests or {}).get("waiting") or []:
-        if not isinstance(r, dict) or r.get("working") or not r.get("waiting", True):
+        if not isinstance(r, dict):
+            continue
+        if r.get("working"):
+            # A press Tacitus works on (a Send going out) is not listed, and it
+            # holds its row's place: the row's own item must not come back
+            # under the same ref in the seconds before the send closes it.
+            ids, convs = _card_keys(r.get("card"))
+            named_ids.update(ids)
+            named_convs.update(convs)
+            continue
+        if not r.get("waiting", True):
             continue
         ids, convs = _card_keys(r.get("card"))
         # a Send card names its mail thread alone; a row card its row

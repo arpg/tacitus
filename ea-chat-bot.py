@@ -909,13 +909,15 @@ def _save_draft_confirms(data: dict) -> None:
 def _owner_draft_rows(draft_id: str) -> list[str]:
     """The rows the owner's record says a draft delivers: its `--ledger-id`
     on a draft verb an owner process ran (draft_events.owner_ledger_ids,
-    written by the mediator's child or the bot, never by the resident).
-    [] when there are none or the record cannot be read."""
+    written by the mediator's child or the bot, never by the resident), then
+    the rows of the item its turn was about (draft_events.bound_ledger_ids,
+    item_drafts). [] when there are none or the record cannot be read."""
     if not draft_id:
         return []
     try:
         from preprocessor import draft_events as _de
-        return list(_de.owner_ledger_ids(draft_id))
+        named = list(_de.owner_ledger_ids(draft_id))
+        return named + [lid for lid in _de.bound_ledger_ids(draft_id) if lid not in named]
     except Exception as e:
         log.warning(f"the owner's record of draft ...{draft_id[-12:]} is unreadable: {e}")
         return []
@@ -1207,6 +1209,11 @@ def _surface_run_drafts(channel: str, thread_ts: str, journal_offset: int,
     if not net["created"]:
         log.info("No new drafts detected after Claude run.")
     surfaced = sorted(set(net["created"]) | set(net["updated"]))
+    # A turn about one item (Home's note, tap or Draft, or a turn in the
+    # item's conversation): its drafts deliver that item's rows, bound here
+    # before the cards record them (item_drafts).
+    from preprocessor import item_drafts as _item_drafts
+    _item_drafts.bind_turn(channel, thread_ts, surfaced)
     for draft_id in sorted(net["created"]):
         system, acct = _draft_events.system_of(run_events, draft_id)
         log.info(f"Draft detected via journal ({system}): ...{draft_id[-20:]}")
@@ -1625,7 +1632,8 @@ def _ledger_rows_for_draft(draft_id: str) -> tuple[list[dict], list[dict]]:
     file, may narrow that list and never adds to it. The second are the
     rows the journal alone names, the rows it narrowed away, and a row
     whose notes or last action quote the draft id: a send proposes them,
-    and the owner confirms on the card."""
+    and the owner confirms on the card. A row only the bot bound to the
+    item's turn (draft_events.bind) is among the first, marked `_bound`."""
     import subprocess as sp
     if not draft_id:
         return [], []
@@ -1636,13 +1644,18 @@ def _ledger_rows_for_draft(draft_id: str) -> tuple[list[dict], list[dict]]:
         shown = None
     try:
         from preprocessor import draft_events as _draft_events
+        bound = _draft_events.bound_ledger_ids(draft_id)
+        model = _draft_events.owner_ledger_ids(draft_id)
         owner = (_draft_events.parse_ledger_ids(shown) if isinstance(shown, list)
-                 else _draft_events.owner_ledger_ids(draft_id))
+                 else model + [lid for lid in bound if lid not in model])
         journal = _draft_events.ledger_ids_of(draft_id)
     except Exception as e:
         log.warning(f"draft ledger links unreadable for ...{draft_id[-12:]}: {e}")
-        owner, journal = [], []
-    named_ids = [lid for lid in owner if not journal or lid in journal]
+        owner, journal, bound, model = [], [], [], []
+    # A row the bot bound to the item's turn is its own word: the journal
+    # does not narrow it, and it closes only where a send may finish it.
+    named_ids = [lid for lid in owner if not journal or lid in journal or lid in bound]
+    bound_only = {lid for lid in bound if lid not in model}
     hinted_ids = [lid for lid in [*owner, *journal] if lid not in named_ids]
 
     def open_row(lid: str) -> dict | None:
@@ -1664,6 +1677,8 @@ def _ledger_rows_for_draft(draft_id: str) -> tuple[list[dict], list[dict]]:
         for lid in ids:
             entry = open_row(lid)
             if entry is not None:
+                if into is rows and lid in bound_only:
+                    entry["_bound"] = True
                 into.append(entry)
     seen = {r["id"] for r in rows + hinted}
     search = sp.run(["python3", ledger_py, "search", "--query", draft_id[-30:]],
@@ -1730,7 +1745,9 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
 
     The rows the draft names, as the owner's record has them
     (_ledger_rows_for_draft), close whatever their type, except a row
-    waiting on someone else; a named row on another thread closes alone,
+    waiting on someone else, and a row only the bot bound to the item's
+    turn that a send cannot finish (ledger.send_finishes), which stays
+    open with no proposal; a named row on another thread closes alone,
     since the send did not answer that thread's other asks. Then the reply
     row on its conversation, if there is one (_close_ledger_for_conversation).
     Every other open row on the thread gets a proposal: the send may have
@@ -1740,13 +1757,22 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
     listed there for the outcome's status line (_with_closed) instead of
     each posting in the thread.
     """
-    from preprocessor.ledger import is_waiting
+    from preprocessor.ledger import is_waiting, send_finishes
     note, skip_archive, named_sig, reply_sig, left_sig = _DRAFT_OUTCOMES[how]
     sent_at = sent_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         closed: list[str] = []
+        moved: list[str] = []
         named, hinted = _ledger_rows_for_draft(draft_id)
         for entry in named:
+            if entry.get("_bound") and not send_finishes(entry):
+                # the item's own row, which this send moved on but cannot
+                # finish (a submission, an event, a wait): it stays open, with
+                # no proposal; Home says what was sent and what still waits
+                log.info(f"Left open: {entry['id']} is the item the draft was written for, and a "
+                         f"send does not finish it")
+                moved.append(entry["id"])
+                continue
             if is_waiting(entry):
                 log.info(f"Left open: {entry['id']} waits on someone else; "
                          f"the draft that names it does not deliver it")
@@ -1758,13 +1784,13 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
         left: list[dict] = []
         if _close_ledger_for_conversation(channel, thread_ts, conversation_id, note,
                                           skip_archive=skip_archive,
-                                          skip_ids=tuple(closed), signal=reply_sig,
+                                          skip_ids=tuple(closed + moved), signal=reply_sig,
                                           left_out=left, announced=announced):
             closed.append(conversation_id)
         for entry in left:
             if not is_waiting(entry):
                 _propose_ledger_row(entry, _LEFT_OPEN_WHY[how], left_sig, sent_at)
-        proposed = {e.get("id") for e in left}
+        proposed = {e.get("id") for e in left} | set(moved)
         for entry in hinted:
             if entry.get("id") not in proposed and not is_waiting(entry):
                 _propose_ledger_row(entry, _HINTED_WHY[how], named_sig, sent_at)
