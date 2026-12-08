@@ -79,9 +79,11 @@ try:
     import brand as _brand
     import log_redact
     import owner_trust
+    import remote_llm as _remote_llm
 except ModuleNotFoundError:  # imported as preprocessor.status_light
     from preprocessor import brand as _brand
     from preprocessor import log_redact, owner_trust
+    from preprocessor import remote_llm as _remote_llm
 
 def _notices():
     try:
@@ -96,7 +98,10 @@ RANK = {"ok": 0, "warn": 1, "problem": 2}
 SENTINEL_STALE_S = 40 * 60
 GRAPH_BREAKERS = ("graph", "graph-background")
 # Readings and outages that must last this long before the light shows them.
-LOCAL_GRACE_S = 10 * 60
+# The owner's own model: as long as its server may take to load it, two slow
+# loads back to back (remote_llm.DOWN_AFTER_S, from the 218 to 287 s
+# measured); a load in progress never shows at all.
+LOCAL_GRACE_S = _remote_llm.DOWN_AFTER_S
 RELAY_GRACE_S = 10 * 60
 # A plan reading older than this says nothing about now.
 USAGE_FRESH_S = 12 * 3600
@@ -587,21 +592,39 @@ def src_usage(ctx: Ctx) -> list[Condition]:
 
 # ── the owner's own model ────────────────────────────────────────────
 
+def _hosted_name(model_routing) -> str:
+    """The hosted model the owner's tasks run on without an override, as
+    the Models screen names it; "a hosted model" when it cannot be read."""
+    try:
+        m = model_routing.for_model(model_routing.hosted_default() or "claude")
+        return m.name if m and m.name else "a hosted model"
+    except Exception:
+        return "a hosted model"
+
+
 def src_local(ctx: Ctx) -> list[Condition]:
+    """The owner's own model, when it is not answering. A load in progress
+    (the server swapped another model in, and ours comes back in minutes)
+    is no warning; loading answers that go on past LOCAL_GRACE_S are,
+    shown at once, since the load already used the grace."""
     try:
         import model_routing
     except ModuleNotFoundError:
         from preprocessor import model_routing
     st = model_routing.local_status()
-    if not st.get("configured") or st.get("reachable") is not False:
+    if not st.get("configured") or st.get("loading") or st.get("reachable") is not False:
         return []
     tech = model_routing.local_status(verbose=True).get("detail") or ""
-    return [Condition("local", "warn", "Your own AI is not answering",
-                      "Your own AI model is not answering, so the work it does waits.",
-                      "Nothing to do if it is restarting. If it lasts, its computer needs a look, or "
-                      "tap Open Models to give its work to Claude or Codex.", "local",
-                      f"Model {_plain(st.get('model'), 80)}: {tech}",
-                      action={"label": "Open Models", "settings": "routing"}, grace_s=LOCAL_GRACE_S)]
+    grace = float(LOCAL_GRACE_S)
+    if isinstance(st.get("down_since"), (int, float)):
+        grace = max(0.0, grace - (ctx.now - float(st["down_since"])))
+    return [Condition("local", "warn", "Your own AI model is not answering",
+                      "Your own AI model is not answering, so the work it does for you waits.",
+                      "Nothing to do if its server is restarting it. If it lasts, that server needs a look. "
+                      f"To keep that work going meanwhile, tap Open Models and give it to {_hosted_name(model_routing)}.",
+                      "local", f"Model {_plain(st.get('model'), 80)}: {tech}",
+                      since=float(st["down_since"]) if isinstance(st.get("down_since"), (int, float)) else None,
+                      action={"label": "Open Models", "settings": "routing"}, grace_s=grace)]
 
 
 # ── the relay ────────────────────────────────────────────────────────
@@ -911,8 +934,9 @@ def log_lines(ctx: Ctx, c: Condition) -> tuple[list[str], str]:
             if not isinstance(rec, dict) or rec.get("ok") is not False:
                 continue
             kind = _plain(str(rec.get("error") or "error").split(":", 1)[0], 60)
+            cls = rec.get("class") if rec.get("class") in ("loading", "down", "error") else ""
             rows.append((_ts(rec.get("ts")), f"{_plain(rec.get('ts'), 40)} {_plain(rec.get('purpose'), 40)} "
-                                             f"failed: {kind}"))
+                                             f"failed{f' ({cls})' if cls else ''}: {kind}"))
         return _bounded(rows, since, ctx.now), "the local model's call log"
     return [], ""
 

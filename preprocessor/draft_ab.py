@@ -311,6 +311,7 @@ def remote_body(prompt: str, recipient: str, *, chat=None, messages: list[dict] 
                    max_tokens=1500, timeout=timeout, **knobs)
     except remote_llm.RemoteLLMError as e:
         kind = ("empty" if isinstance(e, remote_llm.ModelOutputError)
+                else "loading" if isinstance(e, remote_llm.ModelLoadingError)
                 else "timeout" if "timed out" in str(e) else "error")
         return "", {"reason": f"remote failed: {str(e)[:200]}", "kind": kind,
                     "latency_ms": int((time.monotonic() - t0) * 1000)}

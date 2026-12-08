@@ -604,6 +604,7 @@ KEPT_NEED = ("The writer needs a fact the brief does not give. This thread is ke
              "owner's machine, so its question stays there. Ask the user what the reply must "
              "say, put that in the brief, and run the writer again.")
 KEPT_REASONS = {"timeout": "late: the writer did not finish in time",
+                "loading": "the owner's own model is loading on its server; it answers again in a few minutes",
                 "need": "the writer asked for more",
                 "empty": "the writer gave no usable body",
                 "error": "the writer failed",
