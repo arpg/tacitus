@@ -148,6 +148,12 @@ def test_codex_fallback_notice_names_the_cause_without_showing_raw_details():
     assert "Claude" in notice
     assert "/private" not in notice
     assert "usage limit" in _codex_fallback_notice("You have hit your usage limit")
+    # it names the hosted model the turn was for, from its registry entry, so
+    # a model added on the same harness is named with no branch on its name
+    assert _codex_fallback_notice("request timed out", "Nova").startswith(":warning: Nova timed out.")
+    turn = _fn_body("handle_message_async")
+    assert "_codex_fallback_notice(harness_error, hosted.name if hosted else arm)" in turn
+    assert "hosted = _routing.for_model(arm)" in turn
 
 
 def test_mcp_grants_drop_stale_gmail_names():
