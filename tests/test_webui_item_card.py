@@ -233,19 +233,21 @@ def test_open_the_card_goes_where_the_card_is_when_the_app_cannot_draw_it(app, s
     does the same."""
     from playwright.sync_api import expect
     state: dict = {}
-    page, stub, errors = item_app(app, size, state)
+    page, stub, errors = item_app(app, size, state, context={"service_workers": "block"})
+    page.route("**/api/requests*", lambda route: route.abort())  # no list of requests holds it either
     send = drafted(page, stub, state)
     ref = "reply:response-r1"
     wait_for(lambda: page.evaluate(f"(S.home.left.find((x) => x.id === {ref!r}) || {{}}).kind"), equals="request")
     stub.items[ref] = {k: v for k, v in stub.real.item(ref).items() if k != "req"}
-    page.evaluate("S.reqs = { waiting: [], done: [] }")
+    settled(page)
+    page.evaluate("S.reqs = null")
     block = opened(page, ref)
     link = block.get_by_role("link", name="Open the card")
     expect(link).to_have_attribute("href", f"#/{W.DM.replace(':', '%3A')}/{send['thread_key']}")
     link.click()
     expect(page.locator(f"#messages .msg[data-id='{send['id']}'] .card")).to_be_visible()
     wait_for(lambda: page.evaluate("talkShown()"))
-    assert not errors, errors
+    assert [e for e in errors if "ERR_FAILED" not in e] == [], errors
 
 
 @pytest.mark.parametrize("size", [(382, 678), (594, 820), (867, 587)], ids=["382x678", "594x820", "867x587"])
