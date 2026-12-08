@@ -10,8 +10,8 @@ gate. A process of the owner's user can write a request and cannot
 install one.
 
 GET   {"gate": the gate is installed, "passkeys": how many keys the gate
-       has, "pending": {"code", "at"} or None, "challenge", "user",
-       "command"}
+       has, "origins": the addresses they are for, as far as known,
+       "pending": {"code", "at"} or None, "challenge", "user", "command"}
 POST  {"id", "public_key", "alg", "client_data_json", "rp_id"} from
       navigator.credentials.create: kept as the request; the answer is
       GET's.
@@ -37,6 +37,11 @@ except ModuleNotFoundError:  # imported as preprocessor.gate_passkey_page
     from preprocessor import graph_gate_passkey as passkey
 
 PENDING = "gate-passkey-pending.json"
+# The addresses the gate's passkeys are for, as its last request to sign
+# named them (the 428's `keys[].origin`): owner-private, origins only, so
+# the app can say where Send works before a tap (docs/webchat.md, A
+# passkey for Send). Never a key, an id or anything a proof is made of.
+ORIGINS = "gate-passkey-origins.json"
 COMMAND = "sudo bash deploy/enable-graph-gate.sh --passkey"
 ES256 = -7
 
@@ -85,6 +90,44 @@ def request_from(body: Any, now: float) -> dict:
         raise ValueError("This device made a kind of passkey the gate does not read. Try another device.") from None
     return {"id": body["id"], "public_key": body["public_key"], "rp_id": rp_id, "origin": origin,
             "name": f"made {time.strftime('%Y-%m-%d', time.localtime(now))} on {host}", "at": int(now)}
+
+
+def _origin_only(value) -> str:
+    """`scheme://host[:port]` of an https origin, else ""."""
+    parts = urlsplit(str(value or ""))
+    if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.username:
+        return ""
+    return f"https://{parts.netloc.lower()}"
+
+
+def note_origins(keys) -> None:
+    """Keep the addresses the gate's keys are for, from its request to sign.
+    Never raises."""
+    got = sorted({o for o in (_origin_only((k or {}).get("origin")) for k in keys or [] if isinstance(k, dict)) if o})
+    if not got:
+        return
+    try:
+        path = owner_trust.private_dir() / ORIGINS
+        try:
+            had = json.loads(path.read_text()).get("origins")
+        except (OSError, ValueError, AttributeError):
+            had = None
+        if had != got:
+            atomic_io.write_json(path, {"origins": got, "at": int(time.time())}, mode=0o600)
+    except Exception:
+        pass
+
+
+def origins() -> list[str]:
+    """The addresses the installed passkeys are for, as the gate last named
+    them; [] with no passkey installed or none named yet."""
+    try:
+        if not gate.needs_proof():
+            return []
+        doc = json.loads((owner_trust.private_dir() / ORIGINS).read_text())
+    except Exception:
+        return []
+    return [o for o in (_origin_only(x) for x in doc.get("origins") or []) if o] if isinstance(doc, dict) else []
 
 
 # -- a tap on Send --------------------------------------------------------------
@@ -160,6 +203,7 @@ def tap(action_id: str, value, card_id, answer, *, confirms: Callable[[], dict],
         if not items:
             return None
         got = gate.challenge(items, after)
+        note_origins(got.get("keys"))
         return {"ask": {"challenge": got["challenge"], "timeout_s": got.get("timeout_s", 300),
                         "keys": got.get("keys") or [],
                         "pass_ok": after is None and float(gate.info().get("pass_hours") or 0) > 0}}
@@ -178,7 +222,7 @@ class PasskeySettings:
         info = gate.info(fresh=True) if on else {}
         held = read_pending()
         owner = str(getattr(self.fe, "owner_id", "") or "owner")
-        return {"gate": on, "passkeys": int(info.get("passkeys") or 0),
+        return {"gate": on, "passkeys": int(info.get("passkeys") or 0), "origins": origins() if on else [],
                 "pending": {"code": passkey.code_of(held["public_key"]), "at": held.get("at")} if held else None,
                 "challenge": passkey.b64u(os.urandom(32)),
                 "user": {"id": passkey.b64u(hashlib.sha256(owner.encode()).digest()[:16]), "name": owner[:64]},

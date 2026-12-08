@@ -165,6 +165,7 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _web.proof = lambda ev, answer: _gate_proof(ev, answer)
         from preprocessor import gate_passkey_page as _gate_passkey_page
         _web.settings_pages["passkey"] = _gate_passkey_page.PasskeySettings(_web)
+        _web.passkey_origins = _gate_passkey_page.origins  # where Send works, in /api/me
         _web.settings_pages["home"] = _home_screen.HomeSettings(_web)
         # The sky tile on Home (docs/webchat.md, The sky): its part of
         # Home's Settings page, in the owner-private sky.json.

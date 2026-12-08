@@ -3119,9 +3119,38 @@ signature. A pass that is wrong or over is answered `428` with
 `"pass_ended": true`; the app drops it and asks the device to sign the
 request it already has. A scheduled send says `"pass_ok": false`.
 
-A passkey belongs to the address it was made on. The app on another
-address (the relay's, the hosted copy) says so and sends nothing; make a
-passkey there too, or send from the first address.
+A passkey belongs to the address it was made on (a passkey a password
+manager syncs to another device still answers only there). The bot keeps
+the addresses its gate's last request to sign named (`keys[].origin`,
+origins only: the owner-private `gate-passkey-origins.json`,
+`gate_passkey_page.origins`), and `/api/me` carries them as `passkeys`:
+`[{"origin", "app"}]`, with the app's address at each one (public_url on
+the bot's own origin, the relay's copy or the hosted copy on theirs). On
+any other address the app knows before a tap: a Send, Schedule or Send all
+card says "Sending needs your passkey, which works at <host>." under its
+buttons, its Send is not offered, and Open this there opens the same card
+at that address (`#/<place>/<thread>/<card>` there), where the same passkey
+answers. A tap that learns it from the `428` (no `/api/me` word yet) says
+"Your passkey works at <host>. This window is at <host>. Your draft is
+safe; nothing was sent." with Open this there and, smaller, Use a passkey
+on this address too (Settings at its passkey row: a tap there, then the
+one command on the computer). Nothing is signed or sent for another
+address, and a day pass is its address's own. Settings' passkey row names
+where each installed passkey works.
+
+**One address per install.** A passkey, a day pass, the service worker and
+the installed app are each their origin's, so the bot answers a browser's
+load of the app's page (`Sec-Fetch-Mode: navigate` on `/` or
+`/index.html`) by another of its own names with a redirect to public_url
+(`canonical_page`), where public_url is https: a loopback name on the
+bot's port (the computer itself: `localhost`, `127.0.0.1`, `[::1]`), the
+public name with a trailing dot, and the public name's short first label
+on the public port. tailscale serve answers on the public name and port
+alone, so a second https name, an http name or the tailnet IP never
+reaches the bot (the browser stops at the certificate first). The relay's
+copy and the hosted copy are other servers and other origins by design:
+they get the notice above, never a redirect. A script's fetch, a file and
+every `/api/` route are untouched.
 
 ## Action requests
 
