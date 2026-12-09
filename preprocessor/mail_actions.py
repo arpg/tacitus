@@ -40,6 +40,11 @@ With no such model the answer is {"need": "no image model"}, and outside
 sealed mail the one image picked is saved to --output for the lane to
 open (Read on Claude, view_image on Codex).
 
+Documents (a spreadsheet, a Word file, a PDF or a text file on a message):
+    python3 mail_actions.py read-attachment --provider outlook|gmail --message-id <id> (--attachment-id <id> | --name <substring>) [--max-chars N] [--offset N]
+The file is fetched and its text returned in one call (doc_text.py). In
+sealed mail the text stays with the mail.
+
 Questions (a fact the mail record leaves out, such as what a forward carried):
     python3 mail_actions.py ask --provider outlook (--message-id <id> | --conversation-id <id>) --question "<the fact you need>"
 The local model reads the whole text in the owner's process, forwarded
@@ -603,6 +608,67 @@ def _pick_images(rows: list[dict], args) -> tuple[list[dict], dict]:
     return hits, {}
 
 
+def cmd_read_attachment(args) -> int:
+    """A document on a message (.docx, .xlsx, .pdf, text) fetched and
+    read as text in one call. Exit 0 with the text, 1 with an error that
+    lists the attachments when none or several match."""
+    import tempfile
+    import doc_text
+    import mail_images
+    acct = None
+    if args.provider == "gmail":
+        acct = _gmail_account(args.account)
+        if not acct:
+            return _fail("No Gmail account configured")
+    rows, fetch, err = _attachment_source(args.provider, acct, args.message_id)
+    if err:
+        return _fail(err, 1)
+    listing = [{k: r[k] for k in _ROW_KEYS if k in r} for r in rows]
+    if args.attachment_id:
+        hits = [r for r in rows if r.get("attachment_id") == args.attachment_id]
+    else:
+        pat = (args.name or "").lower()
+        hits = [r for r in rows if pat and pat in (r.get("name") or "").lower()]
+    if len(hits) != 1:
+        problem = ("No attachment matched" if not hits
+                   else "Several attachments matched; pass --attachment-id")
+        print(json.dumps({"error": problem, "attachments": listing if not hits else
+                          [{k: r[k] for k in _ROW_KEYS if k in r} for r in hits]}, indent=2))
+        return 1
+    row = hits[0]
+    out = {"message_id": args.message_id, "provider": args.provider,
+           "attachment": {k: row[k] for k in _ROW_KEYS if k in row}}
+    if mail_images.sealed():
+        out["sealed"] = True
+        out["message"] = ("Mail is sealed: the file stays with the mail. Say what it is "
+                          "(name, size); mail_actions.py ask answers a question about it.")
+        print(json.dumps(out, indent=2))
+        return 0
+    if row.get("is_image"):
+        out["error"] = "an image: read it with describe-attachment"
+        print(json.dumps(out, indent=2))
+        return 1
+    data = fetch(row)
+    if isinstance(data, dict):
+        out["error"] = data.get("error") or "not fetched"
+        print(json.dumps(out, indent=2))
+        return 1
+    name = Path(row.get("name") or "attachment").name or "attachment"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / name
+        path.write_bytes(data)
+        try:
+            text = doc_text.document_text(path)
+        except Exception as e:  # DocError (a type it does not read), a damaged file
+            out["error"] = str(e)[:300]
+            print(json.dumps(out, indent=2))
+            return 1
+    out["chars"] = len(text)
+    out["text"] = doc_text.page(text, args.max_chars, args.offset)
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def cmd_describe_attachment(args) -> int:
     """An image on a message (a file, or one the body shows inline) read
     as text by the local image model. With none, {"need": "no image
@@ -883,6 +949,19 @@ def build_parser() -> argparse.ArgumentParser:
                              "file under ~/.ea/state, uploads or docs. The way to open it "
                              "when no model reads images.")
     p_desc.set_defaults(func=cmd_describe_attachment)
+
+    p_read = sub.add_parser("read-attachment", allow_abbrev=False,
+                            help="Read a document on a message (.docx, .xlsx, .pdf, text) as text")
+    p_read.add_argument("--provider", required=True, choices=PROVIDERS)
+    p_read.add_argument("--account", default=None, help=acct_help)
+    p_read.add_argument("--message-id", required=True, dest="message_id")
+    pick = p_read.add_mutually_exclusive_group(required=True)
+    pick.add_argument("--attachment-id", dest="attachment_id",
+                      help="Exact id from get-message, get-attachments or list-attachments")
+    pick.add_argument("--name", default=None, help="Case-insensitive substring of the file name")
+    p_read.add_argument("--max-chars", type=int, default=20000, dest="max_chars")
+    p_read.add_argument("--offset", type=int, default=0)
+    p_read.set_defaults(func=cmd_read_attachment)
 
     p_ask = sub.add_parser("ask", allow_abbrev=False,
                            help="Ask the local model one question about a message or a thread "

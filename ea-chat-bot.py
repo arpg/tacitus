@@ -11281,7 +11281,8 @@ Reminders:
                           side=session_key)
             failed_ref = True
 
-        # Verify before you assert (project rooms): a reply that states a
+        # Verify before you assert (project rooms; a claim that a thing
+        # cannot be done, everywhere): a reply that states a
         # status the turn never read, or says something does not exist,
         # goes back once with the sentences to verify, on the harness that
         # answered (preprocessor/reply_check_pass.py: Claude resumes its
@@ -11291,10 +11292,13 @@ Reminders:
             from preprocessor import ea_config as _ea_config
             from preprocessor import reply_check as _rc
             from preprocessor import reply_check_pass as _rcp
-            room_scope = _channel_scope(channel) if channel != CHANNEL_ID else None
+            room_scope = (_channel_scope(channel) if channel != CHANNEL_ID else None) or {}
+            # A project room gets every kind; any other chat turn the
+            # inability kind alone ("I have no tool to ...").
+            scope_kind = room_scope.get("kind", "") or "main"
             check_harness = _rc.harness_of(claude=live_cr is None, codex=codex_turn_rec is not None)
-            if (cr.returncode == 0 and cr.output and room_scope
-                    and _rc.applies(room_scope.get("kind", ""), harness=check_harness,
+            if (cr.returncode == 0 and cr.output
+                    and _rc.applies(scope_kind, harness=check_harness,
                                     enabled=_ea_config.is_room_reply_check_enabled())):
                 def _resume_check(text: str):
                     return _run_claude_streaming(
@@ -11310,7 +11314,8 @@ Reminders:
                                            env=_room_env(run_id)),
                     code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
                     hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
-                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id))
+                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id),
+                    kinds=_rc.kinds_for(scope_kind))
                 check_held = done["held"]
                 if done["bounced"]:
                     bounced = True

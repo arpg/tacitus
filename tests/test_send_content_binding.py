@@ -810,6 +810,7 @@ NOT_DRAFT_CHANGING = {
         "create-forward": "makes a new draft id, which gets its own card",
         "preflight-check": "read",
         "describe-attachment": "read; an image as text, or saved to a local file",
+        "read-attachment": "read; a document on a message as text",
         "ask": "read; the local model answers a question about a message or thread",
     },
 }

@@ -1538,7 +1538,9 @@ UNIFIED_OUTLOOK_READS = {"search": "search-mail", "get-message": "get-message",
                          "get-draft": "get-message",
                          # an image read fetches an attachment: a cron lane
                          # reads none of a kept thread's
-                         "describe-attachment": "download-attachment"}
+                         "describe-attachment": "download-attachment",
+                         # a document read fetches the file the same way
+                         "read-attachment": "download-attachment"}
 
 
 def as_graph_read(tool: str, verb: str, argv: list) -> tuple[str, str]:

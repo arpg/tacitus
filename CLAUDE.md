@@ -453,8 +453,8 @@ asks: `create-draft --no-body`, then `attach-file`.
    deadlines, required documents, portals. With
    `attachment_hints.submission_emails`, send there too. With
    attachments and no hints, run `scan-attachments` first. Any
-   attachment is readable: `download-attachment`, then `doc_text.py`
-   (`mail-actions.md`); an image: `mail_actions.py describe-attachment`.
+   attachment is readable: `mail_actions.py read-attachment`; an
+   image: `mail_actions.py describe-attachment`.
 14. VERIFY BEFORE YOU ASSERT. Packs, briefings and your earlier turns are
    snapshots. A status claim comes from `ledger.py get --id <id>` this
    turn; a reply claim from `get-conversation` or `search` this
@@ -462,4 +462,5 @@ asks: `create-draft --no-body`, then `attach-file`.
    them; a "could not check" claim names the verb and what it returned.
    In a project room the bot sends a reply back once, with the sentences
    to verify, when a status claim has no read behind it or a negative
-   claim appears; the second pass returns only the reply to post.
+   claim appears; anywhere, a claim that a thing cannot be done goes back
+   to be tried. The second pass returns only the reply to post.

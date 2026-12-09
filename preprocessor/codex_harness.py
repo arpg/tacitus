@@ -128,7 +128,7 @@ GHOST_READ_VERBS = {
     # An image on a message read as text: a read (its --output is the
     # picture itself, saved into the run's own state). A question about
     # mail answered by the local model: a read.
-    "mail_actions": {"describe-attachment", "ask"},
+    "mail_actions": {"describe-attachment", "ask", "read-attachment"},
 }
 GHOST_TEXT_TOOLS = ("email_writer", "style_profiles")
 HELP_FLAGS = ("--help", "-h")

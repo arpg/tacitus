@@ -312,3 +312,10 @@ def test_the_prompt_names_flags_the_scripts_take():
                                   capture_output=True, text=True, timeout=60).stdout
         for flag in flags:
             assert flag in helptext, (script, verb, flag)
+
+
+def test_the_pass_for_an_inability_claim_names_the_verbs_to_try():
+    p = rcp.prompt({"inability": ["I have no tool that downloads an Outlook attachment."]},
+                   script_dir="/srv/ea")
+    assert "mail_actions.py -h" in p and "read-attachment" in p
+    assert "- I have no tool that downloads an Outlook attachment." in p

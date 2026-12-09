@@ -615,3 +615,37 @@ def test_a_codex_chat_turn_keeps_view_image_and_names_the_image_verb(monkeypatch
     # the tool-less calls keep every tool off, the image viewer included
     import hosted_text
     assert "view_image" in hosted_text.CODEX_OFF
+
+
+def _read(*argv):
+    args = mail_actions.build_parser().parse_args(["read-attachment", *argv])
+    args._mediated = False
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = args.func(args)
+    return rc, json.loads(buf.getvalue())
+
+
+def test_read_attachment_fetches_a_document_and_returns_its_text(outlook, monkeypatch):
+    import doc_text
+    seen = []
+
+    def text_of(path, tracked=False):
+        seen.append((path.name, path.read_bytes()))
+        return "Engineer 1 | $20/h | 20 h/week\n" * 3
+    monkeypatch.setattr(doc_text, "document_text", text_of)
+    monkeypatch.setattr(mail_images, "sealed", lambda cfg=None: False)
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda", "--max-chars", "40")
+    assert rc == 0 and seen == [("agenda.pdf", PDF)] and outlook == ["AAMkATT4="]
+    assert out["chars"] == 93 and out["text"].startswith("Engineer 1") and "--offset 40" in out["text"]
+    # an image goes to describe-attachment, and no match lists the files
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "site-photo")
+    assert rc == 1 and "describe-attachment" in out["error"]
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "budget")
+    assert rc == 1 and out["error"] == "No attachment matched" and len(out["attachments"]) == 4
+
+
+def test_read_attachment_hands_out_no_text_in_sealed_mail(outlook, monkeypatch):
+    monkeypatch.setattr(mail_images, "sealed", lambda cfg=None: True)
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 0 and out["sealed"] is True and "text" not in out and outlook == []
