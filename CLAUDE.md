@@ -462,5 +462,4 @@ asks: `create-draft --no-body`, then `attach-file`.
    them; a "could not check" claim names the verb and what it returned.
    In a project room the bot sends a reply back once, with the sentences
    to verify, when a status claim has no read behind it or a negative
-   claim appears; anywhere, a claim that a thing cannot be done goes back
-   to be tried. The second pass returns only the reply to post.
+   claim appears; the second pass returns only the reply to post.
