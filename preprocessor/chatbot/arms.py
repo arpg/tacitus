@@ -177,22 +177,50 @@ def _codex_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
                         num_turns=rec["num_turns"], duration_ms=rec["duration_ms"]), rec
 
 
-def _codex_fallback_notice(error: str, name: str = "Codex") -> str:
-    """Explain the fallback without posting raw provider or host errors:
-    a fixed sentence for the error the Codex harness gave, which names the
-    hosted model the turn was for (its registry name, `name`)."""
+def _antigravity_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
+                           progress=None, claude_cwd=None, user_text="") -> "tuple[ClaudeResult | None, dict]":
+    try:
+        from preprocessor import antigravity_turn
+        rec = antigravity_turn.run_turn(
+            fresh_prompt or prompt, run_id=run_id, claude_cwd=claude_cwd, user_text=user_text,
+            summarize=_scheduler_trace_summary, env=_room_env(run_id))
+    except Exception as e:
+        log.exception("Antigravity turn failed")
+        rec = {"harness_error": str(e)[:200], "started_work": True}
+    if rec.get("harness_error"):
+        log.warning("Antigravity turn failed: %s", rec["harness_error"])
+        if not rec.get("started_work"):
+            return None, rec
+        # A tool may already have staged work. Surface its cards normally
+        # and avoid having the fallback execute the same request again.
+        output = _hosted_failure_detail(rec["harness_error"], "Antigravity")
+        output = ":warning: " + output + " Check any cards below before retrying."
+        return ClaudeResult(output=output, returncode=1, tool_calls=rec.get("tool_calls") or []), rec
+    log.info("antigravity arm: answered in %.1fs, %d commands",
+             rec["duration_ms"] / 1000, len(rec["tool_calls"]))
+    return ClaudeResult(output=rec["output"], tool_calls=rec["tool_calls"], returncode=0,
+                        num_turns=rec["num_turns"], duration_ms=rec["duration_ms"],
+                        usage=rec["usage"]), rec
+
+
+def _hosted_failure_detail(error: str, provider: str) -> str:
+    """Explain the fallback without posting raw provider or host errors."""
     reason = error.lower()
     if any(hint in reason for hint in ("usage limit", "rate limit", "weekly limit", "session limit",
-                                       "quota", "out of credits")):
-        detail = f"{name} hit a usage limit."
-    elif any(hint in reason for hint in ("401", "unauthorized", "not logged in", "sign in")):
-        detail = f"The bot’s {name} account could not sign in."
-    elif "permission denied" in reason:
-        detail = f"{name} could not access a file it needed on the bot’s host."
-    elif "timed out" in reason:
-        detail = f"{name} timed out."
-    else:
-        detail = f"{name} could not complete the request. The bot log has the details."
+                                       "quota", "out of credits", "resource_exhausted")):
+        return f"{provider} hit a usage limit."
+    if any(hint in reason for hint in ("401", "unauthorized", "not logged in", "sign in",
+                                       "authentication required", "authentication failed", "unauthenticated")):
+        return f"The bot’s {provider} account needs to sign in."
+    if "permission denied" in reason:
+        return f"{provider} could not access a file it needed on the bot’s host."
+    if "timed out" in reason or "print_timeout" in reason:
+        return f"{provider} timed out."
+    return f"{provider} could not complete the request. The bot log has the details."
+
+
+def _hosted_fallback_notice(error: str, provider: str = "Codex") -> str:
+    detail = _hosted_failure_detail(error, provider)
     return f":warning: {detail} The bot tried Claude as a fallback."
 
 
@@ -200,7 +228,7 @@ def _codex_fallback_notice(error: str, name: str = "Codex") -> str:
 # harness (model_routing.harness_of): a hosted arm whose harness is here
 # runs its turn there before the Claude run, which takes the turn when it
 # gives no answer.
-_HARNESS_TURNS = {"codex": _codex_turn_live}
+_HARNESS_TURNS = {"codex": _codex_turn_live, "antigravity": _antigravity_turn_live}
 
 
 def _codex_ghost_turn(*, run_id, channel, thread_ts, user_id, user_msg, task_block, cr,

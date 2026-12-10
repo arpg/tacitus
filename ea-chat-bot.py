@@ -9904,7 +9904,7 @@ _chatbot.bind(
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
     _SCHED_TOOL_MARKERS, _used_scheduling_tools, _remote_llm_shadow_scheduling, _codex_turn_live,
-    _codex_fallback_notice,
+    _antigravity_turn_live, _hosted_failure_detail, _hosted_fallback_notice,
     _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn, _remote_scheduling_live,
     _pipeline_scheduling_live, _run_draft_bodies, _withdraw_remote_turn, WITHHELD_PUT_BACK,
     WITHHELD_CARD_RETIRED, WITHHELD_RETIRED_NOTE, _settle_withheld_revisions, _settled_lines,
@@ -10199,7 +10199,7 @@ def handle_message_async(
     check_held: list = []
     # A turn that wrote nothing: its line gets the Try again button once posted.
     failed_ref = False
-    codex_notice = ""
+    hosted_notice = ""
     # When the message reached this turn, and the message the turn runs: a
     # typed "try again" puts the failed message in its place (quick answers).
     t_started, turn_msg = time.monotonic(), user_msg
@@ -10567,7 +10567,7 @@ actually want.
         remote_turn = None
         # The pipeline arm's record when it took (or tried) the turn.
         pipeline_turn, pipeline_model = None, ""
-        codex_turn_rec = None
+        hosted_turn_rec = None
         try:
             from preprocessor import model_arms as _arms
             arm = _arms.arm_for(channel, thread_ts, _turn_lane(channel, user_id))
@@ -11051,22 +11051,21 @@ Reminders:
         # thread. Codex's answer takes the turn, and the drafts and staged
         # events it made are surfaced by run id as after a Claude turn. A
         # harness error or an empty answer hands the turn to Claude.
-        harness_turn = _HARNESS_TURNS.get(_routing.harness_of(arm))
+        hosted_harness = _routing.harness_of(arm)
+        harness_turn = _HARNESS_TURNS.get(hosted_harness)
         if live_cr is None and harness_turn is not None:
             # Codex gets what a Claude run in this turn's directory loads
             # by itself (codex_turn.context_block): the deployed tree, or
             # the lane directory of the scheduling and slim reply prompts.
-            live_cr, codex_turn_rec = harness_turn(
+            live_cr, hosted_turn_rec = harness_turn(
                 prompt=prompt, fresh_prompt=full_prompt, run_id=run_id, thread_ts=thread_ts,
                 lane=_turn_lane(channel, user_id), progress=progress,
                 claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR), user_text=user_msg)
             if live_cr is None:
-                harness_error = str((codex_turn_rec or {}).get("harness_error") or "no answer")
+                harness_error = str((hosted_turn_rec or {}).get("harness_error") or "no answer")
                 arm_fallback = (f"{arm}:" + harness_error)[:160]
-                # The owner is told the turn fell back, and why, by the
-                # name of the hosted model it was for (any on this harness).
-                hosted = _routing.for_model(arm)
-                codex_notice = _codex_fallback_notice(harness_error, hosted.name if hosted else arm) + "\n\n"
+                provider = _routing.for_model(arm)
+                hosted_notice = _hosted_fallback_notice(harness_error, provider.name if provider else arm) + "\n\n"
                 log.warning(f"model arm: {arm_fallback}; Claude takes the turn on {MODEL}")
                 run_model, run_effort = MODEL, ""
             arm, arm_env = "claude", None
@@ -11292,7 +11291,7 @@ Reminders:
             from preprocessor import reply_check as _rc
             from preprocessor import reply_check_pass as _rcp
             room_scope = _channel_scope(channel) if channel != CHANNEL_ID else None
-            check_harness = _rc.harness_of(claude=live_cr is None, codex=codex_turn_rec is not None)
+            check_harness = _rc.harness_of(claude=live_cr is None, hosted=hosted_harness)
             if (cr.returncode == 0 and cr.output and room_scope
                     and _rc.applies(room_scope.get("kind", ""), harness=check_harness,
                                     enabled=_ea_config.is_room_reply_check_enabled())):
@@ -11303,9 +11302,9 @@ Reminders:
                 done = _rcp.examine(
                     harness=check_harness, reply=response, tool_calls=cr.tool_calls, room=room_scope.get("name", ""),
                     thread_ts=thread_ts, model=run_model, effort=run_effort, turn_s=elapsed,
-                    session=session_id if live_cr is None else str((codex_turn_rec or {}).get("thread_id") or ""),
+                    session=session_id if live_cr is None else str((hosted_turn_rec or {}).get("thread_id") or ""),
                     turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
-                    turn_usage=None if live_cr is None else (codex_turn_rec or {}).get("usage") or {},
+                    turn_usage=None if live_cr is None else (hosted_turn_rec or {}).get("usage") or {},
                     runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id,
                                            env=_room_env(run_id)),
                     code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
@@ -11364,7 +11363,7 @@ Reminders:
         # scheduling agent or the pipeline) is the local tier's, though
         # `arm` reads claude by then for the records.
         tier_name = "local" if live_cr is not None else _tiers.tier_of_model(run_model, arm)
-        if live_cr is not None and codex_turn_rec is not None:
+        if live_cr is not None and hosted_turn_rec is not None:
             tier_name = _tiers.tier_of_model(run_model)
         footer_backstop = (pipeline_turn or {}).get("backstop") if live_cr is not None else arm_backstop
         # The footer shows the plan of the harness the tier ran on (Codex's
@@ -11374,7 +11373,7 @@ Reminders:
             label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
             provider=_routing.harness_of(tier_name))
         _note_answer(msg_ts, response)
-        response = codex_notice + response + usage_footer
+        response = hosted_notice + response + usage_footer
         _tiers.note_turn(tier=tier_name, source=tier_pick.get("source", ""), lane=_turn_lane(channel, user_id),
                          model=run_model, channel=channel, thread_ts=thread_ts,
                          note=tier_pick.get("note", ""), elapsed_s=elapsed)
@@ -11500,8 +11499,8 @@ Reminders:
             # The turn wrote nothing: its line carries the Try again button.
             _retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])
 
-        # Swap eyes → checkmark on success
-        _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
+        hosted_failed = live_cr is not None and bool((hosted_turn_rec or {}).get("harness_error"))
+        _swap_reaction(channel, msg_ts, "eyes", "warning" if hosted_failed else "white_check_mark")
 
         # Per-exchange scheduler dump for postmortems (no-op when no
         # scheduling tool fired). Captures full args + stdout + stderr +
@@ -11614,7 +11613,7 @@ Reminders:
                 response=response, model=run_model, prompt=prompt, fresh_prompt=full_prompt,
                 claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR))
 
-        turn_end = "done"
+        turn_end = "error" if hosted_failed else "done"
     except _TurnCancelled:
         # The user stopped this turn: no reply. What it staged before the
         # stop gets its cards, so the user can cancel those too.
@@ -11659,7 +11658,7 @@ Reminders:
         FRONTEND.post(
             channel=channel,
             thread_ts=thread_ts,
-            text=codex_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
+            text=hosted_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
                    "before the reply. " if stalled else
                    f"Stopped at the {run_timeout // 60} minute limit, before the reply. ")
                   + "The work done so far is kept, and any drafts it made have their Send "
@@ -11669,7 +11668,7 @@ Reminders:
         turn_end = "error"
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", codex_notice + TURN_FAILED_LINE,
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", hosted_notice + TURN_FAILED_LINE,
                      side=session_key)
     finally:
         if check_held:

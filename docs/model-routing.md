@@ -21,11 +21,10 @@
   chose where it runs: on the Mac itself, on the owner's own server, or
   on a colleague's. The endpoint must be https; a model on the same Mac
   sits behind a TLS proxy (`tailscale serve`, Caddy).
-- **hosted**: a hosted model: Claude through Claude Code (the `opus` or
-  `fable` tier), or Codex through the Codex CLI (the `codex` tier) for a
-  task with a Codex route. One switch, `hosted_default`, picks it for
-  every task, and the `hosted` map overrides it per task ("The hosted
-  model: one switch" below).
+- **hosted**: Claude through Claude Code, Codex through the Codex CLI,
+  or Antigravity through Google's `agy` CLI. The `hosted_default` switch
+  picks the provider for tasks it supports. The `hosted` map overrides
+  that pick per task.
 - **auto**: the remote layer's switches and the `tiers` block decide, as
   they did before the table.
 - **task**: one kind of model work with its own inputs, for example
@@ -122,8 +121,8 @@ tasks. `routing.json` holds the switch beside the tasks:
 }
 ```
 
-- **`hosted_default`** (`claude` or `codex`) is the hosted model of every
-  task that runs hosted, by its value or by `auto`. Flip it and every
+- **`hosted_default`** is the provider for each supported task that runs hosted,
+  by its value or by `auto`. Flip it and each supported
   task without an override moves together: the chat and scheduling lanes
   (their default tier), the briefings, the audit and the digests
   (`run-agent.sh` asks `model_routing.py harness`), and the tool-less
@@ -446,3 +445,17 @@ on the Mac. Claude then sees only the `review` work, letters, the stakes
 turns and the owner's own `@opus` or `@fable` picks, and the mail gate
 and the mediator's kept checks keep the keep list's mail from all of
 them.
+## Antigravity
+
+Antigravity can take chat and scheduling turns through Google's `agy` CLI.
+Install an `agy` version that supports `--settings` and JSON streaming on the
+EA service account's PATH. Run `agy` interactively as that account to sign in,
+then verify it from the owner account with
+`python3 -m preprocessor.antigravity_turn` from the EA checkout.
+
+Select Antigravity in Models, set it for Chat or Scheduling in Advanced, or
+start a chat message with `@antigravity`. For briefings, audits, reviews and other
+background tasks, use a per-task override to keep using Codex when Antigravity
+is the default. Antigravity runs
+each chat turn in a separate sandbox. The bot's normal approval cards cover
+mail and calendar actions.

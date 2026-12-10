@@ -108,10 +108,13 @@ def test_the_check_applies_to_a_claude_or_codex_turn_in_a_project_room_only():
     assert not rc.applies("tmp", harness="claude", enabled=True)
     assert not rc.applies("", harness="codex", enabled=True)
     # the harness of a turn: a Claude run, else the Codex arm's, else local
-    assert rc.harness_of(claude=True, codex=False) == "claude"
-    assert rc.harness_of(claude=True, codex=True) == "claude"            # Codex fell back to Claude
-    assert rc.harness_of(claude=False, codex=True) == "codex"
-    assert rc.harness_of(claude=False, codex=False) == "local"
+    assert rc.harness_of(claude=True) == "claude"
+    assert rc.harness_of(claude=True, hosted="codex") == "claude"        # Codex fell back to Claude
+    assert rc.harness_of(claude=False, hosted="codex") == "codex"
+    assert rc.harness_of(claude=False) == "local"
+    assert rc.harness_of(claude=False, hosted="antigravity") == "antigravity"
+    assert rc.applies("project", harness="antigravity", enabled=True)
+    assert not rc.applies("main", harness="antigravity", enabled=True)
 
 
 def _codex_row(cmd):

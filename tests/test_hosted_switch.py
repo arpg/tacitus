@@ -67,13 +67,13 @@ def _chat_tiers(routing: dict, lanes: dict | None = None) -> dict:
     return out
 
 
-def test_the_registry_names_the_two_hosted_models_and_the_restricted_tasks():
-    assert mr.HOSTED == ("claude", "codex") and mr.BASE == "claude"
+def test_the_registry_names_the_hosted_models_and_the_restricted_tasks():
+    assert mr.HOSTED == ("claude", "codex", "antigravity") and mr.BASE == "claude"
     assert set(FIXED) == {"mail", "drafting"} and set(CHOOSABLE) == set(mr.CODEX_TASKS)
     # every name the code records finds its model, and a local name finds none
     for name, key in (("claude", "claude"), ("opus", "claude"), ("fable", "claude"),
                       ("claude-opus-5-5[1m]", "claude"), ("sonnet", "claude"), ("codex", "codex"),
-                      ("gpt-6.1-sol", "codex")):
+                      ("gpt-6.1-sol", "codex"), ("agy", "antigravity")):
         assert mr.family(name) == key and mr.is_hosted(name), name
     for name in ("local", "remote", "pipeline", "local-27b+slim", "pipeline/local-27b", "local:qwen"):
         assert not mr.is_hosted(name) and mr.family(name) == "" and mr.is_local(name), name
@@ -83,8 +83,9 @@ def test_the_registry_names_the_two_hosted_models_and_the_restricted_tasks():
     assert mr.is_base("opus") and not mr.is_base("codex") and not mr.is_base("local")
     assert (mr.harness_of("fable"), mr.harness_of("codex"), mr.harness_of("remote")) == ("claude", "codex", "")
     # the tiers and the arms come from the registry
-    assert model_tiers.TIERS == ("local", "opus", "fable", "codex")
-    assert model_arms.ARMS == ("claude", "remote", "pipeline", "codex") and model_arms.CONTROL == "claude"
+    assert model_tiers.TIERS == ("local", "opus", "fable", "codex", "antigravity")
+    assert model_arms.ARMS == ("claude", "remote", "pipeline", "codex", "antigravity")
+    assert model_arms.CONTROL == "claude"
 
 
 # ── (a) the switch moves every task and the chat default together ─────
@@ -93,16 +94,20 @@ def test_flipping_the_switch_moves_every_unpinned_task_and_the_chat_default(monk
     for model in mr.HOSTED:
         routing = {"tasks": {}, "hosted_default": model}
         hm = mr.hosted_map(routing)
-        assert {hm[t] for t in CHOOSABLE} == {model}, model
-        assert {mr.hosted_source(t, routing) for t in CHOOSABLE} == {"default"}
+        for task in CHOOSABLE:
+            supported = model in mr.allowed(task)
+            assert hm[task] == (model if supported else mr.BASE), (model, task)
+            assert mr.hosted_source(task, routing) == ("default" if supported else "fixed"), (model, task)
         # the cron lanes' harness follows: the briefings, the audit and the digests
-        assert {mr.harness(a, routing) for a in mr.AGENT_TASK} == {mr.REGISTRY[model]["harness"]}
+        assert all(mr.harness(a, routing) == mr.harness_of(hm[task])
+                   for a, task in mr.AGENT_TASK.items())
         # the tool-less calls follow: the tagger, the thread states and the review
         monkeypatch.setattr(ea_config, "get_routing", lambda *a, r=routing, **k: ea_config.routing_from_block(r))
-        assert {hosted_text.model_for(t) for t in ("tagging", "thread_state", "review")} == {model}
+        assert all(hosted_text.model_for(t) == hm[t] for t in ("tagging", "thread_state", "review"))
     # the chat and scheduling lanes: Codex is an explicit pick in every lane
     codex = {"tasks": {}, "hosted_default": "codex"}
     assert set(_chat_tiers(codex).values()) == {("codex", True)}
+    assert set(_chat_tiers({"hosted_default": "antigravity"}).values()) == {("antigravity", True)}
     # Claude is the bot's own model: the lanes keep today's knobs (a room's
     # specialist, the scheduler model), and a `codex` lane default from the
     # tiers block gives way to the switch
@@ -204,8 +209,7 @@ def test_a_table_with_one_model_for_every_task_reads_as_the_switch(owner):
     assert mr.hosted_map(some)["review"] == "claude"
     # every task, two models: the chat entry's model is the switch, and each
     # task whose entry differs from it stays an override
-    for chat in mr.HOSTED:
-        other = next(m for m in mr.HOSTED if m != chat)
+    for chat, other in (("claude", "codex"), ("codex", "claude")):
         mixed = {t: (other if i % 2 else chat) for i, t in enumerate(CHOOSABLE)}
         mixed["chat"] = chat
         split = ea_config.routing_from_block({"hosted": mixed})
@@ -355,9 +359,9 @@ def test_a_new_hosted_model_needs_one_registry_entry(tmp_path):
     the tiers, the aliases, the arms, the screen's choices, the switch and
     the tool-less call all take it with no other edit."""
     src = (REPO / "preprocessor" / "ea_config.py").read_text()
-    anchor = '"thread_state", "review")},\n'
+    anchor = '}\nHOSTED_BASE'
     assert src.count(anchor) == 1
-    (tmp_path / "ea_config.py").write_text(src.replace(anchor, anchor + NEW_MODEL))
+    (tmp_path / "ea_config.py").write_text(src.replace(anchor, NEW_MODEL + anchor))
     probe = f"""
 import json, sys
 sys.path[:0] = [{str(tmp_path)!r}, {str(REPO / "preprocessor")!r}]
@@ -382,7 +386,7 @@ print(json.dumps({{
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert got["hosted"] == ["claude", "codex", "nova"] and got["tiers"][-1] == "nova"
+    assert got["hosted"] == [*mr.HOSTED, "nova"] and got["tiers"][-1] == "nova"
     assert got["arms"][-1] == "nova" and got["tag"] == got["use"] == "nova" and got["name"] == "Nova"
     assert got["arm_of"] == "nova" and got["model_for"] == "nova" and got["footer"] == "nova"
     assert got["allowed"] == ["claude", "codex", "nova"]

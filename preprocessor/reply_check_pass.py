@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The reply check's second pass, for a turn Claude or Codex answered.
+"""The reply check's second pass for a hosted chat turn.
 
 reply_check.check() says whether a project-room reply goes back; this
 module runs the code read, the one second pass on the harness that
@@ -20,6 +20,8 @@ How each harness runs the pass:
            what it needs that a resume would have carried: the user's
            message, the reply, the commands the turn ran (their ids), the
            flagged sentences and the reads to make.
+  antigravity  a fresh Antigravity conversation with the same verification
+               prompt and sandboxed read tools (antigravity_turn.run_check).
 
 Safety, whatever the runner does:
 
@@ -64,7 +66,13 @@ def _codex_pass(text: str, *, run_id: str, env: dict | None):
 # reply_check.harness_of gives: the prompt carries the turn's context
 # (prompt(context=...)). Any other harness the check applies to is the
 # bot's own, whose session the bot's runner resumes (runner_for).
-NEW_THREAD = {"codex": _codex_pass}
+def _antigravity_pass(text: str, *, run_id: str, env: dict | None):
+    from preprocessor import antigravity_turn
+
+    return antigravity_turn.run_check(text, run_id=run_id, env=env)
+
+
+NEW_THREAD = {"codex": _codex_pass, "antigravity": _antigravity_pass}
 
 
 def runner_for(harness: str, *, resume, run_id: str, env: dict | None = None):

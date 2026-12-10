@@ -285,10 +285,11 @@ def test_the_bot_wires_the_codex_arm_and_the_tier():
     bot = bot_source.text()
     assert "def _codex_turn_live(" in bot
     # the arm runs on its harness's turn runner, found by the arm's harness
-    assert '_HARNESS_TURNS = {"codex": _codex_turn_live}' in bot
-    assert "harness_turn = _HARNESS_TURNS.get(_routing.harness_of(arm))" in bot
+    assert '_HARNESS_TURNS = {"codex": _codex_turn_live, "antigravity": _antigravity_turn_live}' in bot
+    assert "hosted_harness = _routing.harness_of(arm)" in bot
+    assert "harness_turn = _HARNESS_TURNS.get(hosted_harness)" in bot
     assert "if live_cr is None and harness_turn is not None:" in bot
-    assert "live_cr, codex_turn_rec = harness_turn(" in bot
+    assert "live_cr, hosted_turn_rec = harness_turn(" in bot
     assert 'elif tier_pick["explicit"] and _routing.is_hosted(tier_pick["tier"]):' in bot
     assert "arm, arm_env = _tiers.arm_of(tier_pick[\"tier\"]), None" in bot
     assert "_arms.pin(channel, thread_ts, _tiers.arm_of(tier), lane=lane" in bot
