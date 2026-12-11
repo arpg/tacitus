@@ -397,6 +397,12 @@ keeps the message as it was sent, and the bot's turns there read the
 primary's copy: an edit or a removal on the web changes what the web
 chat shows.
 
+## Stop a running request
+
+Tap **Cancel** beneath your message while Codex or Claude is working.
+The request is marked **Cancelled** when it stops. Drafts and actions
+already prepared for review keep their own cards.
+
 ## Quick answers
 
 A few messages need no model turn. When the owner's whole message is one

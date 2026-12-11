@@ -4388,12 +4388,13 @@ The Google sign-in is answered there too (`preprocessor/google_signin.py`):
 `pending-google-signin.json` does, and a pasted loopback address with a
 sign-in state finishes it owner side, so its one-time code never reaches
 a model and the message log keeps it out.
-A `stop` or `cancel` in a thread whose turn is running ends that
-turn's Claude process (`preprocessor/turn_cancel.py`, `_cancel_thread_runs`):
-no reply is posted, and the drafts the run made before the stop keep
-their cards. The check reads the user's words after the room or DM
-header the bot puts before them. The stopped request stays in the
-session's transcript with no answer, so the stop writes its words on
+The web chat's Cancel button passes the message and run IDs directly to
+`_cancel_thread_runs`. A typed `stop` or `cancel` uses the same registry
+after stripping the room or DM header. The registry tracks the running
+Codex or Claude process and carries the stop across model fallback or a
+reply check (`preprocessor/turn_cancel.py`). The request gets no model
+reply, and drafts made before the stop keep their cards. The stopped request
+stays in the session's transcript with no answer, so the stop writes its words on
 the session's row (`stopped_request`) and the thread's next turn takes
 them off and says in its prompt that the request is withdrawn
 (`turn_cancel.take_stop_note`); without that note the resumed session
