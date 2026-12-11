@@ -12,6 +12,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -67,6 +68,35 @@ def test_reactions_toggle_the_owner_s_own_beside_the_bot_s_marks(app):
     chip = page.locator(f"#messages .msg[data-id='{bot['id']}'] .chip")
     expect(chip).to_have_attribute("title", ":hourglass_flowing_sand:")
     wait_for(lambda: chip.evaluate("(el) => el.tagName"), equals="SPAN")
+    assert not errors, errors
+
+
+def test_running_request_has_a_direct_cancel_button(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app(context={"service_workers": "block"})
+    open_thread(page, "Draft a reply")
+    ask = stub.messages[0]
+    own = page.locator(f"#messages .msg[data-id='{ask['id']}']")
+    cancel = own.get_by_role("button", name="Cancel running request")
+    expect(cancel).to_have_count(0)
+    stub.change(ask, "reaction", reactions=["eyes", "turn-running:run-6"])
+    expect(cancel).to_be_visible()
+    stub.change(ask, "reaction", reactions=["white_check_mark"])
+    expect(cancel).to_have_count(0)
+    stub.change(ask, "reaction", reactions=["eyes", "turn-running:run-7"])
+    expect(cancel).to_be_visible()
+
+    def handle_cancel(route):
+        route.fulfill(json={"stopped": True})
+        stub.change(ask, "reaction", reactions=["turn-cancelled", "x"])
+
+    page.route("**/cancel-turn", handle_cancel)
+    with page.expect_request("**/cancel-turn") as sent:
+        cancel.click()
+    assert unquote(sent.value.url).endswith(f"/messages/{ask['channel']}/{ask['id']}/cancel-turn")
+    assert sent.value.method == "POST" and sent.value.post_data_json == {"run_id": "run-7"}
+    expect(cancel).to_have_count(0)
+    expect(own.get_by_text("Cancelled", exact=True)).to_be_visible()
     assert not errors, errors
 
 

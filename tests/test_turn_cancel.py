@@ -107,6 +107,50 @@ def test_the_registry_stops_a_live_run_once_and_marks_it_cancelled():
     assert runs.live() == [], "a run without an id is not tracked"
 
 
+def test_a_stop_during_startup_or_a_fallback_stops_the_next_process():
+    runs = tc.LiveRuns()
+    runs.begin("r1")
+    order = []
+    assert runs.stop("r1", lambda proc: order.append(proc),
+                     before_stop=lambda: order.append("note"), require_active=True)
+    assert runs.cancelled("r1")
+    assert not runs.stop("r1", pytest.fail, before_stop=pytest.fail, require_active=True)
+    proc = _Proc()
+    runs.register("r1", proc)
+    assert order == ["note", proc]
+    runs.unregister("r1")
+    assert runs.finish("r1")
+    runs.forget("r1")
+    runs.begin("r2")
+    assert not runs.finish("r2")
+    assert not runs.stop("r2", pytest.fail, before_stop=pytest.fail, require_active=True)
+
+
+def test_an_exact_stop_leaves_other_requests_in_the_same_thread_running(monkeypatch):
+    from preprocessor.chatbot import claude_run
+
+    runs = tc.LiveRuns()
+    first, second = _Proc(), _Proc()
+    for run_id, proc in [("r1", first), ("r2", second)]:
+        runs.begin(run_id)
+        runs.register(run_id, proc)
+    dispatches = {
+        "r1": {"channel": "room", "thread_ts": "thread", "msg_ts": "m1", "user_msg": "First ask"},
+        "r2": {"channel": "room", "thread_ts": "thread", "msg_ts": "m2", "user_msg": "Second ask"},
+    }
+    monkeypatch.setattr(claude_run, "_active_dispatches", dispatches)
+    monkeypatch.setattr(claude_run, "_LIVE_RUNS", runs)
+    monkeypatch.setattr(claude_run, "_prune_dispatches_locked", lambda: None)
+    monkeypatch.setattr(claude_run, "_persist_inflight_locked", lambda: None)
+    monkeypatch.setattr(claude_run._turn_cancel, "record_stop", lambda *args: [])
+    monkeypatch.setattr(claude_run, "_stop_claude", lambda proc: setattr(proc, "stopped", True))
+
+    assert claude_run._cancel_thread_runs("room", msg_ts="m2", run_id="r1") == []
+    assert claude_run._cancel_thread_runs("room", msg_ts="m2", run_id="r2") == ["Second ask"]
+    assert second.stopped and dispatches["r2"]["cancelled"]
+    assert not first.stopped and not dispatches["r1"].get("cancelled")
+
+
 def test_the_bot_wires_the_cancel():
     assert "_LIVE_RUNS.register(run_id, proc)" in BOT, "the runner registers each live process"
     assert "_LIVE_RUNS.cancelled(run_id)" in BOT and "cancelled=True" in BOT
@@ -178,7 +222,7 @@ def test_the_bot_withdraws_the_stopped_request():
     body = BOT[i:BOT.index("\ndef ", i + 1)]
     assert body.index("_turn_cancel.record_stop(") < body.index("_LIVE_RUNS.stop("), \
         "the request is written before the stop, so a waiting message reads it"
-    assert "_turn_cancel.forget_stop(" in body, "a run that was not live leaves no note"
+    assert "before_stop=remember_stop" in body, "the note is written only for an accepted stop"
     j = BOT.index("held_session_lock = session_lock")
     k = BOT.index("stopped_note = _turn_cancel.take_stop_note(_sessions, skey, session_meta)")
     assert j < k, "the note is taken after the wait, from the meta the last lookup read"

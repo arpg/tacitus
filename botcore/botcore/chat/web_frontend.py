@@ -301,6 +301,8 @@ log = logging.getLogger("chat.web")
 
 OWNER = "owner"
 BOT = "bot"
+TURN_CONTROL_PREFIX = "turn-running:"
+TURN_CANCELLED = "turn-cancelled"
 MAIN_ID, MAIN_NAME = "main", "ea"
 DM_ID, DM_NAME = "dm", "dm"
 # The scheduling channel the web chat makes when it runs alone, unless
@@ -2760,6 +2762,17 @@ class WebStore:
             return out
         return self._transaction(run)
 
+    def clear_turn_controls(self) -> None:
+        """Remove controls left by the previous bot process."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT channel, id, reactions FROM messages WHERE reactions LIKE ?",
+                (f"%{TURN_CONTROL_PREFIX}%",)).fetchall()
+        for row in rows:
+            for mark in _loads(row["reactions"]) or []:
+                if mark.startswith(TURN_CONTROL_PREFIX):
+                    self.toggle_reaction(row["channel"], row["id"], mark, False)
+
     def add_file(self, fid: str | None, channel: str, name: str, data: bytes,
                  mimetype: str) -> dict:
         """Keep a file's bytes under the files dir and record them; the
@@ -3471,6 +3484,7 @@ class WebFrontend(ChatFrontend):
         # The owner opened a thread (the read route): the host's own note of
         # it, as (channel, thread key); a failure is logged, the read stands.
         self.thread_opened: Callable[[str, str], Any] | None = None
+        self.cancel_turn: Callable[[str, str, str], bool] | None = None
         # The status light (docs/webchat.md, Status light): an object the
         # host sets before start(), with summary() -> dict (the level, the
         # conditions in plain words and what cleared), details(id) -> dict
@@ -3846,6 +3860,8 @@ class WebFrontend(ChatFrontend):
                 return
             self.refused = None
             store.prune_events()
+            if self.cancel_turn is not None:
+                store.clear_turn_controls()
             try:
                 self.relink()
             except Exception as e:
@@ -5886,6 +5902,31 @@ class WebFrontend(ChatFrontend):
         row = self._own_text(channel, msg_id, "remove")
         return row if row["deleted"] else self.store.owner_remove(channel, msg_id) or row
 
+    def set_turn_control(self, channel: str, msg_id: str, run_id: str, active: bool) -> dict | None:
+        channel = self._canon(channel)
+        return self.store.toggle_reaction(channel, msg_id, TURN_CONTROL_PREFIX + run_id, active)
+
+    def mark_turn_cancelled(self, channel: str, msg_id: str) -> None:
+        self.store.toggle_reaction(self._canon(channel), msg_id, TURN_CANCELLED, True)
+
+    def turn_was_cancelled(self, channel: str, msg_id: str) -> bool:
+        row = self.store.message(self._canon(channel), msg_id)
+        return bool(row and TURN_CANCELLED in row["reactions"])
+
+    def web_cancel_turn(self, channel: str, msg_id: str, run_id: str) -> dict:
+        row = self.store.message(channel, msg_id)
+        if row is None:
+            raise _HttpError(404, "no such message")
+        if row["author"] != OWNER:
+            raise _HttpError(403, "You can stop only your own requests.")
+        if not self.cancel_turn or TURN_CONTROL_PREFIX + run_id not in row["reactions"]:
+            return {"stopped": False}
+        stopped = self.cancel_turn(channel, msg_id, run_id)
+        if stopped:
+            self.mark_turn_cancelled(channel, msg_id)
+        self.set_turn_control(channel, msg_id, run_id, False)
+        return {"stopped": stopped}
+
     def web_react(self, channel: str, msg_id: str, emoji: str) -> dict:
         """Toggle one of the owner's reactions (OWNER_REACTIONS, by name or
         by glyph) on any message that is not removed."""
@@ -6360,6 +6401,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 if not isinstance(emoji, str):
                     raise _HttpError(400, "emoji is required")
                 self._json(200, fe.web_react(segs[1], segs[2], emoji))
+                return None
+            if n == 4 and segs[0] == "messages" and segs[3] == "cancel-turn":
+                run_id = self._read_json().get("run_id")
+                if not isinstance(run_id, str) or not run_id or len(run_id) > 80:
+                    raise _HttpError(400, "run_id is required")
+                self._json(200, fe.web_cancel_turn(segs[1], segs[2], run_id))
                 return None
             if n == 4 and segs[0] == "threads" and segs[3] == "state":
                 # The owner's override is a chat action, like a message: a
