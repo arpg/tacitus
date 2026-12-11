@@ -2059,7 +2059,7 @@ function drawItemView() {
     gone ? h('div', { class: 'i-next', role: 'status' }, h('p', {}, 'This item is off your list.'),
       next ? h('a', { class: 'btn primary', href: itemHash(refOf(next)), onclick: (e) => { e.preventDefault(); openItem(refOf(next)); } }, `Next: ${next.title}`)
         : h('a', { class: 'btn', href: '#', onclick: (e) => { e.preventDefault(); itemBack(); } }, 'Back to the conversation')) : null].filter(Boolean)));
-  if (stick) box.scrollTop = box.scrollHeight;
+  if (stick && msgs.length) box.scrollTop = box.scrollHeight;
   itemBox(it, x);
 }
 // The box under the item: what typing does for this kind (a note: one turn in the item's thread that answers, drafts or
