@@ -96,6 +96,8 @@ def test_the_bot_runs_every_turn_on_the_two_clocks():
     assert "Reply `continue` to pick up where it stopped." in handler
     heartbeat = handler[handler.index("def _heartbeat():"):handler.index("hb_thread = ")]
     assert "if time.monotonic() - progress.started >= CANCEL_HINT_S:" in heartbeat
-    assert 'text += " Say `cancel` to stop."' in heartbeat
+    assert 'text += (" Tap Cancel under your request to stop."' in heartbeat
+    assert "if turn_control_open and _turn_control_web is FRONTEND" in heartbeat
+    assert 'else " Say `cancel` to stop."' in heartbeat
     tick = BOT[BOT.index("\ndef _remote_escalation_tick("):BOT.index("\ndef ", BOT.index("\ndef _remote_escalation_tick(") + 1)]
     assert "timeout_s" not in tick and "REMOTE_ESCALATION_TIMEOUT_MAX_S" not in BOT
