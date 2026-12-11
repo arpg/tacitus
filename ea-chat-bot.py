@@ -1462,9 +1462,22 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     except Exception as e:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
-    mine = [(m.msg_id, str(m.text or "")) for m in msgs
-            if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self
-            and (m.text or "").strip()]
+    # A message he typed in the web chat reaches the primary (Slack) as the
+    # bot's post; the web chat's own record of his input makes it his.
+    from preprocessor import chat_read as _chat_read
+    web_own = _chat_read._owner_check(FRONTEND)
+    mine = []
+    for m in msgs:
+        text = str(m.text or "")
+        if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self:
+            pass
+        elif (m.is_bot or m.is_self) and web_own(getattr(m, "channel", "") or channel, m.msg_id or ""):
+            from preprocessor.chat.shadow_frontend import strip_web_prefix
+            text = strip_web_prefix(text)
+        else:
+            continue
+        if text.strip():
+            mine.append((m.msg_id, text))
     return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
 
 
