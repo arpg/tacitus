@@ -212,11 +212,16 @@ def test_a_step_that_asks_first_needs_the_owners_yes(app):
 
 def test_with_nothing_stored_the_facts_show_and_the_rest_comes_in_below(app):
     from playwright.sync_api import expect
-    page, stub, errors = case_app(app, stored_briefing=False)
+    page, stub, errors = case_app(app, stored_briefing=False, viewport={"width": 1280, "height": 650},
+                                  context={"service_workers": "block"})
+    pending = []
+    page.route("**/api/home/deeper", lambda route: pending.append(route))
     block = opened(page)
     deeper = block.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The destinations")
+    wait_for(lambda: pending)
     thumb = [b.bounding_box() for b in block.locator(".h-choices .btn").all()]  # where the thumb is, the brief and its choices drawn
+    pending.pop().continue_()
     wait_for(lambda: stub.deeper_posts == [REF])                           # asked for on the open
     expect(deeper.locator(".text")).to_contain_text("What happened")       # written, then read again
     expect(deeper.locator("[role='group'] button")).to_have_text(["Draft the letter", "Set the date"])
