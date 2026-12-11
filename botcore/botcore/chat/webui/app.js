@@ -3310,6 +3310,8 @@ const MINE = [['+1', '👍', 'Thumbs up'], ['white_check_mark', '✅', 'Check ma
 const EDIT_MS = 15 * 60 * 1000;
 Object.assign(S, { hit: null, editing: null, strip: null });
 const mineOf = (r) => MINE.find(([k]) => k === r);
+const TURN_CONTROL_PREFIX = 'turn-running:';
+const TURN_CANCELLED = 'turn-cancelled';
 const msgById = (id) => (S.msgs.get(tkey(S.channel, S.thread)) || []).find((x) => x.id === id);
 // Search words as the bot's index splits them: letters and digits.
 const wordsOf = (q) => String(q || '').match(/[\p{L}\p{N}]+/gu) || [];
@@ -3321,13 +3323,32 @@ function reactionRow(m) {
   const bot = m.reactions || [], mine = new Set(m.owner_reactions || []);
   const names = [...new Set([...bot, ...mine])];
   if (!names.length) return null;
-  return h('div', { class: 'reactions' }, names.map((r) => {
+  const turn = bot.find((r) => r.startsWith(TURN_CONTROL_PREFIX));
+  const cancelled = !turn && bot.includes(TURN_CANCELLED);
+  const cancel = m.author === 'owner' && turn ? h('button', {
+    type: 'button', class: 'chip turn-cancel', 'aria-label': 'Cancel running request',
+    onclick: (event) => cancelTurn(m, turn.slice(TURN_CONTROL_PREFIX.length), event.currentTarget),
+  }, h('span', { class: 'pill' }, 'Cancel')) : null;
+  const visible = names.filter((r) => !r.startsWith(TURN_CONTROL_PREFIX) && r !== TURN_CANCELLED && !(cancelled && r === 'x'));
+  return h('div', { class: 'reactions' }, visible.map((r) => {
     const n = Number(bot.includes(r)) + Number(mine.has(r));
     const pill = h('span', { class: 'pill' }, emojiNode(r) || (mineOf(r) || [])[1] || `:${r}:`, h('span', { class: 'n' }, String(n)));
     return mineOf(r) ? h('button', { type: 'button', class: 'chip' + (mine.has(r) ? ' mine' : ''), title: `:${r}:`,
       'aria-pressed': String(mine.has(r)), 'aria-label': `${mineOf(r)[2]}, ${n}`, onclick: () => react(m, r) }, pill)
       : h('span', { class: 'chip', title: `:${r}:` }, pill);
-  }));
+  }), cancel, cancelled ? h('span', { class: 'pill' }, 'Cancelled') : null);
+}
+
+async function cancelTurn(m, runId, button) {
+  button.disabled = true;
+  try {
+    const { stopped } = await call('POST', `/messages/${enc(m.channel)}/${enc(m.id)}/cancel-turn`, { run_id: runId });
+    button.remove();
+    toast(stopped ? 'Request cancelled.' : 'This request is no longer running.');
+  } catch (e) {
+    button.disabled = false;
+    toast(`Could not cancel request: ${e.message}`);
+  }
 }
 
 // The pointer and keyboard way to the strip; a touch screen long-presses.

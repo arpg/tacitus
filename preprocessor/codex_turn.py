@@ -479,7 +479,8 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
              lane: str = "", model: str = "", timeout: int | None = None, codex_run=None,
              scratch_runner=None, clear_runner=None, on_event=None, persist: bool = True,
              keep_scratch: bool = False, claude_cwd=None, user_text: str = "",
-             pages_runner=None, summarize=None, env: dict | None = None) -> dict:
+             pages_runner=None, summarize=None, env: dict | None = None,
+             on_process=None, is_cancelled=None) -> dict:
     """One turn. `fresh_prompt` is the fresh prompt the bot built for this
     turn (it carries the chat thread's history); `prompt`, the prompt it
     would send a resumed Claude session, stands in when there is none.
@@ -539,11 +540,17 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
         extra["summarize"] = summarize
     if live:
         extra["search"] = True
+    if on_process is not None:
+        extra["on_process"] = on_process
     sent = wrap(text)
+    if is_cancelled is not None and is_cancelled():
+        return {"cancelled": True}
     started = time.time()
     res = runner(sent, cwd=root, sandbox="workspace-write", add_dirs=add_dirs, tmp_dir=tmp_dir, model=model,
                  timeout=timeout, prefix=prefix, last_message_dir=last_dir, ephemeral=False, resume="", **extra)
     _work_record(res, sent, started=started, run_id=run_id, live=live, lane=lane, model=model)
+    if is_cancelled is not None and is_cancelled():
+        return {"cancelled": True}
     tid = res.get("thread_id") or ""
     if tid and persist and not res.get("harness_error"):
         remember_thread(thread_key, mode, tid, root)
@@ -593,7 +600,8 @@ def check_prompt(prompt: str, mediated: bool | None = None) -> str:
 
 
 def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None = None, codex_run=None,
-              scratch_runner=None, env: dict | None = None, mediated: bool | None = None) -> dict:
+              scratch_runner=None, env: dict | None = None, mediated: bool | None = None,
+              on_process=None) -> dict:
     """The reply check's second pass on Codex (reply_check_pass): the
     verify prompt on a new Codex thread, as the resident, in the sandbox a
     live turn gets. The writable roots are a live turn's
@@ -619,10 +627,11 @@ def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None 
     # Read as a stream: a pass past its time limit is stopped with SIGTERM,
     # which sudo hands to codex (a SIGKILL would end sudo alone and leave
     # codex running under the turn's run id).
+    extra = {"on_process": on_process} if on_process is not None else {}
     res = (codex_run or codex_cli.run)(
         sent, cwd=LIVE_CWD, sandbox="workspace-write", add_dirs=live_write_paths(), tmp_dir=tmp_dir,
         model=model, timeout=timeout, prefix=prefix, last_message_dir=BOT_HOME / ".local" / "state" / "ea-lanes",
-        ephemeral=True, resume="", search=True, on_event=_no_event)
+        ephemeral=True, resume="", search=True, on_event=_no_event, **extra)
     _work_record(res, sent, started=started, run_id=run_id, live=True, lane="room", model=model)
     return _shape(res, str(res.get("thread_id") or ""), "check")
 
