@@ -324,7 +324,7 @@ def test_the_scene_ends_above_chat_and_stale_status_stays_in_today(app):
     shown(page, s)
     wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
     page.locator("#today-open").click()
-    page.wait_for_function("S.homeAt > 0")
+    wait_for(lambda: page.evaluate("S.homeAt > 0"))
     page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
     expect(page.locator("#today-tray .h-stale")).to_be_visible()
     wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
