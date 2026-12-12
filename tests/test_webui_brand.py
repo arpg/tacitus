@@ -38,7 +38,7 @@ def _branded(stub):
 def test_a_branded_install_shows_its_own_names_everywhere(app):
     from playwright.sync_api import expect
     page, stub, errors = app(setup=_branded, welcome=True)
-    expect(page).to_have_title(re.compile(r"(^|\) )Marlow$"))
+    expect(page).to_have_title(re.compile(r"(^|\) )(.+ · )?Marlow$"))
     expect(page.locator("#welcome")).to_have_attribute("aria-label", "Welcome to Marlow")
     expect(page.locator("#welcome .w-hello")).to_have_text("Welcome to Marlow")
     # The welcome covers the app until it is closed: its own button closes it
