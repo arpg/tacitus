@@ -24,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, app, browser, open_item, settled, stub_factory, wait_for,
+    SIDEWAYS, app, browser, open_item, open_today, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -59,6 +59,7 @@ def offer_app(app, size):
     from playwright.sync_api import expect
     page, stub, errors = app(home_src=sources, one_list=True, **SIZES[size])
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(OFFER)).to_be_visible()
     settled(page)
     return page, stub, errors
@@ -114,8 +115,11 @@ def test_open_a_room_opens_it_once_and_the_offer_goes(app, size):
     expect(names.filter(has_text="harbor-survey")).to_have_count(1)
     expect(names.filter(has_text="harbor-survey")).to_be_visible()
     page.reload()
+    open_today(page)
     expect(page.locator(LONG)).to_be_visible()                          # Home drawn again, the other offer kept
     expect(page.locator(OFFER)).to_have_count(0)
+    if size == "phone":
+        page.locator("#today-close").click()
     page.click("#all-rooms")  # after a reload a project with no message yet is in the explorer, if not on the bar
     expect(page.locator("#explorer .ex-row", has_text="harbor-survey")).to_have_count(1)
     page.keyboard.press("Escape")
@@ -135,6 +139,7 @@ def test_not_now_takes_the_offer_away_for_good(app, size):
     expect(block.get_by_role("button", name="Undo")).to_be_visible()
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["not_now"])
     page.reload()                                                        # inside the Undo window: off Home
+    open_today(page)
     expect(page.locator(LONG)).to_be_visible()
     expect(page.locator(OFFER)).to_have_count(0)
     stub.clock_offset += I.UNDO_S + 1                                    # the window ends; Home's tick writes it
@@ -142,6 +147,7 @@ def test_not_now_takes_the_offer_away_for_good(app, size):
     wait_for(lambda: list((stub.home_meta.get("room-offers") or {}).get("not_now") or {}),
              equals=["harbor-survey"])
     page.reload()
+    open_today(page)
     expect(page.locator(LONG)).to_be_visible()
     expect(page.locator(OFFER)).to_have_count(0)
     settled(page)

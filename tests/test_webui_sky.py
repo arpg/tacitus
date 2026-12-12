@@ -62,7 +62,7 @@ def shown(page, s: dict, scheme: str | None = None) -> None:
 # The scene's boxes against the words': where the greeting ends, where the land, the sun or the moon start, where the
 # scene ends and what comes first under the header begins.
 GEOMETRY = """() => { const r = (s) => { const el = document.querySelector(s); return el && el.getBoundingClientRect(); };
-  const next = document.querySelector('.h-hello').nextElementSibling.getBoundingClientRect();
+  const next = document.querySelector('#thread > .bar').getBoundingClientRect();
   const [g, land, body, sc, day, sky] = ['.h-greet', '.sc-land', '.sc-body svg', '.h-scene', '.h-day', '.h-sky'].map(r);
   return { greet: g.bottom, land: land ? land.top : null, body: body ? body.top : null, end: sc.bottom, next: next.top,
            side: day.right <= sky.left + 1 && sky.right <= innerWidth }; }"""
@@ -102,7 +102,7 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
 # takes room is not part of it). Each `use` of a layer paints one 640-unit cell of its art, so a layer paints from its
 # first copy's edge to its last one's, cut by its own box, the scene and the area. Also the header and where the land's
 # own copy and the sun or the moon stand, and whether anything scrolls sideways.
-EDGES = """() => { const tl = $('thread-list'), r = tl.getBoundingClientRect(), sc = document.querySelector('.h-scene');
+EDGES = """() => { const tl = $('chat-sky'), r = tl.getBoundingClientRect(), sc = document.querySelector('.h-scene');
   const area = [r.left + tl.clientLeft, r.left + tl.clientLeft + tl.clientWidth], s = sc.getBoundingClientRect(), layers = {};
   for (const div of sc.querySelectorAll('div[class^="sc-"]:not(.sc-body)')) {
     const svg = div.querySelector('svg'), b = svg.getBoundingClientRect(), d = div.getBoundingClientRect();
@@ -136,7 +136,7 @@ def gaps(m: dict, two_columns: bool) -> list[str]:
 
 
 @pytest.mark.parametrize("width", [382, 390, 669, 951, 1024, 1225, 1280, 1440, 1920, 2560])
-def test_the_scene_spans_homes_scrolling_area_edge_to_edge_at_every_width(app, width):
+def test_the_scene_spans_the_chat_pane_at_every_width(app, width):
     """On a phone, a foldable, a laptop and a wide screen, in both themes:
     the sky, the stars, the drift, the land and what falls reach both edges
     of Home's scrolling area and nothing scrolls sideways. The land's own
@@ -166,12 +166,8 @@ def classic(browser):
     b.close()
 
 
-def test_the_scene_stops_at_a_scrollbar_that_takes_room_and_follows_the_window(classic, stub_factory):
-    """Chrome on Linux and Windows draws a scrollbar beside Home that takes
-    room: the scene reaches it and not under it, with no sideways scroll,
-    as the window narrows from a wide screen to a foldable's width, Home
-    beside the conversation and then alone above its bar (the stylesheet
-    follows, nothing is read again)."""
+def test_the_scene_follows_the_chat_pane_as_the_window_resizes(classic, stub_factory):
+    """The sky follows chat across desktop, split-screen and phone widths."""
     url, stub = stub_factory(home=home_with(SNOW))
     ctx = classic.new_context(viewport={"width": 2560, "height": 900}, **CLOCK)
     try:
@@ -180,7 +176,6 @@ def test_the_scene_stops_at_a_scrollbar_that_takes_room_and_follows_the_window(c
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(url)
         shown(page, SNOW)
-        wait_for(lambda: page.evaluate(EDGES)["bar"] > 0)  # a scrollbar that takes room
         for width in (2560, 1920, 1440, 1225, 1200, 1100, 1024, 951, 669):
             page.set_viewport_size({"width": width, "height": 900})
             wait_for(lambda: gaps(page.evaluate(EDGES), width >= 1200), equals=[])
@@ -306,8 +301,8 @@ def test_with_the_sky_off_there_is_no_scene_and_the_day_sits_on_the_greeting(app
     expect(page.locator(".h-scene")).to_have_count(0)
     expect(page.locator(".h-sky")).to_have_count(0)
     expect(page.locator(".h-hello")).not_to_have_class(re.compile(r"\bscene\b"))
-    gap = """() => $('thread-list').querySelector('.h-greet').getBoundingClientRect().top
-      - $('thread-list').querySelector('.h-day').getBoundingClientRect().bottom"""
+    gap = """() => $('chat-sky').querySelector('.h-greet').getBoundingClientRect().top
+      - $('chat-sky').querySelector('.h-day').getBoundingClientRect().bottom"""
     wait_for(lambda: 0 <= page.evaluate(gap) <= 8)  # no room kept for a sky that is not there
     assert not errors, errors
 
@@ -322,22 +317,20 @@ def test_a_greeting_without_vote_buttons_keeps_the_strip_the_land_stands_in(app)
     assert not errors, errors
 
 
-def test_a_plain_line_first_under_the_header_sits_on_the_page_not_on_the_scene(app):
-    """Home puts "Last updated ..." first under the header when its view is
-    old: the scene ends above it, so the line keeps its colour on the
-    page's own ground; read again, the first card comes first and the land
-    runs under it."""
+def test_the_scene_ends_above_chat_and_stale_status_stays_in_today(app):
     from playwright.sync_api import expect
     s = scene(13, "coast", 63, 8.0)
     page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
     shown(page, s)
-    wait_for(lambda: (lambda g: g["end"] > g["next"] + 20)(page.evaluate(GEOMETRY)))
+    wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
+    page.locator("#today-open").click()
+    page.wait_for_function("S.homeAt > 0")
     page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
-    expect(page.locator(".h-hello + .h-main > .h-stale:first-child")).to_be_visible()
+    expect(page.locator("#today-tray .h-stale")).to_be_visible()
     wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
     page.evaluate("enterHome()")
     expect(page.locator(".h-stale")).to_have_count(0)
-    wait_for(lambda: (lambda g: g["end"] > g["next"] + 20)(page.evaluate(GEOMETRY)))
+    wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
     assert not errors, errors
 
 
@@ -349,10 +342,10 @@ def test_clouds_and_snow_drift_on_screen_only_and_never_when_still(app):
     wait_for(lambda: page.evaluate(ANIM, ".sc-drift svg") == ["sky-drift", "running"])
     wait_for(lambda: page.evaluate(ANIM, ".sc-low svg") == ["sky-sink", "running"])
     wait_for(lambda: page.evaluate(ANIM, ".sc-land svg") == ["none", "running"])  # the land stands still
-    page.evaluate("$('thread-list').scrollTop = 100000")
+    page.set_viewport_size({"width": 390, "height": 450})
     expect(page.locator(".h-hello")).to_have_class(re.compile(r"\bhid\b"))
     wait_for(lambda: page.evaluate(ANIM, ".sc-low svg") == ["sky-sink", "paused"])
-    page.evaluate("$('thread-list').scrollTop = 0")
+    page.set_viewport_size({"width": 390, "height": 560})
     expect(page.locator(".h-hello")).not_to_have_class(re.compile(r"\bhid\b"))
     wait_for(lambda: page.evaluate(ANIM, ".sc-drift svg") == ["sky-drift", "running"])
     still = scene(21, "city", 73, -4.0, still=True)

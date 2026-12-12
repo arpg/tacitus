@@ -40,11 +40,11 @@ def _states(page, stub, size):
         L.go(page, "#/home")
 
     def hovered():
-        home()
+        main_talk()
         page.hover("#channel-list .chip.room >> nth=0")
 
     def main_talk():
-        L.go(page, "#/home")
+        L.go(page, f"#/{W.MAIN}")
         L.talk(page)
 
     def long_title():
@@ -92,7 +92,7 @@ def _states(page, stub, size):
         page.wait_for_selector("#tag-box .sheet-item")
 
     def more():
-        home()
+        main_talk()
         page.click("#all-rooms")
         page.wait_for_selector("#explorer[open] .ex-row")
 
@@ -102,7 +102,7 @@ def _states(page, stub, size):
         page.wait_for_selector("#explorer[open] .ex-row")
 
     def colour():
-        home()
+        main_talk()
         page.locator("#channel-list .chip.room >> nth=0").click(button="right")
         page.wait_for_selector("#room-menu[open] .swatches")
 
@@ -125,7 +125,7 @@ def _states(page, stub, size):
 
     def settings(sub=None):
         def step():
-            home()
+            main_talk()
             page.click("#open-settings")
             page.wait_for_selector("#settings[open]")
             if sub:
@@ -134,7 +134,7 @@ def _states(page, stub, size):
         return step
 
     def find():
-        home()
+        main_talk()
         page.click("#search-open")
         page.fill("#find-q", "project")
         page.wait_for_selector("#find-list .f-row")

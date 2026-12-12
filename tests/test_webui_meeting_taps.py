@@ -25,7 +25,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import home_items as I  # noqa: E402
 import webui_stub_server as W  # noqa: E402
-from webui_browser import app, browser, open_item, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import app, browser, open_item, open_today, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
 # The owner's folded phone: its widths folded and open, and the inner
@@ -74,6 +74,7 @@ def taps_app(app, sched="request", times=(), width=390):
                              viewport={"width": width, "height": 844},
                              context={"has_touch": phone, "is_mobile": phone, **CLOCK})
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(".h-block[data-ref='reply:response-r1']")).to_be_visible()
     settled(page)
     return page, stub, errors

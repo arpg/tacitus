@@ -27,7 +27,7 @@ import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, open_item, settled, stub_factory, wait_for,
+    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, open_item, open_today, settled, stub_factory, wait_for,
 )
 
 # The widths the brief names, each at a height a phone or a computer has.
@@ -77,6 +77,7 @@ def item_app(app, size, state, **kw):
     if touch:
         page.evaluate(f"__vv.width = {w}; __vv.height = {h}; dispatchEvent(new Event('resize'))")
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(".h-main .h-block").first).to_be_visible()
     settled(page)
     return page, stub, errors
@@ -248,10 +249,7 @@ def test_open_the_card_goes_where_the_card_is_when_the_app_cannot_draw_it(app, s
 
 @pytest.mark.parametrize("size", [(382, 678), (594, 820), (867, 587)], ids=["382x678", "594x820", "867x587"])
 def test_on_a_phone_an_items_thread_takes_the_screen_with_its_way_back(app, size):
-    """On a phone the list is the screen and a row opens its item's thread
-    over all of it, Back at its top; Back shows the list as it was, and
-    the conversation's bar at its foot. Give a file is under the list. A
-    phone on its side shows the thread beside Home, as a computer does."""
+    """A phone opens the item full screen and returns to the Today tray."""
     from playwright.sync_api import expect
     page, stub, errors = item_app(app, size, {})
     expect(page.locator("#composer")).to_be_visible()
@@ -260,11 +258,6 @@ def test_on_a_phone_an_items_thread_takes_the_screen_with_its_way_back(app, size
     pane = opened(page, "item:deadline-w1")
     found = L.violations(page)
     assert not found, found
-    if page.evaluate("document.body.classList.contains('side')"):  # beside Home: the list stays in view
-        expect(page.locator(".h-block[data-ref='item:deadline-w1']")).to_be_visible()
-        expect(page.locator("#item")).to_be_visible()
-        assert not errors, errors
-        return
     expect(page.locator("#threads")).to_be_hidden()          # the whole screen: no list behind it
     expect(page.locator("#channels")).to_be_hidden()
     wait_for(lambda: page.locator("#item").bounding_box()["width"], equals=size[0])
@@ -272,8 +265,9 @@ def test_on_a_phone_an_items_thread_takes_the_screen_with_its_way_back(app, size
     page.click("#item-back")
     expect(pane).to_be_hidden()
     expect(page.locator(".h-block[data-ref='item:deadline-w1']")).to_be_visible()   # the list, as it was
-    expect(page.locator("#composer")).to_be_visible()                              # the bar at its foot, not slid up
-    wait_for(lambda: page.evaluate("document.body.classList.contains('talk')"), equals=False)
+    expect(page.locator("#today-tray")).to_be_visible()
+    page.locator("#today-close").click()
+    expect(page.locator("#composer")).to_be_visible()
     expect(give).to_be_attached()
     assert not errors, errors
 

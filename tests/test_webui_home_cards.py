@@ -29,7 +29,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, open_today, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -58,6 +58,7 @@ def home_app(app, state="normal", decision=False, **kw):
     kw.setdefault("context", CLOCK)
     page, stub, errors = app(home_src=sources(state, decision), **kw)
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(".h-main .h-block").first).to_be_visible()
     settled(page)
     return page, stub, errors
@@ -564,7 +565,7 @@ def test_an_open_item_fits_a_phone_and_sits_beside_home_on_a_desktop(app, width)
         wait_for(lambda: page.locator("#item").bounding_box()["width"], equals=width)  # its thread takes the screen
     else:
         wait_for(lambda: (home := page.locator("#threads").bounding_box()) and (pane := page.locator("#item").bounding_box())
-                 and pane["x"] >= home["x"] + home["width"] - 1)  # beside Home, the list in view
+                 and pane["x"] + pane["width"] <= home["x"] + 1)  # beside Home, the list in view
     assert not errors, errors
 
 

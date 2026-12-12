@@ -24,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    _request, app, browser, open_item, reply_quiet, settled, stub_factory, wait_for,
+    _request, app, browser, open_item, open_today, reply_quiet, settled, stub_factory, wait_for,
 )
 from test_webui_case_briefing import a_case  # noqa: E402
 
@@ -62,6 +62,7 @@ def one_list_app(app, state=None, **kw):
         stub.home = stub.real_payload()
     page, stub, errors = app(home_src=sources(state), one_list=state.get("one_list", True), setup=setup, **kw)
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(".h-block[data-ref='proposal:task-s2']")).to_be_visible() if state.get("one_list", True) \
         else expect(page.locator(".h-main .h-block").first).to_be_visible()
     settled(page)

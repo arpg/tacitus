@@ -18,7 +18,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
-from webui_browser import SIDEWAYS, SMALL_TARGETS, app, browser, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import SIDEWAYS, SMALL_TARGETS, app, browser, open_today, stub_factory, wait_for  # noqa: E402,F401
 
 WED = date(2026, 12, 2)
 KEY = f"{(WED + timedelta(days=1)).isoformat()}T08:00"
@@ -89,6 +89,7 @@ def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
     page, stub, errors = evening_app(app, viewport={"width": 390, "height": 844},
                                      context={"has_touch": True, "is_mobile": True, **CLOCK})
     expect(page.locator(".h-greet")).to_be_visible()
+    open_today(page)
     expect(page.locator(".h-question")).to_have_count(0)
     since, done = page.locator("details.h-since"), page.locator("details.h-done")
     expect(since.locator("summary")).to_have_text("Since you last checked in at 8:12 AM (4)")
@@ -97,10 +98,10 @@ def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
     expect(done.locator(".h-block").first).to_be_hidden()
     done.locator("summary").click()
     expect(done.locator(".h-block")).to_have_count(5)
-    parts = ".h-page .h-hello, .h-page .h-tally, .h-page .h-main > section, .h-page .h-shape, .h-page .h-side > *, .h-page > details"
+    parts = ".h-page .h-tally, .h-page .h-main > section, .h-page .h-shape, .h-page .h-side > *, .h-page > details"
     wait_for(lambda: page.evaluate("(sel) => [...document.querySelectorAll(sel)].map((el) => el.className.split(' ')"
                                    ".find((c) => c.startsWith('h-') && c !== 'h-card') || el.tagName)", parts),
-             equals=["h-hello", "h-list", "h-tally", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
+             equals=["h-list", "h-tally", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
     stub.set_home(payload("2026-12-03T08:00"))  # the whole list: the day's Home again
     expect(page.locator(".h-question")).to_have_count(1)
     expect(page.locator("details.h-since summary")).to_contain_text("Since you last checked in at 8:12 AM")  # a line by day too
@@ -149,6 +150,7 @@ def test_an_old_view_says_when_it_was_last_updated_and_is_read_again(app):
     from playwright.sync_api import expect
     page, stub, errors = evening_app(app)
     expect(page.locator(".h-greet")).to_be_visible()
+    open_today(page)
     reads = len(stub.home_gets)
     page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
     expect(page.locator(".h-stale")).to_have_text("Last updated 6:30 PM.")
@@ -174,6 +176,7 @@ def test_the_evening_fits_a_phone_and_a_foldable_and_every_control_takes_a_finge
     page, stub, errors = evening_app(app, viewport={"width": width, "height": height},
                                      context={"has_touch": True, "is_mobile": True, **CLOCK})
     expect(page.locator(".h-greet")).to_be_visible()
+    open_today(page)
     page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")
     wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)

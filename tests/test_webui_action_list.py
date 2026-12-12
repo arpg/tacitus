@@ -22,7 +22,7 @@ import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, app, browser, open_item, settled, stub_factory, wait_for,
+    FAKE_VIEWPORT, SIDEWAYS, app, browser, open_item, open_today, settled, stub_factory, wait_for,
 )
 
 SIZES = [(1187, 857), (382, 678)]
@@ -68,6 +68,10 @@ def list_app(app, size, state=None, **kw):
     if touch:
         page.evaluate(f"__vv.width = {w}; __vv.height = {h}; dispatchEvent(new Event('resize'))")
     expect(page.locator("#live.on")).to_be_attached()
+    if touch:
+        expect(page.locator("#composer")).to_be_visible()
+        expect(page.locator("#today-tray")).to_be_hidden()
+        open_today(page)
     expect(page.locator(f".h-block[data-ref='{REF}']")).to_be_visible()
     settled(page)
     return page, stub, errors, state
@@ -78,14 +82,12 @@ def row_of(page, ref=REF):
 
 
 @pytest.mark.parametrize("size", SIZES, ids=SIZE_IDS)
-def test_the_list_comes_first_and_a_row_opens_its_thread_on_the_right(app, size):
-    """The list is the left pane's purpose: under the slim header, with the
-    other parts folded under it; a row never opens in place; a tap opens its
-    thread on the right (on a phone, the whole screen), the row marked."""
+def test_the_list_comes_first_and_a_row_opens_its_thread_in_chat(app, size):
+    """Today starts with actions and opens the selected item in chat."""
     from playwright.sync_api import expect
     page, stub, errors, _ = list_app(app, size)
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
-    wait_for(lambda: top(".h-greet") < top(".h-list") < top(".h-side"))
+    wait_for(lambda: top("#today-head") < top(".h-list") < top(".h-side"))
     for part in (".h-since", ".h-done", ".h-cal", ".h-question"):
         wait_for(lambda: page.locator(part).evaluate("(d) => d.tagName === 'DETAILS' && !d.open"), msg=part)  # a line each
     row = row_of(page)
@@ -105,11 +107,36 @@ def test_the_list_comes_first_and_a_row_opens_its_thread_on_the_right(app, size)
         wait_for(lambda: page.locator("#item").bounding_box()["width"], equals=size[0])
     else:               # beside the list, which stays in view
         expect(row).to_be_visible()
-        wait_for(lambda: page.locator("#item").bounding_box()["x"] >= page.locator("#threads").bounding_box()["width"] - 1)
+        wait_for(lambda: (item := pane.bounding_box())["x"] + item["width"] <= page.locator("#threads").bounding_box()["x"] + 1)
     wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     wait_for(lambda: (stub.acts, stub.note_presses), equals=([], []))  # opening starts nothing
     found = L.violations(page)
     assert not found, found
+    assert not errors, errors
+
+
+def test_phone_today_returns_to_the_row_and_preserves_the_chat_draft(app):
+    from playwright.sync_api import expect
+    page, stub, errors, _ = list_app(app, SIZES[1])
+    tray, draft = page.locator("#today-tray"), page.locator("#text")
+    page.get_by_role("button", name="Close Today").click()
+    expect(tray).to_be_hidden()
+    draft.fill("An unsent chat draft")
+    open_today(page)
+    scroller = page.locator("#thread-list")
+    scroller.evaluate("(el) => { el.scrollTop = 45; }")
+    row_of(page).scroll_into_view_if_needed()
+    wait_for(lambda: scroller.evaluate("(el) => el.scrollTop") > 0)
+    before = scroller.evaluate("(el) => el.scrollTop")
+    open_item(page, REF)
+    expect(tray).to_be_hidden()
+    page.locator("#item-back").click()
+    expect(tray).to_be_visible()
+    wait_for(lambda: scroller.evaluate("(el) => el.scrollTop"), equals=before)
+    page.keyboard.press("Escape")
+    expect(tray).to_be_hidden()
+    expect(draft).to_have_value("An unsent chat draft")
+    expect(page.locator("#today-open")).to_have_attribute("aria-expanded", "false")
     assert not errors, errors
 
 
