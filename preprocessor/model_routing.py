@@ -243,7 +243,11 @@ def _mediated() -> bool:
 # What a harness cannot do in chat, by harness (HOSTED_MODELS[...]["harness"]):
 # the note, and whether the limit holds on this host. The chat row shows the
 # note while chat runs on a model of that harness and the limit holds.
-HARNESS_LIMITS = {"codex": (CODEX_NOTE, lambda: not _mediated())}
+ANTIGRAVITY_NOTE = ("Antigravity handles chat and meeting scheduling. Choose a provider separately "
+                    "for briefings, reviews and other background tasks.",
+                    "Antigravity uses the resident’s agy CLI for chat and scheduling.")
+HARNESS_LIMITS = {"codex": (CODEX_NOTE, lambda: not _mediated()),
+                  "antigravity": (ANTIGRAVITY_NOTE, lambda: True)}
 
 
 def harness_limit(harness: str, pick: int = 0) -> str:
@@ -259,8 +263,8 @@ def harness_limit(harness: str, pick: int = 0) -> str:
 # row, a refused `@local` tag and a refused `use local` pin say; the
 # floor's name is what model_tiers.resolve carries as `floor`.
 CHAT_FLOORED = ("chat", "scheduling")
-LOCAL_CHAT_NOTE = ("Your own model does not hold up in conversation yet. Talking with you and "
-                   "finding meeting times stay on Claude or Codex for now.",
+LOCAL_CHAT_NOTE = ("Your own model does not hold up in conversation yet. Chat and meeting scheduling "
+                   "use the hosted provider you select.",
                    "Chat floor: chat and scheduling never run on the local model while "
                    "local_chat_ready is false in ea-config.json.")
 LOCAL_CHAT_FLOOR = "local_chat"
@@ -887,8 +891,9 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
 # harness keeps where the owner can look ('' for one it keeps out of the
 # owner's sight: Claude's is in a 0700 folder, or in its settings on a
 # Mac). A harness this map does not name counts as set up.
-RESIDENT_PATH = (".local/bin", "/usr/local/bin", "/usr/bin", "/bin")
-HARNESS_FILES = {"claude": ("claude", ""), "codex": ("codex", ".codex/auth.json")}
+RESIDENT_PATH = ("ea-system/.venv/bin", ".local/bin", "/usr/local/bin", "/usr/bin", "/bin")
+HARNESS_FILES = {"claude": ("claude", ""), "codex": ("codex", ".codex/auth.json"),
+                 "antigravity": ("agy", "")}
 
 
 def _resident_home() -> Path | None:
@@ -956,7 +961,8 @@ def simple_view(data_rows: list[dict], block: dict, ready: dict[str, bool]) -> d
     if len(up) == 1:
         only = up[0]
         line = (f"{only['name']} does the work. "
-                f"{_and([c['name'] for c in choices if not c['ready']])} is not set up on this computer."
+                f"{_and([c['name'] for c in choices if not c['ready']])} "
+                f"{'is' if len(choices) == 2 else 'are'} not set up on this computer."
                 if only["model"] == pick else
                 f"{MODEL_NAMES[pick]} is picked, but it is not set up on this computer. "
                 f"Use {only['name']} until it is.")
@@ -1020,7 +1026,7 @@ def lines(data: dict | None = None) -> list[str]:
     if str(data.get("source", "")).startswith("refused"):
         out.append(f"routing.json is {data['source']}; every task reads auto.")
     out.append("Change it in the web chat's Settings, or as the owner: "
-               "`python3 preprocessor/model_routing.py set-hosted claude|codex [--task <task>]`, "
+               "`python3 preprocessor/model_routing.py set-hosted <provider> [--task <task>]`, "
                "`set-hosted --clear-task <task>`, `set <task> local|hosted|auto`, or "
                "`preset apply <name>`.")
     return out
@@ -1063,7 +1069,7 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
         if task not in TASKS:
             plain = f"{_brand.product()} has no task named {task!r}."
         elif v not in VALUES:
-            plain = f"{name} takes your own model, Claude or Codex, or Auto."
+            plain = f"{name} takes your own model, a supported hosted provider, or Auto."
         elif tech:
             plain = f"{name} always stays on Claude or Codex: {JUDGMENT}."
         elif v == "local" and chat_floor_holds(task):
@@ -1290,10 +1296,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("set", help="write one task into the owner-private routing.json")
     p.add_argument("task", choices=list(TASKS))
     p.add_argument("value", choices=list(VALUES) + list(HOSTED),
-                   help="local, hosted or auto; or claude or codex for the task's hosted model (an override)")
+                   help="local, hosted or auto, or a hosted provider for this task")
     sh = sub.add_parser("set-hosted", help="the hosted model for every task, or one task's override")
     sh.add_argument("model", nargs="?", choices=list(HOSTED),
-                    help="claude or codex: every task without an override, or with --task that task")
+                    help="hosted provider for tasks without an override, or for the task named by --task")
     sh.add_argument("--task", choices=list(TASKS), help="set an override for this task only")
     sh.add_argument("--clear-task", action="append", default=[], choices=list(TASKS),
                     help="drop this task's override, so it follows the hosted model again (repeatable)")

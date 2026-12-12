@@ -28,7 +28,7 @@ import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 from plain_words import JARGON  # noqa: E402
 
-BOTH = {"claude": True, "codex": True}
+ALL_SET_UP = {"claude": True, "codex": True, "antigravity": True}
 PLAIN_TIERS = ea_config.tiers_from_block({})
 SKILL = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
 
@@ -66,7 +66,7 @@ def owner(tmp_path, monkeypatch):
     return priv
 
 
-def view(routing: dict, cfg: dict | None = None, tiers: dict | None = None, ready: dict = BOTH) -> dict:
+def view(routing: dict, cfg: dict | None = None, tiers: dict | None = None, ready: dict = ALL_SET_UP) -> dict:
     return mr.payload(cfg=cfg if cfg is not None else rl._off(), routing=routing,
                       tiers=tiers or PLAIN_TIERS, ready=ready)["simple"]
 
@@ -74,12 +74,12 @@ def view(routing: dict, cfg: dict | None = None, tiers: dict | None = None, read
 # ── the simple view ───────────────────────────────────────────────────
 
 def test_a_plain_install_gets_one_pick_and_no_custom_line():
-    """The template's table with no local model: one pick between Claude
-    and Codex, both set up, the switch's model picked, nothing custom."""
+    """The template offers the three hosted providers in one picker."""
     plain = ea_config.DEFAULTS["routing"]
     s = view(plain)
     assert s == {"model": "claude", "choices": [{"model": "claude", "name": "Claude", "ready": True},
-                                                {"model": "codex", "name": "Codex", "ready": True}],
+                                                {"model": "codex", "name": "Codex", "ready": True},
+                                                {"model": "antigravity", "name": "Antigravity", "ready": True}],
                  "line": "", "custom": False, "custom_line": ""}
     assert view({**plain, "hosted_default": "codex"})["model"] == "codex"
     assert not view({**plain, "hosted_default": "codex"})["custom"]
@@ -123,17 +123,17 @@ def test_with_one_model_set_up_the_view_names_it():
     """Exactly one hosted model set up: a line names it in place of the
     choice, and says so when the switch names the one that is not."""
     plain = ea_config.DEFAULTS["routing"]
-    only = {"claude": True, "codex": False}
+    only = {"claude": True, "codex": False, "antigravity": False}
     s = view(plain, ready=only)
-    assert s["line"] == "Claude does the work. Codex is not set up on this computer."
-    assert [c["ready"] for c in s["choices"]] == [True, False]
+    assert s["line"] == "Claude does the work. Codex and Antigravity are not set up on this computer."
+    assert [c["ready"] for c in s["choices"]] == [True, False, False]
     s = view({**plain, "hosted_default": "codex"}, ready=only)
     assert s["line"] == "Codex is picked, but it is not set up on this computer. Use Claude until it is."
-    s = view({**plain, "hosted_default": "codex"}, ready={"claude": False, "codex": True})
-    assert s["line"] == "Codex does the work. Claude is not set up on this computer."
-    # both set up, or neither found: no line, the choice stands
-    assert view(plain)["line"] == "" and view(plain, ready={"claude": False, "codex": False})["line"] == ""
-    for r in (only, {"claude": False, "codex": True}):
+    only_codex = {**only, "claude": False, "codex": True}
+    s = view({**plain, "hosted_default": "codex"}, ready=only_codex)
+    assert s["line"] == "Codex does the work. Claude and Antigravity are not set up on this computer."
+    assert view(plain)["line"] == "" and view(plain, ready=dict.fromkeys(ALL_SET_UP, False))["line"] == ""
+    for r in (only, only_codex):
         for line in (view(plain, ready=r)["line"], view({**plain, "hosted_default": "codex"}, ready=r)["line"]):
             assert not JARGON.search(line) and chr(0x2014) not in line
 
@@ -145,25 +145,27 @@ def test_hosted_ready_reads_the_resident_home(tmp_path, monkeypatch):
     monkeypatch.setattr(mr, "RESIDENT_PATH", (".local/bin",))
     home = tmp_path / "resident"
     (home / ".local" / "bin").mkdir(parents=True)
-    assert mr.hosted_ready(home) == {"claude": False, "codex": False}
+    assert mr.hosted_ready(home) == {"claude": False, "codex": False, "antigravity": False}
     (home / ".local" / "bin" / "claude").write_text("#!/bin/sh\n")
-    assert mr.hosted_ready(home) == {"claude": True, "codex": False}
+    assert mr.hosted_ready(home) == {"claude": True, "codex": False, "antigravity": False}
     (home / ".local" / "bin" / "codex").write_text("#!/bin/sh\n")
-    assert mr.hosted_ready(home) == {"claude": True, "codex": False}   # not signed in
+    assert mr.hosted_ready(home) == {"claude": True, "codex": False, "antigravity": False}
     (home / ".codex").mkdir()
     (home / ".codex" / "auth.json").write_text("{}")
-    assert mr.hosted_ready(home) == BOTH
+    assert mr.hosted_ready(home) == {**ALL_SET_UP, "antigravity": False}
+    (home / ".local" / "bin" / "agy").write_text("#!/bin/sh\n")
+    assert mr.hosted_ready(home) == ALL_SET_UP
     monkeypatch.setenv("EA_BOT_HOME", str(home))
-    assert mr._resident_home() == home and mr.hosted_ready() == BOTH
+    assert mr._resident_home() == home and mr.hosted_ready() == ALL_SET_UP
     monkeypatch.setattr(mr, "_there", lambda p: None)                  # the owner may not look
     (home / ".codex" / "auth.json").unlink()
-    assert mr.hosted_ready(home) == BOTH
+    assert mr.hosted_ready(home) == ALL_SET_UP
     monkeypatch.setattr(mr, "_resident_home", lambda: None)
-    assert mr.hosted_ready() == BOTH
+    assert mr.hosted_ready() == ALL_SET_UP
 
 
 def test_the_page_data_carries_the_simple_view():
-    data = mr.payload(cfg=rl._off(), routing=ea_config.DEFAULTS["routing"], tiers=PLAIN_TIERS, ready=BOTH)
+    data = mr.payload(cfg=rl._off(), routing=ea_config.DEFAULTS["routing"], tiers=PLAIN_TIERS, ready=ALL_SET_UP)
     assert data["simple"]["model"] == data["hosted_default"] == "claude"
     assert set(data) >= {"simple", "rows", "presets", "local", "hosted_default"}
 

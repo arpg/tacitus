@@ -24,13 +24,13 @@ Kinds of trigger:
             always (it needs two targeted searches, and the logged passes
             changed such replies even after the turn had searched)
 
-The check applies to a project room's turn that Claude or Codex answered
+The check applies to a project-room turn that Claude, Codex or Antigravity answered
 (applies(), HARNESSES); reply_check_pass runs the second pass on the
 harness that answered. A turn the local model answered gets none.
 
-The read test is the same for both harnesses: a Codex turn's commands
-arrive as Bash rows with the command line (codex_turn._shape), and its
-hosted web search as a WebSearch row.
+The harnesses use the same read test. Codex and Antigravity commands arrive
+as Bash rows with the command line (codex_turn._shape). Codex's hosted web
+search arrives as a WebSearch row.
 
 Pure: no ledger, no mail, no chat. The bot passes the reply and the tool
 calls in and writes the record this module builds.
@@ -226,16 +226,16 @@ def check(reply: str, tool_calls) -> dict:
             "reasons": reasons, "patterns": pats, "bounce": bool(reasons)}
 
 
-# The harnesses whose turns get the second pass (reply_check_pass): Claude
-# resumes its session; Codex starts a new thread on the verify prompt.
-HARNESSES = ("claude", "codex")
+# Claude resumes its session. Codex and Antigravity start fresh
+# conversations on the verify prompt (reply_check_pass).
+HARNESSES = ("claude", "codex", "antigravity")
 
 
-def harness_of(*, claude: bool, codex: bool) -> str:
-    """The harness that answered a turn: "claude" for a Claude run,
-    "codex" for a turn the Codex arm answered, "local" for a turn the
-    on-prem model answered (the live scheduling agent, the pipeline)."""
-    return "claude" if claude else "codex" if codex else "local"
+def harness_of(*, claude: bool, hosted: str = "") -> str:
+    """Name the harness that answered, including Claude after a fallback."""
+    if claude:
+        return "claude"
+    return hosted if hosted in HARNESSES else "local"
 
 
 def applies(scope_kind: str, *, harness: str, enabled: bool) -> bool:
