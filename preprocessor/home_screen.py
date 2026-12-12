@@ -43,13 +43,13 @@ again, or longer than a line, is dropped. Until it answers, and with no
 model, the template's line shows. Facts only (the tone), a red light or
 anything overdue gives the plain line.
 
-The briefing post: on the web chat, with Home on (the web block's
-`home.briefing`, "home" by default), the morning briefing and the
-afternoon update are handed to Home instead of a post
-(chat_notify.post(..., home=<agent>)): the text is kept in the store for
-Home's "This morning's briefing", and one short push opens Home. With
-Home off, on Slack, or while Home's tick has not run in five minutes,
-they post as before.
+The briefing post: on the web chat (the web block's `home.briefing`,
+"both" by default) the morning briefing and the afternoon update post in
+Ask Tacitus and Home keeps a copy for its "This morning's briefing"
+(chat_notify.post(..., home=<agent>)); the post's own push says it is
+there. With "home" Home alone has it, and one short push opens Home; with
+"post", on Slack, or while Home's tick has not run in five minutes, they
+only post.
 
 An item opened in place: each item Home lists carries its `ref`, and
 home_items.py builds the quick briefing and the choices for it and runs a
@@ -113,10 +113,11 @@ DEFAULT_TONE = "breezy"
 # tone (home_insight.lines, greeting_prompt).
 LEVELS = _insight.LEVELS
 DEFAULT_LEVEL = _insight.DEFAULT_LEVEL
-# What happens to the briefing on the web chat: Home shows it ("home") or
-# it posts in Ask Tacitus as before ("post").
-BRIEFING_PLACES = ("home", "post")
-DEFAULT_BRIEFING = "home"
+# What happens to the briefing on the web chat: it posts in Ask Tacitus and
+# Home keeps a copy ("both", the default: chat comes first), Home alone
+# shows it ("home"), or it only posts ("post").
+BRIEFING_PLACES = ("both", "home", "post")
+DEFAULT_BRIEFING = "both"
 # Where a card a conversation asked for goes (Settings, Home, Where you
 # answer; the web block's `home.cards`): "thread", in that conversation
 # under the reply with Home's item linking to it, or "dm", in Home's item
@@ -4281,7 +4282,7 @@ class HomeSettings:
                 changes[k] = v
             elif k == "briefing":
                 if v not in BRIEFING_PLACES:
-                    raise ValueError(f"The briefing goes to Home or to Ask {_brand.assistant()}.")
+                    raise ValueError(f"The briefing goes to Ask {_brand.assistant()} and Home, to Home or to Ask {_brand.assistant()}.")
                 changes[k] = v
             elif k == "answers":
                 if v not in ANSWER_PLACES:

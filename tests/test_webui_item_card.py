@@ -247,7 +247,7 @@ def test_open_the_card_goes_where_the_card_is_when_the_app_cannot_draw_it(app, s
     assert [e for e in errors if "ERR_FAILED" not in e] == [], errors
 
 
-@pytest.mark.parametrize("size", [(382, 678), (594, 820), (867, 587)], ids=["382x678", "594x820", "867x587"])
+@pytest.mark.parametrize("size", [(382, 678), (594, 820), (669, 380)], ids=["382x678", "594x820", "669x380"])
 def test_on_a_phone_an_items_thread_takes_the_screen_with_its_way_back(app, size):
     """A phone opens the item full screen and returns to the Today tray."""
     from playwright.sync_api import expect

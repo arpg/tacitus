@@ -173,18 +173,26 @@ def test_the_project_tag_list_fits_above_the_box_with_its_search_field(app, widt
 
 
 @pytest.mark.parametrize("width,height", [(867, 587), (669, 380)])
-def test_a_phone_keeps_chat_first_in_both_orientations(app, width, height):
+def test_a_phone_on_its_side_has_today_beside_chat_and_upright_the_tray(app, width, height):
+    """On its side 760px wide and up Today sits beside chat, as on a
+    computer; narrower, and turned upright, chat takes the screen and the
+    handle above the composer opens the tray."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, height)
     expect(page.locator("#messages")).to_be_visible()
-    expect(page.locator("#threads")).to_be_hidden()
-    open_today(page)
-    expect(page.locator("#today-tray")).to_be_in_viewport()
-    page.locator("#today-close").click()
+    if width >= 760:
+        expect(page.locator("body > #threads")).to_be_visible()
+        expect(page.locator("#today-peek")).to_be_hidden()
+    else:
+        expect(page.locator("#threads")).to_be_hidden()
+        expect(page.locator("#today-peek")).to_be_visible()
     page.set_viewport_size({"width": 669, "height": 867})
     page.evaluate("__vv.width = 669; __vv.height = 867; __vv.dispatchEvent(new Event('resize'))")
     expect(page.locator("#messages")).to_be_visible()
+    expect(page.locator("#threads")).to_be_hidden()
     expect(page.locator("#today-tray")).to_be_hidden()
+    page.locator("#today-peek").click()
+    expect(page.locator("#today-tray")).to_be_in_viewport()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
@@ -226,7 +234,7 @@ def test_an_items_thread_takes_the_screen_and_with_the_keyboard_up_all_it_leaves
     page.locator(".h-block[data-ref='reply:response-r2'] > a").click()
     expect(page.locator("#item .i-ctx[data-item='reply:response-r2'] [data-part='brief'] p").first).to_be_visible()
     expect(page.locator("#item-text")).to_be_visible()  # the item read in: its box shows
-    if width >= 900:
+    if page.evaluate("docked()"):  # a computer, or a phone on its side: Today beside it
         wait_for(lambda: (b := page.evaluate(ITEM_BOXES))["home"] is not None and b["item"][3] <= b["home"][2] + 1)
     else:
         try:

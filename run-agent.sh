@@ -1294,9 +1294,9 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
         # `set +e`: without it, errexit + pipefail kill the script the moment
         # the post fails, so POST_RC could only ever be 0 by the time it is
         # tested below and the "chat post FAILED" branch is unreachable.
-        # On the web chat the morning briefing and the afternoon update go to
-        # Home instead of a post (chat_notify.home_carries, docs/webchat.md,
-        # Home), after the pre-send review and the audit, with their text;
+        # On the web chat the morning briefing and the afternoon update post
+        # and Home keeps a copy, or go to Home alone (chat_notify.home_place,
+        # docs/webchat.md, Home), after the pre-send review and the audit;
         # the run id names the list the remote run kept for Home (what the
         # post lists after its review). A success there writes the marker
         # below as a post does.

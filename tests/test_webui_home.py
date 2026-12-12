@@ -282,7 +282,8 @@ def test_settings_home_saves_the_tone_and_the_briefings_place(app):
     wait_for(lambda: stub.home_posts)
     assert stub.home_posts == [{"tone": "facts"}]
     expect(page.locator("#home-note")).to_have_text("Saved.")
-    page.click("#home-rows label:has-text('As a message')")
+    expect(page.locator("#home-rows input[name='briefing'][value='both']")).to_be_checked()  # chat and Home to start
+    page.click("#home-rows label:has-text('Chat only')")
     wait_for(lambda: len(stub.home_posts) == 2)
     assert stub.home_posts[1] == {"briefing": "post"}
     wait_for(lambda: stub.home_settings, equals={"tone": "facts", "push": "plain", "briefing": "post",

@@ -495,7 +495,7 @@ class Stub:
         # Where you answer: in the conversation (WebFrontend.cards_in_thread), which a
         # one-list stub starts with only when a test asks (`cards_in_thread`).
         self.cards_in_thread = bool(one_list and cards_in_thread)
-        self.home_settings = {"tone": "breezy", "push": "plain", "briefing": "home",
+        self.home_settings = {"tone": "breezy", "push": "plain", "briefing": "both",
                               **({"answers": "thread" if self.cards_in_thread else "home"} if one_list else {}),
                               "evening": "short"}
         self.home_posts: list[dict] = []
@@ -2127,7 +2127,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "home"] and "home" in s.settings:
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)
-            ok = {"tone": ("breezy", "dry", "facts"), "push": ("gentle", "plain", "push"), "briefing": ("home", "post"),
+            ok = {"tone": ("breezy", "dry", "facts"), "push": ("gentle", "plain", "push"), "briefing": ("both", "home", "post"),
                   "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})

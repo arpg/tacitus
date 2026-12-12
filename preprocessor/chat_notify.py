@@ -68,10 +68,11 @@ failure, the alert posts as before. Slack keeps every post.
 Home (docs/webchat.md, Home) carries the morning briefing and the
 afternoon update on the web chat: run-agent.sh names the report
 (`home=<agent>`, one of HOME_KINDS) and post() then keeps its text in the
-web chat's store for Home and sends one short push that opens Home,
-instead of a post in the EA channel. Only on the web chat alone (Slack and
-a shadow keep the post), while the web block's `home.briefing` is "home"
-(the default; "post" keeps the post) and the bot's Home ticked within
+web chat's store for Home. With the web block's `home.briefing` "both"
+(the default) the report also posts in the EA channel, whose push says it
+is there; with "home" Home alone has it and one short push opens Home;
+"post" keeps only the post. Only on the web chat alone (Slack and a
+shadow keep the post), and while the bot's Home ticked within
 HOME_ALIVE_S; otherwise, and on any failure, it posts as before. The call
 returns True either way, so the briefing's marker for the sentinel is
 written as after a post.
@@ -724,13 +725,20 @@ HOME_PUSH = {"morning-briefing": ("Your morning is ready", "Tap to see your day.
 HOME_TAG = "home"
 
 
-def home_carries(kind: str) -> bool:
-    """True when a report of `kind` goes to Home instead of a post: the web
-    chat alone, and the web block's `home.briefing` is not "post"."""
+def home_place(kind: str) -> str:
+    """Where a report of `kind` goes on the web chat alone: "both" (it posts
+    and Home keeps a copy, the default), "home" (Home alone) or "" (it only
+    posts: another kind, another front end, or `home.briefing` "post")."""
     if kind not in HOME_KINDS or frontend_name() != "web":
-        return False
+        return ""
     home = _web_cfg().get("home")
-    return not (isinstance(home, dict) and home.get("briefing") == "post")
+    place = home.get("briefing") if isinstance(home, dict) else None
+    return "" if place == "post" else "home" if place == "home" else "both"
+
+
+def home_carries(kind: str) -> bool:
+    """True when a report of `kind` goes to Home instead of a post."""
+    return home_place(kind) == "home"
 
 
 def _home_view(kind: str, run: str) -> dict | None:
@@ -750,11 +758,12 @@ def _home_view(kind: str, run: str) -> dict | None:
         return None
 
 
-def _home(kind: str, text: str, run: str = "") -> bool:
+def _home(kind: str, text: str, run: str = "", push: bool = True) -> bool:
     """Hand a report to Home: its text kept in the store with the list its
     run kept (`run`, the run id: what the post lists after the pre-send
-    review), a `home` event for the open apps, and one push that opens Home
-    (the Briefings switch and quiet hours apply, as to the post's own push).
+    review), a `home` event for the open apps, and with `push` one push that
+    opens Home (the Briefings switch and quiet hours apply, as to the post's
+    own push; a report that also posts takes the post's push instead).
     False when Home cannot take it (no Home running, a process that is not
     the owner's, a store that does not open), and the caller then posts it:
     no report is lost."""
@@ -772,8 +781,9 @@ def _home(kind: str, text: str, run: str = "") -> bool:
         # as a post would show: Slack marks become Markdown
         store.home_report(kind, fe._out(body), view=_home_view(kind, run))
         store.home_emit({"report": kind})
-        _home_push(fe, kind)
-        print(f"[home] the {kind} is on Home, not posted ({len(text)} characters)")
+        if push:
+            _home_push(fe, kind)
+        print(f"[home] the {kind} is on Home{'' if push else ' and posts'} ({len(text)} characters)")
         return True
     except Exception as e:
         print(f"[home] the {kind} could not go to Home ({e}); it posts")
@@ -820,9 +830,10 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
     event, and an alert under the health key that names no kind as a
     notice while the health room is hidden.
 
-    `home` names a report Home carries (HOME_KINDS): on the web chat with
-    Home on it goes to Home and the call returns True; when Home cannot
-    take it, it posts. `home_run` is the run that wrote it, whose list
+    `home` names a report Home carries (HOME_KINDS): on the web chat Home
+    keeps a copy and it posts too (home_place "both"), or with "home" it
+    goes to Home alone and the call returns True; when Home cannot take it,
+    it posts. `home_run` is the run that wrote it, whose list
     (after the pre-send review) Home shows.
 
     `conversation_id` names the mail conversation a post is about (a
@@ -856,8 +867,11 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
             _health_log(text)
             return True
         notice = notice or f"light:{light}"
-    if home and home_carries(home) and _home(home, text, home_run):
+    place = home_place(home) if home else ""
+    if place == "home" and _home(home, text, home_run):
         return True
+    if place == "both":
+        _home(home, text, home_run, push=False)
     run = notice if notice.startswith("run:") else ""
     if run and light_carries(run) and _light(run, text):
         _health_log(text)
