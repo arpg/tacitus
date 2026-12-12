@@ -1,0 +1,90 @@
+name: UI Audit (Manual Dispatch)
+
+# Kept manual-only (workflow_dispatch) until maintainers agree on PR triggers and CI budget.
+on:
+  workflow_dispatch:
+    inputs:
+      run_vlm:
+        description: "Run optional VLM rubric review (requires UI_AUDIT_VLM_BASE_URL + UI_AUDIT_VLM_API_KEY)"
+        type: boolean
+        default: false
+      include_stress_variants:
+        description: "Include dark mode and 150% text-scale stress variants"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ui-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright Chromium and PyYAML
+        run: |
+          python3 -m pip install -r requirements.txt pytest pyyaml
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run ui_audit unit & canary calibration suite
+        run: |
+          python3 -m pytest -q tools/ui_audit/tests/test_ui_audit.py
+          python3 -m tools.ui_audit calibrate --out "$RUNNER_TEMP/ui-audit-calibration"
+
+      - name: Run responsive UI audit
+        run: |
+          VARIANTS="--variant default"
+          if [ "${{ inputs.include_stress_variants }}" = "true" ]; then
+            VARIANTS="--variant default --variant dark --variant large_text"
+          fi
+          python3 -m tools.ui_audit run \
+            --target tacitus_stub \
+            --viewport phone_narrow --viewport phone --viewport tablet --viewport laptop_narrow --viewport desktop \
+            $VARIANTS \
+            --out "$RUNNER_TEMP/ui-audit-head" \
+            --summary-md "$RUNNER_TEMP/ui-audit-summary.md"
+
+      - name: Optional VLM rubric review
+        if: inputs.run_vlm
+        env:
+          UI_AUDIT_VLM_BASE_URL: ${{ vars.UI_AUDIT_VLM_BASE_URL }}
+          UI_AUDIT_VLM_MODEL: ${{ vars.UI_AUDIT_VLM_MODEL }}
+          UI_AUDIT_VLM_API_KEY: ${{ secrets.UI_AUDIT_VLM_API_KEY }}
+        run: |
+          if [ -n "$UI_AUDIT_VLM_BASE_URL" ]; then
+            python3 -m tools.ui_audit judge "$RUNNER_TEMP/ui-audit-head" \
+              --vlm-provider qwen4 \
+              --vlm-concurrency 2 \
+              --check-model
+          fi
+
+      - name: Evaluate gate policy
+        run: |
+          python3 -m tools.ui_audit gate "$RUNNER_TEMP/ui-audit-head" \
+            --summary-md "$RUNNER_TEMP/ui-audit-summary.md"
+
+      - name: Upload HTML contact sheet & artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-audit-report
+          path: |
+            ${{ runner.temp }}/ui-audit-head/report.html
+            ${{ runner.temp }}/ui-audit-head/manifest.json
+            ${{ runner.temp }}/ui-audit-head/judge.json
+            ${{ runner.temp }}/ui-audit-head/checkpoints
+            ${{ runner.temp }}/ui-audit-summary.md
+            ${{ runner.temp }}/ui-audit-calibration/calibration.json
+          retention-days: 14
+
+      - name: Write job step summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/ui-audit-summary.md" ]; then
+            cat "$RUNNER_TEMP/ui-audit-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
