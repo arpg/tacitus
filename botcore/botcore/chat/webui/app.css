@@ -756,7 +756,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   body { grid-template-columns: minmax(0, 1fr); }
   #channels { flex-wrap: wrap; padding-bottom: 0; }
   #channels > .brand { flex: 1; }
-  #chips { order: 9; flex: 0 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
+  #chips { order: 9; flex: 1 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
   #search-open .long { display: none; }
   body > #threads { display: none; }
   #today-tray[open] { position: fixed; inset: auto 0 0; display: flex; width: 100%; max-width: none;

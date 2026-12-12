@@ -277,7 +277,10 @@ def test_a_long_project_name_is_never_cut_mid_word_or_with_a_count(app, width):
     """A project chip too long for its place shows its first words whole and
     an ellipsis (the whole name is its title); a name the bot cut upstream
     shows no count anywhere."""
-    page, stub, errors = item_app(app, (width, 800 if width > 900 else 678), {})
+    page, stub, errors = item_app(app, (width, 800 if width > 900 else 678), {},
+                                  context={"bypass_csp": True})
+    if width < 900:
+        page.add_init_script(L.FONT % '"DejaVu Sans"')
     for i in range(6):
         stub.add_room(f"Project {i:02d}")
     stub.add_room(LONG)
