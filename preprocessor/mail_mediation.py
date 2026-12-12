@@ -162,7 +162,8 @@ SAFE = {
     # gets the answer alone, in its keep level's terms (mail_ask.py).
     "mail_actions": {"search", "get-message", "get-draft", "mark-read", "mark-unread",
                      "create-draft", "create-reply", "update-draft", "delete-draft",
-                     "create-forward", "preflight-check", "describe-attachment", "ask"},
+                     "create-forward", "preflight-check", "describe-attachment", "ask",
+                     "read-attachment"},
     # list-ea-managed is a READ of the EA's own rule calendar; it returns the
     # event ids a later move or delete has to name. It grants no write:
     # create-event stays GATED apart from the attendee-less auto-hold

@@ -199,7 +199,8 @@ def test_the_reads_are_mediated_and_nothing_else_is():
     assert MM.SAFE["mail_actions"] == {"search", "get-message", "get-draft", "mark-read",
                                        "mark-unread", "create-draft", "create-reply",
                                        "update-draft", "delete-draft", "create-forward",
-                                       "preflight-check", "describe-attachment", "ask"}
+                                       "preflight-check", "describe-attachment", "ask",
+                                       "read-attachment"}
     # the send is the bot's alone: refused for the EA, never forwarded
     assert MM.GATED["mail_actions"] == {"send-draft"}
     assert MM.SAFE["mail_actions"].isdisjoint(MM.GATED["mail_actions"])
@@ -807,6 +808,15 @@ def test_send_draft_is_refused_for_the_ea():
     denied = _denied()
     for form in ("Bash(python3 *mail_actions.py send-draft *)", "Bash(*mail_actions.py send-draft *)"):
         assert form in denied
+
+
+def test_read_attachment_is_guarded_as_a_download():
+    # Keep levels and the files of kept mail apply to it as to download-attachment.
+    import mail_privacy
+    assert mail_privacy.as_graph_read("mail_actions", "read-attachment",
+                                      ["read-attachment", "--provider", "outlook"]) == \
+        ("graph_actions", "download-attachment")
+
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

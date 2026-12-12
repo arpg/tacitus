@@ -452,9 +452,9 @@ asks: `create-draft --no-body`, then `attach-file`.
 13. CHECK `attachment_hints` before drafting: submission addresses,
    deadlines, required documents, portals. With
    `attachment_hints.submission_emails`, send there too. With
-   attachments and no hints, run `scan-attachments` first. An image
-   (inline too) is readable: `mail_actions.py describe-attachment`;
-   Claude may also download and Read it.
+   attachments and no hints, run `scan-attachments` first. Any
+   attachment is readable: `mail_actions.py read-attachment`; an
+   image: `mail_actions.py describe-attachment`.
 14. VERIFY BEFORE YOU ASSERT. Packs, briefings and your earlier turns are
    snapshots. A status claim comes from `ledger.py get --id <id>` this
    turn; a reply claim from `get-conversation` or `search` this
