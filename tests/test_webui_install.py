@@ -175,7 +175,7 @@ def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
     page.evaluate("""(s) => { const d = h('div', { id: 'probe', css: { position: 'fixed', top: '0', left: '0', 'z-index': '99' } });
         d.append(markdown(s)); document.body.append(d); }""", f"[weekly]({base}#/stream%3A9)")  # where no redraw reaches
     page.click("#probe a:has-text('weekly')")
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     assert len(page.context.pages) == 1
     assert not errors, errors
 
@@ -205,7 +205,7 @@ def test_a_link_to_the_bots_own_address_routes_in_place(app):
     expect(link).to_have_attribute("href", route)
     wait_for(lambda: link.get_attribute("target") is None)
     link.click()
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#messages h3")).to_have_text("Monday")
     assert page.url == base + route
     page.wait_for_timeout(200)
@@ -261,7 +261,7 @@ def test_a_tapped_notification_routes_the_open_window(app):
     for away in ("https://e.example/chat/#/stream%3A9", base + "api/files/f1#/stream%3A9", 42):
         page.evaluate(post, away)
     page.wait_for_timeout(100)
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     page.evaluate(post, base + "#/stream%3A11")
     expect(page.locator("#talk-name")).to_have_text("Scheduling")
     assert page.url == base + "#/stream%3A11"  # the place's conversation
