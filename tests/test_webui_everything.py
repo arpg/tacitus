@@ -165,7 +165,7 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     proj = page.locator("#thread-proj")
     expect(proj).to_have_text("Example project")
     expect(proj).to_have_attribute("aria-label", "Go to Example project")
-    expect(page.locator("#to-channel")).to_have_text("Tacitus")
+    expect(page.locator("#to-channel")).to_have_text("Chat")
     expect(page.locator("#text")).to_have_attribute("placeholder", "Reply")
     page.fill("#text", "Add the week to the plan")
     page.press("#text", "Enter")
@@ -233,7 +233,8 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     page, stub, errors = open_at(app, 1187, 857, home=p, setup=setup)
     talk(page)
     room = stub.case["room"]
-    expect(page.locator(".h-list-head h2").first).to_have_text(re.compile(rf"\({total}\)$"))
+    heads = page.locator(".h-main .h-list-head h2")  # Actions, then the rest: together every item
+    wait_for(lambda: sum(int(re.search(r"\((\d+)\)$", t).group(1)) for t in heads.all_text_contents()), equals=total)
     page.click("#all-rooms")
     ex = page.locator("#explorer .ex-row", has_text="Ocean sensors paper")
     expect(ex.locator(".f-detail")).to_contain_text("2 waiting · 2 unread")

@@ -30,7 +30,7 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 def test_a_thread_renders_and_markup_in_text_stays_text(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     open_thread(page, "Draft a reply")
     expect(page.locator("#messages .msg")).to_have_count(3)
     expect(page.locator(".msg.own .chip")).to_have_count(2)
@@ -63,7 +63,7 @@ def test_the_app_names_each_place_in_plain_words(app):
     expect(page.locator("#new-thread")).to_have_count(0)  # the box starts a thread: no button for it
     expect(page.locator("#channels")).to_have_attribute("aria-label", "Top")
     expect(page.locator("#channel-list")).to_have_attribute("aria-label", "Projects")
-    for where, title, box in (("stream%3A9", "Tacitus", "Message Tacitus"),
+    for where, title, box in (("stream%3A9", "Chat", "Message Tacitus"),
                               ("stream%3A11", "Scheduling", "Message Scheduling"),
                               ("r1", "Example project", "Message Example project")):
         page.evaluate(f"location.hash = '#/{where}/%2B'")
@@ -327,25 +327,25 @@ def test_an_event_appends_a_message_and_marks_unread(app):
     wait_for(lambda: {"channel": W.MAIN, "thread_key": tk, "upto": hello["seq"]} in stub.read_posts)
     assert tk not in stub.counts(W.MAIN)["unread_threads"]
 
-    expect(page).to_have_title("(2) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(2\) (.+ · )?Tacitus$"))
     expect(page.locator("#talk-count")).to_have_text("2")  # the other topics' unread, on the conversation's bar
     stub.emit_bot(W.MAIN, "Elsewhere", thread_key=W.WEEKLY)
-    expect(page).to_have_title("(3) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(3\) (.+ · )?Tacitus$"))
     expect(page.locator("#talk-count")).to_have_text("3")
 
     stub.emit_bot(W.MAIN, "A brand new thread")
-    expect(page).to_have_title("(4) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(4\) (.+ · )?Tacitus$"))
     expect(page.locator("#talk-count")).to_have_text("4")
     page.click("#to-channel")  # its row in the channel shows it whole: seen, it is read
     expect(page.locator("#messages .trow").last).to_contain_text("A brand new thread")
-    expect(page).to_have_title("(3) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(3\) (.+ · )?Tacitus$"))
     weekly = page.locator(f"#messages .trow[data-thread='{W.WEEKLY}'] .rline")
     expect(weekly.locator(".badge")).to_have_text("3")  # a thread with replies is read when it is opened
     weekly.click()
     wait_for(lambda: W.WEEKLY in [p["thread_key"] for p in stub.read_posts])
     page.click("#to-channel")
     expect(weekly.locator(".badge")).to_have_count(0)
-    expect(page).to_have_title("Tacitus")
+    expect(page).to_have_title(re.compile(r"^(?!\()(.+ · )?Tacitus$"))
     assert not errors, errors
 
 
@@ -369,22 +369,22 @@ def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub
     try:
         weekly = there.locator(f"#messages .trow[data-thread='{W.WEEKLY}'] .rline .badge")
         expect(weekly).to_have_text("2")
-        expect(there).to_have_title("(2) Tacitus")
+        expect(there).to_have_title(re.compile(r"^\(2\) (.+ · )?Tacitus$"))
         open_thread(here, "Weekly plan")
         expect(weekly).to_have_count(0)
-        expect(there).to_have_title("Tacitus")
+        expect(there).to_have_title(re.compile(r"^(?!\()(.+ · )?Tacitus$"))
         wait_for(lambda: W.WEEKLY in [p["thread_key"] for p in stub.read_posts])
         # A message in a room: its colour's count, until it is read here.
         room = next(m for m in stub.messages if m["channel"] == W.ROOM)["thread_key"]
         stub.emit_bot(W.ROOM, "The budget table is in.", thread_key=room)
         chip = there.locator("#channel-list .chip.room .badge")
         expect(chip).to_have_text("1")
-        expect(there).to_have_title("(1) Tacitus")
+        expect(there).to_have_title(re.compile(r"^\(1\) (.+ · )?Tacitus$"))
         here.click("#channel-list .chip.room")
         here.locator(f"#messages .trow[data-thread='{room}'] .rline").click()
         expect(here.locator("#messages .msg").last).to_contain_text("The budget table is in.")
         expect(chip).to_have_count(0)
-        expect(there).to_have_title("Tacitus")
+        expect(there).to_have_title(re.compile(r"^(?!\()(.+ · )?Tacitus$"))
         assert not errors, errors
     finally:
         for page in pages:
@@ -405,19 +405,19 @@ def test_a_read_in_the_background_clears_nothing_and_coming_back_counts_again(ap
     new = stub.emit_bot(W.MAIN, "A conversation the list does not hold")
     wait_for(lambda: (W.MAIN, new["thread_key"]) in stub.thread_gets)
     page.wait_for_timeout(600)
-    expect(page).to_have_title("(3) Tacitus")  # with the weekly plan's two
+    expect(page).to_have_title(re.compile(r"^\(3\) (.+ · )?Tacitus$"))  # with the weekly plan's two
     wait_for(lambda: new["thread_key"] not in [p["thread_key"] for p in stub.read_posts]
              and stub.counts(W.MAIN)["unread_threads"][new["thread_key"]] == 1)
     page.goto(page.url.split("#")[0] + "#/" + W.MAIN + "/" + stub.messages[1]["thread_key"])
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page).to_have_title("(3) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(3\) (.+ · )?Tacitus$"))
     # read elsewhere while this page's stream heard nothing: back on the screen, it asks the bot
     page.evaluate(FAKE_HIDDEN)
     page.evaluate("__hide(true)")
     stub.reads[(W.MAIN, new["thread_key"])] = new["seq"]
     page.evaluate("__hide(false)")
-    expect(page).to_have_title("(2) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(2\) (.+ · )?Tacitus$"))
     assert not errors, errors
 
 

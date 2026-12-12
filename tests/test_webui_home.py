@@ -69,7 +69,7 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
 def test_a_bot_without_home_opens_on_the_conversation(app):
     from playwright.sync_api import expect
     page, _stub, errors = app()
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#threads")).to_be_hidden()
     assert not errors, errors
 
@@ -89,7 +89,7 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}  # the card the stub holds
     pane = open_item(page, "request:w41")
     expect(pane.locator(".h-req .card button:has-text('Send')")).to_be_visible()
-    second = open_item(page, page.locator(".h-main .h-items > li").nth(1).get_attribute("data-ref"))
+    second = open_item(page, page.locator(".h-main .h-list:not(.h-actions) .h-items > li").first.get_attribute("data-ref"))
     expect(second.get_by_role("button", name="Ask", exact=True)).to_have_count(1)  # one Ask on the card
     second.get_by_role("button", name="Ask", exact=True).click()
     expect(page.locator("#messages .msg").first).to_contain_text("Data access form")
@@ -267,7 +267,7 @@ def test_the_brand_and_the_home_row_lead_home(app):
     expect(page.locator(".h-lens")).to_be_visible()
     page.click("#channels .brand")
     expect(page.locator(".h-lens")).to_have_count(0)  # Home, Everything
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     assert not errors, errors
 
 

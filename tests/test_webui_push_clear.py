@@ -347,12 +347,12 @@ def test_the_owners_message_clears_its_threads_unread_count(app):
     open_thread(page, "Draft a reply")  # a thread on show: the new one below is not
     first_drawn(page)
     new = stub.emit_bot(W.MAIN, "A brand new thread")
-    expect(page).to_have_title("(3) Tacitus")  # with the weekly plan's two
+    expect(page).to_have_title(re.compile(r"^\(3\) (.+ · )?Tacitus$"))  # with the weekly plan's two
     # the owner answers elsewhere (Slack, mirrored), the thread still closed here
     stub.add(W.MAIN, "On it from my phone", author="owner", thread_key=new["thread_key"],
              event="message")
     # in another conversation: its count, the server's before it was opened, goes as the server counts
-    expect(page).to_have_title("(2) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(2\) (.+ · )?Tacitus$"))
     stub.add(W.MAIN, "Thanks", author="owner", thread_key=W.WEEKLY, event="message")
-    expect(page).to_have_title("Tacitus")
+    expect(page).to_have_title(re.compile(r"^(?!\()(.+ · )?Tacitus$"))
     assert not errors, errors

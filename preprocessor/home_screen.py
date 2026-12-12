@@ -886,6 +886,18 @@ def _request_href(r: dict, dm: str) -> str:
            f"/{quote(str(r.get('id') or ''), safe='')}"
 
 
+def _request_conversation(r: dict, dm: str) -> str:
+    """The app address of the conversation a request's card came from (its
+    `origin`) or lives in (a card a conversation asked for, `elsewhere`),
+    for Today's Actions; "" for a card that only waits in the DM."""
+    from urllib.parse import quote
+    if r.get("elsewhere"):
+        return _request_href(r, dm)
+    at = r.get("origin") if isinstance(r.get("origin"), dict) else {}
+    ch, tk = str(at.get("channel") or ""), str(at.get("thread_key") or "")
+    return f"#/{quote(ch, safe='')}/{quote(tk, safe='')}" if ch and tk else ""
+
+
 def _setting(key: str, default):
     """A setting's value in force (preferences.setting), or `default` when
     the store cannot be read."""
@@ -1104,6 +1116,7 @@ def _left_all(src: Sources) -> list[dict]:
         base = {"id": f"request:{r.get('id')}", "kind": "request",
                 "label": _plain(r.get("action"), 40) or "Request", "urgency": urgency, "due": due,
                 "fire": _fire(urgency, due, now), "mins": _mins("request"), "href": _request_href(r, src.dm),
+                "conversation": _request_conversation(r, src.dm),
                 "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else "",
                 "_there": bool(r.get("elsewhere")),
                 "_at": max(float(r.get("posted_at") or 0), float(r.get("updated_at") or 0)),

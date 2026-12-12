@@ -62,7 +62,7 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
     page, stub, errors = open_at(app, width, scheme)
     expect(page.locator("#chat-sky .h-greet")).to_be_visible()
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#text")).to_be_visible()
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Tacitus")
     expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
@@ -139,6 +139,62 @@ def test_a_phone_on_its_side_keeps_today_beside_chat(app, size):
     assert not errors, errors
 
 
+@pytest.mark.parametrize("width", [382, 1280])
+def test_the_header_names_chat_and_leads_back_to_it_from_anywhere(app, width):
+    """The main conversation is Chat in its header and in the window's
+    title; a project's list and an item each have a way back to Chat."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#to-main")).to_be_hidden()
+    expect(page).to_have_title(re.compile(r"Chat · Tacitus$"))
+    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    expect(page.locator("#talk-name")).to_have_text("Example project")
+    expect(page).to_have_title(re.compile(r"Example project · Tacitus$"))
+    page.locator("#to-main").click()
+    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#to-main")).to_be_hidden()
+    open_today(page)
+    page.locator(".h-block[data-ref='request:w41'] > a").click()
+    expect(page.locator("#item-title")).to_have_text("Re: Lab budget")
+    expect(page).to_have_title(re.compile(r"Re: Lab budget · Tacitus$"))
+    expect(page.locator("#item-back")).to_have_text("Today" if width < 900 else "Chat")
+    page.locator("#item-back").click()
+    expect(page.locator("#item")).to_be_hidden()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_today_puts_actions_first_with_a_link_to_their_conversation(app, width):
+    """The items whose card waits for a tap lead Today as Actions; the rest
+    of the list follows. An action whose card came from a conversation
+    links to it."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    open_today(page)
+    acts = page.locator(".h-actions .h-block")
+    expect(acts).to_have_count(2)
+    wait_for(lambda: acts.evaluate_all("(els) => els.map((e) => e.dataset.ref)"), equals=["request:w41", "request:w42"])
+    expect(page.locator(".h-actions h2")).to_have_text("Actions (2)")
+    left = page.locator(".h-list:not(.h-actions)")
+    expect(left.locator(".h-list-head h2")).to_have_text("Left for you (4)")
+    expect(left.locator(".h-block[data-ref^='request:']")).to_have_count(0)
+    wait_for(lambda: page.evaluate("(S.threads.get(EVERY) || {}).list?.length > 0"))
+    tk = page.evaluate("""() => { const p = S.threads.get(EVERY).list.find((x) => x.channel === mainChannel().id), tk = threadOf(p);
+      S.home.left.find((x) => x.id === 'request:w41').conversation = hashFor(p.channel, tk); renderThreads(); return tk; }""")
+    link = page.locator(".h-block[data-ref='request:w41'] .h-conv a")
+    expect(link).to_have_text("Open the conversation")
+    expect(page.locator(".h-block[data-ref='request:w42'] .h-conv")).to_have_count(0)
+    link.click()
+    wait_for(lambda: page.evaluate("S.thread"), equals=tk)
+    expect(page.locator("#thread")).to_have_class(re.compile(r"\bin-thread\b"))
+    expect(page.locator("#today-tray")).to_be_hidden()
+    assert not errors, errors
+
+
 def test_today_moves_between_the_sidebar_and_tray_without_remounting_chat(app):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 1280)
@@ -186,7 +242,7 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     page.get_by_role("link", name="Show everything").click()
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
     expect(page.locator(".h-lens")).to_have_count(0)
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     assert not errors, errors
 
 
@@ -440,7 +496,7 @@ def test_a_muted_project_shows_a_grey_count_and_leaves_the_title_alone(app):
     chip = page.locator("#channel-list .chip.room").first
     stub.emit_bot(W.ROOM, "A note for the project.")
     expect(chip.locator(".badge")).to_have_class("badge muted")
-    expect(page).to_have_title("(2) Tacitus")  # the weekly plan's two replies alone
+    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two replies alone
     assert not errors, errors
 
 
@@ -485,7 +541,7 @@ def test_a_card_s_topic_in_the_dm_takes_taps_only_and_says_so(app):
     off = page.locator("#composer-off")
     expect(off).to_have_text("Here you only tap buttons. To ask Tacitus something, use the conversation.")
     off.locator("a").click()
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#composer")).to_be_visible()
     assert not errors, errors
 
@@ -495,11 +551,11 @@ def test_a_waiting_request_counts_in_the_tab_title(app):
     page's title, and leave it once answered."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382, home=None, home_src=None)
-    expect(page).to_have_title("(2) Tacitus")  # the weekly plan's two unread replies
+    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two unread replies
     req = _request(stub, "Send this reply?")
-    expect(page).to_have_title("(3) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(3\) .* · Tacitus$"))
     stub.change(req, "status", kind="status", text=":white_check_mark: Sent.")
-    expect(page).to_have_title("(2) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))
     assert not errors, errors
 
 

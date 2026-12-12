@@ -43,7 +43,7 @@
 <main id="thread" aria-label="Conversation">
   <div id="chat-sky" hidden></div>
   <header class="bar">
-    <div class="t-heads"><span id="talk-name"></span>
+    <div class="t-heads"><a id="to-main" class="tab" href="#/" hidden>Chat</a><span id="talk-name" class="tab"></span>
       <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span></button>
       <a id="thread-proj" class="room" href="#/" hidden></a>
       <h2 id="thread-title" hidden></h2></div>
@@ -55,7 +55,7 @@
   </header>
   <div id="talk-scrim" class="scrim" hidden></div>
   <section id="item" aria-labelledby="item-title" hidden>
-    <header id="item-head"><button type="button" id="item-back" class="icon" aria-label="Back to the conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <header id="item-head"><button type="button" id="item-back" aria-label="Back to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="item-back-name">Chat</span></button>
       <div class="i-heads"><h2 id="item-title" tabindex="-1"></h2><p id="item-meta"></p></div></header>
     <div id="item-body" class="scroll" aria-live="polite"></div>
     <form id="item-box" autocomplete="off"><div id="item-chips" class="answer-picks" role="group" aria-label="Quick answers"></div>
