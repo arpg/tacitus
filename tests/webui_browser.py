@@ -628,7 +628,7 @@ def open_item(page, ref):
     """Open a Today row and wait for its thread in the chat pane."""
     from playwright.sync_api import expect
     row = page.locator(f".h-block[data-ref='{ref}'] > a")
-    if page.locator("#item").is_visible() and not row.is_visible():
+    if page.evaluate("!WIDE.matches") and page.locator("#item").is_visible() and not row.is_visible():
         page.click("#item-back")  # a phone: another item's thread has the screen, Back shows the list
         expect(page.locator("#today-tray")).to_be_visible()
     open_today(page)
