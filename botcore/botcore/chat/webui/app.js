@@ -122,7 +122,9 @@ function useBrand(b, keep = true) {
   }
   drawBrand();
 }
-const pageTitle = () => (S.titleCount ? `(${S.titleCount}) ${B.product}` : B.product);
+// The window names where you are (Chat, a project, a thread or an item), then the app.
+const pageTitle = () => `${S.titleCount ? `(${S.titleCount}) ` : ''}${S.where ? `${S.where} · ` : ''}${B.product}`;
+const CHAT = 'Chat'; // the main conversation's name in its header, its tab and the window
 // The names in the page's own markup (each [data-brand] element, the title, the labels and Settings' foot).
 function drawBrand() {
   if (S.halted) return; // the refusal took the page
@@ -1267,11 +1269,21 @@ const listUnread = () => listKey() !== EVERY ? unreadFor(S.channel) : [...S.unre
 // Back from a thread: to the picked project's list, to Everything's from a thread it holds, else to its own place's.
 const backHash = () => { const c = chan(S.channel) || {}, main = mainChannel();
   return hashFor(lensRoom() ? S.pick : main && everyPlace(c) ? main.id : S.channel); };
+function whereAt(place) {
+  if (S.where === place) return;
+  S.where = place;
+  document.title = pageTitle();
+}
 function talkHead() {
   const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [], open = inThread();
-  const name = !c || c.kind === 'main' ? B.assistant : channelName(c), away = open && Boolean(c) && c.kind === 'room' && !room;
+  const name = !c || c.kind === 'main' ? CHAT : channelName(c), away = open && Boolean(c) && c.kind === 'room' && !room;
   $('talk-name').textContent = name;
-  $('channel-back-name').textContent = room ? channelName(room) : backHash() === hashFor(S.channel) ? name : B.assistant;
+  const back = room ? channelName(room) : backHash() === hashFor(S.channel) ? name : CHAT;
+  $('channel-back-name').textContent = back;
+  // Chat is one tap away from any other list and from a thread whose way back goes elsewhere.
+  const m = mainChannel();
+  $('to-main').hidden = !m || (open ? back === CHAT : !room && (!c || c.kind === 'main'));
+  if (m) $('to-main').setAttribute('href', hashFor(m.id));
   $('thread').classList.toggle('in-thread', open);
   if (open) $('active').hidden = true; // Active now is the list's; drawActive brings it back with the list
   // A project's thread opened from Everything: the project in the header, a tap that picks it.
@@ -1290,6 +1302,7 @@ function talkHead() {
   $('thread-title').hidden = !open;
   $('talk-find').hidden = open || !S.channel;
   if (open && list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
+  if (!S.item) whereAt(open ? $('thread-title').textContent || name : name);
   document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
   document.body.classList.toggle('lensed', Boolean(room));
   const n = listUnread() - (open ? countOf(tkey(S.channel, S.thread)) : 0);
@@ -1699,6 +1712,14 @@ const homeItem = (it) => {
 // The room of an item's project, for its colour (inLens's rule).
 const projOf = (it) => (it.project ? rooms().find((r) => inLens(it, r)) : null);
 const items = (list, label, kind) => h('ul', { class: 'h-items', 'aria-label': label }, withActed(list, kind).map(homeItem));
+// Actions (docs/webchat.md, Actions): the items whose card waits for a tap (a Send, a Create), at the top of Today, each
+// with a link to the conversation the card came from or lives in, when the bot names one (`conversation`).
+const isAction = (it) => it.kind === 'request';
+function actionRow(it) {
+  const li = homeItem(it), to = !li.classList.contains('h-gone') && /^#\/[^#]+$/.test(it.conversation || '') && it.conversation;
+  if (to) li.append(h('p', { class: 'h-conv' }, h('a', { href: to }, 'Open the conversation')));
+  return li;
+}
 
 // The greeting's thumbs: the owner's vote on the line, which Tacitus keeps and the next lines follow.
 function voteRow(text) {
@@ -1859,8 +1880,15 @@ function renderHome(box) {
     some ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null) : null;
   if (gap && !some) main.push(gap);
   if (some) {
-    main.push(h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), tally(x, true)),
-      gap, items(x.left, x.heads.left, 'left')));
+    const rows = withActed(x.left, 'left'), acts = rows.filter(isAction), rest = rows.filter((it) => !isAction(it));
+    if (acts.length) {
+      main.push(h('section', { class: 'h-card h-list h-actions' }, h('div', { class: 'h-list-head' },
+        h('h2', {}, `Actions (${acts.length})`), h('span', { class: 'h-quiet' }, 'Waiting for your tap')),
+      h('ul', { class: 'h-items', 'aria-label': 'Actions' }, acts.map(actionRow))));
+    }
+    const n = x.left.filter((it) => !isAction(it)).length; // with Actions above, the rest; "Nothing else waits." when none
+    main.push(h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${n})`), tally(x, true)),
+      gap, rest.length ? h('ul', { class: 'h-items', 'aria-label': x.heads.left }, rest.map(homeItem)) : h('p', { class: 'h-quiet' }, 'Nothing else waits.')));
   }
   if (x.commute && x.commute.show) main.push(commuteCard(x.commute)); // under the list, which is first
   main.push(giveRow()); // Give a file, where there is no drag: under the list, never over it
@@ -2078,7 +2106,10 @@ function itemHead(it, x) {
     it.project ? h('a', { class: 'req-proj' + (c ? ' room' : ''), href: c ? hashFor(c.id) : null, css: c && c.color ? { '--room-color': c.color } : null }, it.project) : null,
     busy ? h('span', { class: 'sticker st-working' }, 'Working') : null,
     S.itemLeft ? h('span', { class: 'sticker st-done' }, 'Done here') : null].filter(Boolean));
-  $('item-back').setAttribute('aria-label', `Back to ${channelName(chan(S.channel) || mainChannel() || {}) || B.assistant}`);
+  const to = S.itemFrom?.today && !docked() ? 'Today' : CHAT; // where Back goes: the tray it came from on a phone, else chat
+  $('item-back-name').textContent = to;
+  $('item-back').setAttribute('aria-label', `Back to ${to === CHAT ? 'chat' : to}`);
+  whereAt($('item-title').textContent);
 }
 // The item's conversation (its turns with Tacitus), read once and then kept by the stream; the first line Tacitus wrote
 // when it opened is the context above, said once.

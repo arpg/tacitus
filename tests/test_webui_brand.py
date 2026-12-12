@@ -50,7 +50,8 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     expect(page.locator("a.brand span")).to_have_text("Marlow")
     expect(page.locator('meta[name="apple-mobile-web-app-title"]')).to_have_attribute("content", "Marlow")
     expect(page.locator("#powered-by")).to_have_text("Powered by Tacitus")
-    expect(page.locator("#talk-name")).to_have_text("Marlow")
+    expect(page.locator("#talk-name")).to_have_text("Chat")  # the place, not the name
+    expect(page).to_have_title(re.compile(r"Chat · Marlow$"))
     # The Home Screen's name: the bot's own web manifest.
     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "brand.webmanifest")
     named = "fetch(document.querySelector('link[rel=manifest]').href).then((r) => r.json())"
@@ -83,7 +84,7 @@ def test_without_a_brand_the_app_keeps_the_engine_s_names(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page).to_have_title(re.compile(r"(^|\) )Tacitus$"))
+    expect(page).to_have_title(re.compile(r"(^|\) )(Chat · )?Tacitus$"))
     expect(page.locator("a.brand span")).to_have_text("Tacitus")
     expect(page.locator("#powered-by")).to_be_hidden()
     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "manifest.webmanifest")

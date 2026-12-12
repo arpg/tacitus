@@ -94,7 +94,7 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     wait_for(lambda: stub.debug_posts == [{"on": True}])
     expect(box).to_be_enabled()  # the save answered: a tap before then is one the switch ignores
     expect(room).to_have_count(0)  # still no colour, and no count in the title
-    expect(page).to_have_title(f"({before}) Tacitus" if before else "Tacitus")
+    expect(page).to_have_title(re.compile(rf"^\({before}\) (.+ · )?Tacitus$" if before else r"^(?!\()(.+ · )?Tacitus$"))
     page.locator("#settings-close").click()
     page.locator("#light-nav").click()
     offer = page.locator("#status-health")
@@ -113,7 +113,7 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     expect(page.locator("#status-health")).to_be_hidden()
     page.keyboard.press("Escape")
     expect(room).to_have_count(0)
-    expect(page).to_have_title(f"({before}) Tacitus" if before else "Tacitus")
+    expect(page).to_have_title(re.compile(rf"^\({before}\) (.+ · )?Tacitus$" if before else r"^(?!\()(.+ · )?Tacitus$"))
     # the menu opened again reads the switch from the bot
     stub.debug = True
     page.locator("#open-settings").click()

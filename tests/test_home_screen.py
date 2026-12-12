@@ -73,6 +73,17 @@ def test_a_reply_counts_once_it_has_waited_a_day():
     assert 'min_days=ledger.reply_ladder()["draft"]' in src_text and "REPLY_MIN_DAYS" not in src_text
 
 
+def test_a_request_names_the_conversation_its_card_came_from_or_lives_in():
+    src = F.sources()
+    w41, w42 = src.requests["waiting"][:2]
+    w41["origin"] = {"channel": "main", "thread_key": "t 7", "kind": "main", "name": "main"}
+    got = {x["id"]: x for x in H.left(src)}
+    assert got["request:w41"]["conversation"] == "#/main/t%207"
+    assert got["request:w42"]["conversation"] == ""  # a card that only waits in the DM
+    w42.update(elsewhere=True, channel="r1", thread_key="t3")
+    assert {x["id"]: x for x in H.left(src)}["request:w42"]["conversation"] == "#/r1/t3/w42"
+
+
 def test_a_request_at_work_is_not_left_for_the_owner():
     src = F.sources()
     src.requests["waiting"][1]["working"] = True

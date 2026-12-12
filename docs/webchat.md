@@ -2563,8 +2563,21 @@ differently.
 
 **The screen.** Chat opens first. On desktop, the sky and greeting sit
 above chat on the left, and Today is the compact pane on the right.
-Today starts with the action list. Calendar, recent activity, digests
-and briefings open below it as needed. Today uses 38% of the width with
+Today starts with Actions: the items whose card waits for a tap (a Send,
+a Create), each with "Open the conversation" when its card came from a
+conversation or lives in one (the item's `conversation`,
+`home_screen._request_conversation`). The rest of the action list
+follows ("Left for you", its count without the Actions). Calendar,
+recent activity, digests and briefings open below it as needed.
+
+**Names and the way back.** The window's title names the place on show,
+then the app: "Chat · Tacitus", "<project> · Tacitus", a thread's or an
+item's title. The main conversation's header says Chat, underlined as
+the tab on show; the top bar's name is the app's. From a project's list,
+a digest or another place, and from a thread whose way back goes to a
+project, a Chat link at the header's left goes to the main
+conversation. An item's Back names where it goes: Chat, or Today when a
+phone opened it from the tray. Today uses 38% of the width with
 a minimum of 380 px and a maximum of 560 px. Between 1,000 and 1,200 px
 the panes split evenly, or at the hinge when the browser reports it.
 

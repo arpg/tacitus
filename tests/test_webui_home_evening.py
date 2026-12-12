@@ -61,10 +61,12 @@ def test_after_work_home_shows_the_short_list_tomorrow_and_the_rest_folded_for_t
     expect(page.locator(".h-greet")).to_have_text(stub.home["greeting"]["text"])
     expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 2 for tonight. Open the first one.")
     expect(page.locator(".h-count")).to_contain_text("2 things for tonight")
-    left = page.locator(".h-list .h-items").first
-    expect(page.locator(".h-main h2").filter(has_text="For tonight")).to_have_text("For tonight (2)")
-    expect(left.locator("> li")).to_have_count(2)
-    expect(left.locator("> li").first).to_contain_text("Re: Lab budget")
+    acts, left = page.locator(".h-actions .h-items"), page.locator(".h-list:not(.h-actions) .h-items")
+    expect(acts.locator("> li")).to_have_count(2)  # tonight's two both wait for a tap: Actions lead
+    expect(acts.locator("> li").first).to_contain_text("Re: Lab budget")
+    expect(page.locator(".h-main h2").filter(has_text="For tonight")).to_have_text("For tonight (0)")
+    expect(left).to_have_count(0)
+    expect(page.locator(".h-list:not(.h-actions) .h-quiet")).to_have_text("Nothing else waits.")
     expect(page.locator(".h-tomorrow h2")).to_have_text("Tomorrow")
     expect(page.locator(".h-tomorrow p")).to_have_text(
         "First on the calendar: Planning call at 9:30. First on your list: Data access form.")
@@ -101,7 +103,7 @@ def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
     parts = ".h-page .h-tally, .h-page .h-main > section, .h-page .h-shape, .h-page .h-side > *, .h-page > details"
     wait_for(lambda: page.evaluate("(sel) => [...document.querySelectorAll(sel)].map((el) => el.className.split(' ')"
                                    ".find((c) => c.startsWith('h-') && c !== 'h-card') || el.tagName)", parts),
-             equals=["h-list", "h-tally", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
+             equals=["h-list", "h-list", "h-tally", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])  # Actions, then the list
     stub.set_home(payload("2026-12-03T08:00"))  # the whole list: the day's Home again
     expect(page.locator(".h-question")).to_have_count(1)
     expect(page.locator("details.h-since summary")).to_contain_text("Since you last checked in at 8:12 AM")  # a line by day too
@@ -112,16 +114,16 @@ def test_the_whole_list_for_this_evening_and_back(app):
     from playwright.sync_api import expect
     page, stub, errors = evening_app(app)
     page.get_by_role("button", name="Show the whole list").click()
-    expect(page.locator(".h-main h2").filter(has_text="Left for you")).to_have_text("Left for you (6)")
+    expect(page.locator(".h-main h2").filter(has_text="Left for you")).to_have_text("Left for you (4)")  # and Actions (2)
     wait_for(lambda: stub.home_gets and stub.home_gets[-1].get("full") == KEY)
     expect(page.locator("details.h-peek")).to_have_count(0)
     expect(page.locator(".h-next h2")).to_have_text("The rest of today")
     # remembered on this device for this evening: a new visit asks for it again
     page.reload()
-    expect(page.locator(".h-main h2").filter(has_text="Left for you")).to_have_text("Left for you (6)")
+    expect(page.locator(".h-main h2").filter(has_text="Left for you")).to_have_text("Left for you (4)")  # and Actions (2)
     wait_for(lambda: stub.home_gets[-1]["full"], equals=KEY)
     page.get_by_role("button", name="Show the short list").click()
-    expect(page.locator(".h-main h2").filter(has_text="For tonight")).to_have_text("For tonight (2)")
+    expect(page.locator(".h-main h2").filter(has_text="For tonight")).to_have_text("For tonight (0)")
     wait_for(lambda: "full" not in stub.home_gets[-1])
     wait_for(lambda: page.evaluate("localStorage.getItem('tacitus-home-full')"), equals="")
     assert not errors, errors
