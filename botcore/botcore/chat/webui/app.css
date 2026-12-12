@@ -1,5 +1,7 @@
 /* Chat is the main pane. Today occupies the compact right column on a
-   desktop and opens as a bottom tray below 900px. */
+   desktop and on a phone on its side (body.side, 760px wide and up), and
+   below 900px otherwise it is a bottom tray: the handle above the composer
+   (#today-peek) or Today in the top bar pulls it up. */
 
 :root {
   --bg: #f3f4f7;
@@ -758,7 +760,14 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   #channels > .brand { flex: 1; }
   #chips { order: 9; flex: 1 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
   #search-open .long { display: none; }
-  body > #threads { display: none; }
+  body:not(.side) > #threads { display: none; }
+  body.side { grid-template-columns: minmax(0, 1fr) var(--today-w, clamp(300px, 42%, 420px)); }
+  body.side #channels { flex-wrap: nowrap; padding-bottom: 4px; }
+  body.side #channels > .brand { flex: none; }
+  body.side #chips { order: 0; flex: 1 1 auto; margin: 0; padding: 4px 2px; }
+  #today-peek:not([hidden]) { display: grid; }
+  body.side #today-close { display: none; }
+  body:is(.kb, .talk-full) #today-peek { display: none; }
   #today-tray[open] { position: fixed; inset: auto 0 0; display: flex; width: 100%; max-width: none;
     height: min(calc(var(--app-h, 100dvh) * .8), 760px); max-height: none; margin: 0; padding: 0;
     border: 1px solid var(--border); border-bottom: 0; border-radius: var(--r-xl) var(--r-xl) 0 0;
@@ -773,7 +782,13 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   body.low #channels > .brand { flex: none; }
   body.low #chips { order: 0; flex: 1 1 auto; margin: 0; padding: 4px 2px; }
 }
-@media (min-width: 900px) { #today-open, #talk-count { display: none; } #threads .h-list .h-item { padding-block: 8px; } }
+#today-peek { display: none; flex: none; grid-template-columns: auto auto; align-items: center; justify-content: center; gap: 4px 8px;
+  width: 100%; min-height: 44px; padding: 6px 12px; border: 0; border-top: 1px solid var(--border);
+  border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--panel); color: var(--muted);
+  font-size: 13px; font-weight: 600; line-height: 20px; cursor: pointer; touch-action: none; }
+#today-peek .grip { grid-column: 1 / -1; justify-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); }
+#today-peek .badge:not([hidden]) { display: inline-block; line-height: 20px; }
+@media (min-width: 900px) { #today-open, #today-peek, #talk-count { display: none; } #threads .h-list .h-item { padding-block: 8px; } }
 
 /* phone: the conversation's name on a line of its own over its buttons; the fields and buttons stacked */
 

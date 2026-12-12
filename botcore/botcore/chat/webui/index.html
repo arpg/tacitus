@@ -65,6 +65,8 @@
   </section>
   <div id="messages" class="scroll" aria-live="polite"></div>
   <div id="active" role="group" aria-label="Active now" hidden></div>
+  <button type="button" id="today-peek" aria-haspopup="dialog" aria-controls="today-tray" hidden><span class="grip" aria-hidden="true"></span>
+    <span id="today-peek-text">Today</span><span id="today-peek-count" class="badge" hidden></span></button>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>
       <button type="button" id="edit-cancel" class="btn small plain">Cancel</button></div>
@@ -193,9 +195,10 @@
           <p>When the line notices something about your own work. Plain says it and stops. Gentle says it kindly. Push names the work that matters most and lets the rest wait.</p></li>
         <li><span class="s-name" id="home-brief">Your briefing</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-brief">
-            <label><input type="radio" name="briefing" value="home"> On Home</label>
-            <label><input type="radio" name="briefing" value="post"> As a message</label></span>
-          <p>Your morning briefing and afternoon update. On Home, they wait at the bottom of Home and one notification says they are ready. As a message, they come in the conversation as before.</p></li>
+            <label><input type="radio" name="briefing" value="both"> Chat and Home</label>
+            <label><input type="radio" name="briefing" value="home"> Home only</label>
+            <label><input type="radio" name="briefing" value="post"> Chat only</label></span>
+          <p>Your morning briefing and afternoon update. In chat, each one comes as a message you can answer. On Home, it waits at the bottom of Today.</p></li>
         <li><span class="s-name" id="home-answers">Where you answer</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-answers">
             <label><input type="radio" name="answers" value="thread"> In the conversation</label>

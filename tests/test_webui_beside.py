@@ -89,6 +89,56 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
     assert not errors, errors
 
 
+@pytest.mark.parametrize("width", [382, 669])
+def test_the_handle_above_the_box_pulls_today_up(app, width):
+    """On a phone in portrait the handle above the composer says how many
+    items wait; a tap or a pull up opens the Today tray."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, width)
+    peek = page.locator("#today-peek")
+    expect(peek).to_be_visible()
+    left = page.evaluate("S.home && S.home.left.length")
+    expect(page.locator("#today-peek-count")).to_have_text(str(left))
+    wait_for(lambda: abs(sum((b := peek.bounding_box())[k] for k in ("y", "height"))
+                         - page.locator("#composer").bounding_box()["y"]) <= 1)  # right on top of the box
+    peek.click()
+    expect(page.locator("#today-tray")).to_be_visible()
+    page.get_by_role("button", name="Close Today").click()
+    expect(page.locator("#today-tray")).to_be_hidden()
+    page.evaluate("""() => { const el = $('today-peek'), r = el.getBoundingClientRect(), x = r.x + r.width / 2;
+      const t = (y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+      el.dispatchEvent(new TouchEvent('touchstart', { touches: [t(r.y + 20)], bubbles: true }));
+      el.dispatchEvent(new TouchEvent('touchmove', { touches: [t(r.y - 30)], bubbles: true }));
+      el.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true })); }""")
+    expect(page.locator("#today-tray")).to_be_visible()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(867, 587), (844, 390)])
+def test_a_phone_on_its_side_keeps_today_beside_chat(app, size):
+    """A phone on its side 760px wide and up (the folded phone open in
+    landscape as an app, a phone turned) has Today beside chat, as a
+    computer does, and no tray."""
+    from playwright.sync_api import expect
+    width, height = size
+    page, stub, errors = open_at(app, width)
+    page.set_viewport_size({"width": width, "height": height})
+    wait_for(lambda: page.evaluate("document.body.classList.contains('side')"))
+    expect(page.locator("body > #threads")).to_be_visible()
+    expect(page.locator("#today-peek")).to_be_hidden()
+    expect(page.locator("#today-open")).to_be_hidden()
+    def beside():
+        chat, today = (page.locator(sel).bounding_box() for sel in ("#thread", "#threads"))
+        return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and today["width"] >= 300
+    wait_for(beside)
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    page.set_viewport_size({"width": 669, "height": 820})  # unfolded upright: the tray again
+    wait_for(lambda: page.evaluate("!document.body.classList.contains('side')"))
+    expect(page.locator("#today-peek")).to_be_visible()
+    expect(page.locator("#threads")).to_have_count(1)
+    assert not errors, errors
+
+
 def test_today_moves_between_the_sidebar_and_tray_without_remounting_chat(app):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 1280)

@@ -1305,13 +1305,17 @@ it is written for one kind.
                                                model; nothing stored
 
 **The briefing.** On the web chat alone (Slack and a shadow keep the
-post), with the web block's `home.briefing` "home" (the default), the
-morning briefing and the afternoon update are handed to Home
-(`chat_notify.post(..., home=<agent>)`, from run-agent.sh) while Home's
-tick ran in the last five minutes: the text is kept (`home:report:<agent>`),
-a `home` event goes out, and one push says Home has it ("Your morning is
-ready"), under the Briefings switch and quiet hours as the post's own
-push was. run-agent.sh hands the run id too, after the pre-send review and the
+post), the morning briefing and the afternoon update go where the web
+block's `home.briefing` says (Settings, Home, Your briefing). "both" (Chat
+and Home, the default): each one posts in Ask Tacitus, a message he can
+answer in a long reply, and Home keeps a copy; the post's own push says it
+is there, and Home sends none. "home" (Home only): it is handed to Home
+alone (`chat_notify.post(..., home=<agent>)`, from run-agent.sh) while
+Home's tick ran in the last five minutes: the text is kept
+(`home:report:<agent>`), a `home` event goes out, and one push says Home
+has it ("Your morning is ready"), under the Briefings switch and quiet
+hours as the post's own push was. "post" (Chat only): it posts and Home
+keeps no copy. run-agent.sh hands the run id too, after the pre-send review and the
 audit: the list the remote run kept for Home under that id (its post's
 sections after the review) comes with the text, so what the review
 dropped is not on Home, a held reply is its question there and never a
@@ -1321,8 +1325,8 @@ own checks ran.") under the ring. The call returns True, so run-agent.sh writes 
 and the sentinel's "No briefing today" and "No afternoon update" keep
 working. Home shows each of today's texts folded at the bottom ("This
 afternoon's update", "This morning's briefing"), as the post would have
-shown it, with Ask. With Home off ("As a message"), not
-running, or on any failure, the briefing posts in Ask Tacitus as before.
+shown it, with Ask. With Chat only, Home not running, or on any failure,
+the briefing posts in Ask Tacitus alone.
 The weekly review still posts.
 
 What the post carried, and where it is now:
@@ -1338,8 +1342,8 @@ What the post carried, and where it is now:
 | The post marker for the sentinel, the update line, the usage tip's day | unchanged: the handed-off post counts as posted |
 
 **The app.** `#/home` is Home; `#/home/morning-briefing` and
-`#/home/afternoon-catchup` open that report on it. The
-top bar's Today button opens it on phones. On desktop Today sits beside
+`#/home/afternoon-catchup` open that report on it. On a phone upright
+the handle above the composer and the top bar's Today button open it. On desktop Today sits beside
 chat (Home beside the conversation). Each waiting item has an urgency
 edge and opens its thread in the chat pane (Home items, below); a Send card opens in
 its item too, with its own buttons. A conversation opened from Home goes
@@ -2564,15 +2568,24 @@ and briefings open below it as needed. Today uses 38% of the width with
 a minimum of 380 px and a maximum of 560 px. Between 1,000 and 1,200 px
 the panes split evenly, or at the hinge when the browser reports it.
 
-On screens below 900 px, chat and its composer fill the screen. Tap
-**Today** in the top bar to open the tray. Close it with its close
+On screens below 900 px, chat and its composer fill the screen. A
+handle sits above the composer: a grip, Today, and how many items wait.
+Tap it or pull it up to open the tray; **Today** in the top bar opens it
+too. Close it with its close
 button, Escape, a tap outside, or a downward swipe from the top. A row
 opens its item thread in chat. Back in that thread returns to Today at
 the previous scroll position. Closing the tray reveals the conversation
 and its unsent draft. The top bar's product name returns to chat.
 Links to Home and its briefings open Today.
 
-**A short screen.** A phone in landscape uses the same Today tray.
+**A phone on its side.** A screen 760 to 899 px wide and wider than tall
+(`body.side`: a phone turned, the folded phone open in landscape as an
+app at 867 px) keeps Today beside chat, as a computer does, with no
+handle and no tray. Turned upright, Today goes back into the tray.
+
+**A short screen.** A phone on its side below 760 px (the folded phone
+closed, in landscape) uses the Today tray and its handle, so chat keeps
+the width.
 Under 480 px tall, the sky gives the conversation more room. With the
 keyboard up, the chat composer sits at the foot of the visible viewport
 and the chat header fits on one row. The Today tray and dialogs fit in

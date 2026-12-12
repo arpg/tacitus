@@ -1227,6 +1227,7 @@ const CARD_KINDS = new Set(['card', 'status']);
 function renderThreads() {
   if (homeOn()) {
     renderChatSky();
+    drawPeek();
     keepField($('thread-list'), () => renderHome($('thread-list')));
   }
   if (S.ready && S.placed && !inThread()) drawRows();
@@ -1243,6 +1244,8 @@ const giveRow = () => (S.giveRow ||= $('give'));
 // the top and the newest by the box, a reply line under each; a tap opens the thread in the same pane, with a row back
 // to the channel. The channel's box starts a thread; an open thread's box replies in it.
 const WIDE = matchMedia('(min-width: 900px)');
+// Today is a pane beside chat on a wide screen and on a phone on its side (body.side); else a tray chat pulls up.
+const docked = () => WIDE.matches || document.body.classList.contains('side');
 const talkShown = () => !$('today-tray').open && !S.item;
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
@@ -1554,17 +1557,17 @@ const HOME = 'home';
 const VISIT_MS = 30 * 60000; // back after this long, a visit: "since you last checked in" counts from the one before
 Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', voted: {} });
 const homeOn = () => Boolean(S.me && S.me.home);
-const todayVisible = () => homeOn() && ($('today-tray').open || WIDE.matches && !document.body.classList.contains('talk-full'));
+const todayVisible = () => homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
 
 function placeToday() {
   const tray = $('today-tray'), pane = $('threads'), install = $('install');
-  $('today-open').hidden = WIDE.matches || !homeOn();
-  if (WIDE.matches && pane.parentNode === tray) {
+  $('today-open').hidden = $('today-peek').hidden = docked() || !homeOn();
+  if (docked() && pane.parentNode === tray) {
     if (tray.open) tray.close();
     tray.before(pane);
     $('today-head').after(install);
     $('thread-list').scrollTop = S.todayScroll || 0;
-  } else if (!WIDE.matches && pane.parentNode !== tray) {
+  } else if (!docked() && pane.parentNode !== tray) {
     tray.append(pane);
     $('chat-sky').after(install);
   }
@@ -1572,7 +1575,7 @@ function placeToday() {
 
 function openToday() {
   const tray = $('today-tray');
-  if (WIDE.matches || !homeOn() || tray.open) return;
+  if (docked() || !homeOn() || tray.open) return;
   tray.showModal();
   $('today-open').setAttribute('aria-expanded', 'true');
   const list = $('thread-list'), focus = S.homeFocus;
@@ -1580,6 +1583,21 @@ function openToday() {
   if (!focus) list.scrollTop = S.todayScroll || 0;
   enterHome();
   seenHere(HOME).catch(() => {});
+}
+
+// The handle above the composer on a phone: Today and how many items wait. A tap or a pull up opens the tray.
+function drawPeek() {
+  const n = S.home ? S.home.left.length : 0, c = $('today-peek-count');
+  Object.assign(c, { hidden: !n, textContent: String(n) });
+  $('today-peek').setAttribute('aria-label', n ? `Open Today, ${n} waiting` : 'Open Today');
+}
+function peekPull() {
+  const peek = $('today-peek');
+  let from = null;
+  peek.addEventListener('click', openToday);
+  peek.addEventListener('touchstart', (e) => { from = e.touches[0].clientY; }, { passive: true });
+  peek.addEventListener('touchmove', (e) => { if (from !== null && from - e.touches[0].clientY > 24) { from = null; openToday(); } }, { passive: true });
+  peek.addEventListener('touchend', () => { from = null; }, { passive: true });
 }
 
 function closeToday() {
@@ -2645,7 +2663,7 @@ async function route() {
     // cards are on Home).
     if (ch === HOME) {
       S.homeFocus = tk;
-      if (!WIDE.matches) S.returnToday = true;
+      if (!docked()) S.returnToday = true;
     }
     const to = (ch === HOME || !ch ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
     if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
@@ -2680,7 +2698,7 @@ async function route() {
   }
   if (returning || S.returnToday) { S.returnToday = false; openToday(); }
   else if (ch !== ITEM) closeToday();
-  if (first && homeOn() && !$('today-tray').open) { if (WIDE.matches) enterHome(); else loadHome(); }
+  if (first && homeOn() && !$('today-tray').open) { if (docked()) enterHome(); else loadHome(); }
   if (!inThread()) { await openChannel(ch, token, back); return; }
   if (!S.threads.has(ch)) loadThreads(ch);
   await openThread(ch, S.thread, token);
@@ -3969,11 +3987,15 @@ function fitViewport() {
   shape();
 }
 
-// An item thread on a phone and a chat field with the keyboard up use the full visual viewport.
+// An item thread on a phone and a chat field with the keyboard up use the full visual viewport; a phone on its side
+// keeps Today beside chat.
 function shape() {
   if (S.halted) return; // the refusal took the page
   const b = document.body.classList;
-  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !WIDE.matches && Boolean(S.item);
+  // A phone on its side, 760px wide and up (the Duo open in landscape too): Today beside chat, as on a computer.
+  const side = homeOn() && !WIDE.matches && window.innerWidth >= 760 && bare > 0 && bare < window.innerWidth;
+  if (side !== b.contains('side')) { b.toggle('side', side); if (S.ready) placeToday(); }
+  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !docked() && Boolean(S.item);
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full]].forEach(([c, on]) => b.toggle(c, on));
   fitTag();
   fitScrim();
@@ -5843,6 +5865,7 @@ async function init() {
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
   $('today-open').addEventListener('click', openToday);
+  peekPull();
   $('today-close').addEventListener('click', closeToday);
   $('thread-list').addEventListener('scroll', () => {
     if (todayVisible()) S.todayScroll = $('thread-list').scrollTop;

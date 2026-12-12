@@ -755,7 +755,7 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
     # a block that never stored where the owner answers: the cards come in the conversation
-    assert page.get() == {"tone": "dry", "push": "plain", "briefing": "home", "answers": "thread",
+    assert page.get() == {"tone": "dry", "push": "plain", "briefing": "both", "answers": "thread",
                           "evening": "short"}
     assert page.save({"briefing": "post"}) == {"tone": "dry", "push": "plain", "briefing": "post",
                                                "answers": "thread", "evening": "short", "saved": True}
@@ -775,7 +775,7 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
             page.save(bad)
         plain(str(e.value))
     assert H.home_settings({"home": {"tone": "nope", "briefing": "nope", "push": "nope"}}) == \
-        {"tone": "breezy", "push": "plain", "briefing": "home", "one_list": True, "cards": "thread",
+        {"tone": "breezy", "push": "plain", "briefing": "both", "one_list": True, "cards": "thread",
          "evening": True}
 
 
@@ -890,7 +890,18 @@ def _main(store):
     return [m["text"] for m in store.threads("main")]
 
 
+def test_the_briefing_posts_in_chat_and_home_keeps_a_copy_by_default(web, capsys):
+    web.store.home_mark()
+    assert chat_notify.home_place("morning-briefing") == "both" and chat_notify.home_carries("morning-briefing") is False
+    assert chat_notify.post("ea-assistant", "Morning Briefing, today", home="morning-briefing", _bypass_quiet=True)
+    assert _main(web.store) == ["Morning Briefing, today"]
+    assert web.store.home_get("report:morning-briefing")["text"] == "Morning Briefing, today"
+    assert [a for a, _kw in web.pushes if a[3] == "home"] == []  # the post's own push, never a second one from Home
+    assert "is on Home and posts" in capsys.readouterr().out
+
+
 def test_the_briefing_goes_to_home_with_one_push_and_no_post(web, capsys):
+    web.block(home={"briefing": "home"})
     web.store.home_mark()
     text = ":sunny: *Morning Briefing, today*\n1. A thing." + chat_notify.SPLIT_MARKER + "Part two."
     assert chat_notify.post("ea-assistant", text, home="morning-briefing") is True
@@ -905,6 +916,7 @@ def test_the_briefing_goes_to_home_with_one_push_and_no_post(web, capsys):
 
 
 def test_the_briefing_posts_as_before_when_home_is_off_not_running_or_on_slack(web, monkeypatch):
+    web.block(home={"briefing": "home"})
     assert chat_notify.post("ea-assistant", "Morning Briefing one", home="morning-briefing", _bypass_quiet=True)
     assert _main(web.store) == ["Morning Briefing one"]  # Home has not ticked
     web.store.home_mark()
@@ -924,7 +936,7 @@ def test_the_briefing_posts_as_before_when_home_is_off_not_running_or_on_slack(w
 
 
 def test_the_briefings_switch_off_keeps_home_quiet(web):
-    web.block(briefings=False)
+    web.block(home={"briefing": "home"}, briefings=False)
     web.store.home_mark()
     assert chat_notify.post("ea-assistant", "Afternoon Update", home="afternoon-catchup") is True
     assert web.store.home_get("report:afternoon-catchup")["text"] == "Afternoon Update"
