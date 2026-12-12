@@ -31,7 +31,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_item, open_on_home, request_home, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_item, open_on_home, open_today, request_home, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -114,6 +114,7 @@ def case_app(app, *, stored_briefing=True, steps=None, drafted=False, work=(), *
         stub.home = stub.real_payload()
     page, stub, errors = app(home_src=lambda tz="": F.sources("normal", dm=W.DM, main=W.MAIN), setup=setup, **kw)
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(f".h-block[data-ref='{REF}']")).to_be_visible()
     settled(page)
     return page, stub, errors

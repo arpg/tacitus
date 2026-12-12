@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
-from webui_browser import app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import app, browser, open_today, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
 PHONE = {"viewport": {"width": 390, "height": 844},
@@ -54,6 +54,7 @@ def held_app(app, state=None, **kw):
         stub.letters = []
         stub.home = stub.real_payload()
     page, stub, errors = app(home_src=held_sources(state if state is not None else {}), one_list=True, setup=setup, **kw)
+    open_today(page)
     expect(page.locator(HELD)).to_be_visible()
     settled(page)
     return page, stub, errors

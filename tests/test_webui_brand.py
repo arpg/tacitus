@@ -46,7 +46,7 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     page.click("#welcome-skip")
     expect(page.locator("#welcome")).to_be_hidden()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to Home")
+    expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to chat")
     expect(page.locator("a.brand span")).to_have_text("Marlow")
     expect(page.locator('meta[name="apple-mobile-web-app-title"]')).to_have_attribute("content", "Marlow")
     expect(page.locator("#powered-by")).to_have_text("Powered by Tacitus")

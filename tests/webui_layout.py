@@ -168,10 +168,10 @@ def go(page, hash_: str) -> None:
 
 
 def talk(page) -> None:
-    """The conversation in view: beside Home, or slid up from Home's foot."""
+    """Bring chat into view if Today was opened."""
     from playwright.sync_api import expect
-    if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar .t-heads")
+    if page.locator("#today-tray").is_visible():
+        page.locator("#today-close").click()
     expect(page.locator("#composer")).to_be_visible()
     settled(page)
 

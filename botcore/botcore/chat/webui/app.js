@@ -129,7 +129,7 @@ function drawBrand() {
   document.querySelectorAll('[data-brand]').forEach((el) => { el.textContent = B[el.dataset.brand] || ENGINE; });
   document.title = pageTitle();
   document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', B.product);
-  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to Home`);
+  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to chat`);
   $('welcome').setAttribute('aria-label', `Welcome to ${B.product}`);
   $('tour-again').querySelector('.s-label').textContent = `How ${B.product} works`;
   $('powered-by').textContent = B.powered_by;
@@ -1128,7 +1128,7 @@ function readSoon() {
   readSoon.timer = setTimeout(() => {
     const ch = S.channel, tk = S.thread, key = tkey(ch, tk);
     const upto = Math.max(0, ...(S.msgs.get(key) || []).map((m) => m.seq || 0));
-    if (!tagInView() || !upto || (!S.unread.get(key) && upto <= (S.readTo.get(key) || 0))) return;
+    if (tagInView() !== `${ch}/${tk}` || !upto || (!S.unread.get(key) && upto <= (S.readTo.get(key) || 0))) return;
     call('POST', `/channels/${enc(ch)}/threads/${enc(tk)}/read`, { upto }) // a failure keeps the count for the next look
       .then((out) => { S.readTo.set(key, upto); takeCounts(ch, out); redraw(); }, () => {});
   }, 400);
@@ -1223,24 +1223,27 @@ const TAP_CUES = new Set(['card', 'status', 'update']);
 const conversation = (r, c) => !CARD_KINDS.has(r.kind) && (c.kind !== 'dm' || r.author === 'owner');
 const CARD_KINDS = new Set(['card', 'status']);
 
-// The left of the screen is Home; the channel on show draws again with it (its rows' marks and counts).
+// Refresh Today and the current channel together so their counts and marks agree.
 function renderThreads() {
-  if (homeOn()) keepField($('thread-list'), () => renderHome($('thread-list')));
+  if (homeOn()) {
+    renderChatSky();
+    keepField($('thread-list'), () => renderHome($('thread-list')));
+  }
   if (S.ready && S.placed && !inThread()) drawRows();
   if (S.item) itemSoon();
 }
 // Give a file (a phone has no drag) is Home's first row, so it scrolls away with Home.
 const giveRow = () => (S.giveRow ||= $('give'));
 
-/* -- The conversation beside Home (docs/webchat.md, Home beside the conversation) -- */
+/* -- Chat (docs/webchat.md, Home beside the conversation) -- */
 
-// One conversation with the assistant beside Home: a project's own (its room) while its colour is picked, else the
-// EA channel's. On a wide screen it sits beside Home; narrower, it is a bar at the foot that slides up (body.talk).
+// Chat shows the selected project's room or the EA channel. Today sits beside chat on wide screens
+// and opens as a tray on narrow screens.
 // It is a channel of threads (docs/webchat.md, Threads), as Slack's: each thread once, as its first message, oldest at
 // the top and the newest by the box, a reply line under each; a tap opens the thread in the same pane, with a row back
 // to the channel. The channel's box starts a thread; an open thread's box replies in it.
 const WIDE = matchMedia('(min-width: 900px)');
-const talkShown = () => WIDE.matches || !homeOn() || ['talk', 'side'].some((c) => document.body.classList.contains(c));
+const talkShown = () => !$('today-tray').open && !S.item;
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
 const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
@@ -1253,18 +1256,14 @@ const sameRow = (x, ch, tk) => (x.channel || ch) === ch && threadOf(x) === tk;
 // Scheduling's threads are Everything's while they wait on the owner: Needs you, or a card that waits for a tap.
 const schedWaits = (p) => (S.states.get(tkey(p.channel, threadOf(p))) || {}).state === 'needs_you' || (p.cards || []).some(liveCard);
 const everyRow = (p) => { const c = chan(p.channel); return everyPlace(c) && (c.kind !== 'sched' || schedWaits(p)); };
-const everyHas = (c, tk) => everyPlace(c) && (c.kind !== 'sched' || ((S.threads.get(EVERY) || {}).list || []).some((p) => sameRow(p, c.id, tk)));
-// The count on a phone's bar: the unread messages of the list on show, a muted room's left out as the title leaves it.
-const listUnread = () => (listKey() !== EVERY ? unreadFor(S.channel) : [...S.unread.keys()].reduce((n, k) => {
-  const [ch, tk] = k.split('\n'), c = chan(ch);
-  return n + (c && !c.muted && everyHas(c, tk) ? countOf(k) : 0); }, 0));
+const listUnread = () => listKey() !== EVERY ? unreadFor(S.channel) : [...S.unread.keys()].reduce((n, key) => {
+  const [ch, tk] = key.split('\n'), c = chan(ch);
+  const listed = c?.kind !== 'sched' || ((S.threads.get(EVERY) || {}).list || []).some((p) => sameRow(p, ch, tk));
+  return n + (c && !c.muted && everyPlace(c) && listed ? countOf(key) : 0);
+}, 0);
 // Back from a thread: to the picked project's list, to Everything's from a thread it holds, else to its own place's.
 const backHash = () => { const c = chan(S.channel) || {}, main = mainChannel();
   return hashFor(lensRoom() ? S.pick : main && everyPlace(c) ? main.id : S.channel); };
-function openTalk(on = true) {
-  document.body.classList.toggle('talk', on && homeOn() && !document.body.classList.contains('side'));
-  shape();
-}
 function talkHead() {
   const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [], open = inThread();
   const name = !c || c.kind === 'main' ? B.assistant : channelName(c), away = open && Boolean(c) && c.kind === 'room' && !room;
@@ -1290,9 +1289,6 @@ function talkHead() {
   if (open && list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
   document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
   document.body.classList.toggle('lensed', Boolean(room));
-  const top = newest(((S.threads.get(listKey()) || {}).list || []))[0];
-  const last = open ? list.filter((m) => !m.deleted && m.kind !== 'status').at(-1) : top && (top.last || top);
-  $('talk-last').textContent = last ? plainLine(last.text || (last.file ? last.file.name : (last.card || {}).title || '')) : '';
   const n = listUnread() - (open ? countOf(tkey(S.channel, S.thread)) : 0);
   Object.assign($('talk-count'), { hidden: !n, textContent: String(n) });
   $('talk-count').setAttribute('aria-label', `${n} unread in this conversation`);
@@ -1431,7 +1427,8 @@ async function loadRequests() {
 }
 function openRequest(ch, tk, id) {
   const it = S.home && S.home.left.find((x) => (x.href || '').split('/').at(-1) === enc(id));
-  if (it) openItem(refOf(it)); else goTo(hashFor(ch, tk));
+  if (it) openItem(refOf(it), hashFor(S.channel || mainChannel()?.id || '', S.thread));
+  else goTo(hashFor(ch, tk));
 }
 // A card's change reaches the open item that shows it at once, merged into the item's copy (the bot's block fields
 // stay); a card still waiting reads its item again, an answered one keeps its place until its line has been read.
@@ -1557,6 +1554,42 @@ const HOME = 'home';
 const VISIT_MS = 30 * 60000; // back after this long, a visit: "since you last checked in" counts from the one before
 Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', voted: {} });
 const homeOn = () => Boolean(S.me && S.me.home);
+const todayVisible = () => homeOn() && ($('today-tray').open || WIDE.matches && !document.body.classList.contains('talk-full'));
+
+function placeToday() {
+  const tray = $('today-tray'), pane = $('threads'), install = $('install');
+  $('today-open').hidden = WIDE.matches || !homeOn();
+  if (WIDE.matches && pane.parentNode === tray) {
+    if (tray.open) tray.close();
+    tray.before(pane);
+    $('today-head').after(install);
+    $('thread-list').scrollTop = S.todayScroll || 0;
+  } else if (!WIDE.matches && pane.parentNode !== tray) {
+    tray.append(pane);
+    $('chat-sky').after(install);
+  }
+}
+
+function openToday() {
+  const tray = $('today-tray');
+  if (WIDE.matches || !homeOn() || tray.open) return;
+  tray.showModal();
+  $('today-open').setAttribute('aria-expanded', 'true');
+  const list = $('thread-list'), focus = S.homeFocus;
+  if (S.home) keepField(list, () => renderHome(list));
+  if (!focus) list.scrollTop = S.todayScroll || 0;
+  enterHome();
+  seenHere(HOME).catch(() => {});
+}
+
+function closeToday() {
+  const tray = $('today-tray');
+  if (tray.open) {
+    S.todayScroll = $('thread-list').scrollTop;
+    tray.close();
+  }
+}
+
 const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one place to act (docs/webchat.md, One list)
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
@@ -1593,8 +1626,9 @@ function enterHome() { // its push (Home is ready) clears as a thread's does: ta
 function newTopic(text = '', pick = [text.length, text.length]) {
   const c = lensRoom() || mainChannel();
   if (!c) return;
+  closeToday();
+  if (S.item) { hideItem(); S.itemFrom = null; }
   goTo(hashFor(c.id));
-  openTalk();
   if (text) { $('text').value = text; saveDraft(); grow(); }
   $('text').focus();
   $('text').setSelectionRange(...pick);
@@ -1620,7 +1654,7 @@ function tally(x, inList) {
 
 // An item (docs/webchat.md, The action list): one row as a request's block, its edge by urgency: its kind, how urgent,
 // its project's colour, its title, who and why now, its mark (Working; Sent and what still waits), and the buttons that
-// need no model (Done, Later, No reply needed). A tap opens it on the right, in its own thread (#/item/<ref>); the row
+// need no model (Done, Later, No reply needed). A tap opens it in chat, in its own thread (#/item/<ref>); the row
 // never opens in place. A row a choice took off Home is its line and its Undo until the window ends, then it goes.
 const itemHash = (ref) => `#/item/${enc(ref)}`;
 const busyOn = (it, x) => it.state === 'working' || ((x.note || {}).last || {}).state === 'working' || Boolean((S.homeActed.get(refOf(it)) || {}).busy);
@@ -1667,9 +1701,9 @@ async function vote(how, text) {
 const DONE_KINDS = new Set(['closed', 'answered']);
 const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-// The sky where the owner is (docs/webchat.md, The sky): a scene behind the top of Home. The bot sends sky.svg's layers
+// The sky where the owner is (docs/webchat.md, The sky): a scene above chat. The bot sends sky.svg's layers
 // back to front for each place they sit, the hour, the weather and where the sun or the moon stands; the page only stacks
-// them, and the words sit at the right of the day. The drift of clouds and snow stops while Home is off screen.
+// them, and the words sit at the right of the day. The drift of clouds and snow stops while the sky is off screen.
 const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('hid', !e.isIntersecting))) : null;
 const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift: '0 0 640 40', low: '0 -16 640 56' };
 // Each layer twice more on each side for a wide window (sky.css), the nearer copy mirrored, so every edge meets its own twin.
@@ -1768,18 +1802,31 @@ function commuteCard(c) {
     c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
 }
 
+function renderChatSky() {
+  const x = S.home, box = $('chat-sky');
+  const hidden = !x || Boolean(lensRoom());
+  const g = x?.greeting || {}, sig = hidden ? '' : JSON.stringify([x.day, g, x.sky, S.voted[g.text]]);
+  if (box.hidden === hidden && (hidden || box.dataset.sig === sig)) return;
+  const stick = nearBottom();
+  box.hidden = hidden;
+  if (!hidden && box.dataset.sig !== sig) {
+    const head = h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
+      h('p', { class: 'h-greet' }, g.text || ''), g.plain || !g.text ? null : voteRow(g.text));
+    if (x.sky) skyScene(head, x.sky);
+    else skySeen?.disconnect();
+    box.dataset.sig = sig;
+    box.replaceChildren(head);
+  }
+  if (stick) toBottom();
+}
+
 function renderHome(box) {
   const x = S.home, lens = lensRoom();
   if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...'), giveRow()); return; }
   if (lens) { lensHome(box, x, lens); return; }
-  const g = x.greeting || {}, md = x.mode || {}, away = md.kind && md.kind !== 'normal';
+  const md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
-  // The header and its sky span the page; under it the list at the left and what happened at the right (one column on a phone).
-  // The header and its sky stay the same element while their words and their scene are the same: no new fetch, no flicker.
-  const sig = JSON.stringify([x.day, g, x.sky, S.voted[g.text]]), main = [], some = x.left.length > 0;
-  const head = S.homeHead && S.homeHead.dataset.sig === sig ? S.homeHead : (S.homeHead = h('header', { class: 'h-hello', 'data-sig': sig },
-    h('p', { class: 'h-day' }, x.day || ''), h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text)));
-  if (x.sky && !head.querySelector('.h-scene')) skyScene(head, x.sky);
+  const main = [], some = x.left.length > 0;
   if (x.light === 'problem' && S.light) {
     main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
@@ -1852,10 +1899,10 @@ function renderHome(box) {
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
       h('button', { type: 'button', class: 'btn small', onclick: () => askAbout(`About ${r.title.toLowerCase()}: `) }, 'Ask')));
   }
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, head, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
     S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
   const focus = S.homeFocus && $(`home-${S.homeFocus}`);
-  if (focus) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
+  if (focus && todayVisible()) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
 }
 
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
@@ -1935,7 +1982,7 @@ function keepOpen(box, kids, sel) {
   patch(box, [...wrap.childNodes].map((n) => (n === B[B.length - 1] ? A[A.length - 1] : n)));
 }
 // One item drawn again where it is: its row's head and the parts of its row whose data changed (`data-sig`), and its
-// thread on the right while it is open there. A part with a card on its way stays as it is until the answer comes (act).
+// thread in chat while it is open there. A part with a card on its way stays as it is until the answer comes (act).
 function drawItem(ref) {
   if (ref && ref === S.item) drawItemView();
   const old = ref && itemLi(ref), it = old && listed(ref);
@@ -1954,18 +2001,19 @@ function drawItem(ref) {
   })));
 }
 
-/* -- An item's thread, on the right (docs/webchat.md, The item's thread) -- */
+/* -- An item's thread (docs/webchat.md, The item's thread) -- */
 
-// A row opens its item on the right, where the conversation is: its title, project and state over its context (the
+// A row opens its item in the chat pane: its title, project and state over its context (the
 // email folded, what Tacitus has, the deeper briefing), its card where it has one (the real Send or Create card, on its
 // own route), its conversation with Tacitus and a box that tells Tacitus what to do with it. Everything that asks the
 // model runs there, visibly; Back, Escape or the browser's Back return to the conversation's list. On a phone it takes
 // the screen. The address is #/item/<ref>, so a link opens it the same way.
 const ITEM = 'item';
 Object.assign(S, { item: '', itemConv: null, itemSeen: new Map(), pressed: new Map() });
-function openItem(ref) {
+function openItem(ref, from = location.hash) {
   if (!ref) return;
   if (S.item === ref) { loadItem(ref); $('item-title').focus({ preventScroll: true }); return; } // its row again: read anew
+  if (!S.item) S.itemFrom = { hash: from, today: $('today-tray').open };
   if (S.item) location.replace(itemHash(ref)); else goTo(itemHash(ref)); // one entry from the list to the items (route shows it)
 }
 function showItem(ref) {
@@ -1998,8 +2046,11 @@ function hideItem() {
   if (was) drawItem(was);
   shape();
 }
-const itemBack = () => { const c = chan(S.channel) || mainChannel(); S.quiet = true; // the list as it was: a phone's sheet stays down
-  goTo(c ? hashFor(c.id, S.channel === c.id ? S.thread : '') : hashFor(HOME)); };
+const itemBack = () => {
+  const c = chan(S.channel) || mainChannel();
+  S.returnToday = true;
+  goTo(S.itemFrom?.hash || (c ? hashFor(c.id, S.channel === c.id ? S.thread : '') : hashFor(HOME)));
+};
 // Its title, its project in its colour, and where it stands (its kind, how urgent, Working, what a send left open).
 function itemHead(it, x) {
   const c = projOf(it), word = URGENT[it.urgency], busy = busyOn(it, x || {});
@@ -2570,36 +2621,36 @@ function parseHash() {
   return { ch: dec(ch), tk: dec(tk), id: dec(id) };
 }
 
-// Home is always on screen; the address names the conversation beside it (#/<place>/<topic>), and a link to a message
-// in it (#/<place>/<topic>/<id>) shows that message. Home (#/home, #/home/<part>) and a place with no topic open the
-// place's newest topic (Home: the one beside it now, else the EA channel's), the bar on a phone left as it was. A link
-// to a card in the DM (the bot's pointer, a notification) opens its item on Home. Any other topic opens the bar.
+// Chat owns the address. Home links open Today and any requested briefing, then restore the chat address.
 async function route() {
   if (!S.ready) return;
   let { ch, tk, id } = parseHash();
+  const returning = S.returnToday || S.item && S.itemFrom?.today && S.itemFrom.hash === location.hash;
+  S.returnToday = false;
   // An item's thread (#/item/<ref>) opens over the conversation pane; on a fresh page the conversation is placed under it.
   if (ch === ITEM) {
     if (!homeOn() || !tk) { location.replace(hashFor(HOME)); return; }
-    S.quiet = false;
+    closeToday();
     showItem(tk);
     const m = mainChannel();
     if (S.placed || !m) return;
     [ch, tk, id] = [m.id, '', ''];
-  } else if (S.item) { hideItem(); S.quiet = true; } // back from an item: the list as it was, the phone's sheet left down
-  const c = chan(ch), quiet = S.quiet;
-  S.quiet = false;
+  } else if (S.item) { hideItem(); S.itemFrom = null; }
+  const c = chan(ch);
   // A notification of the status light opens its sheet over the conversation beside Home.
-  if (ch === STATUS) { S.quiet = true; location.replace(S.channel ? hashFor(S.channel, S.thread) : hashFor(HOME)); openStatus(); return; }
+  if (ch === STATUS) { location.replace(S.channel ? hashFor(S.channel, S.thread) : hashFor('')); closeToday(); openStatus(); return; }
   if (id && c && c.kind === 'dm') { openRequest(ch, tk, id); return; }
   if (!c || (c.kind === 'dm' && !tk)) {
     // Home (Everything) or an unknown place: the EA channel beside Home, its open thread kept; the DM is no place (its
     // cards are on Home).
-    if (ch === HOME) S.homeFocus = tk;
-    const to = (ch === HOME ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
+    if (ch === HOME) {
+      S.homeFocus = tk;
+      if (!WIDE.matches) S.returnToday = true;
+    }
+    const to = (ch === HOME || !ch ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
     if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
-    S.quiet = true;
     location.replace(hashFor(to.id, to.id === S.channel && inThread() ? S.thread : ''));
-    if (S.placed) { openTalk(false); renderThreads(); }
+    if (S.placed) renderThreads();
     return;
   }
   if (id) S.hit = { ch, tk, id, words: [] };
@@ -2618,14 +2669,18 @@ async function route() {
   else if (!inThread()) S.pick = projectRoom(c) ? ch : '';
   else if (S.pick && S.pick !== ch) S.pick = projectRoom(c) ? ch : '';
   if (kept !== S.pick) try { history.replaceState({ ...(history.state || {}), pick: S.pick }, ''); } catch { /* the pick lasts this page */ }
-  if (!quiet && !first) openTalk();
   if (left && $('thread').classList.contains('searching')) talkFind(false);
   composerView();
   swapDraft();
   stateShown();
   talkHead();
-  if (first || S.lens !== (lensRoom() || {}).id) { S.lens = (lensRoom() || {}).id; S.actOnly = false; renderThreads(); $('thread-list').scrollTop = 0; }
-  if (first && homeOn()) enterHome();
+  if (first || S.lens !== (lensRoom() || {}).id) {
+    S.lens = (lensRoom() || {}).id; S.actOnly = false; S.todayScroll = 0;
+    renderThreads(); $('thread-list').scrollTop = 0;
+  }
+  if (returning || S.returnToday) { S.returnToday = false; openToday(); }
+  else if (ch !== ITEM) closeToday();
+  if (first && homeOn() && !$('today-tray').open) { if (WIDE.matches) enterHome(); else loadHome(); }
   if (!inThread()) { await openChannel(ch, token, back); return; }
   if (!S.threads.has(ch)) loadThreads(ch);
   await openThread(ch, S.thread, token);
@@ -2839,7 +2894,7 @@ function ingest(m, created = true, seq = 0) {
   renderChannels();
   if ((chan(m.channel) || {}).kind === 'digest') renderThreads();
   if (viewing) drawSuggest();
-  if (S.itemConv && key === tkey(...S.itemConv)) itemSoon(); // the item's thread on the right: its turn as it comes
+  if (S.itemConv && key === tkey(...S.itemConv)) itemSoon(); // the item's thread in chat: its turn as it comes
 }
 
 // The channel on show draws one row again (a new thread joins at the foot), the reading place kept. A row older than
@@ -2957,7 +3012,7 @@ function swapDraft() {
 // A move to another place changes the hash and the composer in one step.
 // The route runs a task after the hash changes; words typed in between
 // would go to the old place's draft while Send posts to the new place.
-function goTo(hash) { if (S.item && !hash.startsWith(`#/${ITEM}/`)) hideItem(); location.hash = hash; swapDraft(); } // the item's pane leaves at once
+function goTo(hash) { location.hash = hash; swapDraft(); }
 
 // The files waiting for Send, a chip each: its name, its size, and a cross
 // that takes it off. An edit hides them: they wait for the draft's send.
@@ -3288,7 +3343,9 @@ function dialogs() {
     d.addEventListener('close', () => {
       delete d.dataset.typed;
       const back = d.opener;
-      if (!document.querySelector('dialog[open]')) setTimeout(() => { if (!document.querySelector('dialog[open]') && !editing()) backTo(back, d.openerKey); }, 0);
+      if (!document.querySelector('dialog[open]')) setTimeout(() => {
+        if (!document.querySelector('dialog[open]') && !editing() && !(d.id === 'today-tray' && S.item)) backTo(back, d.openerKey);
+      }, 0);
     });
   };
   new MutationObserver((rows) => rows.forEach((r) => {
@@ -3476,7 +3533,7 @@ function fits(terms, text) {
 const newMessage = (text) => newTopic(text || '');
 
 // An item Home lists opens there, in place; Home may still be on its way.
-// A link to an item's card (the bot's pointer, a notification, Find): the item's thread on the right.
+// A link to an item's card (the bot's pointer, a notification, Find): the item's thread in chat.
 const openOnHome = (ref) => openItem(ref);
 
 const findPlace = (c) => ({ title: channelName(c), detail: c.archived ? 'Archived room' : c.kind === 'room' ? 'Room' : '',
@@ -3732,7 +3789,7 @@ async function initPush() {
 const SEEN_MS = 5000;
 // Home in view is the tag of its push (Your morning is ready), so its notification clears the same way.
 const tagInView = () => (document.visibilityState !== 'visible' ? '' : talkShown() && S.thread && S.thread !== NEW_THREAD
-  ? `${S.channel}/${S.thread}` : homeOn() ? HOME : '');
+  ? `${S.channel}/${S.thread}` : todayVisible() ? HOME : '');
 async function seenHere(tag, elsewhere = true) {
   if (!tag || !S.push) return;
   const { reg, sub } = S.push;
@@ -3750,7 +3807,7 @@ async function sweep() {
   if (tags.size) (await reg.getNotifications()).forEach((n) => tags.has(n.tag) && n.close());
 }
 function watchSeen() { // Home is in view beside an open conversation too: both tags are seen
-  const seen = () => [tagInView(), homeOn() && tagInView() ? HOME : ''].filter((t, i, a) => a.indexOf(t) === i)
+  const seen = () => [tagInView(), todayVisible() && document.visibilityState === 'visible' ? HOME : ''].filter((t, i, a) => a.indexOf(t) === i)
     .forEach((t) => seenHere(t).catch(() => {}));
   const back = () => { sweep().catch(() => {}); seen(); };
   window.addEventListener('hashchange', seen);
@@ -3912,21 +3969,12 @@ function fitViewport() {
   shape();
 }
 
-// The screen's shape (docs/webchat.md, A short screen), from the window with no keyboard: a phone on its side 640px
-// wide and up has Home and the conversation side by side (side); under 480px tall (low) an open conversation takes
-// the screen. With the keyboard up the pane that holds the field takes all the keyboard leaves (talk-full, home-full).
-// `flat`: below 900px the conversation is no sheet at Home's foot.
+// An item thread on a phone and a chat field with the keyboard up use the full visual viewport.
 function shape() {
   if (S.halted) return; // the refusal took the page
-  const b = document.body.classList, home = homeOn(), narrow = !WIDE.matches;
-  const side = home && narrow && window.innerWidth >= 640 && bare > 0 && bare < window.innerWidth;
-  if (side !== b.contains('side')) { b.toggle('side', side); if (side) b.remove('talk'); }
-  const holds = (pane) => wasKeyboard && Boolean(lastField && lastField.isConnected && $(pane).contains(lastField)); // a dialog's field: neither
-  const full = holds('thread') || (home && narrow && !side && (Boolean(S.item) || (bare < 480 && b.contains('talk')))); // an item's thread: the screen
-  [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full], ['home-full', home && holds('threads')],
-    ['flat', side || full]].forEach(([c, on]) => b.toggle(c, on));
-  const bar = $('channels').getBoundingClientRect(), top = `${Math.round(bar.bottom)}px`; // the sheet stops under the colours
-  if (bar.height && document.body.style.getPropertyValue('--sheet-top') !== top) document.body.style.setProperty('--sheet-top', top);
+  const b = document.body.classList;
+  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !WIDE.matches && Boolean(S.item);
+  [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full]].forEach(([c, on]) => b.toggle(c, on));
   fitTag();
   fitScrim();
   if (S.ready && $('channel-list').clientWidth !== S.chipW) renderChannels(); // the bar holds what its new width fits
@@ -5754,6 +5802,7 @@ async function boot() {
   }
   S.ready = true;
   document.body.classList.toggle('no-home', !homeOn()); // a bot without Home: the conversation takes the screen
+  placeToday();
   shape();
   S.queue.splice(0).forEach(([t, d, s]) => apply(t, d, s));
   renderChannels();
@@ -5793,11 +5842,17 @@ async function init() {
   }, true));
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
-  // On a phone the conversation is a bar at the foot: a tap on its head or in its box slides it up, the chevron down.
-  $('back').addEventListener('click', (e) => { e.stopPropagation(); openTalk(false); });
-  $('thread').querySelector('.bar').addEventListener('click', (e) => { if (!talkShown() && !e.target.closest('button')) openTalk(); });
-  $('composer').addEventListener('focusin', () => { if (!talkShown()) openTalk(); });
-  WIDE.addEventListener('change', () => { if (WIDE.matches) openTalk(false); else shape(); });
+  $('today-open').addEventListener('click', openToday);
+  $('today-close').addEventListener('click', closeToday);
+  $('thread-list').addEventListener('scroll', () => {
+    if (todayVisible()) S.todayScroll = $('thread-list').scrollTop;
+  }, { passive: true });
+  $('today-tray').addEventListener('close', () => {
+    if ($('today-tray').open) return;
+    $('today-open').setAttribute('aria-expanded', 'false');
+    if (!S.item) readSoon();
+  });
+  WIDE.addEventListener('change', () => { placeToday(); shape(); });
   // The channel's rows: a tap on a row opens its thread, save on its own buttons, links and fields, or a selection.
   $('messages').addEventListener('click', (e) => {
     const row = !inThread() && e.target.closest('.trow');
@@ -5900,7 +5955,7 @@ async function init() {
   dialogs();
   // Back on the screen: the thread in view is read, and every count comes from the bot again.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); if (homeOn()) enterHome(); }
+    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); if (todayVisible()) enterHome(); }
   });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: `${BASE}/` }).catch(() => {});

@@ -1339,10 +1339,9 @@ What the post carried, and where it is now:
 
 **The app.** `#/home` is Home; `#/home/morning-briefing` and
 `#/home/afternoon-catchup` open that report on it. The
-app's name in the top bar leads there. Home is always on screen, with the
-conversation beside it (Home beside the conversation). Each
-waiting item is a block with its edge in the urgency colour, as a
-request's, that opens in its thread on the right (Home items, below); a Send card opens in
+top bar's Today button opens it on phones. On desktop Today sits beside
+chat (Home beside the conversation). Each waiting item has an urgency
+edge and opens its thread in the chat pane (Home items, below); a Send card opens in
 its item too, with its own buttons. A conversation opened from Home goes
 back to Home. The
 app reads Home on a visit (`checkin=1`), on each `home` event, on a card
@@ -1386,7 +1385,7 @@ never reach Home.
 
 ### The sky
 
-Behind the top of Home, a pixel-art scene shows the sky where the owner
+Above the conversation, a pixel-art scene shows the sky where the owner
 is: the sky's colours by the hour, the sun or the moon (with its real
 phase) where it stands, the weather now, and a land under it that he
 chooses (mountains, a city, a desert, a coast, or one of sixteen named
@@ -1823,7 +1822,7 @@ nothing showed on the right and the item did not leave the list.
   "Tell Tacitus what to do with this", with its quick answers above it. What
   is typed there is the item's note (`POST /api/home/act`, choice `note`):
   his words go to the item's one conversation and one turn reads them,
-  answers, drafts or both, and the right pane shows the turn as it comes
+  answers, drafts or both, and the chat pane shows the turn as it comes
   (the stream's messages in that thread) and Working until it ends. An item
   that takes no words (a request, a room) says what to do instead. An item
   with no conversation yet gets one on the first thing typed or tapped
@@ -1832,7 +1831,7 @@ nothing showed on the right and the item did not leave the list.
   ten looks leave no ten threads in Everything.
 - **Every choice that asks the model runs in the thread.** A note, Reply
   with times, Send an invite and an answer chip open the item's thread when
-  they are pressed elsewhere; the row shows Working; the right shows the
+  they are pressed elsewhere. The row shows Working and chat shows the
   owner's words, the turn and its result (the draft's card).
 - **Acting finishes the item.** Done, No reply needed and Later take the
   row off the list at once: it is its line and Undo until the window ends
@@ -1850,20 +1849,18 @@ nothing showed on the right and the item did not leave the list.
   Send cards and the rows each named, `Hooks.sent`, `home_items.sent_of`,
   for a day and a half).
 - **Back.** Back in the thread's header, Escape, and the browser's Back
-  return the right pane to the conversation's list as it was; a row tapped
+  return the chat pane to the conversation's list as it was; a row tapped
   while another item is open replaces it in the history, so Back goes to
   the list. A link to an item (`#/item/<ref>`, a card's pointer, a push)
   opens it this way; a fresh page opens the conversation under it.
-- **A phone.** Under 900px the list is the screen; a tap opens the item's
-  thread over the whole screen (`talk-full`) with Back at its top. A phone
-  on its side shows it in the right pane, as a computer does. With the
-  keyboard up the thread takes all the keyboard leaves, as a conversation
-  does.
+- **A phone.** Below 900 px the action list is in the Today tray.
+  Selecting an item opens its thread full-screen. Back restores the tray
+  and its scroll position. The item composer stays above the keyboard.
 
 ### Home items
 
 A tap on an item of Left for you or So far today opens it in its thread
-on the right (The action list and the item's thread, above): a quick
+in chat (The action list and the item's thread, above): a quick
 briefing at once, then the item's choices (`preprocessor/home_items.py`). Every item Home lists has
 a `ref` (its `id`), which these routes take:
 
@@ -2172,7 +2169,7 @@ stopped or cut off before its end) has none, so Home asks the owner once
 ### The item unfolded (one list)
 
 With one list on, a Home item's thread (The action list and the item's
-thread) has these parts, top to bottom, and its row on the left keeps the
+thread) has these parts, top to bottom, and its row in Today keeps the
 buttons that need no model.
 
 - **The row.** The item's choices that act with no model are on its row,
@@ -2560,50 +2557,28 @@ of tabs) is gone; what each held lives on Home or in the conversation
 sessions and the store are as they were, and only the app draws them
 differently.
 
-**The screen.** The top bar holds the name (a link to Home), the
-projects' colours, Find or ask, the status light and Settings (a dot on it
-while notifications could be on and are off). Under it Home sits at the
-left and the conversation beside it (a third of the width, 380 to 560px).
-Below 900px (a phone, a folded phone, a small window) Home takes the
-width, the colours scroll in a row of their own under the bar, and the
-conversation is a bar at Home's foot: its name, its last line, its count
-of unread messages in its other topics, and its box. An item's thread
-takes the whole screen there (The action list and the item's thread). A
-tap on the bar, or
-in the box, slides it up over Home (to just under the colours on a narrow
-phone, to a third of the height from 594px, so Home stays in view); the
-chevron slides it down. A link to a topic opens the bar; Home's own link
-(the name) slides it down. A window 1000 to 1200px wide (a dual-screen
-phone spanned) splits at its centre, and at the hinge where the viewport
-segments API names it. A bot without Home gives the conversation the
-whole screen. The address names the conversation on show
-(`#/<place>/<topic>`); Home is always drawn, and which colour is picked is
-the page's own (Everything, below).
+**The screen.** Chat opens first. On desktop, the sky and greeting sit
+above chat on the left, and Today is the compact pane on the right.
+Today starts with the action list. Calendar, recent activity, digests
+and briefings open below it as needed. Today uses 38% of the width with
+a minimum of 380 px and a maximum of 560 px. Between 1,000 and 1,200 px
+the panes split evenly, or at the hinge when the browser reports it.
 
-**A short screen.** The app reads the screen's height with no keyboard
-(`shape` in app.js: while a field has the focus, the tallest window seen
-at this width; else the window). A phone on its side 640 to 899px wide
-(wider than tall) shows Home and the conversation side by side, as from
-900px, with the colours in the top bar (`body.side`). Under 480px tall
-(`body.low`) the colours stay in the top bar, the bar at Home's foot is
-one line, and an open conversation takes the whole screen. With the
-keyboard up (a focused field and a plausible visual viewport: The web
-app (B)), the pane that holds the field takes all the keyboard leaves: the
-conversation (`body.talk-full`), its header one row over the messages and
-its box at the visual viewport's foot, or Home (`body.home-full`). The
-top bar, the colours and the other pane leave the screen. Below 560px the
-topic's Claude and Done come back when the keyboard goes down. A
-conversation pane narrower than 460px puts its name on a line of its own
-over its buttons. The project tag's list opens above the box, no taller
-than the room between the box and the conversation's top or the visual
-viewport's top (`fitTag`); its search field stays at its top and its
-projects scroll under it. With the keyboard up, a dialog (Settings, a
-project's menu and Rename, More, Find or ask, a file's sheet, the commute
-sheet) sits at the top of what the keyboard leaves and fits it, and a note
-rises above the box. Where the viewport segments API names a hinge, the
-whole-screen conversation stays right of it and Home left of it. The
-conversation's sheet and a sheet docked to a phone's foot keep inside the
-safe-area insets at the left and right.
+On screens below 900 px, chat and its composer fill the screen. Tap
+**Today** in the top bar to open the tray. Close it with its close
+button, Escape, a tap outside, or a downward swipe from the top. A row
+opens its item thread in chat. Back in that thread returns to Today at
+the previous scroll position. Closing the tray reveals the conversation
+and its unsent draft. The top bar's product name returns to chat.
+Links to Home and its briefings open Today.
+
+**A short screen.** A phone in landscape uses the same Today tray.
+Under 480 px tall, the sky gives the conversation more room. With the
+keyboard up, the chat composer sits at the foot of the visible viewport
+and the chat header fits on one row. The Today tray and dialogs fit in
+the space the keyboard leaves. Below 560 px, a topic's Claude and Done
+buttons return when the keyboard goes down. The project tag's list fits
+above the composer with its search field in view.
 
 **Projects are colours.** The top bar holds a few projects, never all
 of them (`renderChannels`): Everything first, then as many project chips
@@ -2864,7 +2839,7 @@ puts the files in its box.
 
 | Before | Now |
 |---|---|
-| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread on the right, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
+| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread in chat, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
 | Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Everything's list, which holds Scheduling's threads while they wait on the owner. |
 | Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a colour's menu uses. |
 | Recent | The conversation's rows, the newest by the box. |
@@ -2990,7 +2965,7 @@ lists the archived rooms.
 
 **What a row opens.** A place or a conversation opens in its pane. A
 message opens its conversation with that message ringed and its words
-marked. A to-do that Home lists opens in its thread on the right. A to-do Home
+marked. A to-do that Home lists opens in its thread in chat. A to-do Home
 does not list (a row that waits on someone, an older closed row) opens a
 new conversation in the EA channel with `About "<title>" (<state>): ` in
 the composer. A person puts the name in the field and shows that

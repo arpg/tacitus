@@ -293,7 +293,7 @@ def test_the_notifications_switch_is_under_settings():
     file checks."""
     html = read("index.html")
     nav = html[html.index('<nav id="channels"'):html.index("</nav>")]
-    home = html[html.index('<section id="threads"'):html.index("</section>")]
+    home = html[html.index('<aside id="threads"'):html.index("</aside>")]
     assert '<button type="button" id="open-settings" class="icon" aria-label="Settings" aria-haspopup="dialog" hidden>' in nav
     assert '<div id="install" class="install" hidden>' in home and 'id="notify"' not in nav and "notify-hint" not in html
     dlg = html[html.index('<dialog id="settings"'):html.index("</dialog>", html.index('<dialog id="settings"'))]

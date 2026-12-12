@@ -24,12 +24,13 @@
 </head>
 <body>
 <nav id="channels" aria-label="Top">
-  <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
+  <a class="brand" href="#/" aria-label="Tacitus, go to chat"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
     <span data-brand="product">Tacitus</span></a>
   <div id="chips"><div id="channel-list" role="group" aria-label="Projects"></div>
     <button type="button" id="all-rooms" class="chip" aria-haspopup="dialog" hidden>Projects</button></div>
   <button type="button" id="search-open" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog" aria-label="Find or ask"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
     <span class="long">Find or ask</span></button>
+  <button type="button" id="today-open" class="btn small" aria-haspopup="dialog" aria-controls="today-tray" aria-expanded="false" hidden>Today</button>
   <span class="light-wrap"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
     <span id="light-nav-tip" class="light-tip" role="tooltip"></span></span>
   <span id="live" class="live wait" title="Connecting"></span>
@@ -37,24 +38,15 @@
     <span id="settings-hint" class="c-hint" title="Notifications off" hidden></span></button>
 </nav>
 
-<section id="threads" aria-label="Home">
-  <div id="install" class="install" hidden><span id="install-text"></span>
-    <button type="button" id="install-btn" class="btn small primary" hidden>Install</button>
-    <button type="button" id="install-close" class="icon" aria-label="Hide for 30 days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div id="thread-list" class="scroll"><p id="give" class="give"><button type="button" id="give-file" class="btn small">Give a file</button>
-    <input type="file" id="give-input" multiple hidden></p></div>
-</section>
 <div id="scrim" class="scrim" hidden></div>
 
 <main id="thread" aria-label="Conversation">
+  <div id="chat-sky" hidden></div>
   <header class="bar">
-    <button type="button" id="back" class="icon back-btn" aria-label="Close the conversation">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
-    </button>
     <div class="t-heads"><span id="talk-name"></span>
       <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span></button>
       <a id="thread-proj" class="room" href="#/" hidden></a>
-      <h2 id="thread-title" hidden></h2><span id="talk-last"></span></div>
+      <h2 id="thread-title" hidden></h2></div>
     <input id="talk-q" type="search" placeholder="Search this conversation" autocomplete="off" aria-label="Search this conversation">
     <span id="talk-count" class="badge" hidden></span>
     <button type="button" id="talk-find" class="icon" aria-label="Search this conversation" aria-expanded="false" aria-controls="talk-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg></button>
@@ -92,6 +84,17 @@
   </form>
   <p id="composer-off" hidden><span data-brand="assistant">Tacitus</span> posts your mail digests here; it does not read replies.</p>
 </main>
+<aside id="threads" aria-labelledby="today-title">
+  <header id="today-head"><h2 id="today-title">Today</h2>
+    <button type="button" id="today-close" class="icon" aria-label="Close Today" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </header>
+  <div id="install" class="install" hidden><span id="install-text"></span>
+    <button type="button" id="install-btn" class="btn small primary" hidden>Install</button>
+    <button type="button" id="install-close" class="icon" aria-label="Hide for 30 days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="thread-list" class="scroll"><p id="give" class="give"><button type="button" id="give-file" class="btn small">Give a file</button>
+    <input type="file" id="give-input" multiple hidden></p></div>
+</aside>
+<dialog id="today-tray" aria-labelledby="today-title"></dialog>
 
 <div id="app-update" role="status" hidden><span>A new version of <span data-brand="product">Tacitus</span> is ready.</span>
   <button type="button" id="app-update-go" class="btn small primary">Update</button></div>

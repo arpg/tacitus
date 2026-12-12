@@ -17,7 +17,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_webui_beside import WIDTHS, open_at, talk_open  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, open_today, settled, stub_factory, wait_for,
 )
 
 PLAIN = {"id": "r9", "name": "ea-field-trip", "kind": "room", "archived": False, "color": "#16E7CF"}  # no project
@@ -83,6 +83,7 @@ def test_the_digests_menu_on_to_read_mutes_and_unmutes_them(app, width, scheme):
     import webui_stub_server as W
     page, stub, errors = open_at(app, width, scheme)
     stub.emit_bot(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
+    open_today(page)
     menu = page.locator(".h-read .h-read-menu")
     expect(menu).to_have_attribute("aria-label", "Mail digests: options")
     menu.click()
@@ -166,6 +167,7 @@ def test_still_open_s_conversations_are_done_with_one_tap_asked_once(app, width)
     page, stub, errors = open_at(app, width)
     p, talks = _still_open(stub)
     stub.set_home(p)
+    open_today(page)
     page.locator(".h-peek > summary").click()
     done = page.locator("#done-talks")
     expect(done).to_have_text("Done with the 2 conversations")

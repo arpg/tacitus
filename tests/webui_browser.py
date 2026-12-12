@@ -614,14 +614,24 @@ def card_block(stub, card) -> dict:
     return {"req": block} if block else {}
 
 
+def open_today(page):
+    """Open the Today tray on a narrow screen."""
+    from playwright.sync_api import expect
+    if page.evaluate("!WIDE.matches"):
+        tray = page.locator("#today-tray")
+        if not tray.is_visible():
+            page.locator("#today-open").click()
+        expect(tray).to_be_visible()
+
+
 def open_item(page, ref):
-    """An item's thread on the right (docs/webchat.md, The action list and
-    the item's thread): a tap on its row, then the pane once the item's read
-    is in. The pane's locator (#item); the row stays `.h-block[data-ref]`."""
+    """Open a Today row and wait for its thread in the chat pane."""
     from playwright.sync_api import expect
     row = page.locator(f".h-block[data-ref='{ref}'] > a")
-    if page.locator("#item").is_visible() and not row.is_visible():
+    if page.evaluate("!WIDE.matches") and page.locator("#item").is_visible() and not row.is_visible():
         page.click("#item-back")  # a phone: another item's thread has the screen, Back shows the list
+        expect(page.locator("#today-tray")).to_be_visible()
+    open_today(page)
     row.click()
     pane = page.locator("#item")
     expect(pane.locator(f".i-ctx[data-item='{ref}']")).to_be_visible()
@@ -640,6 +650,7 @@ def open_on_home(page, stub, card):
     p["left"][0]["href"] = href
     stub.set_home(p)
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}
+    open_today(page)
     item = page.locator(".h-main .h-block").first
     expect(item.locator(".h-item")).to_be_visible()
     wait_for(lambda: page.evaluate(f"Boolean(reqOf({href!r}))"))

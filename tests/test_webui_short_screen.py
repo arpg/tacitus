@@ -24,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, settled, stub_factory, wait_for,
+    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_today, settled, stub_factory, wait_for,
 )
 
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
@@ -67,10 +67,8 @@ def open_at(app, width, height, **kw):
 
 
 def talk_open(page):
-    """The conversation in view: beside Home, or slid up from Home's foot."""
+    """The conversation starts in view."""
     from playwright.sync_api import expect
-    if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar")
     expect(page.locator("#messages")).to_be_visible()
 
 
@@ -139,8 +137,9 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     keyboard_down(page, width, height)
     wait_for(lambda: "talk-full" not in page.evaluate("document.body.className"))
     expect(page.locator("#channel-list")).to_be_visible()
-    expect(page.locator(".h-greet")).to_be_visible()
-    expect(page.locator("#messages")).to_be_visible()  # the conversation stays open: beside Home, or slid up
+    if width >= 900 or height >= 480:
+        expect(page.locator("#chat-sky .h-greet")).to_be_visible()
+    expect(page.locator("#messages")).to_be_visible()
     assert not errors, errors
 
 
@@ -174,26 +173,19 @@ def test_the_project_tag_list_fits_above_the_box_with_its_search_field(app, widt
 
 
 @pytest.mark.parametrize("width,height", [(867, 587), (669, 380)])
-def test_a_phone_on_its_side_has_home_and_the_conversation_side_by_side(app, width, height):
-    """A phone on its side, 640px wide and up: Home at the left and the
-    conversation beside it, never one over the other, the colours in the
-    top bar, the conversation's name over its buttons. Turned upright, the
-    conversation is the bar at Home's foot again."""
+def test_a_phone_keeps_chat_first_in_both_orientations(app, width, height):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, height)
-    expect(page.locator("#messages")).to_be_visible()  # beside Home, no tap
-
-    def side_by_side(b):
-        return (b["home"] is not None and b["thread"] is not None and b["home"][3] <= b["thread"][2] + 1
-                and b["chips"][1] <= b["top"][1] and b["thread"][1] <= height + 0.5 and b["composer"][1] <= height + 0.5)
-    holds(page, side_by_side)
-    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
-    settled(page)
-    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
-    page.set_viewport_size({"width": 669, "height": 867})  # upright, unfolded
+    expect(page.locator("#messages")).to_be_visible()
+    expect(page.locator("#threads")).to_be_hidden()
+    open_today(page)
+    expect(page.locator("#today-tray")).to_be_in_viewport()
+    page.locator("#today-close").click()
+    page.set_viewport_size({"width": 669, "height": 867})
     page.evaluate("__vv.width = 669; __vv.height = 867; __vv.dispatchEvent(new Event('resize'))")
-    expect(page.locator("#messages")).to_be_hidden()
-    expect(page.locator("#talk-last")).to_be_visible()
+    expect(page.locator("#messages")).to_be_visible()
+    expect(page.locator("#today-tray")).to_be_hidden()
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
@@ -230,12 +222,12 @@ def test_an_items_thread_takes_the_screen_and_with_the_keyboard_up_all_it_leaves
         got.one_list = True
         return got
     page, stub, errors = open_at(app, width, height, one_list=True, home_src=one_list)
+    open_today(page)
     page.locator(".h-block[data-ref='reply:response-r2'] > a").click()
     expect(page.locator("#item .i-ctx[data-item='reply:response-r2'] [data-part='brief'] p").first).to_be_visible()
     expect(page.locator("#item-text")).to_be_visible()  # the item read in: its box shows
-    side = page.evaluate("WIDE.matches || document.body.classList.contains('side')")  # beside Home: the list in view
-    if side:
-        wait_for(lambda: (b := page.evaluate(ITEM_BOXES))["home"] is not None and b["item"][2] >= b["home"][3] - 1)
+    if width >= 900:
+        wait_for(lambda: (b := page.evaluate(ITEM_BOXES))["home"] is not None and b["item"][3] <= b["home"][2] + 1)
     else:
         try:
             wait_for(lambda: item_fills(page.evaluate(ITEM_BOXES), height, width))
@@ -254,40 +246,32 @@ def test_an_items_thread_takes_the_screen_and_with_the_keyboard_up_all_it_leaves
     assert not errors, errors
 
 
-def test_under_480px_tall_an_open_conversation_takes_the_screen(app):
-    """The closed phone on its side (594 wide, under 480px tall): the
-    colours in the top bar, the bar at Home's foot one line; a tap opens the
-    conversation over the whole screen, with no Home under it, a thread
-    opens in it with every button in one row, and the chevron goes back to
-    Home."""
+def test_under_480px_tall_chat_keeps_the_composer_and_today_available(app):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 594, 360)
-    expect(page.locator(".h-greet")).to_be_visible()
-    holds(page, lambda b: b["chips"][1] <= b["top"][1] and b["bar"][1] - b["bar"][0] <= 44)  # one row each
-    page.click("#thread > .bar")
-    holds(page, talk_fills, 360)
-    page.locator("#messages .trow .rline").last.click()  # a thread open: its row back, Claude and Done
+    expect(page.locator("#chat-sky")).to_be_hidden()
+    expect(page.locator("#messages")).to_be_visible()
+    expect(page.locator("#composer")).to_be_in_viewport(ratio=1)
+    page.locator("#messages .trow .rline").last.click()
     expect(page.locator("#to-channel")).to_be_visible()
-    holds(page, talk_fills, 360)
-    expect(page.locator("#thread-state")).to_be_visible()  # no keyboard: every button in its one row
+    expect(page.locator("#thread-state")).to_be_visible()
+    open_today(page)
+    expect(page.locator("#today-tray")).to_be_in_viewport(ratio=1)
+    page.locator("#today-close").click()
+    expect(page.locator("#thread-state")).to_be_visible()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
-    page.click("#back")
-    expect(page.locator(".h-greet")).to_be_visible()
-    expect(page.locator("#messages")).to_be_hidden()
     assert not errors, errors
 
 
-def test_a_field_on_home_with_the_keyboard_up_gives_home_the_screen(app):
-    """A field on Home focused and the keyboard up: Home takes all the
-    keyboard leaves, with no top bar and no conversation bar over it."""
+def test_a_field_in_today_with_the_keyboard_up_fits_the_tray(app):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382, 678)
-    page.evaluate("$('threads').prepend(Object.assign(document.createElement('textarea'), { id: 'stand-in-note' }))")  # Home redraws its list
+    open_today(page)
+    page.evaluate("$('threads').prepend(Object.assign(document.createElement('textarea'), { id: 'stand-in-note' }))")
     keyboard(page, 382, 306, field="#stand-in-note")
-    expect(page.locator("#thread")).to_be_hidden()
-    expect(page.locator("#channel-list")).to_be_hidden()
-    holds(page, lambda b: b["home"] is not None and abs(b["home"][0]) <= 1 and abs(b["home"][1] - 306) <= 1)
+    holds(page, lambda b: b["home"] is not None and b["home"][0] >= 0 and b["home"][1] <= 306)
     expect(page.locator("#stand-in-note")).to_be_in_viewport(ratio=1)
+    expect(page.locator("#stand-in-note")).to_be_focused()
     assert not errors, errors
 
 

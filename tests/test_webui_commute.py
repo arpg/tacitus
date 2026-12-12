@@ -23,7 +23,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_sky import NOON, state, tile  # noqa: E402
-from webui_browser import SIDEWAYS, app, browser, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import SIDEWAYS, app, browser, open_today, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 sys.path.insert(0, str(TESTS.parent / "preprocessor"))
 import commute as C  # noqa: E402
@@ -105,8 +105,8 @@ def served(stub) -> None:
 
 def open_home(app, payload, width=390, scheme="light", init=CLIP):
     page, stub, errors = app(home=payload, viewport={"width": width, "height": 900},
-                             context={**PHONE_CTX, "color_scheme": scheme}, init=init)
-    served(stub)
+                             context={**PHONE_CTX, "color_scheme": scheme}, init=init, setup=served)
+    open_today(page)
     return page, stub, errors
 
 
