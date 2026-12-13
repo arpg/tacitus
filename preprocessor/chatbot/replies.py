@@ -24,6 +24,9 @@ from preprocessor.chatbot.cards import _card_ref, _post_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.cases import _load_case_cards, _press_value, _save_case_cards
 from preprocessor.chatbot.send import _verify_button_user
+from preprocessor.chatbot.close_cards import (
+    CLOSE_PROPOSAL_CHECK_S, _home_push, _ledger_cli, _one_list, _proposal_mail_links,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -31,16 +34,14 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "CHANNEL_ID", "CLOSE_PROPOSAL_CHECK_S", "FRONTEND", "OWNER_USER_ID", "_CARDS", "_CARDS_HERE",
-    "_GMAIL_ACCOUNT", "_LEDGER_OPEN_STATUSES", "_build_send_confirmation",
-    "_draft_confirmation_state", "_graph_json", "_handled_delete_draft", "_home_push",
-    "_item_context", "_ledger_cli", "_load_draft_confirms", "_mark_draft_confirmation",
-    "_one_list", "_open_project_channel", "_post_send_confirmation", "_proposal_mail_links",
+    "CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_CARDS", "_CARDS_HERE", "_GMAIL_ACCOUNT",
+    "_LEDGER_OPEN_STATUSES", "_build_send_confirmation", "_draft_confirmation_state",
+    "_graph_json", "_handled_delete_draft", "_item_context", "_load_draft_confirms",
+    "_mark_draft_confirmation", "_open_project_channel", "_post_send_confirmation",
     "_replace_buttons_with_status", "_reply_after_run", "_resolve_dm_channel", "_rooms_on",
     "handle_message_async",
 )
 CHANNEL_ID = None
-CLOSE_PROPOSAL_CHECK_S = None
 FRONTEND = None
 OWNER_USER_ID = None
 _CARDS = None
@@ -51,15 +52,11 @@ _build_send_confirmation = None
 _draft_confirmation_state = None
 _graph_json = None
 _handled_delete_draft = None
-_home_push = None
 _item_context = None
-_ledger_cli = None
 _load_draft_confirms = None
 _mark_draft_confirmation = None
-_one_list = None
 _open_project_channel = None
 _post_send_confirmation = None
-_proposal_mail_links = None
 _replace_buttons_with_status = None
 _reply_after_run = None
 _resolve_dm_channel = None

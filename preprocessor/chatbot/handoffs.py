@@ -15,20 +15,20 @@ from datetime import datetime, timezone
 from preprocessor import atomic_io as _atomic, draft_events as _draft_events
 from preprocessor.chatbot.replies import _note_turn_items
 from preprocessor.chatbot.sched_dialogue import _untrusted_field
+from preprocessor.chatbot.close_cards import _ledger_cli
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
-    "CHANNEL_ID", "FRONTEND", "REMOTE_ESCALATIONS", "REMOTE_ESCALATIONS_SEEN", "_ledger_cli",
-    "_resident_text", "handle_message_async",
+    "CHANNEL_ID", "FRONTEND", "REMOTE_ESCALATIONS", "REMOTE_ESCALATIONS_SEEN", "_resident_text",
+    "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
 REMOTE_ESCALATIONS = None
 REMOTE_ESCALATIONS_SEEN = None
-_ledger_cli = None
 _resident_text = None
 handle_message_async = None
 
