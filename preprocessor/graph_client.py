@@ -1783,6 +1783,7 @@ def _pascalize(obj):
 
 
 _MOVE_RE = re.compile(r"^/me/messages/(.+)/move$")
+_SEND_RE = re.compile(r"^/me/(?:messages/[^/]+/send|sendMail)$")
 
 
 def graph_post(endpoint: str, body: dict) -> dict:
@@ -1792,6 +1793,17 @@ def graph_post(endpoint: str, body: dict) -> dict:
     resp = _http("POST", url, headers=_headers(), json=send_body, timeout=30)
     resp.raise_for_status()
     result = _normalize(resp.json()) if resp.content else {}
+    if _SEND_RE.match(endpoint or ""):
+        # The scheduled readers' shared Sent Items listing predates the
+        # send (mail_snapshot).
+        try:
+            try:
+                import mail_snapshot as _snap
+            except ModuleNotFoundError:
+                from preprocessor import mail_snapshot as _snap
+            _snap.sent_quietly()
+        except Exception:
+            pass
     move = _MOVE_RE.match(endpoint or "")
     if move:
         # Every move the EA makes is recorded, so ledger_sync never reads

@@ -539,8 +539,9 @@ def _read_style(c: _Collector) -> None:
 
 
 def _read_self(c: _Collector, out: Sources) -> None:
-    """Both readers of the owner's addresses (mail_tagger's and the
-    admissions filter's keys differ); their disagreement is counted."""
+    """The owner's addresses through mail_tagger's and the admissions
+    filter's names for institution.owner_addresses, which agree unless a
+    test gives each its own; a disagreement is counted."""
     import admissions_filter
     import mail_tagger
     a = {x for x in mail_tagger._user_addresses() if _mail(x)}
