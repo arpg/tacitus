@@ -86,8 +86,9 @@ ea-system/                     # this repository
 ├── run-plugin.sh              # scheduled plugins, run as ea-bot
 ├── CLAUDE.md                  # the operating core every lane reads; topic guides in docs/ea/
 ├── prompts/                   # the scheduling channel's operating files
+├── botcore/botcore/chat/      # chat front end: the interface, the web and Slack adapters, cards
 ├── preprocessor/              # Python that spends no model tokens
-│   ├── chat/                  # chat front end: the interface, the web and Slack adapters, cards
+│   ├── chat/                  # import shims for the chat package, which lives in botcore/botcore/chat/
 │   ├── chatbot/               # the chat bot's parts, moved out of ea-chat-bot.py (docs/dev/bot-split.md)
 │   ├── preprocess.py          # mail and calendar delta engine, request detection
 │   ├── closure_scrubber.py    # closes ledger items from evidence before each briefing

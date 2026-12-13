@@ -1101,7 +1101,6 @@
     "id": "reply:response-x1",
     "kind": "reply",
     "label": "Reply owed",
-    "mins": 10,
     "title": "Needs response: Data form",
     "urgency": "soon"
    },
@@ -1114,7 +1113,6 @@
     "id": "reply:response-s1",
     "kind": "reply",
     "label": "Reply owed",
-    "mins": 10,
     "title": "Needs response: Seminar date",
     "urgency": "soon"
    },
@@ -1127,7 +1125,6 @@
     "id": "case:case-form-a143997b80",
     "kind": "case",
     "label": "Form request",
-    "mins": 30,
     "title": "Will you fill it in? Form: Travel approval.",
     "urgency": "calm"
    },
@@ -1140,7 +1137,6 @@
     "id": "case:case-review-a70bab8ecd",
     "kind": "case",
     "label": "Review",
-    "mins": 30,
     "title": "Review: Manuscript 1234",
     "urgency": "calm"
    }
@@ -1156,7 +1152,6 @@
     "id": "item:task-rv1",
     "kind": "item",
     "label": "To do",
-    "mins": 20,
     "title": "Review invitation: manuscript 1234",
     "urgency": "calm"
    },
@@ -1170,7 +1165,6 @@
     "id": "item:task-h1",
     "kind": "item",
     "label": "To do",
-    "mins": 20,
     "title": "Send the slides",
     "urgency": "calm"
    }

@@ -904,7 +904,7 @@ from preprocessor.chatbot.close_cards import (  # noqa: E402,F401
     _CLOSE_BATCHES, CLOSE_PROPOSAL_CHECK_S, CLOSE_CARD_WINDOW_S, CLOSE_CARD_EXPIRE_S,
     CLOSE_CARD_MAX, PROMOTED_NOTE_MAX, _LAST_PROPOSAL_CHECK, _LAST_EXPIRY_CHECK,
     _LAST_PROMOTED_CHECK, CLOSE_CARD_EXPIRED, _HOME_PUSHED, _HOME_PUSHED_LOCK, HOME_PUSH_TITLE,
-    HOME_PUSH_KEEP_S, _one_list, _home_push, _load_close_batches, _save_close_batches,
+    HOME_PUSH_KEEP_S, _one_list, _home_url, _home_push, _load_close_batches, _save_close_batches,
     _ledger_cli, _proposal_line, _MAIL_LINK_PREFIXES, _GMAIL_THREAD_RE, _proposal_mail_links,
     _mail_day, _recent_line, _mail_link, _close_proposals_card, _proposal_value, _epoch,
     _record_close_card, _post_close_proposals, _expire_close_cards, _promoted_note_card,

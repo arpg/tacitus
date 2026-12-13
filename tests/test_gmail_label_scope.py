@@ -441,3 +441,34 @@ def test_a_missing_sign_in_gets_the_line_setup_recorded(tmp_path, monkeypatch):
     row = _rows(doc, _install(tmp_path / "no", None, labels=False), monkeypatch)[
         "auth: gmail sign-in"]
     assert row["fix"] == f"python3 preprocessor/gmail_client.py --setup --email {ACCOUNT}"
+
+
+class _Boom:
+    def __getattr__(self, name):
+        raise AssertionError("no API call is made")
+
+
+@pytest.mark.parametrize("verb", ["mark_read", "mark_unread"])
+def test_marking_read_without_the_label_scope_makes_no_call_and_names_the_fix(
+        token_file, monkeypatch, verb):
+    token_file.write_text(json.dumps(_token(BASE)))
+    monkeypatch.setattr(gmail_client, "_get_service", lambda email: _Boom())
+    got = getattr(gmail_client, verb)(ACCOUNT, "msg-1")
+    assert "does not allow label changes" in got["error"]
+    assert f"setup --email {ACCOUNT} --labels" in got["error"]
+
+
+@pytest.mark.parametrize("verb", ["mark_read", "mark_unread"])
+def test_marking_read_with_the_label_scope_calls_the_api(token_file, monkeypatch, verb):
+    token_file.write_text(json.dumps(_token(BASE + [MODIFY])))
+    calls = []
+
+    class Svc:
+        def users(self): return self
+        def messages(self): return self
+        def modify(self, **kw):
+            calls.append(kw)
+            return types.SimpleNamespace(execute=lambda: {})
+    monkeypatch.setattr(gmail_client, "_get_service", lambda email: Svc())
+    got = getattr(gmail_client, verb)(ACCOUNT, "msg-1")
+    assert got["message_id"] == "msg-1" and len(calls) == 1

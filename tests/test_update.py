@@ -110,6 +110,8 @@ class FakeHost:
         self.healthy = healthy
         self.services = set(services)
         self.restarts: list[str] = []
+        self.user_restarts = 0
+        self.user_warnings: list[str] = []
         self.pid = 100
         self.log = ""
         self.before = log_lines if log_lines is not None else (
@@ -138,6 +140,10 @@ class FakeHost:
 
     def log_before(self, name, role="bot"):
         return self.before
+
+    def restart_user_units(self):
+        self.user_restarts += 1
+        return list(self.user_warnings)
 
     def restart_dashboard(self):
         pass
@@ -1611,3 +1617,65 @@ def test_the_sentinel_compares_ea_bots_copy_with_the_installed_release(tmp_path)
     assert sentinel._updater_release(live) is None
     live.symlink_to("ea-system.releases/current")
     assert sentinel._updater_release(live) == "abc1234"
+
+
+def test_a_healthy_update_restarts_the_user_units_and_a_failed_one_only_warns(install):
+    paths, host = install["paths"], FakeHost()
+    host.user_warnings = ["ea-dashboard did not restart (exit 1); it runs old code until: systemctl --user restart ea-dashboard"]
+    rc = update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: [])
+    assert rc == 0 and host.user_restarts == 1
+    assert os.readlink(install["opt"] / "ea-system.releases" / "current") == "v0.1.2"
+    last = us.load_status(paths.private)["last_apply"]
+    assert last["result"] == "ok" and "ea-dashboard did not restart" in last["detail"]
+
+
+def test_a_release_that_fails_the_gate_leaves_the_user_units_alone(install):
+    host = FakeHost(healthy=lambda n: n != 1)
+    assert update.apply(install["paths"], host, channel="latest", gate_kw=fast_gate(),
+                        idle_probe=lambda: []) == 1
+    assert host.user_restarts == 0
+
+
+def test_user_units_restart_only_when_loaded_and_active(monkeypatch, tmp_path):
+    """The gateway is active, the dashboard is stopped: one restart."""
+    monkeypatch.setattr(update.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    calls = []
+    state = {"ea-tool-gateway.service": ("loaded", "active"),
+             "ea-dashboard.service": ("loaded", "inactive")}
+
+    def fake_run(cmd, **kw):
+        assert cmd[:2] == ["systemctl", "--user"] and kw["env"]["XDG_RUNTIME_DIR"]
+        verb, unit = cmd[2], cmd[-1]
+        calls.append((verb, unit))
+        load, active = state[unit]
+        out = {"show": load, "is-active": active, "restart": ""}[verb] + "\n"
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    host = update.Host(tmp_path)
+    assert host.restart_user_units() == []
+    assert [c for c in calls if c[0] == "restart"] == [("restart", "ea-tool-gateway.service")]
+    # an absent unit (not-found) is ignored; no bus with a unit file installed warns
+    state["ea-tool-gateway.service"] = ("not-found", "inactive")
+    calls.clear()
+    assert host.restart_user_units() == [] and not [c for c in calls if c[0] == "restart"]
+    (tmp_path / "systemd" / "user").mkdir(parents=True)
+    (tmp_path / "systemd" / "user" / "ea-dashboard.service").write_text("")
+    monkeypatch.setattr(update.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "no bus"))
+    warned = host.restart_user_units()
+    assert len(warned) == 1 and "ea-dashboard" in warned[0] and "no user bus" in warned[0]
+
+
+def test_a_failed_user_unit_restart_is_a_warning(monkeypatch, tmp_path):
+    monkeypatch.setattr(update.sys, "platform", "linux")
+
+    def fake_run(cmd, **kw):
+        if cmd[2] == "restart":
+            return subprocess.CompletedProcess(cmd, 1, "", "Job failed")
+        return subprocess.CompletedProcess(cmd, 0, "loaded\n" if cmd[2] == "show" else "active\n", "")
+
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    warned = update.Host(tmp_path).restart_user_units()
+    assert len(warned) == 2 and all("did not restart" in w for w in warned)

@@ -1560,15 +1560,16 @@ function tapSoon() {
   }, 300);
 }
 
-/* -- Home: the screen the app opens on (docs/webchat.md, Home) ------ */
+/* -- Today: one ranked list (docs/webchat.md, Today) ---------------- */
 
-// Home (GET /api/home) is what Tacitus did today against what is left for the owner, the next gap in the calendar,
-// what changed since the last visit and one line that greets them. The bot builds every number and list, for this
-// device's time zone (a phone on a trip says where it is); a `home` event says Home changed and the page reads it
-// again. A waiting item opens in place (Home items, below). Home has no Send of its own: the buttons stay in the request's block.
+// Today (GET /api/home) is everything that waits on the owner, in one order, each row with the plain reason it sits
+// where it does, and nothing that decides for him. The bot builds every word, for this device's time zone; a `home`
+// event says it changed and the page reads it again. A row opens its item's thread in chat (#561).
 const HOME = 'home';
-const VISIT_MS = 30 * 60000; // back after this long, a visit: "since you last checked in" counts from the one before
-Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', voted: {} });
+const TODAY = 'today'; // #/today/<names>: a push about some items opens Today with those rows marked
+const VISIT_MS = 30 * 60000; // back after this long: Today is read again
+const FOLD_AT = 10; // a screen of rows or so; a longer list folds behind "Show N more", in the same order
+Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', named: null, listAll: false, rowMenu: '' });
 const homeOn = () => Boolean(S.me && S.me.home);
 const todayVisible = () => homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
 
@@ -1624,13 +1625,10 @@ function closeToday() {
 const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one place to act (docs/webchat.md, One list)
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
-// After work, the whole list for one evening: the evening's key, kept on this device only (a convenience, not state).
-const FULL_KEY = 'tacitus-home-full';
-const fullKey = (set) => { try { if (set !== undefined) localStorage.setItem(FULL_KEY, set); return localStorage.getItem(FULL_KEY) || ''; } catch { return ''; } };
-async function loadHome(checkin = false) {
+async function loadHome(visit = false) {
   if (!homeOn()) return;
-  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}&dev=${enc(devKey())}${checkin ? '&checkin=1' : ''}${fullKey() ? `&full=${enc(fullKey())}` : ''}`); S.homeGot = Date.now(); } catch { return; }
-  if (checkin) S.homeAt = Date.now();
+  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}&dev=${enc(devKey())}`); S.homeGot = Date.now(); } catch { return; }
+  if (visit) S.homeAt = Date.now();
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
   if (S.ready) { renderThreads(); renderChannels(); drawItem(S.homeOpen); } // the open block kept, its line new; Everything's count
@@ -1643,8 +1641,8 @@ const homeSoon = () => {
   clearTimeout(S.homeTimer);
   S.homeTimer = setTimeout(() => { if (document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
 };
-setInterval(() => { if (S.ready && document.visibilityState === 'visible') loadHome(); }, 5 * 60000); // the gap's minutes
-// Home's words hold until the bot's `stale_after`, counted on its clock from when this page read it.
+setInterval(() => { if (S.ready && document.visibilityState === 'visible') loadHome(); }, 5 * 60000);
+// Today's words ("Due today") hold until the bot's `stale_after`, counted on its clock from when this page read it.
 const homeOld = () => S.home.as_of + (Date.now() - S.homeGot) / 1000 > S.home.stale_after;
 function enterHome() { // its push (Home is ready) clears as a thread's does: tagInView, watchSeen
   const visit = !S.homeAt || Date.now() - S.homeAt > VISIT_MS;
@@ -1671,24 +1669,14 @@ const svgEl = (tag, attrs) => {
   Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
   return el;
 };
-// The day's split: a ring whose filled part is what got done, beside the two numbers it stands for; a tap opens the first item.
-function tally(x, inList) {
-  const done = x.tally.done, left = x.tally.left, all = done + left, round = 2 * Math.PI * 26, first = x.left.length > 0;
-  const ring = svgEl('svg', { viewBox: '0 0 64 64', class: 'h-ring', 'aria-hidden': 'true' });
-  ring.append(svgEl('circle', { cx: 32, cy: 32, r: 26, class: 'h-track' }));
-  if (done) ring.append(svgEl('circle', { cx: 32, cy: 32, r: 26, class: 'h-arc', transform: 'rotate(-90 32 32)',
-    'stroke-dasharray': `${(round * done / all).toFixed(1)} ${round.toFixed(1)}` }));
-  return h(first ? 'button' : 'section', { type: first ? 'button' : null, class: inList ? 'h-tally' : 'h-card h-tally', onclick: first ? openFirst : null,
-    'aria-label': `${x.tally.label}${first ? '. Open the first one.' : ''}` }, ring,
-    h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'), h('span', {}, h('b', {}, String(left)), ` ${x.tally.say}`)));
-}
-
-// An item (docs/webchat.md, The action list): one row as a request's block, its edge by urgency: its kind, how urgent,
-// its project's colour, its title, who and why now, its mark (Working; Sent and what still waits), and the buttons that
-// need no model (Done, Later, No reply needed). A tap opens it in chat, in its own thread (#/item/<ref>); the row
-// never opens in place. A row a choice took off Home is its line and its Undo until the window ends, then it goes.
+// A row of Today (docs/webchat.md, Today): its title on one line, and under it the plain reason it sits where it does
+// (or what a send did and what still waits), its project's colour and Working; its edge by urgency. A tap opens it in
+// chat, in its own thread (#/item/<ref>); the row never opens in place. Its quick choices that need no model (Done,
+// Later, No reply needed) are under its menu, and under the row while its thread is open. A row a choice took off is its
+// line and its Undo until the window ends, then it goes.
 const itemHash = (ref) => `#/item/${enc(ref)}`;
 const busyOn = (it, x) => it.state === 'working' || ((x.note || {}).last || {}).state === 'working' || Boolean((S.homeActed.get(refOf(it)) || {}).busy);
+const pushNamed = (it) => Boolean(S.named) && [...S.named].some((n) => refOf(it) === n || refOf(it).endsWith(`:${n}`));
 const homeItem = (it) => {
   const ref = refOf(it), a = S.homeActed.get(ref), sel = S.item === ref, row = DONE_KINDS.has(it.kind);
   if (a && !a.back) { // its line in its place, Undo while the window runs
@@ -1697,46 +1685,22 @@ const homeItem = (it) => {
       a.undo ? h('p', { class: 'h-undo' }, h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/undo`, onclick: () => undoItem(ref, a.undo) }, 'Undo'),
         h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
   }
-  const x = S.homeCards.get(ref) || it, word = !row && URGENT[it.urgency], busy = busyOn(it, x), c = projOf(it);
-  const acts = !x.pending ? x.acts || it.acts || [] : [];
-  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}`, 'data-ref': ref },
-    h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null,
+  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it);
+  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row, open = menu && (sel || S.rowMenu === ref);
+  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}`, 'data-ref': ref },
+    h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null, title: row ? null : it.title,
       'data-key': `${ref}/head`, 'data-pane': 'head', onclick: (e) => { e.preventDefault(); openItem(ref); } },
     ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : B.assistant), h('span', { class: 'h-title' }, it.title), h('time', {}, hm(it.at))]
-      : [h('span', { class: 'h-top' }, h('span', { class: 'h-label' }, it.label), word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
+      : [h('span', { class: 'h-title' }, it.title), h('span', { class: 'h-why' }, h('span', { class: it.after ? 'h-after' : 'h-reason' }, it.after || it.why || it.label),
         it.project ? h('span', { class: 'req-proj' + (c ? ' room' : ''), css: c && c.color ? { '--room-color': c.color } : null }, it.project) : null,
-        busy ? h('span', { class: 'sticker st-working' }, 'Working') : null), h('span', { class: 'h-title' }, it.title),
-      it.after ? h('span', { class: 'h-after' }, it.after) : it.detail ? h('span', { class: 'h-detail' }, it.detail) : null])),
-    acts.length ? h('div', { class: 'h-acts', 'data-pane': 'acts' }, actsRow(it, x, acts)) : null);
+        busy ? h('span', { class: 'sticker st-working' }, 'Working') : null)])),
+    menu ? h('button', { type: 'button', class: 'icon h-menu', 'aria-label': `Choices for ${it.title}`, 'aria-expanded': String(open),
+      'data-key': `${ref}/menu`, onclick: () => { S.rowMenu = S.rowMenu === ref ? '' : ref; renderThreads(); } }, '⋯') : null,
+    open ? h('div', { class: 'h-acts', 'data-pane': 'acts' }, actsRow(it, x, acts)) : null);
 };
 // The room of an item's project, for its colour (inLens's rule).
 const projOf = (it) => (it.project ? rooms().find((r) => inLens(it, r)) : null);
 const items = (list, label, kind) => h('ul', { class: 'h-items', 'aria-label': label }, withActed(list, kind).map(homeItem));
-// Actions (docs/webchat.md, Actions): the items whose card waits for a tap (a Send, a Create), at the top of Today, each
-// with a link to the conversation the card came from or lives in, when the bot names one (`conversation`).
-const isAction = (it) => it.kind === 'request';
-function actionRow(it) {
-  const li = homeItem(it), to = !li.classList.contains('h-gone') && /^#\/[^#]+$/.test(it.conversation || '') && it.conversation;
-  if (to) li.append(h('p', { class: 'h-conv' }, h('a', { href: to }, 'Open the conversation')));
-  return li;
-}
-
-// The greeting's thumbs: the owner's vote on the line, which Tacitus keeps and the next lines follow.
-function voteRow(text) {
-  const how = S.voted[text] || '';
-  const b = (v, label, glyph) => h('button', { type: 'button', class: 'icon h-vote-btn', 'aria-label': label,
-    'aria-pressed': String(how === v), disabled: Boolean(how), onclick: () => vote(v, text) }, glyph);
-  return h('div', { class: 'h-vote', role: 'group', 'aria-label': 'This line' }, b('up', 'More lines like this', '👍'),
-    b('down', 'Fewer lines like this', '👎'), how ? h('span', { class: 's-key', role: 'status' }, 'Thanks. Noted.') : null);
-}
-async function vote(how, text) {
-  try {
-    await call('POST', '/home/vote', { vote: how, text });
-    S.voted[text] = how;
-  } catch (e) { toast(`Not saved: ${e.message}`); }
-  renderThreads();
-}
-
 const DONE_KINDS = new Set(['closed', 'answered']);
 const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -1829,28 +1793,30 @@ function commuteSheet(c, text, done) {
   box.focus();
   box.select();
 }
-function commuteCard(c) {
+function commuteCard(c, folded = false) {
   const copy = (n, f, label, cls, said) => { if (f) commuteText(f); return h('button', { type: 'button', class: cls, onclick: () => commuteCopy(c, n, f, said) }, label); };
   const line = (l) => h('li', { role: 'group', 'aria-labelledby': `cm-${l.n}` }, h('p', { id: `cm-${l.n}` }, l.line),
     l.left_out ? h('p', { class: 'h-detail' }, l.left_out) : null,
     S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait) : copy(l.n, l.file, l.button, 'btn primary', l.copied));
-  return h('section', { class: 'h-card h-commute' }, h('h2', {}, c.title), c.under ? h('p', {}, c.under) : null,
+  return h('section', { class: folded ? 'h-commute' : 'h-card h-commute' }, folded ? null : h('h2', {}, c.title), c.under ? h('p', {}, c.under) : null,
     c.lines.length ? h('ul', {}, c.lines.map(line)) : null, ...c.said.map((t, i) => h('p', { class: i ? null : 'h-said' }, t)),
     c.next ? copy(c.next.n, c.next.file, c.next.button, 'btn primary', c.next.copied) : null,
     c.again ? copy(c.again.n, c.again.file, c.again.button, 'btn') : null,
     c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
 }
 
+// Today's heading over chat: the date and one count line, both the bot's, built in code ("7 things. 2 due today,
+// 1 overdue."). No model writes it, and it never says anything about Tacitus itself: the status light does.
 function renderChatSky() {
   const x = S.home, box = $('chat-sky');
   const hidden = !x || Boolean(lensRoom());
-  const g = x?.greeting || {}, sig = hidden ? '' : JSON.stringify([x.day, g, x.sky, S.voted[g.text]]);
+  const sig = hidden ? '' : JSON.stringify([x.day, x.heading, x.sky]);
   if (box.hidden === hidden && (hidden || box.dataset.sig === sig)) return;
   const stick = nearBottom();
   box.hidden = hidden;
   if (!hidden && box.dataset.sig !== sig) {
     const head = h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
-      h('p', { class: 'h-greet' }, g.text || ''), g.plain || !g.text ? null : voteRow(g.text));
+      h('p', { class: 'h-greet h-count-line' }, x.heading || ''));
     if (x.sky) skyScene(head, x.sky);
     else skySeen?.disconnect();
     box.dataset.sig = sig;
@@ -1859,80 +1825,43 @@ function renderChatSky() {
   if (stick) toBottom();
 }
 
+// Today in its pane (docs/webchat.md, Today): the one list, in the bot's order, folded after a screen or so behind
+// "Show N more" in the same order (a fold, not a judgment), what a push named marked; then each part under it folded
+// to one line: what he set aside himself (Open, not now), what got done today, today's calendar, what to read, the briefing where
+// it goes to Home alone, the commute where it is on; Give a file last.
 function renderHome(box) {
   const x = S.home, lens = lensRoom();
   if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...'), giveRow()); return; }
   if (lens) { lensHome(box, x, lens); return; }
-  const md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
-  const main = [], some = x.left.length > 0;
-  if (x.light === 'problem' && S.light) {
-    main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
-      h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
-  }
-  if (away) main.push(h('section', { class: 'h-card h-mode', 'data-kind': md.kind }, h('p', {}, md.line)));
-  if (homeOld()) main.push(h('p', { class: 'h-stale', role: 'status' }, `Last updated ${hm(x.as_of)}.`));
-  if (!some) main.push(tally(x));
-  if (x.unchecked) main.push(h('p', { class: 'h-unchecked', role: 'note' }, x.unchecked)); // the post's own line, as it says it
-  if (x.clear) main.push(h('section', { class: 'h-card h-clear' }, h('p', { class: 'h-big' }, x.clear.head), h('p', {}, x.clear.line)));
-  // The list is one card: its name with what is done so far, the next gap as a strip, then the items.
-  const gap = x.next ? h('section', { class: some ? 'h-next' : 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
-    some ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null) : null;
-  if (gap && !some) main.push(gap);
-  if (some) {
-    const rows = withActed(x.left, 'left'), acts = rows.filter(isAction), rest = rows.filter((it) => !isAction(it));
-    if (acts.length) {
-      main.push(h('section', { class: 'h-card h-list h-actions' }, h('div', { class: 'h-list-head' },
-        h('h2', {}, `Actions (${acts.length})`), h('span', { class: 'h-quiet' }, 'Waiting for your tap')),
-      h('ul', { class: 'h-items', 'aria-label': 'Actions' }, acts.map(actionRow))));
-    }
-    const n = x.left.filter((it) => !isAction(it)).length; // with Actions above, the rest; "Nothing else waits." when none
-    main.push(h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${n})`), tally(x, true)),
-      gap, rest.length ? h('ul', { class: 'h-items', 'aria-label': x.heads.left }, rest.map(homeItem)) : h('p', { class: 'h-quiet' }, 'Nothing else waits.')));
-  }
-  if (x.commute && x.commute.show) main.push(commuteCard(x.commute)); // under the list, which is first
-  main.push(giveRow()); // Give a file, where there is no drag: under the list, never over it
-  const ev = x.evening; // after work: the whole list this evening, or the short one again
-  if (ev) main.push(h('p', { class: 'h-shape' }, h('button', { type: 'button', class: 'btn plain small', onclick: () => { fullKey(ev.full ? '' : ev.key); loadHome(); } }, ev.button)));
-  if (x.tomorrow) main.push(h('section', { class: 'h-card h-next h-tomorrow' }, h('h2', {}, x.tomorrow.head), h('p', {}, x.tomorrow.line)));
-  // What waits for later, folded at the bottom, in the server's words: what the evening or travel holds, then what the owner said Not done to.
-  const f = x.fold;
-  const held = f ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, f.summary),
-    f.line ? h('p', { class: 'h-fold-line' }, f.line) : null, items(x.held, f.label, 'held'), doneAll(x.held)) : null;
-  // Under the list, each a line that opens in place: the question of the day, what changed, what got done, the calendar,
-  // what to read and today's briefings. Nothing above the list but the header: the list is the left pane's purpose.
-  const side = [];
-  const sideCard = (cls) => ['details', { class: `h-card ${cls}`, open: was(cls) }];
-  const foldHead = (text) => h('summary', {}, text);
-  const q = x.question;
-  if (q) {
-    side.push(h(...sideCard('h-question'), foldHead(`One question (${q.left} left)`), h('p', {}, q.text),
-      q.why ? h('p', { class: 'h-detail' }, q.why) : null, q.example ? h('p', { class: 'h-detail' }, `For example: ${q.example}`) : null,
-      h('button', { type: 'button', class: 'btn primary', onclick: () => askAbout(q.ask) }, 'Ask'),
-      h('p', { class: 'h-detail' }, 'Say skip to pass it, or stop asking to end the questions.')));
-  }
-  if (x.since) {
-    side.push(h(...sideCard('h-since'), foldHead(`Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)} (${x.since.lines.length})`),
-      h('ul', {}, x.since.lines.map((l) => h('li', {}, h(l.href ? 'a' : 'span', { class: 'h-row', href: l.href || null },
-        h('span', { class: 'h-title' }, l.text)))))));
-  }
+  const rows = withActed(x.left, 'left'), marked = rows.filter(pushNamed);
+  if ([...marked, rows.find((it) => refOf(it) === S.item)].some((it) => it && rows.indexOf(it) >= FOLD_AT)) S.listAll = true; // a row a push named, or the one open, is never under the fold
+  const cut = S.listAll || rows.length <= FOLD_AT + 2 ? rows.length : FOLD_AT;
+  const main = [h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)), // over chat where docked
+    S.named && !marked.length ? h('p', { class: 'h-quiet h-gone-named', role: 'status' }, 'What that notification named is off your list now.') : null,
+    rows.length ? h('ul', { class: 'h-items', 'aria-label': 'Today' }, rows.slice(0, cut).map(homeItem)) : null,
+    rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more',
+      onclick: () => { S.listAll = true; renderThreads(); } }, `Show ${rows.length - cut} more`) : null)];
+  const folds = [];
+  const fold = (cls, head, ...kids) => folds.push(h('details', { class: `h-card ${cls}`, open: was(cls) }, h('summary', {}, head), ...kids));
+  if ((x.held || []).length) fold('h-peek', `Open, not now (${x.held.length})`, h('p', { class: 'h-fold-line' }, 'You set these aside. Each comes back when something changes, or in a week.'), items(x.held, 'Open, not now', 'held'), doneAll(x.held));
   const done = x.done || [];
   if (done.length) {
     const shown = S.doneAll ? done : done.slice(0, 5);
-    side.push(h(...sideCard('h-done'), foldHead(`So far today (${done.length})`),
-      h('ul', {}, withActed(shown, 'done').map(homeItem)),
+    fold('h-done', `Done today (${done.length})`, h('ul', {}, withActed(shown, 'done').map(homeItem)),
       done.length > 5 ? h('button', { type: 'button', id: 'done-all', class: 'btn plain small', 'aria-expanded': String(Boolean(S.doneAll)),
-        onclick: () => { S.doneAll = !S.doneAll; renderThreads(); $('done-all').focus(); } }, S.doneAll ? 'Show less' : 'Show all') : null));
+        onclick: () => { S.doneAll = !S.doneAll; renderThreads(); $('done-all').focus(); } }, S.doneAll ? 'Show less' : 'Show all') : null);
   }
   const cal = x.calendar || [];
-  side.push(cal.length ? h('details', { class: 'h-card h-cal', open: was('h-cal') }, h('summary', {}, `Today's calendar (${cal.length})`),
-    h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null }, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
-    : h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
-  // To read: the newest mail digests, each opening beside Home; a digest not yet read carries its count. Its menu
+  if (cal.length) {
+    fold('h-cal', `Today's calendar (${cal.length})`, h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null },
+      h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))));
+  } else folds.push(h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
+  // To read: the newest mail digests, each opening beside Today; a digest not yet read carries its count. Its menu
   // mutes or unmutes the digests, as a colour's menu does a project.
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden), reads = dg ? newest(topicsOf(dg.id)).slice(0, 4) : [];
   if (reads.length) {
-    side.push(h(...sideCard('h-read'), h('summary', { class: 'h-read-head' }, h('span', {}, `To read (${reads.length})`), h('button', { type: 'button',
+    folds.push(h('details', { class: 'h-card h-read', open: was('h-read') }, h('summary', { class: 'h-read-head' }, h('span', {}, `To read (${reads.length})`), h('button', { type: 'button',
       class: 'icon h-read-menu', 'aria-label': 'Mail digests: options', 'aria-haspopup': 'dialog', onclick: (e) => { e.preventDefault(); roomMenu(dg.id); } }, '⋯')),
     h('ul', {}, reads.map((p) => {
       const n = countOf(tkey(dg.id, threadOf(p)));
@@ -1940,15 +1869,19 @@ function renderHome(box) {
         n ? h('span', { class: 'badge muted', 'aria-label': `${n} unread` }, String(n)) : h('time', {}, when(p.last_at || p.posted_at, true))));
     }))));
   }
-  for (const r of x.reports || []) { // today's briefing and update, as they would have posted, each folded
-    side.push(h('details', { class: `h-card h-report r-${r.kind}`, id: `home-${r.kind}`, open: S.homeFocus === r.kind || was(`r-${r.kind}`) },
+  for (const r of x.reports || []) { // the briefing where it went to Home alone (in chat otherwise), folded
+    folds.push(h('details', { class: `h-card h-report r-${r.kind}`, id: `home-${r.kind}`, open: S.homeFocus === r.kind || was(`r-${r.kind}`) },
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
       h('button', { type: 'button', class: 'btn small', onclick: () => askAbout(`About ${r.title.toLowerCase()}: `) }, 'Ask')));
   }
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
+  if (x.commute && x.commute.show) fold('h-commute-fold', x.commute.title, commuteCard(x.commute, true)); // where it is on: one line
+  folds.push(giveRow()); // Give a file, where there is no drag: last, never over the list
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...folds)))],
     S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
   const focus = S.homeFocus && $(`home-${S.homeFocus}`);
   if (focus && todayVisible()) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
+  const first = marked.length && todayVisible() && !S.namedShown && box.querySelector('.h-block.named');
+  if (first) { S.namedShown = true; first.scrollIntoView({ block: 'center' }); }
 }
 
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
@@ -1961,18 +1894,18 @@ const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name,
 function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
-  const out = waitingOut(room), done = mine(x.done), held = mine(x.held), f = x.fold;
+  const out = waitingOut(room), done = mine(x.done), held = mine(x.held);
   keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
     h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
   h('div', { class: 'h-main' }, out && main ? h('p', { class: 'h-shape' }, `${out} ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
     h('a', { href: hashFor(main.id) }, 'Show everything')) : null,
-  h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${left.length})`)),
-    left.length ? items(left, x.heads.left, 'left') : h('p', { class: 'h-quiet' }, 'Nothing waits for you in this project.')),
+  h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `In this project (${left.length})`)),
+    left.length ? items(left, 'In this project', 'left') : h('p', { class: 'h-quiet' }, 'Nothing waits for you in this project.')),
   late.length ? h('section', { class: 'h-card h-list h-late' }, h('div', { class: 'h-list-head' }, h('h2', {}, `Overdue elsewhere (${late.length})`)),
     items(late, 'Overdue elsewhere', 'late')) : null, giveRow()),
-  h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `So far today (${done.length})`),
-    h('ul', {}, withActed(done, 'done').map(homeItem))) : null),
-  held.length && f ? h('details', { class: 'h-card h-peek' }, h('summary', {}, f.summary), items(held, f.label, 'held')) : null))],
+  h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `Done today (${done.length})`),
+    h('ul', {}, withActed(done, 'done').map(homeItem))) : null,
+  held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Open, not now (${held.length})`), items(held, 'Open, not now', 'held')) : null)))],
   S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
 }
 
@@ -2190,10 +2123,6 @@ async function itemSend() {
   ta.value = ''; delete S.homeNotes[ref]; growItem();
   const o = await homeAct(it, 'note', words);
   if (o.ok) loadItem(ref); else if (!ta.value.trim()) { ta.value = words; S.homeNotes[ref] = words; growItem(); }
-}
-function openFirst() {
-  const ref = S.home.left[0] && refOf(S.home.left[0]);
-  if (ref) openItem(ref);
 }
 
 // The item from the bot (the last answer asked for wins). An open asks for a deeper briefing the bot lacks, holds from
@@ -2696,7 +2625,13 @@ async function route() {
       S.homeFocus = tk;
       if (!docked()) S.returnToday = true;
     }
-    const to = (ch === HOME || !ch ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
+    if (ch === TODAY) { // a push about some items: Today with those rows marked and in view
+      S.named = new Set(tk.split(',').filter(Boolean));
+      S.namedShown = false;
+      if (!docked()) S.returnToday = true;
+      if (S.home) loadHome();
+    }
+    const to = (ch === HOME || ch === TODAY || !ch ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
     if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
     location.replace(hashFor(to.id, to.id === S.channel && inThread() ? S.thread : ''));
     if (S.placed) renderThreads();
@@ -4881,7 +4816,8 @@ const settingsShown = () => {
 // with Back, and Escape on a page goes back to the menu; Devices and the tour
 // are dialogs of their own, so the menu closes for them.
 const PAGES = { menu: ['settings-menu', 'Settings'], notify: ['notify-settings', 'Notifications'],
-  routing: ['routing-settings', 'Models'], home: ['home-settings', 'Home'], transcripts: ['transcript-settings', 'Meeting transcripts'] };
+  routing: ['routing-settings', 'Models'], home: ['home-settings', 'Home'], transcripts: ['transcript-settings', 'Meeting transcripts'],
+  week: ['week-settings', 'This week'] };
 
 // Settings, "Passkey for Send": shown where the Graph gate holds the mail
 // sign-in. A tap makes a passkey on this device; the owner installs its
@@ -4946,6 +4882,16 @@ async function settingsPage(page) {
     call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; }); // a bot without the sky has no page
     return;
   }
+  if (page === 'week') { // This week: the measured facts Today no longer says, each a line; only reads
+    $('week-note').textContent = '';
+    $('week-rows').replaceChildren();
+    call('GET', '/settings/week').then((d) => {
+      const all = [...(d.lines || []), ...(d.patterns || [])];
+      $('week-rows').replaceChildren(...all.map((t) => h('li', {}, t)));
+      if (!all.length) $('week-note').textContent = 'Nothing to report yet this week.';
+    }, (e) => { $('week-note').textContent = `Could not read this week: ${e.message}`; });
+    return;
+  }
   if (page === 'transcripts') {
     $('tr-note').textContent = '';
     call('GET', '/settings/transcripts').then(renderTranscripts, (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
@@ -4974,6 +4920,7 @@ function settingsMenu() {
   $('go-routing').addEventListener('click', () => settingsPage('routing'));
   $('go-home').addEventListener('click', () => settingsPage('home'));
   $('go-transcripts').addEventListener('click', () => settingsPage('transcripts'));
+  $('go-week').addEventListener('click', () => settingsPage('week'));
   $('tr-go').addEventListener('click', addFolder);
   $('tr-rows').addEventListener('change', ({ target: t }) => { if (t.name === 'auto' && t.checked) saveTranscripts({ auto: t.value === 'auto' }); });
   $('home-rows').addEventListener('change', saveHomeSettings);
@@ -5075,7 +5022,7 @@ async function saveTranscripts(body) {
   if (got) renderTranscripts(got);
 }
 
-// Home's page: how its greeting sounds and where the briefing goes, each saved on change (the web block's `home`).
+// Home's page: where the briefing goes and where you answer, each saved on change (the web block's `home`).
 const renderHomeSettings = (data) => $('home-rows').querySelectorAll('input').forEach((el) => { el.checked = data[el.name] === el.value; });
 async function saveHomeSettings(e) {
   const el = e.target, inputs = [...$('home-rows').querySelectorAll('input')];
@@ -5226,18 +5173,25 @@ async function openStatus() {
 const lasted = (s) => { const [n, unit] = s < 3600 ? [Math.max(1, Math.round(s / 60)), 'minute'] : s < 172800 ? [Math.round(s / 3600), 'hour'] : [Math.round(s / 86400), 'day'];
   return `${n} ${unit}${n === 1 ? '' : 's'}`; };
 // An entry's times and end in plain words: since when and still so, how long it lasted and how it ended, or a report's time.
+// An entry's times as one true sequence: since when, each time it cleared and came back (`cleared`, the server's record of
+// each return; a record from before it says the return alone), then still so, or how long it lasted and that it cleared.
 function histWhen(e) {
   if (e.how === 'event') return when(e.until);
-  if (!e.until) return `Since ${when(e.since)}. Still so after ${lasted(Date.now() / 1000 - e.since)}.`;
+  const backs = (e.changes || []).filter((x) => x.what === 'back');
+  const gap = (x) => (x.cleared ? `cleared at ${when(x.cleared)} and came back at ${when(x.at)}` : `cleared and came back at ${when(x.at)}`);
+  const gaps = !backs.length ? '' : backs.length > 2
+    ? ` It cleared and came back ${backs.length} times; the last time it ${gap(backs[backs.length - 1])}.`
+    : ` It ${backs.map(gap).join(', then ')}.`;
+  if (!e.until) return `Since ${when(e.since)}.${gaps} Still so after ${lasted(Date.now() / 1000 - e.since)}.`;
   if (e.how === 'read') return `${when(e.since)}. You marked it seen ${when(e.until)}.`;
-  return `${e.since ? `${when(e.since)} to ${when(e.until)}, ${lasted(e.until - e.since)}` : when(e.until)}. It cleared.`;
+  return `${e.since ? `${when(e.since)} to ${when(e.until)}, ${lasted(e.until - e.since)}` : when(e.until)}.${gaps} It cleared${backs.length ? ' again' : ''}.`;
 }
-const changeWords = (x) => `${when(x.at)}: ${x.what === 'back' ? 'it came back' : `changed to ${x.title}`}`;
+const changeWords = (x) => `${when(x.at)}: changed to ${x.title}`; // a return is in the entry's own line (histWhen)
 
 function histItem(e, wasOpen) {
   const li = h('li', { class: `hist${e.until ? ' past' : ''}`, 'data-key': e.key }, badge(e.level),
     h('div', {}, h('strong', {}, e.title), h('p', { class: 's-key' }, histWhen(e)), e.how === 'event' && e.line ? h('p', {}, e.line) : null,
-      ...(e.changes || []).slice(-3).map((x) => h('p', { class: 's-key' }, changeWords(x)))));
+      ...(e.changes || []).filter((x) => x.what !== 'back').slice(-3).map((x) => h('p', { class: 's-key' }, changeWords(x)))));
   if (e.details && S.light.details) {
     const d = h('details', { 'data-id': e.key }, h('summary', {}, 'Details'), h('div', { class: 'cond-more' }));
     d.addEventListener('toggle', () => { if (d.open) loadDetails({ id: e.key }, d); });
@@ -5873,6 +5827,7 @@ async function boot() {
   $('go-routing').hidden = T.relay || !shown.routing;
   $('go-home').hidden = T.relay || !shown.home; // saved only from the owner's own copy
   $('go-transcripts').hidden = T.relay || !((S.me && S.me.settings) || []).includes('transcripts'); // the owner's own copy
+  $('go-week').hidden = !((S.me && S.me.settings) || []).includes('week'); // only reads: any copy may show it
   $('passkey-row').hidden = true;
   if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
   $('open-settings').hidden = false;

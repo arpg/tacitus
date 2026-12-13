@@ -339,7 +339,7 @@ def test_validate_draft_is_quiet_when_every_calendar_answered():
 
 def test_availability_carries_the_working_hours_it_read_for_home():
     """The wh windows the solver read, by day and before any block, ride
-    along for Home's work day (home_screen.workday): a day with no window
+    along in the briefing, the owner's working hours by day: a day with no window
     is absent, and the span says which days were read."""
     with _calendars():
         result = _free()

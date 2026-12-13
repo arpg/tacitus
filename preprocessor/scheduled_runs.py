@@ -5,8 +5,9 @@ row, since when, and the last line of the latest failure's error.
 run-agent.sh records every run of a mode on its way out (`record`); a job
 outside it records itself the same way, with its own name. The status
 light reads the record (status_light.src_scheduled): a job whose last
-FAIL_RUNS runs all failed shows as one condition in plain words, and one
-run that ends cleanly clears it. Nothing is posted to chat.
+FAIL_RUNS runs all failed (one run for a weekly job, JOB_FAIL_RUNS) shows
+as one condition in plain words, and one run that ends cleanly clears it.
+Nothing is posted to chat.
 
 The record is an owner file in the owner-private directory
 (`scheduled-runs.json`); the error line comes from the run's own log in
@@ -32,6 +33,9 @@ import owner_trust  # noqa: E402
 FILE_NAME = "scheduled-runs.json"
 LOCK_NAME = "scheduled-runs.lock"
 FAIL_RUNS = 3
+# A job that runs once a week shows after one failed run: three in a row
+# would take three weeks.
+JOB_FAIL_RUNS = {"release-tests": 1}
 ERROR_CHARS = 300
 TAIL_BYTES = 64 * 1024
 MAX_JOBS = 64
@@ -132,11 +136,18 @@ def record(job: str, rc: int, *, log: str = "", error: str = "", now: float | No
         os.close(fd)
 
 
-def failing(data: dict | None = None, *, runs: int = FAIL_RUNS) -> dict:
-    """{job: entry} for each job whose last `runs` runs all failed."""
+def fail_runs(job: str) -> int:
+    """How many failed runs in a row show a job on the light."""
+    return JOB_FAIL_RUNS.get(job, FAIL_RUNS)
+
+
+def failing(data: dict | None = None, *, runs: int | None = None) -> dict:
+    """{job: entry} for each job whose last `runs` runs all failed; with
+    `runs` not given, each job's own count (fail_runs)."""
     data = load() if data is None else data
     return {job: e for job, e in data.items()
-            if isinstance(e, dict) and _JOB_RE.match(str(job)) and int(e.get("fails") or 0) >= runs}
+            if isinstance(e, dict) and _JOB_RE.match(str(job))
+            and int(e.get("fails") or 0) >= (fail_runs(str(job)) if runs is None else runs)}
 
 
 def main(argv=None) -> int:

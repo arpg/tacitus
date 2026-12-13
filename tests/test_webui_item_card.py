@@ -121,7 +121,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     ref = "reply:response-r1"
     block = opened(page, ref)
     send = drafted(page, stub, state)
-    expect(page.locator(f".h-block[data-ref='{ref}'] .h-item .h-label")).to_have_text("Send email")
+    expect(page.locator(f".h-block[data-ref='{ref}'] .h-item .h-reason")).to_have_text("A card waits for your tap")
     asked = list(stub.deeper_posts)  # the reply's, asked for as it opened
     card = block.locator("[data-part='req'] .card")
     expect(card.locator(".card-fields dd")).to_have_text(["sam.rivera@example.org", "Re: Seminar date"])

@@ -1009,6 +1009,31 @@ def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mi
         assert not edge, (cid, sorted(set(edge))[:5])
 
 
+def test_fuji_stands_clear_the_stepped_tower_narrows_and_the_sign_is_nine_letters_on_the_hills():
+    """Tokyo's volcano is a cone with a flat top and snow under its
+    outline, with nothing in front of it above row 12; New York's stepped
+    tower narrows from its shaft through its crown and mast to the antenna
+    (a tower, not a block), the river in front across the whole width; Los
+    Angeles's sign is nine pale letters standing on its green hills."""
+    drawn, roles = C.layers("tokyo")
+    assert roles[:3] == ("mid", "cap", "far")
+    summit = min(y for _x, y in drawn["mid"])
+    cone = {x for x, y in drawn["mid"] if y < 12}
+    assert len([x for x, y in drawn["mid"] if y == summit]) >= 5 and len(cone) > 30
+    assert not cone & {x for r in ("far", "house", "door") for x, y in drawn[r] if y < 12}
+    snow_tops = [(x, y) for x, y in drawn["cap"] if (x, y - 1) not in drawn["cap"]]
+    assert len(drawn["cap"]) > 60 and all((x, y - 1) in drawn["mid"] for x, y in snow_tops)  # under the outline
+    drawn, _roles = C.layers("new-york")
+    widths = [len([x for x, y in drawn["door"] if y == row and 300 <= x <= 316]) for row in range(1, 17)]
+    assert widths == sorted(widths) and widths[0] == 1 and max(widths) == 7, widths
+    assert {x for x, y in drawn["sea"] if y == 17} == set(range(S.LW))
+    drawn, roles = C.layers("los-angeles")
+    assert roles[0] == "near" and roles.index("cap") < roles.index("far")
+    row = sorted(x for x, y in drawn["cap"] if y == min(y for _x, y in drawn["cap"]))
+    assert len([x for x in row if x - 1 not in row]) == 9  # nine letters, a gap between each
+    assert all((x, y) in drawn["near"] for x, y in drawn["cap"])  # standing on the hills, not in the sky
+
+
 def test_a_landmarks_windows_and_gilding_show_and_sky_css_colours_every_layer():
     """A window drawn on a landmark lies over it (London's clock face), a
     landmark drawn over a skyline's window hides it, and every layer any

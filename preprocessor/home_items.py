@@ -1,7 +1,7 @@
 """A Home item opened in place (docs/webchat.md, Home items): its quick
 briefing, its choices, and what a choice does.
 
-The owner taps an item on Home ("Left for you", or a line of "So far
+The owner taps an item on Today (its list, or a line of "Done
 today") and it opens where it is, like a block in Action requests:
 
   GET  /api/home/item?ref=<ref>   item(src, ref): the item as the app
@@ -1325,7 +1325,7 @@ def choices(f: Found, src) -> list[dict]:
 def card_of(f: Found) -> dict | None:
     """The card a request item opens with in place (its block as Action
     requests gives it, `req` in shape), or None for a request with no card
-    (a notice) and for any other kind; an answered one (So far today) its
+    (a notice) and for any other kind; an answered one (Done today) its
     status line."""
     req = f.request if f.item.get("kind") in ("request", "answered") and isinstance(f.request, dict) else {}
     card = req.get("card")

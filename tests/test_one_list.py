@@ -375,7 +375,8 @@ def test_a_close_proposal_posts_no_card_and_pushes_home_once():
     ns["_ledger_cli"] = lambda *a: cli.append(a) or ({"entries": pending} if a[0] == "proposals" else {})
     assert ns["_post_close_proposals"](force=True) == 0
     assert "cards" not in calls and not [a for a in cli if "--mark-carded" in a]  # uncarded: off brings the card
-    assert fe.sent == [("Home", "2 items look done.", "https://chat.example/#/home", "home", "high")]
+    # the push opens Today on the two rows it names, never Today alone
+    assert fe.sent == [("Today", "2 items look done.", "https://chat.example/#/today/ae28,t2", "home", "high")]
     ns["_post_close_proposals"](force=True)
     assert len(fe.sent) == 1                                          # once per row
     fe.one_list = False
@@ -424,7 +425,7 @@ def _reply_ns(queue, fe, **kw):
               _dispatch_lock=__import__("threading").Lock(), _active_dispatches={},
               _load_reply_turns=lambda: json.loads(json.dumps(turns)),
               _save_reply_turns=lambda d: (turns.clear(), turns.update(d)),
-              _home_push=lambda keys, line: calls.setdefault("home_pushes", []).append((list(keys), line)) or True,
+              _home_push=lambda keys, line, refs=None: calls.setdefault("home_pushes", []).append((list(keys), line)) or True,
               _item_conversation=lambda key, rid="", conv="", case_rows=(), room=True:
                   calls.setdefault("rooms", []).append(room) or kept.get(key, ("main", "")),
               _keep_item_conversation=lambda key, ch, th, rows=(): kept.__setitem__(key, (ch, th)))
@@ -501,7 +502,7 @@ def _case_ns(monkeypatch, cases, fe):
     ns, calls, store = T._bot(monkeypatch, cases)
     kept: dict = {}
     ns.update(FRONTEND=fe, _one_list=lambda: fe.one_list,
-              _home_push=lambda keys, line: calls.setdefault("home_pushes", []).append((list(keys), line)) or True,
+              _home_push=lambda keys, line, refs=None: calls.setdefault("home_pushes", []).append((list(keys), line)) or True,
               _strip_slack_markup=lambda t: __import__("re").sub(r"[*_`~]|:[a-z_]+:", "", t).strip(),
               _item_conversation=lambda key, rid="", conv="", case_rows=(), room=True:
                   kept.get(key, ("main" if not room else "r-room", "") if case_rows else ("main", "")),

@@ -43,11 +43,10 @@ def scene(hh: int, scenery: str = "mountain", code: int | None = None, t: float 
     return tile(now, st)
 
 
-def home_with(sky, **greeting) -> dict:
+def home_with(sky) -> dict:
     import webui_stub_server as W
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
     p["sky"] = sky
-    p["greeting"].update(greeting)
     return p
 
 
@@ -307,17 +306,17 @@ def test_with_the_sky_off_there_is_no_scene_and_the_day_sits_on_the_greeting(app
     assert not errors, errors
 
 
-def test_a_greeting_without_vote_buttons_keeps_the_strip_the_land_stands_in(app):
+def test_the_header_keeps_the_strip_the_land_stands_in(app):
     from playwright.sync_api import expect
     s = scene(21, "desert", 0)
-    page, stub, errors = app(home=home_with(s, plain=True), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
+    page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
     shown(page, s)
     expect(page.locator(".h-vote")).to_have_count(0)
     wait_for(lambda: (lambda g: g["land"] >= g["greet"] - .5 and g["body"] >= g["greet"] - 1)(page.evaluate(GEOMETRY)))
     assert not errors, errors
 
 
-def test_the_scene_ends_above_chat_and_stale_status_stays_in_today(app):
+def test_the_scene_ends_above_chat_and_an_old_today_is_read_again(app):
     from playwright.sync_api import expect
     s = scene(13, "coast", 63, 8.0)
     page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
@@ -326,10 +325,10 @@ def test_the_scene_ends_above_chat_and_stale_status_stays_in_today(app):
     page.locator("#today-open").click()
     wait_for(lambda: page.evaluate("S.homeAt > 0"))
     page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
-    expect(page.locator("#today-tray .h-stale")).to_be_visible()
-    wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
+    expect(page.locator(".h-stale")).to_have_count(0)                  # no line about it: Today is read again
+    reads = len(stub.home_gets)
     page.evaluate("enterHome()")
-    expect(page.locator(".h-stale")).to_have_count(0)
+    wait_for(lambda: len(stub.home_gets) > reads)
     wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
     assert not errors, errors
 
@@ -551,7 +550,7 @@ def test_enter_in_a_settings_field_leaves_settings_open(app):
     expect(page.locator("#settings")).to_be_visible()
     page.click("#go-home")
     expect(page.locator("#sky-rows")).to_be_visible()
-    page.focus("#home-rows input[value='dry']")
+    page.focus("#home-rows input[value='post']")
     page.keyboard.press("Enter")
     page.evaluate("() => { const f = document.createElement('input'); f.id = 'any-field'; $('home-settings').append(f); }")
     page.fill("#any-field", "words")

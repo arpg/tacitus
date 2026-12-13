@@ -550,7 +550,8 @@ def _post_reply_queue(force: bool = False) -> int:
         n = len(todo)
         if n:
             _home_push([f"reply:{r['id']}" for r, _s in todo],
-                       "A reply waits for you." if n == 1 else f"{n} replies wait for you.")
+                       "A reply waits for you." if n == 1 else f"{n} replies wait for you.",
+                       refs=[r["id"] for r, _s in todo])
         store["home_day"] = day
         _save_reply_cards(store)
         return 0

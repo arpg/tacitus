@@ -2258,7 +2258,7 @@ def get_teams_dms(days_back: int = 1) -> list:
 LAST_CALENDAR_FETCH_ERRORS: list = []
 # The working hours (the wh windows on the EA-Managed calendar) the last
 # availability read found, by day (scheduling_engine.compute_free_slots's
-# `work_hours`): the briefing carries them for Home's work day.
+# `work_hours`): the briefing carries them, the owner's working hours by day.
 LAST_WORK_HOURS: dict = {}
 
 
@@ -2299,6 +2299,11 @@ def compute_merged_availability(
     for err in LAST_CALENDAR_FETCH_ERRORS:
         print(f"  WARNING calendar fetch failed: {err['account']}: "
               f"{err['error']}", file=sys.stderr)
+    # The accounts this read could not read (the journal, not the solver's
+    # own "no working hours" line) go to the owner's record the status
+    # light shows; a good read clears an account (calendar_reads.py).
+    import calendar_reads
+    calendar_reads.note("google", sched_engine.calendar_fetch_errors())
 
     return result.get("slots", [])
 
@@ -3199,7 +3204,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         # Non-empty when a calendar source failed to load: availability
         # above is then INCOMPLETE — skills must warn, not schedule.
         "calendar_fetch_errors": LAST_CALENDAR_FETCH_ERRORS,
-        # The wh windows by day, for Home's work day (home_screen.workday).
+        # The wh windows by day: the owner's working hours.
         "work_hours": LAST_WORK_HOURS,
         # Ledger is the persistent brain – Claude reads this
         # instead of re-reading old emails
@@ -3297,7 +3302,7 @@ def run_scheduling_check() -> dict:
         "scheduling_requests": new_scheduling,
         "availability_merged": availability[:20],
         "calendar_fetch_errors": LAST_CALENDAR_FETCH_ERRORS,
-        # The wh windows by day, for Home's work day (home_screen.workday).
+        # The wh windows by day: the owner's working hours.
         "work_hours": LAST_WORK_HOURS,
         "working_hours": working_hours,
     }
@@ -3548,7 +3553,7 @@ def run_full_weekly() -> dict:
         "travel_reimbursement": travel,
         "availability_merged": availability[:20],
         "calendar_fetch_errors": LAST_CALENDAR_FETCH_ERRORS,
-        # The wh windows by day, for Home's work day (home_screen.workday).
+        # The wh windows by day: the owner's working hours.
         "work_hours": LAST_WORK_HOURS,
         "open_obligations": open_obligations,
         "recently_closed": _ledger_mod.get_recently_closed(days=7)[:20],

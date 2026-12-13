@@ -288,11 +288,11 @@ Where the order asked for more than a move:
 
 ## Part 3
 
-Seven parts, and the handlers of the two parts written as new code: 4,186
-lines and 150 functions and classes, 22 of them handlers (23
+Seven parts, and the handlers of the two parts written as new code: 4,198
+lines and 151 functions and classes, 22 of them handlers (23
 registrations: the old Send-all card's handler has two). Send execution
 (the plan's part 3), and two areas of the plan's part 4: close proposals
-and the event approvals. `ea-chat-bot.py` goes from 12,530 lines to 8,452
+and the event approvals. `ea-chat-bot.py` goes from 12,542 lines to 8,452
 (the imports back and the binds stay in it).
 
 | Part | What it holds | Lines moved | Defs | Handlers | Bound |
@@ -300,7 +300,7 @@ and the event approvals. `ea-chat-bot.py` goes from 12,530 lines to 8,452
 | `send_cards.py` | The Send and Schedule cards: built, posted where they go, drawn again after a rewrite; an error in plain words; what a turn posted | 553 | 24 | 0 | 8 |
 | `event_cards.py` | The Create, Reschedule and Delete cards, the button payloads, guestless events, the Google calendar a staged event names | 620 | 28 | 0 | 12 |
 | `send.py` | Send execution: `_execute_send`, deferred sends, the create-event pipeline, who may press a button, the passkey for a send, the stale-card guard, the Send and Schedule handlers | 980 | 19 | 6 | 20 |
-| `close_cards.py` | Close proposals and their notes, with Home's one list and its push | 574 | 31 | 5 | 7 |
+| `close_cards.py` | Close proposals and their notes, with Home's one list and its push | 586 | 32 | 5 | 7 |
 | `drafts.py` | The draft-confirmation registry, the rows a send settles, the check of a turn's closes | 918 | 32 | 0 | 15 |
 | `staged_posting.py` | Posting what a turn staged: the rest of the claim section | 141 | 3 | 0 | 7 |
 | `event_presses.py` | The Create, Reschedule and Delete presses | 354 | 8 | 6 | 9 |
@@ -387,7 +387,7 @@ them), and the rest of part 4.
   the same 62 handlers in the same order (51 actions by name, 4 by
   pattern, 3 views, 3 events, the message handler). After that import
   every global a part's code reads is the very object the bot holds under
-  that name (1,056 names).
+  that name (1,057 names).
 - `scripts/boundary_lint.py --all`: the same hits before and after.
 - The prompt evals: 20/20, every assembled prompt byte-identical;
   `tests/test_packs.py` passes unchanged.
@@ -415,7 +415,7 @@ them), and the rest of part 4.
   `test_closure_policy.py` and the eval judge (`tests/evals/judge.py`)
   read their blocks with `bot_source.block()`, which now also stops a
   block whose end marker went to another part; `test_brand_surfaces.py`
-  reads the bot's strings from its parts too.
+  and `test_today_notices.py` read the bot's text from its parts too.
 - `tests/test_boundary_tripwire.py` lists the three new parts with an owner
   write (`drafts.py`, `event_cards.py`, `close_cards.py`), each in the
   owner-private directory.
