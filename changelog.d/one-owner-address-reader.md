@@ -11,3 +11,10 @@
   names the institution only. When that line cannot be built, the
   training set's copy says what the rest of the assistant says, which is
   no longer "a university professor" on an install that is not academic.
+- **The scheduled checks share one reading of your sent mail.** The mail
+  sorter and the three checks each asked Microsoft for your Sent Items on
+  their own; now the first of a minute lists it and the others take that
+  listing, as they already did for the inbox, so busy minutes ask
+  Microsoft less often. A reply you send through the assistant makes the
+  next check read it again. `mail_snapshot.py status` counts the sent
+  listings too.

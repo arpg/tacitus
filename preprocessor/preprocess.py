@@ -3680,7 +3680,7 @@ if __name__ == "__main__":
 
     # The inbox window reads of this run (the admissions sweep's and the
     # check's own) come from the last tick's listing when there is a fresh
-    # one (mail_snapshot); the whole inbox and sent mail are read as before.
+    # one (mail_snapshot), and so do its sent reads of up to seven days.
     import mail_snapshot
     if accounts.share_tick_reads(mail_snapshot.MAX_AGE_WINDOW):
         graph = accounts.with_shared_reads(graph)

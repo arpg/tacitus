@@ -74,7 +74,8 @@ def _calendar_people_me(monkeypatch) -> set[str]:
     import graph_client
     everyone = sorted(EXPECTED) + ["colleague@hollowmere.example.edu"]
     event = {"id": "ev-1", "subject": "Review", "isOrganizer": True,
-             "start": {"dateTime": "2030-03-04T16:00:00"}, "end": {"dateTime": "2030-03-04T17:00:00"},
+             "start": {"dateTime": "2030-03-04T16:00:00"},
+             "end": {"dateTime": "2030-03-04T17:00:00"},
              "attendees": [{"type": "required", "emailAddress": {"address": a}} for a in everyone]}
     monkeypatch.setattr(graph_client, "graph_get_all", lambda path, params=None: [event])
     monkeypatch.setattr(calendar_people.LiveCalendars, "accounts", lambda self: [])

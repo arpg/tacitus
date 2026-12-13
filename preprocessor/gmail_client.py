@@ -1730,6 +1730,19 @@ def _no_text_and_no_file(raw_b64url: str) -> bool:
     return True
 
 
+def _snapshot_sent() -> None:
+    """The scheduled readers' shared Sent Items listing predates a send
+    (mail_snapshot)."""
+    try:
+        try:
+            import mail_snapshot
+        except ModuleNotFoundError:
+            from preprocessor import mail_snapshot
+        mail_snapshot.sent_quietly()
+    except Exception:
+        pass
+
+
 def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
     """The content check and the send, run under the draft's lock
     (send_draft). A message with no text and no file is never sent."""
@@ -1756,7 +1769,7 @@ def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
         result = service.users().drafts().send(
             userId="me", body={"id": draft_id}
         ).execute()
-
+        _snapshot_sent()
         return {
             "status": "sent",
             "messageId": result.get("id", ""),
