@@ -163,9 +163,10 @@ def test_the_terminal_walks_the_same_questions(monkeypatch, tmp_path):
     used = set(user_init.ANSWERS_USED)
     raw = json.loads(ANSWERS_FILE.read_text())
     # a fresh tree: the chat phase takes its default, the web chat, and the
-    # auth phase that follows asks no Slack token
+    # auth phase that follows asks no Slack token; the file's work-kind
+    # answer is the pack the later phases follow
     ctx = {"profile": "assistant", "chat": "web", "ex": {}, "files": {},
-           "detected_timezone": "America/Denver"}
+           "detected_timezone": "America/Denver", "pack": raw["work-kind"]}
     want: set = set()
     for pid in ("identity", "scheduling", "inbox", "autonomy", "groups", "deadlines", "style",
                 "chat", "auth", "drive", "tone", "reimbursement", "vip", "push"):
@@ -281,10 +282,10 @@ def test_a_phase_posted_again_keeps_what_later_phases_wrote(start, tmp_path):
     takes archive-as-completion from the inbox phase posted before it."""
     c, _srv, _ = start()
     assert c.post("scheduling", answers_for("scheduling"))[0] == 200
-    assert c.post("style", {"style-student": "Brief."})[0] == 200
+    assert c.post("style", {"style-internal": "Brief."})[0] == 200
     assert c.post("scheduling", {"timezone": "America/Chicago"})[0] == 200
     sched = json.loads((tmp_path / "web" / "config" / "scheduling-preferences.json").read_text())
-    assert sched["response_style"]["student"] == "Brief." and sched["timezone"] == "America/Chicago"
+    assert sched["response_style"]["internal"] == "Brief." and sched["timezone"] == "America/Chicago"
     assert c.post("inbox", {"inbox-zero": False})[0] == 200
     assert c.post("autonomy", {})[0] == 200
     tiers = json.loads((tmp_path / "web" / "config" / "autonomy-tiers.json").read_text())
@@ -658,6 +659,73 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     ctx.close()
 
 
+ACADEMIC_ONLY = ("style-external-academic", "style-student", "tier-upload-letter-of-recommendation")
+
+
+def test_the_screens_after_you_follow_the_kind_of_work(start, tmp_path):
+    """The kind of work on the You screen picks the pack, and the screens
+    after it ask the academic questions on the academic pack only; a
+    general install's posted style screen still writes their defaults."""
+    c, _srv, _ = start()
+    assert c.post("profile", PROFILE_ANSWERS)[0] == 200
+
+    def page_keys():
+        _s, doc, _ = c.call("GET", "/api/phases")
+        return {q["key"] for p in doc["phases"] for q in p["questions"]}
+    me = {"full-name": "Robin Vale", "work-email": "robin@quill.example"}
+    assert c.post("identity", {**me, "work-kind": "general"})[0] == 200
+    assert not set(ACADEMIC_ONLY) & page_keys()
+    assert c.post("style", {"style-internal": "Brief."})[0] == 200
+    style = json.loads((tmp_path / "web" / "config" / "scheduling-preferences.json")
+                       .read_text())["response_style"]
+    assert style == {"default": "Propose 2-3 specific times. Short, professional.",
+                     "internal": "Brief.",
+                     "external_academic": "Professional, slightly more formal. Include timezone.",
+                     "student": "Warm, brief."}
+    assert c.post("identity", {**me, "work-kind": "academic"})[0] == 200
+    assert set(ACADEMIC_ONLY) <= page_keys()
+
+
+def test_the_page_follows_the_kind_of_work_in_a_browser(browser, start):
+    """In the full list, the organization question names a university only
+    while academic is picked, and the Reply style screen asks the academic
+    styles only after an academic answer on the You screen."""
+    from playwright.sync_api import expect
+    _c, srv, _t = start()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(srv.url)
+    page.check("input[name=f-profile][value=reviewer]")
+    page.check("input[name=f-acknowledged]")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("You")
+    page.click("#more")
+    expect(page.locator("#title")).to_have_text("You")
+    label = page.locator('[data-key="university"] .label')
+    expect(label).to_have_text("Organization")
+    page.check("input[name=f-work-kind][value=academic]")
+    expect(label).to_have_text("University/Organization")
+    page.check("input[name=f-work-kind][value=general]")
+    expect(label).to_have_text("Organization")
+    page.fill("#f-full-name", "Robin Vale")
+    page.fill("#f-work-email", "robin@quill.example")
+    titles = ("Scheduling", "Inbox", "Autonomy", "Group lists", "Deadline senders", "Reply style")
+    for kind, count in (("general", 0), ("academic", 1)):
+        page.check(f"input[name=f-work-kind][value={kind}]")
+        for title in titles:
+            page.click("#next")
+            expect(page.locator("#title")).to_have_text(title)
+        expect(page.locator('[data-key="style-student"]')).to_have_count(count)
+        expect(page.locator('[data-key="style-internal"]')).to_have_count(1)
+        for _ in titles:
+            page.click("#prev")
+        expect(page.locator("#title")).to_have_text("You")
+    assert not errors, errors
+    ctx.close()
+
+
 # -- every step says why --------------------------------------------------
 
 def test_every_step_and_question_says_why_it_asks_and_how_it_helps():
@@ -734,7 +802,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
                 assert q["later"]["text"] and chr(0x2014) not in q["later"]["text"], q["key"]
         assert ph["first_run"] == any(not q.get("later") for q in ph["questions"])
     shown = {q["key"] for ph in Q.describe(ctx) for q in ph["questions"]}
-    assert shown >= {"inbox-zero", "style-student", "vip-addresses", "drive-accounts"}, \
+    assert shown >= {"inbox-zero", "style-internal", "vip-addresses", "drive-accounts"}, \
         "the full list is still the page's"
     asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
              if not q.get("later") and not q.get("when")]

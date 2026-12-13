@@ -1469,7 +1469,12 @@ the bot after an edit.
 
 A pack is the kind of work an install does, as data
 (`preprocessor/packs.py`). Setup asks one question, "What kind of work
-do you do?", and records the answer. Two packs ship:
+do you do?", and records the answer. The questions after it follow the
+answer: only `academic` is asked for a style for external academics, a
+style for students and a tier for uploading letters of recommendation
+(another pack writes their defaults), and the organization question
+says University/Organization there and Organization elsewhere. Two
+packs ship:
 
 - `general`, the default: an independent professional or an office
   worker. It defines every prompt fragment and word list.

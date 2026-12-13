@@ -491,7 +491,10 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     gmail_labels_ask: whether a Gmail install's first sign-in asks for
            label changes (gmail_labels_asked);
     recorded_pack: the pack the install chose (preprocessor/packs.py), or
-           None."""
+           None;
+    pack:  the pack the install runs now (current_pack); the identity
+           phase's work-kind answer replaces it for the phases after it,
+           and only the academic pack is asked the academic questions."""
     cfg = load_existing("ea-config.json")
     files = {name: (load_existing(name) if load else {})
              for name in (Q.PROFILE_FILE, Q.SCHED_FILE, Q.AUTONOMY_FILE)}
@@ -530,6 +533,7 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
         else None,
         "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
         "recorded_pack": recorded_pack(),
+        "pack": current_pack(),
     }
 
 
@@ -545,6 +549,15 @@ def recorded_pack() -> str | None:
         return _packs().recorded(EA_DIR)
     except Exception:
         return None
+
+
+def current_pack() -> str:
+    """The pack this install runs now (packs.current: the choice, else
+    academic for an academic profile, else general)."""
+    try:
+        return _packs().current(EA_DIR)
+    except Exception:
+        return "general"
 
 
 def choose_pack(value) -> dict:
@@ -1494,9 +1507,13 @@ def phase_profile(ctx: dict) -> dict:
 
 
 def phase_identity(ctx: dict) -> dict:
-    """Collect user identity and profile information."""
+    """Collect user identity and profile information; the phases after it
+    read the work-kind answer, the pack, from `ctx`."""
     print_intro("identity", ctx)
-    return write_identity(ask_phase("identity", ctx), ctx)
+    values = ask_phase("identity", ctx)
+    if values.get("work-kind"):
+        ctx["pack"] = values["work-kind"]
+    return write_identity(values, ctx)
 
 
 def phase_scheduling(ctx: dict) -> dict:
