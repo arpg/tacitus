@@ -2826,11 +2826,12 @@ CLOSE_CARD_EXPIRED = (":zzz: No answer in 7 days. It stays on your list, on the 
 # note, no reply block and no case card: Home lists the same rows and cases
 # (home_screen, home_items), and a press there runs the same code a press
 # on the card ran (the hooks set on Home below). What first needs the owner
-# notifies once, opening Home (_home_push). Slack, and the web chat with
-# `"one_list": false` in its `home` block, keep the cards.
+# notifies once, opening Today on the items it names (_home_push). Slack,
+# and the web chat with `"one_list": false` in its `home` block, keep the
+# cards.
 _HOME_PUSHED = _private_state("home-pushed.json")
 _HOME_PUSHED_LOCK = threading.Lock()
-HOME_PUSH_TITLE = "Home"
+HOME_PUSH_TITLE = "Today"
 HOME_PUSH_KEEP_S = 60 * 86400
 
 
@@ -2838,11 +2839,23 @@ def _one_list() -> bool:
     return bool(getattr(FRONTEND, "one_list", False))
 
 
-def _home_push(keys, line: str) -> bool:
-    """One list: one notification that opens Home, for something that
-    first needs the owner there (what a card's own push said before). Once
-    per key in `keys`: a key pushed before pushes nothing again. True when
-    it went."""
+def _home_url(refs) -> str:
+    """The address a Today push opens: Today with the items it names
+    (`refs`: an item's ref, or the last part of it, a ledger id or a case
+    id) marked and in view (docs/webchat.md, Today, A push names its
+    items); Today alone with none."""
+    from urllib.parse import quote
+    names = [quote(str(r), safe="") for r in refs or () if r][:20]
+    return f"{FRONTEND.app_url()}#/today/{','.join(names)}" if names else f"{FRONTEND.app_url()}#/home"
+
+
+def _home_push(keys, line: str, refs=None) -> bool:
+    """One list: one notification that opens Today on the items it names
+    (`refs`, _home_url), for something that first needs the owner there
+    (what a card's own push said before). Once per key in `keys`: a key
+    pushed before pushes nothing again. `line` says what the items are, as
+    they are now: the caller counts only what still waits. True when it
+    went."""
     keys = [str(k) for k in keys or () if k]
     if not _one_list() or not keys:
         return False
@@ -2866,8 +2879,7 @@ def _home_push(keys, line: str) -> bool:
     if not callable(notify):
         return False
     try:
-        notify(HOME_PUSH_TITLE, _chat.card_text.short(line, 200),
-               f"{FRONTEND.app_url()}#/home", "home", urgency="high")
+        notify(HOME_PUSH_TITLE, _chat.card_text.short(line, 200), _home_url(refs), "home", urgency="high")
     except Exception as e:
         log.warning(f"Home push failed: {e}")
         return False
@@ -3085,7 +3097,7 @@ def _post_close_proposals(force: bool = False) -> int:
         # uncarded, so the cards come back if the owner turns one list off.
         n = len(rows)
         _home_push([f"close:{r['id']}" for r in rows],
-                   "This looks done." if n == 1 else f"{n} items look done.")
+                   "This looks done." if n == 1 else f"{n} items look done.", refs=[r["id"] for r in rows])
         return 0
     dm_channel = _resolve_dm_channel()
     if not dm_channel:

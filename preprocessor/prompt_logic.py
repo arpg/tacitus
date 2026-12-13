@@ -147,51 +147,6 @@ def topic_text(needed_modules, topic_dir: Path | None = None, named: list | None
     return "\n".join(parts)
 
 
-# Each entry: (start_header, end_header_or_None, module_name, replacement_line).
-# Sections are identified by exact header match in CLAUDE.md. The section spans
-# from start_header through the line before end_header (or EOF if None).
-EXTRACTABLE_SECTIONS = [
-    ("### Letter of Recommendation uploads",
-     "### Scheduling poll filling",
-     "lor",
-     "- *Letters*: one decision, no reply draft; tracked to submission. Detailed workflow loaded when letter-related.\n"),
-    ("### Scheduling poll filling (When2Meet, WhenIsGood, Doodle, Timeful)",
-     "### Travel reimbursement",
-     "polls",
-     "- *Poll filling* (When2Meet, Doodle): ask-first. Detailed workflow loaded when poll-related.\n"),
-    ("### Travel reimbursement",
-     "### Gmail drafts and sending",
-     "reimbursement",
-     "- *Reimbursement & receipts*: ask-first. Receipts in ledger. Detailed workflow loaded when reimbursement-related.\n"),
-    ("### Gmail drafts and sending",
-     "## Data sources",
-     "gmail",
-     "- *Gmail drafts*: `mail_actions.py create-draft --provider gmail` (the Gmail MCP "
-     "draft tools are denied). Same Send/Cancel flow as Outlook.\n"),
-    # _never (Usage tracking) MUST come before snooze: its end boundary is
-    # "## Scheduled sends", which snooze's start boundary removes.
-    ("## Web page reading",
-     "## File locations",
-     "webfetch",
-     "- *Web reading*: fetch_url.py available. Loaded when URL-related.\n"),
-    ("## Usage tracking",
-     "## Scheduled sends",
-     "_never",
-     ""),
-    ("## Scheduled sends",
-     "## Inbox as completion signal",
-     "snooze",
-     "- *Snooze / scheduled sends / follow-ups*: snooze via graph_actions.py; a deferred send stages ~/.ea/state/pending-schedule-send.json for the bot's Schedule button (schedule-send itself is denied). Detailed workflow loaded when relevant.\n"),
-    ("## Inbox as completion signal",
-     "## Safety rules",
-     "triage",
-     "- *Inbox completion signal*: ledger_sync auto-closes archived items. Loaded for triage.\n"),
-    ("## Pre-send review (executive functioning check)",
-     "## Rules",
-     "drafting",
-     "- *Pre-send review*: preflight-check + self-review. Loaded when drafting.\n"),
-]
-
 @functools.lru_cache(maxsize=4096)
 def _word_re(kw: str) -> "re.Pattern":
     stem = kw.endswith("*")
@@ -313,10 +268,10 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
              "what is outstanding", "what's pending", "what is pending",
              "needs my attention", "need my attention", "needs attention",
              "inbox zero"},
+    # A Teams chat message also loads drafting (names_teams below): the
+    # Teams guide (teams-chat.md) rides on it.
     "drafting": {"draft*", "reply to", "respond to", "write to", "write back",
-                 "email to", "compose",
-                 # a Teams chat message: the guide (teams-chat.md) rides on drafting
-                 "teams", "team's", "team’s", "teams chat", "teams message"},
+                 "email to", "compose"},
     # Working documents reviewed as GitHub pull requests: anything that may
     # produce or revise one.
     "docreview": {"doc_review", "doc-review", "pull request", "review repo",
@@ -490,6 +445,34 @@ def _scheduling_thread(ctx: str) -> bool:
 
 _TRANSCRIPT_REF = re.compile(r"\bRef: tr[0-9a-f]{10}\b")
 
+# Microsoft Teams, the product. "teams" alone is the ordinary plural ("the
+# two teams are meeting Friday", "my team's budget"), so the product needs
+# a mark no ordinary sentence carries. Matched on the message as typed:
+# the capital "Teams" next to a chat word ("a Teams message", "the Teams
+# chat", "Teams DMs") or after a preposition, "my" or a reading verb ("on
+# Teams", "in Teams", "my Teams", "check Teams"), but not a numbered or
+# lettered group ("Teams of four", "In Teams A and B").
+_TEAMS_CAPITAL = re.compile(
+    r"(?<![A-Za-z0-9])(?:Teams|TEAMS)\s+(?i:messages?|messaging|chats?|dms?|pings?)(?![A-Za-z0-9])"
+    r"|(?i:(?<![a-z0-9])(?:on|in|via|over|through|from|using|my|your|check|open|search)\s+)"
+    r"(?:Teams|TEAMS)"
+    r"(?![A-Za-z0-9])(?!\s+(?:[A-Z0-9](?![A-Za-z0-9])|(?i:of)(?![a-z0-9])))")
+# Matched on the lowercased message: the product's full name; "a teams
+# message" and "a team's message" (an article before a plural or a
+# possessive with no owner: the reported "Send a team's message to Sam");
+# a chat verb with "on teams" ("message sam on teams").
+_TEAMS_LOWER = re.compile(
+    r"(?<![a-z0-9])(?:microsoft|ms)\s+teams(?![a-z0-9])"
+    r"|(?<![a-z0-9])a\s+team(?:s|['’]s)\s+(?:messages?|chats?|dms?|pings?)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:message|ping|dm|chat|text)(?![a-z0-9])[^.?!\n]{0,40}"
+    r"(?<![a-z0-9])(?:on|via|over)\s+teams(?![a-z0-9])(?!\s+of(?![a-z0-9]))")
+
+
+def names_teams(msg: str) -> bool:
+    """Does `msg` ask about Microsoft Teams, the product, and not about
+    teams of people? The Teams guide rides on the drafting module."""
+    return bool(_TEAMS_CAPITAL.search(msg) or _TEAMS_LOWER.search(msg.lower()))
+
 
 def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     """Determine which instruction modules a message needs, by keyword match
@@ -514,6 +497,9 @@ def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     if "sites" not in needed and any_keyword(_site_keywords(), lower):
         needed.add("sites")
         keyword_matched.add("sites")
+    if "drafting" not in needed and names_teams(msg):
+        needed.add("drafting")
+        keyword_matched.add("drafting")
     # Regex patterns for harder-to-match cases
     for module, patterns in MODULE_PATTERNS.items():
         if module not in needed and any(p.search(lower) for p in patterns):
@@ -587,11 +573,8 @@ def build_claude_md(needed_modules: set[str], full_text: str,
     """Assemble the operating instructions for one message: the CLAUDE.md
     core, the install overlay, then the topic guides for the needed modules.
 
-    The core is loaded whole. A legacy full-text CLAUDE.md (one that still
-    carries the workflow sections inline) is trimmed by EXTRACTABLE_SECTIONS
-    the old way, so a stale deploy degrades to the previous behaviour.
-    `_never` sections are stripped from any text. `overlay` None reads the
-    rendered overlay; "" leaves it out.
+    The core is loaded whole. `overlay` None reads the rendered overlay;
+    "" leaves it out.
 
     `discovered` names the memory files the run loads from its working
     directory by itself (claude_cli.discovered_memory). With "CLAUDE.md"
@@ -608,16 +591,6 @@ def build_claude_md(needed_modules: set[str], full_text: str,
         if not full_text:
             return ""
         result = full_text
-        for start_header, end_header, module_name, replacement in EXTRACTABLE_SECTIONS:
-            if module_name != "_never" and module_name in needed_modules:
-                continue
-            start_idx = result.find(start_header)
-            if start_idx == -1:
-                continue
-            end_idx = result.find(end_header, start_idx) if end_header else len(result)
-            if end_idx == -1:
-                continue
-            result = result[:start_idx] + replacement + result[end_idx:]
         if named is not None:
             named.append(("operating_file", result))
     if "CLAUDE.local.md" not in discovered:

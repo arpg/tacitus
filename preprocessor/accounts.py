@@ -200,10 +200,12 @@ One listing per tick
 The scheduled readers of the inbox (the mail tagger, the admissions sweep,
 the preprocessor's runs) call share_tick_reads(max_age) in their entry
 point. From then on mail() in that process returns its client wrapped in
-mail_snapshot.SharedReads, whose inbox window reads (get_messages("inbox",
-days_back=d) for d up to three days, and the tagger's list_folder_messages
-since its last tick) come from the last listing any of them made, when it
-is younger than max_age and no move came after it; everything else is the
+mail_snapshot.SharedReads, whose inbox and Sent Items window reads
+(get_messages("inbox", days_back=d) for d up to three days, get_sent and
+get_messages("sentitems") for up to seven, and the tagger's
+list_folder_messages of either folder since its last tick) come from the
+last listing of the folder any of them made, when it is younger than
+max_age and no move or send came after it; everything else is the
 client's own call. with_shared_reads(client) wraps a client taken before
 (the preprocessor takes its own at import). A process that never calls
 share_tick_reads (the bot, the mediator, a chat turn, a test) gets the
@@ -457,18 +459,19 @@ def _client(kind: str):
     return _CLIENTS[kind][value if is_wired(kind, value) else DEFAULT]()
 
 
-# The shared inbox listing (mail_snapshot), set by share_tick_reads in the
-# entry point of a scheduled reader; empty in every other process.
+# The shared inbox and Sent Items listings (mail_snapshot), set by
+# share_tick_reads in the entry point of a scheduled reader; empty in
+# every other process.
 _SHARED: dict = {}
 
 
 def share_tick_reads(max_age: float) -> bool:
-    """Share this process's inbox window reads with the other scheduled
-    readers (mail_snapshot): from now on mail() wraps its client in
-    mail_snapshot.SharedReads, which takes a listing up to `max_age` seconds
-    old. False, and mail() stays as it was, where no listing can be kept: a
-    resident process, or no owner-private directory that passes the owner
-    checks."""
+    """Share this process's inbox and Sent Items window reads with the
+    other scheduled readers (mail_snapshot): from now on mail() wraps its
+    client in mail_snapshot.SharedReads, which takes a listing up to
+    `max_age` seconds old. False, and mail() stays as it was, where no
+    listing can be kept: a resident process, or no owner-private directory
+    that passes the owner checks."""
     snap = _mod("mail_snapshot")
     store = snap.Store.default()
     if store is None:

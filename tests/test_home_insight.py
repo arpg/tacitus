@@ -1,7 +1,7 @@
-"""The insights at the top of Home (preprocessor/home_insight.py,
-docs/webchat.md, Home, the greeting): a pattern in the owner's own work,
-counted in code from the ledger, said at the owner's push level, shown once
-a day at most. Every ledger here is made up, in memory; every clock is
+"""This week's patterns (preprocessor/home_insight.py, docs/webchat.md,
+This week): a pattern in the owner's own work, counted in code from the
+ledger, said plainly on Settings, This week, naming its item where it is
+about one. Every ledger here is made up, in memory; every clock is
 pinned."""
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ class Book:
 
 
 def kinds(h: I.History, open_ids, now: float = NOW) -> dict:
-    return {c["kind"]: {k: v for k, v in c.items() if k not in ("lead", "kind", "_key")}
+    return {c["kind"]: {k: v for k, v in c.items() if k not in ("kind", "id", "ids")}
             for c in I.candidates(h, now=now, zone=Z, open_ids=open_ids)}
 
 
@@ -183,24 +183,13 @@ def test_split_today_all_small_closes_with_the_important_still_open():
         b.small(NOW - 86400, at(WED, 9 + i))
     h = b.history()
     assert kinds(h, {big})["split_today"] == {"closed": I.SPLIT_MIN, "important_left": 1}
+    assert next(c for c in I.candidates(h, now=NOW, zone=Z, open_ids={big}) if c["kind"] == "split_today")["ids"] == [big]
     # one fewer close is no pattern; an important close today is not "all small"
     assert "split_today" not in kinds(b.history(now=at(WED, 12, 30)), {big})
     b.close(b.big(NOW - 86400), at(WED, 15))
     assert "split_today" not in kinds(b.history(), {big})
     # nothing important open on Home: nothing to say
     assert "split_today" not in kinds(h, set())
-
-
-def test_important_done_when_the_important_ones_closed_today_and_only_small_ones_wait():
-    b = Book()
-    b.close(b.big(NOW - 3 * 86400), at(WED, 10))
-    b.close(b.big(NOW - 3 * 86400), at(WED, 11))
-    left = b.small(NOW - 86400)
-    other = b.big(NOW - 86400)
-    h = b.history()
-    assert kinds(h, {left})["important_done"] == {"important_closed": 2}
-    assert "important_done" not in kinds(h, {left, other})
-    assert "important_done" not in kinds(h, set())          # nothing left: the clear card says it
 
 
 def test_passed_over_names_the_oldest_important_item_while_newer_small_ones_close():
@@ -211,6 +200,7 @@ def test_passed_over_names_the_oldest_important_item_while_newer_small_ones_clos
     b.small(NOW - 20 * 86400, NOW - 86400)                     # older than it: not newer
     h = b.history()
     assert kinds(h, {old})["passed_over"] == {"what": "a letter", "days": 12, "closed_since": I.PASSED_MIN}
+    assert next(c for c in I.candidates(h, now=NOW, zone=Z, open_ids={old}) if c["kind"] == "passed_over")["id"] == old
     # not open long enough, or too few closed since: no pattern
     young = Book()
     y = young.big(NOW - 5 * 86400)
@@ -234,7 +224,7 @@ def test_a_streak_counts_days_with_an_important_close_of_his_and_a_quiet_day_bre
         b.close(b.small(at(d, 8) - 86400), at(d, 9), signal="user_archived")
     # the weekend between had no close of his: it breaks nothing
     h = b.history(now=at(WED, 9))
-    assert kinds(h, set(), now=at(WED, 9))["streak"] == {"days": 3, "each_day": 1}
+    assert kinds(h, set(), now=at(WED, 9))["streak"] == {"days": 3}
     # a close Tacitus made alone is not his
     b2 = Book()
     for d in (fri, mon, tue):
@@ -269,235 +259,70 @@ def test_small_items_close_fast_while_important_ones_wait():
     assert "admin_fast" not in kinds(b.history(), set())
 
 
-# ── the words at each push level ─────────────────────────────────────
+# ── the words on This week ───────────────────────────────────────────
 
-LEADS = [
-    {"lead": "insight", "kind": "split_today", "closed": 18, "important_left": 2},
-    {"lead": "insight", "kind": "split_today", "closed": 7, "important_left": 1},
-    {"lead": "insight", "kind": "important_done", "important_closed": 2},
-    {"lead": "insight", "kind": "important_done", "important_closed": 1},
-    {"lead": "insight", "kind": "passed_over", "what": "a review", "days": 12, "closed_since": 31},
-    {"lead": "insight", "kind": "streak", "days": 3, "each_day": 1},
-    {"lead": "insight", "kind": "faster_week", "days": 2, "usual_days": 6},
-    {"lead": "insight", "kind": "admin_fast", "small_days": 1, "important_days": 9},
+CANDS = [
+    {"kind": "split_today", "closed": 18, "important_left": 2, "ids": ["a", "b"]},
+    {"kind": "passed_over", "what": "a review", "days": 123, "closed_since": 518, "id": "c"},
+    {"kind": "streak", "days": 3},
+    {"kind": "faster_week", "days": 2, "usual_days": 6},
+    {"kind": "admin_fast", "small_days": 1, "important_days": 9},
 ]
-FACTS = {"part_of_day": "afternoon", "weekday": "Wednesday", "light": "ok", "overdue": 0, "left": 20,
-         "done_today": 18, "mode": "normal", "first_look": False}
-# No guilt and nothing about people: a push is about the work.
-GUILT = ("should", "lazy", "behind", "fail", "disappoint", "again?", "only managed", "you never", "come on",
-         "excuse", "people", "colleague")
+NAMES = {"a": "Budget memo", "b": "Lab safety form", "c": "Review of the workshop papers"}
+# No nudge, no cheer, no guilt, nothing about people: the fact and its numbers.
+COACHING = ("should", "lazy", "behind", "fail", "disappoint", "come on", "excuse", "people", "colleague",
+            "well done", "keep", "matters", "can wait", "next", "start", "give your", "all right", "steady")
 
 
-@pytest.mark.parametrize("ld", LEADS, ids=lambda ld: f"{ld['kind']}-{list(ld.values())[2]}")
-def test_each_kind_has_its_words_at_each_level_true_to_its_facts(ld):
-    said = {}
-    for level in I.LEVELS:
-        f = {**FACTS, "lead": ld, "level": level}
-        line = H.template(f, "facts", "k")
-        said[level] = line
-        assert line and not JARGON.search(line) and "\u2014" not in line and "\u2013" not in line, line
-        assert len(line) <= H.GREETING_MAX, line
-        assert H.checked_line(line, f) == line, line
-        assert not any(w in line.lower() for w in GUILT), line
-        assert "20" not in line, line                     # never the size of the list
-    assert len(set(said.values())) == 3, said            # the level changes the words
-    # after work a push reads as plain: the day is over
-    eve = {**FACTS, "lead": ld, "level": "push", "shape": "evening", "part_of_day": "evening"}
-    assert H.template(eve, "facts", "k") == H.template({**eve, "level": "plain"}, "facts", "k")
+def test_each_pattern_is_one_plain_line_that_names_its_item():
+    lines = I.week_lines(CANDS, NAMES)
+    assert lines == [
+        "18 items closed today, none of them important. Important and still open: Budget memo; Lab safety form.",
+        "Review of the workshop papers has waited 123 days; 518 items made after it have closed.",
+        "You closed an important item on each of the last 3 days you closed anything.",
+        "Important items closed in about 2 days this week; usually they take about 6 days.",
+        "Small items close in about a day; important ones wait about 9 days."]
+    for line in lines:
+        assert not JARGON.search(line) and "\u2014" not in line and "\u2013" not in line, line
+        assert not any(w in line.lower() for w in COACHING), line
 
 
-def test_the_lines_say_the_examples_the_owner_valued():
-    def say(ld, level="plain"):
-        return H.template({**FACTS, "lead": ld, "level": level}, "facts", "k")
-    assert say(LEADS[0]) == "Everything closed today was small. The 2 important ones are still open."
-    assert say(LEADS[7]) == "You close small items in about a day. Important ones wait about 9 days."
-    assert say(LEADS[4], "push") == ("A review has waited 12 days while 31 newer items closed. It is the one that "
-                                     "matters today; the rest can wait.")
-    assert say(LEADS[0], "gentle") == ("Today went to small things, and that is all right. The 2 important ones "
-                                       "wait for you.")
+def test_a_pattern_about_an_item_with_no_name_is_not_shown():
+    assert I.week_lines(CANDS[:2], {}) == []
+    assert I.week_lines([CANDS[0]], {"b": "Lab safety form"}) == [  # the one with no name is a count
+        "18 items closed today, none of them important. Important and still open: Lab safety form; and 1 more."]
+    many = {"kind": "split_today", "closed": 6, "important_left": 5, "ids": list("vwxyz")}
+    got = I.week_lines([many], {k: k.upper() for k in "vwxyz"})
+    assert got == ["6 items closed today, none of them important. Important and still open: V; W; X; and 2 more."]
 
 
-def test_a_model_line_must_hold_the_insights_counts():
-    f = {**FACTS, "lead": LEADS[0], "level": "plain"}
-    for ok in ("All 18 things you closed today were small; 2 important ones wait.",
-               "The 2 important ones are still open after a day of small things."):
-        assert H.checked_line(ok, f) == ok, ok
-    for bad in ("The 3 important ones are still open.", "You closed 17 small things today.",
-                "20 things are left, 2 of them important.", "Only a few important ones are left."):
-        assert H.checked_line(bad, f) == "", bad
-    p = {**FACTS, "lead": LEADS[4], "level": "plain"}
-    assert H.checked_line("A review has waited 12 days while 31 newer items closed.", p)
-    assert not H.checked_line("A review has waited 12 days while 40 newer items closed.", p)
-    s = {**FACTS, "lead": LEADS[5], "level": "plain"}
-    assert H.checked_line("3 days running, you closed an important item.", s)
-    assert not H.checked_line("4 days running, you closed an important item.", s)
-
-
-def test_the_prompt_carries_the_level_and_never_a_title():
-    f = {**FACTS, "lead": LEADS[4], "level": "push"}
-    prompt = H.greeting_prompt(f, "breezy", [], [])
-    assert I.LEVEL_WORDS["push"] in prompt
-    assert "A review has waited 12 days while 31 newer items closed." in prompt   # the plain point
-    assert "Never blame him or anyone else." in prompt
-    assert json.dumps(H.writer_facts(f), sort_keys=True) in prompt
-    assert I.LEVEL_WORDS["gentle"] in H.greeting_prompt({**f, "level": "gentle"}, "dry", [], [])
-    late = {**f, "shape": "evening", "when": "tonight", "back": "for the morning"}
-    assert I.LEVEL_WORDS["plain"] in H.greeting_prompt(late, "breezy", [], [])   # no push after work
-    # every lead carries the level now; a lead that is no insight gets no insight words
-    other = H.greeting_prompt({**FACTS, "lead": {"lead": "first", "what": "a reply"}, "level": "gentle"},
-                              "breezy", [], [])
-    assert I.LEVEL_WORDS["gentle"] in other and "pattern in the owner's own work" not in other
-
-
-# ── once a day, never the same kind two days running ─────────────────
-
-def test_fresh_shows_one_insight_a_day_and_rests_each_kind():
-    a = {"lead": "insight", "kind": "split_today", "_key": "k1"}
-    b = {"lead": "insight", "kind": "passed_over", "_key": "k2"}
-    day = WED
-    # nothing said yet: both may show
-    assert I.fresh([a, b], [], today=day, visit_start=NOW) == [a, b]
-    said = I.noted([], day=day, key="k1", kind="split_today", at=NOW)
-    assert I.noted(said, day=day, key="k1", kind="split_today", at=NOW + 60) is None
-    # the same visit: only that one goes on showing
-    assert I.fresh([a, b], said, today=day, visit_start=NOW - 60) == [a]
-    # a later visit the same day: none
-    assert I.fresh([a, b], said, today=day, visit_start=NOW + 3600) == []
-    # the next day: never the same kind two days running, another kind may show
-    nxt = day + timedelta(days=1)
-    assert I.fresh([a, b], said, today=nxt, visit_start=NOW + 86400) == [b]
-    assert I.fresh([a], said, today=day + timedelta(days=2), visit_start=NOW) == [a]
-    # a passed-over item rests a week
-    said = I.noted([], day=day, key="k2", kind="passed_over", at=NOW)
-    assert I.fresh([b], said, today=day + timedelta(days=6), visit_start=NOW) == []
-    assert I.fresh([b], said, today=day + timedelta(days=7), visit_start=NOW) == [b]
-    assert len(I.noted([[day.isoformat(), str(i), "streak", NOW] for i in range(40)], day=nxt, key="x",
-                       kind="streak", at=NOW)) == I.SAID_MAX
-
-
-# ── on Home ──────────────────────────────────────────────────────────
-
-def split_book(listed_big: str = "deadline-w1") -> Book:
-    """A day of small closes, with the fixture's workshop review (listed on
-    Home as deadline-w1) the important item still open."""
+def test_this_week_names_the_passed_over_item_by_todays_words(monkeypatch):
+    """Home.week: the patterns from the ledger, each item named as Today
+    lists it (its row's id to its title)."""
     b = Book()
-    b.row(listed_big, NOW - 4 * 86400, "deadline", deadline="2026-12-03", priority="high")
-    for i in range(6):
-        b.small(at(WED, 6), at(WED, 8 + i))
-    return b
-
-
-def home_src(hour: int = 13, minute: int = 10, *, state: str = "normal", level: str = "plain",
-             book: Book | None = None, said=None, tone: str = "breezy") -> H.Sources:
-    with F.on(WED):
-        src = F.sources(state)
-        src.cases = []
-        F.work_hours(src)
-    src.now = at(WED, hour, minute)
-    src.checkin = {"prev": at(WED, 8, 12), "last": src.now}
-    src.tone, src.level = tone, level
-    src.history = (book or split_book()).history(now=src.now)
-    src.insight_said = list(said or [])
-    return src
-
-
-def test_an_insight_leads_after_what_is_due_and_before_the_rest():
-    src = home_src()
-    with F.on(WED):
-        p = H.build(src)
-    assert p["facts"]["lead"] == {"lead": "insight", "kind": "split_today", "closed": 6, "important_left": 1}
-    assert p["greeting"]["text"] == "Everything closed today was small. The important one is still open."
-    assert p["facts"]["insight"]["kind"] == "split_today" and p["facts"]["insight"]["key"]
-    say = H.writer_facts(p["facts"])
-    assert "insight" not in json.dumps({k: v for k, v in say.items() if k != "lead"}) and "_key" not in say
-    # the push level changes the words, never the fact
-    with F.on(WED):
-        push = H.build(home_src(level="push"))
-    assert push["facts"]["lead"] == p["facts"]["lead"]
-    assert push["greeting"]["text"].endswith("The important one is next; the rest can wait.")
-    # something due today still comes first
-    due = home_src()
-    due.rows["deadline-w1"]["deadline"] = WED.isoformat()
-    due.briefing["today_top"][0]["title"] = f"Due {WED.isoformat()}: Send the workshop review"
-    with F.on(WED):
-        assert H.build(due)["facts"]["lead"]["lead"] == "due"
-
-
-def test_no_insight_on_a_trip_or_a_vacation_or_without_the_history():
-    for state in ("travel", "vacation"):
-        with F.on(WED):
-            assert H.build(home_src(state=state))["facts"]["lead"]["lead"] == "away"
-    src = home_src()
-    src.history = None
-    with F.on(WED):
-        assert H.build(src)["facts"]["lead"]["lead"] != "insight"
-
-
-def test_home_shows_an_insight_once_a_day_and_records_it(monkeypatch):
-    class Store:
-        def __init__(self):
-            self.meta = {}
-
-        def home_get(self, name):
-            return dict(self.meta.get(name) or {})
-
-        def home_set(self, name, value):
-            self.meta[name] = dict(value)
-
-    class FE:
-        def __init__(self):
-            self.store, self.cfg, self.changed = Store(), {}, 0
-
-        def home_changed(self):
-            self.changed += 1
-    now = [at(WED, 13, 10)]
-    fe = FE()
-    book = split_book()
-
-    def sources(tz):
-        src = home_src(book=book)
-        src.now = now[0]
-        src.checkin = fe.store.home_get("checkin")
-        src.history = book.history(now=now[0])
-        return src
-    home = H.Home(fe, clock=lambda: now[0], sources=sources, background=False)
-    with F.on(WED):
-        first = home.payload(F.ZONE_NAME, checkin=True)
-        assert first["facts"]["lead"]["kind"] == "split_today"
-        said = fe.store.meta[H.INSIGHT_STATE]["said"]
-        assert [x[:3] for x in said] == [[WED.isoformat(), first["facts"]["insight"]["key"], "split_today"]]
-        now[0] += 600                                   # the same visit: the same insight
-        assert home.payload(F.ZONE_NAME)["facts"]["lead"]["lead"] == "insight"
-        now[0] += H.VISIT_GAP_S + 60                    # a later visit today: no insight
-        assert home.payload(F.ZONE_NAME, checkin=True)["facts"]["lead"]["lead"] != "insight"
-    assert len(fe.store.meta[H.INSIGHT_STATE]["said"]) == 1
-    # the tick's own look records nothing
-    with F.on(WED):
-        home.payload()
-    assert len(fe.store.meta[H.INSIGHT_STATE]["said"]) == 1
-
-
-def test_the_greeting_key_and_the_vote_carry_the_level():
-    with F.on(WED):
-        p = H.build(home_src())
-        q = H.build(home_src(level="gentle"))
-    assert H.Home._greeting_key(p) != H.Home._greeting_key(q)
-
-
-def test_home_reads_the_history_at_most_every_few_minutes(monkeypatch):
-    calls = []
-    monkeypatch.setattr(I, "load", lambda now, owner_signals=frozenset(): calls.append(now) or I.History(at=now))
+    b.row("deadline-w1", NOW - 12 * 86400, "deadline", deadline="2026-12-20", priority="high")
+    for i in range(I.PASSED_MIN):
+        b.small(NOW - (10 - i * 0.5) * 86400, NOW - (9 - i * 0.5) * 86400)
+    monkeypatch.setattr(I, "load", lambda now, owner_signals=frozenset(): b.history(now=now))
+    import closure_scorecard
+    import user_tz
+    monkeypatch.setattr(closure_scorecard, "_open_ledger", lambda: (_ for _ in ()).throw(OSError("none")))
+    monkeypatch.setattr(user_tz, "zone", lambda: Z)
 
     class FE:
         cfg: dict = {}
-    home = H.Home(FE(), clock=lambda: NOW, sources=lambda tz: H.Sources(now=NOW, zone=Z), background=False)
-    assert home.history(NOW).at == NOW
-    assert home.history(NOW + 60).at == NOW
-    assert home.history(NOW + H.HISTORY_EVERY_S + 1).at == NOW + H.HISTORY_EVERY_S + 1
-    assert len(calls) == 2
-    # a read that fails keeps the last one
-    monkeypatch.setattr(I, "load", lambda now, owner_signals=frozenset(): None)
-    assert home.history(NOW + 3 * H.HISTORY_EVERY_S).at == NOW + H.HISTORY_EVERY_S + 1
+        store = None
+
+    def sources(tz):
+        with F.on(WED):
+            src = F.sources()
+        src.cases = []
+        src.now = NOW
+        return src
+    home = H.Home(FE(), clock=lambda: NOW, sources=sources, background=False)
+    with F.on(WED):
+        got = home.week()
+    assert got["patterns"] == ["Send the workshop review has waited 12 days; 10 items made after it have closed."]
 
 
 def test_the_live_history_reads_the_ledger_read_only(tmp_path, monkeypatch):
@@ -528,10 +353,3 @@ def test_the_vip_list_is_read_from_the_install(tmp_path, monkeypatch):
     (tmp_path / "config" / "vip_senders.txt").write_text("# who matters\nDean@Example.org\n\n")
     monkeypatch.setattr(owner_trust, "ea_dir", lambda: tmp_path)
     assert I.vip_senders() == {"dean@example.org"}
-
-
-def test_a_verb_of_doing_counts_only_right_after_its_noun():
-    f = {"lead": {"lead": "news", "since": "Since 9:40", "closed": 3, "drafted": 0}, "part_of_day": "afternoon"}
-    assert H.checked_line("Since 9:40, 3 items were closed by Tacitus.", f)
-    # "3 things left to get done" counts what is left, not what got done
-    assert H.checked_line("Since 9:40, 3 things left to get done.", f) == ""

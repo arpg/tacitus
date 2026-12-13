@@ -1090,7 +1090,7 @@ def compute_free_slots(
     or an all-day event touches it), start/end being ISO UTC. `work_hours`
     is the wh windows as read, before any block: {"from", "to", "days":
     {"YYYY-MM-DD": [["HH:MM", "HH:MM"], ...]}}, a day in the span with no
-    window absent (Home's work day, home_screen.workday).
+    window absent (the briefing carries it: the owner's working hours).
     """
     now = datetime.now(timezone.utc)
     if start is None:

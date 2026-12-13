@@ -6,7 +6,9 @@
 # and the Claude runs are this user's own `claude -p`. Skips when the
 # prompt-affecting code, the two models and the switch values all match
 # the last full run, so a quiet week costs nothing. A red, amber or
-# harness verdict goes to the health channel; the log keeps the report.
+# harness verdict goes to the health channel in debug mode; the log keeps
+# the report. A measured verdict also goes to the owner's record of
+# scheduled runs, which the status light reads in any mode (below).
 #
 # Usage:
 #   tests/release/run_weekly.sh            # cron: skip when unchanged
@@ -44,12 +46,56 @@ if [[ "${1:-}" != "--force" ]]; then
     ARGS+=(--skip-if-unchanged)
 fi
 
+# The verdict also goes to the owner's record of scheduled runs
+# (preprocessor/scheduled_runs.py, job release-tests), which the status
+# light reads in any mode: one red or amber run shows there with its first
+# reason, while the post above shows only in debug mode. A green run clears
+# it; a harness failure, a skipped run or a run that stopped before its
+# verdict measured nothing and records nothing.
+record_verdict() {
+    python3 "$REPO_ROOT/preprocessor/scheduled_runs.py" record --job release-tests \
+        --rc "$1" --error "${2:-}" || true
+}
+
+# "<verdict>: <its first reason>" for a red or amber verdict this run added
+# to the store's runs.jsonl (the bytes past $1), else nothing.
+new_verdict() {
+    python3 - "$RUNS" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        f.seek(int(sys.argv[2]))
+        lines = f.read().decode("utf-8", "replace").splitlines()
+except (OSError, ValueError):
+    sys.exit(0)
+for line in reversed(lines):
+    try:
+        run = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(run, dict) and run.get("verdict") in ("red", "amber"):
+        print(f"{run['verdict']}: {(run.get('reasons') or ['no reason kept'])[0]}")
+    break
+PY
+}
+
+RUNS="$PRIVATE_DIR/release-tests/runs.jsonl"
+BEFORE=0
+[[ -f "$RUNS" ]] && BEFORE=$(wc -c < "$RUNS" | tr -d ' ')
+
 log "Release tests starting (claude ${EA_MODEL:-default})"
 python3 "$SCRIPT_DIR/run_release.py" "${ARGS[@]}"
 RC=$?
 case $RC in
-    0) log "Release tests: green." ;;
-    1) log "Release tests: red or amber (see the report above; alert sent)." ;;
+    0) log "Release tests: green."
+       record_verdict 0 ;;
+    1) VERDICT=$(new_verdict "$BEFORE")
+       if [[ -n "$VERDICT" ]]; then
+           log "Release tests: red or amber (see the report above; alert sent)."
+           record_verdict 1 "$VERDICT"
+       else
+           log "Release tests: run_release.py exited 1 with no verdict (not recorded)."
+       fi ;;
     2) log "Release tests: harness failure (not a regression; alert sent)." ;;
     3) log "Release tests: skipped." ;;
     *) log "Release tests: run_release.py exited $RC." ;;

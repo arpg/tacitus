@@ -1065,13 +1065,15 @@ draw Microsoft's throttling of mail reads; the deferred-send check keeps
 `*/5`.
 
 The jobs that read the inbox (the mail tagger, the admissions sweep and
-the three checks) share one listing of it: the first job of a minute lists
-the inbox, and the others take that listing while no move came after it
-and it is fresh enough for them (under a minute for the tagger, which runs
-every two; under two and a half for the rest). See
+the three checks) share one listing of it, and the tagger and the checks
+share one listing of Sent Items the same way: the first job of a minute
+lists the folder, and the others take that listing while no move or send
+came after it and it is fresh enough for them (under a minute for the
+tagger, which runs every two; under two and a half for the rest). See
 `preprocessor/mail_snapshot.py`; `python3
-/opt/ea-system/preprocessor/mail_snapshot.py status` shows the listing's
-age and the listings a day. Their cron lines need no change for it. The
+/opt/ea-system/preprocessor/mail_snapshot.py status` shows each listing's
+age and the listings a day by folder. Their cron lines need no change for
+it. The
 deferred-send check and the quiet-hours flush end at once when their queue
 is empty.
 

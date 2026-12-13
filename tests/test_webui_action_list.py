@@ -83,17 +83,18 @@ def row_of(page, ref=REF):
 
 @pytest.mark.parametrize("size", SIZES, ids=SIZE_IDS)
 def test_the_list_comes_first_and_a_row_opens_its_thread_in_chat(app, size):
-    """Today starts with actions and opens the selected item in chat."""
+    """Today starts with its one list and opens the selected item in chat."""
     from playwright.sync_api import expect
     page, stub, errors, _ = list_app(app, size)
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
     wait_for(lambda: top("#today-head") < top(".h-list") < top(".h-side"))
-    for part in (".h-since", ".h-done", ".h-cal", ".h-question"):
+    for part in (".h-done", ".h-cal"):
         wait_for(lambda: page.locator(part).evaluate("(d) => d.tagName === 'DETAILS' && !d.open"), msg=part)  # a line each
+    expect(page.locator(".h-since, .h-question, .h-tally, .h-next")).to_have_count(0)
     row = row_of(page)
-    expect(row.locator(".h-label")).to_have_text("Reply owed")
     expect(row.locator(".h-title")).to_have_text("Seminar date")
-    expect(row.locator(".h-detail")).to_contain_text("From Sam Rivera")
+    expect(row.locator(".h-reason")).to_have_text("Waiting 2 days")                # why it sits where it does
+    wait_for(lambda: row.bounding_box()["height"] < 64)                            # one or two lines
     expect(row.locator(".h-body")).to_have_count(0)                   # a row never opens in place
     pane = open_item(page, REF)
     expect(row.locator("> a")).to_have_attribute("aria-current", "true")

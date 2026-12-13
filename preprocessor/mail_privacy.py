@@ -253,11 +253,9 @@ def _quantile(values: list[float], q: float) -> float | None:
 
 
 def _user_addresses() -> set[str]:
-    try:
-        import mail_tagger
-        return mail_tagger._user_addresses()
-    except Exception:
-        return set()
+    """The user's own addresses (institution.owner_addresses)."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _profile_line() -> str:
@@ -266,8 +264,9 @@ def _profile_line() -> str:
         prof = json.loads(resident_io.read_text(EA_DIR / "config" / "user-profile.json") or "{}")
     except Exception:
         prof = {}
+    import institution
     bits = [prof.get("name"), prof.get("title") or prof.get("role"),
-            prof.get("department"), prof.get("institution") or prof.get("university")]
+            prof.get("department"), institution.name_in(prof)]
     bits = [str(b) for b in bits if b]
     return "The user: " + ", ".join(bits) + "." if bits else _packs.fragment("profile.none", who="The user")
 

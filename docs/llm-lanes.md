@@ -978,7 +978,7 @@ The afternoon update for the same day:
 *Answer needed:*
 - *Travel form for the Portland trip*: still not filed
 
-:inbox_tray: *Replies owed*: 3, the oldest for 9 days. 1 has a draft ready for Send. No draft yet: Simulator license renewal (9d); Lab visit in November (4d, a meeting to place).
+:inbox_tray: *Replies owed*: 3, the oldest for 9 days. 1 has a draft in your Drafts folder. No draft yet: Simulator license renewal (9d); Lab visit in November (4d, a meeting to place).
 
 _written by the remote model_
 ```
@@ -1582,7 +1582,14 @@ Deploy: `bash deploy/enable-tool-gateway.sh` installs it as the owner's
 systemd user service (no root). The resident reaches it only after
 `sudo bash deploy/enable-resident-netpolicy.sh` is run once more: the
 policy renders `tool_gateway.PORT` as its `gateway` allowlist entry.
-Until then it serves owner processes only.
+Until then it serves owner processes only. The deploy hook
+(`.githooks/post-commit`) restarts the service when a commit changes any
+`preprocessor/*.py` file and the service is running, then checks it with
+the `status` verb and prints one line; a failed restart, no answer, or a
+hook run with no user bus is a warning, never a failed deploy. The
+updater (`scripts/update.py`) restarts the bot and the mediator only: on
+an install it manages, restart the gateway by hand after an update
+(`systemctl --user restart ea-tool-gateway`).
 
 **The backstop** (`sched_agent.backstop_review`, `withdraw_writes`).
 Every write a live scheduling turn makes (a draft, a staged event, an

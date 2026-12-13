@@ -792,7 +792,8 @@ def _home(kind: str, text: str, run: str = "", push: bool = True) -> bool:
 
 def _home_push(fe, kind: str) -> None:
     """The one push for a report on Home: while the Briefings switch is on,
-    held until the owner's quiet hours end when the switch says so."""
+    held until the owner's quiet hours end when the switch says so, and
+    dropped when Today shows on one of his devices before then."""
     settings = getattr(fe, "push_settings", None)
     if settings is not None and not settings.briefings:
         return
@@ -801,7 +802,9 @@ def _home_push(fe, kind: str) -> None:
     quiet_end = getattr(fe, "_quiet_end", None)
     if settings is not None and settings.quiet == "queue" and callable(quiet_end):
         at = quiet_end()
-    fe.notify(title, line, f"{fe.app_url()}#/home", HOME_TAG, at=at,
+    # the tap opens the report itself on Today; Today in view before the
+    # end of quiet hours drops the held push (WebFrontend.web_seen, HOME_TAG)
+    fe.notify(title, line, f"{fe.app_url()}#/home/{kind}", HOME_TAG, at=at,
               wait=bool(getattr(fe, "writer_only", False)))
 
 

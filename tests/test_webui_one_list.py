@@ -94,8 +94,11 @@ def cards(stub):
 def test_home_holds_a_decision_a_close_proposal_and_a_letter_each_answered_in_place(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app, **PHONE)
-    wait_for(lambda: {"Looks done", "Answer needed", "Letter"} <= set(page.locator(".h-main .h-block .h-label").all_inner_texts()))
+    wait_for(lambda: {"Looks done? Yes or no", "Waits on your answer"}
+             <= set(page.locator(".h-main .h-block .h-reason").all_inner_texts()))
+    expect(row_of(page, "letter:lc-made-up-1")).to_have_count(1)
     row = row_of(page, "proposal:task-s2")
+    row.locator(".h-menu").click()                                                          # the row's menu
     expect(row.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])
     pane = opened(page, "proposal:task-s2")
     expect(page.locator("#item-text")).to_be_visible()                                      # Ask is the note's
@@ -130,7 +133,8 @@ def test_done_on_a_close_proposal_waits_for_its_undo(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app)
     row = row_of(page, "proposal:task-s2")
-    row.get_by_role("button", name="Done", exact=True).click()                     # on its row: it leaves the list at once
+    row.locator(".h-menu").click()
+    row.get_by_role("button", name="Done", exact=True).click()                     # under its row's menu: it leaves the list at once
     expect(row.locator(".h-said")).to_have_text("Done. It is off your list.")
     expect(row.get_by_role("button", name="Undo")).to_be_visible()
     assert stub.home_presses == []                              # the close waits for the Undo window
@@ -146,7 +150,6 @@ def test_a_reply_being_written_turns_into_its_send_card_in_the_same_thread(app):
     row = row_of(page, ref)
     state["turns"] = {"response-r1": {"state": "writing"}}
     stub.set_home(stub.real_payload())
-    expect(row.locator(".h-detail")).to_have_text("Drafting the reply.")
     expect(row.locator(".sticker.st-working")).to_have_text("Working")
     expect(pane.locator("[data-part='brief'] .h-then")).to_have_text("Drafting the reply.")
     expect(row.locator(".h-acts .btn")).to_have_count(0)
@@ -155,7 +158,7 @@ def test_a_reply_being_written_turns_into_its_send_card_in_the_same_thread(app):
     send["card"]["actions"][0]["value"] = '{"conversation_id": "conv-r1", "draft_id": "d1"}'
     state.update(turns={}, requests={"waiting": [send], "done": []})
     stub.set_home(stub.real_payload())
-    expect(row.locator(".h-label")).to_have_text("Send email")
+    expect(row.locator(".h-reason")).to_have_text("A card waits for your tap")
     expect(pane.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send"])  # its Send card, in its thread
     expect(pane.locator("[data-part='choices'] .btn")).to_have_count(0)  # nothing to open: the thread holds the card
     wait_for(lambda: page.locator(f".h-block[data-ref='{ref}']").count(), equals=1)
@@ -209,9 +212,10 @@ def test_needs_you_is_part_of_home_with_one_count(app):
     from playwright.sync_api import expect
     page, stub, errors = _with_talk(app)
     block = page.locator(".h-block[data-ref^='thread:']")
-    expect(block.locator(".h-label")).to_have_text("Answer needed")
+    expect(block.locator(".h-reason")).to_have_text("Waits on your answer in chat")
     expect(block.locator(".h-title")).to_have_text("Which project is the new grant for?")
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done"])                  # on its row
+    block.locator(".h-menu").click()
+    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done"])                  # under its row's menu
     pane = opened(page, block.evaluate("(e) => e.dataset.ref"))
     expect(page.locator("#item-send")).to_be_disabled()                                     # the note's, empty
     pane.get_by_role("link", name="Open it there").click()
@@ -239,7 +243,8 @@ def test_a_reply_opens_in_its_thread_with_its_mail_what_tacitus_has_and_one_box(
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app, **PHONE)
     row = row_of(page, "reply:response-r1")
-    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # on its row
+    row.locator(".h-menu").click()
+    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # under its row's menu
     expect(page.locator("#item")).to_be_hidden()
     wait_for(lambda: row.get_by_role("button", name="Draft").count(), equals=0)
     pane = opened(page, "reply:response-r1")
@@ -326,7 +331,6 @@ def test_a_note_sends_once_and_its_turn_shows_in_the_items_thread(app):
     ((info, _w),) = stub.note_presses
     assert info["key"] == "conv-r1" and info["lid"] == "response-r1"
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["note"])
-    expect(page.locator(".h-block[data-ref='reply:response-r1'] .h-detail")).to_have_text("Tacitus is working on your note.")
     expect(page.locator(".h-block[data-ref='reply:response-r1'] .st-working")).to_have_count(1)   # the row says Working
     stub.note_answer("reply:response-r1", "It is free on March 5 and March 12.")
     expect(pane.locator("#item-body .msg").last).to_contain_text("It is free on March 5 and March 12.")
@@ -355,6 +359,7 @@ def test_the_rows_buttons_act_without_opening_it(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = _unfold(app, **PHONE)
     block = row_of(page, "reply:response-r1")
+    block.locator(".h-menu").click()
     block.locator("[data-part='row']").get_by_role("button", name="Later").click()
     days = block.locator(".h-acts [data-part='in']")
     expect(days.get_by_role("button", name="Tomorrow")).to_be_visible()          # under the row
@@ -364,6 +369,7 @@ def test_the_rows_buttons_act_without_opening_it(app):
     expect(block.get_by_role("button", name="Undo")).to_be_visible()
     wait_for(lambda: [a["choice"] for a in stub.acts] == ["later"] and stub.note_presses == [] and stub.mail_reads == [])
     other = row_of(page, "reply:response-r2")
+    other.locator(".h-menu").click()
     other.locator("[data-part='row']").get_by_role("button", name="No reply needed").click()
     expect(other.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     assert not errors, errors

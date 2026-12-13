@@ -90,6 +90,7 @@ def test_reply_with_times_has_its_own_row_and_no_row_holds_more_than_three(app, 
     from playwright.sync_api import expect
     page, stub, errors = taps_app(app, width=width)
     block = page.locator(".h-block[data-ref='reply:response-r1']")
+    block.locator(".h-menu").click()                                              # the row's menu
     expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # folded: no turn
     wait_for(lambda: block.get_by_role("button", name="Reply with times").count(), equals=0)
     row = block

@@ -149,7 +149,7 @@ def test_home_shows_the_card_in_its_item_with_a_link_to_its_conversation(app):
     page, stub, errors = app(home_src=src, one_list=True, cards_in_thread=True, setup=setup,
                              context=CLOCK)
     block = page.locator(f".h-block[data-ref='request:{held['card']['id']}']")
-    expect(block.locator(".h-label")).to_have_text("Send email")
+    expect(block.locator(".h-reason")).to_have_text("A card waits for your tap")
     pane = open_item(page, f"request:{held['card']['id']}")
     expect(pane.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send", "Cancel"])  # the card, in its item
     expect(pane.locator("[data-part='choices'] .btn")).to_have_count(0)

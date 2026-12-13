@@ -405,10 +405,12 @@ RECENT_CAP = 50
 EVERYTHING_KINDS = ("main", "room")
 ACTIVE_CAP = 30
 ACTIVE_S = 86400
-# Seconds the push_sent table keeps a text check (ten seconds count), and
-# push_shown a push delivered under a tag, which a notification may show
-# for days.
+# Seconds the push_sent table keeps a text check (ten seconds count).
 PUSH_SENT_KEEP_S = 7 * 86400
+# Seconds push_shown keeps each push delivered to a browser, after its
+# clear too: the record of what the owner's devices were shown, so a report
+# of a notification ("it said 2 drafts are ready") can be traced.
+PUSH_SHOWN_KEEP_S = 14 * 86400
 # Seconds push_clears keeps a clear sent, for the daily cap.
 PUSH_CLEARS_KEEP_S = 86400
 # The owner's own reactions: a fixed set by Slack name, kept apart from the
@@ -480,6 +482,9 @@ EVENT_TYPES = ("message", "update", "reaction", "card", "status", "file", "chann
 LIGHT_MEMORY_KEY = "light_memory"
 LIGHT_TICK_KEY = "light_tick"
 LIGHT_TAG = "status"
+# The tag of a push about Today (chat_notify.HOME_TAG, the bot's Today
+# push): the app in view with Today showing has seen it.
+HOME_TAG = "home"
 LIGHT_TICK_S = 30.0
 # The notices and reports kept: two weeks once read (the history's span,
 # status_light.HISTORY_KEEP_S), and past LIGHT_NOTICES_KEEP the oldest read
@@ -597,7 +602,8 @@ CREATE TABLE IF NOT EXISTS push_queue(
     channel TEXT, seq INTEGER);
 CREATE TABLE IF NOT EXISTS push_sent(key TEXT PRIMARY KEY, at REAL);
 CREATE TABLE IF NOT EXISTS push_shown(
-    endpoint TEXT, tag TEXT, title TEXT, at REAL, PRIMARY KEY(endpoint, tag));
+    id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT, tag TEXT, title TEXT, body TEXT,
+    url TEXT, at REAL, done_at REAL);
 CREATE TABLE IF NOT EXISTS push_clears(endpoint TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS push_unclosed(
     endpoint TEXT, tag TEXT, at REAL, PRIMARY KEY(endpoint, tag));
@@ -1181,6 +1187,18 @@ class WebStore:
             if "stale" not in cols:
                 # A store from before the stale shelf: the next tick marks them.
                 self._conn.execute("ALTER TABLE thread_state ADD COLUMN stale INT DEFAULT 0")
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(push_shown)")}
+            if "done_at" not in cols:
+                # A store from before the record of each push: one row per
+                # browser and tag, gone at its clear. Its rows are the clears
+                # still owed; each push is a row of its own from now on.
+                self._conn.execute("ALTER TABLE push_shown RENAME TO push_shown_owed")
+                self._conn.execute("CREATE TABLE push_shown(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT, "
+                                   "tag TEXT, title TEXT, body TEXT, url TEXT, at REAL, done_at REAL)")
+                self._conn.execute("INSERT INTO push_shown(endpoint, tag, title, at) "
+                                   "SELECT endpoint, tag, title, at FROM push_shown_owed")
+                self._conn.execute("DROP TABLE push_shown_owed")
+            self._conn.execute("CREATE INDEX IF NOT EXISTS push_shown_tag ON push_shown(tag, done_at)")
             if not self._conn.execute("SELECT 1 FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,)).fetchone():
                 # Where a conversation's card goes while the web block's `home`
                 # names no place (Where you answer, cards_default): a store made
@@ -3081,16 +3099,34 @@ class WebStore:
                                    (key, float(at)))
                 self._conn.execute("DELETE FROM push_sent WHERE at < ?", (float(at) - keep_s,))
 
-    def push_shown(self, endpoint: str, tag: str, title: str, at: float,
-                   keep_s: float = PUSH_SENT_KEEP_S) -> None:
-        """Record a push delivered to `endpoint` under `tag`, with the title
-        its notification shows; records older than keep_s go."""
+    def push_shown(self, endpoint: str, tag: str, title: str, at: float, body: str = "",
+                   url: str = "", keep_s: float = PUSH_SHOWN_KEEP_S) -> None:
+        """Record a push delivered to `endpoint` under `tag`: the title, the
+        line and the address its notification shows and opens. One row per
+        push, kept keep_s after its clear too (the record of what was
+        shown); a row is owed a clear until `done_at` (push_seen,
+        push_shown_take), and a newer push under its tag to the same browser
+        replaces its notification, so it owes none either."""
         with self._lock:
             with self._conn:
+                self._conn.execute("UPDATE push_shown SET done_at=? WHERE endpoint=? AND tag=? AND done_at IS NULL",
+                                   (float(at), endpoint, tag))
                 self._conn.execute(
-                    "INSERT OR REPLACE INTO push_shown(endpoint, tag, title, at) VALUES (?,?,?,?)",
-                    (endpoint, tag, title, float(at)))
+                    "INSERT INTO push_shown(endpoint, tag, title, body, url, at) VALUES (?,?,?,?,?,?)",
+                    (endpoint, tag, title, str(body or "")[:300], str(url or "")[:1000], float(at)))
                 self._conn.execute("DELETE FROM push_shown WHERE at < ?", (float(at) - keep_s,))
+
+    def pushes_shown(self, since: float = 0.0, limit: int = 200) -> list[dict]:
+        """The pushes delivered since `since`, newest first: {"host" (the
+        push service's), "tag", "title", "body", "url", "at", "done_at"}."""
+        rows = self._all("SELECT endpoint, tag, title, body, url, at, done_at FROM push_shown WHERE at >= ? "
+                         "ORDER BY at DESC, id DESC LIMIT ?", (float(since), int(limit)))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["host"] = urllib.parse.urlsplit(str(d.pop("endpoint") or "")).hostname or "?"
+            out.append(d)
+        return out
 
     def push_seen(self, endpoint: str, tag: str) -> bool:
         """The app showed the thread under `tag` in the browser of
@@ -3098,8 +3134,8 @@ class WebStore:
         close (push_unclosed), is owed to it. True when a clear was."""
         with self._lock:
             with self._conn:
-                cur = self._conn.execute("DELETE FROM push_shown WHERE endpoint=? AND tag=?",
-                                         (endpoint, tag))
+                cur = self._conn.execute("UPDATE push_shown SET done_at=? WHERE endpoint=? AND tag=? "
+                                         "AND done_at IS NULL", (time.time(), endpoint, tag))
                 self._conn.execute("DELETE FROM push_unclosed WHERE endpoint=? AND tag=?",
                                    (endpoint, tag))
             return cur.rowcount > 0
@@ -3160,17 +3196,20 @@ class WebStore:
         return [r["tag"] for r in rows]
 
     def push_shown_take(self, tag: str) -> list[dict]:
-        """Take the records under `tag`, in one transaction: the
+        """Take the clears owed under `tag`, in one transaction: the
         subscriptions a push under it went to since the thread was last
-        cleared, each {"endpoint", "title", "at"}; one whose subscription
-        is gone is dropped, not returned."""
+        cleared, each {"endpoint", "title", "at"} (its newest push); one
+        whose subscription is gone is not returned. The records stay, done
+        (push_shown)."""
         with self._lock:
             with self._conn:
                 rows = [dict(r) for r in self._conn.execute(
                     "SELECT s.endpoint, s.title, s.at FROM push_shown s JOIN push_subscriptions p "
-                    "ON p.endpoint = s.endpoint WHERE s.tag=? ORDER BY s.at", (tag,))]
-                self._conn.execute("DELETE FROM push_shown WHERE tag=?", (tag,))
-        return rows
+                    "ON p.endpoint = s.endpoint WHERE s.tag=? AND s.done_at IS NULL ORDER BY s.at", (tag,))]
+                self._conn.execute("UPDATE push_shown SET done_at=? WHERE tag=? AND done_at IS NULL",
+                                   (time.time(), tag))
+        newest = {r["endpoint"]: r for r in rows}
+        return sorted(newest.values(), key=lambda r: r["at"])
 
     def alert_note(self, tag: str, fp: str, at: float, keep_s: float = PUSH_SENT_KEEP_S) -> None:
         """Record the text (its fingerprint) an alert's push under `tag`
@@ -3185,7 +3224,7 @@ class WebStore:
         """(tag, fingerprint) of each alert whose push reached a browser
         that is still owed a clear for it (push_shown), oldest first."""
         rows = self._all("SELECT a.tag, a.fp FROM push_alert a WHERE EXISTS (SELECT 1 FROM "
-                         "push_shown s WHERE s.tag = a.tag) ORDER BY a.at")
+                         "push_shown s WHERE s.tag = a.tag AND s.done_at IS NULL) ORDER BY a.at")
         return [(r["tag"], r["fp"]) for r in rows]
 
     def bot_texts(self, channel: str, thread_key: str, limit: int) -> list[str]:
@@ -3495,12 +3534,11 @@ class WebFrontend(ChatFrontend):
         # None: no light, and /api/status answers 404.
         self.light: Any = None
         self._light_thread: threading.Thread | None = None
-        # Home (docs/webchat.md, Home): an object the host sets before
-        # start(), with payload(device_zone, checkin) -> dict (Home as the app
-        # draws it), vote(up, text) -> dict (the owner's thumbs on the
-        # greeting) and tick() (on a thread of its own every HOME_TICK_S
-        # seconds: it reads the sources and tells the apps through
-        # home_changed()). None: no Home, and /api/home answers 404.
+        # Home (docs/webchat.md, Today): an object the host sets before
+        # start(), with payload(device_zone) -> dict (Today as the app draws
+        # it) and tick() (on a thread of its own every HOME_TICK_S seconds:
+        # it reads the sources and tells the apps through home_changed()).
+        # None: no Home, and /api/home answers 404.
         self.home: Any = None
         self._home_thread: threading.Thread | None = None
         self.html_csp = self._html_csp()
@@ -4817,6 +4855,11 @@ class WebFrontend(ChatFrontend):
             # The status sheet is open on some device: the light's
             # notification is done with everywhere.
             self._clear_tag(LIGHT_TAG, "the status sheet seen in the app")
+        elif elsewhere and tag == HOME_TAG:
+            # Today is in view on some device: a push about it that waits for
+            # the end of quiet hours (a briefing on Today alone) is dropped,
+            # and the one that showed is done with everywhere.
+            self._clear_tag(HOME_TAG, "Today seen in the app")
         elif elsewhere:
             self._clear_thread(channel, key, "a thread seen in the app")
         return owed
@@ -6541,12 +6584,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         raise _HttpError(404, "not found")
 
     def _home(self, method: str, rest: list[str], query: dict) -> Callable[[], None] | None:
-        """`/api/home`: Home as the app draws it (docs/webchat.md, Home), for
-        the device's time zone (`tz`, an IANA name; another is ignored);
-        `checkin=1` says the owner opened it; `full` names the evening this
-        device asked to see whole (Home, After work). Read like Action requests, by
-        any device that reads. `POST /api/home/vote` is the owner's thumbs on
-        the greeting, a chat action like a reaction.
+        """`/api/home`: Today as the app draws it (docs/webchat.md, Today),
+        for the device's time zone (`tz`, an IANA name; another is ignored).
+        Read like Action requests, by any device that reads. An older copy
+        of the app's `checkin` and `full` change nothing.
 
         An item opened in place (docs/webchat.md, Home items): `GET
         /api/home/item?ref=` is read like Home, by any device that reads;
@@ -6559,7 +6600,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         `POST /api/home/here` is the sky's "Where am I?" on a trip
         (docs/webchat.md, The sky): the device's latitude, longitude and time
         zone, which the owner's own Tacitus keeps for this trip. A chat
-        action like the vote, so a phone away from home can send it. With
+        action like a reaction, so a phone away from home can send it. With
         {"auto": true, "dev"} it is Follow where I am: the place Home asked
         for (its sky's `want`), rounded on the device, from a device that
         may report (_may_follow); `GET /api/home` with `dev` keeps that
@@ -6578,12 +6619,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _HttpError(404, "no Home")
         if method == "GET" and not rest:
             tz = (query.get("tz") or [""])[0][:64]
-            checkin = (query.get("checkin") or [""])[0] == "1"
             device = (query.get("dev") or [""])[0][:40]
             follows = bool(device) and callable(getattr(home, "follow_zone", None)) and self._may_follow()
             if follows:
                 home.follow_zone(device, tz)
-            got = home.payload(tz, checkin, (query.get("full") or [""])[0][:20])
+            got = home.payload(tz)
             if got.get("commute") and not self._relay_cards_allowed():
                 got = {**got, "commute": None}  # its file opens only where a choice may be made (_file)
             if follows and got.get("sky"):
@@ -6679,17 +6719,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     out = {"ok": False, "said": HOME_ACT_FAILED}
                 self._json(200, out)
                 return None
-        if method == "POST" and rest == ["vote"]:
-            body = self._read_json()
-            vote, text = body.get("vote"), body.get("text")
-            if vote not in ("up", "down") or not isinstance(text, str) or not text.strip():
-                raise _HttpError(400, "vote is up or down, with the greeting's text")
-            try:
-                self._json(200, home.vote(vote == "up", text[:400]))
-            except Exception as e:
-                log.warning("web chat: the vote on Home's greeting was not kept: %s", e)
-                raise _HttpError(409, f"{_names.product()} could not keep that. Try again later.") from None
-            return None
         raise _HttpError(404, "not found")
 
     def _settings(self, method: str, name: str) -> None:
