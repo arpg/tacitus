@@ -16,6 +16,7 @@ from preprocessor import atomic_io as _atomic, chat as _chat
 from preprocessor.chatbot.cards import _event_card, _event_delete_card, _event_update_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.send_cards import _deliver_confirmation
+from preprocessor.chatbot.send import _csv, _execute_event_create
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -23,20 +24,18 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "EA_DIR", "FRONTEND", "_EMAIL_IN_TEXT", "_USER_FIRST_NAME", "_attendee_check_lines", "_csv",
-    "_event_span_text", "_event_time_local", "_event_time_text", "_execute_event_create",
-    "_read_calendar_event", "_resident_text", "_untrusted_field", "handle_message_async",
+    "EA_DIR", "FRONTEND", "_EMAIL_IN_TEXT", "_USER_FIRST_NAME", "_attendee_check_lines",
+    "_event_span_text", "_event_time_local", "_event_time_text", "_read_calendar_event",
+    "_resident_text", "_untrusted_field", "handle_message_async",
 )
 EA_DIR = None
 FRONTEND = None
 _EMAIL_IN_TEXT = None
 _USER_FIRST_NAME = None
 _attendee_check_lines = None
-_csv = None
 _event_span_text = None
 _event_time_local = None
 _event_time_text = None
-_execute_event_create = None
 _read_calendar_event = None
 _resident_text = None
 _untrusted_field = None

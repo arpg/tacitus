@@ -19,6 +19,7 @@ from preprocessor.chatbot.cards import (
     _card_ref, _card_summary, _mail_client_name, _post_card, _schedule_card, _send_card,
 )
 from preprocessor.chatbot.replies import _reply_taps_only
+from preprocessor.chatbot.send import _format_send_after
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -26,9 +27,9 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS",
-    "_draft_confirmation_state", "_fetch_draft_body", "_format_send_after",
-    "_load_draft_confirms", "_note_draft_confirmation", "_run_post_draft_hook",
-    "_scheduling_preflight", "_send_error_is_missing", "_set_draft_fingerprint",
+    "_draft_confirmation_state", "_fetch_draft_body", "_load_draft_confirms",
+    "_note_draft_confirmation", "_run_post_draft_hook", "_scheduling_preflight",
+    "_send_error_is_missing", "_set_draft_fingerprint",
 )
 FRONTEND = None
 OWNER_USER_ID = None
@@ -37,7 +38,6 @@ _GMAIL_ACCOUNT = None
 _PS = None
 _draft_confirmation_state = None
 _fetch_draft_body = None
-_format_send_after = None
 _load_draft_confirms = None
 _note_draft_confirmation = None
 _run_post_draft_hook = None

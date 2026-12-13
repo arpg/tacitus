@@ -23,6 +23,7 @@ from preprocessor.chatbot.turn_prompt import _body_file_path, _draft_events, _ow
 from preprocessor.chatbot.cards import _card_ref, _post_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.cases import _load_case_cards, _press_value, _save_case_cards
+from preprocessor.chatbot.send import _verify_button_user
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -36,7 +37,7 @@ BOUND = (
     "_item_context", "_ledger_cli", "_load_draft_confirms", "_mark_draft_confirmation",
     "_one_list", "_open_project_channel", "_post_send_confirmation", "_proposal_mail_links",
     "_replace_buttons_with_status", "_reply_after_run", "_resolve_dm_channel", "_rooms_on",
-    "_verify_button_user", "handle_message_async",
+    "handle_message_async",
 )
 CHANNEL_ID = None
 CLOSE_PROPOSAL_CHECK_S = None
@@ -63,7 +64,6 @@ _replace_buttons_with_status = None
 _reply_after_run = None
 _resolve_dm_channel = None
 _rooms_on = None
-_verify_button_user = None
 handle_message_async = None
 
 
