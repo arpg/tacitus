@@ -258,8 +258,9 @@ def _profile_line() -> str:
         prof = json.loads((EA_DIR / "config" / "user-profile.json").read_text())
     except (OSError, ValueError):
         return _VOCAB["profile_fallback"]
+    import institution
     bits = [prof.get("name"), prof.get("title") or prof.get("role"),
-            prof.get("department"), prof.get("institution") or prof.get("university")]
+            prof.get("department"), institution.name_in(prof)]
     return "The user: " + ", ".join(str(b) for b in bits if b) + "."
 
 

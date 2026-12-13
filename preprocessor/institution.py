@@ -186,6 +186,17 @@ def name() -> str:
     return str(block().get("name") or profile().get("university") or "").strip()
 
 
+def name_in(prof: dict) -> str:
+    """The institution's name in a profile the caller already read, for a
+    line that says who the user is: the block's name, an `institution`
+    written as a plain name, else the profile's university; '' when there
+    is none. Never the block itself."""
+    raw = prof.get("institution") if isinstance(prof, dict) else None
+    named = raw.get("name") if isinstance(raw, dict) else raw if isinstance(raw, str) else ""
+    uni = prof.get("university") if isinstance(prof, dict) else ""
+    return str(named or uni or "").strip()
+
+
 def video() -> dict:
     """{"platform": ..., "link": ...}. The link falls back to the profile's
     zoom_link; the platform falls back to Zoom when a zoom_link is set."""
