@@ -35,6 +35,8 @@ The sources:
               run-agent.sh on each run's way out, and by the self-tests): a
               job that failed three times in a row, the weekly release
               tests once
+  calendars   the record of calendars the owner's last calendar read could
+              not read (calendar_reads.py, written by the preprocess)
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -829,11 +831,64 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
     return out
 
 
+# ── calendars that cannot be read ────────────────────────────────────
+# The record the owner's preprocess writes (calendar_reads.py). Its
+# account names come from the resident's space, so the words name only
+# the calendars' kind and count. There is no chat sign-in for a calendar
+# yet, so no Connect button: signing in again is done on the computer.
+
+CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
+CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
+                    "other": "the read failed"}
+CALENDAR_FIX = {
+    "google": "Sign in again: python3 preprocessor/google_calendar_client.py --setup, then --test "
+              "(docs/SETUP.md, Google Calendar).",
+    "outlook": "Sign in again: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
+}
+
+
+def _kinds(rows: list[dict]) -> str:
+    return " and ".join(CALENDAR_KINDS[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in rows))
+
+
+def src_calendars(ctx: Ctx) -> list[Condition]:
+    """The calendars the owner's last calendar read could not read: one
+    warning for them all, since the oldest; the next good read of an
+    account clears it. Each scheduling answer still says so itself."""
+    try:
+        import calendar_reads
+    except ModuleNotFoundError:
+        from preprocessor import calendar_reads
+    rows = calendar_reads.failing(_owner_json(ctx.private / calendar_reads.FILE_NAME) or {})
+    if not rows:
+        return []
+    n, kinds = len(rows), _kinds(rows)
+    line = (f"{_brand.product()} cannot read your {kinds} calendar, so the times it offers may clash "
+            "with meetings on it." if n == 1 else
+            f"{_brand.product()} cannot read {n} of your {kinds} calendars, so the times it offers may "
+            "clash with meetings on them.")
+    signed_out = [r for r in rows if r["reason"] == "sign-in"]
+    if signed_out:
+        todo = f"{_brand.product()} needs you to sign in to {_kinds(signed_out)} again on its computer. " + ASK
+    elif all(r["reason"] == "service" for r in rows):
+        todo = f"Nothing to do. {_brand.product()} tries again on its next calendar read, and this clears then."
+    else:
+        todo = NEEDS_A_LOOK
+    detail = "\n".join(
+        [f"The last calendar read, at {_iso(max(r['last'] for r in rows))}, could not read "
+         f"{n} calendar{'' if n == 1 else 's'} (calendar-reads.json, preprocessor/calendar_reads.py):"]
+        + [f"{CALENDAR_KINDS[r['kind']]} calendar: not read since {_iso(r['since'])}; "
+           f"{CALENDAR_REASONS[r['reason']]}." for r in rows]
+        + [CALENDAR_FIX[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in signed_out)])
+    return [Condition("calendars", "warn", "A calendar cannot be read", line, todo, "", detail,
+                      since=rows[0]["since"])]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("drive", src_drive),
-    ("review", src_review), ("scheduled", src_scheduled),
+    ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
 ]
 
 

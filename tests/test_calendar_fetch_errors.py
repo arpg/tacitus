@@ -192,6 +192,58 @@ def test_unreadable_ea_managed_calendar_is_itself_a_fetch_error():
         sched_engine._load_token_constraints = orig_tokens
 
 
+def test_the_owners_read_notes_each_calendar_it_could_not_read_for_the_status_light():
+    """The read notes each failing account in the owner's record the
+    status light shows (calendar_reads.py); a good read clears it, and the
+    solver's own "no working hours" line is no calendar that failed."""
+    import calendar_reads
+    import status_light
+    orig_all = gcal.get_all_events
+    orig_tokens = sched_engine._load_token_constraints
+    orig_accounts = gcal._get_google_accounts
+    orig_private = os.environ.get("EA_PRIVATE_DIR")
+    private = Path(tempfile.mkdtemp(prefix="ea-test-calreads-"))
+    os.environ["EA_PRIVATE_DIR"] = str(private)
+    journal: list = []
+
+    def fake_all_events(**kw):
+        gcal.LAST_FETCH_ERRORS.clear()
+        gcal.LAST_FETCH_ERRORS.extend(journal)
+        return []
+
+    def light():
+        return status_light.src_calendars(status_light.Ctx(
+            now=0, private=private, logs=private, sentinel_dir=private, boundary_file=private / "x",
+            ea=private, live=private))
+
+    gcal.get_all_events = fake_all_events
+    gcal._get_google_accounts = lambda: []
+    sched_engine._load_token_constraints = _wh_tokens
+    try:
+        preprocess.compute_merged_availability([])
+        assert not (private / calendar_reads.FILE_NAME).exists()  # all read, nothing failed: no file
+        journal[:] = [{"account": "gray.isenberg27@example.com",
+                       "error": "could not build service (auth/token failure)"}]
+        preprocess.compute_merged_availability([])
+        [c] = light()
+        assert c.title == "A calendar cannot be read" and "Google" in c.line
+        journal[:] = []
+        preprocess.compute_merged_availability([])
+        assert light() == []
+        sched_engine._load_token_constraints = lambda a, b: {"instances": [], "has_wh": False}
+        preprocess.compute_merged_availability([])
+        assert [e["account"] for e in preprocess.LAST_CALENDAR_FETCH_ERRORS] == ["ea-managed"]
+        assert light() == []
+    finally:
+        gcal.get_all_events = orig_all
+        gcal._get_google_accounts = orig_accounts
+        sched_engine._load_token_constraints = orig_tokens
+        if orig_private is None:
+            os.environ.pop("EA_PRIVATE_DIR", None)
+        else:
+            os.environ["EA_PRIVATE_DIR"] = orig_private
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0
