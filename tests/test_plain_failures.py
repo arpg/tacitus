@@ -182,6 +182,7 @@ def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
 
 
 def test_a_turn_that_fails_says_so_in_plain_words():
+    bot_source.bind_private_state()
     from preprocessor.chatbot.arms import _codex_fallback_notice
     ns = _ns()
     turn = _fn("handle_message_async")

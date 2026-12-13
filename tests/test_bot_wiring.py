@@ -141,6 +141,7 @@ def test_allowed_tools_build_for_claude_with_and_without_mcp():
 
 
 def test_codex_fallback_notice_names_the_cause_without_showing_raw_details():
+    bot_source.bind_private_state()
     from preprocessor.chatbot.arms import _codex_fallback_notice
 
     notice = _codex_fallback_notice("Permission denied: /private/bot/file")

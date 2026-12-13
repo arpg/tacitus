@@ -13,6 +13,8 @@ import threading
 import time
 from datetime import datetime, timezone
 from preprocessor import atomic_io as _atomic, draft_events as _draft_events
+from preprocessor.chatbot.replies import _note_turn_items
+from preprocessor.chatbot.sched_dialogue import _untrusted_field
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -20,16 +22,14 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "REMOTE_ESCALATIONS", "REMOTE_ESCALATIONS_SEEN", "_ledger_cli",
-    "_note_turn_items", "_resident_text", "_untrusted_field", "handle_message_async",
+    "_resident_text", "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
 REMOTE_ESCALATIONS = None
 REMOTE_ESCALATIONS_SEEN = None
 _ledger_cli = None
-_note_turn_items = None
 _resident_text = None
-_untrusted_field = None
 handle_message_async = None
 
 

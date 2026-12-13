@@ -12202,8 +12202,7 @@ _chatbot.bind(
     _handoffs_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, REMOTE_ESCALATIONS=REMOTE_ESCALATIONS,
     REMOTE_ESCALATIONS_SEEN=REMOTE_ESCALATIONS_SEEN, _ledger_cli=_ledger_cli,
-    _note_turn_items=_note_turn_items, _resident_text=_resident_text,
-    _untrusted_field=_untrusted_field, handle_message_async=handle_message_async,
+    _resident_text=_resident_text, handle_message_async=handle_message_async,
 )
 from preprocessor.chatbot.handoffs import (  # noqa: E402,F401
     REMOTE_ESCALATION_INTERVAL_S, REMOTE_ESCALATION_BATCH_MAX, _CONV_ID_RE, _HANDOFF_TURNS,
