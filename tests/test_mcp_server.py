@@ -361,6 +361,30 @@ def test_stage_reply_makes_a_draft_and_returns_staged(world, session):
     assert mail["verb"] == "create-draft" and "--to=sam@example.org" in mail["argv"]
 
 
+def test_stage_reply_on_a_gmail_install_drafts_in_gmail(world, session):
+    cfg = world["ea"] / "config" / "ea-config.json"
+    before = cfg.read_text()
+    cfg.write_text(json.dumps({"profile": "assistant", "profile_version": 2,
+                               "mail": {"backend": "gmail", "account": "rook@example.com"}}))
+    try:
+        _data(session.call("stage_reply", {"item_id": "t-raw", "body": REPLY_TEXT}))
+        mail = [c for c in _calls(world) if c["script"] == "mail_actions"][-1]
+        assert mail["argv"][:2] == ["--provider=gmail", "--thread-id=conv-fake-1"]
+        _data(session.call("stage_reply", {"to": ["sam@example.org"], "subject": "Shed plan",
+                                           "body": "Here is the plan."}))
+        mail = [c for c in _calls(world) if c["script"] == "mail_actions"][-1]
+        assert mail["verb"] == "create-draft" and mail["argv"][0] == "--provider=gmail"
+    finally:
+        cfg.write_text(before)
+
+
+def test_stage_reply_on_an_outlook_install_is_unchanged(world, session):
+    _data(session.call("stage_reply", {"to": ["sam@example.org"], "subject": "Shed plan",
+                                       "body": "Here is the plan."}))
+    mail = [c for c in _calls(world) if c["script"] == "mail_actions"][-1]
+    assert mail["argv"][0] == "--provider=outlook"
+
+
 def test_stage_event_writes_a_staged_file_for_the_card(world, session):
     state = world["ea"] / "state"
     before = set(state.glob("pending-event.*.json"))

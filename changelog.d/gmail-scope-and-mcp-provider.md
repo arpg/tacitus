@@ -1,0 +1,2 @@
+- **Marking Gmail mail read or unread says what to do when the sign-in lacks label access.** Without the label scope, the verbs now make no call and name the sign-in command with `--labels`, in place of a raw 403.
+- **The MCP server's `stage_reply` drafts in the mail your install reads.** On a Gmail install a new message and a reply both become Gmail drafts; an Outlook install is unchanged.
