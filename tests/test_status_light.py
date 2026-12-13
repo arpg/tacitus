@@ -998,3 +998,34 @@ def test_a_sentinel_run_prints_its_time_on_each_line(tmp_path, monkeypatch, caps
     assert S.cmd_check(as_json=False, force_alert=False) == 1
     line = capsys.readouterr().out.strip()
     assert L._SENTINEL_LINE.match(line) and " PROBLEM cron_heartbeat: stale" in line
+
+
+# ── the weekly release tests ──────────────────────────────────────────
+
+def test_one_failed_release_test_run_shows_a_green_one_clears_and_the_switch_hides(ctx):
+    """The weekly release tests show after one failed run (a weekly job's
+    three would take three weeks), as a warning: they are the maintainer's.
+    A green run clears it; switched off in the owner's evals.json, or with
+    that file failing the owner checks, they never show."""
+    import scheduled_runs
+    scheduled_runs.record("release-tests", 1, error="amber: drafting mean fell 0.90 -> 0.60", now=NOW - 600)
+    [c] = L.src_scheduled(ctx)
+    assert (c.id, c.level, c.title, c.since) == ("scheduled:release-tests", "warn",
+                                                 "Weekly release tests failed", NOW - 600)
+    assert "failed on the last run" in c.line and "amber: drafting mean fell" in c.detail
+    _write(ctx.private / "evals.json", {"release_tests_enabled": False})
+    assert L.src_scheduled(ctx) == []
+    _write(ctx.private / "evals.json", {"release_tests_enabled": True}, mode=0o666)
+    assert L.src_scheduled(ctx) == []
+    _write(ctx.private / "evals.json", {"eval_full_enabled": False})  # the nightly switch is not this one
+    assert [c.id for c in L.src_scheduled(ctx)] == ["scheduled:release-tests"]
+    scheduled_runs.record("release-tests", 0, now=NOW)
+    assert L.src_scheduled(ctx) == []
+
+
+def test_a_self_tests_verdict_is_never_read_as_a_service_that_does_not_answer(ctx):
+    """A case named for a time-out is a verdict, not Outlook's outage."""
+    _runs(ctx, {"nightly-eval": "1 of 19 cases failed; the first: a-timeout-case"})
+    [c] = L.src_scheduled(ctx)
+    assert not c.todo.startswith("Nothing to do. A service")
+

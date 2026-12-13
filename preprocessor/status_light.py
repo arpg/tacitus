@@ -32,8 +32,9 @@ The sources:
   review      the briefing's pre-send check (briefing_review's state file):
               failed on several days in a row
   scheduled   the record of scheduled runs (scheduled_runs.py, written by
-              run-agent.sh on each run's way out): a job that failed three
-              times in a row
+              run-agent.sh on each run's way out, and by the self-tests): a
+              job that failed three times in a row, the weekly release
+              tests once
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -749,39 +750,50 @@ JOB_NAMES = {
     "list-digest": "mailing-list digest",
     "admissions-digest": "admissions digest",
     "nightly-eval": "nightly test of its own answers",
+    "release-tests": "weekly release tests",
 }
 # The prefix of a job's run logs, where it is not the job's name.
 LOG_NAMES = {"nightly-eval": "eval-full"}
+# Where a job keeps each run's report, where it is not a run log.
+JOB_REPORTS = {"release-tests": "Each run's report: release-tests/runs/<run id>.json in the owner's "
+                                "private folder (docs/EVAL.md, Release tests)."}
 # How a job's line ends, where "so it does not do its work" is not what
 # its failure means.
 JOB_AFTER = {
     "nightly-eval": "one of its answers is not the one the test expects",
+    "release-tests": "some of its answers are worse than the tests allow",
 }
+# The light's few words, where "A scheduled job keeps failing" is not what
+# a job's record says (a weekly job shows after one failed run).
+JOB_TITLES = {"release-tests": "Weekly release tests failed"}
 # A job whose failure leaves the owner without his day's work is a problem;
-# a later update, a weekly review, a digest or the self-test (a warning for
+# a later update, a weekly review, a digest or the self-tests (a warning for
 # whoever maintains Tacitus) is a warning. A job not named is a problem.
 JOB_LEVEL = {"afternoon-catchup": "warn", "weekly-audit": "warn", "list-digest": "warn",
-             "admissions-digest": "warn", "nightly-eval": "warn"}
-# The owner's switch for the nightly self-test (tests/evals/eval_gates.py).
+             "admissions-digest": "warn", "nightly-eval": "warn", "release-tests": "warn"}
+# The owner's switches for the self-tests (tests/evals/eval_gates.py): a
+# job switched off there never shows.
 EVALS_FILE = "evals.json"
+JOB_SWITCHES = {"nightly-eval": "eval_full_enabled", "release-tests": "release_tests_enabled"}
 
 
-def _evals_on(ctx: Ctx) -> bool:
-    """The nightly self-test's switch, as tests/evals/eval_gates.py reads
-    it: `eval_full_enabled` in the owner's evals.json, on when the file or
-    the key is absent, off when the file fails the owner checks or does not
-    parse. Off, its record never shows: the test does not run there."""
+def _evals_on(ctx: Ctx, key: str = "eval_full_enabled") -> bool:
+    """A self-test's switch, as tests/evals/eval_gates.py reads it: `key`
+    in the owner's evals.json, on when the file or the key is absent, off
+    when the file fails the owner checks or does not parse. Off, its record
+    never shows: the test does not run there."""
     try:
         doc = _owner_json(ctx.private / EVALS_FILE)
     except Exception:
         return False
-    return doc is None or doc.get("eval_full_enabled", True) is not False
+    return doc is None or doc.get(key, True) is not False
 
 
 def src_scheduled(ctx: Ctx) -> list[Condition]:
-    """Each scheduled job whose last scheduled_runs.FAIL_RUNS runs all
-    failed (the record run-agent.sh keeps); its next clean run clears it.
-    The self-test shows only where its switch is on (_evals_on)."""
+    """Each scheduled job whose last runs all failed (scheduled_runs.fail_runs:
+    three, one for the weekly release tests; the record run-agent.sh and the
+    self-tests keep); its next clean run clears it. A self-test shows only
+    where its switch is on (_evals_on)."""
     try:
         import scheduled_runs
     except ModuleNotFoundError:
@@ -789,27 +801,30 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
     doc = _owner_json(ctx.private / scheduled_runs.FILE_NAME) or {}
     out = []
     for job, e in sorted(scheduled_runs.failing(doc).items()):
-        if job == "nightly-eval" and not _evals_on(ctx):
+        if job in JOB_SWITCHES and not _evals_on(ctx, JOB_SWITCHES[job]):
             continue
         n = int(e.get("fails") or 0)
         name = JOB_NAMES.get(job, "")
         what = f"{_brand.assistant()}'s {name}" if name else f"One of {_brand.assistant()}'s scheduled jobs"
+        failed = "failed on the last run" if n == 1 else f"failed {n} times in a row"
         # A service that does not answer (Outlook's outage, a limit) asks
-        # nothing of the owner, as the breakers' own condition says.
-        service = _error_kind(e.get("error")) != "another error"
+        # nothing of the owner, as the breakers' own condition says. A
+        # self-test's line is its verdict (a case's name), never an error.
+        service = job not in JOB_SWITCHES and _error_kind(e.get("error")) != "another error"
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
-            "A scheduled job keeps failing",
-            f"{what} failed {n} times in a row: {JOB_AFTER[job]}." if job in JOB_AFTER else
-            f"{what} failed {n} times in a row, so it does not do its work.",
+            JOB_TITLES.get(job, "A scheduled job keeps failing"),
+            f"{what} {failed}: {JOB_AFTER[job]}." if job in JOB_AFTER else
+            f"{what} {failed}, so it does not do its work.",
             "Nothing to do. A service it uses is not answering, and it tries again on its next run."
             if service else
             "It clears by itself once a run works. If it does not, it needs a look on "
             f"{_brand.product()}'s computer. " + ASK, "",
-            f"Job {job}: {n} failed runs in a row since {_iso(_ts(e.get('since')))}; the last at "
-            f"{_iso(_ts(e.get('last_run')))}, exit status {int(e.get('rc') or 0)}.\n"
+            f"Job {job}: {n} failed run{'' if n == 1 else 's'} in a row since {_iso(_ts(e.get('since')))}; "
+            f"the last at {_iso(_ts(e.get('last_run')))}, exit status {int(e.get('rc') or 0)}.\n"
             f"Its last error line: {_plain(e.get('error'), scheduled_runs.ERROR_CHARS) or 'none kept'}\n"
-            f"Each run's log: {LOG_NAMES.get(job, job)}-<date>-<time>.log in the owner's log folder.",
+            + JOB_REPORTS.get(job, f"Each run's log: {LOG_NAMES.get(job, job)}-<date>-<time>.log in the "
+                                   "owner's log folder."),
             since=_ts(e.get("since"))))
     return out
 
