@@ -253,11 +253,9 @@ def _quantile(values: list[float], q: float) -> float | None:
 
 
 def _user_addresses() -> set[str]:
-    try:
-        import mail_tagger
-        return mail_tagger._user_addresses()
-    except Exception:
-        return set()
+    """The user's own addresses (institution.owner_addresses)."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _profile_line() -> str:

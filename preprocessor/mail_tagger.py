@@ -248,19 +248,9 @@ def is_tagged(msg: dict) -> bool:
 
 
 def _user_addresses() -> set[str]:
-    out = set()
-    try:
-        prof = json.loads((EA_DIR / "config" / "user-profile.json").read_text())
-        for k in ("email", "secondary_email", "gmail", "personal_email"):
-            v = prof.get(k)
-            if isinstance(v, str) and "@" in v:
-                out.add(v.strip().lower())
-        for v in prof.get("aliases") or []:
-            if isinstance(v, str) and "@" in v:
-                out.add(v.strip().lower())
-    except (OSError, ValueError):
-        pass
-    return out
+    """The user's own addresses (institution.owner_addresses)."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _profile_line() -> str:

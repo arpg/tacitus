@@ -1555,7 +1555,8 @@ missing one is `missing` and a failing one `failed` (one stderr line, no
 content): the ledger's senders, the thread briefs' senders and record names,
 the people table and its aliases, `project_people`, `project_messages`, the
 case counterparts and their aliases, the style store; and, owner-side, the
-owner's addresses (both profile readers, with how far they disagree), the
+owner's addresses (`institution.owner_addresses`, read through the mail
+tagger's and the admissions filter's names, with how far they disagree), the
 engaged list, the mail records (sender, sender's name and participants;
 streamed, no other field kept) and the Teams read in the briefing data.
 Every SQLite source opens read-only (`ledger.guarded_connect`, `query_only`).
@@ -2099,7 +2100,9 @@ resident's, so an owner's own checkout never loads it. `build_claude_md`
 appends the rendered copy only for a run that does not load
 `CLAUDE.local.md` itself. Institution values in
 code come from the profile's `institution` block through
-`preprocessor/institution.py`; the directory under `config/examples/` is
+`preprocessor/institution.py`, and so does the one answer to which
+addresses are the user's own (`owner_addresses`, every address key of the
+profile); the directory under `config/examples/` is
 the worked example for one institution. Dated evidence behind the rules lives in
 `docs/ea/incidents.md`.
 

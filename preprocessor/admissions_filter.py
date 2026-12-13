@@ -303,17 +303,12 @@ def is_internal(addr: str) -> bool:
 
 
 def _user_addresses() -> set[str]:
-    out = set()
+    """The user's own addresses (institution.owner_addresses)."""
     try:
-        prof = json.loads(PROFILE_FILE.read_text())
-        for k in ("email", "alt_emails", "aliases"):
-            v = prof.get(k)
-            for a in ([v] if isinstance(v, str) else (v or [])):
-                if a:
-                    out.add(str(a).strip().lower())
-    except (OSError, ValueError):
-        pass
-    return out
+        import institution
+    except ImportError:
+        from preprocessor import institution
+    return institution.owner_addresses()
 
 
 def _known_contacts(db: Path | None = None) -> tuple[set[str], set[str]]:

@@ -102,10 +102,6 @@ def _mod(name: str):
         return importlib.import_module(f"preprocessor.{name}")
 
 
-def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
-
-
 def horizon_days() -> int:
     """Days ahead a lookup reads (preferences setting `calendar.days_ahead`)."""
     try:
@@ -136,23 +132,6 @@ def _utc(value) -> datetime | None:
 
 def _iso(d: datetime) -> str:
     return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def owner_addresses() -> set[str]:
-    """The owner's own addresses (user-profile.json): never someone he meets."""
-    out = set()
-    try:
-        prof = json.loads((_ea_dir() / "config" / "user-profile.json").read_text())
-    except (OSError, ValueError):
-        return out
-    for k in ("email", "secondary_email", "gmail", "personal_email"):
-        v = prof.get(k)
-        if isinstance(v, str) and "@" in v:
-            out.add(v.strip().lower())
-    for v in prof.get("aliases") or []:
-        if isinstance(v, str) and "@" in v:
-            out.add(v.strip().lower())
-    return out
 
 
 # ── the events, as one shape ─────────────────────────────────────────
@@ -216,7 +195,7 @@ class LiveCalendars:
 
     def read(self, start: datetime, end: datetime) -> tuple[list[dict], list[str], list[str]]:
         """(events, calendars read, calendars that could not be read)."""
-        me = owner_addresses()
+        me = _mod("institution").owner_addresses()   # never someone he meets
         events, read, unread = [], [], []
         try:
             graph = _mod("graph_client")
@@ -253,7 +232,7 @@ class LiveCalendars:
     def get(self, calendar: str, event_id: str) -> dict | None:
         """One event by id; None when the calendar says it is gone (404,
         410); raises when the read fails otherwise."""
-        me = owner_addresses()
+        me = _mod("institution").owner_addresses()   # never someone he meets
         if calendar == OUTLOOK:
             graph = _mod("graph_client")
             try:

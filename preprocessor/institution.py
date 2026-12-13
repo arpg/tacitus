@@ -62,6 +62,34 @@ def block() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# The profile keys that hold an address of the user's own, each a string or
+# a list of strings.
+OWNER_ADDRESS_KEYS = ("email", "secondary_email", "work_email", "personal_email", "gmail",
+                      "alt_emails", "aliases", "gmail_accounts")
+
+
+def owner_addresses(prof: dict | None = None) -> set[str]:
+    """The user's own mail addresses, lowercased: every string with an '@'
+    under OWNER_ADDRESS_KEYS. The one answer every lane takes to "is this
+    address the user's": his own reply in a thread (closures), a sender
+    who is him (the tagger, the keep rules, the admissions filter), a guest
+    he never meets (calendar people), his own acceptance of a time.
+
+    `prof` is a profile the caller already read (the scheduling acceptance
+    pass reads it with the resident's access); else user-profile.json, read
+    as every other reader here reads it. A profile the owner holds is read
+    here instead."""
+    data = profile() if prof is None else prof if isinstance(prof, dict) else {}
+    out: set[str] = set()
+    for key in OWNER_ADDRESS_KEYS:
+        value = data.get(key)
+        items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+        for item in items:
+            if isinstance(item, str) and "@" in item:
+                out.add(item.strip().lower())
+    return out
+
+
 def _clean_domain(value: str) -> str:
     return str(value or "").strip().lower().lstrip("@")
 
