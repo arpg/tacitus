@@ -8209,37 +8209,19 @@ from preprocessor.chatbot.file_drop import (  # noqa: E402,F401
 # ── preprocessor/chatbot/transcripts.py ───────────────────────────────────
 # Meeting transcripts from a watched folder (docs/transcripts.md): the event
 # sweeper's minute runs the owner's pass (transcripts_tick) and posts its
-# cards; Import and Skip come here, from the owner only, one press per card.
+# cards; the part handles Import and Skip, from the owner only, one press
+# per card.
 from preprocessor.chatbot import transcripts as _transcripts_part  # noqa: E402
 _chatbot.bind(
     _transcripts_part,
-    CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, handle_message_async=handle_message_async,
+    CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, _claim_plugin_card=_claim_plugin_card,
+    handle_message_async=handle_message_async,
 )
 from preprocessor.chatbot.transcripts import (  # noqa: E402,F401
     TRANSCRIPTS_USER, TRANSCRIPTS_BUSY, _TRANSCRIPTS_PASS, transcripts_tick, _transcripts_pass,
     transcripts_card, transcripts_post, _transcripts_value, transcripts_press, _transcripts_act,
-    _transcripts_after, transcripts_upload_turn,
+    _transcripts_after, transcripts_upload_turn, on_transcript_import, on_transcript_skip,
 )
-
-
-@app.action("transcript_import")
-def on_transcript_import(ev: "_chat.ActionEvent"):
-    if not _verify_button_user(ev) or not _claim_plugin_card(ev):
-        return
-    try:
-        transcripts_press(ev, "import")
-    except Exception as e:
-        log.warning(f"transcript_import failed: {e}")
-
-
-@app.action("transcript_skip")
-def on_transcript_skip(ev: "_chat.ActionEvent"):
-    if not _verify_button_user(ev) or not _claim_plugin_card(ev):
-        return
-    try:
-        transcripts_press(ev, "skip")
-    except Exception as e:
-        log.warning(f"transcript_skip failed: {e}")
 
 
 # ── Moved to preprocessor/chatbot/doc_review_watch.py ─────────────────────

@@ -14,7 +14,7 @@ and stages what the bot posts. This part is the bot's hook into it:
     its line and files each transcript there. A post the chat does not
     take is staged again for the next minute (transcript_watch.restage_post),
     as its file is never offered again;
-  - transcripts_press(ev, which), from the bot's Import and Skip handlers,
+  - transcripts_press(ev, which), from the Import and Skip handlers below,
     after they checked the owner and claimed the card: transcript_watch.act
     with the card's conversation, in a worker; the buttons give way to the
     press's status line, and a failure is said in the card's thread.
@@ -26,9 +26,10 @@ receipt. Where that path is missing the press hands the files back as
 uploads, and they get a turn in the card's thread with the upload lines a
 chat upload carries.
 
-New code, not a move (docs/dev/bot-split.md). The bot calls
-transcripts_tick from its sweep and transcripts_press from its two
-@app.action handlers; it binds what this part reads of its own objects.
+New code, not a move (docs/dev/bot-split.md), but for the @app.action
+handlers of Import and Skip at its end, moved here unchanged from the bot.
+The bot calls transcripts_tick from its sweep and binds what this part
+reads of its own objects.
 """
 import json
 import logging
@@ -36,17 +37,20 @@ import threading
 
 import transcript_watch as _tw
 from preprocessor import chat as _chat
+from preprocessor.chatbot import app
 from preprocessor.chatbot.cards import _post_card
 from preprocessor.chatbot.turns import _active_lock, _active_threads
+from preprocessor.chatbot.send import _verify_button_user
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
-BOUND = ("CHANNEL_ID", "FRONTEND", "handle_message_async")
+BOUND = ("CHANNEL_ID", "FRONTEND", "_claim_plugin_card", "handle_message_async")
 CHANNEL_ID = None
 FRONTEND = None
+_claim_plugin_card = None
 handle_message_async = None
 
 # The dispatch's user for an upload turn, as other automated turns name theirs.
@@ -181,3 +185,23 @@ def transcripts_upload_turn(channel: str, thread: str, files: list) -> None:
     threading.Thread(target=handle_message_async,
                      args=(channel, thread, ts, _tw.upload_turn_text(files), TRANSCRIPTS_USER, True),
                      daemon=True).start()
+
+
+@app.action("transcript_import")
+def on_transcript_import(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev) or not _claim_plugin_card(ev):
+        return
+    try:
+        transcripts_press(ev, "import")
+    except Exception as e:
+        log.warning(f"transcript_import failed: {e}")
+
+
+@app.action("transcript_skip")
+def on_transcript_skip(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev) or not _claim_plugin_card(ev):
+        return
+    try:
+        transcripts_press(ev, "skip")
+    except Exception as e:
+        log.warning(f"transcript_skip failed: {e}")
