@@ -17,6 +17,7 @@ from preprocessor.chatbot.cards import _card_ref, _post_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.send import _verify_button_user
 from preprocessor.chatbot.close_cards import _home_push, _one_list
+from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -25,15 +26,13 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "FRONTEND", "OWNER_USER_ID", "_CARDS", "_item_conversation", "_keep_item_conversation",
-    "_replace_buttons_with_status", "_resolve_dm_channel", "_strip_slack_markup",
-    "handle_message_async",
+    "_resolve_dm_channel", "_strip_slack_markup", "handle_message_async",
 )
 FRONTEND = None
 OWNER_USER_ID = None
 _CARDS = None
 _item_conversation = None
 _keep_item_conversation = None
-_replace_buttons_with_status = None
 _resolve_dm_channel = None
 _strip_slack_markup = None
 handle_message_async = None

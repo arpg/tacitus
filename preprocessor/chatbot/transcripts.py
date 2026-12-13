@@ -38,15 +38,15 @@ import transcript_watch as _tw
 from preprocessor import chat as _chat
 from preprocessor.chatbot.cards import _post_card
 from preprocessor.chatbot.turns import _active_lock, _active_threads
+from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
-BOUND = ("CHANNEL_ID", "FRONTEND", "_replace_buttons_with_status", "handle_message_async")
+BOUND = ("CHANNEL_ID", "FRONTEND", "handle_message_async")
 CHANNEL_ID = None
 FRONTEND = None
-_replace_buttons_with_status = None
 handle_message_async = None
 
 # The dispatch's user for an upload turn, as other automated turns name theirs.

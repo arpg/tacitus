@@ -27,6 +27,10 @@ from preprocessor.chatbot.send import _verify_button_user
 from preprocessor.chatbot.close_cards import (
     CLOSE_PROPOSAL_CHECK_S, _home_push, _ledger_cli, _one_list, _proposal_mail_links,
 )
+from preprocessor.chatbot.drafts import (
+    _LEDGER_OPEN_STATUSES, _draft_confirmation_state, _load_draft_confirms,
+    _mark_draft_confirmation, _replace_buttons_with_status,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -35,11 +39,9 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_CARDS", "_CARDS_HERE", "_GMAIL_ACCOUNT",
-    "_LEDGER_OPEN_STATUSES", "_build_send_confirmation", "_draft_confirmation_state",
-    "_graph_json", "_handled_delete_draft", "_item_context", "_load_draft_confirms",
-    "_mark_draft_confirmation", "_open_project_channel", "_post_send_confirmation",
-    "_replace_buttons_with_status", "_reply_after_run", "_resolve_dm_channel", "_rooms_on",
-    "handle_message_async",
+    "_build_send_confirmation", "_graph_json", "_handled_delete_draft", "_item_context",
+    "_open_project_channel", "_post_send_confirmation", "_reply_after_run", "_resolve_dm_channel",
+    "_rooms_on", "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -47,17 +49,12 @@ OWNER_USER_ID = None
 _CARDS = None
 _CARDS_HERE = None
 _GMAIL_ACCOUNT = None
-_LEDGER_OPEN_STATUSES = None
 _build_send_confirmation = None
-_draft_confirmation_state = None
 _graph_json = None
 _handled_delete_draft = None
 _item_context = None
-_load_draft_confirms = None
-_mark_draft_confirmation = None
 _open_project_channel = None
 _post_send_confirmation = None
-_replace_buttons_with_status = None
 _reply_after_run = None
 _resolve_dm_channel = None
 _rooms_on = None

@@ -20,6 +20,7 @@ from preprocessor.chatbot.turns import _active_dispatches, _dispatch_lock
 from preprocessor.chatbot.cards import _post_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.send import _verify_button_user
+from preprocessor.chatbot.drafts import _LEDGER_OPEN_STATUSES, _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -27,17 +28,15 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "FRONTEND", "SCRIPT_DIR", "_CARDS", "_GMAIL_ACCOUNT", "_LEDGER_OPEN_STATUSES", "_graph_json",
-    "_quick_corrected", "_replace_buttons_with_status", "_resolve_dm_channel",
+    "FRONTEND", "SCRIPT_DIR", "_CARDS", "_GMAIL_ACCOUNT", "_graph_json", "_quick_corrected",
+    "_resolve_dm_channel",
 )
 FRONTEND = None
 SCRIPT_DIR = None
 _CARDS = None
 _GMAIL_ACCOUNT = None
-_LEDGER_OPEN_STATUSES = None
 _graph_json = None
 _quick_corrected = None
-_replace_buttons_with_status = None
 _resolve_dm_channel = None
 
 

@@ -21,6 +21,7 @@ from preprocessor.chatbot.event_cards import _load_button_payloads, _post_event_
 from preprocessor.chatbot.send import (
     _card_value, _reject_if_stale_confirmation, _verify_button_user,
 )
+from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -28,8 +29,8 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCHED_PROACTIVE_QUEUE", "_CARDS",
-    "_USER_FIRST_NAME", "_graph_json", "_post_staged_action", "_replace_buttons_with_status",
-    "_resident_text", "handle_message_async",
+    "_USER_FIRST_NAME", "_graph_json", "_post_staged_action", "_resident_text",
+    "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -39,7 +40,6 @@ _CARDS = None
 _USER_FIRST_NAME = None
 _graph_json = None
 _post_staged_action = None
-_replace_buttons_with_status = None
 _resident_text = None
 handle_message_async = None
 

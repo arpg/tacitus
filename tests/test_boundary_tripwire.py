@@ -298,6 +298,8 @@ UNLISTED = {
                                        "Home's notes, in the owner-private directory (_private_state)",
     "preprocessor/chatbot/sched_dialogue.py": "its one atomic write is the scheduling dialogue's seen list, "
                                               "in the owner-private directory (_private_state)",
+    "preprocessor/chatbot/drafts.py": "its one atomic write is the draft-confirmation registry, in the "
+                                      "owner-private directory (_private_state)",
     "preprocessor/chatbot/event_cards.py": "its atomic writes are the button payloads and the guestless "
                                            "events' record, in the owner-private directory (_private_state)",
     "preprocessor/chatbot/close_cards.py": "its atomic writes are the close cards' batches and the Home "

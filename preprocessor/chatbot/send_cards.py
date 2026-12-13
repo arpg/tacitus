@@ -20,30 +20,27 @@ from preprocessor.chatbot.cards import (
 )
 from preprocessor.chatbot.replies import _reply_taps_only
 from preprocessor.chatbot.send import _format_send_after
+from preprocessor.chatbot.drafts import (
+    _draft_confirmation_state, _load_draft_confirms, _note_draft_confirmation,
+    _send_error_is_missing, _set_draft_fingerprint,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
-    "FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS",
-    "_draft_confirmation_state", "_fetch_draft_body", "_load_draft_confirms",
-    "_note_draft_confirmation", "_run_post_draft_hook", "_scheduling_preflight",
-    "_send_error_is_missing", "_set_draft_fingerprint",
+    "FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS", "_fetch_draft_body",
+    "_run_post_draft_hook", "_scheduling_preflight",
 )
 FRONTEND = None
 OWNER_USER_ID = None
 SCRIPT_DIR = None
 _GMAIL_ACCOUNT = None
 _PS = None
-_draft_confirmation_state = None
 _fetch_draft_body = None
-_load_draft_confirms = None
-_note_draft_confirmation = None
 _run_post_draft_hook = None
 _scheduling_preflight = None
-_send_error_is_missing = None
-_set_draft_fingerprint = None
 
 
 # An error from Microsoft Graph or Gmail, as their clients word it, carries

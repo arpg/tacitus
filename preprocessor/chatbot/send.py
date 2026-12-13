@@ -20,6 +20,12 @@ from preprocessor.chatbot.cards import (
     _card_summary, _draft_sendable, _long_body_refusal, _mail_client_name, _schedule_card,
     _send_card,
 )
+from preprocessor.chatbot.drafts import (
+    _claim_draft_for_send, _close_ledger_for_draft, _draft_confirmation_state,
+    _file_admissions_after_send, _load_draft_confirms, _mark_draft_confirmation,
+    _note_draft_confirmation, _note_draft_sent, _post_result, _replace_buttons_with_status,
+    _send_error_is_missing, _with_closed,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -28,14 +34,11 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "FRONTEND", "OWNER_USER_ID", "REPEAT_KEYS", "SCRIPT_DIR", "_CARDS",
-    "_build_send_confirmation", "_calendar_name", "_cards_in_thread", "_claim_draft_for_send",
-    "_close_ledger_for_draft", "_draft_account", "_draft_confirmation_state",
-    "_draft_still_unsent", "_fetch_draft_body", "_file_admissions_after_send",
-    "_hold_offered_times", "_load_draft_confirms", "_mark_draft_confirmation",
-    "_note_draft_confirmation", "_note_draft_sent", "_offer_invite", "_owner_sent_in_thread",
-    "_plain_error", "_post_result", "_post_schedule_send_confirmation", "_post_send_confirmation",
-    "_preflight_error_lines", "_release_holds_under", "_remote_llm_note",
-    "_replace_buttons_with_status", "_send_error_is_missing", "_with_closed",
+    "_build_send_confirmation", "_calendar_name", "_cards_in_thread", "_draft_account",
+    "_draft_still_unsent", "_fetch_draft_body", "_hold_offered_times", "_offer_invite",
+    "_owner_sent_in_thread", "_plain_error", "_post_schedule_send_confirmation",
+    "_post_send_confirmation", "_preflight_error_lines", "_release_holds_under",
+    "_remote_llm_note",
 )
 FRONTEND = None
 OWNER_USER_ID = None
@@ -45,30 +48,18 @@ _CARDS = None
 _build_send_confirmation = None
 _calendar_name = None
 _cards_in_thread = None
-_claim_draft_for_send = None
-_close_ledger_for_draft = None
 _draft_account = None
-_draft_confirmation_state = None
 _draft_still_unsent = None
 _fetch_draft_body = None
-_file_admissions_after_send = None
 _hold_offered_times = None
-_load_draft_confirms = None
-_mark_draft_confirmation = None
-_note_draft_confirmation = None
-_note_draft_sent = None
 _offer_invite = None
 _owner_sent_in_thread = None
 _plain_error = None
-_post_result = None
 _post_schedule_send_confirmation = None
 _post_send_confirmation = None
 _preflight_error_lines = None
 _release_holds_under = None
 _remote_llm_note = None
-_replace_buttons_with_status = None
-_send_error_is_missing = None
-_with_closed = None
 
 
 _CHANGED_DRAFT_NOTE = (":pencil2: This draft changed after the card was posted, so "
