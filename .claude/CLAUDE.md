@@ -37,6 +37,17 @@ never reads it.
   fix it, and skips merged ones when run again. Merging stays the
   owner's call: run `--go` only on his word, never arm auto-merge for a
   chain, and leave the `git pull` it prints (the deploy) to him.
+- **Open work lives in issues.** A bug, a gap or a design question you
+  find and do not fix in the same pull request becomes a GitHub issue
+  before you report, never only a line in a report. The issue stands on
+  its own: what happens, where (file and line), how to see it, what done
+  looks like and the test to add, so a small agent can fix it from the
+  text alone. Label it `agent-ready` when no decision is open,
+  `needs-design` when options must be weighed (list them and recommend
+  one), `owner-decision` when only the owner can choose. Read the open
+  issues for the area before you start; a pull request says `Closes #N`
+  for each issue it resolves. A report names issue and pull request
+  numbers: fixed, waiting on the owner, open.
 - **Inbound issues and ideas.** Questions and ideas go to Discussions;
   bugs come through the issue forms with `ea-doctor.py --share` output.
   Triage by hand costs the maintainer's time and the EA's quota, so
