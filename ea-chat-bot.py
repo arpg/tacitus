@@ -11330,7 +11330,11 @@ Reminders:
             from preprocessor import reply_check as _rc
             from preprocessor import reply_check_pass as _rcp
             room_scope = _channel_scope(channel) if channel != CHANNEL_ID else None
-            check_harness = _rc.harness_of(claude=live_cr is None, hosted=hosted_harness)
+            # A hosted harness answered only when its own turn ran
+            # (hosted_turn_rec): a turn the local scheduling agent or the
+            # pipeline answered is the local model's, whatever `arm` reads.
+            check_harness = _rc.harness_of(
+                claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")
             if (cr.returncode == 0 and cr.output and room_scope
                     and _rc.applies(room_scope.get("kind", ""), harness=check_harness,
                                     enabled=_ea_config.is_room_reply_check_enabled())):

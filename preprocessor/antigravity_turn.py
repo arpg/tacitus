@@ -162,10 +162,15 @@ def run_check(prompt: str, *, run_id: str, env: dict | None = None) -> dict:
     return run_turn(prompt, run_id=run_id, env=env, timeout=SECOND_PASS_TIMEOUT_S, check=True)
 
 
+# The probe's reply. Not an EA_ name: scripts/env_table.py reads every
+# EA_ name in the code as a setting.
+PROBE_REPLY = "AGY_PROBE_OK"
+
+
 def main() -> int:
-    record = run_turn("Reply with exactly EA_AGY_OK. Do not use any tools.",
+    record = run_turn(f"Reply with exactly {PROBE_REPLY}. Do not use any tools.",
                       run_id="antigravity-probe", timeout=25, probe=True)
-    ok = (record.get("output") == "EA_AGY_OK" and not record.get("harness_error")
+    ok = (record.get("output") == PROBE_REPLY and not record.get("harness_error")
           and not record.get("started_work"))
     print(json.dumps({"ok": ok, "detail": record.get("harness_error") or ("ready" if ok else "unexpected reply")}))
     return 0 if ok else 1

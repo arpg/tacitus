@@ -962,7 +962,15 @@ def test_room_reply_check_verifies_before_it_posts():
     # logged; the first pass's staged cards held through the pass and
     # posted at the claim, or at the end of the turn
     hm = _fn_body("handle_message_async")
-    assert "check_harness = _rc.harness_of(claude=live_cr is None, hosted=hosted_harness)" in hm
+    # the harness that answered: a hosted one only when its own turn ran, so
+    # a turn the local agent or the pipeline answered stays the local
+    # model's (no second pass), whatever the arm reads by then
+    assert ("check_harness = _rc.harness_of(\n"
+            '                claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")'
+            ) in hm
+    assert hm.count("hosted_turn_rec = None") == 1 and hm.count("live_cr, hosted_turn_rec = harness_turn(") == 1
+    import reply_check as rc
+    assert rc.harness_of(claude=False, hosted="") == "local"
     assert '_rc.applies(room_scope.get("kind", ""), harness=check_harness,' in hm
     assert "_ea_config.is_room_reply_check_enabled()" in hm
     assert "done = _rcp.examine(" in hm and "reply=response, tool_calls=cr.tool_calls" in hm
