@@ -287,6 +287,12 @@ EA user's copy alone ("deploy skipped: managed by the updater").
     skills and `CLAUDE.md` included, until it restarts. The release before
     stays on disk as `previous` for the same reason. The idle wait in
     step 7 is what makes the restart free.
+    After the health gate passes, the updater also restarts the owner's
+    user units `ea-tool-gateway` and `ea-dashboard`, each only when it is
+    loaded and active (`systemctl --user`, with `XDG_RUNTIME_DIR` set when
+    unset). Both run `preprocessor/` from the live tree. An absent or
+    stopped unit is left alone, and a failed restart is one warning line
+    in the update's status, never a rollback. macOS has neither unit.
 11. **Health gate, 60 seconds.** The service is active with the same main
     process throughout, its log (`~/.ea-private/logs/slack-bot.log`, and
     the journal or the launchd log) shows the chat frontend connected and,
