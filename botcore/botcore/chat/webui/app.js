@@ -1835,12 +1835,12 @@ function renderHome(box) {
   if (lens) { lensHome(box, x, lens); return; }
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
   const rows = withActed(x.left, 'left'), marked = rows.filter(pushNamed);
-  if (marked.some((it) => rows.indexOf(it) >= FOLD_AT)) S.listAll = true; // a row a push named is never under the fold
+  if ([...marked, rows.find((it) => refOf(it) === S.item)].some((it) => it && rows.indexOf(it) >= FOLD_AT)) S.listAll = true; // a row a push named, or the one open, is never under the fold
   const cut = S.listAll || rows.length <= FOLD_AT + 2 ? rows.length : FOLD_AT;
   const main = [h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)), // over chat where docked
     S.named && !marked.length ? h('p', { class: 'h-quiet h-gone-named', role: 'status' }, 'What that notification named is off your list now.') : null,
     rows.length ? h('ul', { class: 'h-items', 'aria-label': 'Today' }, rows.slice(0, cut).map(homeItem)) : null,
-    rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more', 'aria-expanded': 'false',
+    rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more',
       onclick: () => { S.listAll = true; renderThreads(); } }, `Show ${rows.length - cut} more`) : null)];
   const folds = [];
   const fold = (cls, head, ...kids) => folds.push(h('details', { class: `h-card ${cls}`, open: was(cls) }, h('summary', {}, head), ...kids));
@@ -5173,18 +5173,25 @@ async function openStatus() {
 const lasted = (s) => { const [n, unit] = s < 3600 ? [Math.max(1, Math.round(s / 60)), 'minute'] : s < 172800 ? [Math.round(s / 3600), 'hour'] : [Math.round(s / 86400), 'day'];
   return `${n} ${unit}${n === 1 ? '' : 's'}`; };
 // An entry's times and end in plain words: since when and still so, how long it lasted and how it ended, or a report's time.
+// An entry's times as one true sequence: since when, each time it cleared and came back (`cleared`, the server's record of
+// each return; a record from before it says the return alone), then still so, or how long it lasted and that it cleared.
 function histWhen(e) {
   if (e.how === 'event') return when(e.until);
-  if (!e.until) return `Since ${when(e.since)}. Still so after ${lasted(Date.now() / 1000 - e.since)}.`;
+  const backs = (e.changes || []).filter((x) => x.what === 'back');
+  const gap = (x) => (x.cleared ? `cleared at ${when(x.cleared)} and came back at ${when(x.at)}` : `cleared and came back at ${when(x.at)}`);
+  const gaps = !backs.length ? '' : backs.length > 2
+    ? ` It cleared and came back ${backs.length} times; the last time it ${gap(backs[backs.length - 1])}.`
+    : ` It ${backs.map(gap).join(', then ')}.`;
+  if (!e.until) return `Since ${when(e.since)}.${gaps} Still so after ${lasted(Date.now() / 1000 - e.since)}.`;
   if (e.how === 'read') return `${when(e.since)}. You marked it seen ${when(e.until)}.`;
-  return `${e.since ? `${when(e.since)} to ${when(e.until)}, ${lasted(e.until - e.since)}` : when(e.until)}. It cleared.`;
+  return `${e.since ? `${when(e.since)} to ${when(e.until)}, ${lasted(e.until - e.since)}` : when(e.until)}.${gaps} It cleared${backs.length ? ' again' : ''}.`;
 }
-const changeWords = (x) => `${when(x.at)}: ${x.what === 'back' ? 'it came back' : `changed to ${x.title}`}`;
+const changeWords = (x) => `${when(x.at)}: changed to ${x.title}`; // a return is in the entry's own line (histWhen)
 
 function histItem(e, wasOpen) {
   const li = h('li', { class: `hist${e.until ? ' past' : ''}`, 'data-key': e.key }, badge(e.level),
     h('div', {}, h('strong', {}, e.title), h('p', { class: 's-key' }, histWhen(e)), e.how === 'event' && e.line ? h('p', {}, e.line) : null,
-      ...(e.changes || []).slice(-3).map((x) => h('p', { class: 's-key' }, changeWords(x)))));
+      ...(e.changes || []).filter((x) => x.what !== 'back').slice(-3).map((x) => h('p', { class: 's-key' }, changeWords(x)))));
   if (e.details && S.light.details) {
     const d = h('details', { 'data-id': e.key }, h('summary', {}, 'Details'), h('div', { class: 'cond-more' }));
     d.addEventListener('toggle', () => { if (d.open) loadDetails({ id: e.key }, d); });

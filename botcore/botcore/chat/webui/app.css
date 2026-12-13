@@ -1159,11 +1159,11 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-list-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 14px; }
 .h-list > .h-items { gap: 0; }
 .h-list .h-block { border-width: 1px 0 0 6px; border-radius: 0; box-shadow: none; }
-.h-list .h-block.has-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.h-list .h-block > .h-acts { grid-column: 1 / -1; padding: 0 12px 8px; }
-.h-list .h-acts .btn { padding: 4px 12px; font-size: 14px; }
-.h-list .h-item { gap: 1px; padding: 7px 4px 7px 12px; }
-.h-list .h-item .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+:is(.h-list, .h-peek) .h-block.has-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+:is(.h-list, .h-peek) .h-block > .h-acts { grid-column: 1 / -1; padding: 0 12px 8px; }
+:is(.h-list, .h-peek) .h-acts .btn { padding: 4px 12px; font-size: 14px; }
+:is(.h-list, .h-peek) .h-item { gap: 1px; padding: 7px 4px 7px 12px; }
+:is(.h-list, .h-peek) .h-item .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
 .h-why { display: flex; align-items: baseline; gap: 4px 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .h-why > * { flex: none; } .h-why > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .h-reason { color: var(--muted); font-size: 13px; }

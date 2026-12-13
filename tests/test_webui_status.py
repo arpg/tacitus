@@ -11,6 +11,7 @@ is in tests/test_status_light.py; the fixtures are tests/webui_browser.py's.
 Made-up data only."""
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -47,7 +48,8 @@ HISTORY = [
      "how": "event", "changes": [], "details": True},
     {"key": f"sentinel:cron_heartbeat@{int(NOW - 7200 - 3600)}", "id": "sentinel:cron_heartbeat", "level": "problem",
      "title": "Scheduled work stopped", "line": "", "since": NOW - 10800, "until": NOW - 3600, "how": "fixed",
-     "changes": [{"at": NOW - 7200, "what": "back", "level": "problem", "title": "Scheduled work stopped"}]},
+     "changes": [{"at": NOW - 7200, "what": "back", "level": "problem", "title": "Scheduled work stopped",
+                  "cleared": NOW - 7500}]},
 ]
 CLEARED = HISTORY[1:]
 
@@ -183,8 +185,17 @@ def test_the_history_says_what_since_when_how_long_and_how_it_ended(app):
     expect(items.nth(1).locator(".lv-info")).to_have_count(1)
     items.nth(1).locator("summary").click()
     expect(items.nth(1).locator("pre").first).to_have_text("Reconcile: 12 rows in 3 groups.")
-    expect(items.nth(2)).to_contain_text("2 hours. It cleared.")
-    expect(items.nth(2)).to_contain_text("it came back")
+    # one true sequence: since when, when it cleared and came back, how long, that it cleared again
+    expect(items.nth(2).locator(".s-key").first).to_have_text(re.compile(
+        r"^\S+ \S+ to \S+ \S+, 2 hours\. It cleared at \S+ \S+ and came back at \S+ \S+\. It cleared again\.$"))
+    expect(items.nth(2)).not_to_contain_text("it came back")  # no line of its own beside it
+    # a server from before the record of a clear: the return alone; three or more: how many, and the last
+    old = f"histWhen({{since: {NOW - 10800}, changes: [{{what: 'back', at: {NOW - 7200}}}]}})"
+    wait_for(lambda: re.fullmatch(r"Since \S+ \S+\. It cleared and came back at \S+ \S+\. Still so after 3 hours\.",
+                                  page.evaluate(old)) is not None)
+    many = (f"histWhen({{since: {NOW - 10800}, changes: [1, 2, 3].map((i) => ({{what: 'back', "
+            f"at: {NOW - 7200} + i * 600, cleared: {NOW - 7500} + i * 600}}))}})")
+    wait_for(lambda: "It cleared and came back 3 times; the last time it cleared at" in page.evaluate(many))
     expect(items.nth(2).locator("details")).to_have_count(0)  # nothing more to read
     expect(items.nth(2)).to_have_class("hist past")
     assert not errors, errors

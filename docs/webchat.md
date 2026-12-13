@@ -672,7 +672,12 @@ entries (`HISTORY_MAX`, the open ones always kept), newest first:
   alert that stays the same is one entry whose line grows, not an alert
   every few hours; the recovery ends it.
 - *A flap is one entry.* A condition back within 30 minutes of its end
-  (`REOPEN_S`) continues its entry with a change that says it came back.
+  (`REOPEN_S`) continues its entry with a change that says it came back,
+  with the time it had cleared (`cleared`). The sheet says the entry as
+  one sequence: "Since 6:30 AM. It cleared at 7:18 AM and came back at
+  7:31 AM. Still so after 3 hours."; three returns or more say how many
+  and the last; a record with no `cleared` says the return alone ("It
+  cleared and came back at 7:18 AM.").
 - *A report is an entry* that starts and ends at its time (`how`
   `event`): what a poster names with an event kind (Alerts that the light
   carries, below) and a scheduled run's status line, its words fixed by

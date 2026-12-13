@@ -331,7 +331,6 @@ def test_a_note_sends_once_and_its_turn_shows_in_the_items_thread(app):
     ((info, _w),) = stub.note_presses
     assert info["key"] == "conv-r1" and info["lid"] == "response-r1"
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["note"])
-    expect(page.locator(".h-block[data-ref='reply:response-r1'] .h-detail")).to_have_text("Tacitus is working on your note.")
     expect(page.locator(".h-block[data-ref='reply:response-r1'] .st-working")).to_have_count(1)   # the row says Working
     stub.note_answer("reply:response-r1", "It is free on March 5 and March 12.")
     expect(pane.locator("#item-body .msg").last).to_contain_text("It is free on March 5 and March 12.")

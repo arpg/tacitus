@@ -20,3 +20,6 @@
   shown is kept two weeks so a question about one can be answered. The
   briefing says a draft is ready for Send only when its Send card is up;
   one that sits in your Drafts folder alone is called that.
+- **The status history says when a problem cleared and came back.** An
+  entry reads as one sequence: "Since 6:30 AM. It cleared at 7:18 AM and
+  came back at 7:31 AM. Still so after 3 hours."
