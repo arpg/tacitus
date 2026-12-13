@@ -29,7 +29,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, open_today, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -58,6 +58,7 @@ def home_app(app, state="normal", decision=False, **kw):
     kw.setdefault("context", CLOCK)
     page, stub, errors = app(home_src=sources(state, decision), **kw)
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(".h-main .h-block").first).to_be_visible()
     settled(page)
     return page, stub, errors
@@ -259,7 +260,7 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     stub.act_gate.clear()  # Home is read again, without the item, before the bot's answer comes
     todo.get_by_role("button", name="Done", exact=True).click()
     expect(todo.locator(".h-note")).to_have_text("Working...")
-    expect(page.locator(".h-tally")).to_contain_text("5 things left")
+    expect(page.locator(".h-list-head h2")).to_have_text("5 things.")
     expect(todo.locator(".h-note")).to_have_text("Working...")  # the card stays where it was
     stub.act_gate.set()
     expect(todo.locator(".h-said")).to_have_text("Done. It is off your list.")
@@ -273,7 +274,7 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     wait_for(lambda: len(stub.undos) == 1)
     expect(todo.locator(".h-note")).to_have_text("Undone. It is back on your list.")
     expect(todo.locator(".h-choices button")).to_have_count(4)
-    expect(page.locator(".h-tally")).to_contain_text("6 things left")
+    expect(page.locator(".h-list-head h2")).to_have_text("6 things.")
     assert stub.ledger_runs == []  # nothing was written in the window
     # No reply needed on a reply, and this time the window runs out (the bot's clock 26 seconds into it)
     reply = opened(page, "reply:response-r2")
@@ -384,14 +385,14 @@ def test_a_home_read_and_the_deeper_briefing_arriving_keep_the_open_card_and_the
     settled(page)
     top = page.evaluate("$('thread-list').scrollTop")
     for n, w in enumerate(["Thursday", " at", " 2", " works", " for", " me."]):
-        page.evaluate("document.querySelector('.h-tally').dataset.old = '1'")
+        page.evaluate("document.querySelector('.h-list-head h2').dataset.old = '1'")
         reads = len(stub.home_gets)
         stub.set_home(stub.real_payload())
         if n == 2:
             finish(stub, ref)  # the deeper briefing comes while the owner types
         page.keyboard.type(w)
         wait_for(lambda: len(stub.home_gets) > reads)
-        expect(page.locator(".h-tally[data-old]")).to_have_count(0)  # Home was drawn again
+        expect(page.locator(".h-list-head h2[data-old]")).to_have_count(0)  # Home was drawn again
     expect(reply.locator(".h-deeper .text")).to_be_visible()
     expect(field).to_have_value("Thursday at 2 works for me.")
     wait_for(lambda: page.evaluate("[document.activeElement.dataset.mine, document.activeElement.selectionStart]"), equals=["1", 27])
@@ -499,13 +500,14 @@ def test_errors_are_plain_words_in_the_card(app):
     assert [e for e in errors if "status of 404" not in e] == [], errors  # the browser's own line for the 404
 
 
-def test_the_ring_opens_the_first_items_card(app):
+def test_the_first_row_opens_its_items_card(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
-    # a draft that waits for Send is one of the 6 left, never also one of the done
-    expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 6 left for you. Open the first one.")
-    page.click(".h-tally")
+    # a draft that waits for Send is one of the 6 on the list, never also one of the done
+    expect(page.locator(".h-list-head h2")).to_have_text("6 things.")
+    expect(page.locator(".h-done > summary")).to_have_text("Done today (5)")
     first = page.locator(".h-main .h-block").first
+    first.locator(".h-item").click()
     expect(first.locator(".h-item")).to_have_attribute("aria-current", "true")
     expect(page.locator("#item-title")).to_be_focused()
     pane = page.locator("#item")
@@ -564,7 +566,7 @@ def test_an_open_item_fits_a_phone_and_sits_beside_home_on_a_desktop(app, width)
         wait_for(lambda: page.locator("#item").bounding_box()["width"], equals=width)  # its thread takes the screen
     else:
         wait_for(lambda: (home := page.locator("#threads").bounding_box()) and (pane := page.locator("#item").bounding_box())
-                 and pane["x"] >= home["x"] + home["width"] - 1)  # beside Home, the list in view
+                 and pane["x"] + pane["width"] <= home["x"] + 1)  # beside Home, the list in view
     assert not errors, errors
 
 

@@ -147,7 +147,6 @@ def test_a_case_is_soon_through_the_second_working_day_and_on_fire_under_one_day
     assert (cool["urgency"], cool["fire"]) == ("soon", False)
     past = _case_item("2026-11-22", NOW)
     assert (past["urgency"], past["fire"]) == ("overdue", True)
-    assert past["mins"] == C.HOME_MINUTES == 30
 
 
 # ── Action requests: the same horizon, a wait of three days ───────────

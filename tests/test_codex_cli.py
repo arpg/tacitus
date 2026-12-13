@@ -405,6 +405,20 @@ def test_run_streams_each_event_when_asked_and_reads_the_same_result(tmp_path, m
     assert [e.get("type") for e in seen] == [json.loads(l)["type"] for l in EVENTS.splitlines() if l.strip()]
 
 
+def test_the_caller_can_terminate_a_live_codex_process(tmp_path):
+    fake = _fake_codex(tmp_path, "read -r prompt\n")
+    seen = []
+
+    def stop(proc):
+        seen.append(proc.pid)
+        proc.terminate()
+        proc.wait(timeout=5)
+
+    result = X.run("hello", cwd=tmp_path, codex_bin=str(fake), on_process=stop, timeout=10)
+    assert len(seen) == 1
+    assert result["exit_code"] == -15 and not result["output"]
+
+
 def test_build_turns_on_live_web_search_only_when_asked(tmp_path):
     base = X.build(cwd=tmp_path)
     on = X.build(cwd=tmp_path, search=True)

@@ -22,11 +22,11 @@ from webui_browser import app, browser, stub_factory  # noqa: E402,F401  (the fi
 
 def _states(page, stub):
     def sheet():
-        L.go(page, "#/home")
+        L.go(page, "#/")
         L.status_sheet(page, stub)
 
     def deep():
-        L.go(page, "#/home")
+        L.go(page, "#/")
         L.status_sheet(page, stub, deep=True)
     return [("the status sheet", sheet), ("the history, a report's details open", deep)]
 

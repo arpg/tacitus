@@ -33,9 +33,10 @@ Sending runs on one worker thread (`Pusher.start`). A push for a later
 time (an alert) waits in the store's `push_queue` table, keyed by its
 tag, until the worker that runs in the bot process sends it; a process
 outside the bot (alert.py) writes it there. A push delivered under a tag
-is recorded for its subscription (the store's `push_shown`), and when the
+is recorded for its subscription (the store's `push_shown`: its title, line
+and address, kept two weeks as the record of what was shown), and when the
 thread is done with somewhere (the owner writes in it, a page shows it, its
-card settles, the owner marks it done) each subscription still holding one
+card settles, the owner marks it done) each subscription still owed one
 gets a clear (`Pusher.clear`, {"type": "clear", "tag", "title"}): the service
 worker closes the notifications under the tag, and shows a quiet
 "Done." in their place where the browser would otherwise count a push
@@ -221,6 +222,18 @@ def shown_under(payload: bytes) -> tuple[str, str] | None:
     if not isinstance(data, dict) or data.get("type") == "clear" or not data.get("tag"):
         return None
     return str(data["tag"]), str(data.get("title") or "")
+
+
+def shown_text(payload: bytes) -> tuple[str, str]:
+    """(body, url) of a push's notification: its line and the address a
+    tap opens; ("", "") for a payload that is not this module's."""
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    return str(data.get("body") or ""), str(data.get("url") or "")
 
 
 def cleared_by(payload: bytes) -> str:
@@ -653,7 +666,8 @@ class Pusher:
             if result == "sent":
                 try:
                     if shown:
-                        self.store.push_shown(endpoint, shown[0], shown[1], time.time())
+                        body, url = shown_text(payload)
+                        self.store.push_shown(endpoint, shown[0], shown[1], time.time(), body=body, url=url)
                     done = [*closes, own] if own else closes
                     if done:
                         self.store.push_unclosed_drop(endpoint, done)

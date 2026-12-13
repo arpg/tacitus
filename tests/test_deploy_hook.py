@@ -3,14 +3,18 @@
 holds in memory changed. Everything else (skills, docs, CLAUDE.md, config
 templates, agent definitions) is read per dispatch from the deployed tree."""
 
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOK = ROOT / ".githooks" / "post-commit"
+sys.path.insert(0, str(ROOT / "tests"))
+import host_tools  # noqa: E402
 
 
 def _pattern() -> str:
@@ -79,6 +83,119 @@ def test_hook_waits_for_an_idle_bot_before_restarting():
     j = hook.index('systemctl restart "$BOT_UNIT.service"')
     assert i < hook.index("bot-inflight.json") < j
     assert subprocess.run(["bash", "-n", str(HOOK)]).returncode == 0
+
+
+# The tool gateway, an owner USER unit, restarts when preprocessor code
+# changed, then must answer its status verb. systemctl, python3 and sleep
+# are stubs; each stub logs its call.
+GW_SYSTEMCTL = """#!/bin/sh
+echo "systemctl $* rt=$XDG_RUNTIME_DIR" >> "$GW_LOG"
+case "$GW_LOAD" in
+  nobus) echo "Failed to connect to bus: No medium found" >&2; exit 1 ;;
+esac
+case "$*" in
+  *"show -p LoadState"*) echo "$GW_LOAD" ;;
+  *"show -p Environment"*) echo "$GW_ENV" ;;
+  *is-active*) echo "$GW_ACTIVE"; [ "$GW_ACTIVE" = active ] ;;
+  *restart*) [ "$GW_RESTART" = ok ] || { echo "Failed to restart ea-tool-gateway.service: Unit failed." >&2; exit 1; } ;;
+esac
+"""
+GW_PYTHON = """#!/bin/sh
+echo "python3 $*" >> "$GW_LOG"
+port=3070
+while [ $# -gt 0 ]; do [ "$1" = --port ] && port="$2"; shift; done
+if [ "$GW_UP" = 1 ]; then echo "{\\"ok\\": true, \\"port\\": $port, \\"up\\": true}"
+else echo "{\\"up\\": false, \\"port\\": $port, \\"error\\": \\"refused\\"}"; fi
+"""
+
+
+def _gateway(changed: str, *, load="loaded", active="active", restart="ok", up="1",
+             env="HOME=/home/someone EA_DIR=/home/resident/.ea", unit_file=False,
+             live_tree=True) -> tuple[str, list[str], Path]:
+    """Run the hook's restart_tool_gateway on `changed` with stubbed tools:
+    (its output before the next hook line, the tool calls, the base dir)."""
+    base = Path(tempfile.mkdtemp(prefix="deploy-gateway-")).resolve()
+    live, repo, home = base / "live", base / "repo", base / "home"
+    for d in (live, repo / "preprocessor", home):
+        d.mkdir(parents=True)
+    if live_tree:
+        (live / "preprocessor").mkdir()
+    if unit_file:
+        (home / ".config" / "systemd" / "user").mkdir(parents=True)
+        (home / ".config" / "systemd" / "user" / "ea-tool-gateway.service").write_text("[Service]\n")
+    log = base / "calls.log"
+    log.write_text("")
+    fn = re.search(r"^restart_tool_gateway\(\) \{\n.*?^\}\n", HOOK.read_text(), re.M | re.S)
+    assert fn, "restart_tool_gateway not found in the hook"
+    script = (f"LIVE_DIR={live}\nREPO_ROOT={repo}\n" + fn.group(0)
+              + 'restart_tool_gateway "$CHANGED"\necho "[deploy] Done."\n')
+    path = host_tools.toolbox(base, {"systemctl": GW_SYSTEMCTL, "python3": GW_PYTHON,
+                                     "sleep": "#!/bin/sh\nexit 0\n"},
+                              ("grep", "tr", "tail", "cut", "id"))
+    run_env = {"PATH": path, "HOME": str(home), "CHANGED": changed, "GW_LOG": str(log),
+               "GW_LOAD": load, "GW_ACTIVE": active, "GW_RESTART": restart, "GW_UP": up,
+               "GW_ENV": env}
+    r = subprocess.run([host_tools.host_tool("bash"), "-c", script], capture_output=True,
+                       text=True, env=run_env, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.rstrip().endswith("[deploy] Done."), r.stdout + r.stderr
+    out = r.stdout.rstrip()[:-len("[deploy] Done.")].strip()
+    return out, log.read_text().splitlines(), base
+
+
+def test_no_tool_gateway_unit_says_nothing():
+    out, calls, _ = _gateway("preprocessor/remote_llm.py", load="not-found")
+    assert out == "" and not any("restart" in c for c in calls), (out, calls)
+    # No user bus and no unit file: also silent.
+    out, calls, _ = _gateway("preprocessor/remote_llm.py", load="nobus")
+    assert out == "" and not any("restart" in c for c in calls), (out, calls)
+
+
+def test_changed_preprocessor_code_restarts_the_gateway_and_checks_it_answers():
+    out, calls, base = _gateway("docs/SETUP.md\npreprocessor/remote_llm.py")
+    assert out == "[deploy] Tool gateway restarted; it answers (port: 3070).", out
+    assert f"systemctl --user restart ea-tool-gateway.service rt=/run/user/{os.getuid()}" in calls, calls
+    probe = [c for c in calls if c.startswith("python3")]
+    assert probe == [f"python3 -I {base}/live/preprocessor/tool_gateway.py status"], probe
+    # The unit's own port, and a subpackage file; no live tree: the repo's.
+    out, calls, base = _gateway("preprocessor/chatbot/turn_prompt.py",
+                                env="HOME=/h EA_TOOL_GATEWAY_PORT=3171", live_tree=False)
+    assert out == "[deploy] Tool gateway restarted; it answers (port: 3171).", out
+    assert f"python3 -I {base}/repo/preprocessor/tool_gateway.py status --port 3171" in calls, calls
+
+
+def test_no_relevant_change_leaves_the_gateway_alone():
+    for changed in ("", "ea-chat-bot.py\nbotcore/botcore/chat/web_frontend.py",
+                    "requirements.txt\ndocs/ea/drafting-voice.md\npreprocessor/README.md"):
+        out, calls, _ = _gateway(changed)
+        assert out == "" and calls == [], (changed, out, calls)
+    # Installed but stopped by the owner: a deploy does not start it.
+    out, calls, _ = _gateway("preprocessor/tool_gateway.py", active="inactive")
+    assert out == "" and not any("restart" in c for c in calls), (out, calls)
+
+
+def test_a_failed_restart_is_a_plain_warning_and_the_deploy_goes_on():
+    out, calls, _ = _gateway("preprocessor/tool_gateway.py", restart="fail")
+    assert out == ("[deploy] warning: the tool gateway did not restart (Failed to restart "
+                   "ea-tool-gateway.service: Unit failed.); it runs old code until: "
+                   "systemctl --user restart ea-tool-gateway.service"), out
+    assert not any(c.startswith("python3") for c in calls), calls
+    # Restarted but never answers: a warning after ten tries.
+    out, calls, _ = _gateway("preprocessor/tool_gateway.py", up="0")
+    assert out.startswith("[deploy] warning: the tool gateway restarted but does not answer"), out
+    assert sum(c.startswith("python3") for c in calls) == 10, calls
+    # No user bus where the unit is installed: say how to restart it.
+    out, calls, _ = _gateway("preprocessor/tool_gateway.py", load="nobus", unit_file=True)
+    assert out == ("[deploy] warning: the tool gateway may run old code: no user bus here "
+                   "(Failed to connect to bus: No medium found). Run: systemctl --user restart "
+                   "ea-tool-gateway.service"), out
+
+
+def test_the_deploy_restarts_the_gateway_from_the_runtime_change_list():
+    hook = HOOK.read_text()
+    call = hook.index('restart_tool_gateway "$RUNTIME_CHANGED"')
+    assert hook.index("RUNTIME_CHANGED=$(") < call < hook.index('echo "[deploy] Done."')
+    assert hook.index("restart_tool_gateway() {") < call
 
 
 if __name__ == "__main__":

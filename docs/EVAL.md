@@ -391,8 +391,14 @@ Exit codes: 0 green, 1 red or amber, 2 harness, 3 skipped.
   runs every lane, but skips when the prompt-affecting code, both model
   ids and the switch values match the last full run. A red, amber or
   harness verdict is posted to the health channel in debug mode
-  (docs/webchat.md, Debug mode); the run's record keeps it either way. Toggle:
-  `release_tests_enabled` in the owner-private `~/.ea-private/evals.json`.
+  (docs/webchat.md, Debug mode); the run's record keeps it either way.
+  Each measured verdict also goes to the owner's record of scheduled
+  runs (`preprocessor/scheduled_runs.py`, job `release-tests`): one red
+  or amber run shows on the status light in any mode as "Weekly release
+  tests failed", with its first reason, and the next green run clears
+  it; a harness failure, a skipped run or a run that stopped before its
+  verdict records nothing. Toggle: `release_tests_enabled` in the
+  owner-private `~/.ea-private/evals.json`; off, the light never shows it.
 - Cutting a tag: `scripts/cut-tag.sh v1.2.0 [-m "..."] [--push]` checks
   the branch, the tree and the CHANGELOG heading, runs the suite on HEAD
   as `--tag v1.2.0`, and tags on green or amber. Red or harness stops it

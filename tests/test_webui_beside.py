@@ -19,7 +19,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, echoed, open_item, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, echoed, open_item, open_today, settled, stub_factory, wait_for,
 )
 
 WIDTHS = {382: 800, 594: 820, 669: 820, 951: 700, 1280: 820}
@@ -46,49 +46,160 @@ def open_at(app, width, scheme="light", workers=True, **kw):
 
 
 def talk_open(page):
-    """The conversation in view: beside Home on a wide screen, slid up on a narrow one."""
+    """Wait for chat, closing Today when a test opened it."""
     from playwright.sync_api import expect
     wait_for(lambda: page.evaluate("S.ready && S.placed"))
-    if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar")
+    if page.locator("#today-tray").is_visible():
+        page.locator("#today-close").click()
     expect(page.locator("#messages")).to_be_visible()
 
 
 @pytest.mark.parametrize("width", list(WIDTHS))
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_home_and_the_conversation_share_the_screen_at_every_width(app, width, scheme):
-    """Home is the main screen with the conversation beside it from 900px,
-    and below that a bar at Home's foot (the conversation's name, its last
-    line, its box) that slides up with a tap and down with the chevron. The
-    top bar has the colours, Find or ask, the light and Settings. Nothing
-    scrolls sideways, and on a touch screen each control is 44px high."""
+def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme):
+    """Chat fills narrow screens and shares desktop screens with Today."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, scheme)
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-day")).to_be_visible()  # the date over chat; no greeting
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#text")).to_be_visible()
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Tacitus")
-    wide = width >= 900
-    if wide:
-        expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")  # the newest thread's reply line, beside Home
-        wait_for(lambda: page.locator("#thread").bounding_box()["x"] > page.locator("#threads").bounding_box()["x"] + 300)
+    expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
+    if width >= 900:
+        def columns_fit():
+            chat, today = (page.locator(sel).bounding_box() for sel in ("#thread", "#threads"))
+            return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and abs(today["width"] - expected) <= 1
+
+        expected = min(400, max(300, width * .30))  # a slim column for one-line rows; chat takes the rest
+        wait_for(columns_fit)
+        expect(page.locator("#today-open")).to_be_hidden()
     else:
-        expect(page.locator("#messages")).to_be_hidden()
-        expect(page.locator("#talk-last")).to_have_text("notes.pdf")
+        expect(page.locator("#threads")).to_be_hidden()
         expect(page.locator("#search-open .long")).to_be_hidden()
-        page.click("#thread > .bar")
-        expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
-        under = lambda: page.locator("#channel-list").bounding_box()["y"] + 30  # noqa: E731  (under the colours)
-        wait_for(lambda: page.locator("#thread").bounding_box()["y"] >= under())
-        if width >= 594:  # Home stays in view above it
-            wait_for(lambda: page.locator("#thread").bounding_box()["y"] >= WIDTHS[width] * 0.3)
-        page.click("#back")
-        expect(page.locator("#messages")).to_be_hidden()
+        open_today(page)
+        expect(page.locator("#today-open")).to_have_attribute("aria-expanded", "true")
+        page.get_by_role("button", name="Close Today").click()
+        expect(page.locator("#today-tray")).to_be_hidden()
+        expect(page.locator("#messages")).to_be_visible()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     if width < 1000:
         settled(page)
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 669])
+def test_the_handle_above_the_box_pulls_today_up(app, width):
+    """On a phone in portrait the handle above the composer says how many
+    items wait; a tap or a pull up opens the Today tray."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, width)
+    peek = page.locator("#today-peek")
+    expect(peek).to_be_visible()
+    expect(page.locator("#today-peek-count")).to_have_text(str(len(stub.home["left"])))  # the bot's count, once read
+    wait_for(lambda: abs(sum((b := peek.bounding_box())[k] for k in ("y", "height"))
+                         - page.locator("#composer").bounding_box()["y"]) <= 1)  # right on top of the box
+    peek.click()
+    expect(page.locator("#today-tray")).to_be_visible()
+    page.get_by_role("button", name="Close Today").click()
+    expect(page.locator("#today-tray")).to_be_hidden()
+    page.evaluate("""() => { const el = $('today-peek'), r = el.getBoundingClientRect(), x = r.x + r.width / 2;
+      const t = (y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+      el.dispatchEvent(new TouchEvent('touchstart', { touches: [t(r.y + 20)], bubbles: true }));
+      el.dispatchEvent(new TouchEvent('touchmove', { touches: [t(r.y - 30)], bubbles: true }));
+      el.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true })); }""")
+    expect(page.locator("#today-tray")).to_be_visible()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(867, 587), (844, 390)])
+def test_a_phone_on_its_side_keeps_today_beside_chat(app, size):
+    """A phone on its side 760px wide and up (the folded phone open in
+    landscape as an app, a phone turned) has Today beside chat, as a
+    computer does, and no tray."""
+    from playwright.sync_api import expect
+    width, height = size
+    page, stub, errors = open_at(app, width)
+    page.set_viewport_size({"width": width, "height": height})
+    wait_for(lambda: page.evaluate("document.body.classList.contains('side')"))
+    expect(page.locator("body > #threads")).to_be_visible()
+    expect(page.locator("#today-peek")).to_be_hidden()
+    expect(page.locator("#today-open")).to_be_hidden()
+    def beside():
+        chat, today = (page.locator(sel).bounding_box() for sel in ("#thread", "#threads"))
+        return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and abs(today["width"] - min(320, max(280, width * .33))) <= 1
+    wait_for(beside)
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    page.set_viewport_size({"width": 669, "height": 820})  # unfolded upright: the tray again
+    wait_for(lambda: page.evaluate("!document.body.classList.contains('side')"))
+    expect(page.locator("#today-peek")).to_be_visible()
+    expect(page.locator("#threads")).to_have_count(1)
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_the_header_names_chat_and_leads_back_to_it_from_anywhere(app, width):
+    """The main conversation is Chat in its header and in the window's
+    title; a project's list and an item each have a way back to Chat."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#to-main")).to_be_hidden()
+    expect(page).to_have_title(re.compile(r"Chat · Tacitus$"))
+    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    expect(page.locator("#talk-name")).to_have_text("Example project")
+    expect(page).to_have_title(re.compile(r"Example project · Tacitus$"))
+    page.locator("#to-main").click()
+    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#to-main")).to_be_hidden()
+    open_today(page)
+    page.locator(".h-block[data-ref='request:w41'] > a").click()
+    expect(page.locator("#item-title")).to_have_text("Re: Lab budget")
+    expect(page).to_have_title(re.compile(r"Re: Lab budget · Tacitus$"))
+    expect(page.locator("#item-back")).to_have_text("Today" if width < 900 else "Chat")
+    page.locator("#item-back").click()
+    expect(page.locator("#item")).to_be_hidden()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_today_is_one_list_in_the_bots_order_each_row_with_its_reason(app, width):
+    """Today is one list in the order the bot ranked it, a card that waits
+    for a tap among the rest: no Actions apart, no Left for you, no next gap.
+    Each row is its title and the reason it sits where it does."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, width)
+    open_today(page)
+    rows = page.locator(".h-list .h-block")
+    want = [[x["ref"], x["why"]] for x in stub.home["left"]]
+    assert [r for r, _w in want][:1] == ["request:w41"] and ["request:w42", "A card waits for your tap"] in want
+    wait_for(lambda: rows.evaluate_all("(els) => els.map((e) => [e.dataset.ref, e.querySelector('.h-reason, .h-after').textContent])"),
+             equals=want)
+    expect(page.locator(".h-actions")).to_have_count(0)
+    expect(page.locator("#chat-sky .h-count-line")).to_have_text(stub.home["heading"])
+    for gone in ("Left for you", "Your next gap", "Open the first one", "done so far", "Since you last checked in"):
+        expect(page.get_by_text(gone)).to_have_count(0)
+    assert not errors, errors
+
+
+def test_today_moves_between_the_sidebar_and_tray_without_remounting_chat(app):
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 1280)
+    expect(page.locator("body > #threads")).to_be_visible()
+    draft = page.locator("#text")
+    draft.fill("Keep this draft while resizing")
+    draft.blur()
+    page.set_viewport_size({"width": 390, "height": 820})
+    open_today(page)
+    expect(page.locator("#today-tray #threads")).to_be_visible()
+    page.set_viewport_size({"width": 1280, "height": 820})
+    expect(page.locator("body > #threads")).to_be_visible()
+    expect(page.locator("#today-tray")).to_be_hidden()
+    expect(page.locator("#threads")).to_have_count(1)
+    expect(draft).to_have_value("Keep this draft while resizing")
     assert not errors, errors
 
 
@@ -101,10 +212,11 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-day")).to_be_visible()
     room = page.locator("#channel-list .chip.room", has_text="Example project")
     room.click()
     expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}")  # the room's threads
+    open_today(page)
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(room).to_have_attribute("aria-current", "true")
     expect(page.locator("#talk-name")).to_have_text("Example project")
@@ -116,12 +228,11 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     expect(page.locator("#messages .msg")).to_contain_text(["Project notes live here."])
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     expect(page.locator("#tag")).to_be_hidden()  # a message here is the project's already
-    if width < 900:
-        page.click("#back")
+    open_today(page)
     page.get_by_role("link", name="Show everything").click()
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
     expect(page.locator(".h-lens")).to_have_count(0)
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     assert not errors, errors
 
 
@@ -137,11 +248,11 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     p["left"][2]["project"] = "example-project"  # the room's own name
     p["left"][3]["urgency"] = "overdue"
     page, stub, errors = open_at(app, 1280, home=p)
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-day")).to_be_visible()
     page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
     rows = page.locator(".h-lens .h-list:not(.h-late) .h-items > li .h-title")
     expect(rows).to_have_text([p["left"][1]["title"], p["left"][2]["title"]])
-    expect(page.locator(".h-lens .h-list-head h2")).to_have_text([f"{p['heads']['left']} (2)", "Overdue elsewhere (1)"])
+    expect(page.locator(".h-lens .h-list-head h2")).to_have_text(["In this project (2)", "Overdue elsewhere (1)"])
     expect(page.locator(".h-lens .h-late .h-items > li .h-title")).to_have_text([p["left"][3]["title"]])
     assert not errors, errors
 
@@ -375,7 +486,7 @@ def test_a_muted_project_shows_a_grey_count_and_leaves_the_title_alone(app):
     chip = page.locator("#channel-list .chip.room").first
     stub.emit_bot(W.ROOM, "A note for the project.")
     expect(chip.locator(".badge")).to_have_class("badge muted")
-    expect(page).to_have_title("(2) Tacitus")  # the weekly plan's two replies alone
+    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two replies alone
     assert not errors, errors
 
 
@@ -385,7 +496,7 @@ def test_without_home_the_conversation_takes_the_screen(app):
     expect(page.locator("body")).to_have_class("no-home")
     expect(page.locator("#threads")).to_be_hidden()
     expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
-    expect(page.locator("#back")).to_be_hidden()
+    expect(page.locator("#today-open")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
@@ -420,7 +531,7 @@ def test_a_card_s_topic_in_the_dm_takes_taps_only_and_says_so(app):
     off = page.locator("#composer-off")
     expect(off).to_have_text("Here you only tap buttons. To ask Tacitus something, use the conversation.")
     off.locator("a").click()
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#composer")).to_be_visible()
     assert not errors, errors
 
@@ -430,11 +541,11 @@ def test_a_waiting_request_counts_in_the_tab_title(app):
     page's title, and leave it once answered."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382, home=None, home_src=None)
-    expect(page).to_have_title("(2) Tacitus")  # the weekly plan's two unread replies
+    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two unread replies
     req = _request(stub, "Send this reply?")
-    expect(page).to_have_title("(3) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(3\) .* · Tacitus$"))
     stub.change(req, "status", kind="status", text=":white_check_mark: Sent.")
-    expect(page).to_have_title("(2) Tacitus")
+    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))
     assert not errors, errors
 
 
@@ -520,6 +631,7 @@ def test_a_phone_gives_a_file_with_its_button(app):
     and the file it picks is given as a drop is, its topic slid up."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382)
+    open_today(page)
     give = page.locator("#give-file")
     expect(give).to_be_visible()
     wait_for(lambda: give.bounding_box()["height"] >= 44)
@@ -527,7 +639,7 @@ def test_a_phone_gives_a_file_with_its_button(app):
         give.click()
     chooser.value.set_files({"name": "scan.txt", "mimeType": "text/plain", "buffer": b"For the bench shuffle."})
     wait_for(lambda: [[f for f, _ in i["files"]] for i in stub.intakes], equals=[["scan.txt"]])
-    expect(page.locator("body.talk")).to_be_attached()
+    expect(page.locator("#today-tray")).to_be_hidden()
     expect(page.locator("#messages .card")).to_contain_text("Filed scan.txt under Harbor survey.")
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors

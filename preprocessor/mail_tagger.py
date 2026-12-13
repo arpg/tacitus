@@ -248,19 +248,9 @@ def is_tagged(msg: dict) -> bool:
 
 
 def _user_addresses() -> set[str]:
-    out = set()
-    try:
-        prof = json.loads((EA_DIR / "config" / "user-profile.json").read_text())
-        for k in ("email", "secondary_email", "gmail", "personal_email"):
-            v = prof.get(k)
-            if isinstance(v, str) and "@" in v:
-                out.add(v.strip().lower())
-        for v in prof.get("aliases") or []:
-            if isinstance(v, str) and "@" in v:
-                out.add(v.strip().lower())
-    except (OSError, ValueError):
-        pass
-    return out
+    """The user's own addresses (institution.owner_addresses)."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _profile_line() -> str:
@@ -268,8 +258,9 @@ def _profile_line() -> str:
         prof = json.loads((EA_DIR / "config" / "user-profile.json").read_text())
     except (OSError, ValueError):
         return _VOCAB["profile_fallback"]
+    import institution
     bits = [prof.get("name"), prof.get("title") or prof.get("role"),
-            prof.get("department"), prof.get("institution") or prof.get("university")]
+            prof.get("department"), institution.name_in(prof)]
     return "The user: " + ", ".join(str(b) for b in bits if b) + "."
 
 
@@ -962,9 +953,10 @@ if __name__ == "__main__":
     # set one (retry_policy.graph_lane).
     import retry_policy
     retry_policy.set_graph_lane(retry_policy.BACKGROUND, only_if_unset=True)
-    # The tick's inbox listing serves every scheduled reader of the minute
-    # (mail_snapshot); the tagger takes another job's listing only when it
-    # is under a minute old, so each tick sees its own two minutes of mail.
+    # The tick's inbox and Sent Items listings serve every scheduled reader
+    # of the minute (mail_snapshot); the tagger takes another job's listing
+    # only when it is under a minute old, so each tick sees its own two
+    # minutes of mail.
     import accounts
     import mail_snapshot
     accounts.share_tick_reads(mail_snapshot.MAX_AGE_TICK)

@@ -15,7 +15,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import webui_layout as L  # noqa: E402
-from webui_browser import app, browser, stub_factory  # noqa: E402,F401  (the fixtures)
+from webui_browser import app, browser, open_today, stub_factory  # noqa: E402,F401  (the fixtures)
 
 
 # An item opened on Home, of each kind a person meets with one list on: a
@@ -87,6 +87,7 @@ def test_an_items_thread_of_each_kind_collides_with_nothing(app, size):
         held: dict = {}
         page, stub, errors = L.open_app(app, size, one_list=True, home_src=_item_sources(held, kind),
                                         setup=_with_items(held, kind))
+        open_today(page)
         page.locator(f".h-block[data-ref='{ref}'] > a").click()
         pane = page.locator("#item")
         expect(pane.locator(f".i-ctx[data-item='{ref}']")).to_be_visible()

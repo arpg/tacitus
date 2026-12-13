@@ -20,7 +20,8 @@ import rate_limits as _rate_limits
 from preprocessor import brand as _brand, claude_cli as _claude_cli, draft_events as _draft_events
 from preprocessor.chatbot.sched_trace import _identify_scheduler_call, _summarize_scheduler_result
 from preprocessor.chatbot.turns import (
-    STALL_SECONDS, _active_dispatches, _dispatch_lock, _prune_dispatches_locked, _room_env,
+    STALL_SECONDS, _active_dispatches, _dispatch_lock, _persist_inflight_locked,
+    _prune_dispatches_locked, _room_env,
 )
 
 log = logging.getLogger("ea-chat-bot")
@@ -92,33 +93,34 @@ def _note_rate_limits(event: dict, label: str) -> None:
         log.debug(f"rate-limit reading not saved: {e}")
 
 
-def _cancel_thread_runs(channel: str, thread_ts: str) -> list[str]:
-    """Stop every per-thread run live in this thread. Returns the first
-    words of each stopped message. A resident or deferred dispatch has no
-    process here and is left alone."""
+def _cancel_thread_runs(channel: str, thread_ts: str = "", *, msg_ts: str = "",
+                        run_id: str = "") -> list[str]:
+    """Stop a specific turn from the web button, or the thread's live turns."""
     with _dispatch_lock:
         _prune_dispatches_locked()
         mine = [(rid, d) for rid, d in _active_dispatches.items()
-                if d.get("channel") == channel and d.get("thread_ts") == thread_ts
+                if d.get("channel") == channel
+                and (rid == run_id and d.get("msg_ts") == msg_ts if run_id
+                     else d.get("thread_ts") == thread_ts)
                 and d.get("lane") not in ("resident", "deferred")]
     stopped = []
     for rid, d in mine:
-        if rid not in _LIVE_RUNS.live():
-            continue
         # The stopped request stays in the session's transcript, unanswered;
         # the thread's next turn withdraws it (turn_cancel.take_stop_note).
-        # Written before the stop, so a message waiting on this session
-        # reads it.
-        from preprocessor import session_registry as _ss
-        keys = _turn_cancel.stopped_session_keys(d)
-        for key in _turn_cancel.record_stop(_ss, keys, str(d.get("user_msg") or "")):
-            log.warning(f"could not record the stopped request on session {key}")
-        if _LIVE_RUNS.stop(rid, _stop_claude):
+        def remember_stop():
+            from preprocessor import session_registry as _ss
+            keys = _turn_cancel.stopped_session_keys(d)
+            for key in _turn_cancel.record_stop(_ss, keys, str(d.get("user_msg") or "")):
+                log.warning(f"could not record the stopped request on session {key}")
+            with _dispatch_lock:
+                d["cancelled"] = True
+                _persist_inflight_locked()
+
+        if _LIVE_RUNS.stop(rid, _stop_claude, before_stop=remember_stop,
+                           require_active=bool(run_id)):
             words = " ".join(_turn_cancel.own_words(str(d.get("user_msg") or "")).split())
             stopped.append(words[:60] + ("…" if len(words) > 60 else ""))
-            log.info(f"turn {rid} stopped by the user in thread {thread_ts}")
-        else:
-            _turn_cancel.forget_stop(_ss, keys)
+            log.info("turn %s stopped by the user in thread %s", rid, d.get("thread_ts"))
     return stopped
 
 
@@ -226,8 +228,8 @@ class ClaudeResult:
 
 
 def _stop_claude(proc: subprocess.Popen, grace_s: float = 10.0) -> None:
-    """End a claude run started through sudo. SIGTERM first, which sudo
-    relays to claude; a SIGKILL ends only sudo and leaves claude running as
+    """End a model run started through sudo. SIGTERM first, which sudo
+    relays to the model CLI; a SIGKILL ends only sudo and leaves it running as
     an orphan that keeps writing to its session, a second driver once the
     thread resumes it. SIGKILL follows if the run outlasts the grace."""
     if proc.poll() is not None:
@@ -257,7 +259,7 @@ from preprocessor import turn_cancel as _turn_cancel
 from preprocessor import turn_progress as _turn_progress
 from preprocessor import turn_watch as _turn_watch
 
-# The Claude processes running now, by run id, so a `stop` in a thread
+# The model processes running now, by run id, so a `stop` in a thread
 # can end that thread's turn (_cancel_thread_runs).
 _LIVE_RUNS = _turn_cancel.LiveRuns()
 # Messages the user deleted. One that waits behind a running turn is
@@ -381,15 +383,17 @@ def _run_claude_streaming(
         proc = None
 
         try:
+            if _LIVE_RUNS.cancelled(run_id):
+                return ClaudeResult(output="", cancelled=True)
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 stdin=subprocess.PIPE if prompt_text is not None else subprocess.DEVNULL,
                 text=True, cwd=str(cwd or EA_BOT_SCRIPT_DIR), env=_env,
             )
-            if prompt_text is not None:
+            _LIVE_RUNS.register(run_id, proc)
+            if prompt_text is not None and not _LIVE_RUNS.cancelled(run_id):
                 threading.Thread(target=_feed_stdin, args=(proc, prompt_text),
                                  daemon=True).start()
-            _LIVE_RUNS.register(run_id, proc)
             # The clocks hold while claude prints nothing (a long tool
             # call): the watchdog stops the run, and the read loop ends.
             watchdog = _turn_watch.Watchdog(proc, timeout, stall, _stop_claude)

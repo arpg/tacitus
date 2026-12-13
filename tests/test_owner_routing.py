@@ -542,13 +542,16 @@ def test_no_owner_id_means_no_instructions(monkeypatch):
 
 def test_the_catchup_dispatches_only_the_owners_messages(monkeypatch):
     spawned = []
-    ns, fe, _ = _ns(monkeypatch, _catchup_spawn=lambda *a: spawned.append(a))
+    ns, fe, _ = _ns(monkeypatch, _turn_control_web=None, _catchup_spawn=lambda *a: spawned.append(a))
     exec(compile(_fn_body("_catchup_walk"), "ea-chat-bot.py[_catchup_walk]", "exec"), ns)
     hist = [_msg("C_MAIN", "U_COLLEAGUE", reply_count=0),
             _msg("C_MAIN", "U_BOT", reply_count=0, is_self=True),
             _msg("C_MAIN", "U_OWNER", reply_count=0)]
     ns["_catchup_walk"](hist)
     assert [a[3] for a in spawned] == ["U_OWNER"]
+    spawned.clear()
+    ns["_catchup_walk"](hist, {hist[-1].msg_id})
+    assert spawned == []
     # a stranger's follow-up in a thread is not the owner's last word
     spawned.clear()
     parent = _msg("C_MAIN", "U_OWNER", reply_count=1)

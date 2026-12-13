@@ -70,7 +70,7 @@ def test_a_link_to_a_thread_opens_it_over_its_channel_and_back_goes_to_the_chann
     page.goto(page.url.split("#")[0] + link)
     expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
     expect(page.locator(f"#messages .msg[data-id='{weekly[1]['id']}']")).to_have_class(re.compile(r"\bhit\b"))
-    expect(page.locator("#to-channel")).to_have_text("Tacitus")
+    expect(page.locator("#to-channel")).to_have_text("Chat")
     page.click("#to-channel")
     expect(page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")).to_be_visible()
     expect(page.locator("#thread-title")).to_be_hidden()

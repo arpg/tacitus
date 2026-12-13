@@ -1007,9 +1007,9 @@ def test_a_morning_run_works_the_reply_queue(mountain, priv):
     assert "*Drafts ready* (1)" in text and "Reply to Kim" not in text
     assert "- *Reply to Jo* (Jo): Renew for one year or for three? (2d)" in text.split("*Answer needed* (1)")[1]
     assert _queue_text(text) == (
-        ":inbox_tray: *Replies owed*: 8, the oldest for 7 days. 2 have a draft ready for "
-        "Send. No draft yet: Reply to Bo (7d); Reply to Lee (4d); Reply to Di (4d, a meeting to place); "
-        "About cy (3d, kept mail); and 1 more.")
+        ":inbox_tray: *Replies owed*: 8, the oldest for 7 days. 1 has a draft ready for "
+        "Send. 1 has a draft in your Drafts folder. No draft yet: Reply to Bo (7d); Reply to Lee (4d); "
+        "Reply to Di (4d, a meeting to place); About cy (3d, kept mail); and 1 more.")
     assert rec["backlog"] == {"asked": 3, "drafted": 1, "decisions": 1, "left": 1, "failed": 0,
                               "deferred": 0, "offered": 0}
     assert rec["drafts"] == 1 and rec["decisions_from_rails"] == 0
@@ -1216,8 +1216,9 @@ def test_the_queue_line_is_one_line_and_silent_with_nothing_to_send_or_name():
         return out[1] if out else ""
     assert line([]) == ""
     assert line(_queue(_owed("kim", 2), _owed("jo", 1))) == ""      # nothing to send, none at three days
+    # A draft in the Drafts folder alone may have no Send card: it is not "ready for Send".
     assert line(_queue(_owed("kim", 1, has_draft=True))) == \
-        ":inbox_tray: *Reply owed*: 1, for 1 day. 1 has a draft ready for Send."
+        ":inbox_tray: *Reply owed*: 1, for 1 day. 1 has a draft in your Drafts folder."
     # A draft this run staged counts as ready.
     assert line(_queue(_owed("kim", 2), _owed("jo", 1)), drafts=[{"ref": "Q1", "ok": True}]).endswith(
         "*Replies owed*: 2, the oldest for 2 days. 1 has a draft ready for Send.")

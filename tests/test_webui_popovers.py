@@ -42,7 +42,7 @@ def _popovers(page, stub, size):
     hover = not L.touch(size)
 
     def main_talk():
-        L.go(page, "#/home")
+        L.go(page, "#/")
         L.talk(page)
 
     def home():
@@ -74,13 +74,13 @@ def _popovers(page, stub, size):
 
     found = [
         ("project tag", click("#tag", main_talk), "#tag-box:not([hidden])", "#tag", False),
-        ("projects", click("#all-rooms", home), "#explorer[open]", "#all-rooms", False),
-        ("a colour's menu", click("#channel-list .chip.room", home, right=True), "#room-menu[open]",
+        ("projects", click("#all-rooms", main_talk), "#explorer[open]", "#all-rooms", False),
+        ("a colour's menu", click("#channel-list .chip.room", main_talk, right=True), "#room-menu[open]",
          "#channel-list .chip.room >> nth=0", True),
         ("to read's menu", click(".h-read-menu", home), "#room-menu[open]", ".h-read-menu", True),
-        ("settings", click("#open-settings", home), "#settings[open]", "#open-settings", True),
-        ("find", click("#search-open", home), "#find[open]", "#search-open", False),
-        ("the status sheet with its history", click("#light-nav", home), "#status[open]", "#light-nav", True),
+        ("settings", click("#open-settings", main_talk), "#settings[open]", "#open-settings", True),
+        ("find", click("#search-open", main_talk), "#find[open]", "#search-open", False),
+        ("the status sheet with its history", click("#light-nav", main_talk), "#status[open]", "#light-nav", True),
         ("later in an item's thread", later, "#item .h-in > *",
          "#item .h-choices button:has-text('Later') >> nth=-1", False),
     ]
@@ -160,7 +160,7 @@ def test_opening_another_closes_the_first(app, size):
     expect(page.locator("#explorer")).to_be_visible()
     expect(days).to_have_count(0)
     L.reset(page)
-    L.go(page, "#/home")
+    L.go(page, "#/")
     L.talk(page)
     page.evaluate("$('tag').click()")  # the tag, as a press reaches it
     expect(page.locator("#tag-box")).to_be_visible()

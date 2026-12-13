@@ -31,7 +31,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_item, open_on_home, request_home, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_item, open_on_home, open_today, request_home, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -114,6 +114,7 @@ def case_app(app, *, stored_briefing=True, steps=None, drafted=False, work=(), *
         stub.home = stub.real_payload()
     page, stub, errors = app(home_src=lambda tz="": F.sources("normal", dm=W.DM, main=W.MAIN), setup=setup, **kw)
     expect(page.locator("#live.on")).to_be_attached()
+    open_today(page)
     expect(page.locator(f".h-block[data-ref='{REF}']")).to_be_visible()
     settled(page)
     return page, stub, errors
@@ -212,11 +213,16 @@ def test_a_step_that_asks_first_needs_the_owners_yes(app):
 
 def test_with_nothing_stored_the_facts_show_and_the_rest_comes_in_below(app):
     from playwright.sync_api import expect
-    page, stub, errors = case_app(app, stored_briefing=False)
+    page, stub, errors = case_app(app, stored_briefing=False, viewport={"width": 1280, "height": 650},
+                                  context={"service_workers": "block"})
+    pending = []
+    page.route("**/api/home/deeper", lambda route: pending.append(route))
     block = opened(page)
     deeper = block.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The destinations")
+    wait_for(lambda: pending)
     thumb = [b.bounding_box() for b in block.locator(".h-choices .btn").all()]  # where the thumb is, the brief and its choices drawn
+    pending.pop().continue_()
     wait_for(lambda: stub.deeper_posts == [REF])                           # asked for on the open
     expect(deeper.locator(".text")).to_contain_text("What happened")       # written, then read again
     expect(deeper.locator("[role='group'] button")).to_have_text(["Draft the letter", "Set the date"])

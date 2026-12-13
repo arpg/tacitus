@@ -229,7 +229,8 @@ def clock_command(ev, started: dict, elapsed: dict, now: float) -> None:
         elapsed[iid] = now - started.pop(iid)
 
 
-def _run_streaming(cmd, prompt: str, *, timeout: int, cwd: str, env, on_event) -> "_Done":
+def _run_streaming(cmd, prompt: str, *, timeout: int, cwd: str, env, on_event,
+                   on_process=None) -> "_Done":
     """The same run, read line by line: each JSONL event goes to on_event
     as it arrives, and each command's run time is measured from its start
     and end events (`_Done.elapsed`). A run past its timeout is ended and
@@ -237,6 +238,8 @@ def _run_streaming(cmd, prompt: str, *, timeout: int, cwd: str, env, on_event) -
     import threading
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, cwd=cwd, env=env)
+    if on_process is not None:
+        on_process(p)
 
     def feed():
         try:
@@ -274,10 +277,11 @@ def _run_streaming(cmd, prompt: str, *, timeout: int, cwd: str, env, on_event) -
             except ValueError:
                 continue
             clock_command(ev, started, elapsed, time.monotonic())
-            try:
-                on_event(ev)
-            except Exception:
-                pass
+            if on_event is not None:
+                try:
+                    on_event(ev)
+                except Exception:
+                    pass
         p.wait()
     finally:
         timer.cancel()
@@ -294,7 +298,8 @@ def _run_streaming(cmd, prompt: str, *, timeout: int, cwd: str, env, on_event) -
 def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
         timeout: int = 600, env: dict | None = None, prefix=(), last_message_dir=None,
         ephemeral: bool = True, resume: str = "", on_event=None, disable=(),
-        codex_bin: str = "", tmp_dir=None, search: bool = False, summarize=None) -> dict:
+        codex_bin: str = "", tmp_dir=None, search: bool = False, summarize=None,
+        on_process=None) -> dict:
     """One non-interactive run. Returns {"output", "tool_calls",
     "exit_code", "duration_s", "harness_error", "num_turns", "usage",
     "files", "stderr", "thread_id"}: `output` is the agent's final message
@@ -316,7 +321,8 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     `summarize` is parse_events'. `tmp_dir` is the run's temp dir in place
     of /tmp (build, temp_flags); the caller makes it. `search` turns on the
     hosted `web_search` tool (live results; the provider runs it, so the
-    sandbox still has no network)."""
+    sandbox still has no network). `on_process` receives the child before
+    it reads the prompt, so the caller can cancel it."""
     prefix = list(prefix or ())
     b = codex_bin or binary()
     if not b and not prefix:
@@ -341,11 +347,12 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
         try:
             # cwd is the thread's root: a resumed thread takes it from the
             # process (resume has no -C), and sudo keeps it for the child.
-            if on_event is None:
+            if on_event is None and on_process is None:
                 r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                                    timeout=timeout, cwd=str(cwd), env=env)
             else:
-                r = _run_streaming(cmd, prompt, timeout=timeout, cwd=str(cwd), env=env, on_event=on_event)
+                r = _run_streaming(cmd, prompt, timeout=timeout, cwd=str(cwd), env=env,
+                                   on_event=on_event, on_process=on_process)
         except subprocess.TimeoutExpired:
             return {"output": "", "tool_calls": [], "exit_code": -1, "duration_s": float(timeout),
                     "harness_error": f"codex timed out after {timeout}s", "num_turns": 0,

@@ -89,16 +89,16 @@ DM (its cards are items on Home) and alerts push whatever the block says. The ap
 (Notifications) changes the block: the bot writes it into the
 owner-private `chat.json` and pushes by it at once (`/api/settings/notify`,
 HTTP API). An optional `home` block,
-`{"tone": "breezy" | "dry" | "facts", "push": "gentle" | "plain" | "push", "briefing": "home" | "post", "one_list": true | false, "evening": true | false}`, is
-Home's (Home, below): how its greeting sounds and how hard it pushes, whether the briefing
-goes to Home (the default) or posts in Ask Tacitus, where a card the
+`{"briefing": "both" | "home" | "post", "one_list": true | false, "cards": "thread" | "dm"}`, is
+Home's (Home, below): whether the briefing posts in Ask Tacitus with a
+copy for Home (the default), goes to Home alone or only posts, where a card the
 owner asked for goes (`cards`: `"thread"`, under the reply, or `"dm"`, in
 Home's item; Where you answer, below; with no `cards`, a new install's
 store says `"thread"` and one from before the choice `"dm"`; `one_list`
 is always on, and a stored `false`, the old In Action requests, keeps its
-cards gathered, `"dm"`), and whether Home shows the short list after
-work (`evening`, true by default: Home, "After work"); the app's
-Settings (Home) writes it the same way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
+cards gathered, `"dm"`); the app's Settings (Home) writes it the same
+way. The keys an older Home had (`tone`, `push`, `evening`) are read by
+nothing and kept as they are. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
 a Settings save and never shown there) runs the item registry in shadow
 on Home's tick: it logs where Home's lists disagree with the items and
 changes nothing Home shows (docs/ARCHITECTURE.md, One item). An optional `relay` block
@@ -200,12 +200,8 @@ under a ShadowFrontend the composite switches the shadow off
   light until marked read (Status light); the `meta` rows `light_memory`
   (what the light showed, since when, what pushed and what cleared) and
   `light_tick` (when the bot's light last looked) beside them. Home's
-  records are `meta` rows too: `home:checkin` (the last two visits),
-  `home:greeting` (the model's line and the facts it was written for),
-  `home:seen` (today's greeting leads a device was shown, and when),
-  `home:insight-said` (the insights a device was shown, by day, for the
-  one-a-day rule),
-  `home:sig` (what the last `home` event said), `home:report:<agent>`
+  records are `meta` rows too: `home:closure-week` (last week's lines for
+  This week), `home:sig` (what the last `home` event said), `home:report:<agent>`
   (the briefing text handed to Home) and `home_tick` (when Home last
   looked) (Home).
 - `reads(channel TEXT PK, seq INT)`: each channel's floor, under which
@@ -306,10 +302,9 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/relay/approve` | `{"device", "cards"?}` → `{"ok": true}`: let a waiting device in, and set whether a relay-origin or hosted device may press card buttons (`cards`, default false; approving again changes it); 400 for a `cards` that is not true or false, 404 for an unknown device. Through the relay, only for a device whose handoff this same phone started (403 otherwise), with a DM notice to the owner |
 | POST | `/api/relay/revoke` | `{"device"}` → `{"ok": true}`: its sessions and streams end, its push subscriptions go; 404 for an unknown device. Through the relay, only a computer the asking phone added with a code (403 otherwise: other devices are removed in the owner's own web chat) |
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
-| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "push", "briefing", "answers", "evening"}`, `answers` `"thread"` or `"home"`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; 404 for a page the host did not register |
+| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"briefing", "answers"}`, `answers` `"thread"` or `"home"`; for `week` (This week, only read; Home, This week): `{"lines": [...], "patterns": [...]}`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.repeats`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
-| POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
+| GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "sky", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked, by a condition's id or a history entry's `key` (a report's or a notice's own text, or a past condition's words, times and log lines) (Status light); 404 for neither; 403 "Details show only in Tacitus on your own network." for a relayed request |
 | POST | `/api/status/{id}/read` | `{}` → the summary as `GET /api/status` gives it: the owner read a notice, which ends in the history as read; 404 for an id that is no notice on the light; 403 for a relayed request, as above |
@@ -396,6 +391,12 @@ primary would be the bot's, among its status marks. So the primary
 keeps the message as it was sent, and the bot's turns there read the
 primary's copy: an edit or a removal on the web changes what the web
 chat shows.
+
+## Stop a running request
+
+Tap **Cancel** beneath your message while Codex or Claude is working.
+The request is marked **Cancelled** when it stops. Drafts and actions
+already prepared for review keep their own cards.
 
 ## Quick answers
 
@@ -499,7 +500,8 @@ owner-private `chat.json` alone, so the resident's copy in
   the nightly invite eval and the remote model's weekly report. A fault
   the owner must see does not wait on debug mode: the nightly eval's
   verdict also goes to the record of scheduled runs, and three runs in a
-  row with a failed case show on the status light (Status light).
+  row with a failed case show on the status light (Status light); so does
+  the weekly release tests' verdict, after one red or amber run.
 - **The health room is no project.** `/api/channels` marks the health
   room (the web block's `notify.health`, when it is a room: never the EA
   channel, the DM, Scheduling or the digests) `diagnostic` in any mode,
@@ -638,6 +640,8 @@ sign-in), the condition carries that button instead.
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
 | Briefing not checked (the pre-send review failed on three days in a row, with no good check on those days) | `briefing-review-state.json` in the remote-LLM store (docs/llm-lanes.md, "The pre-send review") | warn |
 | A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem for a job that leaves the owner without his day's work (the briefing, the checks for urgent mail, new mail and meeting requests, a job not named); warn for the afternoon update, the weekly review, the digests and the nightly self-test (the maintainer's; it shows only where `eval_full_enabled` in the owner's `evals.json` lets it run), and for any job whose last error is a service that does not answer |
+| Weekly release tests failed (one red or amber run of `tests/release/run_weekly.sh`, with its first reason; a green run clears it; a harness failure or a skipped run records nothing) | the record of scheduled runs, job `release-tests` | warn (the maintainer's; it shows only where `release_tests_enabled` in the owner's `evals.json` lets the tests run) |
+| A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess | warn; what to do follows the reason: sign in again on the computer for a sign-in that is gone, nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -649,7 +653,8 @@ between runs, and the light never runs it.
 
 **Trust.** The status comes from the owner's bot. An owner file it reads
 (the sentinel's results, the audit's state, the plugin record, the
-updater's status, the plan reading, the record of scheduled runs) passes the owner checks. What comes
+updater's status, the plan reading, the record of scheduled runs, the
+record of calendars that could not be read) passes the owner checks. What comes
 from the resident's space (the breakers, user-profile.json) adds a
 condition in the fixed words above, with only checked fields (a known
 service, a count, a time, a fixed kind of error) in its detail, never its
@@ -671,7 +676,12 @@ entries (`HISTORY_MAX`, the open ones always kept), newest first:
   alert that stays the same is one entry whose line grows, not an alert
   every few hours; the recovery ends it.
 - *A flap is one entry.* A condition back within 30 minutes of its end
-  (`REOPEN_S`) continues its entry with a change that says it came back.
+  (`REOPEN_S`) continues its entry with a change that says it came back,
+  with the time it had cleared (`cleared`). The sheet says the entry as
+  one sequence: "Since 6:30 AM. It cleared at 7:18 AM and came back at
+  7:31 AM. Still so after 3 hours."; three returns or more say how many
+  and the last; a record with no `cleared` says the return alone ("It
+  cleared and came back at 7:18 AM.").
 - *A report is an entry* that starts and ends at its time (`how`
   `event`): what a poster names with an event kind (Alerts that the light
   carries, below) and a scheduled run's status line, its words fixed by
@@ -792,297 +802,62 @@ everything works.
 
 ## Home
 
-The app opens on Home: what Tacitus did today against what is left for
-the owner, with the calendar's next gap, what changed since they last
-looked and one line that greets them. It reads like running into an
-assistant at the water cooler: short, encouraging, never a score.
-Every number and every list is built in code from the state the system
-keeps; a model writes the greeting line only, and Home never waits for
-it. The briefing's own post is gone from the web chat: Home shows it.
+Today (the Home pane) is one ranked list of everything that waits on the
+owner, and nothing on it decides for him. The order is the product: each
+row says the plain reason it sits where it does, so the order explains
+itself. Every word on it is built in code from the state the system keeps;
+no model writes anything on Today. The owner's words that set it: "The
+Home Screen should be dramatically simplified and not make decisions for
+me, rather just prioritize order."
 
 **The bot's side** (`preprocessor/home_screen.py`, the bot's
-`WebFrontend.home`). Home is built from, read-only:
+`WebFrontend.home`; `build`). Today is built from, read-only:
 
 | Part | Source |
 |---|---|
-| Left for you | what the post lists, never more: the Action requests that wait for a tap (`WebFrontend.requests`, never one at work; a decision the draft gate or the review made is one, with its answer buttons); the post's own sections after its pre-send review where the run kept them for Home (`remote_briefing.home_view`: Get done today as To do, the date banner as Due, Needs you as Answer needed with the question as its title, Flexes as Can wait, the afternoon's New today and Waiting on you); with no such list (the Claude lane, the review off), the briefing's ranked `today_top` still open, less what the post leaves out upstream (`ledger.waiting_off_list`, a row merged into another, a thread the owner said gets no reply, `owner_said`); and the replies owed a day or more (`ledger.reply_backlog` on the live rows with `ledger.with_owner_decisions`, from the Replies ladder's first rung, `REPLY_DRAFT_DAYS`: mail that came today does not count yet), less any thread the review dropped, one an earlier run found needs no reply, and one the owner said gets none; one an earlier run made a decision is that question. An item kept from hosted models is its fixed words alone (Kept mail, below). A row or thread is listed once. Most urgent first (overdue, soon, calm; then a tap, a question, a reply, a task) |
-| Letters and other work | one item per work case, kind `letter` for a letter and kind `case` (`case:<id>`, choices `case:*`, `Hooks.case`) for a review, a form or a report, with the same rules in their kind's words (`case_surface.home_left`, the one hook in `left`). For a letter: a new case ("Letter request", its decision card in Action requests as its `href`), a case with no date (its date), and a case whose time came (its lead time before its one date, or overdue); its destinations' rows, threads and cards are not listed on their own. A dated case before its lead time is quiet: not on Home. A kept case is named in fixed words. Opened (`home_items`, kind `letter`), its quick briefing and choices come from `letter_surface.home_brief` and `home_choices`: the new case's answers with the date in its yes ("Yes, by Tue Dec 1", "Yes, by another date" with `input: "date"`), a case with no date "By Tue Dec 1" and "Another date", a case whose time came Draft the letter (a line of words) and Change the date (`input: "date"`), a ready letter Submitted per destination (the three nearest) and Submitted: all; then Open it in Action requests; no Done, No reply needed or Later. Its deeper briefing is the briefing on a case (below), for a `case` item as for a letter. A choice runs the bot's `Hooks.letter` (`_home_letter`), as a press on its card does |
-| So far today | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: it is left for the owner (its Send card is a request under Left for you) until he sends it, so the ring counts it once |
-| The ring | `done` against `left`: the two numbers above |
-| The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item. Its heading says what it is: "Your next gap", "The rest of today" once nothing more is on today's calendar, "Your calendar" late at night |
-| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM"). On the first visit of a week (the visit before it came before Monday) it leads with last week's closing line, built in code by `closure_scorecard.week_line` and kept in Home's store for the week: "Last week 31 of 40 finished items closed without you having to tell Tacitus, 9 of them with a yes on a card, and 2 came back." (docs/ea/closure-signals.md, "The scorecard"). No line when nothing finished. A second line counts last week's drafts nobody asked for: "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2." |
-| Travel and vacation | an all-day vacation or out-of-office block on today's calendar (a vacation); a trip or conference block, travel mode (`quiet_hours`) or a device whose clock is in another zone than home (travel) |
-| The work day | the owner's working hours: the wh windows on the EA-Managed calendar the briefing carries (`work_hours`, from the solver's own read in `scheduling_engine.compute_free_slots`), else Outlook's working hours (`working_hours`); the `home.day_starts` and `home.day_ends` settings in their place where set; a day a vacation or holiday block covers is a day off (After work, below) |
-| The question of the day | the first-week question the morning briefing's data carried today (`onboarding_question`) |
-| A room for a new project | where the install opens rooms, each project made in the last `home.room_offer_days` days (14) with no room, read-only from the project store and the room registry (`room_offers.recent`), less those the owner said Not now to (Home's own store): one item of kind `room` in Left for you (A room for a new project, below) |
-| The briefing | the text the briefing lane handed to Home today (below) |
+| The one list (`left`) | everything that waits on him, in one order (`_left_all`): the Action requests that wait for a tap (`WebFrontend.requests`, never one at work), the close proposals ("Looks done?", with Done and Not done), the briefing's ranked `today_top` still open (less what the post leaves out upstream: `ledger.waiting_off_list`, a row merged into another, a thread the owner said gets no reply), the replies owed a day or more (`ledger.reply_backlog` from the Replies ladder's first rung, `REPLY_DRAFT_DAYS`), the work cases (Letters and other work, below), the conversations that wait on him, a room for a new project. A row or thread is listed once. The order is the ranking: a conversation quiet for a week last, then by urgency (overdue, soon, calm), then by kind (a tap, a question, a reply, a task, a conversation), then by date; within that, the order each source gave (the briefing's own ranking, the ladder's oldest first). What is still open with no change since he saw it (Still open, below) is the tail of the same list, in the same order. At most `home.left_max` (100) rows: the cap bounds a runaway, the app folds the rest |
+| Each row's reason (`why`, `why_kind`) | the first cause of the ranking that holds for it, in one short phrase (`reason`): "Overdue 2 days", "Due today", "Due Friday" (a card's own "Starts today", "Expires tomorrow"), "A card waits for your tap", "Looks done? Yes or no", "Waits on your answer", "Waits on your answer in chat", "A new project with no room", "Waiting 6 days" for a reply ("From someone on your list, waiting 6 days" when its sender is on the VIP list, `config/vip_senders.txt`), the briefing's section ("On today's briefing", "Can wait"), "No change since you saw it" (the tail), "Quiet for a week". A row a send moved on says that instead ("Sent 11:34. Still open: due Friday.", `after`) |
+| The count line (`heading`) | one line in code (`heading`): "7 things. 2 due today, 1 overdue.", "Nothing waits for you." |
+| Open, not now (`held`) | the rows he set aside himself with Not done (`on_hold`); they stay off the list until their hold ends (Open, not now, below). His Later keeps a row away until its day (`ledger.PARKED`). Nothing else is held back: not by the hour, a trip, a vacation or the calendar |
+| Letters and other work | one item per work case, kind `letter` for a letter and kind `case` (`case:<id>`, choices `case:*`, `Hooks.case`) for a review, a form or a report, with the same rules in their kind's words (`case_surface.home_left`, the one hook in `left`). For a letter: a new case ("Letter request", its decision card in Action requests as its `href`), a case with no date (its date), and a case whose time came (its lead time before its one date, or overdue); its destinations' rows, threads and cards are not listed on their own. A dated case before its lead time is quiet: not on Today. A kept case is named in fixed words. Opened (`home_items`, kind `letter`), its quick briefing and choices come from `letter_surface.home_brief` and `home_choices`: the new case's answers with the date in its yes ("Yes, by Tue Dec 1", "Yes, by another date" with `input: "date"`), a case with no date "By Tue Dec 1" and "Another date", a case whose time came Draft the letter (a line of words) and Change the date (`input: "date"`), a ready letter Submitted per destination (the three nearest) and Submitted: all; then Open it in Action requests; no Done, No reply needed or Later. Its deeper briefing is the briefing on a case (below), for a `case` item as for a letter. A choice runs the bot's `Hooks.letter` (`_home_letter`), as a press on its card does |
+| Done today (`done`) | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: its Send card is a row of the list until he sends it |
+| Today's calendar (`calendar`) | today's events from the briefing, each placed by its own start (a declined or cancelled one left out; one that ended `past`) |
+| The briefing (`reports`) | today's text only where the briefing goes to Home alone (`home.briefing` "home"); with "both" (the default) it is in chat and Today shows nothing of it |
+| The commute card (`commute`) | where the web block's `home.commute` is "on" and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
+| The sky (`sky`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for its scenery alone |
 
-**What each state shows.**
+`stale_after` is midnight or an event's start or end: the app reads Today
+again then, for "Due today" and the calendar.
 
-- Normal: the greeting with its thumbs, Left for you, on a commute
-  morning the card "For your commute" (The commute, below), then each
-  folded to one line: the question of the day, Since you last checked in,
-  So far today, Today's calendar (an event that has ended muted) and the
-  briefing; at the foot of the page "Open, not now (N)" folded, when the
-  owner holds anything (below). One column at every width (The action list
-  and the item's thread). Left
-  for you is one card: its name and count, with the ring (small) and
-  what is done so far at the right of its head, the next gap as a strip
-  under the head with Open the first one (left out where the pane is
-  narrow: the first row is right under it), then the items as rows with a
-  line between them (an item keeps its urgency edge, the one open on the
-  right its tinted ground). With nothing left the ring and the next gap are
-  cards of their own. The parts under the list are plain: a muted name and
-  their lines, no box.
-- Done (nothing left): "You are clear for today. Nothing waits for you.
-  Close the app and go do something else." The greeting says the next
-  thing that holds (an insight, the calendar), else nothing, and there is
-  no gap to fill.
-- Red light or anything overdue: the greeting is the plain line ("A
-  reply is overdue. Start there.", "Claude sign-in needs you."), no
-  thumbs: a red light's line is its problem in the light's words (the one
-  condition's title, or "2 things need a look"), and it adds "This page
-  may be out of date." only when the problem stales Home: Tacitus stopped,
-  its schedule stopped, mail not read (signed out, the mail helper down,
-  the intake check failing: `status_light.STALE_HOME`). A red light also
-  puts "Something needs a look before the rest." with See what (the
-  status sheet) at the top.
-- Travel: "You are away until Saturday. Only what cannot wait shows
-  here. Tacitus holds 4 other things for when you are back." Left for you
-  holds what is overdue or due before the day after the trip; the rest
-  is under "Show the rest", folded at the foot of the page, with what
-  the owner holds after it.
-- Vacation: the greeting "Nothing is on fire.", "You are off until
-  Sunday." under it, no gap to fill, and the held
-  items folded under "Peek anyway"; only an overdue item, or one due in
-  the next day, shows, and then the line names its kind ("A reply cannot
-  wait. Tacitus holds the rest.").
-- After work: the greeting, the ring, the short list under "For tonight
-  (N)" ("For now" on a weekend's daytime or before the day begins),
-  smallest first; "Show the whole list" under it; the next work day's
-  first things in place of the gap ("Tomorrow: First on the calendar:
-  Planning call at 9:30. First on your list: Data access form."); then
-  the folds: Since you last checked in and So far today a line each with
-  their count, Today's calendar, the briefing, and the rest under "For
-  the morning (N)" with "These wait for the morning." No question of the
-  day: it comes back with the work day (After work, below).
-- No local model: the greeting is the template's line; nothing else
-  changes.
-- An old view: a view the app kept past the moment its words change
-  (`stale_after`: the next part of the day, midnight, an event's start or
-  end, the work day's end or start, counted on the bot's clock from when
-  the app read it) says "Last updated 6:30 PM." under the greeting, and
-  coming back to Home reads it again.
+**What is gone, and where its facts went.** The greeting line (the leads,
+the owner's model's rewording, the thumbs and their calibration lines, the
+tone, the push level), the insight lines (`split_today`, `passed_over`,
+`streak` and the rest), "Your next gap ... That is enough for the first 5
+things on your list" with Open the first one, the plan's lists ("For now",
+"Left for you" against Actions, "For the morning", what travel and a
+vacation held with "the rest waits until ..."), the ring and "N done so
+far", Since you last checked in, the question of the day (the briefing
+post asks it), the "Something needs a look" line and "This page may be out
+of date" (the status light says what is wrong with Tacitus), and the
+post's "Not checked before sending" line (the post says it). Last week's
+closing lines and the patterns in his own work are on Settings, This week
+(below). The retired settings (`home.tone`, `home.push`, `home.evening`,
+and the `home.minutes.*`, `home.day_starts`, `home.day_ends`,
+`home.evening_minutes` and `home.since_max` preferences) are read by
+nothing; a block or a store that holds them keeps them, and a save from an
+older copy of the app that sends one changes nothing.
 
-**After work** (`home_screen.workday`, `evening`, `for_now`). Once the
-owner's work day is over (the work day, above: an evening, a weekend, a
-day off, the hours before his day begins), on a normal day or a trip, Home
-changes shape; a vacation keeps its own. The short list keeps what he can
-do in a small moment away from the desk, decided from structure and
-settings, never from words: an item whose next step (in the item
-registry's words, `KIND_STEP`; a request's by its card, `CARD_STEP`) is a
-tap, a look and a tap, or a short answer (`EVENING_STEPS`: a ready Send
-card, a meeting to create, Looks done, Answer needed) and whose minutes
-(`home.minutes.<kind>`) are within the `home.evening_minutes` setting (5);
-and, whatever its size, anything that cannot wait: on fire, overdue, or
-due before the next work day begins. A reply to write from nothing, a
-task, a letter or several drafts wait. Smallest first, the day's order
-within. Everything else is in the one fold at the foot, the fold travel
-and "Open, not now" use, under "For the morning (N)" ("For Monday morning"
-on a Friday, "Until 8:00" before the day begins) with "These wait for the
-morning.", what the owner set aside after it. Nothing is hidden, snoozed
-or changed: the evening only places items, and each opens in its thread with
-its choices. The greeting says what is there for tonight and when the rest
-comes back; the ring counts what got done today and what is on the short
-list. "Show the whole list" shows the day's list for this evening only:
-the app keeps the evening's key (`evening.key`, when the next work day
-begins) on the device and sends it as `full`; the next evening has
-another. Settings, Home, After work: A short list (the default) or
-Everything.
-
-One clock. Home's words and the owner's day run on the zone he is in:
-the device's, which the app sends, else travel mode's while it is on,
-else home (`home_screen.here`). The part of the day, today and tomorrow,
-the work day (his working hours as local hours there: a 5:30 PM end is
-5:30 PM where he is), tonight, yesterday on the last check-in, the next
-gap's times, So far today's midnight and the moment a view goes out of
-date all read it; the ledger's dates, the briefing's day and travel
-mode's own rules for what shows keep the home clock. On a trip, the
-evening there is his evening ("Evening. Safe travels. 2 things for
-tonight. Tacitus holds the rest."). With no working hours to read and no `home.day_starts` and
-`home.day_ends`, Home keeps its one shape. The work record names the
-sections `evening` and `morning` and each record's mode and shape.
-
-**The greeting** (`home_screen.leads`, `choose`, `template`). One line
-about the one thing worth saying now, the way an assistant would say it
-at the water cooler: it may lead with the most interesting fact on the
-page, in its own words, as a colleague does. It never recites the counts
-of things left or done (the ring and the list under it show them), and
-it never repeats a card almost word for word (below). Code picks the lead
-by a fixed order; the first that holds and that it can say leads:
-
-1. The status light is red: "Tacitus needs a look. This page may be out
-   of date."
-2. Something on the list is overdue, by its kind: "A reply is overdue.
-   Start there." ("3 things are overdue, a letter first." when more than
-   one).
-3. Something is due today: "A letter is due today."
-4. A trip or a vacation: what cannot wait, by its kind, or that nothing
-   does ("Safe travels. A draft to send cannot wait. Tacitus holds the
-   rest.").
-5. After work: what the short list holds, by its kind, and when the rest
-   comes back ("Only quick things are on the list for tonight. The rest
-   waits for the morning.", "Just one quick thing for tonight: a draft to
-   send.").
-6. On a normal day, an insight into the owner's own work, counted in code
-   (Insights, below): "Everything closed today was small. The 2 important
-   ones are still open."
-7. The drafts Tacitus wrote since the visit before this one, with the
-   items it closed ("Since this morning, Tacitus closed 3 items and wrote
-   a draft. It waits for your Send."; "Overnight" on a morning after an
-   evening look).
-8. On a normal day, one thing left ("Just one thing left: a reply.").
-9. Something is due tomorrow.
-10. The calendar, in the first shape it can say: "You are in meetings
-    until 3:00.", "Nothing is on your calendar until 2:00." (a free run of
-    three hours or more), "Your next meeting is at 2:00. It is the last one
-    today.", "Your 2:00 is the last meeting today.", "Your last meeting
-    today ends at 4:45.", "Your calendar is clear for the rest of the
-    day.", late at night when it starts tomorrow.
-11. What is first on the list, by its kind.
-12. What Tacitus closed since the last look, with no draft: a bare count,
-    so it leads only when nothing above holds.
-
-When none of these holds, the line says nothing: no greeting word, no
-filler, no thumbs. The weather is the sky tile's to say and nothing left
-is the clear card's, so neither leads the line.
-
-**Insights** (`preprocessor/home_insight.py`). A pattern in the owner's
-own work, counted in code from the ledger read-only (its rows, their
-close history in `ledger_events`, the project store's links, the work
-cases and the VIP list), never by a model reading mail. An item is
-important when the lane that wrote it marked it high priority, its sender
-is on the VIP list (`config/vip_senders.txt`), it is a piece of work (a
-work case's row or part: a letter, a review, a form, a report), or it has
-a date of its own (not a meeting's, not one others owe) and belongs to a
-project or a goal in the project store (a date alone or a project alone
-is not enough).
-Everything else is small. Age and the ranking's score are not signals:
-the ranking lifts an item as it waits, and the insights compare how long
-each kind waits. What is open is what Home lists for the owner (the list
-and Still open, not what he set aside); a close counts once it stands
-(not a repeat folded into another row, not a row that lapsed, not one
-reopened since). The insights, each with the minimum it needs:
-
-| Kind | When | Plain line |
-|---|---|---|
-| `split_today` | 5 or more items closed today, none important, and an important item still on Home | "Everything closed today was small. The 2 important ones are still open." |
-| `important_done` | an important item closed today, none left on Home, small ones left | "The important ones are done. What is left is small." |
-| `passed_over` | the oldest important item on Home, open 7 days or more while 10 or more newer small items closed | "A review has waited 12 days while 31 newer items closed." |
-| `streak` | 3 or more days running (days with a close of the owner's; a day without one breaks nothing), he closed an important item | "3 days running, you closed an important item." |
-| `faster_week` | important items closed in the last 7 days took half or less of their time in the five weeks before, and 2 days less | "Important items closed in about 2 days this week. Usually they take about 5." |
-| `admin_fast` | over two weeks, small items close in a day or two while important ones (closed, or open so far) wait twice as long and 3 days more | "You close small items in about a day. Important ones wait about 9 days." |
-
-Home shows one insight a day at most: once a device was shown one (Home's
-store, `home:insight-said`), a later visit that day shows none, and the
-same visit keeps it. The same kind never shows two days running, and a
-slow pattern (`streak`, `faster_week`, `admin_fast`) or a passed-over
-item once a week (`home_insight.fresh`, `REST_DAYS`). No insight on a
-trip or a vacation. The facts the model gets are the kind, the counts and
-days, and for a passed-over item its kind word ("a review"); never which
-item it is.
-
-**The push level** (Settings, Home, `home.push`: gentle, plain or push;
-plain by default). It changes the words, never the fact. Plain says the
-point and stops, the Facts only voice; gentle is kind ("Today went to
-small things, and that is all right. The 2 important ones wait for
-you."); push names the work that matters and lets the rest wait ("A
-review has waited 12 days while 31 newer items closed. It is the one that
-matters today; the rest can wait."), never with guilt and never about
-people. After work a push reads as plain. Each insight has its words at
-each level (`home_insight.lines`); the model's prompt carries the level
-(`home_insight.LEVEL_WORDS`). The Settings page reads and saves it
-(`push` on `/api/settings/home`), in its row "How hard the line nudges"
-under "The line at the top", saved on change.
-
-**Never a card again** (`home_screen.near_repeat`, `repeats`, `say`,
-`usable`). Each card on the page carries its words and the facts it
-states, typed (`facts.cards`: the tally, the clear card, the next gap and
-Since you last checked in with their own `says`, the trip or vacation
-line, the red light's row (the app's words, `ALERT_LINE`), the sky, the
-evening's heading and fold, tomorrow's card); each lead's facts are typed
-the same way (`lead_says`). Sharing a fact is allowed; sharing the
-sentence is not. Where a lead states a fact a card states, each sentence
-of its line (three words or more) is weighed against each sentence of
-that card, word for word (difflib's ratio on the words, number words as
-digits); at 0.6 or more (`NEAR_REPEAT`) it is a near repeat. The lead then
-says it the next way it knows ("Since 9:40, Tacitus cleared 3 items from
-your list." under "Tacitus closed 3 items."; "All clear for tonight."
-under "Nothing needs you tonight."), says the part the card does not (the calendar under
-the next gap: "Your 2:00 is the last meeting today." in place of "Nothing
-is on your calendar until 2:00."), or gives way to the next lead (in a
-meeting, under "You are busy until 3:00. After that your day is open.").
-Where the first line is already its own, it stays: "Your next meeting is
-at 2:00. It is the last one today." over "You have 50 minutes before your
-2:00.", "Tacitus needs a look." over "Something needs a look before the
-rest.", "The rest waits for the morning." over "These wait for the
-morning." The model's line is weighed against every card, whatever
-facts it shares, and dropped when it repeats one.
-
-A count shows only where it is the news: how many are overdue or due,
-what Tacitus did, one thing left, an insight's own counts. An item is named by its kind
-alone, from the fields items carry (the item's kind, a request's card, a
-ledger row's type, a work case's own label: "a reply", "a draft to send",
-"a meeting to set up", "a letter"), never by its title, sender or subject.
-On the first look of the day the line starts with the part of the day
-("Morning."). In the morning and the afternoon a line may nudge ("Start
-there.", "It waits for your Send."); after work, in the evening and at
-night it never does, and with the whole list in the evening it says when
-the list can wait ("The list can wait for the morning.").
-
-A second look says something new. Home keeps the lead each device was
-shown today (`home:seen`, with `lead_key`); a lead shown on an earlier
-visit (before this visit's check-in) gives way to the next one that
-holds, until all were said, and then the order starts again. A red light
-and something overdue never give way. Within one visit the lead holds
-still. A lead whose facts changed (new news, the next meeting) is a new
-lead.
-
-The tone (Settings, Home: Breezy, Dry, Facts only) sets the voice, and
-the push level how hard it nudges (above). Facts only, a red light or
-anything overdue gives the plain line: the lead in plain words, with no
-greeting word and no nudge, and asks no model.
-
-**The model's line.** The owner's own model writes it where one is set
-up (`model_routing.local_ready`; `remote_llm.chat`, purpose `chat-home`,
-the bot's small jobs' breaker), on a thread of its own. It never goes to
-a hosted model. It gets the lead in plain words (the Facts only line)
-and `writer_facts`: the lead and its facts (the kind words, times, the
-counts that are news), the part of the day, the weekday, whether this
-is the first look, the mode and, after work, when the rest comes back.
-It does not get the size of the list, the day's done count or its parts,
-and the prompt tells it not to say them. A line longer than 120
-characters, on more than one line, with an address, a link, a dash
-between clauses or a number (in digits or words) the facts do not hold
-is dropped, and so is a line that misstates a count
-(`home_screen.counts_ok`): a count after a verb of doing must be what
-Tacitus closed; after a verb of drafting, the drafts it wrote; in a
-clause about what is overdue, due or held, that count; any count of what
-is left must match a count the model was given (none but nothing or one
-left), so "6 things left" never shows; in a clause about important items,
-the insight's count of them, and about small or newer ones, its count of
-those ("while 31 newer items closed" checks against 31); a vague count
-("a few replies") is refused. The lead's own kind word ("a reply") is a
-name, not a count.
-Until it answers, and with no model, the template's line shows. The
-model is asked at most once in five minutes, and again only when what it
-was given changes (`Home._greeting_key`: the day, the tone, the push
-level and `writer_facts`, so a change in the count alone keeps the
-line). The thumbs record a calibration line in the preferences store
-under the scope `home`, with the tone and the push level ("Liked the
-Home greeting (breezy, push plain): ..."), which the next prompt reads;
-a thumbs down drops the model's line at once. No scores; a streak only
-as an insight, once.
+**This week** (Settings, This week; `WeekPage`, `GET /api/settings/week`,
+`Home.week`). The measured facts Today no longer says, in one quiet place
+he opens on purpose, read-only: last week's closing line, built in code by
+`closure_scorecard.week_line` and kept in Home's store for the week
+(`home:closure-week`), the reply check's line (`reply_check_report`), the
+drafts nobody asked for and the archive check's comparison line; then the
+patterns in his own work (`home_insight.candidates`, `week_lines`). A
+pattern about items names them in the words Today shows for them, or is
+not shown: "Budget memo has waited 123 days; 518 items made after it have
+closed." A figure about all items names none: "Small items close in about
+a day; important ones wait about 9 days." No nudge, no cheer.
 
 **The deeper briefing** (`preprocessor/home_deeper.py`). Each open
 ledger row has a briefing written ahead of the tap and stored, so an
@@ -1189,7 +964,7 @@ Tacitus does not know, and two or three next steps.
   - 120 model calls a day. When the day's calls are spent, the card says
     "You reached today's limit of 120 deeper briefings. They start again
     tomorrow."
-  - From Home's tick, Tacitus writes the first two items of Left for you
+  - From Home's tick, Tacitus writes the first two items of Today's list
     when theirs are missing or stale. It does this only on the owner's own
     model, one at a time, never while a tap's job runs, and 30 a day at most.
   - A job this process lost (a restart) reads failed, and the next open
@@ -1299,24 +1074,29 @@ it is written for one kind.
                                                model; nothing stored
 
 **The briefing.** On the web chat alone (Slack and a shadow keep the
-post), with the web block's `home.briefing` "home" (the default), the
-morning briefing and the afternoon update are handed to Home
-(`chat_notify.post(..., home=<agent>)`, from run-agent.sh) while Home's
-tick ran in the last five minutes: the text is kept (`home:report:<agent>`),
-a `home` event goes out, and one push says Home has it ("Your morning is
-ready"), under the Briefings switch and quiet hours as the post's own
-push was. run-agent.sh hands the run id too, after the pre-send review and the
+post), the morning briefing and the afternoon update go where the web
+block's `home.briefing` says (Settings, Home, Your briefing). "both" (Chat
+and Home, the default): each one posts in Ask Tacitus, a message he can
+answer in a long reply, and Home keeps a copy; the post's own push says it
+is there, and Home sends none. "home" (Home only): it is handed to Home
+alone (`chat_notify.post(..., home=<agent>)`, from run-agent.sh) while
+Home's tick ran in the last five minutes: the text is kept
+(`home:report:<agent>`), a `home` event goes out, and one push says Home
+has it ("Your morning is ready"), under the Briefings switch and quiet
+hours as the post's own push was. "post" (Chat only): it posts and Home
+keeps no copy. run-agent.sh hands the run id too, after the pre-send review and the
 audit: the list the remote run kept for Home under that id (its post's
 sections after the review) comes with the text, so what the review
 dropped is not on Home, a held reply is its question there and never a
-draft, a rewritten line shows as rewritten, and a check that did not run
-shows the post's own words ("Not checked before sending: ... Tacitus's
-own checks ran.") under the ring. The call returns True, so run-agent.sh writes the post marker
+draft, and a rewritten line shows as rewritten. The call returns True, so run-agent.sh writes the post marker
 and the sentinel's "No briefing today" and "No afternoon update" keep
-working. Home shows each of today's texts folded at the bottom ("This
-afternoon's update", "This morning's briefing"), as the post would have
-shown it, with Ask. With Home off ("As a message"), not
-running, or on any failure, the briefing posts in Ask Tacitus as before.
+working. With Home only, Today shows each of today's texts folded under
+the list ("This afternoon's update", "This morning's briefing"), as the
+post would have shown it, with Ask, and the push opens that text
+(`#/home/<agent>`); it waits for the end of quiet hours, and Today in view
+on any device before then drops it. With Chat and Home the text is in chat
+and Today shows nothing of it. With Chat only, Home not running, or on any
+failure, the briefing posts in Ask Tacitus alone.
 The weekly review still posts.
 
 What the post carried, and where it is now:
@@ -1325,31 +1105,41 @@ What the post carried, and where it is now:
 |---|---|
 | Get done today, Flexes, the calendar line, Quietly handled, Drafts ready, Answer needed, the Replies owed line, the counts | Home's lists, built from the same data, and the text itself under "This morning's briefing" |
 | A reply under the post about an item | Ask on the item (or Ask on the briefing): a new conversation about the item, which the next briefing reads among the owner's messages |
-| The question of the day (`:seedling:`) | Home's question card, Ask (a new conversation with the question named); now on the remote lane too |
-| The push "Your morning briefing is ready" | "Your morning is ready", opening Home |
+| The question of the day (`:seedling:`) | in the post, as before (Today has no question card) |
+| The push "Your morning briefing is ready" | "Your morning is ready", opening the text on Today |
 | Send cards, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
 | A project room's slice of the briefing | none: Home lists every item, and the room keeps its conversations. `"briefing_rooms": true` in remote-llm.json brings the slices back (docs/llm-lanes.md, section 1) |
 | The post marker for the sentinel, the update line, the usage tip's day | unchanged: the handed-off post counts as posted |
 
-**The app.** `#/home` is Home; `#/home/morning-briefing` and
-`#/home/afternoon-catchup` open that report on it. The
-app's name in the top bar leads there. Home is always on screen, with the
-conversation beside it (Home beside the conversation). Each
-waiting item is a block with its edge in the urgency colour, as a
-request's, that opens in its thread on the right (Home items, below); a Send card opens in
-its item too, with its own buttons. A conversation opened from Home goes
-back to Home. The
-app reads Home on a visit (`checkin=1`), on each `home` event, on a card
-or status in Action requests, on a `light` event, when its stream opens
-again and every five minutes while Home shows; a part the owner opened
-stays open through a redraw. Home in view clears the Home push on every
-device, as a thread in view does (`/api/push/seen`, tag `home`).
-Settings has a Home page with the tone (and, through its API, the push
-level: The greeting, below), where the briefing goes,
-where the owner answers (In the conversation, a new install's default,
-or On Home: Where you answer, in Home beside the conversation) and what Home shows
-after work (A short list, the default, or Everything: Home, After work),
-each saved on change.
+**The app.** `#/home` is Today; `#/home/morning-briefing` and
+`#/home/afternoon-catchup` open that report on it; `#/today/<names>` (a
+push about some items: A push names its items, below) opens Today with the
+rows it names marked and in view. On a phone upright the handle above the
+composer and the top bar's Today button open it. On a computer and a phone
+on its side Today is a slim column at the right of chat (Home beside the
+conversation). Over chat sit the date and the count line; in the tray on
+a phone the list's head says the count line too. A row
+is one or two lines: its title on one line (cut, the whole in its
+tooltip), and under it its reason, its project's colour and Working; its
+urgency edge at the left; a menu (the dots at its right) holds its quick
+choices that need no model (Done, Not done, Later and its days, No reply
+needed), which also show under it while its thread is open. A row opens
+its thread in the chat pane (Home items, below); a Send card opens in its
+item too, with its own buttons. A list longer than a screen or so (10
+rows) folds behind "Show N more", in the same order: a fold, not a
+judgment; a row a push named is never under it. Under the list, each
+folded to one line: Open, not now; Done today; Today's calendar; To read;
+the briefing where it goes to Home alone; the commute where it is on; Give
+a file last. A conversation opened from Today goes back to it. The app
+reads Today on a visit, on each `home` event, on a card or status in
+Action requests, on a `light` event, when its stream opens again and every
+five minutes while it shows; a part the owner opened stays open through a
+redraw. Today in view clears its push on every device and drops one held
+for the end of quiet hours, as a thread in view does (`/api/push/seen`,
+tag `home`). Settings has a Home page with where the briefing goes and
+where the owner answers (In the conversation, a new install's default, or
+On Home: Where you answer, in Home beside the conversation), each saved
+on change, and a This week page that only reads.
 
 **Kept mail.** Home's payload goes to the browser and through the relay,
 and a conversation started from it goes to a hosted model, so an item kept
@@ -1374,13 +1164,13 @@ text, whose kept lines are already fixed.
 
 **Away from home.** `/api/home` carries mail-derived words (titles, who
 wrote) as `/api/requests` and the threads do; a relayed device reads it
-the same way, sealed end to end, and may vote. The Settings page changes
+the same way, sealed end to end. The Settings page changes
 only in the owner's own web chat. The health room and debug-only content
 never reach Home.
 
 ### The sky
 
-Behind the top of Home, a pixel-art scene shows the sky where the owner
+Above the conversation, a pixel-art scene shows the sky where the owner
 is: the sky's colours by the hour, the sun or the moon (with its real
 phase) where it stands, the weather now, and a land under it that he
 chooses (mountains, a city, a desert, a coast, or one of sixteen named
@@ -1448,7 +1238,7 @@ time zone (the device's, or travel mode's), that zone's city, labelled
 "near Lisbon", with no weather, and the words beside the day become a button: "Where am
 I?" reads this device's location on that tap alone (the browser's own
 permission prompt) and sends it to the owner's own Tacitus (`POST
-/api/home/here`, `Home.here`, a chat action like the vote, so a phone on
+/api/home/here`, `Home.here`, a chat action like a reaction, so a phone on
 the relay can send it), which keeps it for this trip.
 
 **Follow where I am** (on by default; Settings, Home, The sky) keeps the
@@ -1549,10 +1339,9 @@ takes no room of its own: it reaches up under the bar (which blurs it),
 out to both edges of Home's scrolling area at every width (up to a
 scrollbar that takes room, never under it or past it) and just under the
 first card, and fades into the page there. The land's top row is just
-under the greeting, so the land stands in the strip the vote buttons sit
-in (on a day whose greeting has no vote buttons the header keeps that
-strip for it), and the sun or the moon stands there too, right of the
-vote buttons and never behind the words. The land is centred under the
+under the date and the count line, so the land stands in the strip the
+header keeps under them, and the sun or the moon stands there too, never
+behind the words. The land is centred under the
 header, which spans the page: each layer repeats on each side out to the
 area's edges, the nearer copy mirrored so every edge meets its own twin.
 Where Home has two columns (1200 px and up) the sun or the moon runs
@@ -1561,7 +1350,7 @@ the plain parts of the right column start under the land. When a plain line come
 ...", a status alert) the scene ends above it, so the line sits on the
 page's own ground. With the sky off there is no scene and no room kept
 for one, and Home looks as it did before the sky. The words beside the
-day and the greeting get a darker gray than Home's and a soft halo in the
+day and the count line get a darker gray than Home's and a soft halo in the
 sky's own colour; every state, scenery, theme and width meets WCAG AA
 (tests/test_webui_sky.py measures the hardest skies where the glyphs lie).
 
@@ -1589,13 +1378,21 @@ pixel art with two or three of its landmarks where a phone shows them
 (right of the vote buttons on a 390 px screen), with no logos, text or
 signs. San Francisco (the bridge, the pyramid tower), Seattle (the
 needle, the volcano behind), Washington DC (the obelisk, the domed
-building), New York (the stepped tower, the crowned tower, the tall
-tapered one), Los Angeles (palms, the hills and the observatory, the
-round tower), Paris (the lattice tower, the hill church), London (the
+building), New York (seen from the harbour: the tapered glass tower
+and its spire, the stepped tower with its mast and antenna, the crown of
+arches with its needle over a dense skyline of narrow towers, the bridge
+with its two arched stone towers and its cables, the river in front),
+Los Angeles (the green hills with the sign's nine letters a pale strip
+under the peak with the mast, the domed observatory on its spur,
+downtown's short cluster with the round tower's crown and the glass
+tower's sail and spire, tall palms in front), Paris (the lattice tower,
+the hill church), London (the
 clock tower, the wheel, the glass spike), Rome (the arena in tiers of
 arches, broken on one side, the great dome, umbrella pines), Zurich (the
-lake, the twin-towered church, the chain of the Alps), Tokyo (the red
-lattice tower, the volcano, the tall thin tower), Sydney (the shells,
+lake, the twin-towered church, the chain of the Alps), Tokyo (the
+volcano's snowy cone with its flat top clear of the roofs, the
+red-and-white lattice tower and its decks, the tall slim broadcast
+tower with its two decks), Sydney (the shells,
 the arch bridge), Brisbane (the steel truss bridge on the river),
 Chicago (the black stepped tower, the braced tower), Boston (the cable
 bridge, brick row houses, the clock tower), Denver (the Front Range as
@@ -1605,9 +1402,14 @@ the tallest slab and the glass tower with the slanted top, above the
 park's trees) and Singapore (the three towers with the deck across them,
 the wheel, the tree towers). Where mountains stand close behind a city
 (Denver, Zurich) they are one continuous range, never single peaks, with
-their faces lit and in shade and snow under the crest; it is drawn in
-the city's mid layer and the city in front of it in the far layer's pale
-tones (`sky_cities.ORDER`), so the range stands out from a pale sky. A
+their faces lit and in shade and snow under the crest; a lone volcano
+far off (Tokyo's) is one cone, nothing in front of it but the roofs at
+its foot. Mountains are drawn in the city's mid layer and the city in
+front of them in the far layer's pale tones (`sky_cities.ORDER`), so
+they stand out from a pale sky; Los Angeles draws its hills in the near
+layer's green, at the very back. Home shows the land down to about row
+21 and fades it from about row 12, so what makes a city stands in rows
+1 to 16. A
 window drawn on a landmark shows on it (a clock face, a tower's lights
 at night). Each file's root says
 what the server needs: `data-look="city"` (coloured as a city),
@@ -1663,11 +1465,16 @@ bot (`home_items.Hooks`):
   case ticks keep stands for a card with none (`home`), so a case is asked
   once, and a loud rung or a new message notifies again as its card would
   have.
-- **One push to Home.** What first needs the owner pushes once, opening
-  Home (title "Home", tag `home`, high, at once): "N replies wait for
-  you." from the reply tick's hour, "This looks done." or "N items look
-  done.", a case's card title. Once per reply, proposal or case step
-  (`home-pushed.json`, owner-private).
+- **One push to Today, naming its items.** What first needs the owner
+  pushes once (title "Today", tag `home`, high, at once): "N replies wait
+  for you." from the reply tick's hour (the replies that still wait: one
+  with a live Send card or sent is not counted), "This looks done." or "N
+  items look done.", a case's card title. Its tap opens Today on the rows
+  it names (`#/today/<row ids or case ids>`, the bot's `_home_url`): they
+  are marked and scrolled into view, never under the fold; a name no row
+  carries any more says "What that notification named is off your list
+  now." Once per reply, proposal or case step (`home-pushed.json`,
+  owner-private).
 - **An item opens in its thread, and a note is the one way to start a
   turn** (The action list and the item's thread). Its row keeps Done, Later
   and No reply needed; Draft and Ask leave it. Its thread shows its mail,
@@ -1789,19 +1596,14 @@ where anything that asks the assistant happens. The owner's report that
 set this shape: he acted on an item on the left, sent its email, and
 nothing showed on the right and the item did not leave the list.
 
-- **The list.** Left for you is one compact list. A row is its kind, how
-  urgent, its project (a chip in the project's colour), its title, who and
-  why now, its mark (Working while a turn or a press is under way; "Sent
+- **The list.** Today is one compact list (Home, The app, above): a row
+  is its title and its reason, its project (a chip in the project's
+  colour), its mark (Working while a turn or a press is under way; "Sent
   11:34. Still open: due Friday." where a send moved the row on and did
-  not finish it: `after`, below), and at most the buttons that need no
+  not finish it: `after`, below), and its menu of the choices that need no
   model (Done, Not done, Later and its days, Later: waiting on them, No
-  reply needed: the row's `acts`). Rows never open in place. Above the
-  list only the header: the day, the greeting line (smaller than before)
-  and its thumbs, over the sky; then, under the list, the commute card,
-  Give a file (where there is no drag), and each secondary part folded to
-  one line: the question of the day, Since you last checked in, So far
-  today, Today's calendar, To read, today's briefings, and what waits for
-  later. Home is one column at every width.
+  reply needed: the row's `acts`). Rows never open in place. Today is one
+  column at every width.
 - **The item's thread.** A tap on a row (or Enter on it) opens the item on
   the right (`#/item/<ref>`; the row is marked): a header with Back, the
   item's title, its kind, how urgent, its project in its colour and its
@@ -1817,7 +1619,7 @@ nothing showed on the right and the item did not leave the list.
   "Tell Tacitus what to do with this", with its quick answers above it. What
   is typed there is the item's note (`POST /api/home/act`, choice `note`):
   his words go to the item's one conversation and one turn reads them,
-  answers, drafts or both, and the right pane shows the turn as it comes
+  answers, drafts or both, and the chat pane shows the turn as it comes
   (the stream's messages in that thread) and Working until it ends. An item
   that takes no words (a request, a room) says what to do instead. An item
   with no conversation yet gets one on the first thing typed or tapped
@@ -1826,7 +1628,7 @@ nothing showed on the right and the item did not leave the list.
   ten looks leave no ten threads in Everything.
 - **Every choice that asks the model runs in the thread.** A note, Reply
   with times, Send an invite and an answer chip open the item's thread when
-  they are pressed elsewhere; the row shows Working; the right shows the
+  they are pressed elsewhere. The row shows Working and chat shows the
   owner's words, the turn and its result (the draft's card).
 - **Acting finishes the item.** Done, No reply needed and Later take the
   row off the list at once: it is its line and Undo until the window ends
@@ -1844,20 +1646,18 @@ nothing showed on the right and the item did not leave the list.
   Send cards and the rows each named, `Hooks.sent`, `home_items.sent_of`,
   for a day and a half).
 - **Back.** Back in the thread's header, Escape, and the browser's Back
-  return the right pane to the conversation's list as it was; a row tapped
+  return the chat pane to the conversation's list as it was; a row tapped
   while another item is open replaces it in the history, so Back goes to
   the list. A link to an item (`#/item/<ref>`, a card's pointer, a push)
   opens it this way; a fresh page opens the conversation under it.
-- **A phone.** Under 900px the list is the screen; a tap opens the item's
-  thread over the whole screen (`talk-full`) with Back at its top. A phone
-  on its side shows it in the right pane, as a computer does. With the
-  keyboard up the thread takes all the keyboard leaves, as a conversation
-  does.
+- **A phone.** Below 900 px the action list is in the Today tray.
+  Selecting an item opens its thread full-screen. Back restores the tray
+  and its scroll position. The item composer stays above the keyboard.
 
 ### Home items
 
-A tap on an item of Left for you or So far today opens it in its thread
-on the right (The action list and the item's thread, above): a quick
+A tap on an item of Today's list or Done today opens it in its thread
+in chat (The action list and the item's thread, above): a quick
 briefing at once, then the item's choices (`preprocessor/home_items.py`). Every item Home lists has
 a `ref` (its `id`), which these routes take:
 
@@ -1997,10 +1797,12 @@ the head says Waiting, a due line the head's detail has.
 ### Still open
 
 An item Home or a briefing post showed before, with no act and no change
-since, is not shown again as new (`item_change.py`). Home folds it under
-"Still open (N)" at its foot, with what the owner holds, and the post
-counts such items in one line ("Still open: N you saw before, with nothing
-new since") instead of naming them.
+since, is not shown again as new (`item_change.py`). Today keeps it at the
+tail of its one list, in the ranking's order, its reason "No change since
+you saw it" (never a fold of its own: holding it back would decide for
+him; putting it after what is new only orders it), and the post counts
+such items in one line ("Still open: N you saw before, with nothing new
+since") instead of naming them.
 
 - **A change** is one test (`item_change.changed`), the one the nightly
   reconcile asks before it reads a row again: a ledger event that is work
@@ -2012,10 +1814,11 @@ new since") instead of naming them.
   day a snooze or a follow-up ends), or a week gone by. A row whose events
   cannot be read counts as changed.
 - **Shown** is a record both owner processes write
-  (`<private_dir>/item-showings.json`, under its lock): Home records the
-  items of Left for you each time a device reads Home (`checkin` or a
-  zone), and a post records its lines and the drafts it staged. An item's
-  `first` is its first showing since its last change.
+  (`<private_dir>/item-showings.json`, under its lock): Today records the
+  items of its list each time a device reads it (its zone), and a post
+  records its lines and the drafts it staged. An item's `first` is its
+  first showing since its last change; showing a still open item again
+  leaves its `first`, so a week still brings it back.
 - **Home** keeps an item first shown today on the list all day (it is a
   list, not a post); from the next day an unchanged one is Still open.
   A post never repeats what an earlier post or Home showed: the afternoon
@@ -2033,8 +1836,8 @@ new since") instead of naming them.
   as his act on the item (`item_registry.pressed`, act `pressed_card`), so
   the outcomes join sees a Send, Create or Publish card he answered, also
   for a mail thread with no row.
-- A tap on a Still open line unfolds it in place with its usual choices.
-  It is back in Left for you, as new, as soon as it changes.
+- A Still open row opens its thread like any row. It moves up to its
+  ranked place, as new, as soon as it changes.
 
 One item, one place: an item a live card in Action requests carries (a
 Send card, a close card, the Replies card, where the card's buttons name
@@ -2064,15 +1867,15 @@ alone: `hold` in its metadata with the time and the other side's latest
 message then), and the line after the tap is "Not done. Tacitus holds it
 for a week, or until something changes."
 
-- **Where it is.** A held row leaves Left for you at once (the item
-  shows its line alone for a moment, as a Done does) and is one line of
-  `held` (`home_screen.on_hold`): "Open, not now (N)", folded at the foot
-  of Home, the one held last first, built in code from the row (no model
-  reads anything for it). A conversation about it is not an "Answer
-  needed" item either. A tap on a line unfolds it in place like any item,
-  with its usual choices and two lines in its briefing: when the owner set
-  it aside, and what brings it back (new mail, its date, both, or only his
-  own work).
+- **Where it is.** A held row leaves the list at once (the item shows
+  its line alone for a moment, as a Done does) and is one line of `held`
+  (`home_screen.on_hold`): "Open, not now (N)", folded under the list,
+  the one held last first, built in code from the row (no model reads
+  anything for it). It is his own word, so Today keeps it put off. A
+  conversation about it is not an "Answer needed" item either. A tap on a
+  line opens its thread like any item, with its usual choices and two
+  lines in its briefing: when the owner set it aside, and what brings it
+  back (new mail, its date, both, or only his own work).
 - **The briefing holds it too.** `ledger.is_held` is the one predicate:
   Home asks it, and so do the preprocessor (`preprocess.without_held`:
   the ranked `today_top`, `open_obligations`, the reply backlog, the
@@ -2094,7 +1897,7 @@ for a week, or until something changes."
   him and never brings it back; a date moved later to one that was further
   off does. The item's briefing says which of the two can bring it back,
   or that only his own work will. A new close proposal (new evidence) shows it as
-  "Looks done" again. It is then back in Left for you at once, from its
+  "Looks done" again. It is then back on the list at once, from its
   row, whether or not today's briefing listed it (`home_screen._returned`).
 - **The owner brings it back** by working on it: a note (Tell Tacitus), a
   draft, an answer or Ask ends the hold for good (`ledger.py unhold`); Later,
@@ -2130,7 +1933,7 @@ stopped or cut off before its end) has none, so Home asks the owner once
   the projects (`Home.new_projects`) only where the install opens rooms
   (the front end's `rooms_on`, the bot's `_rooms_on`): in the assistant
   mode there is no offer.
-- **What Home shows.** One item per project in Left for you, kind `room`,
+- **What Home shows.** One item per project in Today's list, kind `room`,
   ref `room:<project id>`: the label "New project", the project's name as
   its title (cut on a word at 60 characters), "Open a room for it?" under
   it, and with one list two buttons on its row: Open a room and Not now
@@ -2166,7 +1969,7 @@ stopped or cut off before its end) has none, so Home asks the owner once
 ### The item unfolded (one list)
 
 With one list on, a Home item's thread (The action list and the item's
-thread) has these parts, top to bottom, and its row on the left keeps the
+thread) has these parts, top to bottom, and its row in Today keeps the
 buttons that need no model.
 
 - **The row.** The item's choices that act with no model are on its row,
@@ -2264,8 +2067,7 @@ With one list off, an item opens as before: no row buttons, no mail, no
 note, and Draft, Draft with my words and Ask in its choices.
 
 **In the app.** A tap or Enter on an item opens it in its thread on the
-right (The action list and the item's thread), one at a time; the ring and
-Open the first one open the first item. The card shows, in this order: the quick briefing
+right (The action list and the item's thread), one at a time. The card shows, in this order: the quick briefing
 (`what`, `asked`, `due`, `standing` as a list, `next`); the deeper
 briefing when it was there and current as the card opened (its text,
 folded past a few lines behind Show more, then its next steps as
@@ -2467,11 +2269,11 @@ leaves the web store once its window closes (any earlier day's at the
 next tick), the copied one too.
 
 The card. Home's payload carries it as `commute`, ready to draw
-(`commute.card`; `GET /api/home/commute` answers the same), placed under
-Left for you, so the action list comes first (The action list and the
+(`commute.card`; `GET /api/home/commute` answers the same), folded to its
+one line under the list, so the list comes first (The action list and the
 item's thread). It shows on
 his days inside the window, on a normal day (never on a trip or a
-vacation), not once his work day has ended, and not after Not today; the
+vacation), and not after Not today; the
 hours before his work day begins are when it is meant for. A device that
 may not open its text gets none. Each choice is one line with "Copy for
 Claude": the app fetches the text when the card draws and writes it to
@@ -2554,50 +2356,51 @@ of tabs) is gone; what each held lives on Home or in the conversation
 sessions and the store are as they were, and only the app draws them
 differently.
 
-**The screen.** The top bar holds the name (a link to Home), the
-projects' colours, Find or ask, the status light and Settings (a dot on it
-while notifications could be on and are off). Under it Home sits at the
-left and the conversation beside it (a third of the width, 380 to 560px).
-Below 900px (a phone, a folded phone, a small window) Home takes the
-width, the colours scroll in a row of their own under the bar, and the
-conversation is a bar at Home's foot: its name, its last line, its count
-of unread messages in its other topics, and its box. An item's thread
-takes the whole screen there (The action list and the item's thread). A
-tap on the bar, or
-in the box, slides it up over Home (to just under the colours on a narrow
-phone, to a third of the height from 594px, so Home stays in view); the
-chevron slides it down. A link to a topic opens the bar; Home's own link
-(the name) slides it down. A window 1000 to 1200px wide (a dual-screen
-phone spanned) splits at its centre, and at the hinge where the viewport
-segments API names it. A bot without Home gives the conversation the
-whole screen. The address names the conversation on show
-(`#/<place>/<topic>`); Home is always drawn, and which colour is picked is
-the page's own (Everything, below).
+**The screen.** Chat opens first. On desktop, the sky and the date sit
+above chat on the left, and Today is a slim column on the right: its one
+list, a row a card that waits for a tap among the rest in the ranking's
+order ("A card waits for your tap"), then the parts folded to a line
+each (Home, The app).
 
-**A short screen.** The app reads the screen's height with no keyboard
-(`shape` in app.js: while a field has the focus, the tallest window seen
-at this width; else the window). A phone on its side 640 to 899px wide
-(wider than tall) shows Home and the conversation side by side, as from
-900px, with the colours in the top bar (`body.side`). Under 480px tall
-(`body.low`) the colours stay in the top bar, the bar at Home's foot is
-one line, and an open conversation takes the whole screen. With the
-keyboard up (a focused field and a plausible visual viewport: The web
-app (B)), the pane that holds the field takes all the keyboard leaves: the
-conversation (`body.talk-full`), its header one row over the messages and
-its box at the visual viewport's foot, or Home (`body.home-full`). The
-top bar, the colours and the other pane leave the screen. Below 560px the
-topic's Claude and Done come back when the keyboard goes down. A
-conversation pane narrower than 460px puts its name on a line of its own
-over its buttons. The project tag's list opens above the box, no taller
-than the room between the box and the conversation's top or the visual
-viewport's top (`fitTag`); its search field stays at its top and its
-projects scroll under it. With the keyboard up, a dialog (Settings, a
-project's menu and Rename, More, Find or ask, a file's sheet, the commute
-sheet) sits at the top of what the keyboard leaves and fits it, and a note
-rises above the box. Where the viewport segments API names a hinge, the
-whole-screen conversation stays right of it and Home left of it. The
-conversation's sheet and a sheet docked to a phone's foot keep inside the
-safe-area insets at the left and right.
+**Names and the way back.** The window's title names the place on show,
+then the app: "Chat · Tacitus", "<project> · Tacitus", a thread's or an
+item's title. The main conversation's header says Chat, underlined as
+the tab on show; the top bar's name is the app's. From a project's list,
+a digest or another place, and from a thread whose way back goes to a
+project, a Chat link at the header's left goes to the main
+conversation. An item's Back names where it goes: Chat, or Today when a
+phone opened it from the tray. Today uses 30% of the width, at least
+300 px (a row's title and its reason fit) and at most 400 px (it does
+not grow on a wide window); chat takes the rest. A phone on its side
+gives it 33%, from 280 to 320 px. The split never moves to a fold: the
+folded phone's open screen is one surface with no gap, so on it and on a
+window spanned over two screens chat simply takes the width, wherever
+the hinge falls.
+
+On screens below 900 px, chat and its composer fill the screen. A
+handle sits above the composer: a grip, Today, and how many items wait.
+Tap it or pull it up to open the tray; **Today** in the top bar opens it
+too. Close it with its close
+button, Escape, a tap outside, or a downward swipe from the top. A row
+opens its item thread in chat. Back in that thread returns to Today at
+the previous scroll position. Closing the tray reveals the conversation
+and its unsent draft. The top bar's product name returns to chat.
+Links to Home and its briefings open Today.
+
+**A phone on its side.** A screen 760 to 899 px wide and wider than tall
+(`body.side`: a phone turned, the folded phone open in landscape as an
+app at 867 px) keeps Today beside chat, as a computer does, with no
+handle and no tray. Turned upright, Today goes back into the tray.
+
+**A short screen.** A phone on its side below 760 px (the folded phone
+closed, in landscape) uses the Today tray and its handle, so chat keeps
+the width.
+Under 480 px tall, the sky gives the conversation more room. With the
+keyboard up, the chat composer sits at the foot of the visible viewport
+and the chat header fits on one row. The Today tray and dialogs fit in
+the space the keyboard leaves. Below 560 px, a topic's Claude and Done
+buttons return when the keyboard goes down. The project tag's list fits
+above the composer with its search field in view.
 
 **Projects are colours.** The top bar holds a few projects, never all
 of them (`renderChannels`): Everything first, then as many project chips
@@ -2858,7 +2661,7 @@ puts the files in its box.
 
 | Before | Now |
 |---|---|
-| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread on the right, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
+| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread in chat, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
 | Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Everything's list, which holds Scheduling's threads while they wait on the owner. |
 | Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a colour's menu uses. |
 | Recent | The conversation's rows, the newest by the box. |
@@ -2984,7 +2787,7 @@ lists the archived rooms.
 
 **What a row opens.** A place or a conversation opens in its pane. A
 message opens its conversation with that message ringed and its words
-marked. A to-do that Home lists opens in its thread on the right. A to-do Home
+marked. A to-do that Home lists opens in its thread in chat. A to-do Home
 does not list (a row that waits on someone, an older closed row) opens a
 new conversation in the EA channel with `About "<title>" (<state>): ` in
 the composer. A person puts the name in the field and shows that
@@ -4575,11 +4378,29 @@ Four things clear a thread, all the same way (`WebFrontend._clear_thread`):
 The bot drops the push queued under the thread's tag and sends
 `{"type": "clear", "tag": "<channel>/<thread key>", "title"}` to each
 browser that is owed one. The `push_shown` table records each push
-delivered under a tag, per subscription, with the title its notification
-showed (`Pusher.send_all`, on a 2xx from the push service); a clear
-takes the thread's records (`push_shown_take`), so a browser is owed a
+delivered under a tag, per subscription, with the title, the line and the
+address its notification showed and opens (`Pusher.send_all`, on a 2xx
+from the push service), one row per push; a clear takes the thread's open
+records (`push_shown_take`) and marks them done, so a browser is owed a
 clear only when a push under the tag reached it since the thread was
-last cleared. A thread that notified nothing gets no clear.
+last cleared, and a newer push under the tag marks the older one done. A
+thread that notified nothing gets no clear. The rows stay two weeks after
+they are done (`PUSH_SHOWN_KEEP_S`; `WebStore.pushes_shown` reads them),
+so a report of a notification can be traced to what was shown, where and
+when. Before, a clear or the page showing the thread deleted the record,
+so the table held only the clears still owed and was empty once every
+thread had been seen: the notification of a morning could not be found
+again by noon.
+
+A notice about a thing is not delivered, or is withdrawn, once the thing
+is settled: a push held for the end of quiet hours under a thread's tag
+is dropped when the owner reads the thread or a card in it settles (a
+sent draft's "The draft is ready." never goes), and Today's own held push
+(the briefing on Today alone) is dropped when Today shows on any device
+(`web_seen`, tag `home`). A tap lands on the things a push names: a
+card's push opens the card in its conversation, a Today push its rows
+(`#/today/<names>`), the briefing's push its text (`#/home/<agent>`), a
+reply's push its thread.
 
 A page shows a thread when the page is in view and the thread is open in
 it. On opening the thread, on coming back into view, and five seconds
