@@ -225,17 +225,17 @@ def test_homes_tick_with_the_commute_on_makes_its_files_ahead(monkeypatch):
 def _src(hour, minute=0, state="normal", card=CARD):
     src = F.work_hours(F.sources(state))                    # his work day runs 08:00 to 17:30
     src.now = F.at(hour, minute)
-    src.evening = True
     src.commute = card
     return src
 
 
-def test_homes_payload_carries_the_card_on_a_normal_morning_and_never_away_or_after_work():
+def test_homes_payload_carries_the_card_on_a_normal_morning_and_never_away():
+    """Where the card shows is the commute's own window (commute.card's
+    `show`); Today adds only that a trip or a vacation has no commute."""
     with F.on(date(2026, 12, 1)):
-        before = H.build(_src(7, 30))
-        assert before["shape"] == "evening" and before["commute"] == CARD    # before his day begins: the commute
+        assert H.build(_src(7, 30))["commute"] == CARD                        # before his day begins: the commute
         assert H.build(_src(10, 30))["commute"] == CARD
-        assert H.build(_src(18, 0))["commute"] is None                        # his work day ended
+        assert H.build(_src(18, 0, card={**CARD, "show": False}))["commute"] is None  # past its window
         assert H.build(_src(7, 30, "travel"))["commute"] is None
         assert H.build(_src(7, 30, "vacation"))["commute"] is None
         assert H.build(_src(7, 30, card={**CARD, "show": False}))["commute"] is None

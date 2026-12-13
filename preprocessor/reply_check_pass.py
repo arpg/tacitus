@@ -52,12 +52,12 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 
 log = logging.getLogger("reply_check_pass")
 
-def _codex_pass(text: str, *, run_id: str, env: dict | None):
+def _codex_pass(text: str, *, run_id: str, env: dict | None, on_process=None):
     try:
         import codex_turn as _ct
     except ModuleNotFoundError:
         from preprocessor import codex_turn as _ct
-    return _ct.run_check(text, run_id=run_id, env=env)
+    return _ct.run_check(text, run_id=run_id, env=env, on_process=on_process)
 
 
 # The harnesses whose pass is a new thread, with its runner, by the name
@@ -67,14 +67,15 @@ def _codex_pass(text: str, *, run_id: str, env: dict | None):
 NEW_THREAD = {"codex": _codex_pass}
 
 
-def runner_for(harness: str, *, resume, run_id: str, env: dict | None = None):
+def runner_for(harness: str, *, resume, run_id: str, env: dict | None = None, on_process=None):
     """The pass's runner: the new-thread runner of a harness in
     NEW_THREAD, under the turn's run id and environment; else `resume`,
     the bot's resume of the turn's own session."""
     fresh = NEW_THREAD.get(harness)
     if fresh is None:
         return resume
-    return lambda text: fresh(text, run_id=run_id, env=env)
+    extra = {"on_process": on_process} if on_process is not None else {}
+    return lambda text: fresh(text, run_id=run_id, env=env, **extra)
 
 # Write commands in a pass's trace (writes_in): a draft or mail write, a
 # ledger write, a staged file, a Gmail draft tool. A verify pass only reads.

@@ -1,13 +1,12 @@
-"""Insights for the line at the top of Home: one pattern in the owner's own
-work, counted in code from the ledger, never by a model reading mail
-(docs/webchat.md, Home, the greeting).
+"""This week's patterns in the owner's own work: counted in code from the
+ledger, never by a model reading mail (docs/webchat.md, This week).
 
-Home's greeting (home_screen.leads) may lead with one of these. Each is a
-typed fact, its numbers counted here, which the template says in words at
-the owner's push level and the owner's model may reword from the facts
-alone (home_screen.writer_facts, checked_line, counts_ok). Nothing here
-reads a title, a sender's name or a message: a row is its type, its dates,
-its priority, its links and the history of its closes.
+Settings, This week shows them (home_screen.Home.week, week_lines): a
+pattern about an item names it in the words Today shows for it, else it
+is not shown; a figure about all items (how fast, how many days running)
+names none. Nothing here reads a title, a sender's name or a message: a
+row is its type, its dates, its priority, its links and the history of
+its closes; the names come from Today's own list.
 
 What counts as important (important()): a ledger row is important when
 
@@ -29,18 +28,15 @@ Everything else is small: a reply or a task with no date, no project, no
 VIP and no priority, the administrative mail. A date alone is not enough
 (a form due Friday is small work with a date), nor a project alone (a
 project's routine mail). Age and the ranking's score are not signals: the
-ranking lifts an item as it waits, and these insights compare how long
+ranking lifts an item as it waits, and these patterns compare how long
 important and small items wait.
 
-The insights (KINDS), in the order Home weighs them; each needs its
-minimum before it is a pattern:
+The patterns (KINDS); each needs its minimum before it is a pattern:
 
   split_today     at least SPLIT_MIN items closed today, none of them
-                  important, and important items still open
-  important_done  an important item closed today, no important item open,
-                  and small ones left
+                  important, and important items still open (named)
   passed_over     the oldest important open item, open PASSED_DAYS or more,
-                  while PASSED_MIN or more newer small items closed
+                  while PASSED_MIN or more newer small items closed (named)
   streak          STREAK_MIN or more days running (the days with a close of
                   the owner's; a day without one does not break it), he
                   closed an important item
@@ -50,21 +46,15 @@ minimum before it is a pattern:
                   important ones (closed, or open so far) wait PACE_RATIO
                   times as long and PACE_GAP_DAYS more
 
-What is open: what Home lists for the owner now, on the list or folded in
-Still open (home_screen builds it, so what the owner set aside, what is
-parked or waits on the other side, and a row the briefing dropped are not
-here); a work case Home shows as one item is `case:<id>`. A close counts
-once it stands: not a repeat folded into another row
+What is open: what Today lists for the owner now (home_screen builds it, so
+what he put off, what is parked or waits on the other side are not here);
+a work case Today shows as one item is `case:<id>`. A close counts once it
+stands: not a repeat folded into another row
 (closure.STRUCTURAL_SIGNALS), not a row that lapsed, and not one reopened
 after it.
-
-Home shows at most one insight a day, never the same kind two days
-running, and a slow pattern or a passed-over item once a week (fresh(),
-REST_DAYS; Home keeps what it showed, home_screen.Home._saw).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import statistics
@@ -75,10 +65,7 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger("chat.web.home")
 
-KINDS = ("split_today", "important_done", "passed_over", "streak", "faster_week", "admin_fast")
-# How hard the line pushes (Settings, Home): the wording only, never the fact.
-LEVELS = ("gentle", "plain", "push")
-DEFAULT_LEVEL = "plain"
+KINDS = ("split_today", "passed_over", "streak", "faster_week", "admin_fast")
 # The history read: closes and rows this far back, and every open row.
 LOOKBACK_DAYS = 42
 # split_today: this many closes today before "all small" is a pattern.
@@ -104,21 +91,13 @@ PACE_SMALL_MIN = 10
 PACE_IMPORTANT_MIN = 4
 PACE_RATIO = 2.0
 PACE_GAP_DAYS = 3
-# The fewest days between two showings of one kind: 2 is never two days
-# running; a pattern that changes slowly, or an item named as passed
-# over, rests a week.
-REST_DAYS = {"split_today": 2, "important_done": 2, "passed_over": 7, "streak": 7, "faster_week": 7,
-             "admin_fast": 7}
-# How many showings Home keeps (home_screen.Home._saw).
-SAID_MAX = 30
-
 IMPORTANT_PRIORITIES = frozenset({"high", "urgent", "p0"})
 WORK_META = ("letter", "work", "work_case")
 # The ledger's traits whose date is not the owner's own commitment: a
 # meeting's (calendar_match) and one others owe (waiting).
 NOT_DATED_TRAITS = ("calendar_match", "waiting")
 OPEN_STATUSES = ("open", "follow_up", "snoozed")
-# An important row in the line's words: its kind, never its title.
+# An important row in a pattern's words: its kind, never its title.
 WHAT = {"deadline": "a task", "task": "a task", "response_needed": "a reply", "follow_up": "a follow-up",
         "scheduling": "a meeting to schedule", "reimbursement": "a reimbursement", "draft_pending": "a draft",
         "dispute": "a dispute", "waiting": "a task"}
@@ -348,16 +327,12 @@ def _days(seconds: float) -> float:
     return max(seconds, 0.0) / DAY_S
 
 
-def _key(*parts) -> str:
-    return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:12]
-
-
 def candidates(h: History, *, now: float, zone: ZoneInfo, open_ids) -> list[dict]:
-    """Every insight that holds now, in KINDS order: {"lead": "insight",
-    "kind", and its facts (counts, days and a kind word only)}, each with
-    `_key`, the fact's identity (fresh() and Home's record read it; never
-    the model). `open_ids` are what Home lists now: row ids, and
-    `case:<id>` for a work case."""
+    """Every pattern that holds now, in KINDS order: {"kind", and its facts
+    (counts and days)}, with the ids of the items it is about where it is
+    about some (`id` for passed_over, `ids` for split_today: what is open
+    and important, oldest first). `open_ids` are what Today lists now: row
+    ids, and `case:<id>` for a work case."""
     if h is None:
         return []
     rows = h.rows
@@ -365,17 +340,13 @@ def candidates(h: History, *, now: float, zone: ZoneInfo, open_ids) -> list[dict
     start = _day_start(today, zone)
     closes = [c for c in h.closes if c["at"] <= now and c["id"] in rows]
     imp_open = sorted((i for i in open_ids if i in rows and rows[i]["important"]), key=lambda i: rows[i]["created"])
-    small_open = [i for i in open_ids if i in rows and not rows[i]["important"]]
     out: list[dict] = []
 
     today_ids = list(dict.fromkeys(c["id"] for c in closes if c["at"] >= start))
     imp_today = [i for i in today_ids if rows[i]["important"]]
     if len(today_ids) >= SPLIT_MIN and not imp_today and imp_open:
-        out.append({"lead": "insight", "kind": "split_today", "closed": len(today_ids),
-                    "important_left": len(imp_open), "_key": _key("split_today", sorted(imp_open))})
-    if imp_today and not imp_open and small_open:
-        out.append({"lead": "insight", "kind": "important_done", "important_closed": len(imp_today),
-                    "_key": _key("important_done", sorted(imp_today))})
+        out.append({"kind": "split_today", "closed": len(today_ids), "important_left": len(imp_open),
+                    "ids": imp_open})
 
     for rid in imp_open:
         r = rows[rid]
@@ -385,15 +356,13 @@ def candidates(h: History, *, now: float, zone: ZoneInfo, open_ids) -> list[dict
         newer = {c["id"] for c in closes if c["at"] >= r["created"] and rows[c["id"]]["created"] > r["created"]
                  and not rows[c["id"]]["important"]}
         if len(newer) >= PASSED_MIN:
-            out.append({"lead": "insight", "kind": "passed_over", "what": r["what"], "days": waited,
-                        "closed_since": len(newer), "_key": _key("passed_over", rid)})
+            out.append({"kind": "passed_over", "what": r["what"], "days": waited, "closed_since": len(newer),
+                        "id": rid})
             break
 
     streak = _streak(closes, rows, today=today, zone=zone)
     if streak and streak[0] >= STREAK_MIN:
-        # "an important item" each day is a count of one, which the line may say
-        out.append({"lead": "insight", "kind": "streak", "days": streak[0], "each_day": 1,
-                    "_key": _key("streak", streak[1])})
+        out.append({"kind": "streak", "days": streak[0]})
 
     def ages(pick, lo: float, hi: float) -> list[float]:
         seen, got = set(), []
@@ -408,16 +377,14 @@ def candidates(h: History, *, now: float, zone: ZoneInfo, open_ids) -> list[dict
     if len(recent) >= FASTER_RECENT_MIN and len(usual) >= FASTER_USUAL_MIN:
         r_, u_ = statistics.median(recent), statistics.median(usual)
         if r_ <= u_ * FASTER_RATIO and u_ - r_ >= FASTER_GAP_DAYS:
-            out.append({"lead": "insight", "kind": "faster_week", "days": max(1, round(r_)), "usual_days": round(u_),
-                        "_key": _key("faster_week", today.isocalendar()[:2])})
+            out.append({"kind": "faster_week", "days": max(1, round(r_)), "usual_days": round(u_)})
 
     small = ages(lambda r: not r["important"], now - PACE_DAYS * DAY_S, now + 1)
     big = ages(is_imp, now - PACE_DAYS * DAY_S, now + 1) + [_days(now - rows[i]["created"]) for i in imp_open]
     if len(small) >= PACE_SMALL_MIN and len(big) >= PACE_IMPORTANT_MIN:
         s_, b_ = statistics.median(small), statistics.median(big)
         if b_ >= PACE_RATIO * max(s_, 1.0) and b_ - s_ >= PACE_GAP_DAYS:
-            out.append({"lead": "insight", "kind": "admin_fast", "small_days": max(1, round(s_)),
-                        "important_days": round(b_), "_key": _key("admin_fast")})
+            out.append({"kind": "admin_fast", "small_days": max(1, round(s_)), "important_days": round(b_)})
     return out
 
 
@@ -443,141 +410,47 @@ def _streak(closes: list[dict], rows: dict, *, today: date, zone: ZoneInfo) -> t
     return (n, began.isoformat()) if n else None
 
 
-def fresh(cands: list[dict], said, *, today: date, visit_start: float) -> list[dict]:
-    """The candidates Home may show now: none once an insight showed on an
-    earlier visit today, only that one while this visit goes on, and none
-    of a kind that showed fewer than REST_DAYS days ago. `said` is Home's
-    record, [[day, key, kind, at], ...]."""
-    shown_today = []
-    last: dict[str, date] = {}
-    for item in said or []:
-        try:
-            day, key, kind, at = date.fromisoformat(str(item[0])), str(item[1]), str(item[2]), float(item[3])
-        except (TypeError, ValueError, IndexError):
-            continue
-        if day == today:
-            shown_today.append((key, at))
-        elif day < today and (kind not in last or day > last[kind]):
-            last[kind] = day
-    if any(at < visit_start for _key, at in shown_today):
-        return []
-    if shown_today:
-        keys = {k for k, _at in shown_today}
-        return [c for c in cands if c.get("_key") in keys]
-    return [c for c in cands
-            if c["kind"] not in last or (today - last[c["kind"]]).days >= REST_DAYS.get(c["kind"], 2)]
+# ── the words ────────────────────────────────────────────────────────
 
+# The most items a pattern names; the rest are a count.
+NAMES_MAX = 3
 
-def noted(said, *, day: date, key: str, kind: str, at: float) -> list | None:
-    """Home's record with this showing added, or None when it holds it
-    for today already."""
-    kept = [x for x in said or [] if isinstance(x, (list, tuple)) and len(x) == 4]
-    if any(str(x[0]) == day.isoformat() and str(x[1]) == key for x in kept):
-        return None
-    return (kept + [[day.isoformat(), key, kind, at]])[-SAID_MAX:]
-
-
-# ── the words, at each push level ────────────────────────────────────
 
 def _n(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else (many or one + 's')}"
 
 
-def _cap(text: str) -> str:
-    return text[:1].upper() + text[1:]
+def _named(ids, names: dict) -> list[str]:
+    return [names[i] for i in ids if names.get(i)]
 
 
-def lines(ld: dict, level: str, *, after: bool = False) -> list[str]:
-    """Every way the template says an insight at a push level, the one it
-    prefers first. After work a push reads as plain: the day is over."""
-    level = level if level in LEVELS else DEFAULT_LEVEL
-    if after and level == "push":
-        level = "plain"
-    kind = ld.get("kind")
-    say = _WORDS.get(kind)
-    return say(ld, level) if say else []
-
-
-def _split_today(ld: dict, level: str) -> list[str]:
-    n, m = int(ld.get("closed") or 0), int(ld.get("important_left") or 0)
-    left = "The important one is still open." if m == 1 else f"The {m} important ones are still open."
-    if level == "gentle":
-        waits = "The important one waits" if m == 1 else f"The {m} important ones wait"
-        return [f"Today went to small things, and that is all right. {waits} for you.",
-                f"Small things filled today, and that is all right. {waits} for you."]
-    if level == "push":
-        nxt = "The important one is next" if m == 1 else f"One of the {m} important ones is next"
-        return [f"Everything closed today was small. {nxt}; the rest can wait.",
-                f"Today went to small things. {nxt}; the rest can wait."]
-    return [f"Everything closed today was small. {left}", f"All {n} items closed today were small. {left}"]
-
-
-def _important_done(ld: dict, level: str) -> list[str]:
-    k = int(ld.get("important_closed") or 1)
-    head = "The important one is done." if k == 1 else "The important ones are done."
-    if level == "gentle":
-        return [f"{head} Take the rest at your own pace."]
-    if level == "push":
-        return [f"{head} The small ones are quick; clear the next one."]
-    return [f"{head} What is left is small.",
-            f"You closed {_n(k, 'important item')} today. What is left is small."]
-
-
-def _passed_over(ld: dict, level: str) -> list[str]:
-    w = _cap(str(ld.get("what") or "an important item"))
-    d, c = int(ld.get("days") or 0), int(ld.get("closed_since") or 0)
-    if level == "gentle":
-        return [f"{w} has waited {d} days. When you have a quiet hour, it is a good one to start."]
-    if level == "push":
-        return [f"{w} has waited {d} days while {c} newer items closed. It is the one that matters today; "
-                "the rest can wait.",
-                f"{w} has waited {d} days. It is the one that matters today; the rest can wait."]
-    return [f"{w} has waited {d} days while {c} newer items closed.",
-            f"{w} has been open {d} days. {c} newer items closed in that time."]
-
-
-def _streak_words(ld: dict, level: str) -> list[str]:
-    d = int(ld.get("days") or 0)
-    if level == "gentle":
-        return [f"{d} days running, you closed an important item. That is steady work."]
-    if level == "push":
-        return [f"{d} days running, you closed an important item. Make today the next one."]
-    return [f"{d} days running, you closed an important item.",
-            f"For {d} days running, an important item got done."]
-
-
-def _faster_week(ld: dict, level: str) -> list[str]:
-    r, u = int(ld.get("days") or 1), int(ld.get("usual_days") or 0)
-    took = _n(r, "day")
-    if level == "gentle":
-        return [f"Important items moved faster this week: about {took}, against {u} usually. Well done."]
-    if level == "push":
-        return [f"Important items closed in about {took} this week, against {u} usually. Keep that pace."]
-    return [f"Important items closed in about {took} this week. Usually they take about {u}.",
-            f"This week important items took about {took}, against {u} usually."]
-
-
-def _admin_fast(ld: dict, level: str) -> list[str]:
-    s, i = int(ld.get("small_days") or 1), int(ld.get("important_days") or 0)
-    quick = "in about a day" if s <= 1 else f"in about {s} days"
-    if level == "gentle":
-        return [f"You are quick with small items. Important work takes longer, about {i} days, and that is "
-                "normal."]
-    if level == "push":
-        return [f"You close small items {quick}, but important ones wait about {i} days. "
-                "Give your first hour to one."]
-    return [f"You close small items {quick}. Important ones wait about {i} days.",
-            f"Small items close {quick}; important ones take about {i} days."]
-
-
-_WORDS = {"split_today": _split_today, "important_done": _important_done, "passed_over": _passed_over,
-          "streak": _streak_words, "faster_week": _faster_week, "admin_fast": _admin_fast}
-assert set(_WORDS) == set(KINDS)
-
-# What each level asks of the owner's model (home_screen.greeting_prompt).
-LEVEL_WORDS = {
-    "gentle": "Push: gentle. Be kind; some days are hard. Never ask for more work.",
-    "plain": "Push: plain. Say the point and stop: no nudge, no cheer.",
-    "push": "Push: firm, like a good coach. Name the work that matters and say the rest can wait. "
-            "Never guilt, never about people.",
-}
+def week_lines(cands: list[dict], names: dict) -> list[str]:
+    """Each pattern in `cands` (candidates) as one plain line, in its
+    order. A pattern about items names them by `names` ({id: the words
+    Today shows}), and is left out where none has a name; a figure names
+    none. No nudge, no cheer: the fact and its numbers."""
+    out: list[str] = []
+    for c in cands:
+        kind = c.get("kind")
+        if kind == "passed_over":
+            name = names.get(c.get("id") or "")
+            if name:
+                out.append(f"{name} has waited {_n(int(c['days']), 'day')}; "
+                           f"{_n(int(c['closed_since']), 'item')} made after it have closed.")
+        elif kind == "split_today":
+            got = _named(c.get("ids") or (), names)
+            if got:
+                more = len(c.get("ids") or ()) - min(len(got), NAMES_MAX)
+                listed = "; ".join(got[:NAMES_MAX]) + (f"; and {more} more" if more > 0 else "")
+                out.append(f"{_n(int(c['closed']), 'item')} closed today, none of them important. "
+                           f"Important and still open: {listed}.")
+        elif kind == "streak":
+            out.append(f"You closed an important item on each of the last {int(c['days'])} days you closed anything.")
+        elif kind == "faster_week":
+            out.append(f"Important items closed in about {_n(int(c['days']), 'day')} this week; "
+                       f"usually they take about {_n(int(c['usual_days']), 'day')}.")
+        elif kind == "admin_fast":
+            quick = "about a day" if int(c["small_days"]) <= 1 else f"about {int(c['small_days'])} days"
+            out.append(f"Small items close in {quick}; important ones wait about "
+                       f"{_n(int(c['important_days']), 'day')}.")
+    return out

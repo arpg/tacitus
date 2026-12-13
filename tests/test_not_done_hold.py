@@ -332,7 +332,7 @@ def refs(items: list[dict]) -> list[str]:
     return [x["ref"] for x in items]
 
 
-def test_a_held_row_leaves_left_for_you_for_one_folded_line_of_its_own():
+def test_a_held_row_leaves_the_list_for_one_folded_line_of_its_own():
     before = H.build(sources())
     assert {"item:task-s2", "reply:response-r1"} <= set(refs(before["left"])) and before["held"] == []
     p = H.build(held_sources())
@@ -341,8 +341,8 @@ def test_a_held_row_leaves_left_for_you_for_one_folded_line_of_its_own():
     slides, seminar = p["held"]
     assert (slides["kind"], slides["label"], slides["title"]) == ("item", "To do", "Send the slides to the committee")
     assert (seminar["kind"], seminar["label"], seminar["title"]) == ("reply", "Reply owed", "Seminar date")
-    assert p["tally"]["left"] == len(p["left"]) == before["tally"]["left"] - 2
-    assert p["mode"]["kind"] == "normal" and p["facts"]["held"] == 0           # no count of it anywhere else
+    assert len(p["left"]) == len(before["left"]) - 2
+    assert p["heading"] == f"{len(p['left'])} things."                        # no count of it anywhere else
     assert [c["id"] for c in slides["acts"]] == ["done", "later", "waiting"]   # its usual row, once unfolded
     for x in p["held"]:
         assert not [k for k in x if k.startswith("_")] and "mins" not in x
@@ -414,14 +414,13 @@ def test_a_new_close_proposal_shows_a_held_row_as_looks_done_again():
     assert "proposal:task-s2" in refs(p["left"]) and "item:task-s2" not in refs(p["held"])
 
 
-def test_travel_keeps_its_own_count_and_what_the_owner_holds_folds_in_after():
+def test_on_a_trip_what_the_owner_holds_is_still_the_one_thing_held_back():
     src = sources("travel")
     away = H.build(src)
     hold(src, "task-s2")
     p = H.build(src)
-    assert p["mode"]["held"] == away["mode"]["held"] - 1 == p["facts"]["held"]
-    assert refs(p["held"])[-1] == "item:task-s2"
-    assert "Tacitus holds" in p["mode"]["line"] and "item:task-s2" not in refs(p["left"])
+    assert refs(p["held"]) == ["item:task-s2"] and "item:task-s2" not in refs(p["left"])
+    assert len(p["left"]) == len(away["left"]) - 1                         # the trip itself holds nothing back
 
 
 class _FE:

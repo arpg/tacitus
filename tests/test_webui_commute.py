@@ -1,7 +1,7 @@
 """The commute card on Home in the web app, as a person sees it
 (docs/webchat.md, The commute): nothing when the bot says it does not show;
-three choices under the greeting and the sky and above Left for you, each
-with its control; a ready text copied to the clipboard inside the tap
+one folded line under Today's list, its title, which opens to three
+choices, each with its control; a ready text copied to the clipboard inside the tap
 itself (a phone lets a page write the clipboard only there), then the
 bot's "Copied" line and the start; a choice with no text ready made at the
 tap, the copy waiting on it within the same tap; a copy the phone refuses
@@ -23,7 +23,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_sky import NOON, state, tile  # noqa: E402
-from webui_browser import SIDEWAYS, app, browser, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import SIDEWAYS, app, browser, open_today, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 sys.path.insert(0, str(TESTS.parent / "preprocessor"))
 import commute as C  # noqa: E402
@@ -90,7 +90,6 @@ def home(commute=None, now=None) -> dict:
     import webui_stub_server as W
     src = F.sources("normal", dm=W.DM, main=W.MAIN)
     src.now = at(7, 30) if now is None else now
-    src.checkin = {"prev": at(6, 50), "last": src.now}
     src.commute = commute or {}
     src.cases = []  # no work cases: the case store is not read
     p = H.build(src)
@@ -105,8 +104,10 @@ def served(stub) -> None:
 
 def open_home(app, payload, width=390, scheme="light", init=CLIP):
     page, stub, errors = app(home=payload, viewport={"width": width, "height": 900},
-                             context={**PHONE_CTX, "color_scheme": scheme}, init=init)
-    served(stub)
+                             context={**PHONE_CTX, "color_scheme": scheme}, init=init, setup=served)
+    open_today(page)
+    if (payload.get("commute") or {}).get("show"):  # one folded line under the list: open it
+        page.locator(".h-commute-fold > summary").click()
     return page, stub, errors
 
 
@@ -116,17 +117,18 @@ def test_no_card_when_the_bot_says_it_does_not_show(app):
         p = home()
         p["commute"] = c
         page, _stub, errors = open_home(app, p)
-        expect(page.locator(".h-greet")).to_be_visible()
-        expect(page.locator(".h-commute")).to_have_count(0)
+        expect(page.locator(".h-list")).to_be_visible()
+        expect(page.locator(".h-commute, .h-commute-fold")).to_have_count(0)
         assert not errors, errors
     assert home(card(now=at(11, 0)))["commute"] is None  # after the window the bot sends none
 
 
-def test_three_choices_sit_under_the_greeting_and_under_left_for_you(app):
+def test_three_choices_sit_in_one_folded_line_under_the_list(app):
     from playwright.sync_api import expect
     page, stub, errors = open_home(app, home(card()))
     box = page.locator(".h-commute")
-    expect(box.locator("h2")).to_have_text("For your commute")
+    expect(page.locator(".h-commute-fold > summary")).to_have_text("For your commute")
+    expect(box.locator("h2")).to_have_count(0)  # its title is the fold's line
     expect(box).to_contain_text("About 15 minutes with Claude. Pick one. Tacitus does the work after.")
     expect(box.locator("li")).to_have_count(3)
     for i, text in enumerate(LINES):
@@ -135,9 +137,8 @@ def test_three_choices_sit_under_the_greeting_and_under_left_for_you(app):
         expect(li.get_by_role("button")).to_have_text("Copy for Claude")
     expect(box.get_by_role("button", name="Not today")).to_be_visible()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
-    left = page.locator(".h-card", has=page.locator("h2", has_text=re.compile(r"^Left for you")))
-    # The action list comes first (docs/webchat.md, The action list): the card under it, never pushing it down.
-    wait_for(lambda: top(".h-greet") < left.bounding_box()["y"] < top(".h-commute") and top(".h-sky") < top(".h-commute"))
+    # The list comes first (docs/webchat.md, Home): the card under it, never pushing it down.
+    wait_for(lambda: top(".h-list .h-block") < top(".h-commute-fold"))
     assert stub.commute_posts == []  # drawing the card asks the bot for nothing
     assert not errors, errors
 

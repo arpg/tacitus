@@ -22,6 +22,7 @@ from preprocessor.prompt_logic import (  # noqa: E402
     detect_needed_modules,
     detect_skills,
     has_keyword,
+    names_teams,
 )
 
 
@@ -177,3 +178,47 @@ def test_every_keyword_matches_itself():
     for kw in words:
         plain = kw.rstrip("*")
         assert has_keyword(kw, f"so {plain} now"), kw
+
+
+# Microsoft Teams, the product, loads the drafting module (the Teams guide
+# rides on it); "teams" and "team's" as ordinary words load nothing.
+TEAMS_PRODUCT = [
+    "Send a team's message to Ana",            # the reported phrasing
+    "Send a team’s message to Ana",
+    "Send a Teams message to Ana about the review",
+    "What did Sam say in the Teams chat?",
+    "Ping Ana on Teams",
+    "Anything new in Teams today?",
+    "message sam on teams that I'm running late",
+    "Read my Teams DMs from this morning",
+    "Is the seminar on Microsoft Teams?",
+    "send ana a teams message",
+    "TEAMS MESSAGE TO ANA: CALL ME",
+    "Check Teams for the link Sam sent",
+]
+TEAMS_ORDINARY = [
+    "The two teams are meeting Friday",
+    "What is my team's budget for next year?",
+    "Both teams chat about the results every Monday",
+    "Teams of four will present at the retreat",
+    "Split the students in teams of three",
+    "Our team's message to the dean was clear",
+    "Which teams made the final round?",
+    "Put the team's slides in the shared folder",
+    "In Teams A and B the leads rotate weekly",
+    "Send the roster to the players on teams of two",
+    "The teams chat on Fridays",
+    "Ask the students to work in teams",
+]
+
+
+@pytest.mark.parametrize("msg", TEAMS_PRODUCT)
+def test_the_teams_product_loads_the_drafting_guides(msg):
+    assert names_teams(msg), msg
+    assert "drafting" in detect_needed_modules(msg), msg
+
+
+@pytest.mark.parametrize("msg", TEAMS_ORDINARY)
+def test_teams_as_an_ordinary_word_loads_nothing(msg):
+    assert not names_teams(msg), msg
+    assert detect_needed_modules(msg) == set(), msg

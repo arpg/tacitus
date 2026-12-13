@@ -16,7 +16,7 @@ from log_paths import owner_log as _owner_log
 from preprocessor import model_routing as _routing
 from preprocessor.chatbot.sched_trace import _scheduler_trace_summary
 from preprocessor.chatbot.turns import _room_env
-from preprocessor.chatbot.claude_run import ClaudeResult
+from preprocessor.chatbot.claude_run import ClaudeResult, _LIVE_RUNS
 from preprocessor.chatbot.staged_claims import _claim_event_actions, _remote_llm_note
 
 log = logging.getLogger("ea-chat-bot")
@@ -165,10 +165,16 @@ def _codex_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
                            fresh_prompt=fresh_prompt, lane=lane, claude_cwd=claude_cwd,
                            user_text=user_text, summarize=_scheduler_trace_summary,
                            on_event=progress.codex_event if progress is not None else None,
+                           on_process=lambda proc: _LIVE_RUNS.register(run_id, proc),
+                           is_cancelled=lambda: _LIVE_RUNS.cancelled(run_id),
                            env=_room_env(run_id))
     except Exception as e:
         log.warning(f"codex arm: raised, Claude takes the turn: {e}")
         return None, {"harness_error": str(e)[:200]}
+    finally:
+        _LIVE_RUNS.unregister(run_id)
+    if rec.get("cancelled"):
+        return ClaudeResult(output="", cancelled=True), rec
     if rec.get("harness_error") or not str(rec.get("output") or "").strip():
         return None, rec
     log.info(f"codex arm: answered in {rec['duration_ms'] / 1000:.1f}s, {len(rec['tool_calls'])} commands, "

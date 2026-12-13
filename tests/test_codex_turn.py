@@ -114,6 +114,24 @@ def test_a_live_turn_runs_on_the_real_ea_dir_with_writes_confined_and_keeps_its_
     assert ct.thread_row("t1", "live")["turns"] == 2 and ct.thread_row("t1", "live")["thread_id"] == "th-2"
 
 
+def test_cancelled_codex_turn_does_not_apply_staged_preferences(private, monkeypatch):
+    cancelled = False
+
+    def stop(proc):
+        nonlocal cancelled
+        cancelled = True
+
+    def run(prompt, *, on_process, **kwargs):
+        on_process(object())
+        return _codex([{"output": "Partial answer", "thread_id": "stopped-thread"}])(prompt, **kwargs)
+
+    monkeypatch.setattr(ct, "_apply_staged", lambda *a, **kw: pytest.fail("cancelled turn applied preferences"))
+    result = ct.run_turn("Ask", thread_key="t7", run_id="stopped-run", live=True,
+                         codex_run=run, on_process=stop, is_cancelled=lambda: cancelled)
+    assert result == {"cancelled": True}
+    assert not ct.thread_row("t7", "live")
+
+
 def test_a_project_room_turn_carries_its_project_to_every_command(private):
     """A row the turn adds through ledger.py goes under the room's project
     (project_store.room_link); the variable reaches the commands through

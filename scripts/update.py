@@ -74,6 +74,11 @@ RELAY_PIN_FILE = "release-key.pub"
 # in memory. A restart moves it to the new release, and only then is the
 # old one safe to delete.
 ROLES = ("bot", "mediator")
+# The owner's long-running user units. Both run preprocessor/ from the live
+# tree (deploy/enable-tool-gateway.sh, deploy/enable-dashboard.sh), so they
+# too keep the release they started from until they restart. Neither is
+# part of the health gate: a failed restart is one warning.
+USER_UNITS = ("ea-tool-gateway", "ea-dashboard")
 IDLE_WAIT_S = 600
 IDLE_POLL_S = 5
 GATE_S = 60
@@ -973,6 +978,41 @@ class Host:
             return None
         return "ea-mail-mediator" if self._unit_loaded("ea-mail-mediator") else None
 
+    def restart_user_units(self) -> list[str]:
+        """Restart each of USER_UNITS that is loaded and active as a user
+        unit; one that is absent or stopped is left alone. Returns the
+        warning lines (empty when all went well). macOS has neither unit."""
+        if self.darwin:
+            return []
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.geteuid()}")
+
+        def ctl(*args: str) -> subprocess.CompletedProcess:
+            try:
+                return subprocess.run(["systemctl", "--user", *args], capture_output=True,
+                                      text=True, timeout=180, env=env)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return subprocess.CompletedProcess(list(args), 1, "", str(e))
+
+        config = Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        warnings = []
+        for unit in USER_UNITS:
+            name = f"{unit}.service"
+            r = ctl("show", "-p", "LoadState", "--value", name)
+            if r.returncode != 0:
+                if (config / "systemd" / "user" / name).exists():
+                    warnings.append(f"{unit} may run old code: no user bus here "
+                                    f"({(r.stderr.strip() or 'no answer')[:120]}); "
+                                    f"run: systemctl --user restart {unit}")
+                continue
+            if r.stdout.strip() != "loaded" or ctl("is-active", name).stdout.strip() != "active":
+                continue
+            r = ctl("restart", name)
+            if r.returncode != 0:
+                warnings.append(f"{unit} did not restart ({(r.stderr.strip() or f'exit {r.returncode}')[:120]}); "
+                                f"it runs old code until: systemctl --user restart {unit}")
+        return warnings
+
     def restart(self, name: str, role: str) -> tuple[bool, str]:
         if self.darwin:
             r = self._run("sudo", "-n", "/bin/launchctl", "kickstart", "-k", f"system/{name}")
@@ -1343,6 +1383,9 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             return 1
         if ok:
             say(f"{new_tag} is healthy: {detail}")
+            for line in host.restart_user_units():
+                say(f"warning: {line}")
+                detail += f"; warning: {line}"
             st.update(installed=new_tag, installed_commit=commit[:7], previous=old_tag or old_current or "")
             st["last_apply"] = {"at": now_iso(), "from": old_tag, "to": new_tag, "result": "ok",
                                 "detail": detail}

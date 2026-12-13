@@ -186,7 +186,6 @@ the tool, the item id and the outcome (`ok`, `refused:<why>` or
 `error:<why>`), never an argument or a result. A result whose line cannot
 be written is withheld.
 
-Not in version one: a network listener for a tool on another machine, a
-pairing level for another person's assistant, and new messages from a
-Gmail account (`stage_reply` with `to` drafts in Outlook; a reply on a
-Gmail thread works). docs/SECURITY.md, "The MCP server", has the boundary.
+Not in version one: a network listener for a tool on another machine and
+a pairing level for another person's assistant. `stage_reply` drafts in
+the mail the install reads, Gmail or Outlook. docs/SECURITY.md, "The MCP server", has the boundary.

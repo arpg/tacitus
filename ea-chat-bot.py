@@ -105,8 +105,11 @@ if FRONTEND.card_registry is None:
 # the shadow of another serves it, and judges the state of each
 # conversation (docs/webchat-state.md: the rules, the linked ledger rows
 # and the routed model) in its own store alone.
+_turn_control_web = None
 for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
     if isinstance(getattr(_web, "settings_pages", None), dict):
+        _turn_control_web = _web
+        _web.cancel_turn = lambda ch, mid, rid: bool(_cancel_thread_runs(ch, msg_ts=mid, run_id=rid))
         from preprocessor import model_routing as _model_routing
         from preprocessor import web_notify_settings as _web_notify_settings
         from preprocessor import web_thread_state as _web_thread_state
@@ -1462,9 +1465,22 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     except Exception as e:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
-    mine = [(m.msg_id, str(m.text or "")) for m in msgs
-            if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self
-            and (m.text or "").strip()]
+    # A message he typed in the web chat reaches the primary (Slack) as the
+    # bot's post; the web chat's own record of his input makes it his.
+    from preprocessor import chat_read as _chat_read
+    web_own = _chat_read._owner_check(FRONTEND)
+    mine = []
+    for m in msgs:
+        text = str(m.text or "")
+        if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self:
+            pass
+        elif (m.is_bot or m.is_self) and web_own(getattr(m, "channel", "") or channel, m.msg_id or ""):
+            from preprocessor.chat.shadow_frontend import strip_web_prefix
+            text = strip_web_prefix(text)
+        else:
+            continue
+        if text.strip():
+            mine.append((m.msg_id, text))
     return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
 
 
@@ -2823,11 +2839,12 @@ CLOSE_CARD_EXPIRED = (":zzz: No answer in 7 days. It stays on your list, on the 
 # note, no reply block and no case card: Home lists the same rows and cases
 # (home_screen, home_items), and a press there runs the same code a press
 # on the card ran (the hooks set on Home below). What first needs the owner
-# notifies once, opening Home (_home_push). Slack, and the web chat with
-# `"one_list": false` in its `home` block, keep the cards.
+# notifies once, opening Today on the items it names (_home_push). Slack,
+# and the web chat with `"one_list": false` in its `home` block, keep the
+# cards.
 _HOME_PUSHED = _private_state("home-pushed.json")
 _HOME_PUSHED_LOCK = threading.Lock()
-HOME_PUSH_TITLE = "Home"
+HOME_PUSH_TITLE = "Today"
 HOME_PUSH_KEEP_S = 60 * 86400
 
 
@@ -2835,11 +2852,23 @@ def _one_list() -> bool:
     return bool(getattr(FRONTEND, "one_list", False))
 
 
-def _home_push(keys, line: str) -> bool:
-    """One list: one notification that opens Home, for something that
-    first needs the owner there (what a card's own push said before). Once
-    per key in `keys`: a key pushed before pushes nothing again. True when
-    it went."""
+def _home_url(refs) -> str:
+    """The address a Today push opens: Today with the items it names
+    (`refs`: an item's ref, or the last part of it, a ledger id or a case
+    id) marked and in view (docs/webchat.md, Today, A push names its
+    items); Today alone with none."""
+    from urllib.parse import quote
+    names = [quote(str(r), safe="") for r in refs or () if r][:20]
+    return f"{FRONTEND.app_url()}#/today/{','.join(names)}" if names else f"{FRONTEND.app_url()}#/home"
+
+
+def _home_push(keys, line: str, refs=None) -> bool:
+    """One list: one notification that opens Today on the items it names
+    (`refs`, _home_url), for something that first needs the owner there
+    (what a card's own push said before). Once per key in `keys`: a key
+    pushed before pushes nothing again. `line` says what the items are, as
+    they are now: the caller counts only what still waits. True when it
+    went."""
     keys = [str(k) for k in keys or () if k]
     if not _one_list() or not keys:
         return False
@@ -2863,8 +2892,7 @@ def _home_push(keys, line: str) -> bool:
     if not callable(notify):
         return False
     try:
-        notify(HOME_PUSH_TITLE, _chat.card_text.short(line, 200),
-               f"{FRONTEND.app_url()}#/home", "home", urgency="high")
+        notify(HOME_PUSH_TITLE, _chat.card_text.short(line, 200), _home_url(refs), "home", urgency="high")
     except Exception as e:
         log.warning(f"Home push failed: {e}")
         return False
@@ -3082,7 +3110,7 @@ def _post_close_proposals(force: bool = False) -> int:
         # uncarded, so the cards come back if the owner turns one list off.
         n = len(rows)
         _home_push([f"close:{r['id']}" for r in rows],
-                   "This looks done." if n == 1 else f"{n} items look done.")
+                   "This looks done." if n == 1 else f"{n} items look done.", refs=[r["id"] for r in rows])
         return 0
     dm_channel = _resolve_dm_channel()
     if not dm_channel:
@@ -10183,7 +10211,20 @@ def handle_message_async(
         from preprocessor import session_registry as _hs
         session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
     skey = session_key or thread_ts
-    run_id = ""          # set once the mono lane actually spawns Claude
+    run_id = ""          # set when the mono lane registers a model dispatch
+    turn_control_open = False
+    heartbeat_stop = None
+
+    def set_turn_control(active: bool) -> None:
+        nonlocal turn_control_open
+        if _turn_control_web is None or active == turn_control_open:
+            return
+        try:
+            _turn_control_web.set_turn_control(channel, msg_ts, run_id, active)
+            turn_control_open = active
+        except Exception:
+            log.warning("could not update the stop button for turn %s", run_id, exc_info=True)
+
     stage_tok = ""       # the session's staging token, once the session is known
     keep_inflight = False  # a run a restart cut short stays registered for the next instance
     run_started = 0.0
@@ -11021,6 +11062,9 @@ Reminders:
             else:
                 log.info(f"model arm: pipeline drawn, not a scheduling ask; Claude takes the turn on {run_model}")
             arm, arm_env = "claude", None
+        if live_cr is None:
+            _LIVE_RUNS.begin(run_id)
+            set_turn_control(True)
         # Heartbeat: every 3 minutes, what the turn is doing so far (the
         # tool calls as phrases), in one message edited in place; "Still
         # working" only before the first tool call. It covers the Codex
@@ -11034,7 +11078,9 @@ Reminders:
                 text = progress.summary() or (
                     f":hourglass_flowing_sand: Still working... ({progress.minutes()}m)")
                 if time.monotonic() - progress.started >= CANCEL_HINT_S:
-                    text += " Say `cancel` to stop."
+                    text += (" Tap Cancel under your request to stop."
+                             if turn_control_open and _turn_control_web is FRONTEND
+                             else " Say `cancel` to stop.")
                 try:
                     if ref is not None and FRONTEND.update(ref, text):
                         continue
@@ -11060,6 +11106,8 @@ Reminders:
                 prompt=prompt, fresh_prompt=full_prompt, run_id=run_id, thread_ts=thread_ts,
                 lane=_turn_lane(channel, user_id), progress=progress,
                 claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR), user_text=user_msg)
+            if _LIVE_RUNS.cancelled(run_id):
+                raise _TurnCancelled()
             if live_cr is None:
                 harness_error = str((codex_turn_rec or {}).get("harness_error") or "no answer")
                 arm_fallback = (f"{arm}:" + harness_error)[:160]
@@ -11134,6 +11182,8 @@ Reminders:
                 _claude_args_for(prompt, ["--resume", session_id]),
                 timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
                 cwd=_sessions.session_cwd(session_id), progress=progress)
+            if cr.cancelled or _LIVE_RUNS.cancelled(run_id):
+                raise _TurnCancelled()
             # A timeout (rc -1) is not a failed resume: the session holds the
             # turn so far, and the thread's next message resumes it there.
             if cr.returncode != -1 and (cr.returncode != 0 or not cr.output):
@@ -11234,6 +11284,8 @@ Reminders:
                 # now; the claim below finds nothing more.
                 _post_claimed_actions(channel, thread_ts, staged, "mono")
 
+        if cr.cancelled or _LIVE_RUNS.cancelled(run_id):
+            raise _TurnCancelled()
         if cr.timed_out:
             raise subprocess.TimeoutExpired(["claude"], STALL_SECONDS if cr.stalled else run_timeout)
         if cr.returncode == -1:
@@ -11311,7 +11363,8 @@ Reminders:
                     turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
                     turn_usage=None if live_cr is None else (codex_turn_rec or {}).get("usage") or {},
                     runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id,
-                                           env=_room_env(run_id)),
+                                           env=_room_env(run_id),
+                                           on_process=lambda proc: _LIVE_RUNS.register(run_id, proc)),
                     code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
                     hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
                     drafts=lambda: _rcp.run_drafts(journal_offset, run_id),
@@ -11325,6 +11378,12 @@ Reminders:
                     _reply_check_log(done["record"])
         except Exception as e:
             log.warning(f"reply check skipped: {e}")
+        finally:
+            _LIVE_RUNS.unregister(run_id)
+        was_cancelled = _LIVE_RUNS.finish(run_id)
+        set_turn_control(False)
+        if was_cancelled:
+            raise _TurnCancelled()
 
         # A scan turn: each row of the REPLIES THAT WAIT block that the
         # reply neither named nor acted on gets a line under it, built here
@@ -11624,8 +11683,13 @@ Reminders:
         # The user stopped this turn: no reply. What it staged before the
         # stop gets its cards, so the user can cancel those too.
         turn_end = "stopped"
+        if _turn_control_web is not None:
+            try:
+                _turn_control_web.mark_turn_cancelled(channel, msg_ts)
+            except Exception:
+                log.warning("could not mark turn %s as cancelled", run_id, exc_info=True)
+        set_turn_control(False)
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        _LIVE_RUNS.forget(run_id)
         if run_id and journal_offset is not None:
             try:
                 run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id,
@@ -11677,6 +11741,11 @@ Reminders:
         _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", codex_notice + TURN_FAILED_LINE,
                      side=session_key)
     finally:
+        if heartbeat_stop is not None:
+            heartbeat_stop.set()
+        if run_id:
+            _LIVE_RUNS.forget(run_id)
+            set_turn_control(False)
         if check_held:
             try:
                 _post_claimed_actions(channel, thread_ts, check_held, "mono-held")
@@ -12015,13 +12084,17 @@ def _is_owner_message(m) -> bool:
             and uid != str(BOT_USER_ID or "") and not getattr(m, "is_self", False))
 
 
-def _catchup_walk(hist: list) -> None:
+def _catchup_walk(hist: list, cancelled: set[str] | None = None) -> None:
     """Dispatch the owner's messages in `hist` (the main channel's recent
     history, oldest first) whose thread has no bot reply. Walks newest
     first. The bot's own posts are never dispatched: they are replies, and
     a reply is text an email could have steered. _active_threads dedupe
     still applies, so this cannot double-run anything the live handler
     already picked up."""
+    def was_cancelled(msg_id: str) -> bool:
+        return (msg_id in (cancelled or ()) or
+                bool(_turn_control_web and _turn_control_web.turn_was_cancelled(CHANNEL_ID, msg_id)))
+
     if hist:
         newest = hist[-1]
         log.info(f"restart catch-up: scanning {len(hist)} recent messages; newest "
@@ -12041,6 +12114,7 @@ def _catchup_walk(hist: list) -> None:
             reps = FRONTEND.thread_replies(CHANNEL_ID, ts, 20)[1:]
             real = [r for r in reps if not r.text.startswith("Error:")]
             if real and (_is_owner_message(real[-1])
+                         and not was_cancelled(real[-1].msg_id)
                          and time.time() - real[-1].posted_at > 90):
                 _catchup_spawn(real[-1].msg_id, ts,
                                real[-1].text,
@@ -12051,7 +12125,8 @@ def _catchup_walk(hist: list) -> None:
         elif not is_user:
             continue
 
-        _catchup_spawn(ts, ts, text, m.user_id, False)
+        if not was_cancelled(ts):
+            _catchup_spawn(ts, ts, text, m.user_id, False)
 
 
 # ---------------------------------------------------------------------------
@@ -12432,6 +12507,13 @@ if __name__ == "__main__":
         except OSError:
             pass
         for rid, d in stale.items():
+            if d.get("cancelled"):
+                if _turn_control_web is not None and d.get("channel") and d.get("msg_ts"):
+                    try:
+                        _turn_control_web.mark_turn_cancelled(d["channel"], d["msg_ts"])
+                    except Exception:
+                        log.warning("could not restore the cancelled status of turn %s", rid, exc_info=True)
+                continue
             if d.get("lane") == "resident" or not d.get("msg_ts") or not d.get("user_msg"):
                 continue
             if time.time() - float(d.get("started_at") or 0) > 45 * 60:
@@ -12457,7 +12539,8 @@ if __name__ == "__main__":
                 kwargs={"session_key": d.get("session_key") or ""},
                 daemon=True).start()
         try:
-            _catchup_walk(FRONTEND.recent_messages(CHANNEL_ID, time.time() - 30 * 60, 40))
+            cancelled = {d["msg_ts"] for d in stale.values() if d.get("cancelled") and d.get("msg_ts")}
+            _catchup_walk(FRONTEND.recent_messages(CHANNEL_ID, time.time() - 30 * 60, 40), cancelled)
         except Exception as e:
             log.warning(f"restart catch-up failed: {e}")
 

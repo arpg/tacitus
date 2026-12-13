@@ -47,6 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
+import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
@@ -198,11 +199,9 @@ def _today_local() -> str:
 
 
 def _user_addresses() -> set[str]:
-    try:
-        import mail_tagger
-        return mail_tagger._user_addresses()
-    except Exception:
-        return set()
+    """The user's own addresses (institution.owner_addresses)."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _profile_line() -> str:
@@ -210,7 +209,7 @@ def _profile_line() -> str:
         import mail_privacy
         return mail_privacy._profile_line()
     except Exception:
-        return "The user is a university professor."
+        return _packs.fragment("profile.none", who="The user")
 
 
 # ── the dataset ───────────────────────────────────────────────────────

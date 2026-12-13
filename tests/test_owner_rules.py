@@ -226,7 +226,7 @@ def test_a_setting_set_in_chat_is_raised_on_words_that_give_the_value(env, monke
                     "--quote", "show me at most twelve items on Home")
     assert rc == 0 and out["set"]["provenance"] == "assistant" and "owner_check" in out
     assert end_turn(env, "Please show me at most twelve items on Home.") == \
-        ":gear: Saved as your setting: the most items Left for you shows: 12."
+        ":gear: Saved as your setting: the most items Today's list carries: 12."
     got = as_owner(env, lambda: P.setting("home.left_max", 30))
     assert (got.value, got.provenance) == (12, "owner")
     assert record(env)["settings"]["home.left_max"]["msg_id"] == MSG
@@ -515,7 +515,7 @@ def test_a_rule_dictated_in_a_codex_turn_is_raised_on_the_owners_words(env, monk
         ("rule", "seminars", CHAT_RUN), ("setting", "home.left_max", CHAT_RUN)]
     note = end_turn(env, SEMINAR_SAID + " And show me at most twelve items on Home.")
     assert note.splitlines() == [f":memo: Saved as your own rule: {SEMINAR[0]}",
-                                 ":gear: Saved as your setting: the most items Left for you shows: 12."]
+                                 ":gear: Saved as your setting: the most items Today's list carries: 12."]
     ent = record(env)["rules"]["seminars"]
     assert (ent["by"], ent["msg_id"], ent["run_id"]) == ("chat", MSG, CHAT_RUN)
     assert as_owner(env, lambda: ledger.active_rule("seminars"))["id"] == "seminars"
@@ -661,7 +661,7 @@ def test_two_turns_lines_in_one_file_each_replay_takes_only_its_own(env, monkeyp
                                                                       ("home.left_max", TURN_B)]
     # Each turn's check raises on its own message only.
     assert end_turn(env, SAID_B, run=TURN_B, msg="m-b") == \
-        ":gear: Saved as your setting: the most items Left for you shows: 12."
+        ":gear: Saved as your setting: the most items Today's list carries: 12."
     assert end_turn(env, SAID_A, run=TURN_A, msg="m-a") == f":memo: Saved as your own rule: {SEMINAR[0]}"
 
 

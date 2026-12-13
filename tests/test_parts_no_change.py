@@ -244,7 +244,7 @@ def readings(c) -> dict:
     replies, by_id, closed = H._ledger_reads(ZONE, NOW_TS)
     src = H.Sources(now=NOW_TS, zone=ZONE, replies=replies, rows=by_id, open_ids=set(by_id), closed=closed)
     left, held, gone = H.left(src), H.on_hold(src), H.done(src, since=0)
-    out["home"] = {"replies": _drop(replies, *NEW_KEYS), "left": _drop(left, "_seen"), "on_hold": held, "done": gone,
+    out["home"] = {"replies": _drop(replies, *NEW_KEYS), "left": _drop(left, "_seen", "_age", "_vip", "_why"), "on_hold": held, "done": gone,
                    "closed": [r["id"] for r in closed]}
     out["home_items"] = {x["id"]: home_items.item(src, x["id"]) for x in left + held}
     buf = io.StringIO()

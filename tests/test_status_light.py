@@ -327,37 +327,6 @@ def test_each_scheduled_job_keeps_its_own_level_and_the_self_test_its_switch(ctx
     assert "scheduled:nightly-eval" in {c.id for c in L.src_scheduled(ctx)}
 
 
-def test_only_the_bot_or_its_intake_stopping_leaves_home_out_of_date(ctx):
-    _runs(ctx, {"intake-check": "boom", "nightly-eval": "1 of 19 failed"})
-    sentinel(ctx, [{"check": "service_active", "ok": False, "detail": "inactive"},
-                   {"check": "briefing_posted", "ok": False, "detail": "none today"}])
-    got = {c.id: c.public().get("stale", False) for c in L.conditions(ctx, [("s", L.src_sentinel),
-                                                                           ("r", L.src_scheduled)])}
-    assert got == {"sentinel:service_active": True, "sentinel:briefing_posted": False,
-                   "scheduled:intake-check": True, "scheduled:nightly-eval": False}
-
-
-def test_home_says_what_is_wrong_and_out_of_date_only_when_it_is():
-    import home_screen as H
-    red = {"level": "problem", "conditions": [
-        {"id": "sentinel:ea_bot_login", "level": "problem", "title": "Claude sign-in needs you"},
-        {"id": "scheduled:nightly-eval", "level": "warn", "title": "A scheduled job keeps failing"}]}
-    assert H.light_words(red) == ("problem", "Claude sign-in needs you", False)
-    ld = {"lead": "problem", "what": "Claude sign-in needs you"}
-    assert H._line_problem(ld, {}, "facts", "k")[0] == "Claude sign-in needs you."
-    stale = {"lead": "problem", "what": "Tacitus stopped", "stale": True}
-    assert H._line_problem(stale, {}, "facts", "k")[0] == "Tacitus stopped. This page may be out of date."
-    two = {"level": "problem", "conditions": [
-        {"id": "sentinel:service_active", "level": "problem", "title": "Tacitus stopped", "stale": True},
-        {"id": "boundary", "level": "problem", "title": "A safety check failed"}]}
-    assert H.light_words(two) == ("problem", "2 things need a look", True)
-    assert H._line_problem({"lead": "problem", "what": "2 things need a look", "stale": True}, {}, "facts", "k") == [
-        "2 things need a look. This page may be out of date.",
-        "On Tacitus's side: 2 things need a look. This page may be out of date."]
-    # a failing self-test is yellow: no red lead at all
-    assert H.light_words({"level": "warn", "conditions": [red["conditions"][1]]}) == ("warn", "", False)
-
-
 def test_the_sentinel_keeps_one_breaker_outage_one_alert(tmp_path, monkeypatch):
     """The kind of an open breaker's last error changes from probe to probe
     in one outage; the fingerprint keeps its services alone, so the same
@@ -484,6 +453,59 @@ def test_a_condition_that_flaps_is_one_entry_and_a_later_one_a_new_entry(ctx, st
     found["b"] = L.Condition("service:x", "warn", "A service is not answering", "x.")
     hist = light.tick()["history"]
     assert [(e["until"] is None, e["changes"] and e["changes"][-1]["what"]) for e in hist] == [(True, []), (False, "back")]
+
+
+def _story(e: dict) -> list:
+    """An entry's times in order: (what, when) from its start to now."""
+    out = [("since", e["since"])]
+    for x in e["changes"]:
+        if x["what"] == "back":
+            out += [("cleared", x["cleared"]), ("back", x["at"])]
+    return out + ([("cleared", e["until"])] if e["until"] is not None else [])
+
+
+def test_an_entry_keeps_when_it_cleared_and_when_it_came_back(ctx, store):
+    """The app tells an entry as a short sequence in order: since when,
+    each time it cleared and came back, then still so or cleared. Each
+    `back` change carries the time it had cleared (`cleared`) beside the
+    time it came back (`at`), so no line says "still so" next to a bare
+    "it came back"."""
+    found = {"m": L.Condition("local-model", "warn", "Your own AI model is not answering", "x.")}
+    light, fe, clock = _light(store, ctx, found)
+    # Never cleared: since when, nothing else.
+    [e] = light.tick()["history"]
+    assert (e["until"], e["changes"], _story(e)) == (None, [], [("since", NOW)])
+    # Cleared once and still clear: since when to when, no change.
+    gone = found.pop("m")
+    clock.t += 48 * 60
+    [e] = light.tick()["history"]
+    assert (e["how"], e["changes"], _story(e)) == ("fixed", [], [("since", NOW), ("cleared", NOW + 2880)])
+    # Cleared and came back within the fold: one entry, still open, the
+    # time it cleared and the time it came back, in that order.
+    found["m"] = gone
+    clock.t += 13 * 60
+    [e] = light.tick()["history"]
+    assert e["until"] is None and e["how"] == ""
+    assert e["changes"] == [{"at": NOW + 3660, "what": "back", "level": "warn",
+                             "title": "Your own AI model is not answering", "cleared": NOW + 2880}]
+    assert _story(e) == [("since", NOW), ("cleared", NOW + 2880), ("back", NOW + 3660)]
+    # Came back twice: both gaps, in order, and still open.
+    del found["m"]
+    clock.t += 31 * 60
+    light.tick()
+    found["m"] = gone
+    clock.t += 18 * 60
+    [e] = light.tick()["history"]
+    assert e["until"] is None
+    assert _story(e) == [("since", NOW), ("cleared", NOW + 2880), ("back", NOW + 3660),
+                         ("cleared", NOW + 5520), ("back", NOW + 6600)]
+    times = [t for _w, t in _story(e)]
+    assert times == sorted(times)
+    # A change of words is no gap: it carries no `cleared`.
+    found["m"] = L.Condition("local-model", "problem", "Your own AI model is down", "x.")
+    clock.t += 60
+    [e] = light.tick()["history"]
+    assert e["changes"][-1]["what"] == "changed" and "cleared" not in e["changes"][-1]
 
 
 def test_the_history_is_bounded(ctx, store, monkeypatch):
@@ -998,3 +1020,97 @@ def test_a_sentinel_run_prints_its_time_on_each_line(tmp_path, monkeypatch, caps
     assert S.cmd_check(as_json=False, force_alert=False) == 1
     line = capsys.readouterr().out.strip()
     assert L._SENTINEL_LINE.match(line) and " PROBLEM cron_heartbeat: stale" in line
+
+
+# ── the weekly release tests ──────────────────────────────────────────
+
+def test_one_failed_release_test_run_shows_a_green_one_clears_and_the_switch_hides(ctx):
+    """The weekly release tests show after one failed run (a weekly job's
+    three would take three weeks), as a warning: they are the maintainer's.
+    A green run clears it; switched off in the owner's evals.json, or with
+    that file failing the owner checks, they never show."""
+    import scheduled_runs
+    scheduled_runs.record("release-tests", 1, error="amber: drafting mean fell 0.90 -> 0.60", now=NOW - 600)
+    [c] = L.src_scheduled(ctx)
+    assert (c.id, c.level, c.title, c.since) == ("scheduled:release-tests", "warn",
+                                                 "Weekly release tests failed", NOW - 600)
+    assert "failed on the last run" in c.line and "amber: drafting mean fell" in c.detail
+    _write(ctx.private / "evals.json", {"release_tests_enabled": False})
+    assert L.src_scheduled(ctx) == []
+    _write(ctx.private / "evals.json", {"release_tests_enabled": True}, mode=0o666)
+    assert L.src_scheduled(ctx) == []
+    _write(ctx.private / "evals.json", {"eval_full_enabled": False})  # the nightly switch is not this one
+    assert [c.id for c in L.src_scheduled(ctx)] == ["scheduled:release-tests"]
+    scheduled_runs.record("release-tests", 0, now=NOW)
+    assert L.src_scheduled(ctx) == []
+
+
+def test_a_self_tests_verdict_is_never_read_as_a_service_that_does_not_answer(ctx):
+    """A case named for a time-out is a verdict, not Outlook's outage."""
+    _runs(ctx, {"nightly-eval": "1 of 19 cases failed; the first: a-timeout-case"})
+    [c] = L.src_scheduled(ctx)
+    assert not c.todo.startswith("Nothing to do. A service")
+
+
+# ── calendars that cannot be read ─────────────────────────────────────
+
+GOOGLE_A = "rowan.example@example.org"
+GOOGLE_B = "sky.example@example.net"
+
+
+def test_a_calendar_that_cannot_be_read_shows_and_a_good_read_clears_it(ctx):
+    """Each scheduling answer said the calendars could not be read, and the
+    light said nothing. The owner's read now notes the account (calendar_
+    reads.py), the light shows one warning naming only the calendar's kind,
+    and the next good read clears it."""
+    import calendar_reads as CR
+    assert CR.note("google", [{"account": GOOGLE_A, "error": "could not build service (auth/token failure)"}],
+                   now=NOW - 3600)
+    [c] = L.src_calendars(ctx)
+    assert (c.id, c.level, c.title, c.push, c.since) == ("calendars", "warn", "A calendar cannot be read",
+                                                        False, NOW - 3600)
+    assert c.line == ("Tacitus cannot read your Google calendar, so the times it offers may clash "
+                      "with meetings on it.")
+    assert c.todo == ("Tacitus needs you to sign in to Google again on its computer. "
+                      "If someone set Tacitus up for you, ask them.")
+    assert "google_calendar_client.py --setup" in c.detail and "sign-in is gone" in c.detail
+    for words in (c.title, c.line, c.todo, c.detail):
+        assert GOOGLE_A not in words and "example.org" not in words
+        assert not JARGON.search(words) and "\u2014" not in words, words
+    CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 401 Unauthorized"}], now=NOW)
+    assert L.src_calendars(ctx)[0].since == NOW - 3600  # still failing: since the first
+    assert CR.note("google", [], now=NOW + 3600)
+    assert L.src_calendars(ctx) == []
+    assert CR.note("google", [], now=NOW + 7200) is False  # nothing fails and nothing did: no write
+
+
+def test_two_calendars_that_cannot_be_read_are_one_condition(ctx):
+    import calendar_reads as CR
+    CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 503 Service Unavailable"},
+                       {"account": GOOGLE_B, "error": "HTTP 503 Service Unavailable"}], now=NOW)
+    [c] = L.src_calendars(ctx)
+    assert c.line.startswith("Tacitus cannot read 2 of your Google calendars,")
+    assert c.todo.startswith("Nothing to do.") and "--setup" not in c.detail
+    CR.note("google", [{"account": GOOGLE_B, "error": "HTTP 403 Forbidden"}], now=NOW + 600)
+    [c] = L.src_calendars(ctx)
+    assert c.line.startswith("Tacitus cannot read your Google calendar,") and c.todo == L.NEEDS_A_LOOK
+    # Another kind's accounts stay when the Google read is noted.
+    CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW + 700)
+    CR.note("google", [], now=NOW + 1200)
+    [c] = L.src_calendars(ctx)
+    assert "your Outlook calendar" in c.line and "sign in to Outlook" in c.todo
+
+
+def test_the_calendar_record_is_read_only_as_an_owner_file(ctx):
+    """A record anyone else could have written is never read: the source
+    reports a check it could not read, in fixed words."""
+    import calendar_reads as CR
+    _write(ctx.private / CR.FILE_NAME, {"version": 1, "accounts": {GOOGLE_A: {
+        "kind": "google", "since": NOW, "last": NOW, "reason": "sign-in"}}}, mode=0o666)
+    [c] = L.conditions(ctx, [("calendars", L.src_calendars)])
+    assert (c.id, c.title) == ("source:calendars", "A check could not run")
+    _write(ctx.private / CR.FILE_NAME, {"version": 1, "accounts": {
+        GOOGLE_A: {"kind": "a-new-kind", "since": NOW, "last": NOW, "reason": "sign-in"},
+        GOOGLE_B: {"kind": "google", "since": "soon", "last": NOW, "reason": "sign-in"}}})
+    assert L.src_calendars(ctx) == []
+    assert ("calendars", L.src_calendars) in L.SOURCES

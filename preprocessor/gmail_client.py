@@ -869,8 +869,17 @@ def delete_draft(email: str, draft_id: str) -> dict:
     return {"status": "deleted", "draft_id": draft_id}
 
 
+def _no_label_scope(email: str) -> str:
+    """The sentence for a label change on a sign-in without the label scope
+    (the wording of gmail_backend.LabelsNotAllowed)."""
+    return (f"the Gmail sign-in for {email} does not allow label changes; sign in again "
+            f"with: python3 preprocessor/gmail_client.py setup --email {email} --labels")
+
+
 def mark_read(email: str, message_id: str) -> dict:
     """Mark a Gmail message read (removes the UNREAD label) in place."""
+    if has_label_scope(email) is False:
+        return {"error": _no_label_scope(email)}
     service = _get_service(email)
     if not service:
         return {"error": f"No Gmail credentials for {email}"}
@@ -884,6 +893,8 @@ def mark_read(email: str, message_id: str) -> dict:
 
 def mark_unread(email: str, message_id: str) -> dict:
     """Mark a Gmail message unread (adds the UNREAD label) in place."""
+    if has_label_scope(email) is False:
+        return {"error": _no_label_scope(email)}
     service = _get_service(email)
     if not service:
         return {"error": f"No Gmail credentials for {email}"}
@@ -1730,6 +1741,19 @@ def _no_text_and_no_file(raw_b64url: str) -> bool:
     return True
 
 
+def _snapshot_sent() -> None:
+    """The scheduled readers' shared Sent Items listing predates a send
+    (mail_snapshot)."""
+    try:
+        try:
+            import mail_snapshot
+        except ModuleNotFoundError:
+            from preprocessor import mail_snapshot
+        mail_snapshot.sent_quietly()
+    except Exception:
+        pass
+
+
 def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
     """The content check and the send, run under the draft's lock
     (send_draft). A message with no text and no file is never sent."""
@@ -1756,7 +1780,7 @@ def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
         result = service.users().drafts().send(
             userId="me", body={"id": draft_id}
         ).execute()
-
+        _snapshot_sent()
         return {
             "status": "sent",
             "messageId": result.get("id", ""),

@@ -163,7 +163,7 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     expect(page.locator("#talk-name")).to_have_text("Example project")
     wait_for(lambda: page.input_value("#text"), equals="")
     page.locator("#channel-list .chip").first.click()
-    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Chat")
     wait_for(lambda: page.input_value("#text"), equals="a new one")  # Everything opens its channel, its box's draft back
     go(page, "Draft a reply")
     wait_for(lambda: page.input_value("#text"), equals="half a reply")

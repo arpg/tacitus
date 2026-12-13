@@ -29,7 +29,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
-from webui_browser import FAKE_VIEWPORT, app, browser, echoed, first_drawn, settled, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import FAKE_VIEWPORT, app, browser, echoed, first_drawn, open_today, settled, stub_factory, wait_for  # noqa: E402,F401
 
 DAY = 86400
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
@@ -80,8 +80,8 @@ def open_at(app, width, height, **kw):
 
 def talk(page):
     from playwright.sync_api import expect
-    if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar .t-heads")
+    if page.locator("#today-tray").is_visible():
+        page.locator("#today-close").click()
     expect(page.locator("#messages .trow").first).to_be_visible()
     settled(page)
 
@@ -156,7 +156,8 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     page.evaluate(f"(el => {{ const box = $('messages'); box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 40; }})"
                   f"(document.querySelector(\"#messages .trow[data-thread='{older['thread_key']}']\"))")
     settled(page)
-    at = target.bounding_box()["y"]  # where the row sits before it opens
+    where = lambda: target.bounding_box()["y"] - page.locator("#messages").bounding_box()["y"]  # noqa: E731
+    at = where()
     target.locator(".rline").click()
     expect(page.locator("#thread-title")).to_contain_text("Older question 11")
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
@@ -164,7 +165,7 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     proj = page.locator("#thread-proj")
     expect(proj).to_have_text("Example project")
     expect(proj).to_have_attribute("aria-label", "Go to Example project")
-    expect(page.locator("#to-channel")).to_have_text("Tacitus")
+    expect(page.locator("#to-channel")).to_have_text("Chat")
     expect(page.locator("#text")).to_have_attribute("placeholder", "Reply")
     page.fill("#text", "Add the week to the plan")
     page.press("#text", "Enter")
@@ -175,11 +176,12 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     expect(page.locator("#thread-title")).to_be_hidden()
     expect(target.locator(".r-n")).to_have_text("3 replies")
     settled(page)
-    wait_for(lambda: abs(target.bounding_box()["y"] - at) < 2)  # the row where it was: the list kept its place
+    wait_for(lambda: abs(where() - at) < 2)  # the row where it was: the list kept its place
     target.locator(".rline").click()
     page.click("#thread-proj")
     room = page.locator(f"#channel-list .chip[data-room='{W.ROOM}']")
     expect(room).to_have_attribute("aria-current", "true")
+    open_today(page)
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(page.locator("#talk-name")).to_have_text("Example project")
     expect(page.locator("#messages .trow").first).to_be_visible()
@@ -231,7 +233,7 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     page, stub, errors = open_at(app, 1187, 857, home=p, setup=setup)
     talk(page)
     room = stub.case["room"]
-    expect(page.locator(".h-list-head h2").first).to_have_text(re.compile(rf"\({total}\)$"))
+    expect(page.locator(".h-main .h-items > li")).to_have_count(total)  # one list: every item
     page.click("#all-rooms")
     ex = page.locator("#explorer .ex-row", has_text="Ocean sensors paper")
     expect(ex.locator(".f-detail")).to_contain_text("2 waiting · 2 unread")
@@ -242,7 +244,7 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     badges = page.locator(f"#messages .trow[data-channel='{room}'] .rline .badge")
     wait_for(lambda: sum(int(t) for t in badges.all_inner_texts()), equals=2)
     chip.click()
-    expect(page.locator(".h-lens .h-list-head h2")).to_have_text([f"{p['heads']['left']} (2)", "Overdue elsewhere (1)"])
+    expect(page.locator(".h-lens .h-list-head h2")).to_have_text(["In this project (2)", "Overdue elsewhere (1)"])
     expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(total - 2))
     expect(page.locator(".h-shape")).to_contain_text(f"{total - 2} things wait outside this project.")
     assert not errors, errors
@@ -353,11 +355,11 @@ def test_everything_keeps_the_layout_rules_with_any_number_of_projects(app, coun
         page.set_viewport_size({"width": w, "height": h})
         if touch:
             page.evaluate(f"__vv.width = {w}; __vv.height = {h}; dispatchEvent(new Event('resize'))")
-        steps = [("everything", lambda: (L.go(page, "#/home"), L.talk(page)))]
+        steps = [("everything", lambda: (L.go(page, f"#/{W.MAIN}"), L.talk(page)))]
         if long_room:
-            steps.append(("a project's thread from everything", lambda: (L.go(page, "#/home"), L.go(page, f"#/{long_room}/{long_tk}"), L.talk(page))))
+            steps.append(("a project's thread from everything", lambda: (L.go(page, f"#/{W.MAIN}"), L.go(page, f"#/{long_room}/{long_tk}"), L.talk(page))))
             if not kb:
-                steps.append(("active now, narrowed", lambda: (L.go(page, "#/home"), L.talk(page), page.evaluate(
+                steps.append(("active now, narrowed", lambda: (L.go(page, f"#/{W.MAIN}"), L.talk(page), page.evaluate(
                     "Boolean($('act-all')) && getComputedStyle($('active')).display !== 'none' && $('act-all').click()"))))
         for name, step in steps:
             L.reset(page)

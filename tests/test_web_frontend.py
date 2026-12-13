@@ -2982,6 +2982,30 @@ def test_the_owner_reacts_apart_from_the_bot_s_marks(fe):
     assert owner(fe, "POST", path, {"emoji": "eyes"}, {"Origin": "https://evil.example.test"})[0] == 403
 
 
+def test_cancel_targets_the_current_run_of_the_owners_message(fe):
+    ask = fe.store.add_message("main", mid=None, thread_key=None, author=wf.OWNER,
+                               kind="message", text="Please check this")
+    reply = fe.post("main", "Hello")
+    path = f"/api/messages/main/{ask['id']}/cancel-turn"
+    calls = []
+    fe.cancel_turn = lambda *args: calls.append(args) or True
+    fe.set_turn_control("main", ask["id"], "finished-run", True)
+    fe.store.clear_turn_controls()
+    fe.set_turn_control("main", ask["id"], "current-run", True)
+    body = {"run_id": "current-run"}
+
+    assert call(fe, "POST", path, body)[0] == 401
+    assert owner(fe, "POST", path, body, {"Origin": "https://evil.example.test"})[0] == 403
+    assert owner(fe, "POST", f"/api/messages/main/{reply.id}/cancel-turn", body)[0] == 403
+    assert json.loads(owner(fe, "POST", path, {"run_id": "finished-run"})[2]) == {"stopped": False}
+    assert calls == []
+    assert json.loads(owner(fe, "POST", path, body)[2]) == {"stopped": True}
+    assert calls == [("main", ask["id"], "current-run")]
+    assert fe.turn_was_cancelled("main", ask["id"])
+    assert fe.store.message("main", ask["id"])["reactions"] == [wf.TURN_CANCELLED]
+    assert json.loads(owner(fe, "POST", path, body)[2]) == {"stopped": False}
+
+
 def test_the_owner_edits_and_removes_only_their_own_message_in_its_first_15_minutes(fe):
     got, ev = catcher(fe)
     row = json.loads(owner(fe, "POST", "/api/channels/main/messages", {"text": "Plese send it"})[2])

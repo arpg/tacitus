@@ -32,8 +32,11 @@ The sources:
   review      the briefing's pre-send check (briefing_review's state file):
               failed on several days in a row
   scheduled   the record of scheduled runs (scheduled_runs.py, written by
-              run-agent.sh on each run's way out): a job that failed three
-              times in a row
+              run-agent.sh on each run's way out, and by the self-tests): a
+              job that failed three times in a row, the weekly release
+              tests once
+  calendars   the record of calendars the owner's last calendar read could
+              not read (calendar_reads.py, written by the preprocess)
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -152,8 +155,6 @@ class Condition:
     action: dict | None = None
     notice: int | None = None
     grace_s: float = 0.0
-    # True when the condition makes Home out of date (STALE_HOME).
-    stale: bool = False
 
     def public(self) -> dict:
         out = {"id": self.id, "level": self.level, "title": self.title, "line": self.line,
@@ -162,16 +163,7 @@ class Condition:
             out["until"] = self.until
         if self.action:
             out["action"] = dict(self.action)
-        if self.stale:
-            out["stale"] = True
         return out
-
-
-# The conditions that leave Home out of date: Tacitus not running, its
-# schedule stopped, or no new mail read (signed out, the mail helper down,
-# the intake check failing). Any other problem leaves Home as true as it was.
-STALE_HOME = frozenset({"sentinel:service_active", "sentinel:cron_heartbeat", "sentinel:mail_sign_in",
-                        "sentinel:mail_mediator", "scheduled:intake-check"})
 
 
 @dataclass
@@ -749,39 +741,50 @@ JOB_NAMES = {
     "list-digest": "mailing-list digest",
     "admissions-digest": "admissions digest",
     "nightly-eval": "nightly test of its own answers",
+    "release-tests": "weekly release tests",
 }
 # The prefix of a job's run logs, where it is not the job's name.
 LOG_NAMES = {"nightly-eval": "eval-full"}
+# Where a job keeps each run's report, where it is not a run log.
+JOB_REPORTS = {"release-tests": "Each run's report: release-tests/runs/<run id>.json in the owner's "
+                                "private folder (docs/EVAL.md, Release tests)."}
 # How a job's line ends, where "so it does not do its work" is not what
 # its failure means.
 JOB_AFTER = {
     "nightly-eval": "one of its answers is not the one the test expects",
+    "release-tests": "some of its answers are worse than the tests allow",
 }
+# The light's few words, where "A scheduled job keeps failing" is not what
+# a job's record says (a weekly job shows after one failed run).
+JOB_TITLES = {"release-tests": "Weekly release tests failed"}
 # A job whose failure leaves the owner without his day's work is a problem;
-# a later update, a weekly review, a digest or the self-test (a warning for
+# a later update, a weekly review, a digest or the self-tests (a warning for
 # whoever maintains Tacitus) is a warning. A job not named is a problem.
 JOB_LEVEL = {"afternoon-catchup": "warn", "weekly-audit": "warn", "list-digest": "warn",
-             "admissions-digest": "warn", "nightly-eval": "warn"}
-# The owner's switch for the nightly self-test (tests/evals/eval_gates.py).
+             "admissions-digest": "warn", "nightly-eval": "warn", "release-tests": "warn"}
+# The owner's switches for the self-tests (tests/evals/eval_gates.py): a
+# job switched off there never shows.
 EVALS_FILE = "evals.json"
+JOB_SWITCHES = {"nightly-eval": "eval_full_enabled", "release-tests": "release_tests_enabled"}
 
 
-def _evals_on(ctx: Ctx) -> bool:
-    """The nightly self-test's switch, as tests/evals/eval_gates.py reads
-    it: `eval_full_enabled` in the owner's evals.json, on when the file or
-    the key is absent, off when the file fails the owner checks or does not
-    parse. Off, its record never shows: the test does not run there."""
+def _evals_on(ctx: Ctx, key: str = "eval_full_enabled") -> bool:
+    """A self-test's switch, as tests/evals/eval_gates.py reads it: `key`
+    in the owner's evals.json, on when the file or the key is absent, off
+    when the file fails the owner checks or does not parse. Off, its record
+    never shows: the test does not run there."""
     try:
         doc = _owner_json(ctx.private / EVALS_FILE)
     except Exception:
         return False
-    return doc is None or doc.get("eval_full_enabled", True) is not False
+    return doc is None or doc.get(key, True) is not False
 
 
 def src_scheduled(ctx: Ctx) -> list[Condition]:
-    """Each scheduled job whose last scheduled_runs.FAIL_RUNS runs all
-    failed (the record run-agent.sh keeps); its next clean run clears it.
-    The self-test shows only where its switch is on (_evals_on)."""
+    """Each scheduled job whose last runs all failed (scheduled_runs.fail_runs:
+    three, one for the weekly release tests; the record run-agent.sh and the
+    self-tests keep); its next clean run clears it. A self-test shows only
+    where its switch is on (_evals_on)."""
     try:
         import scheduled_runs
     except ModuleNotFoundError:
@@ -789,36 +792,92 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
     doc = _owner_json(ctx.private / scheduled_runs.FILE_NAME) or {}
     out = []
     for job, e in sorted(scheduled_runs.failing(doc).items()):
-        if job == "nightly-eval" and not _evals_on(ctx):
+        if job in JOB_SWITCHES and not _evals_on(ctx, JOB_SWITCHES[job]):
             continue
         n = int(e.get("fails") or 0)
         name = JOB_NAMES.get(job, "")
         what = f"{_brand.assistant()}'s {name}" if name else f"One of {_brand.assistant()}'s scheduled jobs"
+        failed = "failed on the last run" if n == 1 else f"failed {n} times in a row"
         # A service that does not answer (Outlook's outage, a limit) asks
-        # nothing of the owner, as the breakers' own condition says.
-        service = _error_kind(e.get("error")) != "another error"
+        # nothing of the owner, as the breakers' own condition says. A
+        # self-test's line is its verdict (a case's name), never an error.
+        service = job not in JOB_SWITCHES and _error_kind(e.get("error")) != "another error"
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
-            "A scheduled job keeps failing",
-            f"{what} failed {n} times in a row: {JOB_AFTER[job]}." if job in JOB_AFTER else
-            f"{what} failed {n} times in a row, so it does not do its work.",
+            JOB_TITLES.get(job, "A scheduled job keeps failing"),
+            f"{what} {failed}: {JOB_AFTER[job]}." if job in JOB_AFTER else
+            f"{what} {failed}, so it does not do its work.",
             "Nothing to do. A service it uses is not answering, and it tries again on its next run."
             if service else
             "It clears by itself once a run works. If it does not, it needs a look on "
             f"{_brand.product()}'s computer. " + ASK, "",
-            f"Job {job}: {n} failed runs in a row since {_iso(_ts(e.get('since')))}; the last at "
-            f"{_iso(_ts(e.get('last_run')))}, exit status {int(e.get('rc') or 0)}.\n"
+            f"Job {job}: {n} failed run{'' if n == 1 else 's'} in a row since {_iso(_ts(e.get('since')))}; "
+            f"the last at {_iso(_ts(e.get('last_run')))}, exit status {int(e.get('rc') or 0)}.\n"
             f"Its last error line: {_plain(e.get('error'), scheduled_runs.ERROR_CHARS) or 'none kept'}\n"
-            f"Each run's log: {LOG_NAMES.get(job, job)}-<date>-<time>.log in the owner's log folder.",
+            + JOB_REPORTS.get(job, f"Each run's log: {LOG_NAMES.get(job, job)}-<date>-<time>.log in the "
+                                   "owner's log folder."),
             since=_ts(e.get("since"))))
     return out
+
+
+# ── calendars that cannot be read ────────────────────────────────────
+# The record the owner's preprocess writes (calendar_reads.py). Its
+# account names come from the resident's space, so the words name only
+# the calendars' kind and count. There is no chat sign-in for a calendar
+# yet, so no Connect button: signing in again is done on the computer.
+
+CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
+CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
+                    "other": "the read failed"}
+CALENDAR_FIX = {
+    "google": "Sign in again: python3 preprocessor/google_calendar_client.py --setup, then --test "
+              "(docs/SETUP.md, Google Calendar).",
+    "outlook": "Sign in again: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
+}
+
+
+def _kinds(rows: list[dict]) -> str:
+    return " and ".join(CALENDAR_KINDS[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in rows))
+
+
+def src_calendars(ctx: Ctx) -> list[Condition]:
+    """The calendars the owner's last calendar read could not read: one
+    warning for them all, since the oldest; the next good read of an
+    account clears it. Each scheduling answer still says so itself."""
+    try:
+        import calendar_reads
+    except ModuleNotFoundError:
+        from preprocessor import calendar_reads
+    rows = calendar_reads.failing(_owner_json(ctx.private / calendar_reads.FILE_NAME) or {})
+    if not rows:
+        return []
+    n, kinds = len(rows), _kinds(rows)
+    line = (f"{_brand.product()} cannot read your {kinds} calendar, so the times it offers may clash "
+            "with meetings on it." if n == 1 else
+            f"{_brand.product()} cannot read {n} of your {kinds} calendars, so the times it offers may "
+            "clash with meetings on them.")
+    signed_out = [r for r in rows if r["reason"] == "sign-in"]
+    if signed_out:
+        todo = f"{_brand.product()} needs you to sign in to {_kinds(signed_out)} again on its computer. " + ASK
+    elif all(r["reason"] == "service" for r in rows):
+        todo = f"Nothing to do. {_brand.product()} tries again on its next calendar read, and this clears then."
+    else:
+        todo = NEEDS_A_LOOK
+    detail = "\n".join(
+        [f"The last calendar read, at {_iso(max(r['last'] for r in rows))}, could not read "
+         f"{n} calendar{'' if n == 1 else 's'} (calendar-reads.json, preprocessor/calendar_reads.py):"]
+        + [f"{CALENDAR_KINDS[r['kind']]} calendar: not read since {_iso(r['since'])}; "
+           f"{CALENDAR_REASONS[r['reason']]}." for r in rows]
+        + [CALENDAR_FIX[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in signed_out)])
+    return [Condition("calendars", "warn", "A calendar cannot be read", line, todo, "", detail,
+                      since=rows[0]["since"])]
 
 
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("drive", src_drive),
-    ("review", src_review), ("scheduled", src_scheduled),
+    ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
 ]
 
 
@@ -834,8 +893,6 @@ def conditions(ctx: Ctx, sources=None) -> list[Condition]:
                                  f"{_brand.product()} could not read one of its own checks.",
                                  NEEDS_A_LOOK, "",
                                  f"The {name} source failed: {type(e).__name__}."))
-    for c in out:
-        c.stale = c.stale or c.id in STALE_HOME
     return out
 
 
@@ -1037,7 +1094,7 @@ class Light:
                 e = next((x for x in history if x["id"] == c.id and x.get("how") == "fixed"
                           and now - float(x.get("until") or 0) <= REOPEN_S), None)
                 if e is not None:
-                    _change(e, now, "back", c)
+                    _change(e, now, "back", c, cleared=float(e["until"]))
                     e.update(until=None, how="")
             if e is None:
                 e = {"key": f"{c.id}@{int(c.since or now)}", "id": c.id, "since": c.since or now,
@@ -1204,11 +1261,15 @@ class Light:
         return self.tick()
 
 
-def _change(entry: dict, at: float, what: str, c: Condition) -> None:
-    """A change in an entry: it came back (`back`) or its level or words
-    changed (`changed`), the last CHANGES_MAX kept."""
-    entry["changes"] = ([*(entry.get("changes") or []),
-                         {"at": at, "what": what, "level": c.level, "title": c.title}])[-CHANGES_MAX:]
+def _change(entry: dict, at: float, what: str, c: Condition, cleared: float | None = None) -> None:
+    """A change in an entry: it came back (`back`, with `cleared`, when it
+    had cleared, so the app can tell the entry in order: cleared at one
+    time, back at the next) or its level or words changed (`changed`), the
+    last CHANGES_MAX kept."""
+    row = {"at": at, "what": what, "level": c.level, "title": c.title}
+    if cleared is not None:
+        row["cleared"] = cleared
+    entry["changes"] = [*(entry.get("changes") or []), row][-CHANGES_MAX:]
 
 
 def _public_entry(e: dict) -> dict:

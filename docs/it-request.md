@@ -55,11 +55,11 @@ out turns that feature off; nothing else breaks.
 - **Microsoft Graph to this machine.** A service on the machine above
   reads my mail and calendar. The working state (a task ledger, summaries,
   drafts in progress) stays on that machine.
-- **The language model.** The EA uses Claude (Anthropic) through my own
-  Claude subscription to understand mail and write replies. An optional
-  self-hosted model can read raw mail first, so that Claude gets a summary
-  instead of the text. A keep list holds chosen domains and senders away
-  from Claude completely.
+- **The language model.** For this installation, the EA uses OpenAI
+  Codex through my CU ChatGPT Edu subscription to understand mail and
+  draft replies. An optional self-hosted model can process raw mail
+  locally and pass a summary to Codex. I can use the keep list to exclude
+  messages from selected domains and senders from hosted model processing.
 - **The chat interface.** I talk to the EA in a web chat that the EA's
   own service serves from the same machine over my private network
   (Tailscale), or in Slack if I choose it.

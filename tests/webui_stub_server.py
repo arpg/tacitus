@@ -114,12 +114,10 @@ as a `light` event, as the bot's tick does.
 
 `home` (Home as the bot builds it; None, the default, leaves /api/me's
 `home` false and answers /api/home with 404, as a bot without Home does)
-serves Home: GET /api/home records each ask's time zone, check-in and
-`full` (the evening a device asked to see whole) in `home_gets`, and with
-`home_full` set (a function of that key) answers such an ask with it;
-POST /api/home/vote records the vote in `votes`, and the
-Settings page `home` reads `home_settings` and records each change in
-`home_posts`. `set_home` changes Home and sends a `home` event, as the
+serves Home: GET /api/home records each ask's time zone and device in
+`home_gets`; the Settings page `home` reads `home_settings` and records
+each change in `home_posts`, and the page `week` (This week) answers
+`week`. `set_home` changes Home and sends a `home` event, as the
 bot's tick does. Beside Home, GET /api/settings/sky answers the sky's
 settings (`sky`, SKY unless a test gives its own; False: a bot without
 them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
@@ -491,15 +489,15 @@ class Stub:
         self.one_list = one_list
         self.home_presses: list[tuple] = []
         self.home_gets: list[dict] = []
-        self.votes: list[dict] = []
         # Where you answer: in the conversation (WebFrontend.cards_in_thread), which a
         # one-list stub starts with only when a test asks (`cards_in_thread`).
         self.cards_in_thread = bool(one_list and cards_in_thread)
-        self.home_settings = {"tone": "breezy", "push": "plain", "briefing": "home",
-                              **({"answers": "thread" if self.cards_in_thread else "home"} if one_list else {}),
-                              "evening": "short"}
+        self.home_settings = {"briefing": "both",
+                              **({"answers": "thread" if self.cards_in_thread else "home"} if one_list else {})}
         self.home_posts: list[dict] = []
-        self.home_full = None
+        # This week (Settings, /api/settings/week): the lines a bot with Home answers, made up.
+        self.week = {"lines": ["Last week 12 of 15 finished items closed without you having to tell Tacitus."],
+                     "patterns": ["Budget memo for the lab has waited 12 days; 31 items made after it have closed."]}
         self.items: dict[str, dict] = {}
         self.item_gets: list[str] = []
         self.item_delay = 0.0
@@ -562,7 +560,7 @@ class Stub:
         if debug is not None:
             self.settings.append("debug")
         if home is not None:
-            self.settings.append("home")
+            self.settings += ["home", "week"]
         self.details = details
         self.details_posts: list[dict] = []
         if details is not None:
@@ -1886,6 +1884,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"on": s.quick})
         if parts == ["settings", "home"] and "home" in s.settings:
             return self._json(200, s.home_settings)
+        if parts == ["settings", "week"] and "week" in s.settings:
+            return self._json(200, s.week)
         if parts == ["settings", "sky"] and s.sky is not None:
             return self._json(200, s.sky)
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
@@ -1893,10 +1893,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "passkey"] and "passkey" in s.settings:
             return self._json(200, s.passkey)
         if parts == ["home"] and s.home is not None:
-            s.home_gets.append({"tz": q.get("tz", [""])[0], "dev": q.get("dev", [""])[0], "checkin": q.get("checkin", [""])[0] == "1",
-                                **({"full": q["full"][0]} if q.get("full") else {})})
-            if s.home_full is not None and q.get("full"):  # the whole list this evening, as the bot builds it
-                return self._json(200, s.home_full(q["full"][0]))
+            s.home_gets.append({"tz": q.get("tz", [""])[0], "dev": q.get("dev", [""])[0]})
             return self._json(200, s.home)
         if parts == ["home", "item"] and s.real is not None:
             ref = q.get("ref", [""])[0]
@@ -2114,12 +2111,6 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self._json(400, {"error": f"The sky has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
-        if parts == ["home", "vote"] and s.home is not None:
-            body = json.loads(self._body() or b"{}")
-            if body.get("vote") not in ("up", "down") or not body.get("text"):
-                return self._json(400, {"error": "vote is up or down, with the greeting's text"})
-            s.votes.append(body)
-            return self._json(200, {"ok": True, "vote": body["vote"]})
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
             body = json.loads(self._body() or b"{}")
             s.transcript_posts.append(body)
@@ -2127,8 +2118,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "home"] and "home" in s.settings:
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)
-            ok = {"tone": ("breezy", "dry", "facts"), "push": ("gentle", "plain", "push"), "briefing": ("home", "post"),
-                  "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
+            ok = {"briefing": ("both", "home", "post"), "answers": ("thread", "home", "requests")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
             if body.get("answers") == "requests":  # an older copy's In Action requests: gathered, On Home
