@@ -1104,6 +1104,18 @@ class NativeMailClient:
             "account": acct.name, "mailbox": rec["mailbox"],
             "message_id": bare_message_id(rec["message_id"]),
             "to_mailbox": acct.mailboxes["archive"]})
+        # The message keeps its id through the move. ledger_sync tells this
+        # archive from the user's own by the record, and the scheduled
+        # readers' shared listing predates it (ea_moves.record retires it).
+        try:
+            try:
+                import ea_moves
+            except ModuleNotFoundError:
+                from preprocessor import ea_moves
+            ea_moves.record(message_id, message_id, "archive",
+                            conversation_handle(thread_root(rec)))
+        except Exception:
+            pass
         return {"id": message_id, "parentFolderId": f"{acct.name}/{acct.mailboxes['archive']}"}
 
 
