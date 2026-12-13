@@ -296,11 +296,11 @@ def test_not_now_is_not_written_for_a_project_whose_room_came_meanwhile():
     assert h.rooms_not_now() == {}
 
 
-def test_after_work_the_offer_stays_on_the_short_list():
+def test_after_work_the_offer_stays_on_the_one_list():
     with F.on(F.fixture_day()):
         _fe, h, _c = home(made(), rooms=Rooms(), state="evening")
         p = h.payload()
-    assert p["shape"] == "evening" and offer_of(p) is not None
+    assert "shape" not in p and offer_of(p) is not None
 
 
 def test_home_reads_new_projects_only_where_the_install_opens_rooms(monkeypatch):
