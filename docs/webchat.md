@@ -815,8 +815,8 @@ me, rather just prioritize order."
 
 | Part | Source |
 |---|---|
-| The one list (`left`) | everything that waits on him, in one order (`_left_all`): the Action requests that wait for a tap (`WebFrontend.requests`, never one at work), the close proposals ("Looks done?", with Done and Not done), the briefing's ranked `today_top` still open (less what the post leaves out upstream: `ledger.waiting_off_list`, a row merged into another, a thread the owner said gets no reply), the replies owed a day or more (`ledger.reply_backlog` from the Replies ladder's first rung, `REPLY_DRAFT_DAYS`), the work cases (Letters and other work, below), the conversations that wait on him, a room for a new project. A row or thread is listed once. The order is the ranking: a conversation quiet for a week last, then by urgency (overdue, soon, calm), then by kind (a tap, a question, a reply, a task, a conversation), then by date; within that, the order each source gave (the briefing's own ranking, the ladder's oldest first). What is still open with no change since he saw it (Still open, below) is the tail of the same list, in the same order. At most `home.left_max` (100) rows: the cap bounds a runaway, the app folds the rest |
-| Each row's reason (`why`, `why_kind`) | the first cause of the ranking that holds for it, in one short phrase (`reason`): "Overdue 2 days", "Due today", "Due Friday" (a card's own "Starts today", "Expires tomorrow"), "A card waits for your tap", "Looks done? Yes or no", "Waits on your answer", "Waits on your answer in chat", "A new project with no room", "Waiting 6 days" for a reply ("From someone on your list, waiting 6 days" when its sender is on the VIP list, `config/vip_senders.txt`), the briefing's section ("On today's briefing", "Can wait"), "No change since you saw it" (the tail), "Quiet for a week". A row a send moved on says that instead ("Sent 11:34. Still open: due Friday.", `after`) |
+| The one list (`left`) | everything that waits on him, in one order (`_left_all`): the Action requests that wait for a tap (`WebFrontend.requests`, never one at work), the close proposals ("Looks done?", with Done and Not done), the briefing's ranked `today_top` still open (less what the post leaves out upstream: `ledger.waiting_off_list`, a row merged into another, a thread the owner said gets no reply; never the post's own list after its pre-send review, so the same ledger gives the same list on any day), the replies owed a day or more (`ledger.reply_backlog` from the Replies ladder's first rung, `REPLY_DRAFT_DAYS`), the work cases (Letters and other work, below), the conversations that wait on him, a room for a new project. A row or thread is listed once. The order is the ranking: a conversation quiet for a week last, then by urgency (overdue, soon, calm), then by kind (a tap, a question, a reply, a task, a conversation), then by date; within that, the order each source gave (the briefing's own ranking, the ladder's oldest first). What is still open with no change since he saw it (Still open, below) is the tail of the same list, in the same order. At most `home.left_max` (100) rows: the cap bounds a runaway, the app folds the rest |
+| Each row's reason (`why`, `why_kind`) | the first cause of the ranking that holds for it, in one short phrase (`reason`): "Overdue 2 days", "Due today", "Due Friday" (a card's own "Starts today", "Expires tomorrow"), "A card waits for your tap", "Looks done? Yes or no", "Waits on your answer", "Waits on your answer in chat", "A new project with no room", "Waiting 6 days" for a reply ("From someone on your list, waiting 6 days" when its sender is on the VIP list, `config/vip_senders.txt`), an item of the briefing's ranking ("On today's briefing"), "No change since you saw it" (the tail), "Quiet for a week". A row a send moved on says that instead ("Sent 11:34. Still open: due Friday.", `after`) |
 | The count line (`heading`) | one line in code (`heading`): "7 things. 2 due today, 1 overdue.", "Nothing waits for you." |
 | Open, not now (`held`) | the rows he set aside himself with Not done (`on_hold`); they stay off the list until their hold ends (Open, not now, below). His Later keeps a row away until its day (`ledger.PARKED`). Nothing else is held back: not by the hour, a trip, a vacation or the calendar |
 | Letters and other work | one item per work case, kind `letter` for a letter and kind `case` (`case:<id>`, choices `case:*`, `Hooks.case`) for a review, a form or a report, with the same rules in their kind's words (`case_surface.home_left`, the one hook in `left`). For a letter: a new case ("Letter request", its decision card in Action requests as its `href`), a case with no date (its date), and a case whose time came (its lead time before its one date, or overdue); its destinations' rows, threads and cards are not listed on their own. A dated case before its lead time is quiet: not on Today. A kept case is named in fixed words. Opened (`home_items`, kind `letter`), its quick briefing and choices come from `letter_surface.home_brief` and `home_choices`: the new case's answers with the date in its yes ("Yes, by Tue Dec 1", "Yes, by another date" with `input: "date"`), a case with no date "By Tue Dec 1" and "Another date", a case whose time came Draft the letter (a line of words) and Change the date (`input: "date"`), a ready letter Submitted per destination (the three nearest) and Submitted: all; then Open it in Action requests; no Done, No reply needed or Later. Its deeper briefing is the briefing on a case (below), for a `case` item as for a letter. A choice runs the bot's `Hooks.letter` (`_home_letter`), as a press on its card does |
@@ -869,12 +869,13 @@ Tacitus does not know, and two or three next steps.
   minutes) runs `home_deeper.refresh` after the thread briefs, so a new
   message, a row written from chat or a changed row gets its briefing
   again, four a tick and 200 a day at most. At each morning briefing and
-  afternoon update, the hosted model rewrites the briefings of the items on
-  Home's list (the post's items after its review and the replies owed a day
-  or more, 20 at most, kept mail left out) in as few tool-less calls as fit
-  80,000 characters (`hosted_pass`, the routing table's `review` model). It
-  runs in a process of its own that the briefing run starts after it writes
-  Home's list, so the post never waits for it. When that call fails, the
+  afternoon update, the hosted model rewrites the briefings of the post's
+  items after its review (the list the run keeps beside it,
+  `remote_briefing.home_view`) and of the replies owed a day or more, 20 at
+  most, kept mail left out, in as few tool-less calls as fit 80,000
+  characters (`hosted_pass`, the routing table's `review` model). It runs
+  in a process of its own that the briefing run starts after it keeps that
+  list, so the post never waits for it. When that call fails, the
   local briefing stands. A tap writes one only when none is stored or the
   stored one is older than the row and its thread: on the owner's own model,
   with the hosted model when it does not answer.
@@ -1084,11 +1085,13 @@ Home's tick ran in the last five minutes: the text is kept
 (`home:report:<agent>`), a `home` event goes out, and one push says Home
 has it ("Your morning is ready"), under the Briefings switch and quiet
 hours as the post's own push was. "post" (Chat only): it posts and Home
-keeps no copy. run-agent.sh hands the run id too, after the pre-send review and the
-audit: the list the remote run kept for Home under that id (its post's
-sections after the review) comes with the text, so what the review
-dropped is not on Home, a held reply is its question there and never a
-draft, and a rewritten line shows as rewritten. The call returns True, so run-agent.sh writes the post marker
+keeps no copy. run-agent.sh hands the text alone, after the pre-send
+review and the audit: Today never lists the post's own list, so what the
+review dropped, held or rewrote changes nothing there. The review reaches
+Today through the ledger: a "done" verdict is a close proposal ("Looks
+done?"), a held reply is its question in the reply queue. A record an
+older run stored with its list (`view`) is read as its text alone. The
+call returns True, so run-agent.sh writes the post marker
 and the sentinel's "No briefing today" and "No afternoon update" keep
 working. With Home only, Today shows each of today's texts folded under
 the list ("This afternoon's update", "This morning's briefing"), as the
@@ -1147,13 +1150,12 @@ from hosted models below Summary (`keep_gate`, docs/remote-llm.md, "Keep
 from frontier models") shows there as the post shows it: in code's fixed
 words alone (`keep_gate.kept_line`). At `local` that is the message's
 date ("A kept message from Nov 17 needs you. Open it in Outlook."), at
-`facts` also its sender and subject as the headers give them; the
-Outlook link is the post's, where it looked one up. Every item Home lists
+`facts` also its sender and subject as the headers give them; Open in
+Outlook looks up its thread's link when pressed. Every item Home lists
 gets its level from one shared check (`home_screen.mark_keep`, on
 `keep_gate.levels`): the replies owed, the open rows behind the ranking,
-the rows closed today, each request by the rows and thread its card
-names, and each item of the post's own list (which keeps the post's
-level and its fixed line, never the item's title or sender). A kept item
+the rows closed today, and each request by the rows and thread its card
+names. A kept item
 carries no other words: no name, no project, no line of the post, and no
 Ask; opened with one list, it shows its mail as a Send card shows its
 quoted thread, and its note goes with code's fixed words alone (Home

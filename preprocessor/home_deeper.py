@@ -1377,9 +1377,9 @@ def _batches(packets: list[dict], cap: int) -> list[list[dict]]:
 def hosted_pass(items: list[dict], *, briefing: dict | None = None, rows: list[dict] | None = None,
                 now: float | None = None, store: Store | None = None, call=None,
                 dry_run: bool = False, record: dict | None = None) -> dict:
-    """The hosted model rewrites the briefings of the items on Home's list
-    (the post's items after its review, `items` as remote_briefing.home_view
-    lists them, and the replies owed a day or more), at most HOSTED_ITEMS,
+    """The hosted model rewrites the stored briefings of the post's items
+    (its items after its review, `items` as remote_briefing.home_view lists
+    them) and of the replies owed a day or more, at most HOSTED_ITEMS,
     in as few tool-less calls as fit HOSTED_PROMPT_MAX. Kept items are left
     out: theirs stays the owner's own model's. Each answer is checked as
     every briefing is, against its own packet, and stored `by: hosted`;
@@ -1500,14 +1500,14 @@ def spawn_hosted_pass(agent: str, run_id: str, briefing_path: str, *, popen=None
 
 
 def hosted_pass_for_run(agent: str, run_id: str, briefing_path: str) -> dict:
-    """The CLI's hosted-pass: the list the run kept for Home
+    """The CLI's hosted-pass: the list the run kept beside it
     (remote_briefing.home_handoff) and the briefing's data, then
     hosted_pass, its record one line with the run id; then the cases on
     Home's list (case_briefing.hosted_pass)."""
     rb = _mod("remote_briefing")
     view = rb.home_handoff(agent, run_id)
     if not view:
-        return {"ok": False, "reason": "no list for Home from this run"}
+        return {"ok": False, "reason": "no list kept from this run"}
     try:
         briefing = rb._load(briefing_path)
     except Exception:

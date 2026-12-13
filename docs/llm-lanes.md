@@ -800,7 +800,7 @@ line; it never falls back to a Claude run.
   fails. Rows it closes or parks leave the post, and code renders the
   post again.
 - **Home's stored briefings** (`preprocessor/home_deeper.py`, docs/webchat.md,
-  Home). After each run writes Home's list, a process of its own has the
+  Home). After each run keeps its list, a process of its own has the
   hosted model rewrite the briefings of the items on it in one or a few
   tool-less calls (the `review` model), mail kept below Summary left out;
   the owner's own model writes every open row's briefing between runs, from
@@ -1083,14 +1083,16 @@ applies what it may change.
 - **The post says what changed**: one line that it was checked and by
   which model, then one line per change with its reason, how many items
   the model did not see, and its notes.
-- **Home lists what the post lists.** On the web chat, where the post
-  goes to Home (docs/webchat.md, Home), the run keeps its sections after
-  the review for Home (`remote_briefing.home_view`, in
+- **The run keeps its list beside it, and Today does not read it.** The
+  run keeps its sections after the review (`remote_briefing.home_view`, in
   `<private dir>/remote-llm/briefing-home.json`, one per agent with its
-  run id), and run-agent.sh hands Home the run id with the text: a
-  dropped item is not on Home, a held reply is its question there, never
-  a draft, a rewritten line shows as rewritten, and a check that did not
-  run shows the post's own "Not checked before sending" words.
+  run id): the hosted pass rewrites the stored briefings of those items
+  (docs/webchat.md, Home), and the work record marks them shown. On the
+  web chat, Today lists the ranking and the ledger, never this list, so
+  the review hides and rewrites nothing there; a "done" reaches it as a
+  close proposal, a held reply as its question in the reply queue, and a
+  check that did not run is the post's own "Not checked before sending"
+  line, in chat.
 
 ```text
 :mag: *Checked before sending* by Codex.

@@ -267,8 +267,20 @@ def test_a_decision_shows_the_answers_the_replies_card_offers():
     assert ids(I.item(src, "reply:response-r2")) == ["answer", "later", "not_needed", "start"]
 
 
-def test_a_question_with_no_reply_behind_it_is_answered_in_a_conversation():
-    it = I.item(F.sources("unchecked"), "item:task-q1")
+def with_question(monkeypatch) -> None:
+    """Today lists one question for the owner with no reply-queue decision
+    behind it (kind `question`, row `task-q1`). No source of Today makes
+    one; home_items still answers it in a conversation."""
+    real = H._left_all
+    q = {"id": "item:task-q1", "kind": "question", "label": "Answer needed",
+         "title": "Join the committee this term? Yes or no.", "detail": "Committee seat (Sam Rivera).",
+         "urgency": "calm", "due": None, "fire": False, "_lid": "task-q1", "_conv": "conv-q1"}
+    monkeypatch.setattr(H, "_left_all", lambda src: real(src) + [dict(q)])
+
+
+def test_a_question_with_no_reply_behind_it_is_answered_in_a_conversation(monkeypatch):
+    with_question(monkeypatch)
+    it = I.item(F.sources(), "item:task-q1")
     assert it["kind"] == "question" and ids(it) == ["answer", "later", "start"]
     assert it["brief"]["what"] == "Committee seat (Sam Rivera)."
     assert it["brief"]["asked"] == ""  # the question is the title
@@ -376,7 +388,7 @@ def test_a_kept_item_takes_done_and_later_and_nothing_that_reads_it(monkeypatch)
     assert out["ok"] is False and out["said"] == I.CHANGED
 
 
-def test_a_kept_post_item_opens_its_own_link():
+def test_a_kept_row_of_the_ranking_opens_its_thread_in_outlook():
     _fe, h, _bot, _c = home("kept")
     out, _after = h.act("item:row-k1", "outlook")
     assert out == {"ok": True, "said": "Opening it in Outlook.", "goto": "https://outlook.example.com/mail/k1"}
@@ -496,7 +508,8 @@ def test_every_card_has_one_ask_among_its_choices():
 
 def test_an_answer_to_a_question_with_no_reply_is_the_owners_message(monkeypatch):
     monkeypatch.setattr(I, "_project_of", lambda lid, conv: "")
-    fe, h, _bot, _c = home("unchecked")
+    with_question(monkeypatch)
+    fe, h, _bot, _c = home()
     out, after = h.act("item:task-q1", "answer", "Yes, for one term")
     assert out["ok"] and after is not None
     assert fe.sent[0][1].splitlines() == ['My answer to "Join the committee this term? Yes or no.": '

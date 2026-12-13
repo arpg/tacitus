@@ -732,9 +732,9 @@ def test_the_briefings_switch_off_keeps_home_quiet(web):
 def test_run_agent_names_the_two_reports_home_carries():
     src = (REPO / "run-agent.sh").read_text()
     assert 'case "$AGENT" in morning-briefing|afternoon-catchup) HOME_KIND="$AGENT" ;; esac' in src
-    assert "alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2]," in src
-    # the remote run's own id, then the run's notice kind when it posts a status line
-    assert '" "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" "$RUN_NOTICE" <<<' in src
+    assert "alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], notice=sys.argv[2])" in src
+    # the run's notice kind when it posts a status line; no run id: Home keeps the text alone
+    assert '" "$HOME_KIND" "$RUN_NOTICE" <<<' in src and "home_run" not in src
     assert set(chat_notify.HOME_KINDS) == set(H.REPORTS) == {"morning-briefing", "afternoon-catchup"}
 
 
@@ -747,7 +747,7 @@ def test_home_shows_todays_reports_the_newest_first_and_none_from_yesterday():
     assert H.build(src)["reports"] == []
 
 
-# ── Home lists what the post lists (the pre-send review, the rules upstream) ──
+# ── Today and the post's own list (the pre-send review, the rules upstream) ──
 
 @pytest.fixture
 def remote(tmp_path, monkeypatch):
@@ -800,12 +800,14 @@ def _morning(rb, review, monkeypatch):
                   mark=lambda *a, **k: True)
 
 
-def _home_after(text, view):
+def _home_after(text, view=None):
     """Home on the morning the post came from: the staged reply's Send card
     waits in Action requests, and the reply queue still names all three
-    threads, as it does until the owner acts."""
+    threads, as it does until the owner acts. `view`: the list the run kept,
+    stored beside the text as an older run stored it."""
     src = F.sources()
-    src.reports = [{"kind": "morning-briefing", "text": text, "at": F.at(5, 0), "view": view}]
+    src.reports = [{"kind": "morning-briefing", "text": text, "at": F.at(5, 0),
+                    **({"view": view} if view is not None else {})}]
     send = F.request("w51", "send", "Send email", "Re: Slides", "To Lee")
     send["card"]["actions"][0]["value"] = json.dumps({"conversation_id": "c-b"})
     src.requests = {"waiting": [send], "done": []}
@@ -814,7 +816,16 @@ def _home_after(text, view):
     return H.build(src)
 
 
-def test_the_review_drops_one_item_and_holds_one_draft_and_home_shows_neither_as_work_or_a_draft(remote, monkeypatch):
+def _listed(p: dict) -> list[tuple]:
+    return [(x["id"], x["kind"], x["title"], x.get("detail", ""), x["why"]) for x in p["left"] + p["held"]]
+
+
+def test_the_reviews_drops_and_holds_stay_in_the_post_and_today_lists_the_same_items(remote, monkeypatch):
+    """The review drops one item and holds one draft: the post says so.
+    Today never reads the run's list: with it stored beside the text, Today
+    lists the same items in the same order as without it, so the review
+    hides nothing there; the dropped item is a reply owed as before, and
+    the briefing's own ranking stays."""
     def review(agent, text, b, **kw):
         return {"closed": [], "closed_rows": [], "unsure_rows": [], "parked": [],
                 "review": {"status": "ok", "model": "codex", "hold": {"R1": "the choice is his"},
@@ -825,27 +836,20 @@ def test_the_review_drops_one_item_and_holds_one_draft_and_home_shows_neither_as
     assert {g["conversation_id"]: g["kind"] for g in view["gone"]} == {"c-c": "not-owners", "c-a": "held"}
     assert "Paper section" not in text and "I held the reply I wrote: the choice is his." in text
     p = _home_after(text, view)
+    assert _listed(p) == _listed(_home_after(text)) and _listed(p)
     every = p["left"] + p["held"]
-    # the dropped item is nowhere: not as work, not as its reply
-    assert not [x for x in every if "Paper section" in x["title"] + x.get("detail", "")]
-    # the held draft is its question, never a draft ready, never a Send card
-    talk = [x for x in every if "Talk on Friday" in x["title"] + x.get("detail", "")]
-    assert [(x["kind"], x["label"]) for x in talk] == [("question", "Answer needed")]
-    assert talk[0]["title"].startswith("I held the reply I wrote: the choice is his.")
-    assert not [d for d in p["done"] if d["kind"] == "drafted" and "Talk" in d["title"]]
-    # the staged reply is its Send card, once
-    slides = [x for x in every if "Slides" in x["title"]]
-    assert [x["kind"] for x in slides] == ["request"]
-    # the briefing's own ranking is not Home's list once the post's is there
-    assert "Send the workshop review" not in [x["title"] for x in every]
-    # the run kept the list for Home; the handoff takes it only for its own run
+    assert [x["kind"] for x in every if x["title"] == "Paper section"] == ["reply"]
+    assert [x["kind"] for x in every if "Slides" in x["title"]] == ["request"]  # the staged reply is its Send card
+    assert "Send the workshop review" in [x["title"] for x in every]
+    assert "I held the reply" not in json.dumps(p)
+    # the run keeps the list beside it for the hosted pass, and only for its own run
     remote.write_home("morning-briefing", "cron-morning-briefing-t1", view)
     assert remote.home_handoff("morning-briefing", "cron-morning-briefing-t1") == view
     assert remote.home_handoff("morning-briefing", "cron-morning-briefing-t0") is None
     assert remote.home_handoff("afternoon-catchup", "cron-morning-briefing-t1") is None
 
 
-def test_a_review_that_did_not_run_gives_home_the_posts_own_words(remote, monkeypatch):
+def test_a_review_that_did_not_run_says_so_in_the_post_and_nothing_on_today(remote, monkeypatch):
     import briefing_review as br
 
     def review(agent, text, b, **kw):
@@ -859,14 +863,28 @@ def test_a_review_that_did_not_run_gives_home_the_posts_own_words(remote, monkey
     p = _home_after(text, rec["home"])
     assert "unchecked" not in p and note not in json.dumps(p)  # about Tacitus itself: the post says it, Today does not
     plain(note)
-    # unchecked, the post's items are Home's: the do-today item shows as the post shows it
-    assert [x["label"] for x in p["left"] if "Paper section" in x["title"]] == ["To do"]
+    assert _listed(p) == _listed(_home_after(text))
 
 
-def test_without_a_view_home_keeps_the_upstream_rules():
-    """No run kept a list (the Claude lane, the review off): the briefing's
-    ranking, less a row others owe before their date, a row merged into
-    another and a thread the owner said gets no reply."""
+def test_the_store_keeps_the_briefing_text_alone_and_home_reads_no_older_list(tmp_path):
+    """The briefing lane hands Home its text alone; a record an older run
+    stored with its list (`view`) reads as its kind, text and time."""
+    s = wf.WebStore(tmp_path / "web" / "webchat.sqlite")
+    try:
+        s.home_report("afternoon-catchup", "The update.", at=6.0)
+        assert s.home_get("report:afternoon-catchup") == {"text": "The update.", "at": 6.0}
+        s.home_set("report:morning-briefing", {"text": "The text.", "at": 5.0,
+                                               "view": {"items": [{"section": "top", "ledger_id": "x"}]}})
+        home = H.Home(types.SimpleNamespace(cfg={}, store=s), sources=lambda tz: F.sources(), background=False)
+        assert home.reports() == [{"kind": "morning-briefing", "text": "The text.", "at": 5.0},
+                                  {"kind": "afternoon-catchup", "text": "The update.", "at": 6.0}]
+    finally:
+        s.close()
+
+
+def test_today_keeps_the_upstream_rules():
+    """The briefing's ranking, less a row others owe before their date, a
+    row merged into another and a thread the owner said gets no reply."""
     src = F.sources()
     src.reports = []
     src.briefing["open_obligations"] = [{"id": "task-s2", "merged_into": "deadline-w1"}]
@@ -960,23 +978,6 @@ def test_a_kept_request_names_no_one_and_keeps_its_block(level, title):
     _only(p, "Pat Example")
 
 
-def test_a_kept_item_of_the_posts_list_is_its_fixed_line_with_its_link():
-    src = F.sources("unchecked")
-    view = src.reports[0]["view"]
-    view["items"].append({"section": "needs", "ledger_id": "row-k", "conversation_id": "c-k", "head": "",
-                          "kept": "local", "due": "",
-                          "line": "A kept message from Nov 17 needs you. <https://outlook.example.com/k1|Open it in Outlook>."})
-    k = next(x for x in H.left(src) if x["id"] == "item:row-k")
-    assert (k["title"], k["link"], k["label"], k["detail"]) == (
-        "A kept message from Nov 17 needs you. Open it in Outlook.", "https://outlook.example.com/k1",
-        "Answer needed", "")
-    assert "ask" not in k
-    # a level the live check found stricter than the post's own hides the item too
-    view["items"][0]["keep_level"] = "local"
-    k = next(x for x in H.left(src) if x["id"] == "item:deadline-w1")
-    assert k["title"] == "A kept message needs you. Open it in Outlook." and "workshop" not in json.dumps(k)
-
-
 def test_a_kept_row_of_the_ranking_and_kept_rows_done_today_show_the_fixed_words():
     src = F.sources()
     src.rows = {"deadline-w1": {"id": "deadline-w1", "type": "deadline", "status": "open", "keep_level": "local",
@@ -993,7 +994,7 @@ def test_a_kept_row_of_the_ranking_and_kept_rows_done_today_show_the_fixed_words
 
 
 def test_the_keep_check_stamps_every_item_and_fails_closed():
-    src = F.sources("unchecked")
+    src = F.sources()
     src.rows = {"deadline-w1": {"id": "deadline-w1", "conversation_id": "c-w"}}
     src.replies = [{k: v for k, v in _kept_reply("full").items() if k != "keep_level"}]
     asked = []
@@ -1004,12 +1005,12 @@ def test_the_keep_check_stamps_every_item_and_fails_closed():
     H.mark_keep(src, levels=levels)
     assert src.replies[0]["keep_level"] == "facts"
     assert src.requests["waiting"][0]["keep_level"] == "full"           # its card names its thread
-    assert src.reports[0]["view"]["items"][0]["keep_level"] == "full"    # by its row
+    assert src.rows["deadline-w1"]["keep_level"] == "full"              # the row behind the ranking
     assert all(c.get("conversation_id") or c.get("id") for c in asked)
 
     def broken(items, key):
         raise RuntimeError("the records cannot be read")
-    src = F.sources("unchecked")
+    src = F.sources()
     src.rows = {"deadline-w1": {"id": "deadline-w1", "conversation_id": "c-w"}}
     src.replies = [{k: v for k, v in _kept_reply("full").items() if k != "keep_level"}]
     H.mark_keep(src, levels=broken)
@@ -1031,9 +1032,10 @@ def test_the_real_keep_check_fails_closed_when_its_records_cannot_be_read(monkey
     assert src.replies[0]["keep_level"] == "local"
 
 
-def test_a_kept_item_reaches_home_from_the_post_as_its_fixed_line_only(remote, monkeypatch):
+def test_a_kept_item_in_the_runs_list_is_its_fixed_line_only(remote, monkeypatch):
     """The remote run hides a kept item in the post (keep_gate.kept_line);
-    its entry in the list kept for Home has no title and no sender."""
+    its entry in the list kept beside the run has no title and no sender,
+    and Today, which never reads that list, shows nothing of it."""
     monkeypatch.setattr(remote, "outlook_links", lambda convs, **k: {c: "https://outlook.example.com/" + c for c in convs})
 
     def review(agent, text, b, **kw):
@@ -1054,9 +1056,8 @@ def test_a_kept_item_reaches_home_from_the_post_as_its_fixed_line_only(remote, m
     assert item["line"].startswith("A kept message") and "Write the section" not in json.dumps(item)
     src = F.sources()
     src.reports = [{"kind": "morning-briefing", "text": text, "at": F.at(5, 0), "view": rec["home"]}]
-    k = next(x for x in H.left(src) if x["id"] == "item:c-c")
-    assert k["title"].startswith("A kept message") and k["link"] == "https://outlook.example.com/c-c"
-    assert "ask" not in k
+    assert "item:c-c" not in [x["id"] for x in H.left(src)]
+    assert "outlook.example.com/c-c" not in json.dumps(H.build(src)["left"])
 
 
 def test_find_or_ask_names_each_row_by_home_s_own_words():

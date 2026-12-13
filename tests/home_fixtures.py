@@ -4,12 +4,10 @@ them, so the browser tests and the bot's own tests draw what the bot
 sends. Every name, subject and time here is invented.
 
 `sources(state)` gives the Sources of one state; `payload(state)` builds it.
-The states: normal, done, overdue, travel, vacation, unchecked (the remote
-run kept its post's list for Home, and its pre-send review did not run),
-kept (mail kept from hosted models at each level: keep_gate's fixed words,
-with an Outlook link where the post had one), evening (the same day at
-6:30 PM, after the working hours the briefing carries: Today is the same
-one list).
+The states: normal, done, overdue, travel, vacation, kept (mail kept from
+hosted models at each level: keep_gate's fixed words, a reply owed and a
+row on the briefing's ranking), evening (the same day at 6:30 PM, after
+the working hours the briefing carries: Today is the same one list).
 The clock is today at 1:10 PM in ZONE, so the app's own times match.
 `on(day)` pins the day the fixtures call today; `work_hours(src)` gives the
 briefing the owner's working hours, Monday to Friday, 8:00 to 17:30."""
@@ -28,7 +26,7 @@ import home_screen as H  # noqa: E402
 
 ZONE_NAME = "America/Denver"
 ZONE = ZoneInfo(ZONE_NAME)
-STATES = ("normal", "done", "overdue", "travel", "vacation", "unchecked", "kept", "evening")
+STATES = ("normal", "done", "overdue", "travel", "vacation", "kept", "evening")
 _DAY: list = []
 
 
@@ -119,11 +117,6 @@ REPORT = (":sunny: **Morning Briefing, today**\n\n:dart: **Get done today** (in 
           ":white_check_mark: **Quietly handled**: 2 rows closed, 1 draft staged.")
 
 
-def _day(ts: float) -> str:
-    d = datetime.fromtimestamp(ts, ZONE)
-    return f"{d:%b} {d.day}"
-
-
 def _rows(today: date, now: float) -> dict:
     """The open rows behind the items, as the lanes read them (metadata
     merged): what each item's quick briefing is built from."""
@@ -204,31 +197,19 @@ def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sour
     elif state == "travel":
         src.travel = {"enabled": True, "timezone": "Europe/Lisbon", "until": (today + timedelta(days=2)).isoformat()}
         src.device_zone = "Europe/Lisbon"
-    elif state == "unchecked":
-        src.reports = [{**src.reports[0], "view": {
-            "agent": "morning-briefing",
-            "review": {"status": "failed", "reason": "timeout",
-                       "note": "Not checked before sending: Codex did not answer in time. Tacitus's own checks ran."},
-            "items": [{"section": "top", "ledger_id": "deadline-w1", "conversation_id": "",
-                       "head": "*Send the workshop review*", "kept": False,
-                       "line": "*Send the workshop review*: due tomorrow, in the 3:00 to 4:30 gap",
-                       "due": (today + timedelta(days=1)).isoformat()},
-                      {"section": "needs", "ledger_id": "task-q1", "conversation_id": "conv-q1",
-                       "head": "*Committee seat* (Sam Rivera)", "kept": False, "due": "",
-                       "line": "*Committee seat* (Sam Rivera): Join the committee this term? Yes or no."}],
-            "gone": [{"ledger_id": "task-s2", "conversation_id": "", "kind": "not-owners"}]}}]
     elif state == "kept":
         since = datetime.fromtimestamp(at(9, 0, -2), timezone.utc).isoformat()
         src.replies = [dict(replies[0], keep_level="local", since=since),
                        dict(replies[1], keep_level="facts", since=since)]
         src.requests = {"waiting": [dict(reqs["waiting"][0], keep_level="local"), reqs["waiting"][1]],
                         "done": reqs["done"]}
-        src.reports = [{**src.reports[0], "view": {
-            "agent": "morning-briefing", "review": {"status": "ok", "reason": "", "note": ""}, "gone": [],
-            "items": [{"section": "needs", "ledger_id": "row-k1", "conversation_id": "conv-k1", "head": "",
-                       "kept": "local", "due": "",
-                       "line": f"A kept message from {_day(at(9, 0, -2))} needs you. "
-                               "<https://outlook.example.com/mail/k1|Open it in Outlook>."}]}}]
+        # a row on the briefing's ranking whose mail is kept: its date alone
+        src.rows["row-k1"] = {"id": "row-k1", "type": "task", "status": "open", "keep_level": "local",
+                              "description": "Words from the kept mail", "conversation_id": "k1",
+                              "date_identified": since}
+        src.open_ids = set(src.open_ids or ()) | {"row-k1"}
+        src.briefing = {**briefing, "today_top": top + [
+            {"source": "obligation", "title": "Words from the kept mail", "ref": "row-k1", "reason": "", "score": 30}]}
     elif state == "vacation":
         src.briefing = {**briefing, "todays_events": [all_day("Vacation", today - timedelta(days=1), 5)] + evs[:2],
                         "onboarding_question": None}

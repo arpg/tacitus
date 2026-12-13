@@ -419,7 +419,6 @@ class Found:
     row: dict | None = None
     reply: dict | None = None
     request: dict | None = None
-    view: dict | None = None
     closed: dict | None = None
     keep: str = ""
     # One list: the row's reply turn as the bot keeps it ({"state":
@@ -455,21 +454,18 @@ def found(src, hit: dict) -> Found:
     reqs = src.requests or {}
     request = next((r for r in list(reqs.get("waiting") or []) + list(reqs.get("done") or [])
                     if isinstance(r, dict) and rid and str(r.get("id") or "") == rid), None)
-    # the reply-queue entry of the row (a reply, its question, or an item of
-    # the post's list whose row owes a reply)
+    # the reply-queue entry of the row (a reply, its question, or a to-do
+    # whose row owes a reply)
     reply = next((r for r in src.replies or [] if isinstance(r, dict) and lid and r.get("id") == lid),
                  None) if kind not in ("request", "closed", "answered") else None
-    view = next((it for v in hs.views(src) for it in v.get("items") or []
-                 if (lid and it.get("ledger_id") == lid) or (not lid and conv and it.get("conversation_id") == conv)),
-                None) if str(hit.get("id") or "").startswith("item:") else None
     closed = next((r for r in src.closed or [] if isinstance(r, dict) and str(r.get("id") or "") == lid),
                   None) if kind == "closed" else None
     turn = (getattr(src, "turns", None) or {}).get(lid) if kind in ("reply", "question") else None
     f = Found(item=hit, lid=lid, conv=conv, row=rows.get(lid) if lid else None,
-              reply=reply, request=request, view=view, closed=closed,
+              reply=reply, request=request, closed=closed,
               turn=turn if isinstance(turn, dict) else None)
     level = hit.get("kept") or ""
-    for obj in (f.reply, f.row, f.request, f.view, f.closed):
+    for obj in (f.reply, f.row, f.request, f.closed):
         if isinstance(obj, dict) and hs.is_kept(obj.get("keep_level")):
             level = level or obj["keep_level"]
     f.keep = level if hs.is_kept(level) else ""

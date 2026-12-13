@@ -1296,10 +1296,8 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
         # tested below and the "chat post FAILED" branch is unreachable.
         # On the web chat the morning briefing and the afternoon update post
         # and Home keeps a copy, or go to Home alone (chat_notify.home_place,
-        # docs/webchat.md, Home), after the pre-send review and the audit;
-        # the run id names the list the remote run kept for Home (what the
-        # post lists after its review). A success there writes the marker
-        # below as a post does.
+        # docs/webchat.md, Home), after the pre-send review and the audit.
+        # A success there writes the marker below as a post does.
         HOME_KIND=""
         case "$AGENT" in morning-briefing|afternoon-catchup) HOME_KIND="$AGENT" ;; esac
         # A status line in place of the report is a system notice of the job
@@ -1312,9 +1310,8 @@ import sys, os
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
 import chat_alerts as alerts
 msg = sys.stdin.read().strip()
-sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2],
-                                           notice=sys.argv[3])) else 1)
-" "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" "$RUN_NOTICE" <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
+sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], notice=sys.argv[2])) else 1)
+" "$HOME_KIND" "$RUN_NOTICE" <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
         POST_RC="${PIPESTATUS[0]}"
         set -e
     else

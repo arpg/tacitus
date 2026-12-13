@@ -52,9 +52,11 @@ The morning run:
      web chat only when the switch says true), each project room with
      items in the post gets its slice, in a new topic, as the review
      placed them; the EA post names those rooms in one line.
-  8. The post's sections after the review are kept for the web chat's
-     Home (home_view, HOME_FILE, with this run's id), so Home lists what
-     the post lists (docs/webchat.md, Home).
+  8. The post's sections after the review are kept beside the run
+     (home_view, HOME_FILE, with this run's id): the hosted pass rewrites
+     the stored briefings of those items (home_deeper.hosted_pass_for_run)
+     and the work record marks them shown. Home's Today never lists them;
+     it lists the ranking and the ledger (docs/webchat.md, Home).
 The afternoon run picks what is new since the morning and what is still
 pending; it escalates nothing. When the remote model cannot answer, code
 renders the ranked queue alone and the post says so.
@@ -432,7 +434,7 @@ def select_new(cands: dict[str, dict], b: dict, *, now: datetime, seen: dict | N
 
 def shown_items(view: dict | None, drafts: list[dict], cands: dict[str, dict]) -> list[tuple]:
     """(row id, conversation id, True) of each item this post showed: its
-    lines (the view for Home) and the drafts it staged (their Send cards).
+    lines (home_view) and the drafts it staged (their Send cards).
     Each is a first showing: a post names only what is new or changed."""
     out = [(str(it.get("ledger_id") or ""), str(it.get("conversation_id") or ""), True)
            for it in (view or {}).get("items") or []]
@@ -2351,7 +2353,7 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
     try:
         rec["home"] = home_view(agent, cands, plan, drafts, escalated, checked, now)
     except Exception as e:
-        print(f"remote_briefing: no list for Home: {str(e)[:160]}", file=sys.stderr)
+        print(f"remote_briefing: no list kept beside the run: {str(e)[:160]}", file=sys.stderr)
     rec["shown"] = shown_items(rec.get("home"), drafts, cands)
     # Which drafts the plan made and which the reply queue made, by id:
     # draft_outcomes.py counts each source's outcomes from this.
@@ -2402,22 +2404,23 @@ def people_shadow(now: datetime) -> None:
         print(f"remote_briefing: the people shadow was skipped: {str(e)[:160]}", file=sys.stderr)
 
 
-# ── Home (docs/webchat.md, Home) ───────────────────────────────────────
-# The web chat's Home lists what this post lists, so the two never
-# disagree: the post's own items after the pre-send review and the rules
-# upstream of it, by section, with the line the post shows, and the rows
-# and threads the review took out. The run writes it beside its record;
-# chat_notify hands it to Home with the post's text.
+# ── The list kept beside the run (docs/llm-lanes.md, the pre-send review) ──
+# The post's own items after the pre-send review and the rules upstream of
+# it, by section, with the line the post shows, and the rows and threads
+# the review took out. The run writes it beside its record: the hosted
+# pass rewrites the stored briefings of its items (home_deeper), and the
+# work record and item_change mark them shown. Home's Today does not read
+# it: Today lists the ranking and the ledger, and decides nothing.
 
 HOME_FILE = "briefing-home.json"
-# The sections Home lists as work for the owner: a draft is its Send card
-# in Action requests, and a hand-off is Claude's work, not his.
+# The sections the list keeps as work for the owner: a draft is its Send
+# card, and a hand-off is Claude's work, not his.
 HOME_SECTIONS = _sections.HOME
 
 
 def home_view(agent: str, cands: dict[str, dict], plan: dict, drafts: list[dict],
               escalated: list[dict], checked: dict | None, now: datetime) -> dict:
-    """What Home lists from this post: {"agent", "review": {"status",
+    """The list this post keeps beside the run: {"agent", "review": {"status",
     "reason", "note"}, "items": [{"section", "ledger_id",
     "conversation_id", "head", "line", "due", "kept"}] (`kept`: the keep
     level of an item kept below Summary, whose line is keep_gate's fixed
@@ -2478,7 +2481,8 @@ def note_shown(agent: str, view: dict | None) -> int:
 
 
 def write_home(agent: str, run_id: str, view: dict | None) -> None:
-    """Keep this run's view for Home (owner-private, one per agent)."""
+    """Keep this run's list beside it (owner-private, one per agent), for
+    the hosted pass (home_deeper.hosted_pass_for_run)."""
     if not view:
         return
     import atomic_io
@@ -2493,7 +2497,7 @@ def write_home(agent: str, run_id: str, view: dict | None) -> None:
 
 
 def home_handoff(agent: str, run_id: str) -> dict | None:
-    """The view this run kept for Home, or None: no run of the remote
+    """The list this run kept (write_home), or None: no run of the remote
     lane wrote one for this agent, or the one kept is another run's."""
     if not run_id:
         return None
@@ -2537,7 +2541,7 @@ def main(argv=None) -> int:
         try:
             write_home(a.agent, a.run_id, view)
         except Exception as e:
-            print(f"remote_briefing: the list for Home was not kept: {str(e)[:160]}", file=sys.stderr)
+            print(f"remote_briefing: the run's list was not kept: {str(e)[:160]}", file=sys.stderr)
         note_shown(a.agent, view)
         import item_change
         item_change.note(shown, by=f"briefing:{a.agent}")
