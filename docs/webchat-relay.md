@@ -115,7 +115,7 @@ worker checks each file of the copy against it. A file the copy lacks
 comes from the bot, sealed. When each file matches, the phone posts the
 bundle hash to `/api/relay/attest`, and the bot records `bundle_verified`
 and its release for the device. A mismatch at this first check shows
-"Tacitus stopped" with the file that differs, and the phone attests
+"<product> stopped" with the file that differs, and the phone attests
 nothing. After it, the phone takes each new release from the bot through
 the sealed channel, as an own-origin phone does off the tailnet, and
 attests the new hash. From the relay it keeps only a file that is the

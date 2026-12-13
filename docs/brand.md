@@ -113,9 +113,13 @@ templates; with the default brand the bot leaves that copy as it is.
   with a brand other than the default, one line with the names the user
   knows. `CLAUDE.md` does not change.
 
-The service worker's own refusal page and the push title it shows when a
-push carries none keep "Tacitus": the worker runs before the app has the
-names, and the bot gives every push a title.
+The service worker's own refusal page says the product's name: each
+start of the signed app tells the worker the name `/api/me` gave
+(`{product}`), and the worker keeps it beside the trusted manifest in
+Cache Storage. Until a start has told it, the page says "Tacitus". The
+title a push shows when it carries none stays "Tacitus": the bot gives
+every push and every clear a title (the product's name when it has no
+other), and a push reads nothing from Cache Storage.
 
 ## Setting a brand
 

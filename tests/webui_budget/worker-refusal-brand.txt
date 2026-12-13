@@ -1,0 +1,1 @@
++7  the product's name on the service worker's refusal page: the page tells the worker the name after /api/me, and the worker keeps it beside the trusted manifest

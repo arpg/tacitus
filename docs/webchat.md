@@ -4764,7 +4764,10 @@ its copies of the files (`tacitus-webchat-v3`).
 - When the app stops, the worker deletes its copies and records the name
   of the file. It sends each page of the app to a refusal page that it
   writes itself, with no script and `default-src 'none'`. The page gives
-  the name of the file and a "Check again" link (`./?recheck`). That link
+  the product's name (the one each start of the signed app tells the
+  worker after `/api/me`, `{product}`, kept beside the trusted manifest;
+  "Tacitus" until one has), the name of the file and a "Check again"
+  link (`./?recheck`). That link
   clears the refusal and the manifest: the next load is a first load
   again, and the next manifest checks it.
 - A browser with no service worker (none yet, or blocked): the page
@@ -4796,7 +4799,7 @@ with "Code verification unavailable" before it makes a key when it has no
    new hash after an update.
 
 At the first check, a file of the relay's copy that the bot did not sign
-shows the refusal ("Tacitus stopped", with the file), and the page
+shows the refusal ("<product> stopped", with the file), and the page
 attests nothing. A check that cannot run (a browser without
 Ed25519, a pairing record without the hash) stops the relay's copy too:
 it runs no chat it has not checked.

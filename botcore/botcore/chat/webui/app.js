@@ -119,6 +119,7 @@ function useBrand(b, keep = true) {
   B.manifest = b.manifest === BRAND_MANIFEST ? BRAND_MANIFEST : '';
   if (keep) { // the engine's own names keep nothing
     try { if (NAMES.some((k) => B[k] !== ENGINE)) localStorage.setItem(BRAND_KEY, JSON.stringify(B)); else localStorage.removeItem(BRAND_KEY); } catch { /* read from /api/me at each start */ }
+    navigator.serviceWorker?.ready.then((r) => r.active?.postMessage({ product: B.product })); // for the worker's own words (bundle.js)
   }
   drawBrand();
 }
