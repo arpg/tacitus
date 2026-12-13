@@ -1598,13 +1598,21 @@ pixel art with two or three of its landmarks where a phone shows them
 (right of the vote buttons on a 390 px screen), with no logos, text or
 signs. San Francisco (the bridge, the pyramid tower), Seattle (the
 needle, the volcano behind), Washington DC (the obelisk, the domed
-building), New York (the stepped tower, the crowned tower, the tall
-tapered one), Los Angeles (palms, the hills and the observatory, the
-round tower), Paris (the lattice tower, the hill church), London (the
+building), New York (seen from the harbour: the tapered glass tower
+and its spire, the stepped tower with its mast and antenna, the crown of
+arches with its needle over a dense skyline of narrow towers, the bridge
+with its two arched stone towers and its cables, the river in front),
+Los Angeles (the green hills with the sign's nine letters a pale strip
+under the peak with the mast, the domed observatory on its spur,
+downtown's short cluster with the round tower's crown and the glass
+tower's sail and spire, tall palms in front), Paris (the lattice tower,
+the hill church), London (the
 clock tower, the wheel, the glass spike), Rome (the arena in tiers of
 arches, broken on one side, the great dome, umbrella pines), Zurich (the
-lake, the twin-towered church, the chain of the Alps), Tokyo (the red
-lattice tower, the volcano, the tall thin tower), Sydney (the shells,
+lake, the twin-towered church, the chain of the Alps), Tokyo (the
+volcano's snowy cone with its flat top clear of the roofs, the
+red-and-white lattice tower and its decks, the tall slim broadcast
+tower with its two decks), Sydney (the shells,
 the arch bridge), Brisbane (the steel truss bridge on the river),
 Chicago (the black stepped tower, the braced tower), Boston (the cable
 bridge, brick row houses, the clock tower), Denver (the Front Range as
@@ -1614,9 +1622,14 @@ the tallest slab and the glass tower with the slanted top, above the
 park's trees) and Singapore (the three towers with the deck across them,
 the wheel, the tree towers). Where mountains stand close behind a city
 (Denver, Zurich) they are one continuous range, never single peaks, with
-their faces lit and in shade and snow under the crest; it is drawn in
-the city's mid layer and the city in front of it in the far layer's pale
-tones (`sky_cities.ORDER`), so the range stands out from a pale sky. A
+their faces lit and in shade and snow under the crest; a lone volcano
+far off (Tokyo's) is one cone, nothing in front of it but the roofs at
+its foot. Mountains are drawn in the city's mid layer and the city in
+front of them in the far layer's pale tones (`sky_cities.ORDER`), so
+they stand out from a pale sky; Los Angeles draws its hills in the near
+layer's green, at the very back. Home shows the land down to about row
+21 and fades it from about row 12, so what makes a city stands in rows
+1 to 16. A
 window drawn on a landmark shows on it (a clock face, a tower's lights
 at night). Each file's root says
 what the server needs: `data-look="city"` (coloured as a city),
