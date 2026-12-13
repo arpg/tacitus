@@ -152,7 +152,12 @@
       const row = $('fields').querySelector(`[data-key="${q.key}"]`);
       row.hidden = !holds(q.when, vals);
       const label = row.querySelector('.label');
-      if (label && q.label.includes('{')) label.textContent = fill(q.label, vals);
+      if (label && (q.variants || q.label.includes('{'))) {
+        // The first variant whose condition holds names the question.
+        const v = (q.variants || []).find((x) => holds(x.when, vals));
+        label.textContent = fill(v ? v.label : q.label, vals)
+          + (label.tagName === 'LABEL' && q.required ? ' (required)' : '');
+      }
       if (!row.hidden) vals[q.key] = readField(q);
     }
     return vals;
@@ -238,8 +243,9 @@
       return;
     }
     const saved = (r.data.saved || []).map((p) => p.split('/').pop());
-    // The profile and the chat platform decide what the later screens ask.
-    if (!(await load({ phases: ph.id === 'profile' || ph.id === 'chat' }))) return;
+    // The profile, the kind of work and the chat platform decide what the
+    // later screens ask.
+    if (!(await load({ phases: ['profile', 'identity', 'chat'].includes(ph.id) }))) return;
     status(saved.length ? `Saved ${saved.join(', ')}.` : 'Saved.');
     const id = ph.id;
     S.idx = list().findIndex((p) => p.id === id) + 1;
