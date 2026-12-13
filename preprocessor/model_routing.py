@@ -201,6 +201,25 @@ KEEP_FLOOR = ("Claude and Codex are off here while you keep some mail away from 
               "Keep floor: hosted is not available while the keep list keeps anything "
               "(a domain, an address or the admissions rule), because mail it keeps "
               "must not reach a hosted model.")
+# The same lines on an install whose admissions switch is off: the keep
+# list's admissions rule still counts there, named as a kind of mail.
+KEEP_FLOOR_NO_ADMISSIONS = (
+    "Claude and Codex are off here while you keep some mail away from hosted models "
+    "(a domain, an address or a kind of mail), so that mail never reaches them.",
+    "Keep floor: hosted is not available while the keep list keeps anything "
+    "(a domain, an address or a mail rule), because mail it keeps "
+    "must not reach a hosted model.")
+
+
+def keep_floor(pick: int = 0) -> str:
+    """The keep floor's line, (plain, technical)[pick]. It names admissions
+    mail only while the install's admissions switch is on
+    (ea_config.admissions_filter_enabled), whatever the pack."""
+    try:
+        on = _ea_config.admissions_filter_enabled()
+    except Exception:
+        on = False
+    return (KEEP_FLOOR if on else KEEP_FLOOR_NO_ADMISSIONS)[pick]
 # Under the row, what Hosted means for a task with no Claude-or-Codex
 # choice: (plain, technical).
 HOSTED_NOTES = {
@@ -827,6 +846,7 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
     tab = table(block)
     kept = keep_listed(cfg)
     pick = 1 if verbose else 0
+    kept_line = keep_floor(pick) if kept else ""
     asked = block.get("hosted_default") or BASE
     out, done = [], {}
     for task, (label, what) in TASKS.items():
@@ -845,7 +865,7 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
         if task in FLOORS:
             row.update(allowed=[FLOORS[task]], locked=True, floor=STAKES_FLOOR[pick])
         elif task in KEEP_FLOORED and kept:
-            row.update(allowed=["local", "auto"], floor=KEEP_FLOOR[pick])
+            row.update(allowed=["local", "auto"], floor=kept_line)
         floored = chat_floor_holds(task)
         row["not_yet"] = floored
         if floored:

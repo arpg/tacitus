@@ -1465,9 +1465,22 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     except Exception as e:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
-    mine = [(m.msg_id, str(m.text or "")) for m in msgs
-            if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self
-            and (m.text or "").strip()]
+    # A message he typed in the web chat reaches the primary (Slack) as the
+    # bot's post; the web chat's own record of his input makes it his.
+    from preprocessor import chat_read as _chat_read
+    web_own = _chat_read._owner_check(FRONTEND)
+    mine = []
+    for m in msgs:
+        text = str(m.text or "")
+        if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self:
+            pass
+        elif (m.is_bot or m.is_self) and web_own(getattr(m, "channel", "") or channel, m.msg_id or ""):
+            from preprocessor.chat.shadow_frontend import strip_web_prefix
+            text = strip_web_prefix(text)
+        else:
+            continue
+        if text.strip():
+            mine.append((m.msg_id, text))
     return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
 
 
@@ -11319,7 +11332,8 @@ Reminders:
                           side=session_key)
             failed_ref = True
 
-        # Verify before you assert (project rooms): a reply that states a
+        # Verify before you assert (project rooms; a claim that a thing
+        # cannot be done, everywhere): a reply that states a
         # status the turn never read, or says something does not exist,
         # goes back once with the sentences to verify, on the harness that
         # answered (preprocessor/reply_check_pass.py: Claude resumes its
@@ -11329,14 +11343,17 @@ Reminders:
             from preprocessor import ea_config as _ea_config
             from preprocessor import reply_check as _rc
             from preprocessor import reply_check_pass as _rcp
-            room_scope = _channel_scope(channel) if channel != CHANNEL_ID else None
+            room_scope = (_channel_scope(channel) if channel != CHANNEL_ID else None) or {}
+            # A project room gets every kind; any other chat turn the
+            # inability kind alone ("I have no tool to ...").
+            scope_kind = room_scope.get("kind", "") or "main"
             # A hosted harness answered only when its own turn ran
             # (hosted_turn_rec): a turn the local scheduling agent or the
             # pipeline answered is the local model's, whatever `arm` reads.
             check_harness = _rc.harness_of(
                 claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")
-            if (cr.returncode == 0 and cr.output and room_scope
-                    and _rc.applies(room_scope.get("kind", ""), harness=check_harness,
+            if (cr.returncode == 0 and cr.output
+                    and _rc.applies(scope_kind, harness=check_harness,
                                     enabled=_ea_config.is_room_reply_check_enabled())):
                 def _resume_check(text: str):
                     return _run_claude_streaming(
@@ -11353,7 +11370,8 @@ Reminders:
                                            on_process=lambda proc: _LIVE_RUNS.register(run_id, proc)),
                     code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
                     hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
-                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id))
+                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id),
+                    kinds=_rc.kinds_for(scope_kind))
                 check_held = done["held"]
                 if done["bounced"]:
                     bounced = True

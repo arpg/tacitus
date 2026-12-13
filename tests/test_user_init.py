@@ -39,10 +39,64 @@ def _run(monkeypatch, ea_dir, *extra):
     user_init.main()
 
 
-def test_slack_writes_no_chat_config(monkeypatch, tmp_path):
+def test_a_slack_choice_is_written_over_the_templates_web_chat(monkeypatch, tmp_path):
+    """The template's chat block names the web chat, so a Slack choice on a
+    fresh tree writes Slack; a file with no chat block already means Slack
+    and is left as it is."""
     _run(monkeypatch, tmp_path, "--chat", "slack")
     assert (tmp_path / "config" / "user-profile.json").exists()
-    assert not (tmp_path / "config" / "ea-config.json").exists()
+    assert ea_config.get_chat(tmp_path / "config" / "ea-config.json")["frontend"] == "slack"
+    template = json.loads((ROOT / "config" / "ea-config.json").read_text())
+    assert template["chat"]["frontend"] == "web"
+    other = tmp_path / "other"
+    (other / "config").mkdir(parents=True)
+    (other / "config" / "ea-config.json").write_text(json.dumps({"profile": "assistant"}))
+    user_init.use_ea_dir(other)
+    assert ea_config.get_chat(other / "config" / "ea-config.json")["frontend"] == "slack"
+    assert user_init.frontend_now() == "slack" and user_init.chat_block("slack") is None
+    (other / "config" / "ea-config.json").unlink()
+    assert user_init.frontend_now() == "web", "no file yet: the template setup.sh would copy"
+    assert user_init.chat_block("slack") == {"frontend": "slack"}
+    lines = (ROOT / "docs" / "SETUP.md").read_text()
+    assert "an absent `chat` block means Slack" in lines
+    assert "The template's `chat` block names the web chat" in lines
+
+
+def test_the_wizard_ends_with_the_setup_pages_list(monkeypatch, tmp_path, capsys):
+    """The wizard's last step prints the steps the setup page ends with
+    (owner_steps.page_steps) for the install's mode, platform, chat
+    platform, Drive accounts and Outlook sign-in, as owner_steps renders
+    them; none of the old hand-made list is left."""
+    import owner_steps
+    import setup_web
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "user-profile.json").write_text(json.dumps({
+        "name": "Robin Vale", "email": "robin@quill.example",
+        "drive_accounts": ["robin@quill.example"]}))
+    (tmp_path / ".env").write_text("GRAPH_AUTH_METHOD=device_code\n"
+                                   "GRAPH_CLIENT_ID=00000000-1111-2222-3333-444444444444\n")
+    env = {"GRAPH_AUTH_METHOD": "device_code",
+           "GRAPH_CLIENT_ID": "00000000-1111-2222-3333-444444444444"}
+    monkeypatch.setenv("EA_HARNESS_FILE", str(tmp_path / "no-harness"))
+    for mode, chat, wants, gone in (("assistant", "web", "drive-chat", "slack-app"),
+                                    ("collaborator", "slack", "slack-app", "drive-terminal"),
+                                    ("reviewer", "web", "drive-terminal", "drive-chat")):
+        (cfg / "ea-config.json").write_text(json.dumps({"profile": mode, "profile_version": 2,
+                                                        "chat": {"frontend": chat}}))
+        _run(monkeypatch, tmp_path, "--phase", "summary")
+        out = capsys.readouterr().out
+        ctx = user_init.context()
+        steps = owner_steps.page_steps(ctx, sys.platform, env)
+        assert steps == setup_web.next_steps(ctx, env=env), "the page's own list"
+        assert owner_steps.render_page(steps) in out, mode
+        ids = [s["id"] for s in steps]
+        assert wants in ids and gone not in ids, (mode, ids)
+        assert f"./scripts/install/setup.sh --profile {mode}" in out
+        assert "python3 preprocessor/drive_client.py setup --email robin@quill.example" in out
+        for stale in ("7 AM", "every 15 min", "MCP connectors", "systemd service",
+                      "--model sonnet", "Setup Complete"):
+            assert stale not in out, (mode, stale)
 
 
 WEB_HOST, WEB_LOGIN = "host.tail0000.ts.net", "owner@example.test"

@@ -401,8 +401,11 @@ echo ""
 # The lines a mode gets follow its features (preprocessor/ea_config.py):
 # the chat checks, the intraday intake, deferred sends and the calendar
 # reconciler need the chat platform and its buttons; the style sync needs
-# drafting; the ledger sync, the closure scrubber, the quiet-hours flush
-# and the persistence digest run in every mode. The report agents (the
+# drafting; the ledger sync, the closure scrubber, the quiet-hours flush,
+# the digests, the outbound review and the closure labels run in every
+# mode. docs/SETUP.md "Cron schedule" lists each line by mode, and the
+# lines left to add by hand (tests/test_setup_crontab.py holds the two
+# lists and deploy/docker/crontab.py to these lines). The report agents (the
 # briefings and the weekly audit) follow reports.schedule: weekdays, daily,
 # or none, which leaves them to a run by hand.
 HAS_DRAFTING=$(EA_DIR="$EA_DIR" python3 "$SCRIPT_DIR/preprocessor/ea_config.py" features --profile "$PROFILE" 2>/dev/null \
@@ -463,9 +466,11 @@ STYLE_ENTRIES="# Weekly: refresh the per-contact writing-style profiles from sen
 "
 fi
 
-# The web chat's nightly backup runs where the web chat is the chat or runs
-# beside it (frontend or shadow is web). Elsewhere there is no store, and
-# the script would exit with an error each night.
+# The web chat's nightly backup runs in a chat mode where the web chat is
+# the chat or runs beside it (frontend or shadow is web). Elsewhere there
+# is no store, and the script would exit with an error each night: the
+# reviewer mode runs no chat, whatever its block says (the template's
+# names the web chat).
 #
 # The chat block is read where the bot and the backup script read it: the
 # owner-private chat.json once the owner seed step has written it, and the
@@ -493,7 +498,7 @@ if block is None:
 print(1 if isinstance(block, dict) and "web" in (block.get("frontend"), block.get("shadow")) else 0)
 ' "${EA_PRIVATE_DIR:-$OWNER_PRIVATE_DIR}/chat.json" 2>/dev/null || echo 0)
 WEBCHAT_ENTRIES=""
-if [[ "$HAS_WEBCHAT" == 1 ]]; then
+if [[ "$HAS_CHAT" == 1 && "$HAS_WEBCHAT" == 1 ]]; then
 WEBCHAT_ENTRIES="# The web chat's own data (the store, its uploads, the relay key, the pairing
 # token, the closure labels): a snapshot each night in ~/.ea-private/backups/webchat,
 # seven days kept (docs/SETUP.md, 'Web chat', Backups)
@@ -536,6 +541,11 @@ ${REPORT_ENTRIES}
 
 # Outbound review: web requests and model web-tool calls that could carry mail out
 45 6 * * *         python3 $CODE_DIR/scripts/outbound-review.py >> $OWNER_LOG_DIR/outbound-review.log 2>&1
+
+# Closure labels: nightly, after the 01:30 ledger reconcile, every Done marker
+# into the owner-private label store, its evaluation and the closure hill
+# climb's step, which picks the closure signals to trust (docs/ea/closure-signals.md)
+45 1 * * *         python3 $CODE_DIR/preprocessor/closure_labels.py collect --report >> $OWNER_LOG_DIR/closure-labels.log 2>&1
 ${CHAT_MAINTENANCE_ENTRIES}${WEBCHAT_ENTRIES}${STYLE_ENTRIES}"
 
 # ======================================================
@@ -716,7 +726,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
                   -e "preprocessor/calendar_reconciler.py" -e "preprocessor/style_profiles.py" \
                   -e "preprocessor/style_analysis.py" -e "scripts/webchat-backup.sh" \
                   -e "scripts/persistence-digest.py" -e "scripts/preferences-digest.py" \
-                  -e "scripts/outbound-review.py" || true)"
+                  -e "scripts/outbound-review.py" -e "preprocessor/closure_labels.py" || true)"
     printf '%s\n%s\n' "$KEPT_ENTRIES" "$CRONTAB_ENTRIES" | crontab -
     echo "Crontab installed."
 else

@@ -680,7 +680,9 @@ def get_routing(config_path: Path | None = None) -> dict:
 
 
 def is_room_reply_check_enabled(config_path: Path | None = None) -> bool:
-    """Whether project-room replies get the verify-before-assert pass."""
+    """Whether replies get the verify-before-assert pass: every kind in a
+    project room, a claim that a thing cannot be done in any chat
+    (reply_check.kinds_for)."""
     return bool(load(config_path).get("room_reply_check", DEFAULTS["room_reply_check"]))
 
 

@@ -956,7 +956,8 @@ def test_room_reply_check_verifies_before_it_posts():
     assert "ledger.py get --id <id>" in p and "two targeted searches" in p
     assert "due Sep 25" in p and "could not find any other address" in p
     assert "return ONLY the final reply" in p and "no new drafts" in p
-    # wiring: project rooms only, a turn Claude or Codex answered, behind
+    # wiring: every kind in project rooms, the inability kind elsewhere, a
+    # turn Claude or Codex answered, behind
     # the config knob; a Claude pass is one resume labelled mono-check, a
     # Codex pass a new thread (codex_turn.run_check); every examined turn
     # logged; the first pass's staged cards held through the pass and
@@ -971,7 +972,8 @@ def test_room_reply_check_verifies_before_it_posts():
     assert hm.count("hosted_turn_rec = None") == 1 and hm.count("live_cr, hosted_turn_rec = harness_turn(") == 1
     import reply_check as rc
     assert rc.harness_of(claude=False, hosted="") == "local"
-    assert '_rc.applies(room_scope.get("kind", ""), harness=check_harness,' in hm
+    assert '_rc.applies(scope_kind, harness=check_harness,' in hm
+    assert "kinds=_rc.kinds_for(scope_kind)" in hm
     assert "_ea_config.is_room_reply_check_enabled()" in hm
     assert "done = _rcp.examine(" in hm and "reply=response, tool_calls=cr.tool_calls" in hm
     assert 'label="mono-check"' in hm and '["--resume", session_id]' in hm

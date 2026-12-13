@@ -808,6 +808,17 @@ def test_send_draft_is_refused_for_the_ea():
     for form in ("Bash(python3 *mail_actions.py send-draft *)", "Bash(*mail_actions.py send-draft *)"):
         assert form in denied
 
+
+def test_read_attachment_is_no_mediator_verb():
+    # It runs as the caller (mail_actions.LOCAL_VERBS) and reaches the mail
+    # only through the provider's mediated reads, whose keep gate is
+    # download-attachment's (tests/test_mail_images.py).
+    import mail_privacy
+    assert not MM.is_safe("mail_actions", "read-attachment")
+    assert not MM.is_gated("mail_actions", "read-attachment")
+    assert "read-attachment" not in mail_privacy.UNIFIED_OUTLOOK_READS
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
