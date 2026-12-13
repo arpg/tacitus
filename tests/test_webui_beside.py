@@ -97,8 +97,7 @@ def test_the_handle_above_the_box_pulls_today_up(app, width):
     page, stub, errors = open_at(app, width)
     peek = page.locator("#today-peek")
     expect(peek).to_be_visible()
-    left = page.evaluate("S.home && S.home.left.length")
-    expect(page.locator("#today-peek-count")).to_have_text(str(left))
+    expect(page.locator("#today-peek-count")).to_have_text(str(len(stub.home["left"])))  # the bot's count, once read
     wait_for(lambda: abs(sum((b := peek.bounding_box())[k] for k in ("y", "height"))
                          - page.locator("#composer").bounding_box()["y"]) <= 1)  # right on top of the box
     peek.click()
