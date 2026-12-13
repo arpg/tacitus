@@ -1037,7 +1037,7 @@ class Light:
                 e = next((x for x in history if x["id"] == c.id and x.get("how") == "fixed"
                           and now - float(x.get("until") or 0) <= REOPEN_S), None)
                 if e is not None:
-                    _change(e, now, "back", c)
+                    _change(e, now, "back", c, cleared=float(e["until"]))
                     e.update(until=None, how="")
             if e is None:
                 e = {"key": f"{c.id}@{int(c.since or now)}", "id": c.id, "since": c.since or now,
@@ -1204,11 +1204,15 @@ class Light:
         return self.tick()
 
 
-def _change(entry: dict, at: float, what: str, c: Condition) -> None:
-    """A change in an entry: it came back (`back`) or its level or words
-    changed (`changed`), the last CHANGES_MAX kept."""
-    entry["changes"] = ([*(entry.get("changes") or []),
-                         {"at": at, "what": what, "level": c.level, "title": c.title}])[-CHANGES_MAX:]
+def _change(entry: dict, at: float, what: str, c: Condition, cleared: float | None = None) -> None:
+    """A change in an entry: it came back (`back`, with `cleared`, when it
+    had cleared, so the app can tell the entry in order: cleared at one
+    time, back at the next) or its level or words changed (`changed`), the
+    last CHANGES_MAX kept."""
+    row = {"at": at, "what": what, "level": c.level, "title": c.title}
+    if cleared is not None:
+        row["cleared"] = cleared
+    entry["changes"] = [*(entry.get("changes") or []), row][-CHANGES_MAX:]
 
 
 def _public_entry(e: dict) -> dict:

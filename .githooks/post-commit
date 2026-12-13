@@ -58,6 +58,45 @@ deploy_git() (
     exec git --git-dir=.git --work-tree=. "$@"
 )
 
+# The tool gateway (deploy/enable-tool-gateway.sh) is the owner's USER unit
+# and runs preprocessor/tool_gateway.py from the live tree. Python keeps
+# what it imports: three files at start, then on first use what remote_llm
+# imports, which reaches most of preprocessor/. So a change to any
+# preprocessor/*.py file restarts it, when the unit is installed and
+# running; then its own status verb checks that it answers. $1 is the
+# changed files. Nothing here fails the deploy: no user bus (a hook run
+# outside the owner's login), a failed restart or no answer is one
+# warning line.
+restart_tool_gateway() {
+    local unit=ea-tool-gateway.service tree="$LIVE_DIR" out port i
+    local rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    printf '%s\n' "$1" | grep -qE '^preprocessor/.*\.py$' || return 0
+    [ -d "$tree/preprocessor" ] || tree="$REPO_ROOT"
+    if ! out=$(XDG_RUNTIME_DIR="$rt" systemctl --user show -p LoadState --value "$unit" 2>&1); then
+        [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit" ] \
+            && echo "[deploy] warning: the tool gateway may run old code: no user bus here (${out%%$'\n'*}). Run: systemctl --user restart $unit"
+        return 0
+    fi
+    [ "$out" = loaded ] || return 0
+    [ "$(XDG_RUNTIME_DIR="$rt" systemctl --user is-active "$unit" 2>/dev/null)" = active ] || return 0
+    if ! out=$(XDG_RUNTIME_DIR="$rt" systemctl --user restart "$unit" 2>&1); then
+        echo "[deploy] warning: the tool gateway did not restart (${out%%$'\n'*}); it runs old code until: systemctl --user restart $unit"
+        return 0
+    fi
+    # The unit's own port, when it sets one; else the gateway's default.
+    port=$(XDG_RUNTIME_DIR="$rt" systemctl --user show -p Environment --value "$unit" 2>/dev/null \
+        | tr ' ' '\n' | grep -E '^EA_TOOL_GATEWAY_PORT=[0-9]+$' | tail -1 | cut -d= -f2)
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 1
+        out=$(python3 -I "$tree/preprocessor/tool_gateway.py" status ${port:+--port "$port"} 2>/dev/null)
+        if printf '%s' "$out" | grep -q '"up": true'; then
+            echo "[deploy] Tool gateway restarted; it answers ($(printf '%s' "$out" | grep -oE '"port": [0-9]+' | tr -d '"'))."
+            return 0
+        fi
+    done
+    echo "[deploy] warning: the tool gateway restarted but does not answer after 10 s: journalctl --user -u $unit -n 20"
+}
+
 # The commit the deployed copy ran before this deploy. The restart and the
 # eval decisions below diff from it to HEAD: a pull fast-forwards several
 # commits and fires post-merge once, so HEAD~1 alone sees the last commit
@@ -305,6 +344,7 @@ print(sum(1 for v in d.values() if v.get('lane') not in ('resident', 'deferred')
     # serves the just-committed code. Best-effort (needs the user bus).
     XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user restart ea-dashboard.service 2>/dev/null \
         && echo "[deploy] Dashboard restarted." || true
+    restart_tool_gateway "$RUNTIME_CHANGED"
     echo "[deploy] Done."
 else
     echo "[deploy] No deployed copy at $DEPLOY_DIR — skipping."

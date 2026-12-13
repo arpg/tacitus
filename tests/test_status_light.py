@@ -486,6 +486,59 @@ def test_a_condition_that_flaps_is_one_entry_and_a_later_one_a_new_entry(ctx, st
     assert [(e["until"] is None, e["changes"] and e["changes"][-1]["what"]) for e in hist] == [(True, []), (False, "back")]
 
 
+def _story(e: dict) -> list:
+    """An entry's times in order: (what, when) from its start to now."""
+    out = [("since", e["since"])]
+    for x in e["changes"]:
+        if x["what"] == "back":
+            out += [("cleared", x["cleared"]), ("back", x["at"])]
+    return out + ([("cleared", e["until"])] if e["until"] is not None else [])
+
+
+def test_an_entry_keeps_when_it_cleared_and_when_it_came_back(ctx, store):
+    """The app tells an entry as a short sequence in order: since when,
+    each time it cleared and came back, then still so or cleared. Each
+    `back` change carries the time it had cleared (`cleared`) beside the
+    time it came back (`at`), so no line says "still so" next to a bare
+    "it came back"."""
+    found = {"m": L.Condition("local-model", "warn", "Your own AI model is not answering", "x.")}
+    light, fe, clock = _light(store, ctx, found)
+    # Never cleared: since when, nothing else.
+    [e] = light.tick()["history"]
+    assert (e["until"], e["changes"], _story(e)) == (None, [], [("since", NOW)])
+    # Cleared once and still clear: since when to when, no change.
+    gone = found.pop("m")
+    clock.t += 48 * 60
+    [e] = light.tick()["history"]
+    assert (e["how"], e["changes"], _story(e)) == ("fixed", [], [("since", NOW), ("cleared", NOW + 2880)])
+    # Cleared and came back within the fold: one entry, still open, the
+    # time it cleared and the time it came back, in that order.
+    found["m"] = gone
+    clock.t += 13 * 60
+    [e] = light.tick()["history"]
+    assert e["until"] is None and e["how"] == ""
+    assert e["changes"] == [{"at": NOW + 3660, "what": "back", "level": "warn",
+                             "title": "Your own AI model is not answering", "cleared": NOW + 2880}]
+    assert _story(e) == [("since", NOW), ("cleared", NOW + 2880), ("back", NOW + 3660)]
+    # Came back twice: both gaps, in order, and still open.
+    del found["m"]
+    clock.t += 31 * 60
+    light.tick()
+    found["m"] = gone
+    clock.t += 18 * 60
+    [e] = light.tick()["history"]
+    assert e["until"] is None
+    assert _story(e) == [("since", NOW), ("cleared", NOW + 2880), ("back", NOW + 3660),
+                         ("cleared", NOW + 5520), ("back", NOW + 6600)]
+    times = [t for _w, t in _story(e)]
+    assert times == sorted(times)
+    # A change of words is no gap: it carries no `cleared`.
+    found["m"] = L.Condition("local-model", "problem", "Your own AI model is down", "x.")
+    clock.t += 60
+    [e] = light.tick()["history"]
+    assert e["changes"][-1]["what"] == "changed" and "cleared" not in e["changes"][-1]
+
+
 def test_the_history_is_bounded(ctx, store, monkeypatch):
     monkeypatch.setattr(L, "HISTORY_MAX", 5)
     found = {"open": L.Condition("open", "warn", "Still here", "x.")}
