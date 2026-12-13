@@ -140,6 +140,22 @@ def test_the_organization_question_names_a_university_on_the_academic_pack_only(
     assert q["label"] == "Organization"
 
 
+def test_the_related_domains_question_names_a_campus_on_the_academic_pack_only():
+    key = "institution-related-domains"
+    for kind, campus in ((Q.ACADEMIC, True), ("general", False)):
+        _keys, labels, values = _walk("identity", kind, {
+            "full-name": "Robin Vale", "work-email": "robin@quill.example",
+            "work-kind": kind, key: "med.quill.example"})
+        assert ("admissions" in labels[key]) is campus, kind
+        assert values[key] == ["med.quill.example"]
+    assert "campus" not in Q.WHY[key] and "admissions" not in Q.WHY[key]
+    (row,) = [r for ph in Q.describe({"pack": "general", "profile": "assistant", "chat": "web",
+                                      "ex": {}, "files": {}})
+              for r in ph["questions"] if r["key"] == key]
+    assert row["label"].startswith("Other domains of your organization")
+    assert row["variants"][0]["when"] == [{"key": "work-kind", "is": "academic"}]
+
+
 def test_an_academic_install_writes_what_it_wrote_before(tmp_path, monkeypatch, capsys):
     """The #518 rule: the academic pack answers the same questions and
     writes the same bytes as before the questions depended on the pack."""

@@ -211,6 +211,23 @@ KEEP_FLOOR_NO_ADMISSIONS = (
     "must not reach a hosted model.")
 
 
+DIGESTS_NO_ADMISSIONS = ("Sums up mailing-list mail in short digests.",
+                         "Reads mailing-list mail into the digests.")
+
+
+def _digests_what(task: str, what: str, verbose: bool) -> str:
+    """The row's line: TECH when verbose. The digests line names admissions
+    mail only while the admissions switch is on."""
+    if task == "digests":
+        try:
+            on = _ea_config.admissions_filter_enabled()
+        except Exception:
+            on = False
+        if not on:
+            return DIGESTS_NO_ADMISSIONS[1 if verbose else 0]
+    return TECH[task] if verbose else what
+
+
 def keep_floor(pick: int = 0) -> str:
     """The keep floor's line, (plain, technical)[pick]. It names admissions
     mail only while the install's admissions switch is on
@@ -846,11 +863,12 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
     asked = block.get("hosted_default") or BASE
     out, done = [], {}
     for task, (label, what) in TASKS.items():
+        what = _digests_what(task, what, verbose)
         v = tab[task]
         hm = hosted_model(task, routing=block, tiers=tiers)
         name = MODEL_NAMES[hm] if not verbose else f"the hosted model ({hm})"
         source = hosted_source(task, block)
-        row = {"task": task, "label": label, "what": TECH[task] if verbose else what, "value": v,
+        row = {"task": task, "label": label, "what": what, "value": v,
                "allowed": list(VALUES), "locked": False, "floor": "", "hosted": hm,
                "hosted_allowed": allowed(task), "hosted_source": source,
                "hosted_why": _fixed_why(task, asked, pick) if source == "fixed" else "",
