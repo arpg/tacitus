@@ -7,8 +7,10 @@ install on a host, for the mode in ea-config.json (preprocessor/ea_config.py
 reads it: an old name counts as its mode):
 
   - every mode: intake, ledger sync, the closure scrubber, the calendar
-    reconciler, the persistence digest, and the style sync while drafting
-    is on;
+    reconciler, the persistence digest, the preferences digest, the
+    outbound review, the nightly closure labels (after the 01:30 ledger
+    reconcile; they feed the closure hill climb), and the style sync while
+    drafting is on;
   - the report agents (the briefings and the weekly audit) on
     reports.schedule: weekdays, daily, or none, which leaves them to a
     run by hand;
@@ -72,6 +74,8 @@ COMMON = (
     ("40 6 * * *", "python3 {code}/scripts/persistence-digest.py", "persistence-digest.log"),
     ("32 6 * * *", "python3 {code}/scripts/preferences-digest.py", "preferences-digest.log"),
     ("45 6 * * *", "python3 {code}/scripts/outbound-review.py", "outbound-review.log"),
+    ("45 1 * * *", "python3 {code}/preprocessor/closure_labels.py collect --report",
+     "closure-labels.log"),
 )
 # The chat modes' jobs (assistant and collaborator).
 CHAT = (

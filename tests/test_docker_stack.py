@@ -115,7 +115,8 @@ def test_every_profile_gets_the_briefings_and_maintenance():
                      "run-agent.sh weekly-audit", "run-agent.sh intake-check",
                      "ledger_sync.py check", "closure_scrubber.py check",
                      "calendar_reconciler.py --apply", "style_profiles.py sync",
-                     f"python3 {CODE}/scripts/persistence-digest.py"):
+                     f"python3 {CODE}/scripts/persistence-digest.py",
+                     f"python3 {CODE}/preprocessor/closure_labels.py collect --report"):
             assert must in text, (profile, must)
         for job in jobs:
             assert f" {CODE}/" in job, job

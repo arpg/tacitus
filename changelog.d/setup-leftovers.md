@@ -14,3 +14,10 @@
   connectors and a briefing on another model, is gone. A new install's
   config template names the web chat; choosing Slack writes Slack over
   it, and an install with no chat block still means Slack.
+- **Setup schedules the nightly closure labels.** `setup.sh` and the
+  Docker image's schedule now write `closure_labels.py collect --report`
+  at 01:45 each night in every mode, so a new install learns which
+  closure signals to trust. A re-run that installs the cron lines
+  replaces a copy you added by hand. docs/SETUP.md lists each line setup
+  writes, by mode, and only the lines it leaves to you: the admissions
+  lines (with the admissions switch on) and the nightly evals.

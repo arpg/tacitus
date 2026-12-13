@@ -355,6 +355,117 @@ def test_a_rerun_replaces_the_maintenance_lines_instead_of_doubling_them(tmp_pat
     assert "profile: assistant" in second and "profile: reviewer" not in second
 
 
+CLOSURE_LABELS = ("45 1 * * *", "preprocessor/closure_labels.py collect --report")
+_CRON = re.compile(r"^(\S+ \S+ \S+ \S+ \S+)\s+(?:python3 )?(\S.*?)\s+>>\s+\S+\s+2>&1$")
+
+
+def _keys(lines, code: str) -> set[tuple[str, str]]:
+    """(schedule, command without python3 and the code directory) of each
+    job line."""
+    out = set()
+    for ln in lines:
+        m = _CRON.match(ln.strip())
+        if m:
+            out.add((m.group(1), m.group(2).replace(code.rstrip("/") + "/", "")))
+    return out
+
+
+def _doc_lists() -> tuple[dict[str, set], set]:
+    """docs/SETUP.md "Cron schedule": the lines setup.sh writes, by the
+    `# ---- <when> ----` section that says when, and the lines it leaves
+    to add by hand."""
+    text = (ROOT / "docs" / "SETUP.md").read_text()
+    sec = text[text.index("## Cron schedule"):text.index("### The venv on the cron PATH")]
+    writes, by_hand = re.findall(r"^```\n(.*?)^```", sec, re.S | re.M)[:2]
+    sections: dict[str, set] = {}
+    name = ""
+    for ln in writes.splitlines():
+        m = re.match(r"# ---- (.+) ----$", ln)
+        if m:
+            name = m.group(1)
+            sections[name] = set()
+        elif name:
+            sections[name] |= _keys([ln], "/opt/ea-system")
+    return sections, _keys(by_hand.splitlines(), "/opt/ea-system")
+
+
+def _docker_crontab():
+    spec = importlib.util.spec_from_file_location("ea_docker_crontab_setup",
+                                                  ROOT / "deploy" / "docker" / "crontab.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# The lines the Docker image's schedule still places apart from setup.sh,
+# by mode: (setup.sh only, Docker only). Docker puts the intake and the
+# calendar reconciler in every mode and the quiet-hours flush and the
+# monthly style run in the chat modes, where setup.sh does the reverse;
+# Docker has no web chat backup line. Which split is right is issue #627.
+DOCKER_APART = {
+    "reviewer": ({("1-59/15 * * * *", "preprocessor/quiet_hours.py flush"),
+                  ("40 4 1 * *", "preprocessor/style_analysis.py run --dispatch")},
+                 {("3-59/10 7-19 * * 1-5", "run-agent.sh intake-check"),
+                  ("7,37 * * * *", "preprocessor/calendar_reconciler.py --apply")}),
+    "assistant": ({("33 3 * * *", "scripts/webchat-backup.sh")}, set()),
+    "collaborator": ({("33 3 * * *", "scripts/webchat-backup.sh")}, set()),
+}
+
+
+def test_the_docs_and_the_docker_schedule_list_the_lines_setup_writes(tmp_path):
+    """The lines setup.sh writes for each mode are the docs' sections for
+    that mode, no line the docs leave to a hand is among them, and the
+    nightly closure labels run in every mode. The Docker image's schedule
+    writes the same lines, but for the ones DOCKER_APART names."""
+    sections, by_hand = _doc_lists()
+    every = sections["every mode"]
+    drafting = sections['with drafting on (every mode, unless "drafting": false)']
+    chat = sections["assistant and collaborator (need the chat platform and its buttons)"]
+    web = sections["assistant and collaborator, where the web chat runs (frontend or shadow web)"]
+    assert CLOSURE_LABELS in every
+    assert {k for _s, k in by_hand} == {"preprocessor/admissions_filter.py sweep",
+                                        "run-agent.sh admissions-digest",
+                                        "$(pwd)/tests/evals/run_full_if_changed.sh"}
+    live = _live_tree(tmp_path)
+    cfg = tmp_path / "home" / ".ea" / "config"
+    cfg.mkdir(parents=True)
+    docker = _docker_crontab()
+    for mode, want in (("reviewer", every | drafting),
+                       ("assistant", every | drafting | chat | web),
+                       ("collaborator", every | drafting | chat | web)):
+        (cfg / "ea-config.json").write_text(json.dumps({"chat": {"frontend": "web"}}))
+        _run_setup(tmp_path, live, profile=mode)
+        written = _keys(_jobs((tmp_path / "crontab").read_text()), str(live))
+        assert written == want, (mode, written ^ want)
+        assert not written & by_hand, mode
+        ea = tmp_path / f"docker-{mode}" / "ea"
+        (ea / "config").mkdir(parents=True)
+        (ea.parent / "private").mkdir(mode=0o700)
+        (ea / "config" / "ea-config.json").write_text(json.dumps({"profile": mode,
+                                                                  "profile_version": 2}))
+        code = "/opt/ea-system"
+        text = docker.render(mode, Path(code), ea, Path("/home/owner/.ea-private/logs"),
+                             ea / "no-such-extra", ea.parent / "private")
+        theirs = _keys(_jobs(text), code)
+        assert CLOSURE_LABELS in theirs, mode
+        assert (written - theirs, theirs - written) == DOCKER_APART[mode], mode
+
+
+def test_a_rerun_replaces_a_closure_labels_line_added_by_hand(tmp_path):
+    """The nightly closure labels were a line the owner added by hand; a
+    run that installs setup.sh's lines replaces it with its own, so the
+    crontab keeps one."""
+    live = _live_tree(tmp_path)
+    (tmp_path / "crontab").write_text(
+        EARLIER + "45 1 * * * python3 /opt/ea-system/preprocessor/closure_labels.py collect "
+                  "--report >> /home/owner/.ea-private/logs/closure-labels.log 2>&1\n")
+    _run_setup(tmp_path, live, profile="reviewer")
+    jobs = _jobs((tmp_path / "crontab").read_text())
+    assert [j for j in jobs if "closure_labels.py" in j] == [
+        f"45 1 * * *         python3 {live}/preprocessor/closure_labels.py collect --report "
+        f">> {tmp_path / 'home' / '.ea-private' / 'logs'}/closure-labels.log 2>&1"]
+
+
 def test_skipped_entries_are_saved_where_only_the_owner_can_change_them(tmp_path):
     live = _live_tree(tmp_path)
     _, home, r = _run_setup(tmp_path, live, answer="n", profile="reviewer")
