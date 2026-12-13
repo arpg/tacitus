@@ -22,7 +22,7 @@ from webui_browser import app, browser, open_today, settled, stub_factory, wait_
 CLOCK = {"timezone_id": F.ZONE_NAME}
 PHONE = {"viewport": {"width": 390, "height": 844},
          "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 3, **CLOCK}}
-HELD = ".h-page > details.h-peek"
+HELD = ".h-side > details.h-peek"
 
 
 def _iso(ts: float) -> str:
@@ -66,7 +66,7 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_opens_its_thread(
     held = page.locator(HELD)
     expect(held.locator("> summary")).to_have_text("Open, not now (2)")
     wait_for(lambda: held.get_attribute("open") is None)                                  # folded
-    wait_for(lambda: page.evaluate("document.querySelector('.h-page').lastElementChild.matches('details.h-peek')"))
+    wait_for(lambda: page.evaluate("Boolean(document.querySelector('.h-main ~ .h-side > details.h-peek'))"))  # under the list
     for ref in ("item:task-s2", "reply:response-r1"):
         wait_for(lambda: page.locator(f".h-main .h-block[data-ref='{ref}']").count(), equals=0)   # not left for you
     held.locator("> summary").click()
@@ -95,7 +95,8 @@ def test_not_done_on_what_looks_done_says_its_line_alone(app):
     from playwright.sync_api import expect
     page, stub, errors = held_app(app, {"proposal": True})
     block = page.locator(".h-main .h-block[data-ref='proposal:deadline-w1']")
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])  # on its row: no need to open it
+    block.locator(".h-menu").click()                                            # its row's menu: no need to open it
+    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])
     block.get_by_role("button", name="Not done").click()
     wait_for(lambda: stub.home_presses == [("close", "deadline-w1", True)])
     expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")

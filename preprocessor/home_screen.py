@@ -481,7 +481,7 @@ def kept_title(level: str, *, day: str = "", who: str = "", subject: str = "", d
 
 
 def kept_name() -> str:
-    """A kept item where a list names it in a few words (So far today)."""
+    """A kept item where a list names it in a few words (Done today)."""
     try:
         return _keep().KEPT_NAME
     except Exception:
@@ -2393,7 +2393,7 @@ def _item_tree():
 
 
 def _prewarm(fe, left) -> None:
-    """The deeper briefings of the first items of Left for you, ahead of a
+    """The deeper briefings of the first items of Today's list, ahead of a
     tap, where they cost no hosted plan (home_deeper.prewarm). Never
     raises."""
     try:

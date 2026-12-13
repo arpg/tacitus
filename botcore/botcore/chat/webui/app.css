@@ -1072,8 +1072,8 @@ button.chip { cursor: pointer; }
 .h-page > .h-hello { grid-column: 1 / -1; }
 .h-day { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .h-greet { margin: 2px 0 0; font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.h-count-line { font-size: 15px; font-weight: 600; } /* Today's heading: one count line, plain; over chat only while Today is in its tray */
-@media (min-width: 900px) { #chat-sky .h-count-line { display: none; } } body.side #chat-sky .h-count-line { display: none; }
+.h-count-line { font-size: 15px; font-weight: 600; } /* Today's heading over chat: the date and one count line, plain */
+@media (min-width: 900px) { #threads .h-count-head { display: none; } } body.side #threads .h-count-head { display: none; } /* said over chat */
 /* The sky (docs/webchat.md, The sky): the place, the temperature and the line at the right of the day, over the
    scene behind the top of Home, which sky.css places and colours. */
 .h-hello { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }

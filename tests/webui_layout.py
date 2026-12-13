@@ -46,7 +46,7 @@ from webui_browser import FAKE_VIEWPORT, first_drawn, settled, wait_for  # noqa:
 # phone with its keyboard up (touch; the third number is the height the
 # keyboard leaves), as tests/test_webui_short_screen.py has them.
 DESKTOP = [(1187, 857), (1440, 900), (1024, 700), (1280, 600)]
-PHONES = [(382, 678), (594, 820), (669, 380), (867, 587)]
+PHONES = [(382, 678), (594, 820), (669, 380), (867, 587), (951, 585)]  # the foldable open on its side, as an app and in Safari
 KEYBOARD = [(951, 400, 230), (867, 587, 241), (669, 380, 220), (382, 678, 306), (382, 678, 400), (594, 820, 420)]
 SIZES = [(w, h, 0) for w, h in DESKTOP] + [(w, h, 0) for w, h in PHONES] + list(KEYBOARD)
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}

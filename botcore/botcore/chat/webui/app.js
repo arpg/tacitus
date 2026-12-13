@@ -1625,10 +1625,10 @@ function closeToday() {
 const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one place to act (docs/webchat.md, One list)
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
-async function loadHome(checkin = false) {
+async function loadHome(visit = false) {
   if (!homeOn()) return;
   try { S.home = await call('GET', `/home?tz=${enc(homeZone())}&dev=${enc(devKey())}`); S.homeGot = Date.now(); } catch { return; }
-  if (checkin) S.homeAt = Date.now();
+  if (visit) S.homeAt = Date.now();
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
   if (S.ready) { renderThreads(); renderChannels(); drawItem(S.homeOpen); } // the open block kept, its line new; Everything's count
@@ -1827,7 +1827,7 @@ function renderChatSky() {
 
 // Today in its pane (docs/webchat.md, Today): the one list, in the bot's order, folded after a screen or so behind
 // "Show N more" in the same order (a fold, not a judgment), what a push named marked; then each part under it folded
-// to one line: what he put off himself (Later), what got done today, today's calendar, what to read, the briefing where
+// to one line: what he set aside himself (Open, not now), what got done today, today's calendar, what to read, the briefing where
 // it goes to Home alone, the commute where it is on; Give a file last.
 function renderHome(box) {
   const x = S.home, lens = lensRoom();
@@ -1837,14 +1837,14 @@ function renderHome(box) {
   const rows = withActed(x.left, 'left'), marked = rows.filter(pushNamed);
   if (marked.some((it) => rows.indexOf(it) >= FOLD_AT)) S.listAll = true; // a row a push named is never under the fold
   const cut = S.listAll || rows.length <= FOLD_AT + 2 ? rows.length : FOLD_AT;
-  const main = [h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, x.heading)),
+  const main = [h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)), // over chat where docked
     S.named && !marked.length ? h('p', { class: 'h-quiet h-gone-named', role: 'status' }, 'What that notification named is off your list now.') : null,
     rows.length ? h('ul', { class: 'h-items', 'aria-label': 'Today' }, rows.slice(0, cut).map(homeItem)) : null,
     rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more', 'aria-expanded': 'false',
       onclick: () => { S.listAll = true; renderThreads(); } }, `Show ${rows.length - cut} more`) : null)];
   const folds = [];
   const fold = (cls, head, ...kids) => folds.push(h('details', { class: `h-card ${cls}`, open: was(cls) }, h('summary', {}, head), ...kids));
-  if ((x.held || []).length) fold('h-peek', `Later (${x.held.length})`, h('p', { class: 'h-fold-line' }, 'You put these off. Each comes back when its day comes or something changes.'), items(x.held, 'Later', 'held'), doneAll(x.held));
+  if ((x.held || []).length) fold('h-peek', `Open, not now (${x.held.length})`, h('p', { class: 'h-fold-line' }, 'You set these aside. Each comes back when something changes, or in a week.'), items(x.held, 'Open, not now', 'held'), doneAll(x.held));
   const done = x.done || [];
   if (done.length) {
     const shown = S.doneAll ? done : done.slice(0, 5);
@@ -1905,7 +1905,7 @@ function lensHome(box, x, room) {
     items(late, 'Overdue elsewhere', 'late')) : null, giveRow()),
   h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `Done today (${done.length})`),
     h('ul', {}, withActed(done, 'done').map(homeItem))) : null,
-  held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Later (${held.length})`), items(held, 'Later', 'held')) : null)))],
+  held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Open, not now (${held.length})`), items(held, 'Open, not now', 'held')) : null)))],
   S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
 }
 

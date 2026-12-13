@@ -1,17 +1,20 @@
-"""Home in the web app, as a person sees it (docs/webchat.md, Home): the app
-opens on it, the greeting and its thumbs, the day's split, the next gap,
-what is left (each item opens in place: tests/test_webui_home_cards.py),
-what changed and what got done, the
-briefing that used to be a post, the done state, a red light, travel and
-vacation, the `home` event, the check-in, the way back, the Settings page,
-and the phone widths. The bot's side is in tests/test_home_screen.py; the
-payloads are the bot's own (tests/home_fixtures.py). Made-up data only."""
+"""Today in the web app, as a person sees it (docs/webchat.md, Home): the app
+opens beside it, the date and the count line, the one list in the bot's
+order with each row's reason (each item opens in its thread:
+tests/test_webui_home_cards.py), the fold after a screen, what got done,
+the briefing where it goes to Home alone, the empty list, a trip and a
+vacation that hold nothing back, the `home` event, a push that names its
+rows, the way back, the Settings pages (Home, This week), and the phone
+widths. The bot's side is in tests/test_home_screen.py; the payloads are
+the bot's own (tests/home_fixtures.py). Made-up data only."""
 from __future__ import annotations
 
 import re
 import sys
 import time
 from pathlib import Path
+
+import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -40,29 +43,64 @@ def home_app(app, state="normal", **kw):
     return app(home=home(state), home_src=lambda tz: F.sources(state, dm=W.DM, main=W.MAIN), **kw)
 
 
-def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app):
+def test_the_app_opens_beside_today_with_the_date_the_count_and_one_list(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, push=True)
-    expect(page).to_have_url(re.compile(r"#/stream%3A9$"))  # Home, with the EA channel's conversation beside it
+    expect(page).to_have_url(re.compile(r"#/stream%3A9$"))  # Today, with the EA channel's conversation beside it
     p = stub.home
-    expect(page.locator(".h-greet")).to_have_text(p["greeting"]["text"])
-    expect(page.locator(".h-day")).to_have_text(p["day"])
-    t = p["tally"]
-    assert (t["done"], t["left"]) == (5, 6)  # the draft that waits for Send is left, not also done
-    expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 6 left for you. Open the first one.")
-    expect(page.locator(".h-next")).to_contain_text("You have 50 minutes before your 2:00.")
+    expect(page.locator("#chat-sky .h-day")).to_have_text(p["day"])
+    expect(page.locator("#chat-sky .h-count-line")).to_have_text("6 things.")  # the draft that waits for Send is one of them
+    expect(page.locator(".h-vote, .h-tally, .h-next, .h-actions, .h-since, .h-question")).to_have_count(0)
     items = page.locator(".h-main .h-items > li")
     expect(items).to_have_count(6)
-    expect(items.nth(0)).to_contain_text("Send email")
-    expect(items.nth(0)).to_contain_text("Soon")
+    expect(items.locator(".h-title")).to_have_text([x["title"] for x in p["left"]])  # the bot's order
+    expect(items.locator(".h-reason")).to_have_text([x["why"] for x in p["left"]])  # each row's reason
+    expect(items.nth(0)).to_contain_text("Due tomorrow")
     expect(items.nth(1).locator(".h-item")).to_have_attribute("href", re.compile(r"^#/item/"))  # it opens in its thread on the right
-    # Home has no Send of its own: the buttons stay in the request's block
+    # Today has no Send of its own: the buttons stay in the request's block
     wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)
-    expect(page.locator("#thread")).to_be_visible()  # the conversation beside Home on a wide screen
+    expect(page.locator("#thread")).to_be_visible()  # the conversation beside Today on a wide screen
     wait_for(lambda: stub.home_gets)
-    assert stub.home_gets[0] == {"tz": F.ZONE_NAME, "dev": stub.home_gets[0]["dev"], "checkin": True}
+    assert stub.home_gets[0] == {"tz": F.ZONE_NAME, "dev": stub.home_gets[0]["dev"]}
     assert re.fullmatch(r"[0-9a-f]{16}", stub.home_gets[0]["dev"])  # this browser's own key (Follow where I am)
     wait_for(lambda: any(s.get("tag") == "home" for s in stub.seen))
+    assert not errors, errors
+
+
+def test_a_long_list_folds_after_a_screen_in_the_same_order(app):
+    """More than a screen of rows: the first ten, then "Show N more", in
+    the bot's order; a fold, not a judgment."""
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app)
+    p = home()
+    extra = [{**p["left"][-1], "id": f"item:extra-{i}", "ref": f"item:extra-{i}", "title": f"Extra task {i:02d}"}
+             for i in range(9)]
+    p["left"] = p["left"] + extra
+    stub.set_home(p)
+    rows = page.locator(".h-main .h-items > li")
+    expect(rows).to_have_count(10)
+    more = page.get_by_role("button", name="Show 5 more")
+    more.click()
+    expect(rows).to_have_count(15)
+    expect(rows.locator(".h-title")).to_have_text([x["title"] for x in p["left"]])
+    assert not errors, errors
+
+
+def test_a_push_that_names_rows_opens_today_with_them_marked(app):
+    """A push about some items opens Today on them (#/today/<names>): the
+    rows it names are marked and in view, under the fold or not; a name
+    no row carries says it is off the list."""
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app, viewport={"width": 390, "height": 600},
+                                  context={"has_touch": True, "is_mobile": True, **CLOCK})
+    page.evaluate("goTo('#/today/response-r1,task-s2')")
+    expect(page.locator("#today-tray")).to_be_visible()
+    marked = page.locator(".h-main .h-block.named")
+    wait_for(lambda: marked.evaluate_all("(els) => els.map((e) => e.dataset.ref)"), equals=["reply:response-r1", "item:task-s2"])
+    expect(marked.first).to_be_in_viewport()
+    expect(page.locator(".h-gone-named")).to_have_count(0)
+    page.evaluate("goTo('#/today/gone-row')")
+    expect(page.locator(".h-gone-named")).to_have_text("What that notification named is off your list now.")
     assert not errors, errors
 
 
@@ -89,7 +127,7 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href, **card_block(stub, card)}  # the card the stub holds
     pane = open_item(page, "request:w41")
     expect(pane.locator(".h-req .card button:has-text('Send')")).to_be_visible()
-    second = open_item(page, page.locator(".h-main .h-list:not(.h-actions) .h-items > li").first.get_attribute("data-ref"))
+    second = open_item(page, "reply:response-r2")
     expect(second.get_by_role("button", name="Ask", exact=True)).to_have_count(1)  # one Ask on the card
     second.get_by_role("button", name="Ask", exact=True).click()
     expect(page.locator("#messages .msg").first).to_contain_text("Data access form")
@@ -98,66 +136,39 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
     assert not errors, errors
 
 
-def test_the_next_gap_opens_the_first_things_card(app):
+def test_a_home_event_draws_the_empty_list_plainly(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
-    page.click(".h-next .btn")
-    first = page.locator(".h-main .h-block").first
-    expect(first.locator(".h-item")).to_have_attribute("aria-current", "true")  # its thread on the right
-    expect(page.locator("#item-title")).to_be_focused()
-    assert not errors, errors
-
-
-def test_the_thumbs_record_a_vote_once_and_a_plain_line_has_none(app):
-    from playwright.sync_api import expect
-    page, stub, errors = home_app(app, "model")
-    up = page.locator(".h-vote-btn[aria-label='More lines like this']")
-    up.click()
-    wait_for(lambda: stub.votes)
-    wait_for(lambda: stub.votes == [{"vote": "up", "text": stub.home["greeting"]["text"]}])
-    expect(up).to_have_attribute("aria-pressed", "true")
-    expect(page.locator(".h-vote [role='status']")).to_have_text("Thanks. Noted.")
-    expect(page.locator(".h-vote-btn").first).to_be_disabled()
-    stub.set_home(home("overdue"))
-    expect(page.locator(".h-greet")).to_have_text("A task is overdue. Start there.")
-    expect(page.locator(".h-vote")).to_have_count(0)
-    assert not errors, errors
-
-
-def test_a_home_event_draws_the_done_state_and_reads_home_without_a_check_in(app):
-    from playwright.sync_api import expect
-    page, stub, errors = home_app(app)
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-count-line")).to_have_text("6 things.")
     stub.set_home(home("done"))
-    expect(page.locator(".h-clear")).to_contain_text("You are clear for today.")
+    expect(page.locator("#chat-sky .h-count-line")).to_have_text("Nothing waits for you.")
     expect(page.locator(".h-main .h-items")).to_have_count(0)
-    wait_for(lambda: len(stub.home_gets) >= 2)
-    assert [g["checkin"] for g in stub.home_gets[1:]] == [False] * (len(stub.home_gets) - 1)
+    expect(page.get_by_text("Close the app and go do something else.")).to_have_count(0)  # no cheer
     assert not errors, errors
 
 
-def test_a_red_light_says_so_first_and_opens_the_status_sheet(app):
+def test_a_red_light_is_the_status_icons_to_say_never_todays(app):
     from playwright.sync_api import expect
     red = {**OK, "level": "problem", "line": "Mail sign-in needs you", "conditions": [
         {"id": "sentinel:mail_sign_in", "level": "problem", "title": "Mail sign-in needs you",
          "line": "Tacitus is signed out of Outlook.", "todo": "", "since": time.time(), "read": False}]}
-    page, stub, errors = home_app(app, "red", status=red)
-    expect(page.locator(".h-greet")).to_have_text("Tacitus needs a look. This page may be out of date.")
-    page.click(".h-alert .btn")
-    expect(page.locator("#status")).to_be_visible()
+    page, stub, errors = home_app(app, status=red)
+    expect(page.locator("#light-nav")).to_be_visible()
+    expect(page.locator("#chat-sky .h-count-line")).to_have_text("6 things.")
+    expect(page.locator(".h-alert")).to_have_count(0)
+    expect(page.get_by_text("This page may be out of date.")).to_have_count(0)
     assert not errors, errors
 
 
-def test_the_posts_own_list_and_its_not_checked_line_show_on_home(app):
-    """Where the remote run kept its post's list, Home lists that: a
-    question as Answer needed, and the post's own line when its check did
-    not run; an item the review left out is not there."""
+def test_the_posts_own_list_shows_on_today_and_not_its_check_line(app):
+    """Where the remote run kept its post's list, Today lists that: a
+    question as its own row; the post's "Not checked before sending" line
+    is the post's to say; an item the review left out is not there."""
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, "unchecked")
-    expect(page.locator(".h-unchecked")).to_have_text(
-        "Not checked before sending: Codex did not answer in time. Tacitus's own checks ran.")
+    expect(page.locator(".h-unchecked")).to_have_count(0)
     q = page.locator(".h-item", has_text="Join the committee this term? Yes or no.")
-    expect(q.locator(".h-label")).to_have_text("Answer needed")
+    expect(q.locator(".h-reason")).to_have_text("Waits on your answer")
     expect(page.locator(".h-main")).not_to_contain_text("Send the slides to the committee")
     assert not errors, errors
 
@@ -186,40 +197,27 @@ def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app)
     assert not errors, errors
 
 
-def test_vacation_folds_what_waits_under_peek_anyway(app):
+@pytest.mark.parametrize("state", ["vacation", "travel", "evening"])
+def test_a_trip_a_vacation_or_the_evening_holds_nothing_back(app, state):
     from playwright.sync_api import expect
-    page, stub, errors = home_app(app, "vacation")
-    expect(page.locator(".h-greet")).to_contain_text("Nothing is on fire.")
-    expect(page.locator(".h-mode")).to_contain_text("You are off until")
-    expect(page.locator(".h-next")).to_have_count(0)  # no gap to fill
-    peek = page.locator("details.h-peek")
-    expect(peek.locator("summary")).to_have_text("Peek anyway")
-    expect(peek.locator(".h-item").first).to_be_hidden()
-    peek.locator("summary").click()
-    expect(peek.locator(".h-item")).to_have_count(6)
-    page.evaluate("document.querySelector('details.h-peek').dataset.old = '1'")
-    stub.set_home(home("vacation"))  # a redraw keeps the part the owner opened
-    expect(page.locator("details.h-peek[data-old]")).to_have_count(0)
-    expect(peek).to_have_attribute("open", "")
+    page, stub, errors = home_app(app, state)
+    expect(page.locator(".h-main .h-items > li")).to_have_count(6)
+    expect(page.locator(".h-mode, details.h-peek")).to_have_count(0)
+    for gone in ("Peek anyway", "Show the rest", "For the morning", "Only what cannot wait"):
+        expect(page.get_by_text(gone)).to_have_count(0)
     assert not errors, errors
 
 
-def test_travel_shows_what_cannot_wait_and_holds_the_rest(app):
-    from playwright.sync_api import expect
-    page, stub, errors = home_app(app, "travel")
-    expect(page.locator(".h-mode")).to_contain_text("Only what cannot wait shows here.")
-    expect(page.locator(".h-main > section .h-items > li")).to_have_count(2)
-    expect(page.locator("details.h-peek summary")).to_have_text("Show the rest (4)")
-    assert not errors, errors
-
-
-def test_the_briefing_waits_at_the_bottom_and_a_link_opens_it(app):
+def test_the_briefing_on_home_alone_waits_under_the_list_and_a_link_opens_it(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
+    expect(page.locator("#home-morning-briefing")).to_have_count(0)  # with Chat and Home, it is in chat
+    p = home()
+    p["reports"] = [{"kind": "morning-briefing", "title": "This morning's briefing", "text": F.REPORT, "at": F.at(4, 5)}]
+    stub.set_home(p)
     rep = page.locator("#home-morning-briefing")
     expect(rep.locator("summary")).to_have_text("This morning's briefing")
     expect(rep).not_to_have_attribute("open", "")
-    page.locator(".h-since a", has_text="new cards").wait_for(state="attached")
     page.evaluate("goTo('#/home/morning-briefing')")
     expect(rep).to_have_attribute("open", "")
     expect(rep.locator(".text")).to_contain_text("Get done today")
@@ -228,34 +226,15 @@ def test_the_briefing_waits_at_the_bottom_and_a_link_opens_it(app):
     assert not errors, errors
 
 
-def test_since_and_done_link_to_their_places_and_back_returns_home(app):
+def test_done_today_links_to_its_places_and_back_returns_to_today(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, viewport={"width": 390, "height": 844},
                                   context={"has_touch": True, "is_mobile": True, **CLOCK})
-    p = home()
-    import webui_stub_server as W
-    href = page.evaluate("([c, t]) => hashFor(c, t)", [W.MAIN, W.WEEKLY])  # the stub's weekly plan
-    p["since"]["lines"][-1]["href"] = href
-    stub.set_home(p)
     open_today(page)
-    page.locator(".h-since summary").click()  # folded under the action list
-    page.locator(f".h-since a[href='{href}']").click()
-    expect(page.locator("#messages .msg").first).to_be_visible()
-    expect(page.locator("#today-tray")).to_be_hidden()
-    open_today(page)
-    expect(page.locator(".h-since")).to_be_in_viewport()  # Home where the owner left it
-    assert not errors, errors
-
-
-def test_the_question_of_the_day_opens_a_conversation_for_the_answer(app):
-    from playwright.sync_api import expect
-    page, stub, errors = home_app(app)
-    q = page.locator(".h-question")
-    q.locator("summary").click()  # folded under the action list
-    expect(q).to_contain_text("What counts as urgent for you?")
-    expect(q).to_contain_text("(9 left)")
-    q.locator(".btn").click()
-    expect(page.locator("#text")).to_have_value('My answer to today\'s question ("What counts as urgent for you?"): ')
+    done = page.locator("details.h-done")
+    expect(done.locator("> summary")).to_have_text("Done today (5)")
+    done.locator("> summary").click()
+    expect(done.locator(".h-row")).to_have_count(5)
     assert not errors, errors
 
 
@@ -271,30 +250,31 @@ def test_the_brand_and_the_home_row_lead_home(app):
     assert not errors, errors
 
 
-def test_settings_home_saves_the_tone_and_the_briefings_place(app):
+def test_settings_home_saves_the_briefings_place_and_has_no_greeting_rows(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
     page.click("#open-settings")
     page.click("#go-home")
     expect(page.locator("#settings-title")).to_have_text("Home")
-    expect(page.locator("#home-rows input[value='breezy']")).to_be_checked()
-    page.click("#home-rows label:has-text('Facts only')")
-    wait_for(lambda: stub.home_posts)
-    assert stub.home_posts == [{"tone": "facts"}]
-    expect(page.locator("#home-note")).to_have_text("Saved.")
+    expect(page.locator("#home-rows input[name='tone'], #home-rows input[name='push'], #home-rows input[name='evening']")).to_have_count(0)
     expect(page.locator("#home-rows input[name='briefing'][value='both']")).to_be_checked()  # chat and Home to start
     page.click("#home-rows label:has-text('Chat only')")
-    wait_for(lambda: len(stub.home_posts) == 2)
-    assert stub.home_posts[1] == {"briefing": "post"}
-    wait_for(lambda: stub.home_settings, equals={"tone": "facts", "push": "plain", "briefing": "post",
-                                                  "evening": "short"})
-    # How hard the line nudges: its row beside the line's tone, plain to start, saved on change
-    expect(page.locator("#home-rows input[name='push'][value='plain']")).to_be_checked()
-    expect(page.locator("#home-push")).to_have_text("How hard the line nudges")
-    page.click("#home-rows label:has-text('Push')")
-    wait_for(lambda: stub.home_posts[-1], equals={"push": "push"})
-    expect(page.locator("#home-rows input[name='push'][value='push']")).to_be_checked()
-    wait_for(lambda: stub.home_settings["push"], equals="push")
+    wait_for(lambda: stub.home_posts)
+    assert stub.home_posts == [{"briefing": "post"}]
+    expect(page.locator("#home-note")).to_have_text("Saved.")
+    wait_for(lambda: stub.home_settings, equals={"briefing": "post"})
+    assert not errors, errors
+
+
+def test_this_week_is_a_quiet_page_in_settings(app):
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app)
+    page.click("#open-settings")
+    page.click("#go-week")
+    expect(page.locator("#settings-title")).to_have_text("This week")
+    expect(page.locator("#week-rows li")).to_have_text(stub.week["lines"] + stub.week["patterns"])
+    page.click("#settings-back")
+    expect(page.locator("#go-week")).to_be_focused()
     assert not errors, errors
 
 
@@ -304,7 +284,7 @@ def test_a_phone_at_382_and_390_scrolls_up_and_down_only_and_every_control_takes
         for state in ("normal", "vacation"):
             page, stub, errors = home_app(app, state, viewport={"width": width, "height": 800},
                                           context={"has_touch": True, "is_mobile": True, **CLOCK})
-            expect(page.locator(".h-greet")).to_be_visible()
+            expect(page.locator("#chat-sky .h-count-line")).to_be_visible()
             page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")
             wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
             wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)

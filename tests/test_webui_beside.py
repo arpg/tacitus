@@ -60,7 +60,7 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
     """Chat fills narrow screens and shares desktop screens with Today."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, scheme)
-    expect(page.locator("#chat-sky .h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-day")).to_be_visible()  # the date over chat; no greeting
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
     expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#text")).to_be_visible()
@@ -71,7 +71,7 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
             chat, today = (page.locator(sel).bounding_box() for sel in ("#thread", "#threads"))
             return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and abs(today["width"] - expected) <= 1
 
-        expected = width / 2 if 1000 <= width <= 1200 else min(560, max(380, width * .38))
+        expected = min(400, max(300, width * .30))  # a slim column for one-line rows; chat takes the rest
         wait_for(columns_fit)
         expect(page.locator("#today-open")).to_be_hidden()
     else:
@@ -129,7 +129,7 @@ def test_a_phone_on_its_side_keeps_today_beside_chat(app, size):
     expect(page.locator("#today-open")).to_be_hidden()
     def beside():
         chat, today = (page.locator(sel).bounding_box() for sel in ("#thread", "#threads"))
-        return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and today["width"] >= 300
+        return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and abs(today["width"] - min(320, max(280, width * .33))) <= 1
     wait_for(beside)
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     page.set_viewport_size({"width": 669, "height": 820})  # unfolded upright: the tray again
@@ -167,31 +167,22 @@ def test_the_header_names_chat_and_leads_back_to_it_from_anywhere(app, width):
 
 
 @pytest.mark.parametrize("width", [382, 1280])
-def test_today_puts_actions_first_with_a_link_to_their_conversation(app, width):
-    """The items whose card waits for a tap lead Today as Actions; the rest
-    of the list follows. An action whose card came from a conversation
-    links to it."""
+def test_today_is_one_list_in_the_bots_order_each_row_with_its_reason(app, width):
+    """Today is one list in the order the bot ranked it, a card that waits
+    for a tap among the rest: no Actions apart, no Left for you, no next gap.
+    Each row is its title and the reason it sits where it does."""
     from playwright.sync_api import expect
-    import webui_stub_server as W
     page, stub, errors = open_at(app, width)
     open_today(page)
-    acts = page.locator(".h-actions .h-block")
-    expect(acts).to_have_count(2)
-    wait_for(lambda: acts.evaluate_all("(els) => els.map((e) => e.dataset.ref)"), equals=["request:w41", "request:w42"])
-    expect(page.locator(".h-actions h2")).to_have_text("Actions (2)")
-    left = page.locator(".h-list:not(.h-actions)")
-    expect(left.locator(".h-list-head h2")).to_have_text("Left for you (4)")
-    expect(left.locator(".h-block[data-ref^='request:']")).to_have_count(0)
-    wait_for(lambda: page.evaluate("(S.threads.get(EVERY) || {}).list?.length > 0"))
-    tk = page.evaluate("""() => { const p = S.threads.get(EVERY).list.find((x) => x.channel === mainChannel().id), tk = threadOf(p);
-      S.home.left.find((x) => x.id === 'request:w41').conversation = hashFor(p.channel, tk); renderThreads(); return tk; }""")
-    link = page.locator(".h-block[data-ref='request:w41'] .h-conv a")
-    expect(link).to_have_text("Open the conversation")
-    expect(page.locator(".h-block[data-ref='request:w42'] .h-conv")).to_have_count(0)
-    link.click()
-    wait_for(lambda: page.evaluate("S.thread"), equals=tk)
-    expect(page.locator("#thread")).to_have_class(re.compile(r"\bin-thread\b"))
-    expect(page.locator("#today-tray")).to_be_hidden()
+    rows = page.locator(".h-list .h-block")
+    want = [[x["ref"], x["why"]] for x in stub.home["left"]]
+    assert [r for r, _w in want][:1] == ["request:w41"] and ["request:w42", "A card waits for your tap"] in want
+    wait_for(lambda: rows.evaluate_all("(els) => els.map((e) => [e.dataset.ref, e.querySelector('.h-reason, .h-after').textContent])"),
+             equals=want)
+    expect(page.locator(".h-actions")).to_have_count(0)
+    expect(page.locator("#chat-sky .h-count-line")).to_have_text(stub.home["heading"])
+    for gone in ("Left for you", "Your next gap", "Open the first one", "done so far", "Since you last checked in"):
+        expect(page.get_by_text(gone)).to_have_count(0)
     assert not errors, errors
 
 
@@ -222,7 +213,7 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-day")).to_be_visible()
     room = page.locator("#channel-list .chip.room", has_text="Example project")
     room.click()
     expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}")  # the room's threads
@@ -258,11 +249,11 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     p["left"][2]["project"] = "example-project"  # the room's own name
     p["left"][3]["urgency"] = "overdue"
     page, stub, errors = open_at(app, 1280, home=p)
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#chat-sky .h-day")).to_be_visible()
     page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
     rows = page.locator(".h-lens .h-list:not(.h-late) .h-items > li .h-title")
     expect(rows).to_have_text([p["left"][1]["title"], p["left"][2]["title"]])
-    expect(page.locator(".h-lens .h-list-head h2")).to_have_text([f"{p['heads']['left']} (2)", "Overdue elsewhere (1)"])
+    expect(page.locator(".h-lens .h-list-head h2")).to_have_text(["In this project (2)", "Overdue elsewhere (1)"])
     expect(page.locator(".h-lens .h-late .h-items > li .h-title")).to_have_text([p["left"][3]["title"]])
     assert not errors, errors
 
