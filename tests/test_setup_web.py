@@ -330,6 +330,8 @@ def test_a_bad_answer_comes_back_under_its_key_and_writes_nothing(start, tmp_pat
 def test_secrets_go_owner_private_and_are_never_sent_back(start, tmp_path):
     c, _srv, _ = start()
     assert c.post("profile", {"profile": "assistant", "acknowledged": True})[0] == 200
+    # the template names the web chat: Slack is a choice the chat screen records
+    assert c.post("chat", {"chat-platform": "slack"})[0] == 200
     status, doc = c.post("auth", {"graph-auth-method": "confidential", "graph-client-id": "cid",
                                   "graph-client-secret": "made-up-secret",
                                   "slack-bot-token": "made-up-bot", "slack-owner-id": "U1"})

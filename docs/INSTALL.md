@@ -319,8 +319,9 @@ chat and the differences from a host install.
 
 **Without Claude Code.** The `scripts/install/user_init.py` wizard writes your
 preferences and config files interactively. It does not create the
-service account, the services or the scheduled jobs; finish those with
-SETUP.md. The setup page, `python3 scripts/install/setup_web.py`, asks
+service account, the services or the scheduled jobs; it ends with the
+steps left for your install, the list the setup page ends with, and
+SETUP.md has the detail. The setup page, `python3 scripts/install/setup_web.py`, asks
 the same questions in a browser ([docs/setup-web.md](setup-web.md)).
 
 ```bash

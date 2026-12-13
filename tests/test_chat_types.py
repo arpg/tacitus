@@ -153,8 +153,13 @@ def test_get_chat_deep_merge(tmp_path):
 
 
 def test_template_has_chat_block():
+    """The template's chat block is the code's defaults but for the
+    platform: a new install that copies it runs the web chat, while a
+    config with no chat block still means Slack (an older Slack install
+    may have none)."""
     tpl = json.loads((ROOT / "config" / "ea-config.json").read_text())
-    assert tpl["chat"] == ea_config.DEFAULTS["chat"]
+    assert tpl["chat"] == {**ea_config.DEFAULTS["chat"], "frontend": "web"}
+    assert ea_config.DEFAULTS["chat"]["frontend"] == "slack"
 
 
 def _ea_dir(tmp_path, chat):

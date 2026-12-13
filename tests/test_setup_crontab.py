@@ -275,6 +275,12 @@ def test_the_template_carries_the_web_chat_backup_and_the_monthly_style_run(tmp_
     assert sum("scripts/webchat-backup.sh" in j for j in jobs) == 1
     assert sum("style_analysis.py run --dispatch" in j for j in jobs) == 1
 
+    # the reviewer mode runs no chat, though the template's block names
+    # the web chat: no store, so no backup line
+    (cfg / "ea-config.json").write_text(json.dumps({"chat": {"frontend": "web"}}))
+    _run_setup(tmp_path, live, profile="reviewer")
+    assert "webchat-backup.sh" not in (tmp_path / "crontab").read_text()
+
 
 def test_the_backup_line_follows_the_owners_chat_file_when_there_is_one(tmp_path):
     """After the owner seed step an owner process takes the chat settings

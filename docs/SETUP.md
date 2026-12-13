@@ -149,11 +149,17 @@ missing. An install made by hand records it the same way:
 
 The defaults in the code: an `ea-config.json` with no `"profile"` (and
 `scripts/install/setup.sh` with no `--profile`) means `assistant`, and
-an absent `chat` block means Slack.
+an absent `chat` block means Slack, so an older Slack install with no
+block keeps Slack. The template's `chat` block names the web chat
+(`"frontend": "web"`), so a new install that copies it runs the web chat
+until it chooses Slack; setup copies a template only where no file is
+there yet.
 The `chat` phase of `scripts/install/user_init.py` (and `--chat web` or
 `slack`) offers the platform the install already chose, else the web
-chat. The `/setup` skill always records the mode and the chat platform
-you choose, so the chat default does not apply to an install it makes.
+chat, and a Slack choice writes `"frontend": "slack"` over the
+template's block. The `/setup` skill always records the mode and the
+chat platform you choose, so the chat default does not apply to an
+install it makes.
 
 ### Phone push
 

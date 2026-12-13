@@ -463,9 +463,11 @@ STYLE_ENTRIES="# Weekly: refresh the per-contact writing-style profiles from sen
 "
 fi
 
-# The web chat's nightly backup runs where the web chat is the chat or runs
-# beside it (frontend or shadow is web). Elsewhere there is no store, and
-# the script would exit with an error each night.
+# The web chat's nightly backup runs in a chat mode where the web chat is
+# the chat or runs beside it (frontend or shadow is web). Elsewhere there
+# is no store, and the script would exit with an error each night: the
+# reviewer mode runs no chat, whatever its block says (the template's
+# names the web chat).
 #
 # The chat block is read where the bot and the backup script read it: the
 # owner-private chat.json once the owner seed step has written it, and the
@@ -493,7 +495,7 @@ if block is None:
 print(1 if isinstance(block, dict) and "web" in (block.get("frontend"), block.get("shadow")) else 0)
 ' "${EA_PRIVATE_DIR:-$OWNER_PRIVATE_DIR}/chat.json" 2>/dev/null || echo 0)
 WEBCHAT_ENTRIES=""
-if [[ "$HAS_WEBCHAT" == 1 ]]; then
+if [[ "$HAS_CHAT" == 1 && "$HAS_WEBCHAT" == 1 ]]; then
 WEBCHAT_ENTRIES="# The web chat's own data (the store, its uploads, the relay key, the pairing
 # token, the closure labels): a snapshot each night in ~/.ea-private/backups/webchat,
 # seven days kept (docs/SETUP.md, 'Web chat', Backups)

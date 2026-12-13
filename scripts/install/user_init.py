@@ -309,12 +309,27 @@ def has_chat(ctx: dict) -> bool:
     return ctx.get("profile") != "reviewer"
 
 
+def frontend_now() -> str:
+    """The chat platform ea-config.json names now: its chat block's
+    frontend, Slack for a file with no chat block (the code's default),
+    and with no file yet the template's, the web chat, which setup.sh
+    would copy."""
+    path = CONFIG_DIR / "ea-config.json"
+    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    block = data.get("chat") if isinstance(data.get("chat"), dict) else {}
+    return str(block.get("frontend") or "slack")
+
+
 def chat_block(frontend: str, web_host: str = "", web_login: str = "") -> dict | None:
-    """The `chat` block for ea-config.json, or None for Slack (the default
-    block in ea_config already means Slack, so nothing is written)."""
+    """The `chat` block for ea-config.json: the web block for web; for
+    Slack the block with `"frontend": "slack"` when it names another
+    platform now (frontend_now), else None, as nothing need change."""
+    current = load_existing("ea-config.json").get("chat")
     if frontend == "web":
-        return web_chat_block(web_host, web_login,
-                              load_existing("ea-config.json").get("chat"))
+        return web_chat_block(web_host, web_login, current)
+    if frontend == "slack" and frontend_now() != "slack":
+        return {**(json.loads(json.dumps(current)) if isinstance(current, dict) else {}),
+                "frontend": "slack"}
     return None
 
 
@@ -330,7 +345,7 @@ def write_chat_config(block: dict):
 def _recorded_chat(block: dict, chosen: str | None = None) -> str | None:
     """The chat platform this install already chose, offered as the
     default: `chosen` (--chat), a web block, or a Slack block
-    that the Slack ids in ~/.ea/.env back (the template's block says
+    that the Slack ids in ~/.ea/.env back (an older template's block says
     Slack with no choice behind it). None when nothing was chosen."""
     if chosen:
         return chosen
@@ -1174,7 +1189,8 @@ WEB_SERVE_LINE = owner_steps.WEB_SERVE_LINE
 def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
     """The chat platform into ea-config.json's chat block: the web block
     for `web` (web_chat_block), the frontend for slack when the block
-    names another. The hardening step copies the block into the
+    names another now (frontend_now: with no file yet, the template's web
+    chat, so a Slack choice is written). The hardening step copies the block into the
     owner-private chat.json, where the bot reads it, after each trusted
     value is typed back. Nothing in the reviewer mode, which has no chat (not asked)."""
     platform = values.get("chat-platform")
@@ -1187,7 +1203,7 @@ def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
     if platform == "web":
         block = web_chat_block(values.get("web-chat-host", ""), values.get("web-chat-login", ""),
                                current)
-    elif (current.get("frontend") or "slack") != platform:
+    elif frontend_now() != platform:
         block = {**json.loads(json.dumps(current)), "frontend": platform}
     if block is not None:
         write_chat_config(block)
@@ -1907,27 +1923,32 @@ def write_state() -> int:
 # Phase 14: Summary
 # ---------------------------------------------------------------------------
 
-def phase_summary():
-    """Print summary and next steps."""
-    section_header("Setup Complete!")
+def graph_env() -> dict:
+    """The Outlook sign-in keys of ~/.ea/.env, read as data: the ones the
+    setup page reads to pick the sign-in step."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import owner_trust
+    return owner_trust.read_env_values(EA_DIR / ".env", ("GRAPH_AUTH_METHOD", "GRAPH_CLIENT_ID"))
+
+
+def next_steps_text(ctx: dict, platform: str = sys.platform) -> str:
+    """The steps left after the questions, the list the setup page ends
+    with (owner_steps.page_steps), as text: for this install's mode,
+    platform, chat platform, mail, Drive accounts and Outlook sign-in."""
+    return owner_steps.render_page(owner_steps.page_steps(ctx, platform, graph_env()))
+
+
+def phase_summary(ctx: dict | None = None):
+    """The config files written, then the steps left (next_steps_text);
+    `ctx` is read from the files now when not given."""
+    section_header("The questions are done")
 
     print(f"  EA directory: {EA_DIR}\n")
-    print("  Config files created:")
-    for f in sorted(CONFIG_DIR.iterdir()):
+    print("  Config files:")
+    for f in sorted(CONFIG_DIR.iterdir()) if CONFIG_DIR.is_dir() else []:
         print(f"    {f.name}")
     print()
-    print("  Next steps:")
-    print("  1. Review your config files and adjust as needed")
-    print("  2. Set up cron jobs (see scripts/install/setup.sh for examples):")
-    print("       - Morning briefing:  7 AM weekdays")
-    print("       - Scheduling check:  every 30 min during business hours")
-    print("       - Priority check:    every 15 min during business hours")
-    print("       - Afternoon catchup: 3 PM weekdays")
-    print("       - Weekly audit:      Sunday evening")
-    print("  3. Set up MCP connectors for Gmail and Google Calendar")
-    print("  4. Install the chat bot (systemd service)")
-    print("  5. Run your first briefing:")
-    print(f"       EA_DIR={EA_DIR} ./run-agent.sh morning-briefing --model sonnet")
+    print(next_steps_text(ctx if ctx is not None else context()))
     print()
 
 
@@ -2058,7 +2079,7 @@ def main():
             "push": lambda: phase_push(ctx),
             "preferences": phase_preferences,
             "state": phase_state,
-            "summary": phase_summary,
+            "summary": lambda: phase_summary(ctx),
         }
         phase_map[args.phase]()
         return
@@ -2117,7 +2138,8 @@ def main():
     else:
         print("  Later: python3 scripts/install/user_init.py --phase preferences, or one a day in chat.")
     phase_state()
-    phase_summary()
+    # The steps left follow what the questions wrote, read again now.
+    phase_summary(context(args.chat))
     if ANSWERS is not None:
         unused = sorted(k for k in set(ANSWERS) - ANSWERS_USED if not k.startswith("_"))
         if unused:

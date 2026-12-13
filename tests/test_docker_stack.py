@@ -922,6 +922,8 @@ def test_entrypoint_seeds_the_web_chat_as_the_owner():
     assert 'ask chat-frontend "Chat platform: web or slack" web' in chat
     assert "ask webchat-public-url" in chat and '"${WEBCHAT_PUBLIC_URL:-}"' in chat
     assert 'write_owner_web_chat "$url"' in chat and "SETUP_CHAT_ARGS=(--chat web)" in chat
+    # the template's block names the web chat, so Slack is written over it
+    assert "SETUP_CHAT_ARGS=(--chat slack)" in chat
     assert "webchat-pair.token" in chat, "the role says how to read the token"
     web = _shell_fn(text, "write_owner_web_chat")
     assert 'run_as_owner python3 "$CODE_DIR/deploy/docker/chat_seed.py" web --public-url "$1"' in web
