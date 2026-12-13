@@ -615,3 +615,188 @@ def test_a_codex_chat_turn_keeps_view_image_and_names_the_image_verb(monkeypatch
     # the tool-less calls keep every tool off, the image viewer included
     import hosted_text
     assert "view_image" in hosted_text.CODEX_OFF
+
+
+
+
+# ── read-attachment: the parse runs as the resident ───────────────────
+# The verb is not mediated. It makes the provider's own mediated reads
+# (get-message or list-attachments, then download-attachment into the EA
+# state folder) and reads the file in its own process, so no parser runs
+# where the token is. The fake mediator below runs the real owner-side
+# handlers of those reads in this process, behind the real keep gate, and
+# fails the test if a parser runs while it does.
+
+def _read(*argv):
+    args = mail_actions.build_parser().parse_args(["read-attachment", *argv])
+    args._mediated = False
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = args.func(args)
+    return rc, json.loads(buf.getvalue())
+
+
+def _drop_files():
+    drop = Path(os.environ["EA_DIR"]) / "state" / mail_actions.READ_DROP
+    return sorted(str(p.relative_to(drop)) for p in drop.rglob("*")) if drop.exists() else []
+
+
+class _Mediator:
+    """The mediator for the resident's sub-calls. `marks` is what the
+    mail gate's filter puts on a get-message (sealed, kept_level); the
+    keep gate's precheck runs for real before each read."""
+
+    def __init__(self, run_id="room-run-1"):
+        self.calls, self.marks, self.owner, self.run_id = [], {}, False, run_id
+
+    def __call__(self, script, argv):
+        tool, verb = script[:-len(".py")], argv[0]
+        self.calls.append((tool, verb))
+        assert MM.is_safe(tool, verb), (tool, verb)
+        assert not MM.sanitize(tool, verb, list(argv)), MM.sanitize(tool, verb, list(argv))
+        refusal = mp.release_precheck(tool, verb, list(argv), self.run_id)
+        if refusal:
+            return 2, {"error": refusal}
+        buf = io.StringIO()
+        self.owner = True
+        try:
+            with redirect_stdout(buf):
+                if tool == "graph_actions":
+                    parsed = ga.build_parser().parse_args(argv)
+                    parsed.func(parsed)
+                else:
+                    raise AssertionError(f"no owner-side stub for {tool}")
+        finally:
+            self.owner = False
+        data = json.loads(buf.getvalue())
+        if verb == "get-message":
+            data.update(self.marks)
+        return 0, data
+
+
+@pytest.fixture
+def mediator(monkeypatch):
+    import doc_text
+    import pdf_utils
+    med = _Mediator()
+    msg = {"id": MID, "subject": "Visit", "conversationId": CONV, "hasAttachments": True,
+           "isDraft": False, "from": {"emailAddress": {"address": "pat@example.org"}},
+           "toRecipients": [], "ccRecipients": [], "receivedDateTime": "2026-11-06T16:00:00Z",
+           "body": {"contentType": "html", "content": HTML}}
+    blobs = {"AAMkATT4=": PDF, "AAMkATT5=": b"PK not a sheet"}
+    atts = OUTLOOK_ATTS + [{"id": "AAMkATT5=", "name": "budget.zip", "contentType": "application/zip",
+                            "size": 14, "isInline": False, "contentId": None}]
+    monkeypatch.setattr(ga.graph, "get_message_full", lambda mid: msg)
+    monkeypatch.setattr(ga.graph, "get_attachment_list", lambda mid: _meta(atts))
+    monkeypatch.setattr(ga.graph, "get_attachments", lambda mid: [dict(a) for a in atts])
+    monkeypatch.setattr(ga.graph, "graph_get", lambda ep, params=None, **kw: {
+        "contentBytes": base64.b64encode(blobs[ep.rsplit("/", 1)[1]]).decode()})
+    parsed = []
+
+    def guard(name, real):
+        def run(*a, **kw):
+            if med.owner:
+                raise AssertionError(f"{name} ran owner-side")
+            parsed.append(name)
+            return real(*a, **kw)
+        return run
+    for name in ("document_text", "docx_text", "xlsx_text", "pdf_text"):
+        monkeypatch.setattr(doc_text, name, guard(f"doc_text.{name}", getattr(doc_text, name)))
+    monkeypatch.setattr(pdf_utils, "extract_text_from_pdf", guard(
+        "pdf_utils", lambda data, max_pages=10: ("Engineer 1 | $20/h | 20 h/week\n" * 3, pdf_utils.OK)))
+    monkeypatch.setattr(mail_actions, "_tool_call", med)
+    med.parsed = parsed
+    return med
+
+
+def test_read_attachment_is_not_mediated_and_runs_where_it_is_called():
+    assert "read-attachment" not in MM.SAFE["mail_actions"]
+    assert "read-attachment" not in MM.GATED["mail_actions"]
+    assert "read-attachment" in mail_actions.LOCAL_VERBS
+    # Under mediation the entry point runs it here: a forward would refuse
+    # an unmediated verb before argparse answers --help.
+    env = dict(os.environ, EA_FORCE_MEDIATE="1")
+    r = __import__("subprocess").run(
+        [sys.executable, str(ROOT / "preprocessor" / "mail_actions.py"), "read-attachment", "--help"],
+        capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0 and "--attachment-id" in r.stdout, r.stderr
+
+
+def test_read_attachment_parses_as_the_resident_and_leaves_no_file(mediator):
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda", "--max-chars", "40")
+    assert rc == 0, out
+    assert mediator.calls == [("graph_actions", "get-message"), ("graph_actions", "download-attachment")]
+    # the parse ran here, after the owner-side handlers returned
+    assert mediator.parsed == ["doc_text.document_text", "doc_text.pdf_text", "pdf_utils"]
+    assert out["attachment"]["name"] == "agenda.pdf" and out["attachment"]["attachment_id"] == "AAMkATT4="
+    assert out["text"].startswith("# agenda.pdf (pdf)") and "--offset 40" in out["text"]
+    assert _drop_files() == []
+    # a file doc_text does not read: the error, and still no file left
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "budget")
+    assert rc == 1 and "doc_text reads" in out["error"] and _drop_files() == []
+    # an image goes to describe-attachment, and no match lists the files
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "site-photo")
+    assert rc == 1 and "describe-attachment" in out["error"]
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "minutes")
+    assert rc == 1 and out["error"] == "No attachment matched" and len(out["attachments"]) == 5
+
+
+def test_read_attachment_hands_out_no_text_in_sealed_mail(mediator):
+    mediator.marks = {"sealed": True}
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 0 and out["sealed"] is True and "text" not in out
+    assert out["attachment"]["name"] == "agenda.pdf" and out["attachment"]["size"] == 51000
+    assert mediator.calls == [("graph_actions", "get-message")] and mediator.parsed == []
+
+
+def test_read_attachment_refuses_the_files_of_kept_mail(mediator, monkeypatch):
+    # The lane reads the message below full: its files stay, nothing is fetched.
+    mediator.marks = {"kept_level": "Summary"}
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 1 and out["error"] == mp.FILES_REFUSAL and "text" not in out
+    assert mediator.calls == [("graph_actions", "get-message")] and mediator.parsed == []
+    # The keep gate refuses the download itself (files kept at every level).
+    mediator.marks, mediator.calls = {}, []
+    index = {"by_id": {MID: {"id": MID, "conversation_id": CONV, "keep_from_anthropic": "domain"}},
+             "by_conv": {CONV: [{"id": MID, "keep_from_anthropic": "domain"}]}, "by_key": {}}
+    monkeypatch.setattr(mp, "load_index", lambda: index)
+    monkeypatch.setattr(mp.remote_llm, "enforcing", lambda part="mail", cfg=None: True)
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 1 and out["error"] == mp.FILES_REFUSAL and "text" not in out
+    assert mediator.calls == [("graph_actions", "get-message"), ("graph_actions", "download-attachment")]
+    assert mediator.parsed == [] and _drop_files() == []
+
+
+def test_read_attachment_on_gmail_downloads_by_id_and_reads_here(monkeypatch):
+    import doc_text
+    calls = []
+
+    def tool(script, argv):
+        calls.append((script, list(argv)))
+        if argv[0] == "list-attachments":
+            return 0, {"message_id": "18c0ffee", "attachments": [
+                {"attachment_id": "ANGjdJ8", "filename": "notes.txt", "mime_type": "text/plain",
+                 "size": 11, "is_inline": False, "content_id": "", "is_image": False}]}
+        out = Path(argv[argv.index("--output") + 1])
+        out.write_text("Lab at 9.\n")
+        return 0, {"saved": str(out), "name": "notes.txt", "size": 10}
+    monkeypatch.setattr(mail_actions, "_tool_call", tool)
+    monkeypatch.setattr(mail_actions, "_gmail_account", lambda a: "pat@example.org")
+    rc, out = _read("--provider", "gmail", "--message-id", "18c0ffee", "--name", "notes")
+    assert rc == 0 and out["text"] == "# notes.txt\n\nLab at 9.\n"
+    assert [c[1][0] for c in calls] == ["list-attachments", "download-attachment"]
+    down = calls[1][1]
+    assert down[down.index("--email") + 1] == "pat@example.org"
+    assert down[down.index("--attachment-id") + 1] == "ANGjdJ8"
+    assert Path(down[down.index("--output") + 1]).parent.parent == \
+        doc_text.EA_DIR / "state" / mail_actions.READ_DROP
+    assert _drop_files() == []
+
+
+def test_read_attachment_never_runs_in_an_owner_process(monkeypatch):
+    import owner_trust
+    calls = []
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(mail_actions, "_tool_call", lambda *a: calls.append(a) or (0, {}))
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 1 and "runs as the resident" in out["error"] and calls == []
