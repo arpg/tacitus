@@ -1420,11 +1420,14 @@ it is shown.
 
 On a window 1200 px and wider the land repeats, each nearer copy
 mirrored (The app's side). A city's landmarks stand in the middle of its
-art (columns 280 to 430) and its edges hold only what reads the same
-mirrored: the range, low buildings, trees, water. So up to about
-2,400 px of Home's width the mirrored copies show no named thing; wider
-than that, the copies' outer parts begin to show a mirrored part of the
-skyline.
+art (columns 200 to 440) and its edges hold only what reads the same
+mirrored: the range, low buildings, trees, water. The landmark layers
+(`house`, `gold`, `door` and `smoke`) stand in the middle copy alone:
+the other copies keep those layers' outer columns only (the `sky-edge`
+mask in `app.js`) and hide a window that lies on a landmark (`sky-pane`),
+so past about 2,000 px of Home's width no landmark shows backwards or
+twice. The other layers (the range, the skyline, water, trees and the
+skyline's windows) repeat whole.
 
 **Where it never snows** (`data-snow="no"`: San Francisco, Los Angeles,
 Rome, Sydney, Brisbane and Singapore), the scene draws a report of snow
