@@ -99,14 +99,16 @@ def test_claims_keep_the_limit_and_the_length():
     assert len(long[0][0]) == rc.CLAIM_CHARS
 
 
-def test_the_check_applies_to_a_claude_or_codex_turn_in_a_project_room_only():
+def test_the_check_applies_to_a_claude_or_codex_turn_with_every_kind_in_a_project_room():
     assert rc.applies("project", harness="claude", enabled=True)
     assert rc.applies("project", harness="codex", enabled=True)
     assert not rc.applies("project", harness="local", enabled=True)       # the on-prem model
     assert not rc.applies("project", harness="", enabled=True)
     assert not rc.applies("project", harness="codex", enabled=False)
-    assert not rc.applies("tmp", harness="claude", enabled=True)
-    assert not rc.applies("", harness="codex", enabled=True)
+    # elsewhere it applies with the inability kind alone
+    assert rc.applies("tmp", harness="claude", enabled=True)
+    assert rc.applies("main", harness="codex", enabled=True)
+    assert rc.kinds_for("project") == rc.KINDS and rc.kinds_for("main") == ("inability",)
     # the harness of a turn: a Claude run, else the Codex arm's, else local
     assert rc.harness_of(claude=True, codex=False) == "claude"
     assert rc.harness_of(claude=True, codex=True) == "claude"            # Codex fell back to Claude
@@ -196,3 +198,14 @@ def test_a_codex_record_names_its_harness_and_its_token_cost():
     claude = rc.record(ts="t", room="r", thread_ts="t4", model="m", effort="", session="s",
                        check_result=c, turn_s=1, turn_total_usd=1.0)
     assert claude["harness"] == "claude" and "turn_units" not in claude
+
+
+def test_an_inability_claim_bounces_anywhere_and_a_conditional_does_not():
+    reply = ("I still can't open the spreadsheet. I have no tool that downloads an Outlook "
+             "attachment. The project is still open.")
+    c = rc.check(reply, [], rc.kinds_for("main"))
+    assert c["bounce"] and c["reasons"] == ["inability-claim"] and len(c["inability"]) == 2
+    assert c["ledger"] == [] and c["negative"] == []          # the room kinds stay off here
+    for fine in ("If you can't open it, tell me.", "She said she cannot open the file.",
+                 "I cannot send it: the Send button is yours."):
+        assert not rc.check(fine, [], ("inability",))["bounce"], fine

@@ -74,6 +74,14 @@ ea-bot has no route to any of these.
   alone, in the thread's keep-level terms (`mail_ask.py`, docs/remote-llm.md). It
   runs on its own thread (`ASYNC_VERBS`), and a cron lane's question about a kept
   thread is refused before it runs.
+  `read-attachment` is not in this set, so the mediator never parses a document.
+  It runs in the resident's own process (`mail_actions.LOCAL_VERBS`) and makes
+  the provider's mediated reads: `get-message` (Outlook; it lists the files and
+  carries `sealed` and `kept_level` in the lane's terms) or `list-attachments`
+  (Gmail), then `download-attachment` into a folder of its own under
+  `~/.ea/state/attachment-reads/`, staged and delivered like any download, where
+  the keep gate refuses a kept message's files. `doc_text.py` reads the file as
+  the resident, and the folder is removed. In sealed mail it fetches nothing.
 - Every mediated read's request carries the turn's model (`EA_TURN_MODEL`: `claude:<model>`,
   `codex` or `local`), which the release log counts as data. The resident writes it, so
   no check gates on it: the keep levels apply by lane (cron or not) and by message.
