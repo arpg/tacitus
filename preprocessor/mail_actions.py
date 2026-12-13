@@ -658,7 +658,10 @@ def cmd_read_attachment(args) -> int:
         path = Path(tmp) / name
         path.write_bytes(data)
         try:
-            text = doc_text.document_text(path)
+            # The verb runs where the token is: it reads nothing from the
+            # resident's space, so a PDF is not looked up in its
+            # letter-builds log (doc_text.pdf_text).
+            text = doc_text.document_text(path, builds=False)
         except Exception as e:  # DocError (a type it does not read), a damaged file
             out["error"] = str(e)[:300]
             print(json.dumps(out, indent=2))

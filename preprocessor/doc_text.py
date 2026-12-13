@@ -324,25 +324,29 @@ def letter_source(data: bytes) -> Path | None:
     return None
 
 
-def pdf_text(path: Path) -> str:
+def pdf_text(path: Path, *, builds: bool = True) -> str:
+    """The PDF's text. With `builds`, a PDF compile_letter.py built names
+    its .tex source (letter_source). An owner process passes False:
+    letter-builds.jsonl is in the resident's space, and a row there would
+    make the owner test whether a path it names exists."""
     import pdf_utils
     data = path.read_bytes()
     text, status = pdf_utils.extract_text_from_pdf(data, max_pages=200)
     if status != pdf_utils.OK:
         raise DocError(f"{path.name}: no text ({status})")
-    tex = letter_source(data)
+    tex = letter_source(data) if builds else None
     built = f"Built by compile_letter.py from {tex}; edit that file and compile again.\n\n" if tex else ""
     return f"# {path.name} (pdf)\n\n{built}{text}"
 
 
-def document_text(path: Path, tracked: bool = False) -> str:
+def document_text(path: Path, tracked: bool = False, *, builds: bool = True) -> str:
     suffix = path.suffix.lower()
     if suffix == ".docx":
         return docx_text(path, tracked)
     if suffix in SHEET_SUFFIXES:
         return xlsx_text(path)
     if suffix == ".pdf":
-        return pdf_text(path)
+        return pdf_text(path, builds=builds)
     if suffix in TEXT_SUFFIXES:
         return f"# {path.name}\n\n" + path.read_text(encoding="utf-8", errors="replace")
     raise DocError(f"{path.name}: doc_text reads .docx, .xlsx, .pdf and text files, not {suffix or 'this type'}; "

@@ -630,7 +630,8 @@ def test_read_attachment_fetches_a_document_and_returns_its_text(outlook, monkey
     import doc_text
     seen = []
 
-    def text_of(path, tracked=False):
+    def text_of(path, tracked=False, builds=True):
+        assert builds is False
         seen.append((path.name, path.read_bytes()))
         return "Engineer 1 | $20/h | 20 h/week\n" * 3
     monkeypatch.setattr(doc_text, "document_text", text_of)
@@ -643,6 +644,22 @@ def test_read_attachment_fetches_a_document_and_returns_its_text(outlook, monkey
     assert rc == 1 and "describe-attachment" in out["error"]
     rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "budget")
     assert rc == 1 and out["error"] == "No attachment matched" and len(out["attachments"]) == 4
+
+
+def test_read_attachment_reads_nothing_from_the_resident_space(outlook, monkeypatch):
+    # The verb runs owner-side: a PDF's text comes back without a look at
+    # the resident's letter-builds log, whose rows name paths.
+    import doc_text
+    import pdf_utils
+
+    def no_builds(data):
+        raise AssertionError("letter-builds.jsonl read owner-side")
+    monkeypatch.setattr(doc_text, "letter_source", no_builds)
+    monkeypatch.setattr(pdf_utils, "extract_text_from_pdf",
+                        lambda data, max_pages=10: ("Agenda: 9:00 lab tour", pdf_utils.OK))
+    monkeypatch.setattr(mail_images, "sealed", lambda cfg=None: False)
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 0 and "Agenda: 9:00 lab tour" in out["text"] and "compile_letter" not in out["text"]
 
 
 def test_read_attachment_hands_out_no_text_in_sealed_mail(outlook, monkeypatch):
