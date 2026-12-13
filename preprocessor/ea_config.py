@@ -506,6 +506,9 @@ HOSTED_MODELS = {
               "arm": "codex", "names": ("codex", "gpt"),
               "tasks": ("tagging", "digests", "briefing", "audit", "scheduling", "chat",
                         "thread_state", "review")},
+    "antigravity": {"name": "Antigravity", "harness": "antigravity", "tier": "antigravity",
+                    "tiers": ("antigravity",), "arm": "antigravity",
+                    "names": ("antigravity", "agy"), "tasks": ("chat", "scheduling")},
 }
 HOSTED_BASE = next(iter(HOSTED_MODELS))
 # Which hosted model a task uses when it runs hosted (by its value or by

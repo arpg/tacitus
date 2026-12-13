@@ -377,8 +377,8 @@ def test_the_block_goes_into_both_prompts_and_the_footer_after_the_reply_check()
     draft_journal = turn.index("# Draft-events journal", cont)
     assert "prompt = prompt + \"\\n\\n\" + scan_block" in turn[cont:draft_journal]
     check, footer = turn.index("reply check skipped"), turn.index("_rs.footer(missing")
-    style, usage = (turn.index("strip_em_dashes as _strip_em"),
-                    turn.index("response = codex_notice + response + usage_footer"))
+    style = turn.index("strip_em_dashes as _strip_em")
+    usage = turn.index("response = hosted_notice + response + usage_footer")
     assert check < footer < style < usage
 
 

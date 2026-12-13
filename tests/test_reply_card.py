@@ -1584,7 +1584,8 @@ def test_the_turn_s_own_end_the_send_card_and_the_tick_are_wired():
     checks the turns. No timer decides an outcome."""
     start = BOT_SRC.index("def handle_message_async(")
     hm = BOT_SRC[start:BOT_SRC.index('@app.event("message")', start)]
-    for how in ('turn_end = "done"', 'turn_end = "stopped"', 'turn_end = "timeout"', 'turn_end = "error"'):
+    for how in ('turn_end = "error" if hosted_failed else "done"', 'turn_end = "stopped"',
+                'turn_end = "timeout"', 'turn_end = "error"\n'):
         assert hm.count(how) == 1, how
     fin = hm[hm.rindex("    finally:"):]
     assert "_reply_turn_ended(msg_ts, turn_end, run_drafts)" in fin

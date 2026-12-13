@@ -24,8 +24,8 @@ import remote_llm as rl  # noqa: E402
 from plain_words import JARGON  # noqa: E402
 import bot_source  # noqa: E402  (the bot's source, its parts included)
 
-NOTE = ("Your own model does not hold up in conversation yet. Talking with you and "
-        "finding meeting times stay on Claude or Codex for now.")
+NOTE = ("Your own model does not hold up in conversation yet. Chat and meeting scheduling "
+        "use the hosted provider you select.")
 EMPTY_KEEP = {"domains": [], "addresses": [], "admissions": False}
 KEEP = {"domains": ["contractor.example.com"], "addresses": [], "admissions": True}
 CHAT_LANES = ("main", "dm", "room", "sched-channel", "proactive")

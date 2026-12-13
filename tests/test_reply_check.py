@@ -110,10 +110,16 @@ def test_the_check_applies_to_a_claude_or_codex_turn_with_every_kind_in_a_projec
     assert rc.applies("main", harness="codex", enabled=True)
     assert rc.kinds_for("project") == rc.KINDS and rc.kinds_for("main") == ("inability",)
     # the harness of a turn: a Claude run, else the Codex arm's, else local
-    assert rc.harness_of(claude=True, codex=False) == "claude"
-    assert rc.harness_of(claude=True, codex=True) == "claude"            # Codex fell back to Claude
-    assert rc.harness_of(claude=False, codex=True) == "codex"
-    assert rc.harness_of(claude=False, codex=False) == "local"
+    assert rc.harness_of(claude=True) == "claude"
+    assert rc.harness_of(claude=True, hosted="codex") == "claude"        # Codex fell back to Claude
+    assert rc.harness_of(claude=False, hosted="codex") == "codex"
+    assert rc.harness_of(claude=False) == "local"
+    assert rc.harness_of(claude=False, hosted="antigravity") == "antigravity"
+    # Antigravity gets what Codex gets: every kind in a project room, the
+    # inability kind elsewhere
+    assert rc.applies("project", harness="antigravity", enabled=True)
+    assert rc.applies("main", harness="antigravity", enabled=True)
+    assert not rc.applies("main", harness="local", enabled=True)
 
 
 def _codex_row(cmd):
