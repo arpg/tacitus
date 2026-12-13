@@ -327,37 +327,6 @@ def test_each_scheduled_job_keeps_its_own_level_and_the_self_test_its_switch(ctx
     assert "scheduled:nightly-eval" in {c.id for c in L.src_scheduled(ctx)}
 
 
-def test_only_the_bot_or_its_intake_stopping_leaves_home_out_of_date(ctx):
-    _runs(ctx, {"intake-check": "boom", "nightly-eval": "1 of 19 failed"})
-    sentinel(ctx, [{"check": "service_active", "ok": False, "detail": "inactive"},
-                   {"check": "briefing_posted", "ok": False, "detail": "none today"}])
-    got = {c.id: c.public().get("stale", False) for c in L.conditions(ctx, [("s", L.src_sentinel),
-                                                                           ("r", L.src_scheduled)])}
-    assert got == {"sentinel:service_active": True, "sentinel:briefing_posted": False,
-                   "scheduled:intake-check": True, "scheduled:nightly-eval": False}
-
-
-def test_home_says_what_is_wrong_and_out_of_date_only_when_it_is():
-    import home_screen as H
-    red = {"level": "problem", "conditions": [
-        {"id": "sentinel:ea_bot_login", "level": "problem", "title": "Claude sign-in needs you"},
-        {"id": "scheduled:nightly-eval", "level": "warn", "title": "A scheduled job keeps failing"}]}
-    assert H.light_words(red) == ("problem", "Claude sign-in needs you", False)
-    ld = {"lead": "problem", "what": "Claude sign-in needs you"}
-    assert H._line_problem(ld, {}, "facts", "k")[0] == "Claude sign-in needs you."
-    stale = {"lead": "problem", "what": "Tacitus stopped", "stale": True}
-    assert H._line_problem(stale, {}, "facts", "k")[0] == "Tacitus stopped. This page may be out of date."
-    two = {"level": "problem", "conditions": [
-        {"id": "sentinel:service_active", "level": "problem", "title": "Tacitus stopped", "stale": True},
-        {"id": "boundary", "level": "problem", "title": "A safety check failed"}]}
-    assert H.light_words(two) == ("problem", "2 things need a look", True)
-    assert H._line_problem({"lead": "problem", "what": "2 things need a look", "stale": True}, {}, "facts", "k") == [
-        "2 things need a look. This page may be out of date.",
-        "On Tacitus's side: 2 things need a look. This page may be out of date."]
-    # a failing self-test is yellow: no red lead at all
-    assert H.light_words({"level": "warn", "conditions": [red["conditions"][1]]}) == ("warn", "", False)
-
-
 def test_the_sentinel_keeps_one_breaker_outage_one_alert(tmp_path, monkeypatch):
     """The kind of an open breaker's last error changes from probe to probe
     in one outage; the fingerprint keeps its services alone, so the same

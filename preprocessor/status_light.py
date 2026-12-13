@@ -152,8 +152,6 @@ class Condition:
     action: dict | None = None
     notice: int | None = None
     grace_s: float = 0.0
-    # True when the condition makes Home out of date (STALE_HOME).
-    stale: bool = False
 
     def public(self) -> dict:
         out = {"id": self.id, "level": self.level, "title": self.title, "line": self.line,
@@ -162,16 +160,7 @@ class Condition:
             out["until"] = self.until
         if self.action:
             out["action"] = dict(self.action)
-        if self.stale:
-            out["stale"] = True
         return out
-
-
-# The conditions that leave Home out of date: Tacitus not running, its
-# schedule stopped, or no new mail read (signed out, the mail helper down,
-# the intake check failing). Any other problem leaves Home as true as it was.
-STALE_HOME = frozenset({"sentinel:service_active", "sentinel:cron_heartbeat", "sentinel:mail_sign_in",
-                        "sentinel:mail_mediator", "scheduled:intake-check"})
 
 
 @dataclass
@@ -834,8 +823,6 @@ def conditions(ctx: Ctx, sources=None) -> list[Condition]:
                                  f"{_brand.product()} could not read one of its own checks.",
                                  NEEDS_A_LOOK, "",
                                  f"The {name} source failed: {type(e).__name__}."))
-    for c in out:
-        c.stale = c.stale or c.id in STALE_HOME
     return out
 
 

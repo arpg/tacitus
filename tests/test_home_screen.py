@@ -1,13 +1,13 @@
-"""The web chat's Home at the bot (preprocessor/home_screen.py, docs/webchat.md,
-Home): what is left and in what order, what got done and by whom, the
-calendar's next gap, travel and vacation, what changed since the last
-visit, the greeting (the templates, the owner's model and its checks, the
-quiet line), the vote on it, the check-ins, the `home` event, the routes,
-the Settings page, and the briefing handed to Home instead of a post.
-Made-up data only (tests/home_fixtures.py)."""
+"""The web chat's Today at the bot (preprocessor/home_screen.py, docs/webchat.md,
+Today): the one list in the ranking's order, each row's reason, the count
+line, what he put off himself, what got done and by whom, the calendar, the
+sky's reading of travel and vacation, This week's measured facts, the `home`
+event, the routes, the Settings page, and the briefing handed to Home
+instead of a post. Made-up data only (tests/home_fixtures.py)."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 import types
 from datetime import datetime, timedelta
@@ -112,14 +112,12 @@ def test_a_sent_draft_is_the_owners_answer_not_another_draft():
 
 def test_a_draft_that_waits_for_send_counts_once_left_for_you():
     """A draft Tacitus made is left for the owner until he sends it: its
-    Send card is a request item, never a Drafted line under So far today
-    as well, and the ring counts it once."""
+    Send card is a request item, never a Drafted line under Done today as
+    well."""
     p = F.payload()
     waiting = [x for x in p["left"] if x["kind"] == "request" and x["title"] == "Re: Lab budget"]
     assert len(waiting) == 1
     assert not [d for d in p["done"] if d["title"] == "Re: Lab budget" or d["kind"] == "drafted"]
-    assert (p["tally"]["done"], p["tally"]["left"]) == (len(p["done"]), len(p["left"]))
-    assert not [x for x in p["since"]["lines"] if "drafted" in x["text"]]
 
 
 def test_yesterdays_closures_are_not_today():
@@ -129,58 +127,136 @@ def test_yesterdays_closures_are_not_today():
     assert H.done(src) == []
 
 
-# ── the calendar ─────────────────────────────────────────────────────
+# ── the one list ─────────────────────────────────────────────────────
 
-def test_the_next_gap_and_what_fits_in_it():
+def test_the_one_list_is_the_ranking_with_what_is_still_open_at_its_tail():
+    """Today lists everything that waits, in _left_all's order; what is
+    still open with no change since he saw it is the tail of the same list,
+    in the same order, never a fold that hides it."""
+    src = F.sources()
+    ranked = [x["id"] for x in H._left_all(src)]
+    p = H.build(src)
+    assert [x["ref"] for x in p["left"]] == ranked
+    # a quiet item moves to the tail, the rest keep the ranking's order
+    src = F.sources()
+    import item_change
+    src.showings, src.events = {}, {}
+    quiet = {"reply:response-r1"}
+    orig = H.seen_as
+    try:
+        H.seen_as = lambda s, x: "quiet" if x["id"] in quiet else "new"
+        p = H.build(src)
+    finally:
+        H.seen_as = orig
+    refs = [x["ref"] for x in p["left"]]
+    assert refs[-1] == "reply:response-r1" and refs[:-1] == [r for r in ranked if r not in quiet]
+    assert p["left"][-1]["why"] == "No change since you saw it" and p["left"][-1]["why_kind"] == "quiet"
+    assert item_change  # the record Still open reads
+
+
+def test_his_own_later_stays_off_the_list_until_its_hold_ends():
+    import ledger
+    src = F.sources()
+    row = src.rows["response-r2"]
+    row["metadata"] = json.dumps({"hold": {"at": "2026-01-01T00:00:00Z", "until": "2099-01-01"}})
+    orig = ledger.is_held
+    try:
+        ledger.is_held = lambda r, today: r.get("id") == "response-r2"
+        p = H.build(src)
+    finally:
+        ledger.is_held = orig
+    assert "Data access form" not in [x["title"] for x in p["left"]]
+    assert [x["title"] for x in p["held"]] == ["Needs response: Data access form"]  # made from its row alone
+
+
+@pytest.mark.parametrize("state", ["evening", "travel", "vacation"])
+def test_nothing_is_held_back_by_the_hour_a_trip_or_a_vacation(state):
+    """After work, on a trip and on a vacation the list is the day's one
+    list: the code holds nothing back for later."""
+    day = [x["ref"] for x in F.payload("normal")["left"]]
+    p = F.payload(state)
+    assert [x["ref"] for x in p["left"]] == day
+    assert p["held"] == []
+
+
+GONE = ("greeting", "facts", "mode", "tally", "heads", "fold", "next", "tomorrow", "evening", "since",
+        "question", "clear", "unchecked", "light", "shape")
+
+
+def test_the_parts_that_decided_for_him_are_gone_and_nothing_reads_them():
     p = F.payload()
-    assert p["next"]["line"] == ("You have 50 minutes before your 2:00. "
-                                 "That is enough for the first 5 things on your list.")
-    assert p["next"]["event"]["title"] == "Seminar" and p["next"]["fits"] == 5
+    assert set(p) == {"as_of", "stale_after", "date", "day", "heading", "left", "held", "done", "calendar",
+                      "reports", "sky", "commute"}
+    assert not set(GONE) & set(p)
+    src = (REPO / "preprocessor" / "home_screen.py").read_text()
+    for name in ("def leads(", "def next_gap(", "def evening(", "def for_now(", "def since(", "def greeting_prompt(",
+                 "def fold(", "def clear(", "def tomorrow(", "def question(", "def vote(", "def _greet("):
+        assert name not in src, name
+    app = (REPO / "botcore" / "botcore" / "chat" / "webui" / "app.js").read_text()
+    for field in GONE + ("voted",):
+        assert not re.search(rf"\bx\.{field}\b|S\.home\.{field}\b", app), field
+    assert "/home/vote" not in app and "Open the first one" not in app and "done so far" not in app
 
 
-def test_in_a_meeting_the_gap_after_it_and_with_nothing_left_the_first_event_tomorrow():
+def test_the_heading_is_one_count_line_built_in_code():
     src = F.sources()
-    src.now = F.at(14, 20)
-    gap = H.next_gap(src, H.events(src), H.left(src))
-    assert gap["line"] == "You are busy until 3:00. After that your day is open."
-    src.now = F.at(15, 30)
-    gap = H.next_gap(src, H.events(src), H.left(src))
-    assert gap["line"] == "Nothing else is on your calendar today. Tomorrow starts at 9:30."
-    src.briefing["tomorrows_events"] = []
-    assert H.next_gap(src, H.events(src), [])["line"] == "Nothing else is on your calendar today."
+    assert H.build(src)["heading"] == "6 things."
+    src.briefing["today_top"][0]["title"] = f"Due {(TODAY - timedelta(days=2)).isoformat()}: Send the workshop review"
+    src.briefing["today_top"][1]["title"] = f"Due {TODAY.isoformat()}: Send the slides to the committee"
+    assert H.build(src)["heading"] == "6 things. 1 due today, 1 overdue."
+    assert H.heading(src, []) == "Nothing waits for you."
+    assert H.heading(src, [{"urgency": "calm", "due": None}]) == "1 thing."
 
 
-def test_back_to_back_meetings_are_one_busy_stretch_and_the_gap_is_the_one_after_it():
+def _why(**x) -> tuple[str, str]:
+    return H.reason(F.sources(), {"kind": "item", "urgency": "calm", "due": None, "label": "To do", **x})
+
+
+def test_each_row_says_the_plain_reason_it_sits_where_it_does():
     src = F.sources()
-    src.now = F.at(11, 40)
-    src.briefing["todays_events"] = [F.event("Review", F.at(11, 30), F.at(12, 0)),
-                                     F.event("Lunch talk", F.at(12, 0), F.at(13, 0)),
-                                     F.event("Office hours", F.at(13, 5), F.at(13, 30)),
-                                     F.event("Seminar", F.at(14, 20), F.at(15, 0))]
-    gap = H.next_gap(src, H.events(src), H.left(src))
-    assert gap["line"].startswith("You are busy until 1:30. Then you have 50 minutes before your 2:20.")
-    assert gap["minutes"] == 50 and "have 0 minutes" not in gap["line"]
+    today = datetime.fromtimestamp(src.now, F.ZONE).date()
+    end = lambda d: datetime.combine(d, datetime.max.time(), F.ZONE).timestamp()  # noqa: E731
+    assert _why(urgency="overdue", due=end(today - timedelta(days=2))) == ("Overdue 2 days", "overdue")
+    assert _why(urgency="overdue", due=end(today - timedelta(days=1))) == ("Overdue 1 day", "overdue")
+    assert _why(urgency="soon", due=end(today)) == ("Due today", "due")
+    assert _why(urgency="soon", due=end(today + timedelta(days=1))) == ("Due tomorrow", "due")
+    assert _why(kind="request", urgency="soon", due=end(today), _why="starts") == ("Starts today", "due")
+    assert _why(kind="request", urgency="soon", due=end(today), _why="expires") == ("Expires today", "due")
+    assert _why(kind="request") == ("A card waits for your tap", "tap")
+    assert _why(kind="proposal") == ("Looks done? Yes or no", "check")
+    assert _why(kind="question") == ("Waits on your answer", "answer")
+    assert _why(kind="conversation") == ("Waits on your answer in chat", "answer")
+    assert _why(kind="room") == ("A new project with no room", "room")
+    assert _why(kind="reply", _age=6) == ("Waiting 6 days", "waiting")
+    assert _why(kind="reply", _age=6, _vip=True) == ("From someone on your list, waiting 6 days", "waiting")
+    assert _why() == ("On today's briefing", "listed")
+    assert _why(label="Can wait") == ("Can wait", "listed")
+    assert _why(_seen="quiet", urgency="overdue") == ("No change since you saw it", "quiet")
+    assert _why(kind="conversation", _stale=True) == ("Quiet for a week", "stale")
+    # on the made-up day, each row's reason in the list's order
+    assert [x["why"] for x in F.payload()["left"]] == [
+        "Due tomorrow", "Waiting 4 days", "Due tomorrow", "A card waits for your tap", "Waiting 2 days",
+        "On today's briefing"]
+    for x in F.payload()["left"]:
+        plain(x["why"])
 
 
-def test_a_long_gap_is_nothing_until_and_after_midnight_it_is_late():
+def test_a_reply_from_someone_on_the_vip_list_says_so():
     src = F.sources()
-    src.now = F.at(8, 0)
-    src.briefing["todays_events"] = src.briefing["todays_events"][1:]  # the 2:00 alone
-    gap = H.next_gap(src, H.events(src), H.left(src))
-    assert gap["line"] == "Nothing is on your calendar until your 2:00. That is enough for everything on your list."
-    src.now = F.at(0, 14)
-    assert H.part_of_day(src) == "night"
-    assert H.next_gap(src, H.events(src), H.left(src))["line"] == "It is late. Your calendar starts at 2:00."
-    assert [H.part_of_day(H.Sources(now=F.at(h), zone=F.ZONE)) for h in (3, 4, 11, 12, 16, 17, 21, 22)] == [
-        "night", "morning", "morning", "afternoon", "afternoon", "evening", "evening", "night"]
+    src.replies[0]["from"] = "sam.rivera@example.org"
+    src.vips = frozenset({"sam.rivera@example.org"})
+    got = {x["ref"]: x["why"] for x in H.build(src)["left"]}
+    assert got["reply:response-r1"] == "From someone on your list, waiting 2 days"
 
 
-def test_a_declined_or_free_event_leaves_the_gap_open():
+def test_the_briefing_text_is_on_today_only_where_it_goes_to_home_alone():
     src = F.sources()
-    src.briefing["todays_events"][1]["responseStatus"] = {"response": "declined"}
-    gap = H.next_gap(src, H.events(src), H.left(src))
-    assert "2:00" not in gap["line"]
+    assert H.build(src)["reports"] == []  # it is in chat
+    src.briefing_place = "home"
+    assert [r["title"] for r in H.build(src)["reports"]] == ["This morning's briefing"]
 
+
+# ── the calendar ─────────────────────────────────────────────────────
 
 def test_an_evening_event_is_on_its_own_day_whatever_the_briefing_said():
     src = F.sources()
@@ -189,22 +265,16 @@ def test_an_evening_event_is_on_its_own_day_whatever_the_briefing_said():
     assert "Dinner" in [e["title"] for e in H.build(src)["calendar"]]
 
 
-# ── travel and vacation ──────────────────────────────────────────────
-
-def test_a_vacation_block_shows_only_what_is_on_fire():
-    p = F.payload("vacation")
-    assert p["mode"]["kind"] == "vacation" and p["mode"]["until"] == (TODAY + timedelta(days=3)).isoformat()
-    assert p["left"] == [] and len(p["held"]) == 6 and p["tally"]["left"] == 0
-    assert p["mode"]["line"].startswith("You are off until ") and p["next"] is None
-    assert p["greeting"]["text"] in ("Nothing is on fire. Go enjoy your time off.",
-                                     "Nothing is on fire. Close the app and go.")
-    src = F.sources("vacation")
-    src.briefing["today_top"][0]["title"] = f"Due {(TODAY - timedelta(days=1)).isoformat()}: Send the workshop review"
+def test_today_goes_out_of_date_at_midnight_or_an_events_edge():
+    src = F.sources()
     p = H.build(src)
-    assert [x["title"] for x in p["left"]] == ["Send the workshop review"]
-    assert p["mode"]["line"].startswith("You are off until ")
-    assert p["greeting"]["plain"]  # something overdue: the plain line
+    assert p["stale_after"] == F.at(14, 0)  # the Seminar starts
+    src.briefing["todays_events"] = []
+    src.briefing["tomorrows_events"] = []
+    assert H.build(src)["stale_after"] == F.at(0, 0, 1)
 
+
+# ── the sky's own reading of the day (mode) ──────────────────────────
 
 def test_out_of_office_with_no_word_is_a_vacation_and_a_conference_is_travel():
     src = F.sources()
@@ -217,14 +287,6 @@ def test_out_of_office_with_no_word_is_a_vacation_and_a_conference_is_travel():
     assert H.mode(src, H.events(src))["kind"] == "normal"
 
 
-def test_travel_shows_what_cannot_wait_until_the_owner_is_back():
-    p = F.payload("travel")
-    assert (p["mode"]["kind"], p["mode"]["why"]) == ("travel", "travel mode")
-    assert [x["title"] for x in p["left"]] == ["Re: Lab budget", "Send the workshop review"]
-    assert len(p["held"]) == 4
-    assert "Only what cannot wait shows here." in p["mode"]["line"] and "4 other things" in p["mode"]["line"]
-
-
 def test_a_phone_in_another_time_zone_is_travel_and_an_old_trip_is_over():
     src = F.sources()
     src.device_zone = "Asia/Tokyo"
@@ -235,51 +297,9 @@ def test_a_phone_in_another_time_zone_is_travel_and_an_old_trip_is_over():
     assert H.mode(src, H.events(src))["kind"] == "normal"
 
 
-# ── since the last visit ─────────────────────────────────────────────
-
-def test_since_counts_from_the_visit_before_and_links_where_it_can():
-    p = F.payload()
-    lines = [x["text"] for x in p["since"]["lines"]]
-    assert lines == ["2 new cards to tap.", "Tacitus closed 1 item.",
-                     "You finished 3 things.", "1 conversation has a new answer."]
-    assert p["since"]["lines"][0]["href"] == "#/dm/tw41/w41"
-    src = F.sources()
-    src.checkin = {}
-    assert H.build(src)["since"] is None
-    src.checkin = {"prev": src.now - 3600}
-    src.reports = [{"kind": "afternoon-catchup", "text": "x", "at": src.now - 600}]
-    assert {"text": f"Your afternoon update came in at {H.clock(src.now - 600, F.ZONE)}.",
-            "href": "#/home/afternoon-catchup"} in H.build(src)["since"]["lines"]
-
+# ── This week (Settings): the measured facts Today no longer says ─────
 
 WEEK_LINE = "Last week 3 of 4 finished items closed without you having to tell Tacitus, and 1 came back."
-
-
-def test_the_first_visit_of_a_week_leads_with_last_weeks_closing_line():
-    src = F.sources()
-    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4}
-    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-    got = H.build(src)["since"]
-    assert got["lines"][0] == {"text": WEEK_LINE} and ["week_finished", 4] in got["says"]
-    plain(WEEK_LINE)
-    # a later visit the same week: the line has been seen
-    src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
-    assert WEEK_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
-    # last week's drafts nobody asked for follow the closing line
-    src = F.sources()
-    drafts = "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."
-    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
-                "drafts": {"made": 5, "sent": 3, "dropped": 2, "open": 0}, "drafts_line": drafts}
-    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-    got = H.build(src)["since"]
-    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": drafts}] and ["week_unasked", 5] in got["says"]
-    plain(drafts)
-    # nothing finished last week: no line, and with nothing else new, no card
-    src = F.sources()
-    src.requests, src.closed, src.recent, src.reports = {}, [], [], []
-    src.week = {"week": "2026-W01", "line": "", "finished": 0}
-    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-    assert H.build(src)["since"] is None
 
 
 def _scratch_history(rows: list[tuple[str, str, str]]):
@@ -304,11 +324,18 @@ def _scratch_history(rows: list[tuple[str, str, str]]):
     return conn
 
 
-def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch):
+def _no_patterns(monkeypatch):
+    import home_insight
+    monkeypatch.setattr(home_insight, "load", lambda now, owner_signals=frozenset(): None)
+
+
+def test_this_week_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch):
     import closure_scorecard
+    import reply_check_report
     from datetime import timezone
-    begun = H.week_began(F.sources())
-    ts = datetime.fromtimestamp(begun - 6 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _no_patterns(monkeypatch)
+    week_began = datetime.combine(TODAY - timedelta(days=TODAY.weekday()), datetime.min.time(), F.ZONE).timestamp()
+    ts = datetime.fromtimestamp(week_began - 6 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = _scratch_history([("a", "user_archived", ts), ("b", "user_stated", ts)])
     opened = []
 
@@ -323,93 +350,43 @@ def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch)
     monkeypatch.setattr(closure_scorecard, "_open_ledger", lambda: opened.append(1) or Kept())
     monkeypatch.setattr(closure_scorecard, "read_missed", lambda path=None: [])
     monkeypatch.setattr(closure_scorecard, "unasked_week", lambda today, zone: {})
-
-    def first_of_week(tz):
-        src = F.sources()
-        src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-        return src
-    fe, home = _home(sources=first_of_week)
-    src = home.sources("")
-    home.week_line(src)
-    assert src.week["line"] == "Last week 1 of 2 finished items closed without you having to tell Tacitus."
-    assert fe.store.meta[H.WEEK_STATE]["week"] == src.week["week"] and opened == [1]
-    again = home.sources("")
-    home.week_line(again)
-    assert again.week == src.week and opened == [1]       # kept in Home's store: read once a week
-    later = F.sources()
-    later.checkin = {"prev": H.week_began(later) + 60, "last": later.now}
-    home.week_line(later)
-    assert later.week == {} and opened == [1]
+    monkeypatch.setattr(reply_check_report, "week_line", lambda **kw: {"line": "", "checks": 0})
+    import user_tz
+    monkeypatch.setattr(user_tz, "zone", lambda: F.ZONE)
+    fe, home = _home(clock=lambda: datetime.now(F.ZONE).timestamp())
+    got = home.week()
+    assert got["lines"] == ["Last week 1 of 2 finished items closed without you having to tell Tacitus."]
+    assert opened == [1] and fe.store.meta[H.WEEK_STATE]["line"] == got["lines"][0]
+    assert home.week() == got and opened == [1]  # kept in Home's store: read once a week
+    plain(got["lines"][0])
 
 
 SYNC_LINE = ("Last week the check that closes items you archive tried a lighter way to read your inbox "
              "on 670 runs. It disagreed with the full way 2 times, on 1 item. It used 1,344 mailbox "
              "requests where the full way used 20,832.")
-
-
-def test_the_archive_check_line_comes_once_a_week_with_its_disagreements():
-    src = F.sources()
-    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
-                "sync": {"line": SYNC_LINE, "runs": 672, "compared": 670, "disagreed": 2, "rows": 1}}
-    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-    got = H.build(src)["since"]
-    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": SYNC_LINE}]
-    assert ["week_sync", 2] in got["says"]
-    plain(SYNC_LINE)
-    # the check compared nothing (its per-row way): no line
-    src.week["sync"] = {"line": "", "runs": 0, "compared": 0, "disagreed": 0, "rows": 0}
-    assert SYNC_LINE not in [x["text"] for x in H.build(src)["since"]["lines"]]
-    # a later visit the same week: seen
-    src.week["sync"] = {"line": SYNC_LINE, "disagreed": 2}
-    src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
-    assert SYNC_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
-
-
 CHECK_LINE = ("Last week Tacitus double-checked 3 of 20 replies in your project rooms and changed 2 of "
               "them after a fresh look. The checks were 4% of what the chat cost.")
+DRAFTS_LINE = "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."
 
 
-def test_the_reply_check_line_follows_the_closing_line_once_a_week(monkeypatch):
-    src = F.sources()
-    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
-                "checks": {"week": "2026-W01", "line": CHECK_LINE, "checks": 3, "catches": 2, "cost_share": 0.04}}
-    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-    got = H.build(src)["since"]
-    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": CHECK_LINE}]
-    assert ["week_checks", 3] in got["says"]
-    plain(CHECK_LINE)
-    # nothing finished but the check ran: its line alone
-    src.week = {"week": "2026-W01", "line": "", "finished": 0, "checks": {"line": CHECK_LINE, "checks": 3}}
-    assert H.build(src)["since"]["lines"][0] == {"text": CHECK_LINE}
-    # the check ran on nothing: no line
-    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4, "checks": {"line": "", "checks": 0}}
-    assert CHECK_LINE not in [x["text"] for x in H.build(src)["since"]["lines"]]
-    # a later visit the same week: seen
-    src.week["checks"] = {"line": CHECK_LINE, "checks": 3}
-    src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
-    assert CHECK_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
-
-    # Home builds it with the closing line and keeps both in its store
+def test_this_week_shows_each_weekly_line_in_its_order(monkeypatch):
     import closure_scorecard
     import reply_check_report
-    monkeypatch.setattr(closure_scorecard, "week_line",
-                        lambda **kw: {"week": "2026-W01", "line": WEEK_LINE, "finished": 4})
-    asked = []
-    monkeypatch.setattr(reply_check_report, "week_line",
-                        lambda **kw: asked.append(kw) or {"week": "2026-W01", "line": CHECK_LINE, "checks": 3})
-    fe, home = _home()
-    fresh = F.sources()
-    fresh.checkin = {"prev": H.week_began(fresh) - 3600, "last": fresh.now}
-    home.week_line(fresh)
-    assert fresh.week["checks"]["line"] == CHECK_LINE and len(asked) == 1
-    assert fe.store.meta[H.WEEK_STATE]["checks"]["checks"] == 3
+    import user_tz
+    _no_patterns(monkeypatch)
+    monkeypatch.setattr(user_tz, "zone", lambda: F.ZONE)
+    monkeypatch.setattr(closure_scorecard, "week_line", lambda **kw: {
+        "week": closure_scorecard.week_of(TODAY - timedelta(days=7)), "line": WEEK_LINE, "finished": 4,
+        "drafts_line": DRAFTS_LINE, "sync": {"line": SYNC_LINE, "disagreed": 2}})
+    monkeypatch.setattr(reply_check_report, "week_line", lambda **kw: {"line": CHECK_LINE, "checks": 3})
+    _fe, home = _home(clock=lambda: datetime.now(F.ZONE).timestamp())
+    assert home.week()["lines"] == [WEEK_LINE, CHECK_LINE, DRAFTS_LINE, SYNC_LINE]
+    for line in (WEEK_LINE, CHECK_LINE, DRAFTS_LINE, SYNC_LINE):
+        plain(line)
     # a reply check log that cannot be read leaves the closing line standing
     monkeypatch.setattr(reply_check_report, "week_line", lambda **kw: (_ for _ in ()).throw(OSError("x")))
-    fe, home = _home()
-    broken = F.sources()
-    broken.checkin = {"prev": H.week_began(broken) - 3600, "last": broken.now}
-    home.week_line(broken)
-    assert broken.week["line"] == WEEK_LINE and "checks" not in broken.week
+    _fe, home = _home(clock=lambda: datetime.now(F.ZONE).timestamp())
+    assert home.week()["lines"] == [WEEK_LINE, DRAFTS_LINE, SYNC_LINE]
 
 
 def test_a_failed_read_of_last_week_shows_no_line(monkeypatch):
@@ -417,148 +394,24 @@ def test_a_failed_read_of_last_week_shows_no_line(monkeypatch):
 
     def broken():
         raise OSError("no ledger here")
+    _no_patterns(monkeypatch)
     monkeypatch.setattr(closure_scorecard, "_open_ledger", broken)
     fe, home = _home()
-    src = F.sources()
-    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
-    home.week_line(src)
-    assert src.week == {} and H.WEEK_STATE not in fe.store.meta
+    assert home.week() == {"lines": [], "patterns": []} and H.WEEK_STATE not in fe.store.meta
 
 
-# ── the greeting ─────────────────────────────────────────────────────
-
-FACTS = {"part_of_day": "afternoon", "weekday": "Thursday", "done_today": 7, "done_by_tacitus": 3, "left": 6,
-         "overdue": 0, "replies": 2, "taps": 2, "todos": 2, "mode": "normal", "held": 0, "light": "ok",
-         "minutes_free": 50, "next_at": "2:00"}
-
-
-# One lead of each kind, as leads() writes them (made-up kinds and times).
-LEADS = [
-    {"lead": "problem"},
-    {"lead": "overdue", "overdue": 1, "what": "a reply"},
-    {"lead": "overdue", "overdue": 3, "what": "a letter"},
-    {"lead": "due", "due": 1, "what": "a draft to send"},
-    {"lead": "due", "due": 2, "what": "a task"},
-    {"lead": "away", "mode": "vacation", "what": ""},
-    {"lead": "away", "mode": "vacation", "what": "a reply"},
-    {"lead": "away", "mode": "travel", "what": "a meeting to set up"},
-    {"lead": "away", "mode": "travel", "what": "", "when": "tonight"},
-    {"lead": "evening", "when": "tonight", "quick": True, "back": "for the morning"},
-    {"lead": "evening", "when": "now", "quick": False, "back": "until 8:00"},
-    {"lead": "evening", "when": "tonight", "quick": True, "left": 1, "what": "a draft to send"},
-    {"lead": "evening", "when": "tonight", "quick": True, "left": 0, "back": "for Monday morning"},
-    {"lead": "news", "since": "Since 9:40", "closed": 3, "drafted": 0},
-    {"lead": "news", "since": "Overnight", "closed": 1, "drafted": 2},
-    {"lead": "news", "since": "Since this morning", "closed": 0, "drafted": 1},
-    {"lead": "left", "left": 0},
-    {"lead": "left", "left": 1, "what": "a question"},
-    {"lead": "due_tomorrow", "due": 1, "what": "a letter"},
-    {"lead": "calendar", "busy_until": "3:00", "open": True},
-    {"lead": "calendar", "next_at": "2:00", "long": False, "last": True},
-    {"lead": "calendar", "next_at": "4:00", "long": True, "last": False},
-    {"lead": "calendar", "open": True, "had": True},
-    {"lead": "calendar", "starts": "9:30", "tomorrow": True},
-    {"lead": "first", "what": "a reply"},
-    {"lead": "insight", "kind": "split_today", "closed": 14, "important_left": 2},
-    {"lead": "insight", "kind": "split_today", "closed": 9, "important_left": 1},
-    {"lead": "insight", "kind": "important_done", "important_closed": 2},
-    {"lead": "insight", "kind": "important_done", "important_closed": 1},
-    {"lead": "insight", "kind": "passed_over", "what": "a review", "days": 12, "closed_since": 31},
-    {"lead": "insight", "kind": "streak", "days": 4, "each_day": 1},
-    {"lead": "insight", "kind": "faster_week", "days": 2, "usual_days": 5},
-    {"lead": "insight", "kind": "faster_week", "days": 1, "usual_days": 4},
-    {"lead": "insight", "kind": "admin_fast", "small_days": 1, "important_days": 9},
-    {"lead": "insight", "kind": "admin_fast", "small_days": 2, "important_days": 8},
-]
-
-
-@pytest.mark.parametrize("tone", H.TONES)
-@pytest.mark.parametrize("ld", LEADS, ids=lambda ld: "-".join(str(v) for v in ld.values())[:40])
-@pytest.mark.parametrize("change", [{}, {"part_of_day": "morning", "first_look": True}, {"part_of_day": "evening"},
-                                    {"part_of_day": "night", "back": "for the morning"},
-                                    {"part_of_day": "evening", "shape": "evening", "when": "tonight",
-                                     "back": "for the morning", "held": 4}])
-@pytest.mark.parametrize("level", H.LEVELS)
-def test_every_template_line_is_plain_true_to_its_lead_and_never_counts_what_is_left(tone, ld, change, level):
-    """Six things are left (FACTS): no template line says six, in digits or
-    words; a count it says is its lead's news, and checked_line, which
-    checks a line against what the model is given, keeps it; at every push
-    level."""
-    f = {**FACTS, **change, "lead": ld, "overdue": ld.get("overdue", 0), "level": level}
-    for day in ("2026-01-01:a", "2026-01-02:b", "2026-01-03:c"):
-        line = H.template(f, tone, day)
-        plain(line)
-        assert H.checked_line(line, f) == line, line
-        assert "6" not in line and "six" not in line.lower(), line
-        assert len(line) <= H.GREETING_MAX, line
-
-
-def test_the_old_facts_with_no_lead_still_give_a_line_true_to_their_counts():
-    for change in ({}, {"left": 0}, {"left": 1}, {"overdue": 2}, {"light": "problem"}):
-        f = {**FACTS, **change}
-        for tone in H.TONES:
-            line = H.template(f, tone, "k")
-            assert H.checked_line(line, f) == line and "6" not in line, line
-
-
-def test_quiet_means_no_jokes_and_facts_only_never_asks_the_model():
-    f = {**FACTS, "first_look": True, "part_of_day": "morning"}
-    assert H.template({**f, "overdue": 2, "lead": {"lead": "overdue", "overdue": 2, "what": "a reply"}},
-                      "breezy", "k") == "2 things are overdue, a reply first. Start there."
-    assert H.template({**f, "light": "problem", "lead": {"lead": "problem"}}, "dry", "k") == \
-        "Tacitus needs a look. This page may be out of date."
-    cal = {**f, "lead": {"lead": "calendar", "next_at": "2:00", "long": False, "last": True}}
-    assert H.template(cal, "facts", "k") == "Your next meeting is at 2:00. It is the last one today."
-    assert H.template(cal, "breezy", "k") == "Morning. Your next meeting is at 2:00. It is the last one today."
-    for state in ("red", "overdue"):
-        assert F.payload(state)["greeting"]["plain"] is True
-
-
-def test_the_models_line_is_kept_only_when_it_is_one_short_line_of_the_facts():
-    ok = "Afternoon. 6 left and 50 minutes before your 2:00."
-    assert H.checked_line(f' "{ok}" ', FACTS) == ok
-    for bad in ("You have 9 things left.", "Line one.\nLine two.", "x" * 200, "Six left \u2014 go.",
-                "Mail Pat at pat@example.org.", "**Bold** move.", "Read https://example.org now."):
-        assert H.checked_line(bad, FACTS) == "", bad
-
-
-@pytest.mark.parametrize("line", [
-    "Afternoon. Two replies and a tap stand between you and a quiet evening.",  # 3 of 6
-    "Two replies wait for you.", "Just a tap or two left.", "A few replies and you are done.",
-    "Some quick taps left.", "Three things left.", "Tacitus handled 4 things. 6 left.",
-    "6 things left, among them 3 replies.", "Seven left. Go.", "One reply, then coffee."])
-def test_a_line_that_misstates_the_list_is_dropped(line):
-    """The owner's model may speak of what is left only as the whole, or with
-    parts that are each true and add up to it."""
-    assert H.checked_line(line, FACTS) == "", line
-
-
-@pytest.mark.parametrize("line", [
-    "Afternoon. 6 things left and 50 minutes before your 2:00.",
-    "Six things to go. None of them bite.", "Two replies, two taps and two to-dos. That is the lot.",
-    "Tacitus handled 7 things. 6 are yours.", "Tacitus took care of 3 items, and six things wait.",
-    "6 things left, 2 of them replies.", "Afternoon. Plenty of room before your 2:00.", "Halfway there."])
-def test_a_line_true_to_the_list_is_kept(line):
-    assert H.checked_line(line, FACTS) == line, line
-
-
-def test_the_overdue_and_held_counts_are_checked_where_a_line_says_them():
-    f = {**FACTS, "overdue": 1, "held": 4}
-    assert H.checked_line("1 thing is overdue. 6 things in all.", f)
-    assert H.checked_line("2 things are overdue.", f) == ""
-    assert H.checked_line("Tacitus holds 4 things for when you are back.", f)
-    assert H.checked_line("Tacitus holds 3 things for later.", f) == ""
-
-
-def test_the_prompt_holds_the_lead_and_the_votes_never_a_name_or_the_list_size():
-    p = F.payload()
-    prompt = H.greeting_prompt(p["facts"], "breezy", ["Liked line."], ["Disliked line."])
-    assert json.dumps(H.writer_facts(p["facts"]), sort_keys=True) in prompt
-    for name in ("Pat", "Alex", "Sam", "Lab budget", "Seminar", "workshop"):
-        assert name not in prompt
-    assert "Liked line." in prompt and "Disliked line." in prompt
-    assert "Never say how many things are left or done today" in prompt
-    assert f"The point, in plain words: {H.template(p['facts'], 'facts', '')}" in prompt
+def test_the_week_page_only_reads(monkeypatch):
+    fe = FakeFE()
+    fe.home = types.SimpleNamespace(week=lambda: {"lines": ["A line."], "patterns": []})
+    page = H.WeekPage(fe)
+    assert page.get() == {"lines": ["A line."], "patterns": []}
+    with pytest.raises(ValueError) as e:
+        page.save({"anything": 1})
+    plain(str(e.value))
+    pages = {}
+    fe.settings_pages = pages
+    H.HomeSettings(fe)
+    assert isinstance(pages["week"], H.WeekPage)
 
 
 class FakeStore:
@@ -583,76 +436,10 @@ class FakeFE:
         self.changed += 1
 
 
-def _home(state="normal", model=None, calibrate=None, clock=None, sources=None):
+def _home(state="normal", clock=None, sources=None):
     fe = FakeFE()
     src = sources or (lambda tz: F.sources(state))
-    return fe, H.Home(fe, clock=clock or (lambda: F.at(13, 10)), sources=src, model=model,
-                      calibrate=calibrate, background=False)
-
-
-def test_the_models_line_replaces_the_template_once_it_answers_and_a_bad_one_never_does():
-    asked = []
-    line = "Tacitus closed an item and wrote a draft this morning. Quiet one."
-    fe, home = _home(model=lambda prompt: asked.append(prompt) or line)
-    first = home.payload()
-    assert first["greeting"]["by"] == "code"  # Home never waits: the model's line lands after it
-    assert len(asked) == 1 and fe.changed == 1
-    again = home.payload("", checkin=True)
-    assert again["greeting"] == {"text": line, "by": "model", "tone": "breezy", "plain": False}
-    # a line that counts what is left, or says a number it was not given, never shows
-    for bad in ("You have 12 meetings today!", "Afternoon. 6 left, then a quiet evening.",
-                "Six things to go. Tacitus closed an item."):
-        fe, home = _home(model=lambda prompt: bad)
-        home.payload()
-        assert home.payload("", checkin=True)["greeting"]["by"] == "code" and fe.changed == 0, bad
-
-
-def test_no_model_is_asked_for_the_plain_line_or_more_than_once_in_a_while():
-    asked = []
-    _fe, home = _home("red", model=lambda p: asked.append(p) or "x")
-    home.payload()
-    assert asked == []
-    _fe, home = _home(model=lambda p: asked.append(p) or None)
-    home.payload()
-    home.payload("Asia/Tokyo")
-    assert len(asked) == 1
-
-
-def test_a_vote_is_a_calibration_line_under_home_and_a_down_vote_drops_the_models_line():
-    got = []
-    fe, home = _home(calibrate=lambda scope, note: got.append((scope, note)))
-    fe.store.meta["greeting"] = {"key": "k", "text": "A line."}
-    assert home.vote(True, "Afternoon. 6 left.") == {"ok": True, "vote": "up"}
-    assert home.vote(False, "Six   left.") == {"ok": True, "vote": "down"}
-    assert got == [("home", 'Liked the Home greeting (breezy, push plain): "Afternoon. 6 left."'),
-                   ("home", 'Did not like the Home greeting (breezy, push plain): "Six left."')]
-    # the vote is recorded with the push level it was written at
-    home.settings["push"] = "gentle"
-    home.vote(True, "A line.")
-    assert got[-1] == ("home", 'Liked the Home greeting (breezy, push gentle): "A line."')
-    assert fe.store.meta["greeting"] == {}
-
-
-def test_the_votes_feed_the_next_prompt(monkeypatch):
-    import preferences
-    monkeypatch.setattr(preferences, "select", lambda scopes: {"calibration": [
-        {"scope": "home", "note": 'Liked the Home greeting (breezy): "Up line."'},
-        {"scope": "home", "note": 'Did not like the Home greeting (dry): "Down line."'}]})
-    assert H._votes() == (["Up line."], ["Down line."])
-    assert "home" in preferences.SCOPES
-
-
-# ── check-ins and the event ──────────────────────────────────────────
-
-def test_a_visit_moves_the_check_in_and_a_quick_return_does_not():
-    now = [F.at(8, 0)]
-    fe, home = _home(clock=lambda: now[0])
-    assert home.checkin() == {"prev": None, "last": now[0]}
-    now[0] += 600
-    assert home.checkin()["prev"] is None  # ten minutes later: the same visit
-    now[0] += H.VISIT_GAP_S + 1
-    got = home.checkin()
-    assert got["prev"] == F.at(8, 0) + 600 and got["last"] == now[0]
+    return fe, H.Home(fe, clock=clock or (lambda: F.at(13, 10)), sources=src, background=False)
 
 
 def test_the_home_event_goes_out_only_when_home_changed():
@@ -661,7 +448,7 @@ def test_the_home_event_goes_out_only_when_home_changed():
     fe, home = _home(sources=lambda tz: F.sources(state[0]), clock=lambda: now[0])
     home.tick()
     assert fe.changed == 1
-    now[0] += 60  # a minute on: the gap says 49 minutes, but nothing else moved
+    now[0] += 60  # a minute on: nothing on Today moved
     home.tick()
     assert fe.changed == 1
     state[0] = "done"
@@ -672,9 +459,8 @@ def test_the_home_event_goes_out_only_when_home_changed():
 def test_each_payload_word_is_plain():
     for state in F.STATES:
         p = F.payload(state)
-        words = [p["greeting"]["text"], p["mode"].get("line", ""), (p["next"] or {}).get("line", ""), p["day"]]
+        words = [p["heading"], p["day"]] + [x["why"] for x in p["left"]]
         words += [x["label"] for x in p["left"] + p["held"]] + [x.get("detail", "") for x in p["left"]]
-        words += [x["text"] for x in (p["since"] or {}).get("lines", [])]
         for w in words:
             plain(w)
 
@@ -687,15 +473,10 @@ from test_web_frontend import call, make, owner  # noqa: E402
 class StaticHome:
     def __init__(self):
         self.asked = []
-        self.votes = []
 
-    def payload(self, tz="", checkin=False, full=""):
-        self.asked.append((tz, checkin))
-        return {"greeting": {"text": "Hello."}, "tally": {"done": 1, "left": 2}}
-
-    def vote(self, up, text):
-        self.votes.append((up, text))
-        return {"ok": True, "vote": "up" if up else "down"}
+    def payload(self, tz=""):
+        self.asked.append(tz)
+        return {"heading": "2 things.", "left": [{"ref": "a"}, {"ref": "b"}]}
 
     def tick(self):
         return {}
@@ -710,18 +491,15 @@ def served(tmp_path):
     f.stop()
 
 
-def test_the_routes_serve_home_to_any_device_that_reads_and_take_a_vote(served):
+def test_the_routes_serve_today_to_any_device_that_reads(served):
     status, _h, raw = owner(served, "GET", "/api/me")
     assert json.loads(raw)["home"] is True
-    status, _h, raw = owner(served, "GET", "/api/home?tz=Europe%2FLisbon&checkin=1")
-    assert status == 200 and (json.loads(raw)["tally"]["done"], json.loads(raw)["tally"]["left"]) == (1, 2)
+    status, _h, raw = owner(served, "GET", "/api/home?tz=Europe%2FLisbon&checkin=1&full=later")
+    assert status == 200 and json.loads(raw)["heading"] == "2 things."
     relay = {"X-Tacitus-Relay": "0123456789abcdef"}
     assert owner(served, "GET", "/api/home", headers=relay)[0] == 200
-    assert served.home.asked == [("Europe/Lisbon", True), ("", False)]
-    assert owner(served, "POST", "/api/home/vote", {"vote": "up", "text": "Hello."}, relay)[0] == 200
-    assert served.home.votes == [(True, "Hello.")]
-    for bad in ({"vote": "maybe", "text": "x"}, {"vote": "up"}, {"vote": "down", "text": " "}):
-        assert owner(served, "POST", "/api/home/vote", bad)[0] == 400
+    assert served.home.asked == ["Europe/Lisbon", ""]  # an older copy's checkin and full change nothing
+    assert owner(served, "POST", "/api/home/vote", {"vote": "up", "text": "Hello."}, relay)[0] == 404  # no greeting
     assert call(served, "GET", "/api/home")[0] == 401  # not the owner
     assert owner(served, "GET", "/api/home/other")[0] == 404
 
@@ -758,36 +536,34 @@ def test_the_store_keeps_homes_records_and_its_tick(tmp_path):
 # ── Settings: Home ───────────────────────────────────────────────────
 
 def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
+    """Where the briefing goes and where he answers; the retired settings
+    (the greeting's tone and push level, the short list after work) are no
+    rows: a block that holds them keeps them as they are, and an older copy
+    of the app that sends one changes nothing."""
     import web_notify_settings as wns
-    block = {"web": {"port": 1, "home": {"tone": "dry"}}}
+    block = {"web": {"port": 1, "home": {"tone": "dry", "push": "push", "evening": False}}}
     monkeypatch.setattr(wns, "_rewrite", lambda change, what: change(block))
     fe = FakeFE()
     fe.cfg = dict(block["web"])
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
     # a block that never stored where the owner answers: the cards come in the conversation
-    assert page.get() == {"tone": "dry", "push": "plain", "briefing": "both", "answers": "thread",
-                          "evening": "short"}
-    assert page.save({"briefing": "post"}) == {"tone": "dry", "push": "plain", "briefing": "post",
-                                               "answers": "thread", "evening": "short", "saved": True}
-    assert block["web"] == {"port": 1, "home": {"tone": "dry", "push": "plain", "briefing": "post",
-                                                "one_list": True, "cards": "thread", "evening": True}}
-    assert fe.home.settings == {"tone": "dry", "push": "plain", "briefing": "post", "one_list": True,
-                                "cards": "thread", "evening": True}
+    assert page.get() == {"briefing": "both", "answers": "thread"}
+    assert page.save({"briefing": "post"}) == {"briefing": "post", "answers": "thread", "saved": True}
+    assert block["web"] == {"port": 1, "home": {"tone": "dry", "push": "push", "evening": False, "briefing": "post",
+                                                "one_list": True, "cards": "thread"}}
+    assert fe.home.settings == {"briefing": "post", "one_list": True, "cards": "thread"}
     assert fe.changed == 1
-    # the push level, beside the tone
-    assert page.save({"push": "push"})["push"] == "push"
-    assert block["web"]["home"]["push"] == "push" and fe.home.settings["push"] == "push"
-    assert page.get()["push"] == "push"
-    for bad in ({}, {"tone": "loud"}, {"briefing": "slack"}, {"colour": "red"}, {"answers": "both"},
-                {"one_list": False}, {"evening": True}, {"evening": "off"}, "tone", {"push": "hard"},
-                {"push": "facts"}):
+    # an older copy of the app's tone, push level or after-work shape: no change, no error
+    assert page.save({"tone": "facts", "push": "gentle", "evening": "whole"}) == \
+        {"briefing": "post", "answers": "thread", "saved": True}
+    assert block["web"]["home"]["tone"] == "dry"
+    for bad in ({}, {"briefing": "slack"}, {"colour": "red"}, {"answers": "both"}, {"one_list": False}, "tone"):
         with pytest.raises(ValueError) as e:
             page.save(bad)
         plain(str(e.value))
     assert H.home_settings({"home": {"tone": "nope", "briefing": "nope", "push": "nope"}}) == \
-        {"tone": "breezy", "push": "plain", "briefing": "both", "one_list": True, "cards": "thread",
-         "evening": True}
+        {"briefing": "both", "one_list": True, "cards": "thread"}
 
 
 def test_every_stored_place_keeps_its_behaviour_and_shows_picked(tmp_path):
@@ -852,8 +628,7 @@ def test_where_you_answer_saves_one_of_two_places(monkeypatch):
     assert page.save({"answers": "thread"})["answers"] == "thread"
     assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "thread"
     assert page.save({"answers": "home"})["answers"] == "home"
-    assert block["web"]["home"] == {"tone": "facts", "push": "plain", "briefing": "post", "one_list": True,
-                                    "cards": "dm", "evening": True}
+    assert block["web"]["home"] == {"tone": "facts", "briefing": "post", "one_list": True, "cards": "dm"}
     assert page.save({"answers": "thread"})["answers"] == "thread"
     assert fe.cfg["home"]["cards"] == "thread" and page.get()["answers"] == "thread"
     assert page.save({"answers": "requests"})["answers"] == "home"
@@ -921,7 +696,7 @@ def test_the_briefing_goes_to_home_with_one_push_and_no_post(web, capsys):
     assert kept["text"] == ":sunny: **Morning Briefing, today**\n1. A thing.\n\nPart two."  # as a post shows it
     (args, kw), = web.pushes
     assert args[0] == "Your morning is ready" and args[1] == "Tap to see your day."
-    assert args[2].endswith("#/home") and args[3] == "home" and kw.get("at") is None
+    assert args[2].endswith("#/home/morning-briefing") and args[3] == "home" and kw.get("at") is None  # the report itself
     assert "[home]" in capsys.readouterr().out
     assert web.store.events_since(0)[-1]
 
@@ -965,6 +740,7 @@ def test_run_agent_names_the_two_reports_home_carries():
 
 def test_home_shows_todays_reports_the_newest_first_and_none_from_yesterday():
     src = F.sources()
+    src.briefing_place = "home"  # where it goes to Home alone; else it is in chat
     src.reports.append({"kind": "afternoon-catchup", "text": "The update.", "at": F.at(15, 2)})
     assert [r["title"] for r in H.build(src)["reports"]] == ["This afternoon's update", "This morning's briefing"]
     src.reports = [{**src.reports[0], "at": F.at(16, 0, -1)}]
@@ -1062,7 +838,6 @@ def test_the_review_drops_one_item_and_holds_one_draft_and_home_shows_neither_as
     assert [x["kind"] for x in slides] == ["request"]
     # the briefing's own ranking is not Home's list once the post's is there
     assert "Send the workshop review" not in [x["title"] for x in every]
-    assert p["unchecked"] == ""
     # the run kept the list for Home; the handoff takes it only for its own run
     remote.write_home("morning-briefing", "cron-morning-briefing-t1", view)
     assert remote.home_handoff("morning-briefing", "cron-morning-briefing-t1") == view
@@ -1082,7 +857,7 @@ def test_a_review_that_did_not_run_gives_home_the_posts_own_words(remote, monkey
     assert note == "Not checked before sending: Codex did not answer in time. Tacitus's own checks ran."
     assert f":warning: *Not checked before sending*: {note.split(': ', 1)[1]}" in text
     p = _home_after(text, rec["home"])
-    assert p["unchecked"] == note
+    assert "unchecked" not in p and note not in json.dumps(p)  # about Tacitus itself: the post says it, Today does not
     plain(note)
     # unchecked, the post's items are Home's: the do-today item shows as the post shows it
     assert [x["label"] for x in p["left"] if "Paper section" in x["title"]] == ["To do"]

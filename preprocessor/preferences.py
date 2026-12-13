@@ -531,7 +531,6 @@ KIND_SAYS = {
     "hours": "whole hours, 1 to 72",
     "minutes_ahead": "minutes ahead, 0 to 240: \"30\", or 0 for none",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
-    "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
     "morning": "a time of day in the morning, 24-hour, at noon or before: \"07:30\" or \"11:00\"",
     "weekdays": "the days of the week, by their first three letters: \"mon,tue,wed,thu,fri\"",
     "weight": "a weight from 0.25 to 4, 1 for none: \"1.5\"",
@@ -540,7 +539,6 @@ KIND_SAYS = {
 # What a setting that is none means, said in the listing in place of "null".
 NONE_SAYS = {
     "horizon_or_none": "not set: each place keeps its own",
-    "clock_or_none": "not set: uses your working hours",
 }
 _H = "the horizon"
 _OWN = ", when one horizon for every surface is none"
@@ -576,37 +574,14 @@ SETTINGS: dict[str, Spec] = {
     "home.sky.follow_hours": Spec("hours", "sky", "FOLLOW_HOURS", "",
                                   "how often a phone that may sends where it is (at once when its time zone changes)"),
     "home.sky.trip_km": Spec("km", "sky", "TRIP_KM", "", "how far from home a place is a trip"),
-    # Home (home_screen.py): how long its lists are, and the rough minutes
-    # an item of each kind takes.
-    "home.left_max": Spec("count", "home_screen", "LEFT_MAX", "", "the most items Left for you shows"),
-    "home.done_max": Spec("count", "home_screen", "DONE_MAX", "", "the most lines So far today shows"),
-    "home.since_max": Spec("count", "home_screen", "SINCE_MAX", "",
-                           "the most lines Since you last checked in shows"),
-    "home.held_max": Spec("count", "home_screen", "HELD_MAX", "", "the most lines Open, not now shows"),
-    "home.minutes.request": Spec("minutes", "home_screen", "MINUTES", "request",
-                                 "rough minutes a request to tap takes"),
-    "home.minutes.reply": Spec("minutes", "home_screen", "MINUTES", "reply", "rough minutes a reply takes"),
-    "home.minutes.item": Spec("minutes", "home_screen", "MINUTES", "item",
-                              "rough minutes an item from the briefing takes"),
-    "home.minutes.question": Spec("minutes", "home_screen", "MINUTES", "question",
-                                  "rough minutes a question for you takes"),
-    "home.minutes.proposal": Spec("minutes", "home_screen", "MINUTES", "proposal",
-                                  "rough minutes a \"Looks done\" check takes"),
-    "home.minutes.room": Spec("minutes", "home_screen", "MINUTES", "room",
-                              "rough minutes the question of a room for a new project takes"),
+    # Today (home_screen.py): how long its lists are.
+    "home.left_max": Spec("count", "home_screen", "LEFT_MAX", "", "the most items Today's list carries"),
+    "home.done_max": Spec("count", "home_screen", "DONE_MAX", "", "the most lines Done today shows"),
+    "home.held_max": Spec("count", "home_screen", "HELD_MAX", "", "the most lines Later shows"),
     # A room for a new project (room_offers.py): how long Home asks about a
     # project made with no room.
     "home.room_offer_days": Spec("days", "room_offers", "OFFER_DAYS", "",
                                  "days Home asks about a room for a new project that has none (0: never)"),
-    # Home after work (home_screen.workday, the evening list): when the
-    # owner's work day ends and when the next begins, and the most minutes
-    # an item may take to stay on the short list.
-    "home.day_ends": Spec("clock_or_none", "home_screen", "DAY_ENDS", "",
-                          "when your work day ends on Home (none: when your working hours end)"),
-    "home.day_starts": Spec("clock_or_none", "home_screen", "DAY_STARTS", "",
-                            "when your next work day begins on Home (none: when your working hours begin)"),
-    "home.evening_minutes": Spec("minutes", "home_screen", "EVENING_MINUTES", "",
-                                 "the most minutes an item may take to show on Home after work"),
     # The commute (commute.py): which work Home offers for a spoken
     # conversation on the way in, when, and how much of it.
     "commute.days": Spec("weekdays", "commute", "DAYS", "", "the days Home offers work for your commute"),
@@ -784,13 +759,6 @@ def check_value(key: str, value):
         return _whole(value, 1, 72, "hours")
     if kind == "minutes_ahead":
         return _whole(value, 0, 240, "minutes ahead")
-    if kind == "clock_or_none":
-        if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "off")):
-            return None
-        m = re.fullmatch(r"\s*([01]?\d|2[0-3]):([0-5]\d)\s*", str(value))
-        if not m:
-            raise ValueError(KIND_SAYS["clock_or_none"])
-        return f"{int(m.group(1)):02d}:{m.group(2)}"
     if kind == "ladder":
         if isinstance(value, str):
             parts = [p for p in re.split(r"[\s,]+", value.strip()) if p]

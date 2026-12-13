@@ -1405,7 +1405,9 @@ def note_plan(cands: dict[str, dict], plan: dict, drafts: list[dict], escalated:
 
 def queue_view(cands: dict[str, dict], drafts: list[dict], lists: dict, gone=()) -> dict:
     """The reply queue in numbers, {} when it is empty: `total` replies
-    owed, the `oldest` in days, how many have a draft `ready`, and
+    owed, the `oldest` in days, how many have a draft `ready` (staged by
+    this run: its Send card posts with the post), how many have one in
+    the mail's Drafts folder only (`outlook`: no Send card may wait), and
     `named`, the refs the queue line names: owed for the ladder's naming
     rung or more, with no draft, in no section of this post; oldest first. `more`
     counts the rest that the post does not show."""
@@ -1423,29 +1425,35 @@ def queue_view(cands: dict[str, dict], drafts: list[dict], lists: dict, gone=())
     for sec, items in lists.items():
         for ref, _line in items if sec != "draft" else []:
             shown |= _thread_keys(cands[ref])
-    ready = [r for r, c in queue.items() if c.get("has_draft") or _thread_keys(c) & staged]
+    # ready for Send: a draft this run staged, whose Send card posts with the
+    # post; a draft already in the Drafts folder may have no card (its
+    # card retired, or the owner's own draft): it is in Drafts, not "ready"
+    ready = [r for r, c in queue.items() if _thread_keys(c) & staged]
+    outlook = [r for r, c in queue.items() if c.get("has_draft") and r not in ready]
     name_at = _ledger.reply_ladder()["name"]
-    named = [r for r, c in queue.items() if r not in ready and not _thread_keys(c) & shown
+    named = [r for r, c in queue.items() if r not in ready and r not in outlook and not _thread_keys(c) & shown
              and c["age_days"] >= name_at]
     named = sorted(named, key=lambda r: -queue[r]["age_days"])[:MAX_QUEUE_NAMES]
     total = max([len(every)] + [c.get("total") or 0 for c in every]) - (len(every) - len(queue))
     rest = [r for r, c in queue.items()
-            if r not in ready and r not in named and not _thread_keys(c) & shown]
+            if r not in ready and r not in outlook and r not in named and not _thread_keys(c) & shown]
     return {"total": total, "oldest": max(c["age_days"] for c in queue.values()),
-            "ready": len(ready), "named": named, "more": len(rest) + total - len(queue)}
+            "ready": len(ready), "outlook": len(outlook), "named": named, "more": len(rest) + total - len(queue)}
 
 
 def _queue_line(cands: dict[str, dict], drafts: list[dict], lists: dict, gone=()) -> list[str]:
     """The post's one line for the reply queue. Silent while it has
     neither a draft to send nor a reply to name."""
     v = queue_view(cands, drafts, lists, gone)
-    if not v or not (v["ready"] or v["named"]):
+    if not v or not (v["ready"] or v["outlook"] or v["named"]):
         return []
     days = f"{v['oldest']} day{'' if v['oldest'] == 1 else 's'}"
     line = (f":inbox_tray: *Reply owed*: 1, for {days}." if v["total"] == 1
             else f":inbox_tray: *Replies owed*: {v['total']}, the oldest for {days}.")
     if v["ready"]:
         line += f" {v['ready']} {'has' if v['ready'] == 1 else 'have'} a draft ready for Send."
+    if v["outlook"]:
+        line += f" {v['outlook']} {'has' if v['outlook'] == 1 else 'have'} a draft in your Drafts folder."
     if v["named"]:
         names = []
         for r in v["named"]:

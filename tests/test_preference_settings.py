@@ -100,15 +100,15 @@ def test_the_owners_process_sets_his_value_and_a_resident_needs_his_words(store,
 
 def test_a_learned_value_carries_its_evidence_and_never_replaces_one_set_in_chat(store):
     with pytest.raises(ValueError):
-        P.learn_setting("home.minutes.reply", 14, "")
-    P.learn_setting("home.minutes.reply", 14, "median of 31 replies sent from Home")
-    got = P.setting("home.minutes.reply", 10)
+        P.learn_setting("commute.minutes", 14, "")
+    P.learn_setting("commute.minutes", 14, "median of 31 commutes")
+    got = P.setting("commute.minutes", 10)
     assert got.value == 14 and got.provenance == "learned"
-    assert P.load()["settings"]["home.minutes.reply"]["evidence"] == "median of 31 replies sent from Home"
-    cli("set-setting", "--key", "home.minutes.reply", "--value", "8", "--quote", "replies take me eight minutes")
+    assert P.load()["settings"]["commute.minutes"]["evidence"] == "median of 31 commutes"
+    cli("set-setting", "--key", "commute.minutes", "--value", "8", "--quote", "my commute is eight minutes")
     with pytest.raises(ValueError, match="set in chat"):
-        P.learn_setting("home.minutes.reply", 20, "median of 40 replies")
-    assert P.setting("home.minutes.reply", 10).value == 8
+        P.learn_setting("commute.minutes", 20, "median of 40 commutes")
+    assert P.setting("commute.minutes", 10).value == 8
 
 
 def test_each_kind_takes_its_shape_and_refuses_others(store):
@@ -118,7 +118,7 @@ def test_each_kind_takes_its_shape_and_refuses_others(store):
     assert P.check_value("urgency.soon", "none") is None
     assert P.check_value("reply.ladder", "1,3,5") == {"draft": 1, "name": 3, "ask": 5}
     for key, bad in (("reply.ladder", "5,3,1"), ("urgency.soon.home", "36 hours"), ("home.left_max", 0),
-                     ("home.minutes.item", "lots"), ("urgency.waited.requests", 99)):
+                     ("commute.minutes", "lots"), ("urgency.waited.requests", 99)):
         with pytest.raises(ValueError):
             P.check_value(key, bad)
     rc, out = cli("set-setting", "--key", "reply.ladder", "--value", "5,3,1", "--quote", "x")
@@ -195,7 +195,8 @@ def test_each_settings_default_is_its_modules_constant():
         value = getattr(mod, spec.name)
         want = value[spec.entry] if spec.entry else value
         assert P.code_default(key) == want, key
-    assert set(H.MINUTES) == {k.rsplit(".", 1)[1] for k in P.SETTINGS if k.startswith("home.minutes.")}
+    assert not [k for k in P.SETTINGS if k.startswith("home.minutes.") or k in ("home.day_ends", "home.day_starts",
+                                                                             "home.evening_minutes", "home.since_max")]
     assert set(U.HORIZONS) == {k.rsplit(".", 1)[1] for k in P.SETTINGS if k.startswith("urgency.soon.")}
     assert set(U.WAITED) == {k.rsplit(".", 1)[1] for k in P.SETTINGS if k.startswith("urgency.waited.")}
 
@@ -210,14 +211,13 @@ def _set(key, value):
     P.update(lambda d: P.set_setting(d, key, value, provenance="owner"))
 
 
-def test_home_reads_its_list_length_and_minutes_from_the_settings(store):
+def test_home_reads_its_list_length_from_the_settings(store):
     replies = [{"id": f"r{n}", "subject": f"Subject {n}", "age_days": 4, "conversation_id": f"c{n}"}
                for n in range(5)]
     assert len(H.left(_home(replies=replies))) == 5
     _set("home.left_max", 2)
-    _set("home.minutes.reply", 15)
     got = H.left(_home(replies=replies))
-    assert len(got) == 2 and {x["mins"] for x in got} == {15}
+    assert len(got) == 2 and not [x for x in got if "mins" in x]
 
 
 def test_the_ladder_is_read_from_its_setting_everywhere(store):
@@ -346,8 +346,8 @@ def test_the_listing_names_each_setting_with_its_value_and_who_set_it(store):
     assert set(rows) == set(P.SETTINGS)
     assert rows["urgency.soon"]["value"] == {"days": 2, "count": "workdays"}
     assert rows["urgency.soon"]["provenance"] == "owner"
-    assert rows["home.left_max"] == {"key": "home.left_max", "value": 30, "provenance": "default", "default": 30,
-                                     "kind": "count", "says": "the most items Left for you shows"}
+    assert rows["home.left_max"] == {"key": "home.left_max", "value": 100, "provenance": "default", "default": 100,
+                                     "kind": "count", "says": "the most items Today's list carries"}
 
 
 def test_the_listing_says_a_setting_that_is_none_in_plain_words(store):
@@ -355,7 +355,7 @@ def test_the_listing_says_a_setting_that_is_none_in_plain_words(store):
     with redirect_stdout(out):
         assert P.main(["settings"]) == 0
     text = out.getvalue()
-    assert "home.day_ends = not set: uses your working hours  (code default)" in text
+    assert "urgency.soon = " in text
     assert "null" not in text
     P.update(lambda d: P.set_setting(d, "urgency.soon", "none", provenance="owner"))
     out = io.StringIO()
