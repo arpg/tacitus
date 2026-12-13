@@ -4,13 +4,12 @@ them, so the browser tests and the bot's own tests draw what the bot
 sends. Every name, subject and time here is invented.
 
 `sources(state)` gives the Sources of one state; `payload(state)` builds it.
-The states: normal, model (the same day with a line the owner's model
-wrote), done, red (the status light is red), overdue, travel, vacation,
-unchecked (the remote run kept its post's list for Home, and its pre-send
-review did not run), kept (mail kept from hosted models at each level:
-keep_gate's fixed words, with an Outlook link where the post had one),
-evening (the same day at 6:30 PM, after the working hours the briefing
-carries, with the short list on: Home, After work).
+The states: normal, done, overdue, travel, vacation, unchecked (the remote
+run kept its post's list for Home, and its pre-send review did not run),
+kept (mail kept from hosted models at each level: keep_gate's fixed words,
+with an Outlook link where the post had one), evening (the same day at
+6:30 PM, after the working hours the briefing carries: Today is the same
+one list).
 The clock is today at 1:10 PM in ZONE, so the app's own times match.
 `on(day)` pins the day the fixtures call today; `work_hours(src)` gives the
 briefing the owner's working hours, Monday to Friday, 8:00 to 17:30."""
@@ -29,7 +28,7 @@ import home_screen as H  # noqa: E402
 
 ZONE_NAME = "America/Denver"
 ZONE = ZoneInfo(ZONE_NAME)
-STATES = ("normal", "model", "done", "red", "overdue", "travel", "vacation", "unchecked", "kept", "evening")
+STATES = ("normal", "done", "overdue", "travel", "vacation", "unchecked", "kept", "evening")
 _DAY: list = []
 
 
@@ -194,15 +193,11 @@ def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sour
     gone[0]["last_action"] = "The permit date passed, so it lapsed."
     src = H.Sources(now=now, zone=ZONE, briefing=briefing, requests=reqs, replies=replies, rows=rows,
                     open_ids={"deadline-w1", "task-s2", "response-r1", "response-r2"}, closed=gone,
-                    light="ok", reports=[{"kind": "morning-briefing", "text": REPORT, "at": at(4, 5)}],
-                    checkin={"prev": at(8, 12), "last": now},
-                    recent=[{"channel": main, "thread_key": "t7", "unread": 1, "last_at": at(12, 50)}], dm=dm)
+                    reports=[{"kind": "morning-briefing", "text": REPORT, "at": at(4, 5)}], dm=dm)
     if state == "done":
         src.requests = {"waiting": [], "done": reqs["done"]}
         src.replies = []
         src.briefing = {**briefing, "today_top": [], "onboarding_question": None}
-    elif state == "red":
-        src.light = "problem"
     elif state == "overdue":
         src.briefing = {**briefing, "today_top": [{**top[0], "title": f"Due {(today - timedelta(days=1)).isoformat()}: "
                                                    "Send the workshop review"}, top[1]]}
@@ -239,16 +234,9 @@ def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sour
                         "onboarding_question": None}
     elif state == "evening":
         src.now = at(18, 30)
-        src.checkin = {"prev": at(8, 12), "last": src.now}
-        src.evening = True
         work_hours(src)
     return src
 
 
 def payload(state: str = "normal", dm: str = "dm", main: str = "main") -> dict:
-    p = H.build(sources(state, dm, main))
-    if state == "model":  # a line the owner's model could write: it passes the bot's own check
-        text = "Tacitus closed an item and wrote a draft this morning. Nice and quiet."
-        assert H.checked_line(text, p["facts"]) == text
-        p["greeting"].update(text=text, by="model")
-    return p
+    return H.build(sources(state, dm, main))

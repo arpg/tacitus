@@ -233,8 +233,7 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     page, stub, errors = open_at(app, 1187, 857, home=p, setup=setup)
     talk(page)
     room = stub.case["room"]
-    heads = page.locator(".h-main .h-list-head h2")  # Actions, then the rest: together every item
-    wait_for(lambda: sum(int(re.search(r"\((\d+)\)$", t).group(1)) for t in heads.all_text_contents()), equals=total)
+    expect(page.locator(".h-main .h-items > li")).to_have_count(total)  # one list: every item
     page.click("#all-rooms")
     ex = page.locator("#explorer .ex-row", has_text="Ocean sensors paper")
     expect(ex.locator(".f-detail")).to_contain_text("2 waiting · 2 unread")
@@ -245,7 +244,7 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     badges = page.locator(f"#messages .trow[data-channel='{room}'] .rline .badge")
     wait_for(lambda: sum(int(t) for t in badges.all_inner_texts()), equals=2)
     chip.click()
-    expect(page.locator(".h-lens .h-list-head h2")).to_have_text([f"{p['heads']['left']} (2)", "Overdue elsewhere (1)"])
+    expect(page.locator(".h-lens .h-list-head h2")).to_have_text(["In this project (2)", "Overdue elsewhere (1)"])
     expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(total - 2))
     expect(page.locator(".h-shape")).to_contain_text(f"{total - 2} things wait outside this project.")
     assert not errors, errors

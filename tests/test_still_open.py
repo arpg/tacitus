@@ -1,6 +1,6 @@
-"""Still open and one item, one place (docs/webchat.md, Home, Still open;
+"""Still open and one item, one place (docs/webchat.md, Today, Still open;
 docs/ea/briefing-data.md): an item shown before with no act and no change
-since leaves Home's list for the folded Still open list and is counted, not
+since goes to the tail of Today's one list, saying so, and is counted, not
 named, in the briefing; an item a live card in Action requests carries is
 the card's alone. Made-up days, rows and cards only."""
 from __future__ import annotations
@@ -79,18 +79,19 @@ def test_with_no_record_read_nothing_is_still_open():
         assert H.still_open(src) == []
 
 
-def test_still_open_folds_at_the_foot_of_home_with_its_count_and_opens_in_place():
+def test_still_open_is_the_tail_of_the_one_list_and_opens_its_thread():
+    """Nothing new since he saw it: the item stays on Today, after the rest,
+    in the ranking's order, saying why; never a fold of its own."""
     with F.on(DAY):
         src = _src()
         p = H.build(src)
-        held = [x["ref"] for x in p["held"]]
+        refs = [x["ref"] for x in p["left"]]
         f = I.find(src, "reply:response-r1")
-    assert p["fold"]["summary"] == f"{H.STILL_OPEN} (2)" and p["fold"]["label"] == H.STILL_OPEN
-    assert p["fold"]["line"] == H.STILL_OPEN_LINE
-    assert "reply:response-r1" in held and "item:task-s2" in held
-    assert p["tally"]["left"] == len(p["left"]) and "reply:response-r1" not in [x["ref"] for x in p["left"]]
+    tail = [x["ref"] for x in p["left"] if x["why_kind"] == "quiet"]
+    assert tail == ["reply:response-r1", "item:task-s2"] and refs[-2:] == tail
+    assert {x["why"] for x in p["left"] if x["why_kind"] == "quiet"} == {"No change since you saw it"}
+    assert p["held"] == [] and "fold" not in p
     assert f is not None and f.lid == "response-r1"
-    assert "\u2014" not in H.STILL_OPEN_LINE and "\u2013" not in H.STILL_OPEN_LINE
 
 
 def test_what_home_records_as_shown_is_fresh_only_when_new_or_changed():
@@ -100,7 +101,7 @@ def test_what_home_records_as_shown_is_fresh_only_when_new_or_changed():
         lines = src.listed["shown"]
     got = {x["_lid"]: ic.fresh(x["_seen"]) for x in lines if x.get("kind") in H.QUIET_KINDS}
     assert got["response-r2"] is True and got["deadline-w1"] is True
-    assert "response-r1" not in got                          # Still open is not shown
+    assert got["response-r1"] is False                       # Still open is shown at the tail, not fresh
 
 
 def test_home_lists_an_item_its_card_carries_once_as_the_card():

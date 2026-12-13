@@ -978,7 +978,7 @@ The afternoon update for the same day:
 *Answer needed:*
 - *Travel form for the Portland trip*: still not filed
 
-:inbox_tray: *Replies owed*: 3, the oldest for 9 days. 1 has a draft ready for Send. No draft yet: Simulator license renewal (9d); Lab visit in November (4d, a meeting to place).
+:inbox_tray: *Replies owed*: 3, the oldest for 9 days. 1 has a draft in your Drafts folder. No draft yet: Simulator license renewal (9d); Lab visit in November (4d, a meeting to place).
 
 _written by the remote model_
 ```

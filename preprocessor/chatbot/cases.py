@@ -316,7 +316,7 @@ def _post_kind_cards(surface, cases: list, load, save, levels_of, now: float, cl
             if home:
                 # its case's item on Home asks it first (case_surface.home_join)
                 spec = surface.join_spec(case, q, lv)
-                _home_push([f"case:{p['key']}"], _strip_slack_markup(spec["title"]))
+                _home_push([f"case:{p['key']}"], _strip_slack_markup(spec["title"]), refs=[cid])
                 cards[p["key"]] = {"kind": "join", "live": True, "card": "", "home": True,
                                    "channel": dm_channel, "posted": now}
                 continue
@@ -342,7 +342,7 @@ def _post_kind_cards(surface, cases: list, load, save, levels_of, now: float, cl
             # One list: the case is a Home item (case_surface.home_items) with
             # this card's answers; one push says it needs the owner, where
             # the card's own push did. The record stands for the card.
-            _home_push([f"case:{cid}:{what}:{now:.0f}"], _strip_slack_markup(spec["title"]))
+            _home_push([f"case:{cid}:{what}:{now:.0f}"], _strip_slack_markup(spec["title"]), refs=[cid])
             ref = None
         else:
             try:
@@ -399,7 +399,8 @@ def _post_which_cards(surface, now: float) -> int:
             continue
         if _one_list():
             # a Home item of its own (case_surface.home_which), asked once
-            _home_push([f"case:{key}"], _strip_slack_markup(surface.which_spec(q)["title"]))
+            _home_push([f"case:{key}"], _strip_slack_markup(surface.which_spec(q)["title"]),
+                       refs=[f"which:{q['id']}"])
             cards[key] = {"kind": "which", "live": True, "card": "", "home": True,
                           "channel": dm_channel, "posted": now}
             continue

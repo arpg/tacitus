@@ -64,7 +64,6 @@ DECLINED = "declined"
 # with no date; the rest stay on the briefing's list. Action requests
 # holds a block for a case this close.
 HOME_DAYS = 14
-HOME_MINUTES = 30
 SOON_DAYS = 3
 # The most parts a card names one by one, and the buttons it offers.
 CARD_DESTS = 9
@@ -2393,7 +2392,7 @@ def home_items(src, cases=None, *, rows: dict | None = None) -> tuple[list[dict]
                 "label": w.home_label_new if f["new"] else w.home_label,
                 "title": title, "detail": detail, "urgency": urgency, "due": due,
                 "fire": _urgency().fire(urgency, due, now),
-                "mins": HOME_MINUTES, "_case": cid}
+                "_case": cid}
         if _kept(lv):
             item["kept"] = lv
         else:
@@ -2460,7 +2459,7 @@ def home_which(src, *, found=None) -> list[dict]:
             continue
         out.append({"id": f"which:{q['id']}", "kind": "which", "label": "Answer needed",
                     "title": _clean(q.get("text"), 300) or "A delivery notice", "detail": "",
-                    "urgency": "calm", "due": None, "fire": False, "mins": 2, "_question": str(q["id"])})
+                    "urgency": "calm", "due": None, "fire": False, "_question": str(q["id"])})
     return out
 
 

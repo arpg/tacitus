@@ -88,7 +88,7 @@ body {
   -webkit-font-smoothing: antialiased;
   position: relative;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--today-w, clamp(380px, 38%, 560px));
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--today-w, clamp(300px, 30%, 400px)); /* Today: a slim column of one-line rows */
   height: var(--app-h, 100dvh); /* the visual viewport (app.js): the composer stays above the keyboard */
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
   overflow: hidden;
@@ -112,7 +112,6 @@ time, .badge, .t-time { font-variant-numeric: tabular-nums; }
 #chat-sky { flex: none; container-type: inline-size; isolation: isolate; overflow: hidden; }
 #chat-sky > .h-hello { margin: 0 auto; padding-inline: 16px; max-width: 760px; }
 #chat-sky > .h-hello.scene { padding-bottom: 48px; }
-#chat-sky > .scene > .h-vote { position: absolute; inset: auto auto 0 16px; z-index: 1; }
 #chat-sky > .h-hello:not(.scene) { padding-bottom: 8px; }
 body.no-home { grid-template-columns: minmax(0, 1fr); } body.no-home #threads { display: none; }
 
@@ -774,7 +773,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   #chips { order: 9; flex: 1 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
   #search-open .long { display: none; }
   body:not(.side) > #threads { display: none; }
-  body.side { grid-template-columns: minmax(0, 1fr) var(--today-w, clamp(300px, 42%, 420px)); }
+  body.side { grid-template-columns: minmax(0, 1fr) var(--today-w, clamp(280px, 33%, 320px)); }
   body.side #channels { flex-wrap: nowrap; padding-bottom: 4px; }
   body.side #channels > .brand { flex: none; }
   body.side #chips { order: 0; flex: 1 1 auto; margin: 0; padding: 4px 2px; }
@@ -824,18 +823,8 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   .seg label { flex: 1; justify-content: center; }
 }
 
-/* Dual screen, spanned: chat left of the hinge, Today right of it;
-   without the segments API a window 1000 to 1200px wide splits at its centre */
-
-@media (min-width: 1000px) and (max-width: 1200px) {
-  body { --today-w: 50%; }
-  #thread > .bar, #messages, #composer { padding-right: 20px; } /* clear the hinge side */
-}
-@media (horizontal-viewport-segments: 2) {
-  body { grid-template-columns: env(viewport-segment-right 0 0) calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0))
-    minmax(0, 1fr); } /* the middle column is the hinge */
-  body:not(.no-home) #threads { grid-column: 3; }
-}
+/* A folded screen open on its side or a window spanned over two screens keeps the same split: chat takes the width,
+   Today its slim column at the right, wherever the fold falls (docs/webchat.md, Today beside chat). */
 
 /* Give the composer all of the visual viewport while the keyboard is up. */
 body.talk-full #channels, body.talk-full #threads, body.talk-full #chat-sky { display: none; }
@@ -854,9 +843,6 @@ body.kb :is(#phone, #settings, #status, #room, #welcome, #modal, #room-menu, #fi
 @media (max-width: 600px) { body.kb #find { margin: 0; height: var(--app-h, 100dvh); max-height: none; } }
 body.kb :is(#toast, #app-update) { bottom: calc(100% - var(--app-h, 100%) + 72px); }
 body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 100%) + 128px); }
-@media (horizontal-viewport-segments: 2) {
-  body.talk-full:not(.no-home) #threads { display: flex; grid-area: 1 / 3 / -1 / 4; } body.talk-full:not(.no-home) #thread { grid-area: 1 / 1 / -1 / 2; }
-}
 
 @media (hover: hover) { /* a touch screen keeps no hover colour after a tap */
   .btn:not(.primary):hover, .icon:hover { background: var(--hover); }
@@ -1075,11 +1061,9 @@ button.chip { cursor: pointer; }
 @media (pointer: coarse) { #light-nav { width: 44px; height: 44px; } :is(.cond, #status-history-list) summary { padding-block: 13px; } :is(.cond-acts .btn, #status-health) { min-height: 44px; } }
 @media (min-width: 600px) { #status { width: min(calc(100% - 32px), 480px); } }
 
-/* Home: the screen the app opens on. The greeting, then cards: the day's
-   split as a ring, the next gap, what is left (each with its edge in the
-   urgency colour, as a request's block), and beside them on a wide screen
-   what changed, what got done, the calendar, To read and the briefing. A
-   project's colour narrows it to that project. */
+/* Today (the Home pane): the date and one count line over chat, and in its pane one ranked list, each row with its
+   urgency edge as a request's block, then each part under it folded to a line: Later, Done today, the calendar,
+   To read. A project's colour narrows it to that project. */
 
 .h-area { container-type: inline-size; }
 .h-page { display: grid; gap: 12px; max-width: 760px; margin: 0 auto; padding: 0 12px 16px; }
@@ -1088,10 +1072,8 @@ button.chip { cursor: pointer; }
 .h-page > .h-hello { grid-column: 1 / -1; }
 .h-day { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .h-greet { margin: 2px 0 0; font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.h-vote { display: flex; align-items: center; gap: 2px; margin: 2px 0 0 -10px; }
-.h-vote-btn { font-size: 18px; filter: grayscale(.6); opacity: .8; }
-.h-vote-btn[aria-pressed="true"] { filter: none; opacity: 1; background: var(--accent-soft); }
-.h-vote-btn:disabled { cursor: default; }
+.h-count-line { font-size: 15px; font-weight: 600; } /* Today's heading over chat: the date and one count line, plain */
+@media (min-width: 900px) { #threads .h-count-head { display: none; } } body.side #threads .h-count-head { display: none; } /* said over chat */
 /* The sky (docs/webchat.md, The sky): the place, the temperature and the line at the right of the day, over the
    scene behind the top of Home, which sky.css places and colours. */
 .h-hello { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
@@ -1112,21 +1094,7 @@ details.h-card > summary { display: flex; align-items: center; min-height: 44px;
 details.h-card > summary::before { content: "\25B8"; margin-right: 8px; color: var(--muted); transition: transform .15s; }
 details.h-card[open] > summary { margin-bottom: 8px; } details.h-card:not([open]) > :not(summary) { display: none; } /* a folded part: its line alone */
 details.h-card[open] > summary::before { transform: rotate(90deg); }
-.h-tally { display: flex; align-items: center; gap: 16px; }
-.h-ring { width: 64px; height: 64px; flex: none; }
-.h-track { fill: none; stroke: var(--border); stroke-width: 9; }
-.h-arc { fill: none; stroke: var(--ok); stroke-width: 9; stroke-linecap: round; }
-.h-count { display: grid; gap: 2px; color: var(--muted); }
-.h-count b { margin-right: 2px; color: var(--text); font-size: 20px; font-variant-numeric: tabular-nums; }
-.h-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 10px 14px;
-  border: 1px solid var(--u-overdue); border-left-width: 6px; border-radius: var(--r-m); background: var(--panel); font-weight: 600; }
-.h-mode { border-left: 6px solid var(--accent); font-weight: 600; }
-.h-unchecked, .h-stale { margin: 0; padding: 0 4px; color: var(--muted); font-size: 13px; }
-/* After work: the way to the whole list and back, and when the fold's items come back. */
-.h-shape { margin: -4px 0 0; } .h-shape .btn { min-height: 44px; } .h-fold-line { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
-.h-clear { border-left: 6px solid var(--ok); }
-.h-big { font-size: 18px; font-weight: 700; }
-.h-next .btn { margin-top: 12px; min-height: 44px; }
+.h-shape { margin: -4px 0 0; } .h-fold-line { margin: 4px 0 0; color: var(--muted); font-size: 14px; } /* a project's link to Everything; Later's line */
 .h-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 /* An item is a request's block (.req); opened, its card's parts follow its head, the deeper briefing last. */
 .h-body > * { margin-top: 10px; } .h-body > :empty { display: none; } .h-body > div > .card-actions:first-child { margin-top: 0; }
@@ -1143,11 +1111,10 @@ details.h-card[open] > summary::before { transform: rotate(90deg); }
 .req-brief { margin-top: 10px; } .req-brief + .card { padding-top: 10px; border-top: 1px solid var(--border); } /* a case's briefing, then its card */
 .h-deeper + .h-choices { padding-top: 10px; border-top: 1px solid var(--border); } /* its steps, then the item's own choices */
 .h-fold { max-height: 9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
-button.h-tally, button.h-row { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.h-row { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body { padding-inline: 0; }
 .h-body a.btn { display: inline-flex; align-items: center; justify-content: center; color: var(--text); text-decoration: none; }
 .h-body a.btn.primary { color: var(--accent-text); } .h-body .btn .h-detail { display: block; font-weight: 400; }
-.h-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .h-label { color: var(--muted); font-size: 13px; font-weight: 700; }
 .h-title { overflow-wrap: anywhere; }
 .h-detail { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
@@ -1159,18 +1126,14 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
   border-top: 1px solid var(--border); background: var(--hover); } .h-gone .h-said { margin: 0; } .h-gone .h-undo { margin: 0; }
 .req-proj.room::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; background: var(--room-color, var(--muted)); }
 .h-item .sticker { grid-column: auto; }
-/* What waits for later (Open, not now; what travel holds) is folded across the foot of the page, one line an item until a tap opens it. */
-.h-peek .h-block:not(.sel) :is(.h-top, .h-detail), .h-peek .h-block:not(.sel) > .h-acts { display: none; }
-.h-peek .h-block:not(.sel) > .h-item { grid-template-columns: minmax(0, 1fr); } .h-peek .h-block:not(.sel) .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.h-question .btn { margin-top: 12px; min-height: 44px; }
 /* The commute card: each choice's line with its control under it, then Not today; its sheet when a copy is refused. */
 #commute-sheet textarea { width: 100%; height: 40vh; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); font-size: 16px; resize: none; }
 #commute-sheet .btn { min-height: 44px; } .h-commute { border-left: 6px solid var(--accent); } .h-commute ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 14px; }
 .h-commute li { display: grid; gap: 6px; justify-items: start; } .h-commute li + li { padding-top: 14px; border-top: 1px solid var(--border); }
 .h-commute .btn { min-height: 44px; font-size: 15px; } .h-commute > .btn.plain { margin: 6px 0 -6px -14px; }
-.h-since ul, .h-done ul, .h-cal ul, .h-read ul { list-style: none; margin: 0; padding: 0; }
-.h-since li, .h-done li, .h-cal li, .h-read li { border-top: 1px solid var(--border); }
-.h-since li:first-child, .h-done li:first-child, .h-cal li:first-child, .h-read li:first-child { border-top: 0; }
+.h-done ul, .h-cal ul, .h-read ul { list-style: none; margin: 0; padding: 0; }
+.h-done li, .h-cal li, .h-read li { border-top: 1px solid var(--border); }
+.h-done li:first-child, .h-cal li:first-child, .h-read li:first-child { border-top: 0; }
 .h-read .h-row { grid-template-columns: minmax(0, 1fr) auto; } .h-read .unread .h-title { font-weight: 700; }
 .h-read-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; } .h-read-head h2 { margin: 0; }
 .h-read-menu { width: 28px; height: 28px; margin: -6px -4px -6px 0; color: var(--muted); font-size: 18px; line-height: 1; }
@@ -1178,7 +1141,6 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
 .h-lens .h-greet::before { width: 16px; height: 16px; margin-right: 10px; border-radius: 4px; vertical-align: 1px; }
 .h-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 8px 0;
   color: inherit; text-decoration: none; }
-.h-since .h-row { display: block; }
 a.h-row { color: var(--accent); }
 a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-done time, .h-cal time { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1189,48 +1151,40 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-cal-none, .h-cal li.past { color: var(--muted); } /* an event that has ended reads as past */
 .h-report .text { font-size: 14px; }
 .h-report .btn { margin-top: 12px; }
-/* The list is one card: its name with what is done so far at the right, the next gap as a strip, then the items as rows
-   with a line between them (an item keeps its urgency edge; the open one its tinted ground). Beside it, what happened
-   today reads as plain parts, no boxes. */
+/* Today's list is one card: the count line, then the rows with a line between them, each a title on one line and its
+   reason under it (docs/webchat.md, Today); an item keeps its urgency edge, the open one its tinted ground, one a push
+   named an accent edge. Its quick choices are under its menu (the dots at its right), and under it while it is open. */
 .h-list { padding: 0; overflow: hidden; }
-.h-list-head { display: flex; align-items: center; gap: 12px; padding: 4px 16px; }
-.h-list-head h2 { flex: 1; min-width: 0; margin: 0; }
-.h-list .h-tally { flex: none; width: auto; min-height: 44px; gap: 8px; padding: 0; border: 0; background: none; font-size: 13px; }
-.h-list .h-ring { width: 22px; height: 22px; } .h-list .h-count b { font-size: inherit; }
-.h-list .h-count span + span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.h-list > .h-next { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 0; padding: 6px 16px;
-  border-top: 1px solid var(--border); background: var(--accent-soft); font-size: 13px; }
-.h-list > .h-next h2 { flex: 0 0 100%; margin: 0; font-size: 13px; } .h-list > .h-next p { flex: 1 1 200px; margin: 0; }
-@media (max-width: 899px) { .h-list > .h-next .btn { display: none; } } /* the first row is right under it */
-.h-list > .h-next .btn { margin: 0; padding: 4px 12px; font-size: 13px; }
-/* Actions: the cards that wait for a tap, first in Today; each row's link to its conversation sits under it. */
-.h-actions .h-list-head .h-quiet { color: var(--muted); font-size: 13px; }
-.h-actions .h-conv { margin: -6px 0 0; padding: 0 16px 4px; }
-.h-actions .h-conv a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; font-weight: 600; }
-/* The action list (docs/webchat.md, The action list): a row is its head and, where the pane is wide enough, its buttons
-   that need no model at its right; Later's days and a choice's line take the row's width under it. */
-.h-list .h-acts .btn { padding: 4px 12px; font-size: 14px; }
-@container (min-width: 560px) {
-  .h-list .h-block:has(> .h-acts) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .h-list .h-block > .h-acts { padding: 6px 12px 6px 0; }
-  .h-list .h-block > .h-acts:has(.h-in:not(:empty), .h-note:not(:empty)) { grid-column: 1 / -1; padding-left: 12px; }
-}
+.h-list-head { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 16px; }
+.h-list-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 14px; }
 .h-list > .h-items { gap: 0; }
 .h-list .h-block { border-width: 1px 0 0 6px; border-radius: 0; box-shadow: none; }
+:is(.h-list, .h-peek) .h-block.has-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+:is(.h-list, .h-peek) .h-block > .h-acts { grid-column: 1 / -1; padding: 0 12px 8px; }
+:is(.h-list, .h-peek) .h-acts .btn { padding: 4px 12px; font-size: 14px; }
+:is(.h-list, .h-peek) .h-item { gap: 1px; padding: 7px 4px 7px 12px; }
+:is(.h-list, .h-peek) .h-item .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.h-why { display: flex; align-items: baseline; gap: 4px 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.h-why > * { flex: none; } .h-why > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.h-reason { color: var(--muted); font-size: 13px; }
+.h-menu { align-self: center; width: 36px; height: 36px; margin-right: 4px; color: var(--muted); font-size: 18px; line-height: 1; }
+.h-block.named { box-shadow: inset 3px 0 0 var(--accent); }
+.h-more { width: 100%; min-height: 44px; border-top: 1px solid var(--border); border-radius: 0; color: var(--accent); font-weight: 600; }
+.h-gone-named { padding: 4px 16px 8px; }
 .h-side > .h-card { padding: 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .h-side > details.h-card > summary { margin: 0; } .h-side > .h-card + .h-card { padding-top: 12px; border-top: 1px solid var(--border); }
 .h-side > .h-card h2 { color: var(--muted); font-size: 13px; }
 @container (min-width: 740px) {
-  .h-greet { max-width: 760px; font-size: 19px; } .h-list > .h-next h2 { flex: none; }
+  .h-greet { max-width: 760px; font-size: 19px; } .h-count-line { font-size: 16px; }
 }
 @media (hover: hover) {
-  .h-block:not(.sel):hover, button.h-tally:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
+  .h-block:not(.sel):hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
   .h-list .h-block:not(.sel):hover { border-top-color: var(--border); box-shadow: none; background: var(--hover); }
-  .h-list button.h-tally:hover { box-shadow: none; color: var(--text); }
   .h-block.u-soon:hover { border-left-color: var(--u-soon); }
   .h-block.u-overdue:hover { border-left-color: var(--u-overdue); }
 }
-@media (pointer: coarse) { a.h-row { min-height: 44px; padding-block: 11px; } .h-done .btn, .h-report .btn { min-height: 44px; } .h-read-menu { width: 44px; height: 44px; margin-block: -14px; } }
+@media (pointer: coarse) { a.h-row { min-height: 44px; padding-block: 11px; } .h-done .btn, .h-report .btn { min-height: 44px; } .h-read-menu { width: 44px; height: 44px; margin-block: -14px; }
+  .h-menu { width: 44px; height: 44px; margin-right: 0; } }
 
 /* Find or ask (Cmd+K, Ctrl+K or /): a field over the kinds and the rows, near the top like a command bar; the
    whole screen on a phone. */
