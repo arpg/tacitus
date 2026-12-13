@@ -3,6 +3,7 @@
 
   "full-name": "Pat Example",
   "work-email": "pat.example@example.edu",
+  "work-kind": "academic",
   "role-description": "Associate professor of computer science; robotics and perception; two federal grants; four graduate students.",
   "department": "Computer Science",
   "university": "Example University",

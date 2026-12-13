@@ -71,8 +71,10 @@ the sign-in itself), `reimbursement`, `vip`, `push`. A phase that asks this inst
 nothing is left out. Each screen shows its reason under the intro
 ("Why this step"), each question its reason above its help, and each
 remaining command on the last screen why it is needed. Next posts the phase; an error shows under its
-field. The mode and the chat platform decide what the later screens
-ask, so the page reads the phases again after each. The last screen runs the `state` phase,
+field. The mode, the kind of work (the pack: only `academic` is asked the
+academic styles and the letter-upload tier) and the chat platform decide
+what the later screens ask, so the page reads the phases again after
+each. The last screen runs the `state` phase,
 then the doctor (`scripts/ea-doctor.py --json`), and shows its checklist
 as green, amber and red rows, with each fix, and the commands that are
 left. The page is phone first, follows the system's dark or light theme,

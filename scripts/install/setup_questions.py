@@ -41,6 +41,15 @@ Each question is a dict:
     when       a condition, or a list of them that all hold:
                {"key": k, "is": v} | {"key": k, "in": [...]} |
                {"key": k, "not_in": [...]}, or "ctx" in place of "key"
+               (a fact of the install, or an answer of an earlier phase
+               the front end has recorded, such as the pack)
+    quiet      True: while `when` fails the question is not asked and
+               takes its default, so its writer still writes the key
+               (the academic questions on another pack); without it a
+               question whose condition fails has no value
+    variants   [{"when": condition, "label": text}, ...]: the first whose
+               condition holds gives the label in place of `label` (the
+               page's label too); the conditions are read like `when`
     note       lines the terminal prints before the question (the page
                shows them as help)
     why        why the question is asked and how the answer helps, in a
@@ -130,6 +139,13 @@ MODE_LINES = {
     "collaborator": "The assistant, plus a separate chat room for each big project.",
 }
 _CHAT_ASKED = [_CHAT_PROFILE, {"ctx": "chat", "not_in": ["web"]}]
+# The pack the install runs (preprocessor/packs.py): user_init.context
+# reads it, and the identity phase's work-kind answer replaces it for the
+# phases after it. Only the academic pack is asked the academic questions;
+# on any other pack they keep their defaults (`quiet`).
+ACADEMIC = "academic"
+_ACADEMIC_PACK = {"ctx": "pack", "is": ACADEMIC}
+_ACADEMIC_KIND = {"key": "work-kind", "is": ACADEMIC}
 _WEB_CHOSEN = [_CHAT_PROFILE, {"key": "chat-platform", "is": "web"}]
 # The web chat's defaults (docs/webchat.md, Config) and the HTTPS port
 # docs/SETUP.md "Web chat" publishes it on with `tailscale serve`.
@@ -138,10 +154,17 @@ WEB_BASE_PATH = "/chat"
 WEB_SERVE_PORT = 8444
 
 
+# The tasks only the academic pack has.
+ACADEMIC_TASKS = ("upload_letter_of_recommendation",)
+
+
 def _tier_question(i: int, task: str, desc: str, tier: str) -> dict:
+    when = {"key": "conservative-defaults", "is": False}
+    extra = {"when": [when, _ACADEMIC_PACK], "quiet": True} if task in ACADEMIC_TASKS \
+        else {"when": when}
     q = _q("tier-" + task.replace("_", "-"), f"  {desc}", "choice",
            web_label=desc, choices=[[t, f"{TIER_LABELS[t]} ({t})", TIER_LABELS[t]] for t in TIERS],
-           default=[_lit(tier)], when={"key": "conservative-defaults", "is": False})
+           default=[_lit(tier)], **extra)
     if i == 0:
         q["note"] = ["\n  For each task type, choose ask first (ask-first), do it and tell me",
                      "  (do-and-tell), or do it quietly (fire-and-forget).\n"]
@@ -396,7 +419,8 @@ PHASES: list[dict] = [
             _q("role-description", "Role description (title, focus area)",
                default=[_ex(PROFILE_FILE, "role_description")]),
             _q("department", "Department", default=[_ex(PROFILE_FILE, "department")]),
-            _q("university", "University/Organization", default=[_ex(PROFILE_FILE, "university")]),
+            _q("university", "Organization", default=[_ex(PROFILE_FILE, "university")],
+               variants=[{"when": _ACADEMIC_KIND, "label": "University/Organization"}]),
             _q("office", "Office location (optional)", default=[_ex(PROFILE_FILE, "office")]),
             _q("slack-channel-name", "Slack channel where {assistant} posts to you",
                default=[_ex(PROFILE_FILE, "slack_channel_name"), _lit("ea-assistant")]),
@@ -578,8 +602,10 @@ PHASES: list[dict] = [
             _q("style-internal", "Style for colleagues at your organization",
                default=[_lit("Friendly but efficient.")]),
             _q("style-external-academic", "Style for external academics",
-               default=[_lit("Professional, slightly more formal. Include timezone.")]),
-            _q("style-student", "Style for students", default=[_lit("Warm, brief.")]),
+               default=[_lit("Professional, slightly more formal. Include timezone.")],
+               when=_ACADEMIC_PACK, quiet=True),
+            _q("style-student", "Style for students", default=[_lit("Warm, brief.")],
+               when=_ACADEMIC_PACK, quiet=True),
         ],
     },
     {
@@ -1150,6 +1176,15 @@ def applies(q: dict, values: dict, ctx: dict) -> bool:
     return holds(q.get("when"), values, ctx)
 
 
+def shown_as(q: dict, values: dict, ctx: dict) -> dict:
+    """The question as this install is asked it: the label of its first
+    variant whose condition holds, else its own."""
+    for v in q.get("variants") or []:
+        if holds(v.get("when"), values, ctx):
+            return {**q, "label": v["label"], "web_label": v.get("web_label") or v["label"]}
+    return q
+
+
 def _dig(data, path: str):
     for part in path.split("."):
         if not isinstance(data, dict):
@@ -1342,17 +1377,22 @@ def walk(pid: str, ctx: dict, answer, front: str = "terminal", again=None) -> di
 
     `answer(q, default, values)` is the front end's way to answer one
     question; it returns the typed value. A question whose condition
-    fails is not asked. The repeat block is asked once, then once more
-    for each time `again(values)` says yes (the terminal's loop); every
-    entry is kept, in order, under "_entries"."""
+    fails is not asked; a `quiet` one takes its default. The repeat block
+    is asked once, then once more for each time `again(values)` says yes
+    (the terminal's loop); every entry is kept, in order, under
+    "_entries"."""
     ph = phase(pid)
     rep = set(ph.get("repeat") or [])
     values: dict = {}
     entries: list[dict] = []
     for q in questions(pid, front):
-        if q["key"] in rep or not applies(q, values, ctx):
+        if q["key"] in rep:
             continue
-        values[q["key"]] = answer(q, default_of(q, values, ctx), values)
+        if not applies(q, values, ctx):
+            if q.get("quiet"):
+                values[q["key"]] = typed(q, default_of(q, values, ctx))
+            continue
+        values[q["key"]] = answer(shown_as(q, values, ctx), default_of(q, values, ctx), values)
     block = [q for q in questions(pid, front) if q["key"] in rep]
     if block and all(applies(q, values, ctx) for q in block):
         while True:
@@ -1403,6 +1443,23 @@ def _web_when(cond):
     return left or None
 
 
+def _web_variants(q: dict, ctx: dict, name: str) -> list[dict]:
+    """The question's label variants for the page: each whose install
+    facts hold, with the answers it still waits on as its `when` (None:
+    it always applies, and the ones after it never do)."""
+    out = []
+    for v in q.get("variants") or []:
+        conds = v.get("when") or []
+        conds = conds if isinstance(conds, list) else [conds]
+        if not all(holds(c, {}, ctx) for c in conds if "ctx" in c):
+            continue
+        out.append({"when": _web_when(v.get("when")),
+                    "label": named(v.get("web_label") or v["label"], name).strip()})
+        if out[-1]["when"] is None:
+            break
+    return out
+
+
 def describe(ctx: dict) -> list[dict]:
     """The page's phases: each web phase with the questions this install
     asks (a question that depends on the profile or the chat platform is
@@ -1432,6 +1489,9 @@ def describe(ctx: dict) -> list[dict]:
                 "hint": default_hint(q),
                 "check": q.get("check") or "",
             }
+            variants = _web_variants(q, ctx, name)
+            if variants:
+                row["variants"] = variants
             if q["kind"] == "choice":
                 row["choices"] = [{"value": r[0], "label": named(r[1], name)} for r in q["choices"]]
             if q["kind"] == "int":

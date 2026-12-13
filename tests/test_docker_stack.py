@@ -115,7 +115,8 @@ def test_every_profile_gets_the_briefings_and_maintenance():
                      "run-agent.sh weekly-audit", "run-agent.sh intake-check",
                      "ledger_sync.py check", "closure_scrubber.py check",
                      "calendar_reconciler.py --apply", "style_profiles.py sync",
-                     f"python3 {CODE}/scripts/persistence-digest.py"):
+                     f"python3 {CODE}/scripts/persistence-digest.py",
+                     f"python3 {CODE}/preprocessor/closure_labels.py collect --report"):
             assert must in text, (profile, must)
         for job in jobs:
             assert f" {CODE}/" in job, job
@@ -922,6 +923,8 @@ def test_entrypoint_seeds_the_web_chat_as_the_owner():
     assert 'ask chat-frontend "Chat platform: web or slack" web' in chat
     assert "ask webchat-public-url" in chat and '"${WEBCHAT_PUBLIC_URL:-}"' in chat
     assert 'write_owner_web_chat "$url"' in chat and "SETUP_CHAT_ARGS=(--chat web)" in chat
+    # the template's block names the web chat, so Slack is written over it
+    assert "SETUP_CHAT_ARGS=(--chat slack)" in chat
     assert "webchat-pair.token" in chat, "the role says how to read the token"
     web = _shell_fn(text, "write_owner_web_chat")
     assert 'run_as_owner python3 "$CODE_DIR/deploy/docker/chat_seed.py" web --public-url "$1"' in web

@@ -365,7 +365,10 @@ Three rules in code sit under every value. No file lowers them.
    checks then keep that mail from every other task, as before the
    table. An install with no local model keeps the admissions rule on
    too, so its Settings screen offers `local` and `auto` for these
-   three; `auto` runs them on Claude there, as before.
+   three; `auto` runs them on Claude there, as before. The line under
+   these rows names admissions mail only while the admissions switch
+   (`admissions_filter.enabled`) is on; elsewhere it says "a kind of
+   mail" (`model_routing.keep_floor`).
 
 **When both apply** (a contract question from a kept domain), neither
 model decides: the local model writes its record, and the item goes to

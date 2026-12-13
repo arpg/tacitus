@@ -383,6 +383,9 @@ setup_chat_env() {
             [ -z "$REPLY" ] || write_owner_secret SLACK_BOT_TOKEN "$REPLY"
             ask_secret slack-app-token "Slack app token (xapp-...; not echoed)"
             [ -z "$REPLY" ] || write_owner_secret SLACK_APP_TOKEN "$REPLY"
+            # The template's chat block names the web chat: the state
+            # phase records Slack in ea-config.json.
+            SETUP_CHAT_ARGS=(--chat slack)
             ;;
         *)
             log "chat platform '$REPLY' is not web or slack"

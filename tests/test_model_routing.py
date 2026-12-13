@@ -135,7 +135,7 @@ def test_the_keep_floor_holds_mail_and_tagging_off_hosted_while_the_list_has_ent
     rows = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}))}
     tech = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}), verbose=True)}
     for task in ("mail", "tagging"):
-        assert rows[task]["allowed"] == ["local", "auto"] and rows[task]["floor"] == mr.KEEP_FLOOR[0]
+        assert rows[task]["allowed"] == ["local", "auto"] and rows[task]["floor"] == mr.keep_floor(0)
         assert rows[task]["effective"] == "local"
         assert rows[task]["why"].startswith("Claude waits while you keep some mail away from hosted models; ")
         assert tech[task]["floor"].startswith("Keep floor") and "keep floor" in tech[task]["why"]
@@ -161,7 +161,7 @@ def test_the_admissions_rule_alone_holds_the_floor_and_digests_are_floored(table
         assert mr.choice(task, cfg=admissions) == "auto", task
     assert mr.local("digests", switch_local=True, cfg=admissions)
     rows = {r["task"]: r for r in mr.rows(cfg=admissions, tiers=ea_config.tiers_from_block({}))}
-    assert rows["digests"]["allowed"] == ["local", "auto"] and "admissions" in rows["digests"]["floor"]
+    assert rows["digests"]["allowed"] == ["local", "auto"] and "a kind of mail" in rows["digests"]["floor"]
     assert rows["digests"]["effective"] == "local" and "Claude waits" in rows["digests"]["why"]
     for task in ("mail", "tagging", "digests"):
         with pytest.raises(mr.RoutingRefused, match=f'"{mr.TASKS[task][0]}" cannot use Claude or Codex') as e:
@@ -169,6 +169,24 @@ def test_the_admissions_rule_alone_holds_the_floor_and_digests_are_floored(table
         assert e.value.tech.startswith(f"{task} cannot be hosted")
     # with the rule off and nothing listed, digests may be hosted
     assert mr.choice("digests", cfg=remote(digests="remote")) == "hosted"
+
+
+def test_the_keep_floor_names_admissions_only_while_the_admissions_switch_is_on(table, monkeypatch):
+    """A general install keeps the admissions rule on by default, so its
+    floor holds too; its line names a kind of mail, not admissions mail,
+    until the admissions switch (admissions_filter.enabled) is on."""
+    kept = remote(mail="enforce", keep_from_frontier=KEEP)
+    for on, plain, tech in ((False, "a kind of mail", "a mail rule"),
+                            (True, "admissions mail", "the admissions rule")):
+        monkeypatch.setattr(ea_config, "admissions_filter_enabled", lambda *a, on=on, **k: on)
+        rows = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}))}
+        verbose = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}),
+                                                 verbose=True)}
+        assert f"(a domain, an address or {plain})" in rows["mail"]["floor"], on
+        assert f"(a domain, an address or {tech})" in verbose["mail"]["floor"], on
+        assert ("admissions" in rows["mail"]["floor"]) is on
+        assert ("admissions" in verbose["mail"]["floor"]) is on
+    assert mr.KEEP_FLOOR[0] == mr.keep_floor(0), "the switch on: the line as it was"
 
 
 def test_local_with_no_local_model_reads_hosted(table):
