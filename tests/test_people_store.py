@@ -119,11 +119,14 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "DB_PATH", _ledger(tmp_path / "obligations-ledger.db"))
     import style_profiles
     monkeypatch.setattr(style_profiles, "DB_PATH", _style(tmp_path / "style-profiles.db"))
-    import mail_tagger
-    monkeypatch.setattr(mail_tagger, "_user_addresses", lambda: {"owner@example.edu"})
-    monkeypatch.setattr(admissions_filter, "_user_addresses", lambda: {"owner@home.example.com"})
+    _profile(ea, {"email": "owner@example.edu", "gmail_accounts": ["owner@home.example.com"]})
     monkeypatch.setattr(admissions_filter, "STATE_FILE", priv / "admissions-filter.json")
     return tmp_path
+
+
+def _profile(ea: Path, data: dict) -> None:
+    (ea / "config").mkdir(exist_ok=True)
+    (ea / "config" / "user-profile.json").write_text(json.dumps(data))
 
 
 def _write_owner_json(path: Path, data: dict) -> None:
@@ -519,13 +522,11 @@ def test_a_proof_never_overrides_the_owners_different_people(world):
 
 
 def test_the_owners_address_seen_before_the_profile_joins_his_own_person_by_proof(world, monkeypatch):
-    import mail_tagger
-    monkeypatch.setattr(mail_tagger, "_user_addresses", lambda: set())
-    monkeypatch.setattr(admissions_filter, "_user_addresses", lambda: set())
+    ea = world / "ea"
+    _profile(ea, {})
     P.build(now=NOW)
     assert P.kind_of(_pid("owner@example.edu")) == "person"
-    monkeypatch.setattr(mail_tagger, "_user_addresses", lambda: {"owner@example.edu"})
-    monkeypatch.setattr(admissions_filter, "_user_addresses", lambda: {"owner@home.example.com"})
+    _profile(ea, {"email": "owner@example.edu", "gmail_accounts": ["owner@home.example.com"]})
     rep = P.build(now=NOW + timedelta(days=1), policy=lambda idents: _no_policy())
     assert rep["writes"]["merges_by_proof"] == 1 and rep["writes"]["links"]["self"] == 1
     me = _pid("owner@example.edu")
