@@ -181,12 +181,18 @@ def talk(page) -> None:
 
 
 def keyboard_up(page, size, field="#text") -> None:
-    """The keyboard comes up for `field`: the window shrinks with it, as on iOS 27."""
+    """The keyboard comes up for `field`, a field a person can see and tap:
+    the window shrinks with it, as on iOS 27. A state with no such field
+    fails here (the app counts a field focused in the last second as still
+    focused, so the field before it would otherwise stand in)."""
+    from playwright.sync_api import expect
     w, _h, kb = size
+    expect(page.locator(field)).to_be_visible()
     page.focus(field)
     page.set_viewport_size({"width": w, "height": kb})
     page.evaluate(f"__vv.height = {kb}; __vv.dispatchEvent(new Event('resize'))")
     wait_for(lambda: "kb" in page.evaluate("document.body.className").split())  # a pane's field takes the pane whole too
+    expect(page.locator(field)).to_be_focused()
     settled(page)
 
 
@@ -374,12 +380,21 @@ def states(page, stub, size):
     return states
 
 
+def one_list_sources(tz=""):
+    """The edge data's sources as one list reads them (WebFrontend.one_list,
+    on wherever Home runs): an opened item takes a note, so it has its box."""
+    import webui_stub_server as W
+    got = F.sources("normal", dm=W.DM, main=W.MAIN)
+    got.one_list = True
+    return got
+
+
 def every_state(app, size) -> tuple[list[str], list]:
     """At `size`, on the edge data with every Settings page there: each of
     `states` reached in turn from the last, every popover closed first, and
     with the keyboard up the screen given back to it whole. The breaks of
     RULES, each named by its state, and the page's errors."""
-    page, stub, errors = open_app(app, size, settings=True, push=True,
+    page, stub, errors = open_app(app, size, settings=True, push=True, home_src=one_list_sources,
                                   transcripts={"folders": [{"path": "~/Documents/Zoom", "problem": ""}], "auto_import": False})
     found = []
     for name, step in states(page, stub, size):
@@ -387,7 +402,10 @@ def every_state(app, size) -> tuple[list[str], list]:
         if size[2]:
             page.set_viewport_size({"width": size[0], "height": size[1]})
             page.evaluate(f"document.activeElement.blur(); __vv.height = {size[1]}; __vv.dispatchEvent(new Event('resize'))")
-        step()
+        try:
+            step()
+        except AssertionError as e:  # the state a step could not reach, by name
+            raise AssertionError(f"[{name}] at {size_id(size)}: {e}") from e
         found += [f"[{name}] {v}" for v in violations(page)]
     return found, errors
 
