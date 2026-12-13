@@ -2736,7 +2736,7 @@ through its words.
 **The layout rules, as a class** (`tests/webui_layout.py`). The browser
 tests check the screen by geometry at a grid of sizes (a computer's
 windows 1187x857, 1440x900, 1024x700 and 1280x600; the phones 382x678,
-594x820, 669x380 and 867x587; and the keyboard-up sizes of the short
+594x820, 669x380, 867x587 and 951x585; and the keyboard-up sizes of the short
 screen) in every state a person reaches, on data that reaches the edges
 (thirty projects, one with a long name, a long topic title, a long reply
 scrolled halfway): no two controls share pixels and none is partly under
@@ -2745,7 +2745,8 @@ a control is cut only along an axis its container scrolls and has room to
 show it whole; whatever is drawn over a scroller is opaque and above it;
 a popover lies inside the screen, has an edge a person can see, keeps its
 parts apart and, covering most of a pane, dims the rest; exactly one
-colour looks picked and it is in view (`tests/test_webui_no_overlap.py`).
+colour looks picked and it is in view (`tests/test_webui_no_overlap*.py`,
+one file per area of the grid).
 Each popover and menu is opened and let go by Escape, by a press outside
 and by opening another, and each docked sheet by a tap on the dim and a
 swipe down (`tests/test_webui_popovers.py`). `WEBUI_FONT="DejaVu Sans"` runs the layout tests with another machine's font (the CI runners' is wider), the way a break that shows only there is found.
