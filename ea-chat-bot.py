@@ -8185,7 +8185,8 @@ from preprocessor.chatbot.handoffs import (  # noqa: E402,F401
 # ── preprocessor/chatbot/file_drop.py ─────────────────────────────────────
 # A file dropped with no conversation chosen: filed by its content, with one
 # receipt, and a meeting transcript read in its project's room. The message
-# handler hands it over (filedrop_start); the receipt's buttons come here.
+# handler hands it over (filedrop_start); the part handles the receipt's
+# buttons.
 from preprocessor.chatbot import file_drop as _file_drop_part  # noqa: E402
 _chatbot.bind(
     _file_drop_part,
@@ -8195,43 +8196,14 @@ _chatbot.bind(
     handle_message_async=handle_message_async,
 )
 from preprocessor.chatbot.file_drop import (  # noqa: E402,F401
-    FILEDROP_FILED_CARD, FILEDROP_ASK_CARD, FILEDROP_USER, FILEDROP_MAX_FILES, _FILEDROP_PICK_BLOCK,
-    filedrop_is_intake, filedrop_start, _filedrop_inert, _filedrop_post, _filedrop_run,
-    _filedrop_resident, _filedrop_owner_names, _filedrop_project_name, _filedrop_project_room,
-    _filedrop_one, filedrop_file, _filedrop_active_projects, filedrop_filed_card, filedrop_ask_card,
-    _filedrop_value, filedrop_pick, filedrop_pick_menu, filedrop_place, filedrop_wrong,
-    filedrop_transcript_prompt, filedrop_transcript_turn,
+    FILEDROP_FILED_CARD, FILEDROP_ASK_CARD, FILEDROP_USER, FILEDROP_MAX_FILES,
+    _FILEDROP_PICK_BLOCK, filedrop_is_intake, filedrop_start, _filedrop_inert, _filedrop_post,
+    _filedrop_run, _filedrop_resident, _filedrop_owner_names, _filedrop_project_name,
+    _filedrop_project_room, _filedrop_one, filedrop_file, _filedrop_active_projects,
+    filedrop_filed_card, filedrop_ask_card, _filedrop_value, filedrop_pick, filedrop_pick_menu,
+    filedrop_place, filedrop_wrong, filedrop_transcript_prompt, filedrop_transcript_turn,
+    on_filedrop_pick, on_filedrop_pick_menu, on_filedrop_wrong,
 )
-
-
-@app.action("filedrop_pick")
-def on_filedrop_pick(ev: "_chat.ActionEvent"):
-    if not _verify_button_user(ev):
-        return
-    try:
-        filedrop_pick(ev)
-    except Exception as e:
-        log.warning(f"filedrop_pick failed: {e}")
-
-
-@app.action("filedrop_pick_menu")
-def on_filedrop_pick_menu(ev: "_chat.ActionEvent"):
-    if not _verify_button_user(ev):
-        return
-    try:
-        filedrop_pick_menu(ev)
-    except Exception as e:
-        log.warning(f"filedrop_pick_menu failed: {e}")
-
-
-@app.action("filedrop_wrong")
-def on_filedrop_wrong(ev: "_chat.ActionEvent"):
-    if not _verify_button_user(ev):
-        return
-    try:
-        filedrop_wrong(ev)
-    except Exception as e:
-        log.warning(f"filedrop_wrong failed: {e}")
 
 
 # ── preprocessor/chatbot/transcripts.py ───────────────────────────────────
