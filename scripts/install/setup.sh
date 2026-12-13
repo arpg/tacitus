@@ -700,6 +700,12 @@ print("\n".join(lines))
 PYEOF
 )
 CRONTAB_ENTRIES="${CRONTAB_ENTRIES}${PLUGIN_ENTRIES}"
+# The block is fenced, so a re-run replaces exactly what an earlier run wrote
+# and leaves every other line of the crontab as it is.
+CRON_BEGIN="# >>> EA System setup.sh (begin: setup.sh replaces everything to the end line)"
+CRON_END="# <<< EA System setup.sh (end)"
+CRONTAB_ENTRIES="${CRON_BEGIN}${CRONTAB_ENTRIES}
+${CRON_END}"
 
 echo "$CRONTAB_ENTRIES"
 echo ""
@@ -715,18 +721,33 @@ else
 fi
 
 if [[ $REPLY =~ ^[Yy]$ ]]; then
-    # Strip EA core entries, the maintenance lines and any prior plugin
-    # entries (we re-emit them from the current profile and manifest scan
-    # above). No crontab yet, or no line left to keep, is not an error.
-    KEPT_ENTRIES="$(crontab -l 2>/dev/null \
-        | grep -v -e "EA System" -e "EA Personal Plugins" -e "EA Plugin:" \
+    # A crontab with the fence loses that block only; every line outside it
+    # stays, a hand-added run-agent.sh line among them. A crontab from before
+    # the fence has no markers: the patterns below strip its block once. No
+    # crontab yet, or no line left to keep, is not an error.
+    OLD_CRONTAB="$(crontab -l 2>/dev/null || true)"
+    if grep -qF -e "$CRON_BEGIN" <<<"$OLD_CRONTAB" && grep -qF -e "$CRON_END" <<<"$OLD_CRONTAB"; then
+        KEPT_ENTRIES="$(awk -v b="$CRON_BEGIN" -v e="$CRON_END" '
+            $0 == b { skip = 1; next }
+            skip && $0 == e { skip = 0; next }
+            !skip' <<<"$OLD_CRONTAB")"
+    else
+        KEPT_ENTRIES="$(grep -v -e "EA System" -e "EA Personal Plugins" -e "EA Plugin:" \
                   -e "run-agent.sh" -e "run-plugin.sh" -e "preprocess.py" \
                   -e "preprocessor/ledger_sync.py" -e "preprocessor/closure_scrubber.py" \
                   -e "preprocessor/quiet_hours.py" -e "preprocessor/scheduled_sends.py" \
                   -e "preprocessor/calendar_reconciler.py" -e "preprocessor/style_profiles.py" \
                   -e "preprocessor/style_analysis.py" -e "scripts/webchat-backup.sh" \
                   -e "scripts/persistence-digest.py" -e "scripts/preferences-digest.py" \
-                  -e "scripts/outbound-review.py" -e "preprocessor/closure_labels.py" || true)"
+                  -e "scripts/outbound-review.py" -e "preprocessor/closure_labels.py" \
+                  <<<"$OLD_CRONTAB" || true)"
+        # The admissions digest is a hand-added run-agent.sh line this script
+        # never writes, so the one-time strip keeps it too.
+        ADMISSIONS_LINES="$(grep -F -e "run-agent.sh admissions-digest" <<<"$OLD_CRONTAB" || true)"
+        if [[ -n "$ADMISSIONS_LINES" ]]; then
+            KEPT_ENTRIES="${KEPT_ENTRIES}"$'\n'"${ADMISSIONS_LINES}"
+        fi
+    fi
     printf '%s\n%s\n' "$KEPT_ENTRIES" "$CRONTAB_ENTRIES" | crontab -
     echo "Crontab installed."
 else

@@ -355,6 +355,33 @@ def test_a_rerun_replaces_the_maintenance_lines_instead_of_doubling_them(tmp_pat
     assert "profile: assistant" in second and "profile: reviewer" not in second
 
 
+ADMISSIONS = "12 8 * * 1 /opt/ea-system/run-agent.sh admissions-digest >> /x/a.log 2>&1"
+
+
+def test_two_reruns_leave_the_crontab_as_one_run_does(tmp_path):
+    """The block is fenced: a re-run replaces it whole, so comment lines
+    do not double, and a line added by hand, the admissions digest among
+    them, stays where it is."""
+    live = _live_tree(tmp_path)
+    for profile in ("reviewer", "assistant"):
+        shutil.rmtree(tmp_path / "home", ignore_errors=True)
+        (tmp_path / "crontab").write_text(EARLIER + ADMISSIONS + "\n")
+        _run_setup(tmp_path, live, profile=profile)
+        once = (tmp_path / "crontab").read_text()
+        assert once.count("# >>> EA System setup.sh") == once.count("# <<< EA System setup.sh") == 1
+        # an unfenced older block and a hand-added line: the strip keeps the digest
+        assert ADMISSIONS in once.splitlines() and once.count("# Ledger sync") == 1
+        mine = "5 5 * * * /opt/x/run-agent.sh mine >> /x/m.log 2>&1\n"
+        hand = once.replace("# >>> EA System", mine + "# >>> EA System")
+        (tmp_path / "crontab").write_text(hand)
+        _run_setup(tmp_path, live, profile=profile)
+        _run_setup(tmp_path, live, profile=profile)
+        again = (tmp_path / "crontab").read_text()
+        assert again == hand, profile
+        assert ADMISSIONS in again.splitlines()
+        assert "5 5 * * * /opt/x/run-agent.sh mine >> /x/m.log 2>&1" in again.splitlines()
+
+
 CLOSURE_LABELS = ("45 1 * * *", "preprocessor/closure_labels.py collect --report")
 _CRON = re.compile(r"^(\S+ \S+ \S+ \S+ \S+)\s+(?:python3 )?(\S.*?)\s+>>\s+\S+\s+2>&1$")
 
