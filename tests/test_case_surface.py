@@ -757,7 +757,10 @@ def test_home_opens_a_case_item_and_its_choice_runs_the_case_hook(monkeypatch, t
     src.cases = [case]
     it = I.item(src, "case:rv-1")
     assert it["kind"] == "case" and it["label"] == "Review"
-    assert it["brief"]["what"] == "Paper review for Pat Lee."
+    # under its head (its name, its due day), the briefing says its count and what comes next
+    assert it["title"] == "Paper review for Pat Lee" and it["why"].startswith("Due ")
+    assert it["brief"]["what"] == it["brief"]["due"] == ""
+    assert it["brief"]["standing"] == ["0 of 1 reports returned."]
     # no card of its own in Action requests (one list, or none up yet): no
     # Open the card, a button that would lead nowhere
     assert [c["id"] for c in it["choices"]] == ["case:draft", "case:date_pick", "start"]
@@ -793,6 +796,63 @@ def test_home_opens_a_case_item_and_its_choice_runs_the_case_hook(monkeypatch, t
     assert h.deeper("case:rv-1") == {"ok": True, "state": "unavailable", "note": home_deeper.NOTE_KEPT_NO_LOCAL}
     got, _after = h.act("case:rv-1", "step:s1")
     assert got["ok"] is False and got["said"] == I.NO_CHOICE
+
+
+def test_an_opened_case_says_nothing_its_head_says(monkeypatch, tmp_path):
+    """Opened from Today, a case's head is its name and the reason beside it
+    (its next day, or how late it is). The quick briefing under it says
+    neither again: it keeps the count, what is late, a missing date and the
+    next step. A conversation about it opens with the whole briefing."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import home_deeper
+    import home_fixtures as F
+    import home_items as I
+    import ledger
+    monkeypatch.setattr(ledger, "DB_PATH", tmp_path / "no-ledger.db")
+    monkeypatch.setattr(home_deeper, "_store_path", lambda: tmp_path / "home-briefings.sqlite")
+    monkeypatch.setattr(home_deeper, "local_ready", lambda cfg=None: False)
+    today = F.fixture_day()
+
+    def opened(case):
+        monkeypatch.setattr(C, "load_cases", lambda conn=None, open_only=True, kinds=None:
+                            [] if kinds == ["letter"] else [case])
+        src = F.sources()
+        src.cases = [case]
+        it = I.item(src, f"case:{case['id']}")
+        f = I.find(src, f"case:{case['id']}")
+        I.shape(f, src)
+        return it, f.brief
+
+    def says_the_head(it) -> list[str]:
+        head = [it["title"].lower(), it["why"].lower()]
+        day = it.get("why_kind") in ("due", "overdue")
+        b = it["brief"]
+        shown = [b["what"], b["asked"], b["due"], b["next"]] + list(b["standing"])
+        return [x for x in shown if x and (x.rstrip(".").lower() in head[0] or (day and x == b["due"]))]
+
+    # three parts, one delivered, two due in two days, its one date then
+    case = report()
+    for d in case["parts"][:2]:
+        d["due"] = case["do_by"] = (today + timedelta(days=2)).isoformat()
+    it, whole = opened(case)
+    assert it["why_kind"] == "due" and says_the_head(it) == []
+    assert (it["brief"]["what"], it["brief"]["due"]) == ("", "")
+    assert it["brief"]["standing"][0] == "1 of 3 parts delivered."        # the head has no count
+    assert it["brief"]["next"] and whole["what"] == f"{it['title']}." and whole["due"].startswith(("Due ", "Next due "))
+    # one part late: the head says how late, the briefing how many
+    case["parts"][1]["due"] = (today - timedelta(days=1)).isoformat()
+    it, whole = opened(case)
+    assert (it["why"], it["brief"]["due"]) == ("Overdue 1 day", "") and says_the_head(it) == []
+    assert "1 part past its due date." in it["brief"]["standing"]
+    # no date at all: the head asks for one and names no day; the briefing
+    # says what the case is and that it has no date
+    for d in case["parts"]:
+        d["due"] = ""
+    case["do_by"] = ""
+    it, whole = opened(case)
+    assert it["why_kind"] not in ("due", "overdue") and says_the_head(it) == []
+    assert it["brief"]["what"] == whole["what"] and it["brief"]["due"] == "No due date yet."
+    assert "It has no date yet." not in it["brief"]["standing"]  # said once, by the due line
 
 
 # ── the pre-send review, rooms, rows ──────────────────────────────────

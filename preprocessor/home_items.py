@@ -426,23 +426,42 @@ class Found:
     turn: dict | None = None
     # One list: the owner's newest note on the item and its turn.
     note: dict | None = None
+    # The head beside the title, as Today's row draws it: the reason the
+    # list gives (home_screen.reason) and its cause; the day it names when
+    # the cause is a date (`due`, `overdue`). Empty for an item held or done.
+    why: str = ""
+    why_kind: str = ""
+    why_day: date | None = None
+    # The whole quick briefing (brief()), before the head's words leave it
+    # (under_head): what a conversation about the item opens with.
+    brief: dict | None = None
 
 
 def find(src, ref: str) -> Found | None:
     """The item `ref` names on Home now (what is left, held or not, still
-    open or not, what the owner holds, and what got done today), or None."""
+    open or not, what the owner holds, and what got done today), or None.
+    An item of the list carries its head's reason (Found.why)."""
     hs = _hs()
     if not ref:
         return None
     every = hs._left_all(src)
     hit = next((x for x in every if x.get("id") == ref), None)
+    listed = hit is not None
     if hit is None:
         hit = next((x for x in hs.on_hold(src) if x.get("id") == ref), None)
     if hit is None:
         hit = next((x for x in hs.done(src) if x.get("id") == ref), None)
     if hit is None:
         return None
-    return found(src, hit)
+    f = found(src, hit)
+    if listed:
+        try:
+            f.why, f.why_kind = hs.reason(src, hit)
+        except Exception as e:
+            log.warning("home: the reason of %s could not be read: %s", ref, e)
+        if f.why_kind in ("due", "overdue") and hit.get("due") is not None:
+            f.why_day = datetime.fromtimestamp(float(hit["due"]), src.zone).date()
+    return f
 
 
 def found(src, hit: dict) -> Found:
@@ -1139,10 +1158,7 @@ def brief(f: Found, src) -> dict:
     if kind == "question" and not _decision(f):
         ask = ""  # the question is the title
     out["asked"] = _sentence(ask) if ask else ""
-    due = _date_of(row.get("deadline")) or _date_of(thread.get("deadline"))
-    if due is None and f.item.get("due"):
-        due = datetime.fromtimestamp(float(f.item["due"]), src.zone).date()
-    out["due"] = _due_words(due, today)
+    out["due"] = _due_words(_due_day(f, src), today)
     out["standing"] = _standing(f, src)
     out["next"] = _next(f, src)
     turn = f.turn or {}
@@ -1152,6 +1168,58 @@ def brief(f: Found, src) -> dict:
         why = _plain(turn.get("why"), SAID_MAX)
         out["standing"] = ([f"The reply was not drafted: {why}" if why else "The reply was not drafted."]
                            + out["standing"])[:STANDING_MAX]
+    return out
+
+
+def _due_day(f: Found, src) -> date | None:
+    """The day the quick briefing's due line names: a row's own date (its
+    deadline, its thread's, else the list's), a request's due time, a work
+    case's next date (the list's date for it, case_surface.home_items);
+    None for a card that starts (its line adds the hour) and for every
+    other kind."""
+    kind = f.item.get("kind")
+    if kind == "request":
+        req = f.request or {}
+        if req.get("why") == "due" and req.get("at"):
+            return datetime.fromtimestamp(float(req["at"]), src.zone).date()
+        return None
+    if kind in CASE_ITEMS:
+        due = f.item.get("due")
+        return datetime.fromtimestamp(float(due), src.zone).date() if due is not None else None
+    if kind in ("closed", "answered", "which", "room", "conversation"):
+        return None
+    row, thread = f.row or {}, _thread(f)
+    due = _date_of(row.get("deadline")) or _date_of(thread.get("deadline"))
+    if due is None and f.item.get("due"):
+        due = datetime.fromtimestamp(float(f.item["due"]), src.zone).date()
+    return due
+
+
+# How long a reply waited, as the quick briefing says it (_standing).
+WAITED = re.compile(r"^It has waited \d+ days? for your reply\.$")
+
+
+def _bare(text: Any) -> str:
+    return " ".join(str(text or "").split()).rstrip(".").lower()
+
+
+def under_head(b: dict, f: Found, src) -> dict:
+    """The quick briefing as the app shows it under the item's head (its
+    title, and the reason the list gives beside it: Found.why), less what
+    the head says: `what` where the title says it, the due line where the
+    reason names its day ("Due Friday", "Overdue 2 days"), and how long a
+    reply waited where the reason says so ("Waiting 4 days"). A work
+    case's progress ("3 of 9 letters submitted.") stays: the head has no
+    count. The whole briefing stays on the Found (f.brief) for what a
+    conversation about the item opens with."""
+    out = {**b, "standing": list(b.get("standing") or [])}
+    what, title = _bare(out.get("what")), _bare(f.item.get("title"))
+    if what and title and what in title:
+        out["what"] = ""
+    if out.get("due") and f.why_day is not None and _due_day(f, src) == f.why_day:
+        out["due"] = ""
+    if f.why_kind == "waiting":
+        out["standing"] = [x for x in out["standing"] if not WAITED.match(str(x))]
     return out
 
 
@@ -1376,10 +1444,14 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
     every = choices(f, src)
     # one list: the choices that act with no model go on the folded row
     acts = acts_of(every) if getattr(src, "one_list", False) and x.get("kind") in ROW_KINDS else []
+    f.brief = brief(f, src)
     out = {"ref": x["id"], "kind": x.get("kind"), "label": x.get("label") or "",
            "kept": f.keep, "title": x.get("title") or "", "detail": "" if f.keep else (x.get("detail") or ""),
            "version": v, "row_version": row_version(f.row) if f.row is not None else "",
-           "brief": brief(f, src), "choices": [c for c in every if c not in acts]}
+           "brief": under_head(f.brief, f, src), "choices": [c for c in every if c not in acts]}
+    if f.why:
+        # the head's reason, as Today's row says it beside the title
+        out["why"], out["why_kind"] = f.why, f.why_kind
     if acts:
         out["acts"] = acts
     goto = _goto(f)
@@ -1515,7 +1587,7 @@ def note_info(f: Found, it: dict) -> dict:
     fixed line alone (keep_gate.kept_line: at `local` the date, at `facts`
     also the sender and subject from the headers), its ids and its level:
     no briefing, and none of the owner's earlier words on the thread."""
-    x, b = f.item, ({} if f.keep else it.get("brief") or {})
+    x, b = f.item, ({} if f.keep else (f.brief if f.brief is not None else it.get("brief")) or {})
     said = _owner_said(f) if not f.keep else {}
     return {"ref": it["ref"], "kind": x.get("kind"), "lid": f.lid, "conv": f.conv,
             "case": str(x.get("_case") or ""), "key": note_key(f), "thread": list(x.get("_thread") or []),
@@ -1648,7 +1720,7 @@ def _case_call(fn: str, fe, f: Found, it: dict, *args, **kw) -> dict | None:
         return None
     try:
         _cs, case = _case(f)
-        got = getattr(mod, fn)(fe, it["ref"], *args, item={k: v for k, v in it.items() if k != "deeper"},
+        got = getattr(mod, fn)(fe, it["ref"], *args, item=deeper_item(f, it),
                                case=case, case_id=str(f.item.get("_case") or ""), **kw)
     except Exception:
         log.exception("home: the case briefing's %s failed on %s", fn, it.get("ref"))
@@ -1657,6 +1729,18 @@ def _case_call(fn: str, fe, f: Found, it: dict, *args, **kw) -> dict | None:
         log.error("home: the case briefing's %s gave %r on %s", fn, type(got).__name__, it.get("ref"))
         return {"failed": True}
     return got
+
+
+def deeper_item(f: Found, it: dict) -> dict:
+    """The item as the deeper briefing reads it: the app's shape less its
+    `deeper`, with the whole quick briefing (Found.brief) and the day the
+    head's reason names (`why_day`, which its moment lines leave out)."""
+    out = {k: v for k, v in it.items() if k != "deeper"}
+    if f.brief is not None:
+        out["brief"] = f.brief
+    if f.why_day is not None:
+        out["why_day"] = f.why_day.isoformat()
+    return out
 
 
 def deeper_state(fe, f: Found, it: dict) -> dict:
@@ -1673,7 +1757,7 @@ def deeper_state(fe, f: Found, it: dict) -> dict:
     if mod is None:
         return {"state": "unavailable"}
     try:
-        got = mod.state(fe, it["ref"], {k: v for k, v in it.items() if k != "deeper"}, row=f.row)
+        got = mod.state(fe, it["ref"], deeper_item(f, it), row=f.row)
     except Exception as e:
         log.warning("home: the deeper briefing's state failed: %s", e)
         return {"state": "unavailable"}
@@ -1693,7 +1777,7 @@ def deeper_start(fe, f: Found, it: dict) -> dict:
     if mod is None:
         return {"ok": False, "state": "unavailable"}
     try:
-        got = mod.start(fe, it["ref"], {k: v for k, v in it.items() if k != "deeper"}, row=f.row)
+        got = mod.start(fe, it["ref"], deeper_item(f, it), row=f.row)
     except Exception as e:
         log.warning("home: the deeper briefing did not start: %s", e)
         return {"ok": False, "said": DEEPER_FAILED}
@@ -1713,8 +1797,7 @@ def deeper_step(fe, f: Found, it: dict, step_id: str, arg: str) -> dict:
     if mod is None:
         return {"ok": False, "said": NO_CHOICE}
     try:
-        got = mod.step(fe, it["ref"], step_id, {k: v for k, v in it.items() if k != "deeper"},
-                       row=f.row, arg=arg)
+        got = mod.step(fe, it["ref"], step_id, deeper_item(f, it), row=f.row, arg=arg)
     except Exception as e:
         log.warning("home: the deeper step %s failed: %s", step_id[:40], e)
         return {"ok": False, "said": DEEPER_FAILED}
@@ -2233,7 +2316,7 @@ class Acts:
                 return {k: v for k, v in got.items() if k in ("ok", "said", "goto")}
         channel = _room(fe, f)
         try:
-            ref = fe.post(channel, ask_text(f, it["brief"]))
+            ref = fe.post(channel, ask_text(f, f.brief if f.brief is not None else it["brief"]))
         except Exception as e:
             log.warning("home: Ask did not open a conversation: %s", e)
             return {"ok": False, "said": "Nothing was done. Try again in a minute."}

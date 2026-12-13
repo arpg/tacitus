@@ -2486,8 +2486,8 @@ def home_brief(case: dict, today: date, lv: str = "full", news=None) -> dict:
         standing.append(f"{f['submitted']} of {f['total'] - f['declined']} {w.parts} {w.delivered_word}.")
     if f["overdue"]:
         standing.append(f"{_n(len(f['overdue']), w.part, w.parts)} past its due date.")
-    if st == "undated":
-        standing.append("It has no date yet.")
+    if st == "undated" and f["next_due"]:
+        standing.append("It has no date yet.")  # with no date at all, the due line says so
     if news:
         standing.append(news_words(news, lv))
     q = w.question

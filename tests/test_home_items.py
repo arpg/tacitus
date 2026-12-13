@@ -195,12 +195,23 @@ def test_a_ref_home_does_not_list_reads_none():
 
 # ── the quick briefing and the choices, by kind ─────────────────────
 
+def whole(src, ref: str) -> dict:
+    """The item's whole quick briefing (Found.brief), before the head's
+    words leave it: what a conversation about it opens with."""
+    f = I.find(src, ref)
+    I.shape(f, src)
+    return f.brief
+
+
 def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
     it = I.item(F.sources(), "reply:response-r2")
     assert it["kind"] == "reply" and it["kept"] == ""
+    assert (it["why"], it["why_kind"]) == ("Waiting 4 days", "waiting")  # the head beside the title, as the row says it
     assert it["brief"]["what"] == "A reply you owe Alex Kim."  # the title names the subject
     assert it["brief"]["asked"] == "Sign the data access form and send it back."
-    assert it["brief"]["standing"] == ["It has waited 4 days for your reply.", "You last wrote on it 5 days ago."]
+    assert it["brief"]["standing"] == ["You last wrote on it 5 days ago."]  # the head says how long it waited
+    assert whole(F.sources(), "reply:response-r2")["standing"] == [
+        "It has waited 4 days for your reply.", "You last wrote on it 5 days ago."]
     # signing a form is work, not only a reply (mail_completion, the form the ask names)
     assert it["brief"]["next"] == "This needs a form filled in, not just a reply. Ask Tacitus to start it."
     assert ids(it) == ["draft", "say", "later", "not_needed", "start"]
@@ -233,7 +244,8 @@ def test_a_to_do_says_its_date_and_last_step_and_offers_start_done_waiting_later
     it = I.item(F.sources(), "item:deadline-w1")
     assert it["brief"]["what"] == "A deadline, from Jo Rivera."
     assert it["brief"]["asked"] == "Send your review of the four workshop papers."
-    assert it["brief"]["due"] == "Due tomorrow."
+    assert it["why"] == "Due tomorrow" and it["brief"]["due"] == ""  # the head names the day
+    assert whole(F.sources(), "item:deadline-w1")["due"] == "Due tomorrow."
     assert ids(it) == ["start", "done", "waiting", "later"]
     task = I.item(F.sources(), "item:task-s2")
     assert task["brief"]["standing"] == ["Last step today: asked the committee for its slide template."]
@@ -252,7 +264,12 @@ def test_an_overdue_date_says_so():
     src = F.sources("overdue")
     src.rows["deadline-w1"]["deadline"] = (TODAY - timedelta(days=1)).isoformat()
     src.rows["deadline-w1"]["thread_brief"]["deadline"] = ""
-    assert I.item(src, "item:deadline-w1")["brief"]["due"] == "Overdue since yesterday."
+    it = I.item(src, "item:deadline-w1")
+    assert (it["why"], it["brief"]["due"]) == ("Overdue 1 day", "")
+    assert whole(src, "item:deadline-w1")["due"] == "Overdue since yesterday."
+    # a row whose own date is another day than the list's says its own
+    src.rows["deadline-w1"]["deadline"] = (TODAY + timedelta(days=9)).isoformat()
+    assert I.item(src, "item:deadline-w1")["brief"]["due"].startswith("Due ")
 
 
 def test_a_decision_shows_the_answers_the_replies_card_offers():
@@ -297,8 +314,9 @@ def test_a_request_opens_with_its_card_in_place_and_carries_no_token():
     it = I.item(src, "request:w41")
     assert ids(it) == ["open"] and it["goto"] == "#/dm/tw41/w41"
     assert it["req"] == src.requests["waiting"][0] and it["req"]["card"]["kind"] == "send"
-    assert it["brief"] == {"what": "", "asked": "", "due": "Due tomorrow.", "standing": [],
+    assert it["brief"] == {"what": "", "asked": "", "due": "", "standing": [],
                            "next": "Nothing goes out until you tap Send."}
+    assert it["why"] == "Due tomorrow" and whole(src, "request:w41")["due"] == "Due tomorrow."
     assert it["deeper"] == {"state": "off"}
     raw = json.dumps(it)
     assert "token" not in raw and "confirm" not in raw
@@ -672,7 +690,8 @@ def test_the_clock_alone_never_moves_a_version():
     it = I.item(src, "reply:response-r2")
     src.replies[1]["age_days"] = 5  # a day later, nothing else
     later = I.item(src, "reply:response-r2")
-    assert later["brief"]["standing"][0] == "It has waited 5 days for your reply."
+    assert later["why"] == "Waiting 5 days" and whole(src, "reply:response-r2")["standing"][0] == \
+        "It has waited 5 days for your reply."
     assert (later["version"], later["row_version"]) == (it["version"], it["row_version"])
 
 

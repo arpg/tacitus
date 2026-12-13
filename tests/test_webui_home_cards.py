@@ -101,8 +101,9 @@ def test_a_stored_briefing_opens_complete_above_the_choices_with_each_action_onc
     deeper = todo.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The thread has three messages.")
     wait_for(lambda: order(todo), equals=["brief", "deeper", "choices"])  # the briefing, then the item's own choices
-    expect(deeper.locator(".text > p").first).to_have_text("Now")  # the moment's lines, added at the tap
-    expect(deeper.locator(".text li").first).to_have_text(re.compile(r"^It is due "))
+    # the moment's lines leave out the day its head names ("Due tomorrow")
+    expect(row_of(page, ref).locator(".h-reason")).to_have_text("Due tomorrow")
+    expect(deeper.locator(".text")).not_to_contain_text("It is due")
     more = deeper.get_by_role("button", name="Show more")
     expect(deeper.locator(".text")).to_have_class(re.compile(r"\bh-fold\b"))  # long: folded to a few lines
     expect(more).to_have_attribute("aria-expanded", "false")

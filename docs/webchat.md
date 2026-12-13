@@ -906,7 +906,9 @@ Tacitus does not know, and two or three next steps.
   none stored, the state is `none` and the app asks the same way. The lines
   that depend on the moment are added in code when the card is read, never
   stored: how long the other side has waited, his next free time before the
-  item is due, and the due day. A step whose day has passed is left out.
+  item is due, and the due day unless the item's head names that day
+  already (its reason, "Due Friday": `why_day`, `now_lines`). A step whose
+  day has passed is left out.
 - *The packet.* It is built in code, read-only: the item's kind and title;
   its ledger row (type, status, dates with their weekday and month in words,
   description, last action, notes, sender); the row's last events with the
@@ -1665,7 +1667,7 @@ a `ref` (its `id`), which these routes take:
 
 | Route | What it does |
 |---|---|
-| `GET /api/home/item?ref=` | the item: `{ref, kind, label, kept, title, detail, version, row_version, brief, choices, deeper, goto?, pending?}`, and with one list `acts?` (its row's buttons), `note?` and `mail?` (The item unfolded, below); 404 `{ok: false, said}` when Home does not list it now |
+| `GET /api/home/item?ref=` | the item: `{ref, kind, label, kept, title, detail, version, row_version, brief, choices, deeper, why?, why_kind?, goto?, pending?}` (`why` and `why_kind`: the reason the list gives beside its title, for an item of the list), and with one list `acts?` (its row's buttons), `note?` and `mail?` (The item unfolded, below); 404 `{ok: false, said}` when Home does not list it now |
 | `POST /api/home/act` `{ref, choice, arg?, version?}` | one choice: `{ok, said, undo?, undo_until?, goto?, item?, held?, gone?}` (`held` and `gone`: the item left Home, and the app shows its line alone for a moment); with one list, `note` with the owner's words as `arg` is the note |
 | `POST /api/home/undo` `{token}` | takes a Done, No reply needed, Waiting, Later or Not now back while its window runs |
 | `POST /api/home/deeper` `{ref}` | starts the deeper briefing (`home_deeper.start`) |
@@ -1792,9 +1794,14 @@ a push) is cut on a word with an ellipsis (`card_text.short`), the app
 ends any line it cuts with an ellipsis, and a marker from a cut upstream
 reads as one. The marker stays in text a model reads. A project chip too
 long for its place shows its first words whole (its title the whole
-name). Under the item's head the quick briefing leaves out what the head
-says already: a reply's or a question's `what`, how long it waited where
-the head says Waiting, a due line the head's detail has.
+name). Under the item's head (its title and the reason the list gives
+beside it, `why`) the quick briefing leaves out what the head says
+already, in code (`home_items.under_head`): `what` where the title says
+it (a case's name), the due line where the reason names that day ("Due
+Friday", "Overdue 2 days"), and how long a reply waited where the reason
+says Waiting. A case's count ("3 of 9 letters submitted.") stays: the head
+has none. A conversation the item opens (Ask, a note) starts from the
+whole briefing.
 
 ### Still open
 

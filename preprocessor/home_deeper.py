@@ -1545,10 +1545,13 @@ def _ask_hosted_batch(prompt: str) -> dict:
 HOSTED_BATCH: Callable[[str], dict] = _ask_hosted_batch
 
 
-def now_lines(row: dict | None, *, now: float, zone: ZoneInfo, briefing: dict | None = None) -> list[str]:
+def now_lines(row: dict | None, *, now: float, zone: ZoneInfo, briefing: dict | None = None,
+              head_day: date | None = None) -> list[str]:
     """The lines that depend on the moment, added in code when the card is
     read and never stored: how long the other side has waited for him, and
-    his next free time before the item is due (the briefing's free slots)."""
+    his next free time before the item is due (the briefing's free slots),
+    then the day it is due, unless the item's head names that day already
+    (`head_day`: the reason Today's row gives, "Due Friday")."""
     row = row or {}
     brief = _brief(row)
     out = []
@@ -1563,7 +1566,8 @@ def now_lines(row: dict | None, *, now: float, zone: ZoneInfo, briefing: dict | 
         free = _calendar(briefing or {}, now=now, zone=zone, until=due)["free_slots"]
         if free:
             out.append(f"Your next free time before it is due: {free[0]}.")
-        out.append(f"It is due {'today' if due == today else day_words(due)}.")
+        if due != head_day:
+            out.append(f"It is due {'today' if due == today else day_words(due)}.")
     return out
 
 
@@ -1780,13 +1784,15 @@ def _current(step: dict, today: date) -> bool:
 
 def stored_view(rec: dict, item: dict | None, row: dict | None, *, now: float | None = None) -> dict:
     """A stored briefing as the card shows it: the moment's lines first
-    (now_lines, code's, never stored), then the stored text; the steps the
-    item offers now whose dates still make sense, and Continue; who wrote
-    it (`by`: local or hosted) and when."""
+    (now_lines, code's, never stored, less the due day the item's head
+    names: its `why_day`), then the stored text; the steps the item offers
+    now whose dates still make sense, and Continue; who wrote it (`by`:
+    local or hosted) and when."""
     now = now if now is not None else time.time()
     zone = _zone()
     today = datetime.fromtimestamp(now, zone).date()
-    lines = now_lines(row, now=now, zone=zone, briefing=_briefing_now())
+    lines = now_lines(row, now=now, zone=zone, briefing=_briefing_now(),
+                      head_day=_date((item or {}).get("why_day")))
     text = rec.get("text") or ""
     if lines:
         text = "Now\n" + "\n".join(f"- {x}" for x in lines) + ("\n\n" + text if text else "")
