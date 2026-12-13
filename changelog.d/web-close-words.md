@@ -1,0 +1,1 @@
+- **"Close" typed in the web chat closes the task.** With the web chat mirroring Slack, the check that confirms your own words read only your Slack posts, so a close you typed in the web app was put back as waiting for your OK.
