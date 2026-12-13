@@ -147,51 +147,6 @@ def topic_text(needed_modules, topic_dir: Path | None = None, named: list | None
     return "\n".join(parts)
 
 
-# Each entry: (start_header, end_header_or_None, module_name, replacement_line).
-# Sections are identified by exact header match in CLAUDE.md. The section spans
-# from start_header through the line before end_header (or EOF if None).
-EXTRACTABLE_SECTIONS = [
-    ("### Letter of Recommendation uploads",
-     "### Scheduling poll filling",
-     "lor",
-     "- *Letters*: one decision, no reply draft; tracked to submission. Detailed workflow loaded when letter-related.\n"),
-    ("### Scheduling poll filling (When2Meet, WhenIsGood, Doodle, Timeful)",
-     "### Travel reimbursement",
-     "polls",
-     "- *Poll filling* (When2Meet, Doodle): ask-first. Detailed workflow loaded when poll-related.\n"),
-    ("### Travel reimbursement",
-     "### Gmail drafts and sending",
-     "reimbursement",
-     "- *Reimbursement & receipts*: ask-first. Receipts in ledger. Detailed workflow loaded when reimbursement-related.\n"),
-    ("### Gmail drafts and sending",
-     "## Data sources",
-     "gmail",
-     "- *Gmail drafts*: `mail_actions.py create-draft --provider gmail` (the Gmail MCP "
-     "draft tools are denied). Same Send/Cancel flow as Outlook.\n"),
-    # _never (Usage tracking) MUST come before snooze: its end boundary is
-    # "## Scheduled sends", which snooze's start boundary removes.
-    ("## Web page reading",
-     "## File locations",
-     "webfetch",
-     "- *Web reading*: fetch_url.py available. Loaded when URL-related.\n"),
-    ("## Usage tracking",
-     "## Scheduled sends",
-     "_never",
-     ""),
-    ("## Scheduled sends",
-     "## Inbox as completion signal",
-     "snooze",
-     "- *Snooze / scheduled sends / follow-ups*: snooze via graph_actions.py; a deferred send stages ~/.ea/state/pending-schedule-send.json for the bot's Schedule button (schedule-send itself is denied). Detailed workflow loaded when relevant.\n"),
-    ("## Inbox as completion signal",
-     "## Safety rules",
-     "triage",
-     "- *Inbox completion signal*: ledger_sync auto-closes archived items. Loaded for triage.\n"),
-    ("## Pre-send review (executive functioning check)",
-     "## Rules",
-     "drafting",
-     "- *Pre-send review*: preflight-check + self-review. Loaded when drafting.\n"),
-]
-
 @functools.lru_cache(maxsize=4096)
 def _word_re(kw: str) -> "re.Pattern":
     stem = kw.endswith("*")
@@ -587,11 +542,8 @@ def build_claude_md(needed_modules: set[str], full_text: str,
     """Assemble the operating instructions for one message: the CLAUDE.md
     core, the install overlay, then the topic guides for the needed modules.
 
-    The core is loaded whole. A legacy full-text CLAUDE.md (one that still
-    carries the workflow sections inline) is trimmed by EXTRACTABLE_SECTIONS
-    the old way, so a stale deploy degrades to the previous behaviour.
-    `_never` sections are stripped from any text. `overlay` None reads the
-    rendered overlay; "" leaves it out.
+    The core is loaded whole. `overlay` None reads the rendered overlay;
+    "" leaves it out.
 
     `discovered` names the memory files the run loads from its working
     directory by itself (claude_cli.discovered_memory). With "CLAUDE.md"
@@ -608,16 +560,6 @@ def build_claude_md(needed_modules: set[str], full_text: str,
         if not full_text:
             return ""
         result = full_text
-        for start_header, end_header, module_name, replacement in EXTRACTABLE_SECTIONS:
-            if module_name != "_never" and module_name in needed_modules:
-                continue
-            start_idx = result.find(start_header)
-            if start_idx == -1:
-                continue
-            end_idx = result.find(end_header, start_idx) if end_header else len(result)
-            if end_idx == -1:
-                continue
-            result = result[:start_idx] + replacement + result[end_idx:]
         if named is not None:
             named.append(("operating_file", result))
     if "CLAUDE.local.md" not in discovered:
