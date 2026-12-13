@@ -40,9 +40,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 try:
+    import accounts as _accounts
     import owner_trust as _ot
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.mcp_tools
+    from preprocessor import accounts as _accounts
     from preprocessor import owner_trust as _ot
     from preprocessor import resident_io as _rio
 
@@ -325,8 +327,14 @@ def _body_file(text: str) -> Path:
 DRAFT_MADE = ("reply_draft_created", "draft_created", "reused_existing_draft", "created")
 
 
+def _mail_provider() -> str:
+    """The mail backend this install reads: "gmail" or "outlook"."""
+    return "gmail" if _accounts.configured("mail") == "gmail" else "outlook"
+
+
 def stage_reply(args: dict, client: str) -> dict:
     tool = "stage_reply"
+    provider = _mail_provider()
     item_id = str(args.get("item_id") or "")
     if item_id:
         row = _row(tool, item_id)
@@ -337,6 +345,10 @@ def stage_reply(args: dict, client: str) -> dict:
         thread = str(row.get("gmail_thread_id") or "")
         if thread and not conv:
             verb, argv = "create-reply", ["--provider=gmail", f"--thread-id={thread}"]
+        elif provider == "gmail" and (conv or msg):
+            verb = "create-reply"
+            argv = ["--provider=gmail", f"--thread-id={conv}"] if conv else [
+                "--provider=gmail", f"--message-id={msg}"]
         elif msg:
             verb, argv = "create-reply", ["--provider=outlook", f"--message-id={msg}"] + (
                 [f"--conversation-id={conv}"] if conv else [])
@@ -346,7 +358,7 @@ def stage_reply(args: dict, client: str) -> dict:
         argv.append(f"--ledger-id={item_id}")
     else:
         verb = "create-draft"
-        argv = ["--provider=outlook", f"--to={','.join(args['to'])}",
+        argv = [f"--provider={provider}", f"--to={','.join(args['to'])}",
                 f"--subject={args['subject']}"]
         if args.get("cc"):
             argv.append(f"--cc={','.join(args['cc'])}")
