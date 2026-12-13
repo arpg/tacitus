@@ -313,10 +313,10 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
              "what is outstanding", "what's pending", "what is pending",
              "needs my attention", "need my attention", "needs attention",
              "inbox zero"},
+    # A Teams chat message also loads drafting (names_teams below): the
+    # Teams guide (teams-chat.md) rides on it.
     "drafting": {"draft*", "reply to", "respond to", "write to", "write back",
-                 "email to", "compose",
-                 # a Teams chat message: the guide (teams-chat.md) rides on drafting
-                 "teams", "team's", "team’s", "teams chat", "teams message"},
+                 "email to", "compose"},
     # Working documents reviewed as GitHub pull requests: anything that may
     # produce or revise one.
     "docreview": {"doc_review", "doc-review", "pull request", "review repo",
@@ -490,6 +490,34 @@ def _scheduling_thread(ctx: str) -> bool:
 
 _TRANSCRIPT_REF = re.compile(r"\bRef: tr[0-9a-f]{10}\b")
 
+# Microsoft Teams, the product. "teams" alone is the ordinary plural ("the
+# two teams are meeting Friday", "my team's budget"), so the product needs
+# a mark no ordinary sentence carries. Matched on the message as typed:
+# the capital "Teams" next to a chat word ("a Teams message", "the Teams
+# chat", "Teams DMs") or after a preposition, "my" or a reading verb ("on
+# Teams", "in Teams", "my Teams", "check Teams"), but not a numbered or
+# lettered group ("Teams of four", "In Teams A and B").
+_TEAMS_CAPITAL = re.compile(
+    r"(?<![A-Za-z0-9])(?:Teams|TEAMS)\s+(?i:messages?|messaging|chats?|dms?|pings?)(?![A-Za-z0-9])"
+    r"|(?i:(?<![a-z0-9])(?:on|in|via|over|through|from|using|my|your|check|open|search)\s+)"
+    r"(?:Teams|TEAMS)"
+    r"(?![A-Za-z0-9])(?!\s+(?:[A-Z0-9](?![A-Za-z0-9])|(?i:of)(?![a-z0-9])))")
+# Matched on the lowercased message: the product's full name; "a teams
+# message" and "a team's message" (an article before a plural or a
+# possessive with no owner: the reported "Send a team's message to Sam");
+# a chat verb with "on teams" ("message sam on teams").
+_TEAMS_LOWER = re.compile(
+    r"(?<![a-z0-9])(?:microsoft|ms)\s+teams(?![a-z0-9])"
+    r"|(?<![a-z0-9])a\s+team(?:s|['’]s)\s+(?:messages?|chats?|dms?|pings?)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:message|ping|dm|chat|text)(?![a-z0-9])[^.?!\n]{0,40}"
+    r"(?<![a-z0-9])(?:on|via|over)\s+teams(?![a-z0-9])(?!\s+of(?![a-z0-9]))")
+
+
+def names_teams(msg: str) -> bool:
+    """Does `msg` ask about Microsoft Teams, the product, and not about
+    teams of people? The Teams guide rides on the drafting module."""
+    return bool(_TEAMS_CAPITAL.search(msg) or _TEAMS_LOWER.search(msg.lower()))
+
 
 def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     """Determine which instruction modules a message needs, by keyword match
@@ -514,6 +542,9 @@ def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     if "sites" not in needed and any_keyword(_site_keywords(), lower):
         needed.add("sites")
         keyword_matched.add("sites")
+    if "drafting" not in needed and names_teams(msg):
+        needed.add("drafting")
+        keyword_matched.add("drafting")
     # Regex patterns for harder-to-match cases
     for module, patterns in MODULE_PATTERNS.items():
         if module not in needed and any(p.search(lower) for p in patterns):
