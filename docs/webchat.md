@@ -500,7 +500,8 @@ owner-private `chat.json` alone, so the resident's copy in
   the nightly invite eval and the remote model's weekly report. A fault
   the owner must see does not wait on debug mode: the nightly eval's
   verdict also goes to the record of scheduled runs, and three runs in a
-  row with a failed case show on the status light (Status light).
+  row with a failed case show on the status light (Status light); so does
+  the weekly release tests' verdict, after one red or amber run.
 - **The health room is no project.** `/api/channels` marks the health
   room (the web block's `notify.health`, when it is a room: never the EA
   channel, the DM, Scheduling or the digests) `diagnostic` in any mode,
@@ -639,6 +640,8 @@ sign-in), the condition carries that button instead.
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
 | Briefing not checked (the pre-send review failed on three days in a row, with no good check on those days) | `briefing-review-state.json` in the remote-LLM store (docs/llm-lanes.md, "The pre-send review") | warn |
 | A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem for a job that leaves the owner without his day's work (the briefing, the checks for urgent mail, new mail and meeting requests, a job not named); warn for the afternoon update, the weekly review, the digests and the nightly self-test (the maintainer's; it shows only where `eval_full_enabled` in the owner's `evals.json` lets it run), and for any job whose last error is a service that does not answer |
+| Weekly release tests failed (one red or amber run of `tests/release/run_weekly.sh`, with its first reason; a green run clears it; a harness failure or a skipped run records nothing) | the record of scheduled runs, job `release-tests` | warn (the maintainer's; it shows only where `release_tests_enabled` in the owner's `evals.json` lets the tests run) |
+| A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess | warn; what to do follows the reason: sign in again on the computer for a sign-in that is gone, nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -650,7 +653,8 @@ between runs, and the light never runs it.
 
 **Trust.** The status comes from the owner's bot. An owner file it reads
 (the sentinel's results, the audit's state, the plugin record, the
-updater's status, the plan reading, the record of scheduled runs) passes the owner checks. What comes
+updater's status, the plan reading, the record of scheduled runs, the
+record of calendars that could not be read) passes the owner checks. What comes
 from the resident's space (the breakers, user-profile.json) adds a
 condition in the fixed words above, with only checked fields (a known
 service, a count, a time, a fixed kind of error) in its detail, never its

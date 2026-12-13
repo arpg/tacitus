@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -131,3 +132,95 @@ def test_run_agent_records_each_run_of_a_mode_on_its_way_out(private, tmp_path):
     entry = R.load()["intake-check"]
     assert entry["fails"] == 1 and entry["error"] == "Claude was unavailable (made-up limit)"
     assert run("exit 0") == 0 and R.load()["intake-check"]["fails"] == 0
+
+
+# ── the weekly release tests ─────────────────────────────────────────
+
+def test_a_weekly_job_shows_after_one_failed_run(private, tmp_path):
+    """Three failed runs of a weekly job take three weeks: the release
+    tests show after one, every other job still after three."""
+    assert R.fail_runs("release-tests") == 1 and R.fail_runs("priority-check") == R.FAIL_RUNS == 3
+    R.record("release-tests", 1, error="red: regression case failed: drafting: a-made-up-case", now=NOW - 60)
+    R.record("priority-check", 1, error="boom", now=NOW - 60)
+    assert set(R.failing()) == {"release-tests"}
+    assert R.failing(runs=3) == {}
+    (c,) = L.src_scheduled(_ctx(private, tmp_path))
+    assert (c.id, c.level, c.title) == ("scheduled:release-tests", "warn", "Weekly release tests failed")
+    assert c.line == ("Tacitus's weekly release tests failed on the last run: "
+                      "some of its answers are worse than the tests allow.")
+    assert "1 failed run in a row" in c.detail and "release-tests/runs/<run id>.json" in c.detail
+    for words in (c.title, c.line, c.todo):
+        assert not JARGON.search(words) and "\u2014" not in words, words
+
+
+WEEKLY_GATES = """import os, sys
+if sys.argv[1:] == ["enabled", "release"]:
+    print(os.environ.get("FAKE_ENABLED", "True"))
+"""
+# A stand-in for run_release.py: the verdict FAKE_VERDICT names goes to the
+# store's runs.jsonl as the real one writes it, with the real exit status;
+# "crash" stops before any verdict.
+WEEKLY_RUN = """import json, os, sys
+from pathlib import Path
+verdict = os.environ["FAKE_VERDICT"]
+if verdict == "skipped":
+    sys.exit(3)
+if verdict == "crash":
+    sys.exit(1)
+store = Path(os.environ["EA_PRIVATE_DIR"]) / "release-tests"
+store.mkdir(parents=True, exist_ok=True)
+reasons = {"red": ["regression case failed: scheduling: a-made-up-case"], "amber": ["drafting mean fell 0.90 -> 0.60"],
+           "harness": ["3 of 4 cases errored before reaching a model"], "green": []}[verdict]
+with (store / "runs.jsonl").open("a") as fh:
+    fh.write(json.dumps({"run_id": "v0-test", "verdict": verdict, "reasons": reasons}) + "\\n")
+sys.exit({"green": 0, "red": 1, "amber": 1, "harness": 2}[verdict])
+"""
+
+
+def _weekly_tree(tmp_path: Path) -> Path:
+    """run_weekly.sh in a tree of its own, with stand-ins for its gate and
+    its suite; the preprocessor is the repository's."""
+    root = tmp_path / "repo"
+    (root / "tests" / "release").mkdir(parents=True)
+    (root / "tests" / "evals").mkdir(parents=True)
+    shutil.copy(REPO / "tests" / "release" / "run_weekly.sh", root / "tests" / "release")
+    (root / "tests" / "release" / "run_release.py").write_text(WEEKLY_RUN)
+    (root / "tests" / "evals" / "eval_gates.py").write_text(WEEKLY_GATES)
+    (root / "preprocessor").symlink_to(REPO / "preprocessor")
+    return root / "tests" / "release" / "run_weekly.sh"
+
+
+def test_the_weekly_release_tests_record_each_measured_verdict(private, tmp_path):
+    """A failing release test was a post only debug mode showed. The
+    wrapper now records each measured verdict as the job release-tests:
+    one red or amber run shows on the light with its first reason, a
+    green run clears it, and a harness failure, a skip, a run that stopped
+    before its verdict or a switched-off suite records nothing."""
+    script = _weekly_tree(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").write_text(host_tools.python_stub())
+    (bin_dir / "python3").chmod(0o755)
+    ctx = _ctx(private, tmp_path)
+
+    def run(verdict: str, enabled: str = "True") -> int:
+        env = {"PATH": host_tools.stub_path(bin_dir), "HOME": str(home), "EA_PRIVATE_DIR": str(private),
+               "FAKE_VERDICT": verdict, "FAKE_ENABLED": enabled}
+        return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True,
+                              timeout=120).returncode
+
+    for verdict, rc in (("harness", 2), ("skipped", 3), ("crash", 1)):
+        assert run(verdict) == rc
+        assert "release-tests" not in R.load(), verdict
+    assert run("red", enabled="False") == 0 and R.load() == {}
+    assert run("red") == 1
+    (c,) = L.src_scheduled(ctx)
+    assert c.id == "scheduled:release-tests" and c.title == "Weekly release tests failed"
+    assert "red: regression case failed: scheduling: a-made-up-case" in c.detail
+    assert run("crash") == 1 and R.load()["release-tests"]["fails"] == 1  # no verdict: the record stands
+    assert run("green") == 0
+    assert L.src_scheduled(ctx) == [] and R.load()["release-tests"]["fails"] == 0
+    assert run("amber") == 1
+    assert R.load()["release-tests"]["error"] == "amber: drafting mean fell 0.90 -> 0.60"

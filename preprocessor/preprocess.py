@@ -2299,6 +2299,11 @@ def compute_merged_availability(
     for err in LAST_CALENDAR_FETCH_ERRORS:
         print(f"  WARNING calendar fetch failed: {err['account']}: "
               f"{err['error']}", file=sys.stderr)
+    # The accounts this read could not read (the journal, not the solver's
+    # own "no working hours" line) go to the owner's record the status
+    # light shows; a good read clears an account (calendar_reads.py).
+    import calendar_reads
+    calendar_reads.note("google", sched_engine.calendar_fetch_errors())
 
     return result.get("slots", [])
 
