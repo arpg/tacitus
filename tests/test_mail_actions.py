@@ -199,8 +199,7 @@ def test_the_reads_are_mediated_and_nothing_else_is():
     assert MM.SAFE["mail_actions"] == {"search", "get-message", "get-draft", "mark-read",
                                        "mark-unread", "create-draft", "create-reply",
                                        "update-draft", "delete-draft", "create-forward",
-                                       "preflight-check", "describe-attachment", "ask",
-                                       "read-attachment"}
+                                       "preflight-check", "describe-attachment", "ask"}
     # the send is the bot's alone: refused for the EA, never forwarded
     assert MM.GATED["mail_actions"] == {"send-draft"}
     assert MM.SAFE["mail_actions"].isdisjoint(MM.GATED["mail_actions"])
@@ -810,12 +809,14 @@ def test_send_draft_is_refused_for_the_ea():
         assert form in denied
 
 
-def test_read_attachment_is_guarded_as_a_download():
-    # Keep levels and the files of kept mail apply to it as to download-attachment.
+def test_read_attachment_is_no_mediator_verb():
+    # It runs as the caller (mail_actions.LOCAL_VERBS) and reaches the mail
+    # only through the provider's mediated reads, whose keep gate is
+    # download-attachment's (tests/test_mail_images.py).
     import mail_privacy
-    assert mail_privacy.as_graph_read("mail_actions", "read-attachment",
-                                      ["read-attachment", "--provider", "outlook"]) == \
-        ("graph_actions", "download-attachment")
+    assert not MM.is_safe("mail_actions", "read-attachment")
+    assert not MM.is_gated("mail_actions", "read-attachment")
+    assert "read-attachment" not in mail_privacy.UNIFIED_OUTLOOK_READS
 
 
 if __name__ == "__main__":
