@@ -4396,7 +4396,8 @@ and before the EA switch (`_handle_bot_command`): `adopt session <uuid>
 channel for <project> | for session <uuid> | for this conversation`,
 and `version` (the installed release, `preprocessor/update_status.py`).
 The Google sign-in is answered there too (`preprocessor/google_signin.py`):
-`connect Google Drive <account>` posts a sign-in link, as a staged
+`connect Google Drive <account>` (or `connect Google Calendar`, `connect
+Gmail`) posts a sign-in link for that service, as a staged
 `pending-google-signin.json` does, and a pasted loopback address with a
 sign-in state finishes it owner side, so its one-time code never reaches
 a model and the message log keeps it out.

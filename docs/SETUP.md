@@ -356,13 +356,21 @@ else's free/busy is read (`availability.provider` `none`: the people you
 invite pick from the times offered).
 
 The sign-ins, after the Google OAuth app below (turn on the Gmail API as
-well as the Calendar API). Setup prints them with your address, and with
-`--labels` when you allowed label changes (below):
+well as the Calendar API). From the chat, with no terminal, say `connect
+Gmail you@gmail.com` and `connect Google Calendar you@gmail.com`: the bot
+posts a link for each, and you paste back the address the browser lands
+on ([Signing in from the chat](#signing-in-from-the-chat)). In a
+terminal, setup prints them with your address, and with `--labels` when
+you allowed label changes (below):
 
 ```bash
 python3 preprocessor/gmail_client.py --setup --email you@gmail.com --labels
 python3 preprocessor/google_calendar_client.py --setup
 ```
+
+A first Gmail sign-in from the chat asks for no label changes: allow
+them with the terminal command below. A sign-in again from the chat
+asks for them only when the account's sign-in allows them already.
 
 `python3 preprocessor/accounts.py show` prints both copies and what an
 owner process reads; `accounts.py set --mail gmail --mail-account <address>`
@@ -443,14 +451,47 @@ uses the published client. A client secret file of your own always wins.
 5. Put the accounts to read in `calendars` of
    `~/.ea/config/scheduling-preferences.json` (the setup command reads
    that file, so the config templates must exist first), then sign in
-   once per account and test:
+   once per account and test. From the chat: say `connect Google
+   Calendar <account>` for each account and follow the link ([Signing in
+   from the chat](#signing-in-from-the-chat)). In a terminal:
 
    ```bash
    python3 preprocessor/google_calendar_client.py --setup   # one browser sign-in per account in `calendars`
    python3 preprocessor/google_calendar_client.py --test    # reads each account's calendars with its token
    ```
 
-   Each account's token lands in `~/.ea/auth/google_token_<account>.json`.
+   Each account's token lands in `~/.ea/auth/google_token_<account>.json`,
+   from either sign-in.
+
+### Signing in from the chat
+
+The chat sign-in is the default; the terminal ones above stay for an
+install with no chat. Say one of these in the chat:
+
+| Say | Signs in | Asks Google for | The token |
+|---|---|---|---|
+| `connect Google Calendar <account>` | the account's Google calendars | `calendar` (`google_calendar_client.SCOPES`) | `~/.ea/auth/google_token_<account>.json` |
+| `connect Gmail <account>` | the account's Gmail | `gmail.send`, `gmail.readonly`, `gmail.compose` (`gmail_client.SCOPES`); `gmail.modify` too only when the account's sign-in allows label changes already | `~/.ea/auth/google_token_<account>_gmail.json` |
+| `connect Google Drive <account>` | the account's Drive, read only | `drive.readonly` | `~/.ea/auth/google_token_<account>_drive.json` |
+
+Why each step:
+
+1. **The bot posts a link.** The EA posts the same one when a read finds
+   the sign-in gone (`pending-google-signin.json`). Why: the person may
+   have no terminal, and the EA cannot sign anyone in.
+2. **Open it on any device and sign in.** Allow the access and leave each
+   box ticked. Why: Google gives only what you tick, and the client needs
+   each of its own scopes.
+3. **Paste the address the browser lands on** (a page that does not load)
+   back into the chat. Why: that address holds the one-time code. The
+   bot, an owner process, trades it for the token with the PKCE verifier
+   it kept owner-private (`preprocessor/google_signin.py`). The code
+   reaches no model and works only once.
+
+The token lands in the same file the terminal sign-in writes, owner-only;
+the mail mediator uses it on the EA's behalf, and ea-bot never reads it.
+The status light's "A calendar cannot be read" offers Connect when a
+Google calendar's sign-in is gone.
 
 ### Google Drive
 
@@ -474,7 +515,8 @@ cannot change, share or delete a file.
    and `/setup` section 4 write it. Why: setup signs each listed account
    in, and the doctor's `auth: google drive` row checks each one.
 3. **Sign each account in.** Why: the token is what lets the EA open a
-   private file. From the chat, with no terminal: say `connect Google
+   private file. From the chat, with no terminal ([Signing in from the
+   chat](#signing-in-from-the-chat)): say `connect Google
    Drive you@gmail.com`. The bot posts a link (the EA posts the same one
    when a read finds no account, through `pending-google-signin.json`);
    open it on any device, sign in, allow the read-only access, and paste

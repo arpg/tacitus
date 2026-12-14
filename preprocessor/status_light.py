@@ -833,8 +833,9 @@ CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
 CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
                     "other": "the read failed"}
 CALENDAR_FIX = {
-    "google": "Sign in again: python3 preprocessor/google_calendar_client.py --setup, then --test "
-              "(docs/SETUP.md, Google Calendar).",
+    "google": "Sign in again from the chat: connect Google Calendar <account> (google_signin.py), or in a "
+              "terminal: python3 preprocessor/google_calendar_client.py --setup, then --test "
+              "(docs/SETUP.md, Google OAuth app).",
     "outlook": "Sign in again: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
 }
 
@@ -870,7 +871,18 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
             f"{_brand.product()} cannot read {n} of your {kinds} calendars, so the times it offers may "
             "clash with meetings on them.")
     signed_out = [r for r in rows if r["reason"] == "sign-in"]
-    if signed_out:
+    # A Google calendar signs in again from the chat (google_signin.py):
+    # Connect sends the words that ask for the link. Outlook still needs
+    # the computer.
+    google_out = any(r["kind"] == "google" for r in signed_out)
+    outlook_out = [r for r in signed_out if r["kind"] == "outlook"]
+    action = {"label": "Connect", "say": "connect Google Calendar"} if google_out else None
+    if google_out:
+        todo = f"Tap Connect, and {_brand.product()} sends you a link to sign in to Google again."
+        if outlook_out:
+            todo += (f" {_brand.product()} also needs you to sign in to Outlook again on its "
+                     "computer. " + ASK)
+    elif signed_out:
         todo = f"{_brand.product()} needs you to sign in to {_kinds(signed_out)} again on its computer. " + ASK
     elif all(r["reason"] == "service" for r in rows):
         todo = f"Nothing to do. {_brand.product()} tries again on its next calendar read, and this clears then."
@@ -883,7 +895,7 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
            f"{CALENDAR_REASONS[r['reason']]}." for r in rows]
         + [CALENDAR_FIX[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in signed_out)])
     return [Condition("calendars", "warn", "A calendar cannot be read", line, todo, "", detail,
-                      since=rows[0]["since"])]
+                      since=rows[0]["since"], action=action)]
 
 
 def _no_working_hours(wh: dict) -> Condition:

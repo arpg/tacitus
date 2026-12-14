@@ -1503,8 +1503,9 @@ def _google_signin_mod():
 
 
 def _is_google_signin_text(text: str) -> bool:
-    """`connect Google Drive <account>`, or a pasted Google sign-in address:
-    both are the bot's own to answer, and the address never reaches a model."""
+    """`connect Google Drive <account>` (or Google Calendar, or Gmail), or a
+    pasted Google sign-in address: both are the bot's own to answer, and
+    the address never reaches a model."""
     gs = _google_signin_mod()
     return bool(gs and (gs.parse_command(text) is not None or gs.is_redirect(text)))
 
@@ -5347,17 +5348,19 @@ def _google_signin_action(channel: str, thread_ts: str | None, act: dict) -> Non
 
 
 def _handle_google_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
-    """`connect Google Drive <account>` posts a sign-in link; a pasted
-    sign-in address finishes it (google_signin.finish), owner side, with no
-    model call, so the code in the address reaches no model. True when the
-    message was one of the two."""
+    """`connect Google Drive <account>` (or Google Calendar, or Gmail) posts
+    a sign-in link for that service; a pasted sign-in address finishes it
+    (google_signin.finish), owner side, with no model call, so the code in
+    the address reaches no model. True when the message was one of the
+    two."""
     gs = _google_signin_mod()
     if gs is None:
         return False
     redirect = gs.is_redirect(user_msg)
-    account = None if redirect else gs.parse_command(user_msg)
-    if not redirect and account is None:
+    asked = None if redirect else gs.parse_connect(user_msg)
+    if not redirect and asked is None:
         return False
+    service, account = asked or ("drive", "")
     try:
         if redirect:
             result = gs.finish(user_msg)
@@ -5368,10 +5371,10 @@ def _handle_google_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: s
         elif not account:
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
                           text="Which Google account? Say, for example: "
-                               "`connect Google Drive you@gmail.com`.")
+                               f"`connect {gs.SERVICES[service]['label']} you@gmail.com`.")
             _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
         else:
-            ok = _post_google_signin_link(channel, thread_ts, account)
+            ok = _post_google_signin_link(channel, thread_ts, account, service)
             _swap_reaction(channel, msg_ts, "eyes", "white_check_mark" if ok else "x")
     except Exception as e:
         log.error(f"google sign-in failed: {e}")

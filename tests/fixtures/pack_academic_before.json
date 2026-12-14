@@ -33,12 +33,12 @@
  "chat": {
   "calendar": {
    "guides_only": {
-    "chars": 12245,
-    "sha256": "9efae027882d8be316cf981b74a482b77088f2548a062361cccbe39182b0daa8"
+    "chars": 12650,
+    "sha256": "2b85fd23436eac98d8da4dab04790cb2b449777ff085ebef921d76df6a0cd421"
    },
    "instructions": {
-    "chars": 37232,
-    "sha256": "0946c24dae9cccc51e5b81064c6f0f92372239056cb6b723b6059bc827311869"
+    "chars": 37637,
+    "sha256": "c68c9a03aa1928e4efbeacdb7309d0c38373603f8c30312394d5afa16d38cbb3"
    },
    "modules": [
     "calendar"
@@ -92,12 +92,12 @@
   },
   "gmail": {
    "guides_only": {
-    "chars": 20419,
-    "sha256": "85fd6c86f382c114fe71c740dba96e826009d3058e5eae718432f713f02d1c4b"
+    "chars": 20799,
+    "sha256": "58a225eac4a514f0a5810241127f6fe3d0ff77dde159cd3155e40599de4dfb06"
    },
    "instructions": {
-    "chars": 45406,
-    "sha256": "444117f7299b39d9afac377e93bf10179d5368e76f289138257a3964e045f62b"
+    "chars": 45786,
+    "sha256": "60fbe5ea563aac3db16daca147fe3f6334937171ae19db9011a848c7a19c6740"
    },
    "modules": [
     "drafting",
@@ -222,12 +222,12 @@
   },
   "poll": {
    "guides_only": {
-    "chars": 14273,
-    "sha256": "5bc93535152836d07677bf7e9516568ebfd0ea3149db8623315dfb32370fa025"
+    "chars": 14678,
+    "sha256": "0fc8319f1763755af4ed7865c59b41a87d1edce989e35720a007bfd50675900a"
    },
    "instructions": {
-    "chars": 39260,
-    "sha256": "e69a8e30869711c15440e90f5b4808d765dca59b66e7bb6cf85ac99c3b756c2f"
+    "chars": 39665,
+    "sha256": "83bf15919f05737734a410544edafc7544facf99d8ebecdbfef690e01e7d6968"
    },
    "modules": [
     "polls",
@@ -323,12 +323,12 @@
   },
   "schedule": {
    "guides_only": {
-    "chars": 12245,
-    "sha256": "9efae027882d8be316cf981b74a482b77088f2548a062361cccbe39182b0daa8"
+    "chars": 12650,
+    "sha256": "2b85fd23436eac98d8da4dab04790cb2b449777ff085ebef921d76df6a0cd421"
    },
    "instructions": {
-    "chars": 37232,
-    "sha256": "0946c24dae9cccc51e5b81064c6f0f92372239056cb6b723b6059bc827311869"
+    "chars": 37637,
+    "sha256": "c68c9a03aa1928e4efbeacdb7309d0c38373603f8c30312394d5afa16d38cbb3"
    },
    "modules": [
     "scheduling"
