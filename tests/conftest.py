@@ -340,6 +340,24 @@ def _no_host_mediator_in_prompts(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _sentinel_constants_stay_with_their_test():
+    """A test file may point sentinel's path constants at its own temporary
+    tree by plain assignment (STATE_FILE, EA_DIR, the log paths). Every
+    upper-case name the module holds is put back after each test, so the
+    next file reads the module as it was imported."""
+    mods = [m for m in (_sys.modules.get("sentinel"), _sys.modules.get("preprocessor.sentinel"))
+            if m is not None]
+    before = [(m, {k: v for k, v in vars(m).items() if k.isupper()}) for m in mods]
+    yield
+    for m, saved in before:
+        for k in [k for k in vars(m) if k.isupper() and k not in saved]:
+            delattr(m, k)
+        for k, v in saved.items():
+            if vars(m).get(k, v) is not v or k not in vars(m):
+                setattr(m, k, v)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_keep_rules():
     """privacy_rules caches its decision context per process; each test
     starts and ends without it, so one test's rules never reach another."""
