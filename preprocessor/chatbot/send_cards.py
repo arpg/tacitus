@@ -25,21 +25,20 @@ from preprocessor.chatbot.drafts import (
     _send_error_is_missing, _set_draft_fingerprint,
 )
 from preprocessor.chatbot.sched_preflight import _scheduling_preflight
+from preprocessor.chatbot.draft_reads import _fetch_draft_body
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
-    "FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS", "_fetch_draft_body",
-    "_run_post_draft_hook",
+    "FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS", "_run_post_draft_hook",
 )
 FRONTEND = None
 OWNER_USER_ID = None
 SCRIPT_DIR = None
 _GMAIL_ACCOUNT = None
 _PS = None
-_fetch_draft_body = None
 _run_post_draft_hook = None
 
 

@@ -22,6 +22,7 @@ from preprocessor.chatbot.send_cards import _refresh_send_confirmation
 from preprocessor.chatbot.drafts import (
     _draft_confirmation_state, _load_draft_confirms, _replace_buttons_with_status,
 )
+from preprocessor.chatbot.draft_reads import _fetch_draft_body
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -29,7 +30,6 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCRIPT_DIR", "_USER_EMAIL", "_channel_scope",
-    "_fetch_draft_body",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -37,7 +37,6 @@ SCHED_CHANNEL_ID = None
 SCRIPT_DIR = None
 _USER_EMAIL = None
 _channel_scope = None
-_fetch_draft_body = None
 
 
 _REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")
