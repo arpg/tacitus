@@ -260,13 +260,34 @@ def _kept_stub(brief: dict) -> dict:
             "user_replied_after_latest": brief.get("user_replied_after_latest")}
 
 
-def thread_view(brief: dict | None) -> dict | None:
-    """What Claude sees of one thread: dates, who (own or not), gists,
-    asks. A kept thread shows counts and dates only."""
+def local_minute(value, zone=None) -> str:
+    """An ISO stamp (UTC when it names no offset) on the user's clock to
+    the minute, "YYYY-MM-DD HH:MM": two messages of one day, on one thread
+    or on two, read in their order. `zone` is the user's (_user_zone when
+    None). A date alone, or a value that is no time, keeps its first ten
+    characters."""
+    text = str(value or "").strip()
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00")) if len(text) > 10 else None
+    except ValueError:
+        dt = None
+    if dt is None:
+        return text[:10]
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    zone = zone if zone is not None else _user_zone()
+    return (dt.astimezone(zone) if zone is not None else dt.astimezone()).strftime("%Y-%m-%d %H:%M")
+
+
+def thread_view(brief: dict | None, zone=None) -> dict | None:
+    """What Claude sees of one thread: when each message came (the minute
+    on the user's clock, local_minute; `zone` as there), who (own or not),
+    gists, asks. A kept thread shows counts and dates only."""
     if not brief:
         return None
     if brief.get("kept_from_frontier") or brief.get("kept_from_claude"):
         return _kept_stub(brief)
+    zone = zone if zone is not None else _user_zone()
     msgs = sorted(brief.get("messages") or [], key=lambda m: m.get("received") or "")[-MSG_CAP:]
     view = {"subject": brief.get("subject") or "", "message_count": brief.get("message_count"),
             "response_mode": brief.get("response_mode") or "unknown",
@@ -274,7 +295,7 @@ def thread_view(brief: dict | None) -> dict | None:
             "user_replied_after_latest": bool(brief.get("user_replied_after_latest")),
             "messages": []}
     for m in msgs:
-        v = {"when": (m.get("received") or "")[:10], "from": "the user" if m.get("own") else
+        v = {"when": local_minute(m.get("received"), zone), "from": "the user" if m.get("own") else
              (m.get("from") or "").split("@")[0]}
         if m.get("gist"):
             v["gist"] = str(m["gist"])[:GIST_CHARS]
@@ -447,6 +468,7 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
     brief_of = brief_of or (lambda conv: mail_privacy.thread_brief(conv, index, user=user, now=now))
     table = table if table is not None else thread_table(index, now=now, user=user)
     kept = kept_rows(group["rows"], index)
+    zone = _user_zone()
     items, threads = [], {}
     tn = 0
     for n, row in enumerate(group["rows"], 1):
@@ -484,12 +506,12 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
             brief = row.get("thread_brief") if isinstance(row.get("thread_brief"), dict) else None
             if not brief or brief.get("conversation_id") != conv:
                 brief = brief_of(conv)
-            view = thread_view(brief)
+            view = thread_view(brief, zone)
             if view:
                 item["thread"] = view
             elif brief is None:
                 item["thread"] = {"no_records": True}
-            others = other_threads(row, brief_of)
+            others = other_threads(row, brief_of, zone)
             if others:
                 item["other_threads"] = others
         else:
@@ -497,7 +519,7 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
             views = []
             for c in cands:
                 brief = brief_of(c["conversation_id"])
-                view = thread_view(brief)
+                view = thread_view(brief, zone)
                 if not view:
                     continue
                 tn += 1
@@ -510,18 +532,21 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
     return items, threads
 
 
-def other_threads(row: dict, brief_of) -> list[dict]:
+def other_threads(row: dict, brief_of, zone=None) -> list[dict]:
     """The threads the owner wrote to this row's people in after its ask
     (ledger.elsewhere), as the judge sees threads (thread_view: records,
-    a kept one as counts), each with `since`, the ask's time. [] when the
-    row has none. The judge reads them with the row's own thread as one
-    exchange, in time order."""
+    a kept one as counts), each with `since`, the ask's time on the same
+    clock as each message's `when` (local_minute, `zone` as there). []
+    when the row has none. The judge reads them with the row's own thread
+    as one exchange, in time order."""
     rec = _ledger.elsewhere(row)
     out = []
+    if rec and zone is None:
+        zone = _user_zone()
     for conv in (rec or {}).get("conversation_ids") or []:
-        view = thread_view(brief_of(conv))
+        view = thread_view(brief_of(conv), zone)
         if view:
-            out.append({"since": str(rec.get("asof") or "")[:16], **view})
+            out.append({"since": local_minute(rec.get("asof"), zone), **view})
     return out
 
 

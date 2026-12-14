@@ -284,13 +284,17 @@ def test_the_item_block_names_the_other_thread_and_what_to_do_first():
 
 # ── the reconcile reads both chains as one ────────────────────────────
 
-def test_the_reconcile_gives_the_row_its_other_threads():
+def test_the_reconcile_gives_the_row_its_other_threads(monkeypatch):
+    monkeypatch.setattr(lr, "_user_zone", lambda: timezone(timedelta(hours=-6)))
     row = _with_record(_row())
     briefs = {"conv-plan": {"subject": "Plan", "latest": SENT_AT, "message_count": 2, "messages": [
         {"received": "2026-03-10T21:19:00Z", "from": PAT, "own": False, "gist": "Pat asks about the plan."},
         {"received": SENT_AT, "from": OWNER, "own": True, "gist": "The user settles the estimate."}]}}
     got = lr.other_threads(row, briefs.get)
-    assert len(got) == 1 and got[0]["since"] == ASK_AT[:16]
+    # The ask and each message on one clock, to the minute: his answer at
+    # 22:04 comes after the ask at 15:32 of the same day.
+    assert len(got) == 1 and got[0]["since"] == "2026-03-10 15:32"
+    assert [m["when"] for m in got[0]["messages"]] == ["2026-03-10 15:19", "2026-03-10 22:04"]
     assert [m["from"] for m in got[0]["messages"]] == ["pat.lee", "the user"]
     kept = lr.other_threads(row, lambda _c: {"kept_from_frontier": True, "latest": SENT_AT})
     assert kept[0]["kept"] is True and "messages" not in kept[0]
