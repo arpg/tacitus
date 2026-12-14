@@ -147,7 +147,8 @@ def pytest_sessionstart(session):
 # wants the academic words says so (tests/academic_vocabulary.py) before its
 # imports and gets them whatever file came before.
 VOCABULARY_READERS = ("role_vocabulary", "mail_tagger", "mail_privacy", "mail_tuning",
-                      "project_store", "preprocess", "plugin_manifest")
+                      "project_store", "preprocess", "plugin_manifest",
+                      "closure_scrubber")
 
 
 def pytest_collectstart(collector):
