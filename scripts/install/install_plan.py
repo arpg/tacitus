@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """What an install gets for its mode and its chat platform: the scheduled
-jobs both installers write.
+jobs both installers write, and the Python requirement files it installs.
+
+Requirement files: requirements.txt always, and requirements-slack.txt
+(Slack's two packages, which the web chat never imports) only for a chat
+mode whose chat runs on Slack. install.sh and setup.sh install the files
+`requirement_files` names; setup's chat question installs the Slack file
+when Slack is the answer (`ensure`); the doctor names a Slack package a
+Slack install lacks. The chat platform is read where the bot reads it:
+the owner's chat.json once the seed step wrote it, else the chat block of
+ea-config.json, else (no ea-config.json yet) the template's, the web chat.
+No step removes a package, so an install that had the Slack packages
+keeps them.
 
 scripts/install/setup.sh prints its fenced crontab block from `setup_block`,
 and deploy/docker/crontab.py writes the same jobs from `wanted_jobs` in its
@@ -33,19 +44,35 @@ Which jobs a mode gets:
     python3 scripts/install/install_plan.py cron --profile P --code DIR --log-dir DIR
         [--reports weekdays|daily|none] [--chat 0|1] [--drafting 0|1] [--webchat 0|1]
     python3 scripts/install/install_plan.py webchat --private-dir DIR < ea-config.json
+    python3 scripts/install/install_plan.py requirements --private-dir DIR
+        [--profile P] [--config FILE|-]
+    python3 scripts/install/install_plan.py missing FILE...
 
 `cron` prints setup.sh's block, without the plugins and the fence;
-`webchat` prints 1 when the web chat runs, else 0. Standard library only.
+`webchat` prints 1 when the web chat runs, else 0; `requirements` prints
+the requirement files to install, one path a line (`--config -` reads
+ea-config.json on stdin); `missing` prints each package the files name
+that is not installed, and exits 1 when one is. Standard library only
+(ea_config from preprocessor/ for the mode), so install.sh can run it
+before the packages are there.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import os
+import re
 import stat
+import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from typing import NamedTuple
+
+REPO = Path(__file__).resolve().parents[2]
+BASE_FILE = "requirements.txt"
+SLACK_FILE = "requirements-slack.txt"
 
 # What a job needs to be written.
 EVERY = "every mode"
@@ -257,7 +284,7 @@ def chat_source(private_dir, resident_text: str | None) -> tuple[dict | None, st
     ea-config.json, whose text is `resident_text` ("config"; None when
     the file has no chat block). After the seed the copy in ea-config.json
     need not name the web chat at all, so the owner's file decides while
-    it is there. ("none", None) when neither file is there to read."""
+    it is there. (None, "none") when neither file is there to read."""
     own = _owner_chat(private_dir)
     if own is not None:
         return own, "owner"
@@ -275,6 +302,149 @@ def webchat_runs(block) -> bool:
     """The web chat runs: the chat block names it as the frontend or as the
     shadow beside it."""
     return isinstance(block, dict) and "web" in (block.get("frontend"), block.get("shadow"))
+
+
+# ── the Python packages ──────────────────────────────────────────────
+
+def _template_chat(repo) -> dict | None:
+    """The chat block of the config template setup.sh copies."""
+    try:
+        doc = json.loads((Path(repo) / "config" / "ea-config.json").read_text())
+    except (OSError, ValueError):
+        return None
+    block = doc.get("chat") if isinstance(doc, dict) else None
+    return block if isinstance(block, dict) else None
+
+
+def chat_frontend(block, where: str, repo=REPO) -> str:
+    """The chat platform an install runs, from chat_source's answer: the
+    block's frontend; Slack for an ea-config.json with no chat block (the
+    code's default, which an older Slack install relies on); with no
+    ea-config.json yet, the template's (the web chat, a new install's)."""
+    if where == "none":
+        block = _template_chat(repo)
+        if not isinstance(block, dict):
+            return "web"
+    if not isinstance(block, dict):
+        return "slack"
+    return str(block.get("frontend") or "slack")
+
+
+def mode_has_chat(profile: str | None, resident_text: str | None, repo=REPO) -> bool:
+    """Whether the mode runs a chat: `profile` (a mode or an old name) when
+    given, else the one ea-config.json records (ea_config.resolve_profile:
+    none recorded is the default mode, which has a chat)."""
+    pre = str(Path(repo) / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    try:
+        import ea_config
+    except Exception:
+        return True
+    if profile:
+        mode, _implied = ea_config.profile_name(profile)
+    else:
+        try:
+            stored = json.loads(resident_text) if resident_text and resident_text.strip() else {}
+        except ValueError:
+            stored = {}
+        mode, _implied, _legacy = ea_config.resolve_profile(stored if isinstance(stored, dict) else {})
+    return bool(ea_config.PROFILE_FEATURES[mode]["chat"])
+
+
+def uses_slack(private_dir, resident_text: str | None, profile: str | None = None,
+               repo=REPO) -> bool:
+    """A chat mode whose chat runs on Slack: the install that needs Slack's
+    packages."""
+    block, where = chat_source(private_dir, resident_text)
+    return chat_frontend(block, where, repo) == "slack" and mode_has_chat(profile, resident_text, repo)
+
+
+def requirement_files(private_dir, resident_text: str | None, profile: str | None = None,
+                      repo=REPO) -> list[Path]:
+    """requirements.txt, and requirements-slack.txt for an install that
+    uses Slack (when the checkout has the file)."""
+    files = [Path(repo) / BASE_FILE]
+    slack = Path(repo) / SLACK_FILE
+    if slack.is_file() and uses_slack(private_dir, resident_text, profile, repo):
+        files.append(slack)
+    return files
+
+
+_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def package_names(path) -> list[str]:
+    """The package each line of a requirement file names."""
+    names = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        m = _NAME.match(line.split("#", 1)[0])
+        if m:
+            names.append(m.group(1))
+    return names
+
+
+def missing(files) -> list[str]:
+    """The packages `files` name that this interpreter does not have
+    (installed at any version, as install.sh's probe asks)."""
+    out = []
+    for f in files:
+        for name in package_names(f):
+            try:
+                importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                out.append(name)
+    return out
+
+
+def externally_managed() -> bool:
+    """This interpreter refuses a plain pip install (PEP 668)."""
+    return os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED"))
+
+
+def pip_command(files) -> list[str]:
+    """The pip install of `files` into this interpreter, with the flag an
+    externally managed one needs (setup.sh passes the same)."""
+    cmd = [sys.executable, "-m", "pip", "install"]
+    if externally_managed():
+        cmd.append("--break-system-packages")
+    for f in files:
+        cmd += ["-r", str(f)]
+    return cmd
+
+
+def pip_run(cmd: list[str]) -> int:
+    """Run pip; its own output is what the person sees."""
+    return subprocess.call(cmd, stdin=subprocess.DEVNULL)
+
+
+def ensure(files, out=print) -> bool:
+    """Install `files` unless this interpreter has every package they name.
+    True when none is missing afterwards; on a failure, the command to run
+    by hand."""
+    gone = missing(files)
+    if not gone:
+        return True
+    cmd = pip_command(files)
+    out(f"  Installing {', '.join(gone)} ({', '.join(Path(f).name for f in files)}) "
+        f"into {sys.executable}.")
+    ok = pip_run(cmd) == 0
+    importlib.invalidate_caches()
+    if ok and not missing(files):
+        return True
+    out("  pip could not install them (its message is above). Run it yourself:")
+    out("    " + " ".join(cmd))
+    out("  The doctor's `slack: packages` row fails until then.")
+    return False
+
+
+def ensure_slack(out=print, repo=REPO) -> bool:
+    """Setup's chat question answered Slack: Slack's packages now, so the
+    bot the root step starts can import them."""
+    slack = Path(repo) / SLACK_FILE
+    if not slack.is_file():
+        return True
+    return ensure([slack], out=out)
 
 
 def _flag(value: str) -> bool:
@@ -296,11 +466,35 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--webchat", type=_flag, default=False)
     w = sub.add_parser("webchat", help="1 when the web chat runs (ea-config.json on stdin)")
     w.add_argument("--private-dir", required=True)
+    r = sub.add_parser("requirements", help="the requirement files to install, one a line")
+    r.add_argument("--private-dir", required=True)
+    r.add_argument("--profile", default=None)
+    r.add_argument("--config", default=None,
+                   help="ea-config.json to read (- for stdin); missing or unreadable is none yet")
+    m = sub.add_parser("missing", help="the packages the files name that are not installed")
+    m.add_argument("files", nargs="+")
     a = ap.parse_args(argv)
     if a.cmd == "cron":
         print(setup_block(profile=a.profile, code=a.code, log_dir=a.log_dir, reports=a.reports,
                           chat=a.chat, drafting=a.drafting, webchat=a.webchat))
         return 0
+    if a.cmd == "requirements":
+        text = None
+        if a.config == "-":
+            text = sys.stdin.read()
+        elif a.config:
+            try:
+                text = Path(a.config).read_text()
+            except OSError:
+                text = None
+        for f in requirement_files(a.private_dir, text, a.profile):
+            print(f)
+        return 0
+    if a.cmd == "missing":
+        gone = missing(a.files)
+        for name in gone:
+            print(name)
+        return 1 if gone else 0
     block, _where = chat_source(a.private_dir, sys.stdin.read())
     print(1 if webchat_runs(block) else 0)
     return 0

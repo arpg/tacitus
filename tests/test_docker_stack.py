@@ -381,11 +381,14 @@ def test_python_lock_is_exact_and_covers_the_top_level():
     top = pins(DOCKER / "requirements.top")
     for name, version in top.items():
         assert lock.get(name) == version, (name, version, lock.get(name))
+    # the image keeps the Slack client whatever the chat: both host lists
     wanted = set()
-    for ln in (ROOT / "requirements.txt").read_text().splitlines():
-        m = re.match(r"([A-Za-z0-9_.-]+)", ln.strip())
-        if m and not ln.startswith("#"):
-            wanted.add(m.group(1).lower().replace("_", "-"))
+    for req in ("requirements.txt", "requirements-slack.txt"):
+        for ln in (ROOT / req).read_text().splitlines():
+            m = re.match(r"([A-Za-z0-9_.-]+)", ln.strip())
+            if m and not ln.startswith("#"):
+                wanted.add(m.group(1).lower().replace("_", "-"))
+    assert {"slack-bolt", "slack-sdk"} <= wanted
     assert wanted - {"pypdf"} <= set(top), sorted(wanted - set(top))
 
 

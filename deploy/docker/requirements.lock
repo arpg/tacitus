@@ -1,6 +1,6 @@
 # Exact versions for the container image, installed with --no-deps.
-# The top-level packages are requirements.txt at the versions the host
-# install runs; the rest is what pip resolved for them inside the pinned
+# The top-level packages are requirements.txt and requirements-slack.txt
+# at the versions the host install runs; the rest is what pip resolved for them inside the pinned
 # Python base image. Regenerate with: bash deploy/docker/lock.sh
 # pypdf stays out on purpose: PDF text comes from poppler's pdftotext, as
 # on the host install (see requirements.txt).

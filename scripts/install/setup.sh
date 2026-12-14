@@ -144,8 +144,24 @@ PIP_FLAGS=""
 if python3 -c 'import os, sys, sysconfig; sys.exit(0 if os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)'; then
     PIP_FLAGS="--break-system-packages"
 fi
-if ! python3 -m pip install $PIP_FLAGS -r "$SCRIPT_DIR/requirements.txt"; then
-    echo "ERROR: pip could not install requirements.txt into $(command -v python3) ($(python3 -V 2>&1))." >&2
+# requirements.txt, and requirements-slack.txt for a chat mode whose chat
+# runs on Slack (scripts/install/install_plan.py: the owner's chat.json,
+# else the chat block of ea-config.json, else the template's web chat). A
+# re-run after a switch to Slack adds Slack's packages; no run removes one.
+PIP_REQS=(-r "$SCRIPT_DIR/requirements.txt")
+REQ_FILES="$("$SCRIPT_DIR/scripts/owner-io.sh" read "$EA_DIR/config/ea-config.json" 2>/dev/null \
+    | python3 "$SCRIPT_DIR/scripts/install/install_plan.py" requirements --config - \
+        --profile "$PROFILE" --private-dir "${EA_PRIVATE_DIR:-$HOME/.ea-private}" 2>/dev/null || true)"
+while IFS= read -r req; do
+    if [[ -n "$req" && "${req##*/}" != requirements.txt ]]; then
+        PIP_REQS+=(-r "$req")
+    fi
+done <<< "$REQ_FILES"
+if [[ "${#PIP_REQS[@]}" -gt 2 ]]; then
+    echo "  The chat runs on Slack: Slack's packages too (requirements-slack.txt)."
+fi
+if ! python3 -m pip install $PIP_FLAGS "${PIP_REQS[@]}"; then
+    echo "ERROR: pip could not install the requirements into $(command -v python3) ($(python3 -V 2>&1))." >&2
     echo "  The lines above name the package. A Python newer than its published wheels" >&2
     echo "  is the usual cause: install Python 3.12 and run again with it first on PATH." >&2
     exit 1

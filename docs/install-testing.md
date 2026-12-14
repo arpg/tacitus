@@ -6,7 +6,7 @@ third needs a Claude login and runs on the owner's machine.
 
 | Tier | What it proves | Where | Needs |
 |---|---|---|---|
-| 1, the unit wall | every `tests/test_*.py` passes on a clean machine with no install to read | the `wall` job: ubuntu-22.04 (Python 3.10, the floor), ubuntu-latest, macos-latest | Python, `requirements.txt`, pytest, PyYAML |
+| 1, the unit wall | every `tests/test_*.py` passes on a clean machine with no install to read | the `wall` job: ubuntu-22.04 (Python 3.10, the floor), ubuntu-latest, macos-latest | Python, `requirements.txt` and `requirements-slack.txt`, pytest, PyYAML |
 | 2, the install smoke | `scripts/install/user_init.py`, `scripts/install/setup.sh`, the service-account installer, the overlay and the doctor run end to end on a fresh machine and leave only the misses no account can fill | `install-smoke-linux` (ubuntu-latest), `install-smoke-macos` (macos-latest); `tests/install/docker-smoke.sh` locally | passwordless sudo, the network, no `~/.ea` |
 | 3, the release suite | the models the lanes run on today answer as well as last time | the owner's machine, Saturday night and when a tag is cut | a Claude login, the remote-LLM switches |
 
@@ -19,8 +19,9 @@ syntax of the bot and the preprocessor) runs beside them on every run.
 tests/secrets_lint.sh` and `python3 tests/validate_config.py --ci`. The
 job points `HOME` at an empty directory and sets `EA_DIR=/nonexistent`
 before the wall runs, so a test that reads a real install fails here
-rather than passing on the owner's machine. The wall needs `pytest` and
-`PyYAML` beyond `requirements.txt`; the job installs both. The
+rather than passing on the owner's machine. The wall needs
+`requirements-slack.txt` (the Slack front end's tests use the client),
+`pytest` and `PyYAML` beyond `requirements.txt`; the job installs them. The
 `wall-shifted` job runs every file but the browser lane with every
 Python process's clock 40 days on (`run_wall.py --no-browser --shift
 40d`, about four minutes beside the legs): a test that passes only

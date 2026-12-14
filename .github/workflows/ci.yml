@@ -90,7 +90,7 @@ jobs:
           python-version: "3.10"
 
       - name: Install dependencies
-        run: python3 -m pip install -r requirements.txt
+        run: python3 -m pip install -r requirements.txt -r requirements-slack.txt
 
       - name: Secrets lint
         run: ./tests/secrets_lint.sh
@@ -136,7 +136,7 @@ jobs:
 
       - name: Install dependencies and Chromium
         run: |
-          python3 -m pip install -r requirements.txt pytest pyyaml
+          python3 -m pip install -r requirements.txt -r requirements-slack.txt pytest pyyaml
           python3 -m playwright install --with-deps chromium
 
       - name: Point HOME and EA_DIR at empty directories
@@ -166,7 +166,7 @@ jobs:
 
       - name: Install dependencies and Chromium
         run: |
-          python3 -m pip install -r requirements.txt pytest pyyaml
+          python3 -m pip install -r requirements.txt -r requirements-slack.txt pytest pyyaml
           python3 -m playwright install --with-deps chromium
 
       - name: Point HOME and EA_DIR at empty directories
@@ -208,9 +208,10 @@ jobs:
 
       - name: Install dependencies
         if: env.LEG_TESTS == 'true'
-        # requirements.txt is the runtime set; the wall also needs pytest and
-        # PyYAML (the container lock has it, the host file does not).
-        run: python3 -m pip install -r requirements.txt pytest pyyaml
+        # requirements.txt is the runtime set, and requirements-slack.txt the
+        # Slack client the Slack front end's tests use; the wall also needs
+        # pytest and PyYAML (the container lock has it, the host file does not).
+        run: python3 -m pip install -r requirements.txt -r requirements-slack.txt pytest pyyaml
 
       - name: poppler (pdftotext) on Linux
         if: env.LEG_TESTS == 'true' && runner.os == 'Linux'
@@ -260,7 +261,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: python3 -m pip install -r requirements.txt pytest pyyaml
+        run: python3 -m pip install -r requirements.txt -r requirements-slack.txt pytest pyyaml
 
       - name: poppler (pdftotext)
         run: sudo apt-get -qq update && sudo apt-get -qq install -y poppler-utils

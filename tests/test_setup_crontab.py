@@ -27,6 +27,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -100,14 +102,27 @@ def _plugin(ea_dir: Path, folder: str, manifest) -> None:
     (d / "plugin.json").write_text(manifest if isinstance(manifest, str) else json.dumps(manifest))
 
 
+def _pip_logging_python(log: Path) -> str:
+    """A python3 that runs the host's and answers `-m pip ...` itself,
+    writing its arguments to `log`, one call a line."""
+    real = host_tools.host_tool("python3")
+    return ('#!/bin/sh\n'
+            f'if [ "$1" = -m ] && [ "$2" = pip ]; then echo "$*" >> "{log}"; exit 0; fi\n'
+            f'exec "{real}" "$@"\n')
+
+
 def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assistant",
-               extra_env: dict | None = None, extra_args: list[str] | None = None):
+               extra_env: dict | None = None, extra_args: list[str] | None = None,
+               pip_log: Path | None = None):
     """scripts/install/setup.sh with stdin from a pipe, so non-interactive by itself: a
-    "y" answer is --install-cron, as the setup skill runs it."""
+    "y" answer is --install-cron, as the setup skill runs it. With `pip_log`
+    each pip call's arguments go there."""
     repo = base / "repo" if (base / "repo").exists() else _checkout(base)
     home = base / "home"
     home.mkdir(exist_ok=True)
-    stubs = dict(STUBS, python3=host_tools.python_stub(host_tools.host_tool("python3")))
+    python = (_pip_logging_python(pip_log) if pip_log
+              else host_tools.python_stub(host_tools.host_tool("python3")))
+    stubs = dict(STUBS, python3=python)
     env = {
         "PATH": host_tools.toolbox(base, stubs, NEEDED),
         "HOME": str(home),
@@ -664,3 +679,55 @@ def test_acknowledged_records_the_notice_date_once(tmp_path):
     assert "Profile already recorded" in r.stdout
     assert json.loads(cfg.read_text())["acknowledged"]["responsibility"] == "2026-01-02"
 
+
+
+SLACK_REQS = "slack-bolt>=1.30.0\nslack-sdk>=3.48.0\n"
+
+
+def _pip_installs(log: Path) -> list[str]:
+    return [ln for ln in log.read_text().splitlines() if ln.startswith("-m pip install")] \
+        if log.exists() else []
+
+
+@pytest.mark.parametrize("profile, config, chat_json, slack", [
+    # a new install: no ea-config.json yet, so the template's web chat
+    ("assistant", None, None, False),
+    # the owner's install: the web chat, with or without the seed step's file
+    ("collaborator", {"chat": {"frontend": "web"}}, None, False),
+    ("collaborator", {"chat": {"frontend": "slack"}}, {"frontend": "web", "web": {}}, False),
+    # a Slack install, by its config before the seed and by the owner's file after it
+    ("assistant", {"chat": {"frontend": "slack"}}, None, True),
+    ("collaborator", {"chat": {"frontend": "web"}}, {"frontend": "slack"}, True),
+    # an older Slack install whose file has no chat block
+    ("assistant", {"profile": "assistant", "profile_version": 2}, None, True),
+    # no chat at all
+    ("reviewer", {"chat": {"frontend": "slack"}}, {"frontend": "slack"}, False),
+])
+def test_setup_installs_slacks_packages_only_where_the_chat_runs_on_slack(
+        tmp_path, profile, config, chat_json, slack):
+    """Every run installs requirements.txt; a chat mode whose chat runs on
+    Slack also gets requirements-slack.txt. The run after a switch to Slack
+    (setup's re-run in docs/INSTALL.md "Upgrade", and the root step's cron
+    step) adds the Slack packages; no run removes a package, so the web
+    chat install that has them keeps them."""
+    repo = _checkout(tmp_path)
+    (repo / "requirements.txt").write_text("requests>=2\n")
+    (repo / "requirements-slack.txt").write_text(SLACK_REQS)
+    (repo / "config" / "ea-config.json").write_text(json.dumps({"chat": {"frontend": "web"}}))
+    home = tmp_path / "home"
+    if config is not None:
+        (home / ".ea" / "config").mkdir(parents=True)
+        (home / ".ea" / "config" / "ea-config.json").write_text(json.dumps(config))
+    if chat_json is not None:
+        priv = home / ".ea-private"
+        priv.mkdir(parents=True, mode=0o700)
+        (priv / "chat.json").write_text(json.dumps(chat_json))
+        (priv / "chat.json").chmod(0o600)
+    log = tmp_path / "pip.log"
+    _, _, r = _run_setup(tmp_path, _live_tree(tmp_path), answer="n", profile=profile, pip_log=log)
+    [call] = _pip_installs(log)
+    args = call.split()
+    assert args[args.index("-r") + 1] == f"{repo}/requirements.txt", call
+    assert ("requirements-slack.txt" in call) is slack, call
+    assert ("Slack's packages too" in r.stdout) is slack
+    assert "uninstall" not in log.read_text()

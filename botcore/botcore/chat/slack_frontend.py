@@ -18,6 +18,7 @@ ChatError family.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
@@ -55,6 +56,31 @@ from .types import (
 )
 
 log = logging.getLogger("ea-chat-bot")
+
+
+class SlackNotInstalled(ChatError):
+    """The Slack client (slack_bolt, slack_sdk) is not installed here. A
+    bot on the web chat leaves it out (botcore[slack] is the extra), so
+    building a SlackFrontend there names the missing module in one line
+    instead of an ImportError."""
+
+    def __init__(self, module: str):
+        self.module = module
+        super().__init__(f"the Slack client is not installed ({module} is missing): "
+                         f'pip install "botcore[slack]", or the Slack packages of your install')
+
+
+def _slack_module(name: str):
+    """The Slack client module `name`, imported at call time so a test that
+    swaps an attribute on it gets the swap; SlackNotInstalled when the
+    client is not installed."""
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as e:
+        if (e.name or "").split(".")[0] in ("slack_bolt", "slack_sdk"):
+            raise SlackNotInstalled(e.name) from None
+        raise
+
 
 # Slack caps a mrkdwn text object at 3000 characters; the status line and
 # the room picker's head are cut below that, the card body at 2800.
@@ -585,14 +611,12 @@ class SlackFrontend(ChatFrontend):
         if for_cli:
             self.bolt = None
             if client is None:
-                import slack_sdk
-                client = slack_sdk.WebClient(token=bot_token)
+                client = _slack_module("slack_sdk").WebClient(token=bot_token)
             self.client = client
         else:
             # Attribute lookup at call time, so a test that swaps
             # slack_bolt.App for a stub gets the stub.
-            import slack_bolt
-            self.bolt = slack_bolt.App(token=bot_token)
+            self.bolt = _slack_module("slack_bolt").App(token=bot_token)
             self.client = client if client is not None else self.bolt.client
             self.registry.bind_legacy = self._bind_legacy
 
@@ -676,8 +700,8 @@ class SlackFrontend(ChatFrontend):
         """Run Socket Mode until the process stops."""
         if self.bolt is None:
             raise ChatError("a CLI SlackFrontend has no event loop")
-        from slack_bolt.adapter.socket_mode import SocketModeHandler
-        SocketModeHandler(self.bolt, self._app_token).start()
+        handler = _slack_module("slack_bolt.adapter.socket_mode").SocketModeHandler
+        handler(self.bolt, self._app_token).start()
 
     def ping(self) -> bool:
         try:

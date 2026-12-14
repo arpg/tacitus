@@ -1,5 +1,7 @@
-# Top-level packages for the container image: requirements.txt at exact
-# versions. deploy/docker/lock.sh resolves these into requirements.lock.
+# Top-level packages for the container image: requirements.txt and
+# requirements-slack.txt at exact versions (the image holds the Slack
+# client whatever the chat, so `--chat slack` needs no install step).
+# deploy/docker/lock.sh resolves these into requirements.lock.
 beautifulsoup4==4.14.3
 cryptography==47.0.0
 google-api-python-client==2.194.0

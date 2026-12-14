@@ -1,0 +1,7 @@
+# The Slack client, for an install whose chat runs on Slack. install.sh,
+# scripts/install/setup.sh and setup's chat question install it beside
+# requirements.txt only then (scripts/install/install_plan.py); the web
+# chat never imports it. The Docker image holds it always
+# (deploy/docker/requirements.top).
+slack-bolt>=1.30.0
+slack-sdk>=3.48.0

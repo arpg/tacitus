@@ -51,7 +51,8 @@ name.
   you can install an app.
 - **Optional**: one or more Google accounts for calendar merging and the
   EA-Managed rules calendar; a Gmail account the EA may draft from.
-- **pip packages**: `pip install -r requirements.txt`. Playwright
+- **pip packages**: `pip install -r requirements.txt`, and for a Slack
+  chat `-r requirements-slack.txt` too ([Slack](#slack)). Playwright
   (`pip install playwright && playwright install chromium`) is needed only
   by form-filling plugins; on Ubuntu or Debian Chromium also wants
   `libnspr4 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
@@ -745,6 +746,15 @@ and approval buttons stay inside it. A shared lab workspace works too
 risk that another member installs an app with scopes that read private
 channels. `python3 scripts/install/user_init.py --phase auth` collects the tokens and
 channel id once the app exists.
+
+Slack's two Python packages (`slack-bolt`, `slack-sdk`) are in
+`requirements-slack.txt`, not in `requirements.txt`, since the web chat
+never imports them. Setup's chat question installs them when you pick
+Slack, and `install.sh` and `scripts/install/setup.sh` add them on every
+run while the chat runs on Slack (the owner's `chat.json`, else the chat
+block of `ea-config.json`; `scripts/install/install_plan.py` decides). No
+step removes a package. The doctor's `slack: packages` row fails with the
+command when one is missing, and the bot then stops with the same line.
 
 ### The Slack app
 
@@ -1947,7 +1957,9 @@ jobs and the Claude subprocesses resolve `python3` differently, so the
 requirements go in three places, plus a plugin venv:
 
 ```bash
-# 1. your project venv, used by the bot's own Python
+# 1. your project venv, used by the bot's own Python (with the chat on
+#    Slack, add -r $HOME/ea-system/requirements-slack.txt: only the bot
+#    imports Slack's client)
 python3 -m venv $HOME/ea-system/.venv
 $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 

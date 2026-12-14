@@ -11,3 +11,11 @@
   install keeps its crontab until you run `./scripts/install/setup.sh
   --install-cron` again: a reviewer then gains the reconciler, and a chat
   mode keeps the same lines.
+- **An install whose chat is the web chat no longer gets Slack's packages.**
+  `slack-bolt` and `slack-sdk` moved from `requirements.txt` to
+  `requirements-slack.txt`. Setup's chat question installs them when you
+  pick Slack, and `install.sh` and `scripts/install/setup.sh` add them on
+  every run while your chat runs on Slack. Nothing is uninstalled, so an
+  install that has them keeps them. With the chat on Slack and the
+  packages missing, the doctor's `slack: packages` row and the chat
+  senders give one line with the command that installs them.
