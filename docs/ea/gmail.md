@@ -191,3 +191,10 @@ Without it the answer says so and names the owner's command
 it is the owner's choice: go on with the reads and do not raise it. Only
 when the owner asked for the change that failed, say in one line that
 the sign-in does not allow it and give the command.
+
+A Gmail sign-in that is gone or refused: write
+`/home/ea-bot/.ea/state/pending-google-signin.json` with
+`{"account": "<the account>", "service": "gmail", "thread_ts": "<this thread>"}`.
+The bot posts the user a sign-in link; say that a link is coming. The
+user can also say `connect Gmail <account>`. The link keeps the label
+choice the sign-in has; it never adds label changes.

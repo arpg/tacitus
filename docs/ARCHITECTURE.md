@@ -4396,7 +4396,8 @@ and before the EA switch (`_handle_bot_command`): `adopt session <uuid>
 channel for <project> | for session <uuid> | for this conversation`,
 and `version` (the installed release, `preprocessor/update_status.py`).
 The Google sign-in is answered there too (`preprocessor/google_signin.py`):
-`connect Google Drive <account>` posts a sign-in link, as a staged
+`connect Google Drive <account>` (or `connect Google Calendar`, `connect
+Gmail`) posts a sign-in link for that service, as a staged
 `pending-google-signin.json` does, and a pasted loopback address with a
 sign-in state finishes it owner side, so its one-time code never reaches
 a model and the message log keeps it out.
@@ -4470,7 +4471,8 @@ or put in front of the user. Every closer names a signal and calls
 | Evidence | Closes on its own | Otherwise |
 |---|---|---|
 | The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule <rule id>`) | every row | |
-| A sent draft, scheduled send or event that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
+| A sent draft or scheduled send that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
+| An invite the Create button made for the row (`linked_event`: the item its turn was about, `item_drafts.event_rows`) | a row declared `closes_on: event` | proposal; a row only the staged file's `ledger_ids` names is only proposed |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
 | On a row a new message reopened: the user's answer to the one person who wrote since the close (`replied_to_new_ask`; the scrubber, and the bot at a send, read the thread) | a reply row the user has not kept open | proposal |
 | The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal on intake's other mail rows (`task-`, `deadline-`, `kept-`); nothing on a row the EA wrote |
@@ -4521,6 +4523,17 @@ or an event, work beyond an email or a row that waits on someone else stays
 open with no proposal; Home's row for it then says what was sent and what
 still waits (`home_screen._after`, from the sent Send cards' rows the bot
 hands Home, `Hooks.sent`, `home_items.sent_of`).
+
+An invite works the same way (`item_drafts.event_rows`). One staged in a
+turn about an item is for the item's rows, and the staged event may name
+more (`"ledger_ids"` in `pending-event.json`, the resident's file). The
+rows ride in the Create card's payload, kept owner-side in
+`button-payloads.json`, never in a button's value. When the press creates
+the event, the bot settles them (`_close_ledger_for_event`): an item's
+row goes to `closure.settle` with `linked_event`, which closes a row
+declared `closes_on: event` and proposes any other; a row only the staged
+file names is proposed, never closed. A hold and a guestless event,
+created with no card, settle no row.
 
 A proposal leaves the row open with `close_proposal` in its metadata. The
 bot's router puts new proposals on one card in the owner's DM (Close all,

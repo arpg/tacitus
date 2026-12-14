@@ -2475,9 +2475,10 @@ async function loadThreads(ch, older) {
     noteNames([...rows, ...extra]);
     const all = [...rows, ...extra.filter((a) => !rows.some((r) => sameRow(r, a.channel, threadOf(a))))];
     const list = older ? th.list : th.list.filter((p) => !all.some((r) => sameRow(r, p.channel || ch, threadOf(p))));
-    for (const r of all) {
-      remember(r);
-      noteState(r.channel || ch, r, asked);
+    for (const read of all) {
+      remember(read);
+      noteState(read.channel || ch, read, asked);
+      const r = newerReplies(read, th.list.find((p) => sameRow(p, read.channel || ch, threadOf(read))));
       const i = list.findIndex((p) => sameRow(p, r.channel || ch, threadOf(r)));
       if (i >= 0) list[i] = r; else list.push(r);
     }
@@ -2900,6 +2901,10 @@ function rowFor(p, mine) {
 // parent, not the newest reply, names it, and its newest reply is its
 // reply line. A read marks nothing read.
 const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
+// A read's row against the one the page holds: the read wins, but a reply the stream brought after the read was made
+// keeps its count, its line and its time, so an answer that lands late never moves a row back.
+const newerReplies = (r, held) => (held && (held.last_at || 0) > (r.last_at || 0)
+  ? { ...r, reply_count: Math.max(held.reply_count || 0, r.reply_count || 0), last: held.last, last_at: held.last_at } : r);
 async function fixParent(ch, tk) {
   try {
     const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
@@ -2908,7 +2913,7 @@ async function fixParent(ch, tk) {
     for (const key of [ch, EVERY]) {
       const p = ((S.threads.get(key) || {}).list || []).find((x) => sameRow(x, ch, tk));
       if (!p) continue;
-      Object.assign(p, rows[0], { reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined });
+      Object.assign(p, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
   } catch { /* the list keeps the message it has */ }

@@ -103,7 +103,8 @@ def _post_staged_action(channel: str, thread_ts: str | None,
                 hold=_is_hold(ev),
                 calendar=ev.get("calendar", ""),
                 owner_allows=str(ev.get("owner_allows") or ""),
-                conversation_id=str(ev.get("conversation_id") or ""))
+                conversation_id=str(ev.get("conversation_id") or ""),
+                ledger_ids=ev.get("ledger_ids") or ())
     elif kind == "event_create":
         _post_event_confirmation(
             channel, thread_ts,
@@ -119,7 +120,8 @@ def _post_staged_action(channel: str, thread_ts: str | None,
             hold=_is_hold(act),
             calendar=act.get("calendar", ""),
             owner_allows=str(act.get("owner_allows") or ""),
-            conversation_id=str(act.get("conversation_id") or ""))
+            conversation_id=str(act.get("conversation_id") or ""),
+            ledger_ids=act.get("ledger_ids") or ())
     elif kind == "event_update":
         _post_event_update_confirmation(
             channel, thread_ts,

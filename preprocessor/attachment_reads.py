@@ -94,12 +94,22 @@ def drop_name(name: str) -> str:
     return stem + re.sub(r"[^A-Za-z0-9.]+", "", p.suffix)[:10].lower()
 
 
+def drop_base(ea_dir: Path | None = None) -> Path:
+    """READ_DROP in the EA state folder, named by its resolved path. The
+    mediator delivers a download only below one of its roots, as the root
+    is written or as its real path, and walks every component below it
+    without following a link; a path through a link in the EA tree (the
+    owner's ~/.ea is one, and so is macOS's /var) would pass the path
+    check and be refused at delivery."""
+    return Path(os.path.realpath((ea_dir or EA_DIR).expanduser())) / "state" / READ_DROP
+
+
 @contextmanager
 def drop_folder():
     """A folder of this read's own under READ_DROP (0700), removed when
     the read ends, whatever the outcome."""
     import resident_io
-    drop = EA_DIR.expanduser() / "state" / READ_DROP / uuid.uuid4().hex
+    drop = drop_base() / uuid.uuid4().hex
     try:
         if not resident_io.make_dir(drop, 0o700):
             raise OSError(f"could not make {drop.name} under {READ_DROP}")
