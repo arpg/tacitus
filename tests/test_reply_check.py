@@ -215,3 +215,15 @@ def test_an_inability_claim_bounces_anywhere_and_a_conditional_does_not():
     for fine in ("If you can't open it, tell me.", "She said she cannot open the file.",
                  "I cannot send it: the Send button is yours."):
         assert not rc.check(fine, [], ("inability",))["bounce"], fine
+
+
+def test_a_typographic_apostrophe_gives_the_same_result_as_a_straight_one():
+    for kind, sentence in (("inability", "I couldn't read your calendars."),
+                           ("inability", "She said she can't open the file."),
+                           ("negative", "There isn't a reply from them."),
+                           ("ledger", "That row isn't open any more.")):
+        curly = sentence.replace("'", "\u2019")
+        assert rc.patterns_in(curly, kind) == rc.patterns_in(sentence, kind), sentence
+    assert rc.check("I couldn\u2019t read your calendars.", [], ("inability",))["bounce"]
+    flagged = rc.claims("I couldn\u2019t read your calendars.", "inability")
+    assert flagged and "\u2019" in flagged[0][0]
