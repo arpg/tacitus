@@ -158,6 +158,10 @@ Before sending, mentally verify this checklist:
 - **Content check**: Does the draft actually answer what was asked?
   If it's a scheduling reply, are the proposed times from the engine
   output (not invented)?
+- **Already-said check**: When the item says the user wrote to these
+  people in another thread since (`elsewhere`), the draft repeats
+  nothing that message settled and says only what is new. With nothing
+  new, there is no draft: tell the user and propose the close.
 - **Meeting-yes check**: A reply that agrees to meet, to a call, to
   touch base or to catch up carries two or three times from
   `scheduling_engine.py propose-meeting` (`docs/ea/scheduling.md`), in
