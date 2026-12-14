@@ -345,7 +345,7 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
                   "wrote_since": ({"at": "", "subject": "this thread"}
                                   if brief and brief.get("user_replied_after_latest")
                                   else elsewhere_since(o)),
-                  "elsewhere": _ledger.elsewhere(o),
+                  **({"elsewhere": _ledger.elsewhere(o)} if _ledger.elsewhere(o) else {}),
                   "message_id": o.get("source_message_id") or "",
                   "conversation_id": o.get("conversation_id") or "",
                   "summary": item_context.own_notes(o.get("notes"))[:400],

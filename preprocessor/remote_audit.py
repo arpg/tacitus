@@ -126,7 +126,8 @@ def candidates(rows: list[dict], b: dict, *, today: date) -> dict[str, dict]:
                             or (brief or {}).get("latest") or ""),
             "subject": str((brief or {}).get("subject") or ""),
             # He wrote to its people since, in another thread (ledger.elsewhere).
-            "elsewhere": _ledger.elsewhere(o), "wrote_since": rb.elsewhere_since(o),
+            **({"elsewhere": _ledger.elsewhere(o), "wrote_since": rb.elsewhere_since(o)}
+               if _ledger.elsewhere(o) else {}),
             "keep_level": keep_gate.label_level(o), "brief": brief}
     n = 0
     for t in b.get("new_dropped_threads") or []:
