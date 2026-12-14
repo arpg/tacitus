@@ -508,7 +508,7 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
             return got
     model = model or model_name()
     exe = _claude_cmd()
-    args = ["-p", prompt, "--model", model, "--output-format", "json", "--strict-mcp-config",
+    args = ["-p", "--model", model, "--output-format", "json", "--strict-mcp-config",
             "--tools", "", "--no-session-persistence"]
     cmd = exe + claude_cli.apply(args, claude_bin=exe[0])
     cwd = str(_owner_state_dir())
@@ -516,7 +516,8 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     env = {**os.environ, **claude_cli.no_connector_env(args)}
     t0 = time.monotonic()
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True,
+        # The prompt goes on standard input, so no process list shows it.
+        res = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                              timeout=MODEL_TIMEOUT_S, cwd=cwd, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"mail_tagger: model call failed: {e}", file=sys.stderr)

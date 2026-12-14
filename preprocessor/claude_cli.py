@@ -44,8 +44,9 @@ only the connector tools its allow list names, since `dontAsk` refuses
 the rest.
 
     from claude_cli import apply
-    cmd = [claude_bin] + apply(["-p", prompt, "--model", model],
+    cmd = [claude_bin] + apply(["-p", "--model", model],
                                claude_bin=claude_bin, as_ea_bot=True)
+    subprocess.run(cmd, input=prompt, capture_output=True, text=True)
 
 `plugin_dir_flags()` gives the chat lanes `--plugin-dir` for each Claude
 Code plugin an enabled plugin declares (docs/plugins.md, claude_plugin).
