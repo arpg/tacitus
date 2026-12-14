@@ -24,8 +24,7 @@ The choices, by kind:
   reply      Draft, Draft with my words, Later, No reply needed, Ask
   item       Ask, Done, Later: waiting on them, Later
   question   the answers an earlier run offered (the Replies card's
-             buttons), Other answer, Later, No reply needed, Ask; a
-             question with no reply behind it: Answer, Later, Ask
+             buttons), Other answer, Later, No reply needed, Ask
   request    Open it in Action requests (Send and Create stay there)
   closed     Not done (a row closed today)
   answered   Open it in Action requests
@@ -64,10 +63,6 @@ What each choice runs is the machinery that already does it:
       which the card then leaves out), else the quick briefing. The owner
       writes next; nothing runs until he does. A work case has it too,
       after its own answers; a kept item has none.
-  an answer to a question with no reply behind it
-      a new conversation in Ask Tacitus (or the row's project room) that
-      starts with the owner's message naming the item and his answer,
-      sent at once, as if he typed it (WebFrontend.web_message)
   Open a room
       the room the chat's `open a channel for <project>` opens (the bot's
       _open_project_channel, through Hooks.room), at once: no mail, no
@@ -927,9 +922,7 @@ def _next(f: Found, src=None) -> str:
                 "Your calendar does not change until you tap its button."
         return f"Nothing happens until you tap {word}." if word and ck in GATED_CARDS else ""
     if kind == "question":
-        if _decision(f):
-            return f"Once you answer, {_brand.assistant()} writes the reply. You check it before it goes."
-        return f"Once you answer, {_brand.assistant()} works on it with you."
+        return f"Once you answer, {_brand.assistant()} writes the reply. You check it before it goes."
     work = _work(f)
     if kind == "reply":
         if work:
@@ -1145,9 +1138,8 @@ def brief(f: Found, src) -> dict:
     if kind == "reply":
         out["what"] = _sentence(f"A reply you owe {who or 'them'}" + (f' about "{subject}"' if subject else ""))
     elif kind == "question":
-        out["what"] = _sentence((f"{_brand.assistant()} needs your answer before it writes to {who or 'them'}"
-                                 + (f' about "{subject}"' if subject else "")) if _decision(f)
-                                else _plain(f.item.get("detail"), 120) or "A question for you")
+        out["what"] = _sentence(f"{_brand.assistant()} needs your answer before it writes to {who or 'them'}"
+                                + (f' about "{subject}"' if subject else ""))
     else:
         rtype = _ledger().canonical_type(row.get("type")) if row else ""
         head = TYPE_WORDS.get(rtype, "Something to do")
@@ -1155,8 +1147,6 @@ def brief(f: Found, src) -> dict:
     ask = thread.get("ask") or reply.get("ask")
     if not ask and kind == "item" and not thread:
         ask = row.get("notes")
-    if kind == "question" and not _decision(f):
-        ask = ""  # the question is the title
     out["asked"] = _sentence(ask) if ask else ""
     out["due"] = _due_words(_due_day(f, src), today)
     out["standing"] = _standing(f, src)
@@ -1353,7 +1343,7 @@ def choices(f: Found, src) -> list[dict]:
         return ([dict(DONE, style="primary"), dict(NOT_DONE)] if acts else []) + \
             ([] if f.keep or note else [dict(ASK)])
     if f.keep:  # keep_gate's line alone: open it in Outlook, or settle it here
-        return ([dict(OUTLOOK)] if (f.item.get("link") or f.conv) else []) + \
+        return ([dict(OUTLOOK)] if f.conv else []) + \
             ([dict(DONE), later_choice(today)] if acts else [])
     if kind in ("reply", "question") and _writing(f):
         # its reply is being written: its Send card comes next
@@ -1370,15 +1360,12 @@ def choices(f: Found, src) -> list[dict]:
             if acts else []
     if kind == "reply":
         return [dict(DRAFT), dict(SAY)] + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
-    if kind == "question":
-        if _decision(f):
-            picks = _picks(f)
-            out = [{"id": f"answer:{i + 1}", "label": text} for i, text in enumerate(picks)]
-            out.append({"id": "answer", "label": "Other answer" if picks else "Answer", "input": "text",
-                        **({} if picks else {"style": "primary"})})
-            return out + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
-        return [{"id": "answer", "label": "Answer", "input": "text", "style": "primary"}] + \
-            ([later_choice(today)] if acts else []) + [dict(ASK)]
+    if kind == "question":  # always the reply queue's decision
+        picks = _picks(f)
+        out = [{"id": f"answer:{i + 1}", "label": text} for i, text in enumerate(picks)]
+        out.append({"id": "answer", "label": "Other answer" if picks else "Answer", "input": "text",
+                    **({} if picks else {"style": "primary"})})
+        return out + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
     out = [dict(START)]
     if acts:
         waits = _ledger().is_waiting(f.row or {})
@@ -1413,8 +1400,6 @@ def _open_choice(f: Found, src) -> dict:
 def _goto(f: Found) -> str:
     if f.item.get("href"):
         return str(f.item["href"])
-    if f.keep and f.item.get("link"):
-        return str(f.item["link"])
     return ""
 
 
@@ -1525,7 +1510,7 @@ def note_block(f: Found, src, fe, out: dict) -> dict:
     never acts."""
     kind = f.item.get("kind")
     chips: list[str] = []
-    if kind == "question" and _decision(f) and not f.keep:  # a kept item's picks are words from its mail
+    if kind == "question" and not f.keep:  # a kept item's picks are words from its mail
         chips += _picks(f)
     elif kind in ("reply", "question"):
         chips += list(QUICK)
@@ -1982,15 +1967,6 @@ def ask_text(f: Found, b: dict, tail: str = "Write here what to do next.") -> st
     return "\n".join(lines)
 
 
-def answer_text(f: Found, words: str) -> str:
-    """The owner's message that opens a conversation with his answer to the
-    item's question, then the ledger item it names."""
-    lines = [f'My answer to "{_plain(f.item.get("title"), 200)}": {words}']
-    if f.lid:
-        lines.append(f"(item `{f.lid}`)")
-    return "\n".join(lines)
-
-
 class Acts:
     """The choices made on Home's items: the immediate ones (a draft, a
     conversation, a link) and the ones that wait UNDO_S seconds for an
@@ -2095,8 +2071,8 @@ class Acts:
         if choice == "open":
             return {"ok": True, "said": "Opening its card.", "goto": it.get("goto") or ""}, None
         if choice == "outlook":
-            link = str(f.item.get("link") or "")
-            if not link and f.conv and hooks.outlook is not None:
+            link = ""
+            if f.conv and hooks.outlook is not None:
                 try:
                     link = str(hooks.outlook(f.conv) or "")
                 except Exception as e:
@@ -2209,23 +2185,6 @@ class Acts:
                 self._worked(f, "ask")
                 home.changed()
             return out, None
-        if choice == "answer":
-            if not words:
-                return {"ok": False, "said": "Write your answer first."}, None
-            channel = _room(fe, f)
-            text = answer_text(f, words)
-            try:
-                # his words alone are his typed words: the item's title is
-                # code's (owner_words)
-                row, after = fe.web_message(channel, text, None, None, typed=words)
-            except Exception as e:
-                log.warning("home: %s did not open a conversation: %s", choice, e)
-                return {"ok": False, "said": "Nothing was done. Try again in a minute."}, None
-            route = f"#/{quote(str(row.get('channel') or channel), safe='')}/" \
-                    f"{quote(str(row.get('thread_key') or row.get('id') or ''), safe='')}"
-            log.info("home: %s opened a conversation for %s", choice, f.lid or f.item.get("id"))
-            self._worked(f, "answer")
-            return {"ok": True, "said": f"Opened a conversation with {_brand.assistant()} about it.", "goto": route}, after
         return {"ok": False, "said": NO_CHOICE}, None
 
     def _worked(self, f: Found, what: str) -> None:
