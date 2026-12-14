@@ -254,6 +254,19 @@ def _no_real_draft_journal(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _missed_closure_log_per_test(tmp_path, monkeypatch):
+    """log_missed_closure fixes LOG_PATH on its first import, which can fall
+    in any test file: a later file's tests then append to that file's log.
+    Every test writes the log under its own tmp_path."""
+    import log_missed_closure  # noqa: F401  (loaded, so the path below is set)
+    for name in ("log_missed_closure", "preprocessor.log_missed_closure"):
+        mod = _sys.modules.get(name)
+        if mod is not None:
+            monkeypatch.setattr(mod, "LOG_PATH", tmp_path / "missed-closures.log")
+    yield
+
+
 @pytest.fixture
 def walks_stop_at_tmp_path(tmp_path, monkeypatch):
     """The eval guard's walks up a path (provider._work_tree_of and
