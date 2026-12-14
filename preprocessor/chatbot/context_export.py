@@ -16,6 +16,7 @@ from preprocessor.chatbot.claude_run import _sudo_claude_cmd
 from preprocessor.chatbot.turn_prompt import (
     _build_claude_md, _read_file_safe, _resident_write_grants,
 )
+from preprocessor.chatbot.dash_rewrite import _remote_text
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -23,7 +24,7 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "EA_BOT_HOME", "EA_DIR", "FRONTEND", "MODEL", "SCRIPT_DIR", "_DISALLOWED_TOOLS",
-    "_remote_text", "_swap_reaction",
+    "_swap_reaction",
 )
 EA_BOT_HOME = None
 EA_DIR = None
@@ -31,7 +32,6 @@ FRONTEND = None
 MODEL = None
 SCRIPT_DIR = None
 _DISALLOWED_TOOLS = None
-_remote_text = None
 _swap_reaction = None
 
 

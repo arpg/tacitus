@@ -449,6 +449,12 @@ owner's rooms, the membership check that lets the bot post and take
 instructions in a room only when the owner and the bot are in it, and the
 registered rooms the bot adopts.""",
          spans=[("_CHANNEL_SCOPE_CACHE", "_record_owner_room")]),
+    dict(module="dash_rewrite", title="The post-draft hook and the dash rewrite",
+         doc="""The post-draft hook and the dash rewrite: the check a draft gets after
+it is made, and the rewrite that takes an em-dash or en-dash out of a
+body the owner did not write that way, with the rules that mask what
+must keep its dash.""",
+         spans=[("_EMDASH_ERROR_FRAGMENT", "_run_post_draft_hook")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
