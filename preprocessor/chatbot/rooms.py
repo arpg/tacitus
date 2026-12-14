@@ -18,6 +18,7 @@ from preprocessor.chatbot.cards import _post_card, _room_picker_card
 from preprocessor.chatbot.replies import _home_rooms_changed, _home_rooms_not_now
 from preprocessor.chatbot.send import _verify_button_user
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
+from preprocessor.chatbot.bot_commands import _dashboard_project_url
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -26,9 +27,8 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_CHANNEL_SCOPE_CACHE", "_ROOM_MEMBERS_CACHE",
-    "_channel_scope", "_core_channel", "_dashboard_project_url", "_google_signin_mod",
-    "_journal_room_note", "_owned_room", "_publish_home", "_record_owner_room", "_swap_reaction",
-    "handle_message_async",
+    "_channel_scope", "_core_channel", "_google_signin_mod", "_journal_room_note", "_owned_room",
+    "_publish_home", "_record_owner_room", "_swap_reaction", "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -37,7 +37,6 @@ _CHANNEL_SCOPE_CACHE = None
 _ROOM_MEMBERS_CACHE = None
 _channel_scope = None
 _core_channel = None
-_dashboard_project_url = None
 _google_signin_mod = None
 _journal_room_note = None
 _owned_room = None
