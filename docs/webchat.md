@@ -1382,9 +1382,13 @@ file.
 `sky_sprites.py`): sixteen named cities, each a skyline in the same
 pixel art with two or three of its landmarks where a phone shows them
 (right of the vote buttons on a 390 px screen), with no logos, text or
-signs. San Francisco (the bridge, the pyramid tower), Seattle (the
-needle, the volcano behind), Washington DC (the obelisk, the domed
-building), New York (seen from the harbour: the tapered glass tower
+signs. San Francisco (the bridge, the pyramid tower), Seattle (seen
+from the hill to its north: the needle with its wide saucer, its waist
+and its legs spread, downtown's towers with the tallest dark, the
+volcano's broad snowy cone behind), Washington DC (the Mall: the obelisk,
+far the tallest, its shaded side to the right; the great dome on its
+colonnade over the long wings; the memorial's colonnade; the low, even
+city behind the trees), New York (seen from the harbour: the tapered glass tower
 and its spire, the stepped tower with its mast and antenna, the crown of
 arches with its needle over a dense skyline of narrow towers, the bridge
 with its two arched stone towers and its cables, the river in front),
@@ -1398,30 +1402,42 @@ arches, broken on one side, the great dome, umbrella pines), Zurich (the
 lake, the twin-towered church, the chain of the Alps), Tokyo (the
 volcano's snowy cone with its flat top clear of the roofs, the
 red-and-white lattice tower and its decks, the tall slim broadcast
-tower with its two decks), Sydney (the shells,
-the arch bridge), Brisbane (the steel truss bridge on the river),
-Chicago (the black stepped tower, the braced tower), Boston (the cable
-bridge, brick row houses, the clock tower), Denver (the Front Range as
+tower with its two decks), Sydney (the harbour from the east: the
+city's towers and the slim tower with its gold turret, the opera house's
+white shells rising to their points in two rows, the arch bridge with
+its two chords, the truss between them, its deck and a granite pylon at
+each end), Brisbane (the steel bridge over the river, its top chord high
+over each pier and low over the middle of the span, the deck through its
+trusses, the city's towers behind, palms), Chicago (from the lake shore:
+a wall of towers; the black tower of bundled tubes stepping in to its two
+antennas, the silver tower stepping in to its spire, the white slab in
+stripes, the black tower that tapers with its crossed braces and two
+masts), Boston (brick row houses, the cable bridge's forked towers and
+spires with the deck between their legs, the clock tower, the slim glass
+slab, the boxy tower with its mast), Denver (the Front Range as
 one wall, its highest massif behind the capitol's gold dome and the
 flat-topped peak to the north; downtown's tower with the curved top,
 the tallest slab and the glass tower with the slanted top, above the
-park's trees) and Singapore (the three towers with the deck across them,
-the wheel, the tree towers). Where mountains stand close behind a city
+park's trees) and Singapore (the garden's tree-like towers with the
+walkway between two of them, the three towers with the long pale deck
+across their tops reaching past the last one, the wheel). Where mountains stand close behind a city
 (Denver, Zurich) they are one continuous range, never single peaks, with
 their faces lit and in shade and snow under the crest; a lone volcano
-far off (Tokyo's) is one cone, nothing in front of it but the roofs at
-its foot. Mountains are drawn in the city's mid layer and the city in
+far off (Tokyo's, Seattle's) is one cone, nothing in front of it but the
+roofs at its foot. Mountains are drawn in the city's mid layer and the city in
 front of them in the far layer's pale tones (`sky_cities.ORDER`), so
 they stand out from a pale sky; Los Angeles draws its hills in the near
 layer's green, at the very back. Home shows the land down to about row
 21 and fades it from about row 12, so what makes a city stands in rows
-1 to 16. A
+1 to 16. A white landmark is drawn with its shaded side and its dark
+details (the door layer's two tones), since white alone barely shows on
+a pale sky. A
 window drawn on a landmark shows on it (a clock face, a tower's lights
 at night). Each file's root says
 what the server needs: `data-look="city"` (coloured as a city),
 `data-group="Cities"` (Settings lists it under Cities, by name),
 `data-at` and `data-km` (where Match my place picks it), and
-`data-snow`. Each is 4 to 19 KB (1 to 5 KB gzipped), fetched only while
+`data-snow`. Each is 6 to 19 KB (2 to 5 KB gzipped), fetched only while
 it is shown.
 
 On a window 1200 px and wider the land repeats, each nearer copy

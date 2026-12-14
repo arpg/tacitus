@@ -984,7 +984,7 @@ def test_each_city_stands_inside_the_land_and_its_landmarks_where_a_phone_shows_
         for role in roles:
             cells = drawn[role]
             assert all(0 <= x < S.LW and 1 <= y < S.LH for x, y in cells), (cid, role)
-        marks = [x for r in ("house", "door") for x, y in drawn[r] if y < 18]  # taller than a row of houses
+        marks = [x for r in ("house", "door") for x, y in drawn[r] if y < 12]  # above where Home starts to fade the land
         shown = [x for x in marks if 280 <= x <= 415]  # right of the vote buttons on a 390 px phone
         assert len(shown) > 40 and len(shown) > len(marks) / 2, (cid, len(shown), len(marks))
         assert (S.SCENERY_DIR / f"{cid}.svg").stat().st_size < 20_000, cid
@@ -994,7 +994,8 @@ def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mi
     """Denver's and Zurich's mountains are one wall across the whole width,
     never single peaks: in every column the range stands higher than row 12,
     and snow lies on it. Every city keeps its landmarks off the outer
-    columns, which a wide window shows mirrored."""
+    columns, which a wide window shows mirrored: what stands there is no
+    taller than a row of houses (Boston's brick rows reach row 11)."""
     for cid in ("denver", "zurich"):
         drawn, roles = C.layers(cid)
         assert roles[:3] == ("mid", "cap", "far"), cid  # the range at the back, its snow, the pale city in front
@@ -1005,7 +1006,7 @@ def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mi
         assert len(drawn["cap"]) > 300, cid
     for cid in C.CITIES:
         drawn, _roles = C.layers(cid)
-        edge = [x for r in ("house", "gold", "door") for x, y in drawn[r] if y < 16 and not 200 <= x < 440]  # not a chimney
+        edge = [x for r in ("house", "gold", "door") for x, y in drawn[r] if y < 11 and not 200 <= x < 440]
         assert not edge, (cid, sorted(set(edge))[:5])
 
 
@@ -1034,14 +1035,80 @@ def test_fuji_stands_clear_the_stepped_tower_narrows_and_the_sign_is_nine_letter
     assert all((x, y) in drawn["near"] for x, y in drawn["cap"])  # standing on the hills, not in the sky
 
 
+def _widths(cells, x0, x1, rows):
+    return [len([x for x, y in cells if y == row and x0 <= x <= x1]) for row in rows]
+
+
+def test_the_obelisk_and_the_dome_the_shells_and_the_arch_and_the_two_black_towers_stand_where_home_shows_them():
+    """Washington's obelisk is a slim shaft from row 1, higher than
+    anything else, the great dome stands on its colonnade above row 16
+    and the city behind stays low; Sydney's shells rise to points in front
+    of the arch, whose two chords stand apart over its deck, with the gold
+    turret above row 8; Chicago's tube tower steps in to its top and two
+    antennas, and the tapering tower carries two masts, over a wall of
+    towers. All of it stands in rows 1 to 16, where Home shows the land."""
+    drawn, _roles = C.layers("washington-dc")
+    stone = {c for r in ("house", "door") for c in drawn[r]}
+    assert (290, 1) in stone and all(0 < w <= 3 for w in _widths(stone, 286, 294, range(2, 17)))
+    assert min(y for x, y in stone if not 286 <= x <= 294) > 1  # the obelisk is the tallest
+    dark = sorted(x for x, y in drawn["door"] if y == 13 and 340 <= x <= 372 and drawn["door"][(x, y)] == "#")
+    assert len(dark) >= 7 and all(b - a == 2 for a, b in zip(dark, dark[1:]))  # the columns, dark between them
+    assert min(y for x, y in drawn["house"] if 346 <= x <= 366) <= 3 and min(y for _x, y in drawn["far"]) >= 13
+    drawn, _roles = C.layers("sydney")
+    shells = {c for r in ("house", "door") for c in drawn[r] if 276 <= c[0] <= 320 and c[1] < 15}
+    top = {x: min(y for xx, y in shells if xx == x) for x in {x for x, _y in shells}}
+    points = [x for x in top if x + 1 in top and top[x + 1] - top[x] >= 3]
+    assert points and min(top.values()) <= 4 and len([c for c in shells if drawn["house"].get(c) == "#"]) > 120
+    chords = sorted(y for x, y in drawn["door"] if x == 374 and y < 12)
+    assert chords[0] <= 4 and chords[-1] - chords[0] >= 2 and all((x, 12) in drawn["door"] for x in range(330, 422))
+    assert drawn["gold"] and max(y for _x, y in drawn["gold"]) < 8
+    drawn, _roles = C.layers("chicago")
+    widths = _widths(drawn["door"], 290, 310, range(4, 17))
+    assert widths == sorted(widths) and len(set(widths)) >= 3 and _widths(drawn["door"], 290, 310, range(1, 4)) == [2, 2, 2]
+    assert _widths(drawn["door"], 390, 406, range(2, 6)) == [2, 2, 2, 2]
+    widths = _widths(drawn["door"], 390, 406, range(6, 18))
+    assert widths == sorted(widths) and widths[0] < widths[-1]  # it tapers
+    wall = {x for r in ("far", "mid") for x, y in drawn[r] if y == 12}
+    assert set(range(200, 440)) <= wall
+
+
+def test_the_deck_is_pale_the_needle_stands_on_its_legs_and_the_bridges_and_row_houses_come_up_where_home_shows_them():
+    """Singapore's deck across its three towers is pale (the wall's colour,
+    not the roof's red) and reaches past the last tower; Seattle's needle
+    has its wide saucer, its waist and its legs spread, in front of the
+    volcano, whose top stands clear of the towers; Brisbane's bridge peaks
+    over each pier and dips between them, its deck at row 13; Boston's
+    brick row houses stand above row 16."""
+    drawn, _roles = C.layers("singapore")
+    deck = sorted(x for x, y in drawn["house"] if y == 5)
+    assert deck[0] < 332 and deck[-1] >= 376 and all(drawn["house"][(x, 5)] == "#" for x in deck)
+    assert not [c for c, tone in drawn["house"].items() if tone == "+"]  # no roof red
+    drawn, roles = C.layers("seattle")
+    assert roles[:3] == ("mid", "cap", "far")
+    needle = {c for r in ("house", "door") for c in drawn[r] if 280 <= c[0] <= 304}
+    saucer, waist, legs = (_widths(needle, 280, 304, [row])[0] for row in (4, 9, 17))
+    assert saucer >= 13 and waist <= 3 and legs == 3
+    feet = sorted(x for x, y in needle if y == 17)
+    assert feet[-1] - feet[0] >= 9
+    summit = min(y for _x, y in drawn["mid"])
+    peak = [x for x, y in drawn["mid"] if y == summit]
+    assert summit <= 3 and not {x for r in ("far", "house", "door") for x, y in drawn[r] if y < 7} & set(peak)
+    drawn, _roles = C.layers("brisbane")
+    over = {px: min(y for x, y in drawn["door"] if x == px) for px in (288, 312, 336)}
+    assert over[288] <= 3 and over[336] <= 3 and over[312] >= 8
+    assert all((x, 13) in drawn["door"] for x in range(258, 367))
+    drawn, _roles = C.layers("boston")
+    assert len([x for (x, y), tone in drawn["house"].items() if x < 280 and y <= 15 and tone == "+"]) > 200
+
+
 def test_a_landmarks_windows_and_gilding_show_and_sky_css_colours_every_layer():
     """A window drawn on a landmark lies over it (London's clock face), a
     landmark drawn over a skyline's window hides it, and every layer any
     scenery file names has its colour rule in sky.css."""
     drawn, roles = C.layers("london")
     assert roles.index("window") > roles.index("house") and (292, 8) in drawn["window"] and (292, 8) in drawn["house"]
-    drawn, _roles = C.layers("washington-dc")
-    assert not set(drawn["window"]) & set(drawn["house"])
+    drawn, _roles = C.layers("sydney")  # the turret and the bridge drawn over the city's lit windows
+    assert len(drawn["window"]) > 50 and not set(drawn["window"]) & {c for r in ("house", "gold", "door") for c in drawn[r]}
     drawn, roles = C.layers("denver")
     assert "gold" in roles and all(280 <= x <= 300 for x, _y in drawn["gold"])
     css = (S.OUT.parent / "sky.css").read_text(encoding="utf-8")
