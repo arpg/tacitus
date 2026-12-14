@@ -316,6 +316,9 @@ def apply_op(op: dict) -> dict:
             return {"ok": False, "error": "ledger_id required"}
         conn.execute("INSERT OR REPLACE INTO loose_ledger (ledger_id,"
                      "marked_at) VALUES (?,?)", (lid, _now()))
+        # The owner's "no project" ends the intake rule's guess on the row.
+        for _, p in project_store.guessed_links(conn, lid):
+            conn.execute("DELETE FROM project_ledger WHERE project_id=? AND ledger_id=?", (p, lid))
         conn.commit()
         return {"ok": True}
     if kind == "unmark_loose":
@@ -382,8 +385,7 @@ def apply_op(op: dict) -> dict:
         lid = op.get("ledger_id", "")
         if not lid:
             return {"ok": False, "error": "ledger_id required"}
-        conn.execute("INSERT OR IGNORE INTO project_ledger (project_id,"
-                     "ledger_id) VALUES (?,?)", (pid, lid))
+        project_store.link_ledger(conn, pid, lid, actor="dashboard", source="owner")
         touch_and_note(f"filed ledger item {lid} (via dashboard)")
     elif kind == "journal_add":
         text = (op.get("text") or "").strip()

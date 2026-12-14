@@ -281,6 +281,10 @@ def config() -> dict:
     # night and rewrites notes that went out of date. It runs on the
     # hosted model, so it needs no endpoint here.
     cfg["housekeeping"] = "nightly" if raw.get("housekeeping") == "nightly" else "off"
+    # The project link at intake (project_intake.py): on unless the file
+    # says "off" (an absent key, or no file, reads as on). It is code over
+    # the tagger's calls and the store's words, so it needs no endpoint.
+    cfg["project_link"] = "off" if raw.get("project_link") == "off" else "intake"
     endpoint = str(raw.get("endpoint") or "").strip().rstrip("/")
     model = str(raw.get("model") or "").strip()
     if not endpoint.startswith("https://") or not model:

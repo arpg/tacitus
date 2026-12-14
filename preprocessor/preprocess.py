@@ -3738,3 +3738,10 @@ if __name__ == "__main__":
         print(f"Written to {args.output}", file=sys.stderr)
     else:
         print(json.dumps(result, indent=2))
+
+    # The project link at intake (project_intake.py): the rows this run
+    # and the lanes since the last one made get their project, as an
+    # annotation. Off outside an owner process or by its switch; it never
+    # fails the run.
+    import project_intake
+    project_intake.after_run()

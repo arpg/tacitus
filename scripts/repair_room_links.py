@@ -187,7 +187,8 @@ def main() -> int:
         import closure
         for r in rows:
             if r["action"] == "link":
-                project_store.link_ledger(conn, r["project"], r["id"])
+                project_store.link_ledger(conn, r["project"], r["id"],
+                                          actor="owner:repair_room_links", source="assistant")
                 closure.record_event(conn, r["id"], "placed", actor="owner:repair_room_links",
                                      evidence={"from": [], "to": r["project"]},
                                      note=r["evidence"])

@@ -1349,7 +1349,7 @@ def _project_store():
 
 
 def _place(db, entry_id: str, *, created: bool, project: str | None = None,
-           commit: bool = True) -> dict:
+           commit: bool = True, by: str = "") -> dict:
     """The project a row this command added or changed goes under:
     `project` (add --project, an id or "none") when given; else, in a
     chat turn in a project room, the room's project
@@ -1360,7 +1360,9 @@ def _place(db, entry_id: str, *, created: bool, project: str | None = None,
     `commit` False places the row in the caller's open transaction (a
     work case's): under a savepoint, so a failure undoes the placement
     alone, and with no commit and no schema script (which would commit).
-    A store with no project tables then has no project to place it in."""
+    A store with no project tables then has no project to place it in.
+    `by` is the writer the add event names; the link's event takes it as
+    its actor (project_store.link_ledger)."""
     ps = _project_store()
     room = ps.room_project()
     if not project and not room:
@@ -1374,7 +1376,8 @@ def _place(db, entry_id: str, *, created: bool, project: str | None = None,
             db.execute("SAVEPOINT lodge_place")
             saved = True
         if project:
-            out = ps.place_new_row(db, entry_id, project)
+            out = ps.place_new_row(db, entry_id, project, actor=by or "cli",
+                                   source=ps.link_source(by))
             out["by"] = "--project"
         else:
             row = _sql_row(db, entry_id)
@@ -1945,7 +1948,7 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
         if own:
             db.commit()
         placed = {} if "placement" in skip else \
-            _place(db, entry_id, created=True, project=project or None, commit=own)
+            _place(db, entry_id, created=True, project=project or None, commit=own, by=by)
         if "owner_decisions" not in skip:
             # A row on a thread the owner already decided carries his word.
             _carry_owner_decisions(db, entry_id)
