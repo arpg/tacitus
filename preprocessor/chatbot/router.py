@@ -14,6 +14,10 @@ from preprocessor.chatbot.cases import _post_letter_cards
 from preprocessor.chatbot.replies import (
     _post_reply_queue, _reply_taps_only, _reply_watch_tick, _settle_for_home,
 )
+from preprocessor.chatbot.send_cards import _resolve_dm_channel
+from preprocessor.chatbot.close_cards import (
+    _expire_close_cards, _note_promoted_closes, _post_close_proposals,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -22,9 +26,8 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "CHANNEL_ID", "EA_DIR", "FRONTEND", "SCHED_CHANNEL_ID", "_SENT_FILES", "_attach_reply_files",
-    "_channel_scope", "_expire_close_cards", "_file_digest", "_note_promoted_closes",
-    "_note_resident_completion", "_post_close_proposals", "_reconcile_vanished_drafts",
-    "_resident_post_run_detection", "_resolve_dm_channel", "_smart_chunk", "_sweep_invite_offers",
+    "_channel_scope", "_file_digest", "_note_resident_completion", "_reconcile_vanished_drafts",
+    "_resident_post_run_detection", "_smart_chunk", "_sweep_invite_offers",
     "_sweep_late_resident_drafts", "_sweep_offer_holds",
 )
 CHANNEL_ID = None
@@ -34,14 +37,10 @@ SCHED_CHANNEL_ID = None
 _SENT_FILES = None
 _attach_reply_files = None
 _channel_scope = None
-_expire_close_cards = None
 _file_digest = None
-_note_promoted_closes = None
 _note_resident_completion = None
-_post_close_proposals = None
 _reconcile_vanished_drafts = None
 _resident_post_run_detection = None
-_resolve_dm_channel = None
 _smart_chunk = None
 _sweep_invite_offers = None
 _sweep_late_resident_drafts = None

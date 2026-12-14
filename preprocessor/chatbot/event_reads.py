@@ -9,15 +9,16 @@ import logging
 import re
 from datetime import datetime
 from preprocessor.chatbot.claude_run import _plain_mail_id
+from preprocessor.chatbot.event_cards import (
+    _post_event_delete_confirmation, _post_event_update_confirmation,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
-BOUND = ("SCRIPT_DIR", "_post_event_delete_confirmation", "_post_event_update_confirmation")
+BOUND = ("SCRIPT_DIR",)
 SCRIPT_DIR = None
-_post_event_delete_confirmation = None
-_post_event_update_confirmation = None
 
 
 # ── Owner-side event reads ─────────────────────────────────────────────
