@@ -944,5 +944,17 @@ def test_the_gmail_attach_shrink_runs_in_the_resident_child(owner_side):
 def test_outside_an_owner_process_the_decode_runs_in_place(monkeypatch):
     import owner_trust
     monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
+    monkeypatch.delenv(MM.OWNER_SIDE_ENV, raising=False)
     monkeypatch.setattr(mail_images, "resident_cmd", lambda op: (_ for _ in ()).throw(AssertionError("child")))
     assert mail_images.prepare(PNG, "image/png") == (PNG, "image/png")
+
+
+def test_the_mediators_child_always_decodes_in_the_resident_child(monkeypatch):
+    """The mediator marks each child it starts as owner-side; there the
+    decode goes to the resident even if the owner checks misread the
+    environment."""
+    import owner_trust
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
+    monkeypatch.setenv(MM.OWNER_SIDE_ENV, "1")
+    seen = _child_here(monkeypatch)
+    assert mail_images.prepare(PNG, "image/png") == (PNG, "image/png") and seen == [["model-image", "--type=image/png"]]

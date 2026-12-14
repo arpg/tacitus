@@ -192,9 +192,13 @@ _SIGNATURES = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
 
 
 def _owner_process() -> bool:
-    """True in an owner process, where no image is decoded. An unknown
-    answer counts as owner."""
+    """True in an owner process, where no image is decoded: the mediator's
+    child (it marks every child it starts as owner-side), or a process the
+    owner checks call the owner's. An unknown answer counts as owner."""
     try:
+        import mail_mediation
+        if os.environ.get(mail_mediation.OWNER_SIDE_ENV) == "1":
+            return True
         import owner_trust
         return owner_trust.is_owner_process()
     except Exception:
