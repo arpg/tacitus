@@ -19,6 +19,13 @@ for a "can we move it?" email. The first three take `--ignore-event
 <id>` (repeatable) to treat one of the user's own events as free for
 that call, which is how "can Uma join my existing 1:1" gets answered.
 
+**A Google calendar whose sign-in is gone** (a read says its token failed
+or was refused): write `/home/ea-bot/.ea/state/pending-google-signin.json`
+with `{"account": "<the account>", "service": "calendar", "thread_ts":
+"<this thread>"}`. The bot posts the user a sign-in link; say that a link
+is coming, and never ask for a password or a code. The user can also say
+`connect Google Calendar <account>`.
+
 **An accepted time.** When someone takes a time the user offered, code
 stages the invite: the scheduling thread opens with "I staged the
 invite" and the bot posts the Create card. That thread needs only

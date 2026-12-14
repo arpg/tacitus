@@ -1071,8 +1071,10 @@ def test_a_calendar_that_cannot_be_read_shows_and_a_good_read_clears_it(ctx):
                                                         False, NOW - 3600)
     assert c.line == ("Tacitus cannot read your Google calendar, so the times it offers may clash "
                       "with meetings on it.")
-    assert c.todo == ("Tacitus needs you to sign in to Google again on its computer. "
-                      "If someone set Tacitus up for you, ask them.")
+    assert c.todo == "Tap Connect, and Tacitus sends you a link to sign in to Google again."
+    assert c.action == {"label": "Connect", "say": "connect Google Calendar"}
+    assert c.public()["action"] == c.action
+    assert "connect Google Calendar <account>" in c.detail
     assert "google_calendar_client.py --setup" in c.detail and "sign-in is gone" in c.detail
     for words in (c.title, c.line, c.todo, c.detail):
         assert GOOGLE_A not in words and "example.org" not in words
@@ -1091,14 +1093,29 @@ def test_two_calendars_that_cannot_be_read_are_one_condition(ctx):
     [c] = L.src_calendars(ctx)
     assert c.line.startswith("Tacitus cannot read 2 of your Google calendars,")
     assert c.todo.startswith("Nothing to do.") and "--setup" not in c.detail
+    assert c.action is None                      # no sign-in to give: no Connect
     CR.note("google", [{"account": GOOGLE_B, "error": "HTTP 403 Forbidden"}], now=NOW + 600)
     [c] = L.src_calendars(ctx)
     assert c.line.startswith("Tacitus cannot read your Google calendar,") and c.todo == L.NEEDS_A_LOOK
+    assert c.action is None
     # Another kind's accounts stay when the Google read is noted.
     CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW + 700)
     CR.note("google", [], now=NOW + 1200)
     [c] = L.src_calendars(ctx)
     assert "your Outlook calendar" in c.line and "sign in to Outlook" in c.todo
+    assert c.action is None                      # Outlook signs in on the computer only
+
+
+def test_google_and_outlook_signed_out_offer_connect_for_google_and_say_outlook(ctx):
+    import calendar_reads as CR
+    CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 401 Unauthorized"}], now=NOW)
+    CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW + 60)
+    [c] = L.src_calendars(ctx)
+    assert c.action == {"label": "Connect", "say": "connect Google Calendar"}
+    assert c.todo.startswith("Tap Connect, and Tacitus sends you a link to sign in to Google again.")
+    assert "sign in to Outlook again on its computer" in c.todo
+    for words in (c.title, c.line, c.todo):
+        assert GOOGLE_A not in words and not JARGON.search(words) and "\u2014" not in words
 
 
 def test_the_calendar_record_is_read_only_as_an_owner_file(ctx):
