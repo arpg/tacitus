@@ -321,6 +321,47 @@ def test_cron_heartbeat_missing_fails():
         assert not ok
 
 
+def _gmail_backend(backend):
+    import types
+    real = sys.modules.get("accounts")
+    fake = types.SimpleNamespace(configured=lambda kind: backend)
+    sys.modules["accounts"] = fake
+    return real
+
+
+def _restore_accounts(real):
+    if real is None:
+        sys.modules.pop("accounts", None)
+    else:
+        sys.modules["accounts"] = real
+
+
+def test_gmail_sign_in_ok_gone_nothing_to_read_and_outlook():
+    with tempfile.TemporaryDirectory() as td:
+        _setup(Path(td))
+        real = _gmail_backend("gmail")
+        try:
+            sentinel.LEDGER_SYNC_LOG.write_text('{"checked": 3, "closed": 0}\n')
+            assert sentinel.check_gmail_sign_in()[0]
+            sentinel.LEDGER_SYNC_LOG.write_text(
+                '{"error": "Could not get inbox folder: no Gmail sign-in for pat@example.test; run: x"}\n')
+            ok, detail = sentinel.check_gmail_sign_in()
+            assert not ok and "GONE" in detail and "example.test" not in detail
+            sentinel.LEDGER_SYNC_LOG.write_text('{"checked": 0, "closed": 0}\n')
+            assert sentinel.check_gmail_sign_in()[0]
+            sentinel.LEDGER_SYNC_LOG.unlink()
+            assert sentinel.check_gmail_sign_in()[0]
+        finally:
+            _restore_accounts(real)
+        real = _gmail_backend("graph")
+        try:
+            sentinel.LEDGER_SYNC_LOG.write_text('{"error": "no Gmail sign-in for pat@example.test"}\n')
+            ok, detail = sentinel.check_gmail_sign_in()
+            assert ok and "does not apply" in detail
+        finally:
+            _restore_accounts(real)
+
+
 def test_deferred_queue_stuck_fails():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))

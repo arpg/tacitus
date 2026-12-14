@@ -1192,3 +1192,13 @@ def test_working_hours_not_set_is_one_history_entry_and_never_pushes(ctx, store)
     s = light.tick()
     [e] = s["history"]
     assert s["level"] == "ok" and e["how"] == "fixed"
+
+
+def test_gmail_sign_in_offers_connect(ctx):
+    sentinel(ctx, [{"check": "gmail_sign_in", "ok": False, "detail": "Gmail sign-in is GONE"},
+                   ])
+    got = {c.id: c for c in L.src_sentinel(ctx)}
+    gm = got["sentinel:gmail_sign_in"]
+    assert (gm.level, gm.title, gm.push) == ("problem", "Mail sign-in needs you", True)
+    assert gm.action == {"label": "Connect", "say": "connect Gmail"}
+    assert gm.todo == "Tap Connect, and Tacitus sends you a link to sign in to Gmail again."

@@ -271,10 +271,15 @@ SENTINEL_WORDS = {
     "mail_sign_in": ("problem", "Mail sign-in needs you",
                      f"{_brand.product()} is signed out of Outlook, so it cannot read or send mail.",
                      f"{_brand.product()} needs you to sign in to Outlook again on its computer. " + ASK, True),
+    "gmail_sign_in": ("problem", "Mail sign-in needs you",
+                      f"{_brand.product()} is signed out of Gmail, so it cannot read or send mail.",
+                      f"Tap Connect, and {_brand.product()} sends you a link to sign in to Gmail again.", True),
     "mail_mediator": ("problem", "Mail helper stopped",
                       "The helper that reaches your mail stopped, so mail reads and drafts fail.",
                       f"The mail helper needs to be started again on {_brand.product()}'s computer. " + ASK, True),
 }
+# A sentinel condition a tap can fix: the button's label and the words it sends.
+SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}
 GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
@@ -320,7 +325,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         level, title, line, todo, push = _sentinel_words(check, detail)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",
-                             since=_ts(since.get(check)), push=push))
+                             since=_ts(since.get(check)), push=push,
+                             action=dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None))
     return out
 
 
