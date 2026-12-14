@@ -208,7 +208,11 @@ Drag the recurring `wh Working Hours` event (e.g. `wh` 9:00-17:00
 Mon-Thu). Windows can differ per day: a separate shorter `wh Friday
 working hours` event gives Friday its own hours. Deleting all `wh`
 events for a period makes `propose-meeting` return an error for that
-period, so a standing `wh` series should always exist.
+period, so a standing `wh` series should always exist. While the
+calendar read before each briefing and scheduling check finds no `wh`
+event in the days it reads ahead, the web chat's status light shows
+"Working hours are not set" (a warning, no push); the next read that
+finds one clears it.
 
 ### Change preferred hours
 
