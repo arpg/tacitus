@@ -18,6 +18,10 @@ from preprocessor.chatbot.sched_trace import _scheduler_trace_summary
 from preprocessor.chatbot.turns import _room_env
 from preprocessor.chatbot.claude_run import ClaudeResult, _LIVE_RUNS
 from preprocessor.chatbot.staged_claims import _claim_event_actions, _remote_llm_note
+from preprocessor.chatbot.send_cards import _refresh_send_confirmation
+from preprocessor.chatbot.drafts import (
+    _draft_confirmation_state, _load_draft_confirms, _replace_buttons_with_status,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -25,8 +29,7 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCRIPT_DIR", "_USER_EMAIL", "_channel_scope",
-    "_draft_confirmation_state", "_fetch_draft_body", "_load_draft_confirms",
-    "_refresh_send_confirmation", "_replace_buttons_with_status",
+    "_fetch_draft_body",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -34,11 +37,7 @@ SCHED_CHANNEL_ID = None
 SCRIPT_DIR = None
 _USER_EMAIL = None
 _channel_scope = None
-_draft_confirmation_state = None
 _fetch_draft_body = None
-_load_draft_confirms = None
-_refresh_send_confirmation = None
-_replace_buttons_with_status = None
 
 
 _REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")

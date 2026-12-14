@@ -814,8 +814,7 @@ def test_no_send_all_card_is_posted_and_an_old_one_sends_nothing():
           "_replace_buttons_with_status": lambda ch, ts, text: lines.append((ch, ts, text)),
           "_execute_send": lambda *a, **k: sends.append(a),
           "app": types.SimpleNamespace(action=lambda _key: (lambda fn: fn))}
-    block = BOT_SRC[BOT_SRC.index("RETIRED_BULK_LINE = "):]
-    block = block[:block.index("\n\n\n#")]
+    block = bot_source.block("RETIRED_BULK_LINE = ", "\n\n\n#")
     exec(compile(block, "bot[retired bulk]", "exec"), ns)
     ev = types.SimpleNamespace(card=types.SimpleNamespace(channel="dm", id="7.7"), value="b1")
     ns["handle_retired_bulk_card"](ev)

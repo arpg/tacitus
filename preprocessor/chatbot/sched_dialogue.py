@@ -17,6 +17,12 @@ from preprocessor.chatbot import app
 from preprocessor.chatbot.event_reads import _event_time_local, _event_time_text
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.replies import _reply_taps_only
+from preprocessor.chatbot.event_cards import _load_button_payloads, _post_event_confirmation
+from preprocessor.chatbot.send import (
+    _card_value, _reject_if_stale_confirmation, _verify_button_user,
+)
+from preprocessor.chatbot.drafts import _replace_buttons_with_status
+from preprocessor.chatbot.staged_posting import _post_staged_action
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -24,10 +30,7 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCHED_PROACTIVE_QUEUE", "_CARDS",
-    "_USER_FIRST_NAME", "_card_value", "_graph_json", "_load_button_payloads",
-    "_post_event_confirmation", "_post_staged_action", "_reject_if_stale_confirmation",
-    "_replace_buttons_with_status", "_resident_text", "_verify_button_user",
-    "handle_message_async",
+    "_USER_FIRST_NAME", "_graph_json", "_resident_text", "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -35,15 +38,8 @@ SCHED_CHANNEL_ID = None
 SCHED_PROACTIVE_QUEUE = None
 _CARDS = None
 _USER_FIRST_NAME = None
-_card_value = None
 _graph_json = None
-_load_button_payloads = None
-_post_event_confirmation = None
-_post_staged_action = None
-_reject_if_stale_confirmation = None
-_replace_buttons_with_status = None
 _resident_text = None
-_verify_button_user = None
 handle_message_async = None
 
 
