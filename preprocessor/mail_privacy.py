@@ -2510,10 +2510,14 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
 
 def _elsewhere_convs(rows: list[dict], ledger_mod) -> dict[str, str]:
     """{conversation: the newest of the owner's messages there a record
-    names} for the open rows' `elsewhere` records."""
+    names} for the `elsewhere` records of the open rows with a
+    conversation id, the rows whose threads the mail client here reads.
+    A row with a Gmail thread id alone has Gmail threads in its record."""
     out: dict[str, str] = {}
     for row in rows:
-        rec = ledger_mod.elsewhere(row) if isinstance(row, dict) else None
+        if not isinstance(row, dict) or not (row.get("conversation_id") or "").strip():
+            continue
+        rec = ledger_mod.elsewhere(row)
         last = (rec or {}).get("last") if isinstance((rec or {}).get("last"), dict) else {}
         for c in (rec or {}).get("conversation_ids") or []:
             if c:

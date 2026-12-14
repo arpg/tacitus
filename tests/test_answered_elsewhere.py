@@ -333,3 +333,182 @@ def test_a_done_read_across_threads_is_its_own_signal_and_only_proposes(monkeypa
 def test_the_mail_tick_reads_his_messages_in_those_threads():
     row = _with_record(_row())
     assert mail_privacy._elsewhere_convs([row, _row(id="response-other")], ledger) == {"conv-plan": SENT_AT}
+
+
+# ── on Gmail (issue #691) ─────────────────────────────────────────────
+#
+# A row whose thread is a Gmail thread id alone (no conversation_id) gets
+# the fact from the Gmail sent read the reply signal already makes. Made-up
+# Gmail rows: search_messages' metadata shape, RFC 2822 dates.
+
+GMAIL_ACCT = "owner.mail@example.com"
+
+
+def _gmail_row(**over) -> dict:
+    return _row(id="response-gmail", conversation_id="", gmail_thread_id="g-budget", **over)
+
+
+def _gmail_sent_row(thread="g-plan", date="Tue, 10 Mar 2026 22:04:00 -0600", to=PAT, cc=SAM,
+                    bcc="", mid=None) -> dict:
+    return {"id": mid or f"g-s-{thread}", "thread_id": thread, "subject": "Plan",
+            "from": f"Owner <{OWNER}>", "to": f"Pat Lee <{to}>" if to else "", "cc": cc,
+            "bcc": bcc, "date": date, "snippet": "made-up words", "label_ids": ["SENT"]}
+
+
+def test_gmail_sent_mail_takes_the_one_shape_with_no_text():
+    got = cs._gmail_sent_as_graph([_gmail_sent_row(bcc="third@example.org"),
+                                   {"error": "No Gmail credentials"},
+                                   _gmail_sent_row(date="not a date"),
+                                   dict(_gmail_sent_row(), label_ids=["DRAFT"])])
+    assert got == [{"conversationId": "g-plan", "sentDateTime": SENT_AT,
+                    "toRecipients": [{"emailAddress": {"address": PAT}}],
+                    "ccRecipients": [{"emailAddress": {"address": SAM}}],
+                    "bccRecipients": [{"emailAddress": {"address": "third@example.org"}}]}]
+
+
+def test_a_gmail_rows_thread_is_its_gmail_thread_id():
+    sent = cs._gmail_sent_as_graph([_gmail_sent_row()])
+    rec = ledger.wrote_elsewhere(_gmail_row(), sent, {OWNER})
+    assert rec["conversation_ids"] == ["g-plan"] and rec["asof"] == ASK_AT
+    # His reply in the row's own Gmail thread is no other thread.
+    own = cs._gmail_sent_as_graph([_gmail_sent_row(thread="g-budget")])
+    assert ledger.wrote_elsewhere(_gmail_row(), own, {OWNER}) is None
+    assert ledger.row_thread_id(_gmail_row()) == "g-budget"
+    assert ledger.row_thread_id(_row(gmail_thread_id="g-x")) == "conv-budget"
+
+
+def _gmail_db(tmp_path: Path, rows) -> Path:
+    db = _db(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute("DELETE FROM ledger")
+    now = ledger._now()
+    for row in rows:
+        conn.execute(
+            "INSERT INTO ledger (id, type, status, description, from_email, from_name, "
+            "source_message_id, conversation_id, gmail_thread_id, date_identified, last_action, "
+            "notes, metadata, created_at, updated_at) VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)",
+            (row["id"], row["type"], row["description"], row["from_email"], row["from_name"],
+             row["source_message_id"], row.get("conversation_id") or None,
+             row.get("gmail_thread_id") or None, row["date_identified"],
+             json.dumps({"thread_brief": row["thread_brief"]}), now, now))
+    conn.commit()
+    conn.close()
+    return db
+
+
+def test_the_scrubber_records_it_on_a_gmail_row_from_one_read_per_account(tmp_path, monkeypatch):
+    db = _gmail_db(tmp_path, [_gmail_row(), _row(id="response-answered", conversation_id="",
+                                                 gmail_thread_id="g-answered")])
+    reads = []
+
+    def read(account, days_back=60):
+        reads.append(account)
+        return [_gmail_sent_row(),
+                # His reply in the second row's own thread, which the reply
+                # signal holds without a thread it can read.
+                _gmail_sent_row(thread="g-answered", mid="g-s-answered")]
+    monkeypatch.setattr(cs, "_read_gmail_sent", read)
+    out = cs.scrub_closures(open_entries=ledger.get_open_entries(db_path=db), outlook_sent=[],
+                            outlook_inbox=[], gmail_accounts=[GMAIL_ACCT],
+                            gmail_threads={GMAIL_ACCT: {}}, db_path=db)
+    assert reads == [GMAIL_ACCT]
+    assert out["closed"] == 0 and out["proposed"] == 0
+    row = ledger.get_entry("response-gmail", db_path=db)
+    assert row["status"] == "open" and sorted(row["elsewhere"]["conversation_ids"]) == ["g-answered", "g-plan"]
+    # The second row's own thread is never its "other" thread.
+    other = ledger.get_entry("response-answered", db_path=db)
+    assert other["elsewhere"]["conversation_ids"] == ["g-plan"]
+
+
+def test_injected_gmail_sent_mail_gives_the_fact_and_never_on_its_own_thread(tmp_path):
+    db = _gmail_db(tmp_path, [_gmail_row()])
+    out = cs.scrub_closures(open_entries=ledger.get_open_entries(db_path=db), outlook_sent=[],
+                            outlook_inbox=[], gmail_sent={GMAIL_ACCT: [_gmail_sent_row(thread="g-budget")]},
+                            gmail_threads={GMAIL_ACCT: {}}, db_path=db)
+    assert out["elsewhere"] == 0
+    assert "elsewhere" not in ledger.get_entry("response-gmail", db_path=db)
+    out = cs.scrub_closures(open_entries=ledger.get_open_entries(db_path=db), outlook_sent=[],
+                            outlook_inbox=[], gmail_sent={GMAIL_ACCT: [_gmail_sent_row()]},
+                            gmail_threads={GMAIL_ACCT: {}}, db_path=db)
+    assert out["elsewhere"] == 1
+    assert ledger.get_entry("response-gmail", db_path=db)["elsewhere"]["conversation_ids"] == ["g-plan"]
+
+
+def test_each_mailbox_reads_its_own_sent_mail(tmp_path):
+    """An Outlook row never takes a Gmail thread as its other thread, and a
+    Gmail row never an Outlook conversation."""
+    db = _gmail_db(tmp_path, [_row(), _gmail_row()])
+    cs.scrub_closures(open_entries=ledger.get_open_entries(db_path=db),
+                      outlook_sent=[_sent(conv="conv-plan")], outlook_inbox=[],
+                      gmail_sent={GMAIL_ACCT: [_gmail_sent_row(thread="g-plan")]},
+                      gmail_threads={GMAIL_ACCT: {}}, db_path=db)
+    assert ledger.get_entry("response-budget", db_path=db)["elsewhere"]["conversation_ids"] == ["conv-plan"]
+    assert ledger.get_entry("response-gmail", db_path=db)["elsewhere"]["conversation_ids"] == ["g-plan"]
+
+
+def test_the_gmail_sent_read_asks_for_the_cc_and_bcc_headers(monkeypatch):
+    import gmail_client
+    seen = {}
+
+    def search(account, query, max_results=20, extra_headers=()):
+        seen.update(account=account, query=query, extra=tuple(extra_headers))
+        return [_gmail_sent_row()]
+    monkeypatch.setattr(gmail_client, "search_messages", search)
+    assert cs._read_gmail_sent(GMAIL_ACCT) == [_gmail_sent_row()]
+    assert seen == {"account": GMAIL_ACCT, "query": "in:sent newer_than:60d", "extra": ("Cc", "Bcc")}
+    assert cs._build_gmail_sent_index(GMAIL_ACCT) == {"g-plan": SENT_AT}
+
+
+def test_search_messages_gives_the_extra_headers_asked_for():
+    import gmail_client
+    import gmail_stub
+    msg = {"id": "g-s-1", "conversationId": "g-plan", "subject": "Plan", "sentDateTime": SENT_AT,
+           "receivedDateTime": SENT_AT, "from": {"emailAddress": {"address": OWNER}},
+           "toRecipients": [{"emailAddress": {"address": PAT}}],
+           "ccRecipients": [{"emailAddress": {"address": SAM}}], "isRead": True}
+    fake = gmail_stub.FakeGmail({"g-s-1": gmail_stub.from_graph(msg, folder="SENT")})
+    real = gmail_client._get_service
+    gmail_client._get_service = lambda email, interactive=False: fake
+    try:
+        got = gmail_client.search_messages(GMAIL_ACCT, "", extra_headers=("Cc", "Bcc"))
+        plain = gmail_client.search_messages(GMAIL_ACCT, "")
+    finally:
+        gmail_client._get_service = real
+    assert got[0]["cc"] == SAM and got[0]["bcc"] == "" and got[0]["thread_id"] == "g-plan"
+    assert "cc" not in plain[0] and "bcc" not in plain[0]
+    gets = [c for c in fake.calls if c["call"] == "messages.get"]
+    assert gets[0]["metadataHeaders"] == ["Subject", "From", "To", "Date", "Cc", "Bcc"]
+
+
+def test_a_gmail_install_briefing_records_it_from_the_gmail_backends_sent_mail(tmp_path):
+    """On a Gmail install intake keys a row by the Gmail thread id in
+    conversation_id, and the briefing's pass gets the sent mail from the
+    Gmail backend in Graph's shape, recipients included."""
+    import gmail_backend
+    import gmail_stub
+    now = datetime.now(timezone.utc)
+    ask = (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sent_at = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    msg = {"id": "g-s-1", "conversationId": "g-plan", "subject": "Plan", "sentDateTime": sent_at,
+           "receivedDateTime": sent_at, "from": {"emailAddress": {"address": OWNER}},
+           "toRecipients": [{"emailAddress": {"address": PAT}}],
+           "ccRecipients": [{"emailAddress": {"address": SAM}}], "isRead": True}
+    svc = gmail_stub.FakeGmail({"g-s-1": gmail_stub.from_graph(msg, folder="SENT")})
+    sent = gmail_backend.GmailBackend(GMAIL_ACCT, service=svc).get_sent(days_back=14)
+    brief = _brief(last_inbound=ask, latest=ask, conversation_id="g-budget",
+                   messages=[dict(_brief()["messages"][0], received=ask)])
+    db = _gmail_db(tmp_path, [_row(id="response-gmail-intake", conversation_id="g-budget",
+                                   date_identified=ask, thread_brief=brief)])
+    cs.scrub_closures(open_entries=ledger.get_open_entries(db_path=db), outlook_sent=sent,
+                      outlook_inbox=[], db_path=db)
+    rec = ledger.get_entry("response-gmail-intake", db_path=db)["elsewhere"]
+    assert rec["conversation_ids"] == ["g-plan"] and rec["count"] == 1
+
+
+def test_a_gmail_rows_block_names_the_gmail_thread_read():
+    row = dict(_gmail_row(), elsewhere=ledger.wrote_elsewhere(
+        _gmail_row(), cs._gmail_sent_as_graph([_gmail_sent_row()]), {OWNER}))
+    text = "\n".join(item_context.elsewhere_lines(row))
+    assert "gmail_client.py get-thread" in text and "g-plan" in text and "get-conversation" not in text
+    # The mail tick's Outlook reads take only rows with a conversation id.
+    assert mail_privacy._elsewhere_convs([row], ledger) == {}

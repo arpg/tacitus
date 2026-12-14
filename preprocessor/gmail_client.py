@@ -349,7 +349,8 @@ def _get_service(email: str, interactive: bool = False):
 # -------------------------------------------------------------------
 # Inbox search
 # -------------------------------------------------------------------
-def search_messages(email: str, query: str, max_results: int = 20) -> list:
+def search_messages(email: str, query: str, max_results: int = 20,
+                    extra_headers: tuple = ()) -> list:
     """Search a Gmail account using standard Gmail query syntax.
 
     Returns a list of message summaries (no body), oldest-first within
@@ -359,7 +360,10 @@ def search_messages(email: str, query: str, max_results: int = 20) -> list:
     Each item:
       {"id", "thread_id", "subject", "from", "to", "date",
        "snippet", "label_ids"}
+    and, for each header named in `extra_headers` ("Cc", "Bcc"), its value
+    under the lowercased name ("" when the message has none).
     """
+    extra = [h for h in extra_headers if isinstance(h, str) and h.strip()]
     service = _get_service(email)
     if not service:
         return [{"error": f"No Gmail credentials for {email}"}]
@@ -376,7 +380,7 @@ def search_messages(email: str, query: str, max_results: int = 20) -> list:
         try:
             msg = service.users().messages().get(
                 userId="me", id=ref["id"], format="metadata",
-                metadataHeaders=["Subject", "From", "To", "Date"],
+                metadataHeaders=["Subject", "From", "To", "Date", *extra],
             ).execute()
         except HttpError:
             continue
@@ -391,6 +395,7 @@ def search_messages(email: str, query: str, max_results: int = 20) -> list:
             "date": headers.get("date", ""),
             "snippet": msg.get("snippet", "")[:300],
             "label_ids": msg.get("labelIds", []),
+            **{h.lower(): headers.get(h.lower(), "") for h in extra},
         })
     return out
 

@@ -4832,7 +4832,9 @@ Items and a folder-scoped Sent view therefore hides finished threads.
 
 A row no signal reaches gets one fact from the same sent mail: the user's
 later messages to its people in another conversation
-(`ledger.wrote_elsewhere`, metadata `elsewhere`). It is no signal: on one
+(`ledger.wrote_elsewhere`, metadata `elsewhere`; a row with a Gmail thread
+id alone reads the Gmail sent read the reply signal makes, its thread ids,
+times and recipients). It is no signal: on one
 mailbox over six weeks such a message answered the row 18 times and was
 followed by the user's own reply in the row's thread 25 times. The ranking,
 Home, the reply queue and the briefings say it instead of "reply owed";
