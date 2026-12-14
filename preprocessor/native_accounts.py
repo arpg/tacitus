@@ -1078,6 +1078,13 @@ class NativeMailClient:
                 approval=_Approval("send-message"))
             if not res.get("sent"):
                 return {"status": "error", "error": "Mail did not accept the message."}
+            # The scheduled readers' shared Sent Items listing predates the
+            # send (mail_snapshot).
+            try:
+                import mail_snapshot
+                mail_snapshot.sent_quietly()
+            except Exception:
+                pass
             try:
                 self._remove_from_mail(entry)
             except NativeError:

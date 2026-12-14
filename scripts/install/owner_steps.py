@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The install steps after the questions, in install order: the one list
-that the setup page, install.sh, docs/INSTALL.md "Your steps" and the
-/setup skill read.
+that the setup page, the end of the terminal wizard (user_init.py,
+render_page), install.sh, docs/INSTALL.md "Your steps" and the /setup
+skill read.
 
 An `owner` step is the person's own: setup cannot type their password,
 sign in for them in a browser, hold their phone or wait for their IT
@@ -385,6 +386,26 @@ def render_list(steps: list[dict], mode: str, platform: str) -> str:
             out.append(f"    Check: {cmd}")
         out.append(f"    Why:   {s['why']}")
         out.append(f"    Needs: {describe(s)}")
+    return "\n".join(out)
+
+
+def render_page(steps: list[dict]) -> str:
+    """The setup page's last list (page_steps) as terminal text: the steps
+    left after the questions, in order, each with why it is needed, what
+    it does and the lines to type. The terminal wizard (user_init.py) ends
+    with it."""
+    c = counts([s for s in steps if s["owner"]])
+    out = [f"The steps left: {len(steps)}, {c['total']} of them yours "
+           f"({_plural(c['password'], 'asks', 'ask')} for your password).", ""]
+    for i, s in enumerate(steps, 1):
+        out.append(f"{i:2d}. {s['title']}")
+        out.append(textwrap.fill(f"Why:   {s['why']}", width=72, initial_indent="    ",
+                                 subsequent_indent="           "))
+        if s["text"]:
+            out.append(textwrap.fill(s["text"], width=72, initial_indent="    ",
+                                     subsequent_indent="    "))
+        for cmd in s["commands"]:
+            out.append(f"    Type:  {cmd}")
     return "\n".join(out)
 
 

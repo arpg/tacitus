@@ -132,16 +132,17 @@ def context(ea_dir: Path | None = None, reader=None) -> dict:
     read = reader or _read_resident
     prof = _json(read(ea / "config" / "user-profile.json"))
     prefs = _json(read(ea / "config" / "scheduling-preferences.json"))
-    addrs = set()
-    for k in ("email", "secondary_email", "gmail", "personal_email"):
-        v = prof.get(k)
+    try:
+        import institution
+    except ImportError:
+        from preprocessor import institution
+    # The user's own addresses, and the accounts his calendars are read
+    # from, which answer an invitation as him.
+    addrs = institution.owner_addresses(prof)
+    vals = prof.get("calendar_accounts")
+    for v in vals if isinstance(vals, list) else []:
         if isinstance(v, str) and "@" in v:
             addrs.add(v.strip().lower())
-    for key in ("aliases", "calendar_accounts", "gmail_accounts"):
-        vals = prof.get(key)
-        for v in vals if isinstance(vals, list) else []:
-            if isinstance(v, str) and "@" in v:
-                addrs.add(v.strip().lower())
     try:
         import user_tz
         zone = user_tz.name(ea)

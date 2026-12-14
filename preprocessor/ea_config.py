@@ -506,6 +506,9 @@ HOSTED_MODELS = {
               "arm": "codex", "names": ("codex", "gpt"),
               "tasks": ("tagging", "digests", "briefing", "audit", "scheduling", "chat",
                         "thread_state", "review")},
+    "antigravity": {"name": "Antigravity", "harness": "antigravity", "tier": "antigravity",
+                    "tiers": ("antigravity",), "arm": "antigravity",
+                    "names": ("antigravity", "agy"), "tasks": ("chat", "scheduling")},
 }
 HOSTED_BASE = next(iter(HOSTED_MODELS))
 # Which hosted model a task uses when it runs hosted (by its value or by
@@ -677,7 +680,9 @@ def get_routing(config_path: Path | None = None) -> dict:
 
 
 def is_room_reply_check_enabled(config_path: Path | None = None) -> bool:
-    """Whether project-room replies get the verify-before-assert pass."""
+    """Whether replies get the verify-before-assert pass: every kind in a
+    project room, a claim that a thing cannot be done in any chat
+    (reply_check.kinds_for)."""
     return bool(load(config_path).get("room_reply_check", DEFAULTS["room_reply_check"]))
 
 

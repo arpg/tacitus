@@ -135,7 +135,7 @@ def test_the_keep_floor_holds_mail_and_tagging_off_hosted_while_the_list_has_ent
     rows = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}))}
     tech = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}), verbose=True)}
     for task in ("mail", "tagging"):
-        assert rows[task]["allowed"] == ["local", "auto"] and rows[task]["floor"] == mr.KEEP_FLOOR[0]
+        assert rows[task]["allowed"] == ["local", "auto"] and rows[task]["floor"] == mr.keep_floor(0)
         assert rows[task]["effective"] == "local"
         assert rows[task]["why"].startswith("Claude waits while you keep some mail away from hosted models; ")
         assert tech[task]["floor"].startswith("Keep floor") and "keep floor" in tech[task]["why"]
@@ -161,7 +161,7 @@ def test_the_admissions_rule_alone_holds_the_floor_and_digests_are_floored(table
         assert mr.choice(task, cfg=admissions) == "auto", task
     assert mr.local("digests", switch_local=True, cfg=admissions)
     rows = {r["task"]: r for r in mr.rows(cfg=admissions, tiers=ea_config.tiers_from_block({}))}
-    assert rows["digests"]["allowed"] == ["local", "auto"] and "admissions" in rows["digests"]["floor"]
+    assert rows["digests"]["allowed"] == ["local", "auto"] and "a kind of mail" in rows["digests"]["floor"]
     assert rows["digests"]["effective"] == "local" and "Claude waits" in rows["digests"]["why"]
     for task in ("mail", "tagging", "digests"):
         with pytest.raises(mr.RoutingRefused, match=f'"{mr.TASKS[task][0]}" cannot use Claude or Codex') as e:
@@ -169,6 +169,24 @@ def test_the_admissions_rule_alone_holds_the_floor_and_digests_are_floored(table
         assert e.value.tech.startswith(f"{task} cannot be hosted")
     # with the rule off and nothing listed, digests may be hosted
     assert mr.choice("digests", cfg=remote(digests="remote")) == "hosted"
+
+
+def test_the_keep_floor_names_admissions_only_while_the_admissions_switch_is_on(table, monkeypatch):
+    """A general install keeps the admissions rule on by default, so its
+    floor holds too; its line names a kind of mail, not admissions mail,
+    until the admissions switch (admissions_filter.enabled) is on."""
+    kept = remote(mail="enforce", keep_from_frontier=KEEP)
+    for on, plain, tech in ((False, "a kind of mail", "a mail rule"),
+                            (True, "admissions mail", "the admissions rule")):
+        monkeypatch.setattr(ea_config, "admissions_filter_enabled", lambda *a, on=on, **k: on)
+        rows = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}))}
+        verbose = {r["task"]: r for r in mr.rows(cfg=kept, tiers=ea_config.tiers_from_block({}),
+                                                 verbose=True)}
+        assert f"(a domain, an address or {plain})" in rows["mail"]["floor"], on
+        assert f"(a domain, an address or {tech})" in verbose["mail"]["floor"], on
+        assert ("admissions" in rows["mail"]["floor"]) is on
+        assert ("admissions" in verbose["mail"]["floor"]) is on
+    assert mr.KEEP_FLOOR[0] == mr.keep_floor(0), "the switch on: the line as it was"
 
 
 def test_local_with_no_local_model_reads_hosted(table):
@@ -457,7 +475,7 @@ def test_the_screen_rows_name_the_hosted_model_and_what_it_cannot_do(table, monk
     monkeypatch.setattr(mr, "_mediated", lambda: False)
     assert mr.harness_limit("codex", 1) == mr.CODEX_NOTE[1] and mr.harness_limit("claude") == ""
     rows = {r["task"]: r for r in mr.rows(cfg=remote(), tiers=lanes)}
-    assert rows["chat"]["hosted"] == "codex" and rows["chat"]["hosted_allowed"] == ["claude", "codex"]
+    assert rows["chat"]["hosted"] == "codex" and rows["chat"]["hosted_allowed"] == ["claude", "codex", "antigravity"]
     assert rows["chat"]["why"] == "set to Codex" and rows["chat"]["runs_on"] == "Codex"
     assert rows["chat"]["hosted_note"] == mr.CODEX_NOTE[0] and "mail mediation is off" in mr.CODEX_NOTE[0]
     assert "@claude" not in " ".join(mr.CODEX_NOTE), "no row sends the owner to a second subscription"
@@ -476,8 +494,21 @@ def test_the_screen_rows_name_the_hosted_model_and_what_it_cannot_do(table, monk
     rows = {r["task"]: r for r in mr.rows(cfg=remote(mail="enforce"), tiers=lanes)}
     assert rows["mail"]["runs_on"] == "your own model" and rows["chat"]["hosted_note"]
     data = mr.payload(cfg=remote(), tiers=lanes)
-    assert data["hosted_values"] == ["claude", "codex"]
-    assert data["hosted_names"] == {"claude": "Claude", "codex": "Codex"}
+    assert data["hosted_values"] == ["claude", "codex", "antigravity"]
+    assert data["hosted_names"] == {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+
+
+def test_antigravity_can_run_chat_and_scheduling():
+    import model_tiers
+
+    route = {"hosted_default": "antigravity", "hosted": {"briefing": "codex"}}
+    assert mr.hosted_map(route)["chat"] == "antigravity"
+    assert mr.hosted_map(route)["scheduling"] == "antigravity"
+    assert mr.hosted_map(route)["briefing"] == "codex"
+    assert mr.hosted_map(route)["audit"] == "claude"
+    assert model_tiers.split_tag("@antigravity find the thread")[0] == "antigravity"
+    pick = model_tiers.resolve(lane="dm", routing=route, local_chat_ready=False)
+    assert pick["tier"] == "antigravity"
 
 
 def test_saving_a_hosted_model_keeps_the_values_and_refuses_codex_without_a_route(owner, monkeypatch):

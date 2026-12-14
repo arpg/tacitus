@@ -456,18 +456,10 @@ def cmd_create_forward(args):
 
 
 def _user_addresses() -> set:
-    """Mailbox owner's own email address(es), lowercased, for detecting whether
-    the user already replied in a thread."""
-    addrs = set()
-    try:
-        prof = (Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
-                / "config" / "user-profile.json")
-        d = json.loads(prof.read_text())
-        if d.get("email"):
-            addrs.add(str(d["email"]).lower())
-    except Exception:
-        pass
-    return addrs
+    """The user's own addresses (institution.owner_addresses), for
+    detecting whether the user already replied in a thread."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _conversation_drafts(conversation_id: str) -> list:
@@ -1225,7 +1217,9 @@ def cmd_calendar_view(args):
 
     me = _user_addresses()
     import institution
-    domain = next((a.split("@", 1)[1] for a in me if "@" in a), institution.own_suffix().lstrip("@"))
+    # The domain of the user's own address (`email`), never one of his
+    # other accounts'.
+    domain = institution.own_suffix().lstrip("@")
 
     def _others(e):
         """The people on the event besides the user: attendees (rooms and

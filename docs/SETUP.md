@@ -149,11 +149,17 @@ missing. An install made by hand records it the same way:
 
 The defaults in the code: an `ea-config.json` with no `"profile"` (and
 `scripts/install/setup.sh` with no `--profile`) means `assistant`, and
-an absent `chat` block means Slack.
+an absent `chat` block means Slack, so an older Slack install with no
+block keeps Slack. The template's `chat` block names the web chat
+(`"frontend": "web"`), so a new install that copies it runs the web chat
+until it chooses Slack; setup copies a template only where no file is
+there yet.
 The `chat` phase of `scripts/install/user_init.py` (and `--chat web` or
 `slack`) offers the platform the install already chose, else the web
-chat. The `/setup` skill always records the mode and the chat platform
-you choose, so the chat default does not apply to an install it makes.
+chat, and a Slack choice writes `"frontend": "slack"` over the
+template's block. The `/setup` skill always records the mode and the
+chat platform you choose, so the chat default does not apply to an
+install it makes.
 
 ### Phone push
 
@@ -1059,13 +1065,15 @@ draw Microsoft's throttling of mail reads; the deferred-send check keeps
 `*/5`.
 
 The jobs that read the inbox (the mail tagger, the admissions sweep and
-the three checks) share one listing of it: the first job of a minute lists
-the inbox, and the others take that listing while no move came after it
-and it is fresh enough for them (under a minute for the tagger, which runs
-every two; under two and a half for the rest). See
+the three checks) share one listing of it, and the tagger and the checks
+share one listing of Sent Items the same way: the first job of a minute
+lists the folder, and the others take that listing while no move or send
+came after it and it is fresh enough for them (under a minute for the
+tagger, which runs every two; under two and a half for the rest). See
 `preprocessor/mail_snapshot.py`; `python3
-/opt/ea-system/preprocessor/mail_snapshot.py status` shows the listing's
-age and the listings a day. Their cron lines need no change for it. The
+/opt/ea-system/preprocessor/mail_snapshot.py status` shows each listing's
+age and the listings a day by folder. Their cron lines need no change for
+it. The
 deferred-send check and the quiet-hours flush end at once when their queue
 is empty.
 
@@ -1106,10 +1114,24 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # <name>.log.1.gz and truncated in place (four copies kept), and per-run
 # logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
+# Standing-rule digest: each new or changed rule in preferences.json.
+32 6 * * *         python3 /opt/ea-system/scripts/preferences-digest.py >> ~/.ea-private/logs/preferences-digest.log 2>&1
+# Outbound review: web requests and model web-tool calls that could carry mail out.
+45 6 * * *         python3 /opt/ea-system/scripts/outbound-review.py >> ~/.ea-private/logs/outbound-review.log 2>&1
+# Nightly, after the 01:30 ledger reconcile: every Done marker (owner taps,
+# card outcomes, ledger closes and reopens, missed closures, model answers)
+# into the owner-private closure label store, then its evaluation and the
+# closure hill climb's step, which picks the closure signals to trust
+# (docs/ea/closure-signals.md). Writes ~/.ea-private/evals and
+# ~/.ea-private/closure-policy.json (copied to
+# ~/.ea/state/closure-policy.json for the assistant).
+45 1 * * *         python3 /opt/ea-system/preprocessor/closure_labels.py collect --report >> ~/.ea-private/logs/closure-labels.log 2>&1
 
 # ---- with drafting on (every mode, unless "drafting": false) ----
 # Weekly: refresh per-contact style profiles from sent mail with real bodies.
 20 4 * * 1         python3 /opt/ea-system/preprocessor/style_profiles.py sync --days 21 >> ~/.ea-private/logs/style-profiles.log 2>&1
+# Monthly: re-measure the writing-style corpus (see below).
+40 4 1 * *         python3 /opt/ea-system/preprocessor/style_analysis.py run --dispatch >> ~/.ea-private/logs/style-analysis.log 2>&1
 
 # ---- assistant and collaborator (need the chat platform and its buttons) ----
 2 8-20 * * 1-5     /opt/ea-system/run-agent.sh scheduling-check >> ~/.ea-private/logs/scheduling-check.log 2>&1
@@ -1120,6 +1142,12 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 */5 * * * *        python3 /opt/ea-system/preprocessor/scheduled_sends.py check >> ~/.ea-private/logs/scheduled-sends.log 2>&1
 # Calendar protection reconciler: p0 [auto] mirrors of standing commitments.
 7,37 * * * *       python3 /opt/ea-system/preprocessor/calendar_reconciler.py --apply >> ~/.ea-private/logs/calendar-reconciler.log 2>&1
+
+# ---- assistant and collaborator, where the web chat runs (frontend or shadow web) ----
+# The web chat's own data (the store, its uploads, the relay key, the pairing
+# token, the closure labels): a snapshot each night in
+# ~/.ea-private/backups/webchat, seven days kept (Web chat, Backups).
+33 3 * * *         /opt/ea-system/scripts/webchat-backup.sh >> ~/.ea-private/logs/webchat-backup.log 2>&1
 ```
 
 `./run-agent.sh morning-briefing --now` runs the briefing by hand at any
@@ -1127,30 +1155,24 @@ hour (`--now` skips the 4 AM gate). Lines `scripts/install/setup.sh` does not wr
 the ones you want with `crontab -e`:
 
 ```
-# Prospective-student mail to the admissions-inquiries folder (silent; does
-# nothing until `policy_switches.py set admissions_filter on`, which turns
-# it on in your copy and in ea-config.json), and its weekly ranked summary.
+# Optional: the admissions lines follow the admissions switch. Prospective-
+# student mail to the admissions-inquiries folder (silent; does nothing
+# until `policy_switches.py set admissions_filter on`, which turns it on in
+# your copy and in ea-config.json), and its weekly ranked summary. The
+# Docker image's schedule writes both while the switch is on.
 1-59/5 * * * *     python3 /opt/ea-system/preprocessor/admissions_filter.py sweep >> ~/.ea-private/logs/admissions-filter.log 2>&1
 12 8 * * 1         /opt/ea-system/run-agent.sh admissions-digest >> ~/.ea-private/logs/admissions-digest.log 2>&1
-# Nightly full-mode evals (Claude tokens); only if prompt-affecting files
-# changed. Runs from the checkout because it reads git history.
+# Nightly full-mode evals (Claude tokens, from your quota); only if
+# prompt-affecting files changed. Runs from the checkout because it reads
+# git history.
 10 2 * * *         $(pwd)/tests/evals/run_full_if_changed.sh >> ~/.ea-private/logs/eval-full.log 2>&1
-# Monthly: re-measure the writing-style corpus (a chat mode; see below).
-40 4 1 * *         python3 /opt/ea-system/preprocessor/style_analysis.py run --dispatch >> ~/.ea-private/logs/style-analysis.log 2>&1
-# The web chat's own data (the store, its uploads, the relay key, the pairing
-# token, the closure labels): a snapshot each night in
-# ~/.ea-private/backups/webchat, seven days kept (Web chat, Backups).
-33 3 * * *         /opt/ea-system/scripts/webchat-backup.sh >> ~/.ea-private/logs/webchat-backup.log 2>&1
-# Nightly, after the 01:30 ledger reconcile: every Done marker (owner taps,
-# card outcomes, ledger closes and reopens, missed closures, model answers)
-# into the owner-private closure label store, then its evaluation and the
-# closure hill climb's step (docs/ea/closure-signals.md). Writes
-# ~/.ea-private/evals and ~/.ea-private/closure-policy.json (copied to
-# ~/.ea/state/closure-policy.json for the assistant).
-45 1 * * *         python3 /opt/ea-system/preprocessor/closure_labels.py collect --report >> ~/.ea-private/logs/closure-labels.log 2>&1
 # Owner plugins' jobs: `python3 /opt/ea-system/scripts/ea-plugin.py cron-lines`
 # prints the lines for the plugins you installed (docs/plugins.md).
 ```
+
+A run of `scripts/install/setup.sh` that installs its lines first removes
+the ones it writes, and every line that runs `run-agent.sh`, from the
+crontab; add the admissions digest again after one.
 
 On an install that keeps a `crontab.master`, add lines to the master and
 run `crontab <master>`: the sentinel's `crontab_drift` check compares the
@@ -1211,8 +1233,8 @@ Drafts are calibrated against what you send, and two crons keep that
 true. `style_profiles.py sync` (weekly) answers "how does this person get
 written to": sign-off, length, question and hedge rates, real examples to
 mimic. Without it the profiles accumulate only 255-character previews
-from the briefing. `style_analysis.py run --dispatch` (monthly, in a
-chat mode) measures the whole corpus, snapshots to
+from the briefing. `style_analysis.py run --dispatch` (monthly, with
+drafting on) measures the whole corpus, snapshots to
 `~/.ea/state/style-analysis/<YYYY-MM>.json`, diffs against the previous
 month and hands what moved to the resident session (or posts the digest
 to chat when the session is down). The same run harvests draft-vs-sent
@@ -1469,7 +1491,12 @@ the bot after an edit.
 
 A pack is the kind of work an install does, as data
 (`preprocessor/packs.py`). Setup asks one question, "What kind of work
-do you do?", and records the answer. Two packs ship:
+do you do?", and records the answer. The questions after it follow the
+answer: only `academic` is asked for a style for external academics, a
+style for students and a tier for uploading letters of recommendation
+(another pack writes their defaults), and the organization question
+says University/Organization there and Organization elsewhere. Two
+packs ship:
 
 - `general`, the default: an independent professional or an office
   worker. It defines every prompt fragment and word list.

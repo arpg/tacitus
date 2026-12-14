@@ -631,11 +631,9 @@ def reset() -> None:
 
 
 def _user_addresses() -> set[str]:
-    try:
-        import mail_privacy
-        return set(mail_privacy._user_addresses())
-    except Exception:
-        return set()
+    """The user's own addresses (institution.owner_addresses)."""
+    import institution
+    return institution.owner_addresses()
 
 
 def _own_convs() -> set[str]:

@@ -1625,22 +1625,13 @@ def _latest_inbound_is_ack(entry: dict, inbox_by_conv: dict[str, list]) -> tuple
 
 
 def _user_addresses() -> set[str]:
-    """The user's own mail addresses, lowercased. Used to keep the user's
-    own filed copies out of the inbound-evidence signals."""
-    cfg = _ea_dir() / "config" / "user-profile.json"
-    out: set[str] = set()
+    """The user's own mail addresses (institution.owner_addresses). Used to
+    keep the user's own filed copies out of the inbound-evidence signals."""
     try:
-        data = json.loads(cfg.read_text())
-    except Exception:
-        return out
-    for key in ("email", "work_email", "personal_email"):
-        val = (data.get(key) or "").strip().lower()
-        if val:
-            out.add(val)
-    for val in data.get("gmail_accounts") or []:
-        if isinstance(val, str) and val.strip():
-            out.add(val.strip().lower())
-    return out
+        import institution
+    except ImportError:
+        from preprocessor import institution
+    return institution.owner_addresses()
 
 
 def _msg_recipients(msg: dict) -> set[str]:

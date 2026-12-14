@@ -40,6 +40,14 @@ With no such model the answer is {"need": "no image model"}, and outside
 sealed mail the one image picked is saved to --output for the lane to
 open (Read on Claude, view_image on Codex).
 
+Documents (a spreadsheet, a Word file, a PDF or a text file on a message):
+    python3 mail_actions.py read-attachment --provider outlook|gmail --message-id <id> (--attachment-id <id> | --name <substring>) [--max-chars N] [--offset N]
+The text comes back in one call. The verb is not mediated: it runs in the
+caller's process, fetches the file through the provider's own reads
+(which the mediator serves under the keep levels), and doc_text.py reads
+it here, so no parser runs where the token is. In sealed mail the text
+stays with the mail.
+
 Questions (a fact the mail record leaves out, such as what a forward carried):
     python3 mail_actions.py ask --provider outlook (--message-id <id> | --conversation-id <id>) --question "<the fact you need>"
 The local model reads the whole text in the owner's process, forwarded
@@ -61,7 +69,8 @@ both (--force overrides).
 
 The entry point does what graph_actions.py's does: it resolves a run's
 short id handles, and under mail mediation it forwards the call to the
-owner-side mediator, which runs it with the token.
+owner-side mediator, which runs it with the token. read-attachment alone
+runs here in every case (LOCAL_VERBS).
 """
 import argparse
 import email.utils as eu
@@ -603,6 +612,182 @@ def _pick_images(rows: list[dict], args) -> tuple[list[dict], dict]:
     return hits, {}
 
 
+# ── read-attachment: a document read as text, as the resident ────────
+# No parser runs where the token is (docs/SECURITY.md; the Drive reader
+# and file_intake.py keep the same rule). The verb is not mediated
+# (LOCAL_VERBS): it runs in the caller's process and makes the provider's
+# own mediated reads, as letters_work.py does. Outlook: get-message lists
+# the files and carries the lane's marks for the message (sealed,
+# kept_level); Gmail: list-attachments. download-attachment then saves
+# the one file into a folder of its own under READ_DROP, in the EA state
+# folder, where the mediator delivers any download, and the keep levels
+# refuse a kept message's files there (mail_privacy.release_precheck).
+# doc_text reads the file here, and the folder goes whatever the outcome.
+LOCAL_VERBS = ("read-attachment",)
+READ_DROP = "attachment-reads"
+READ_CALL_TIMEOUT_S = 180
+
+
+def _tool_call(script: str, argv: list[str]):
+    """One call of a provider CLI beside this file, in a child process:
+    under mail mediation the child forwards it to the mediator as it
+    forwards any of its reads. (exit code, its JSON or {"error": text})."""
+    import subprocess
+    try:
+        proc = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / script), *argv],
+                              capture_output=True, text=True, timeout=READ_CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return 3, {"error": f"{script} {argv[0]} gave no answer in {READ_CALL_TIMEOUT_S} s"}
+    out = (proc.stdout or "").strip()
+    if out:
+        try:
+            return proc.returncode, json.loads(out)
+        except ValueError:
+            pass
+    err = (proc.stderr or "").strip()
+    msg = ""
+    for chunk in (err, err.splitlines()[-1] if err else ""):
+        try:
+            e = json.loads(chunk)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            msg = str(e.get("message") or e.get("error") or "")
+            break
+    return proc.returncode or 1, {"error": msg or (out or err)[-300:] or f"exit {proc.returncode}"}
+
+
+def _error_of(data, default: str) -> str:
+    if isinstance(data, dict) and data.get("error"):
+        return str(data["error"])[:300]
+    return default
+
+
+def _read_rows(provider: str, acct: str | None, message_id: str):
+    """(rows, marks, error): the message's attachments in the unified shape
+    (_ROW_KEYS), and on Outlook the lane's marks of the message from its
+    mediated get-message: `sealed`, and `kept_level` when it reads below
+    full."""
+    if provider == "gmail":
+        rc, data = _tool_call("gmail_client.py", ["list-attachments", "--email", acct,
+                                                  "--message-id", message_id])
+        if rc or not isinstance(data, dict) or data.get("error"):
+            return [], {}, _error_of(data, "Could not list the attachments")
+        rows = [{"attachment_id": a.get("attachment_id") or "", "name": a.get("filename") or "",
+                 "content_type": a.get("mime_type") or "", "size": a.get("size") or 0,
+                 "is_inline": bool(a.get("is_inline")), "is_image": bool(a.get("is_image")),
+                 **({"small": True} if a.get("small") else {})}
+                for a in data.get("attachments") or [] if isinstance(a, dict)]
+        return rows, {}, ""
+    rc, data = _tool_call("graph_actions.py", ["get-message", "--message-id", message_id])
+    if rc or not isinstance(data, dict) or data.get("error"):
+        return [], {}, _error_of(data, "Could not read the message")
+    if data.get("attachments_error"):
+        return [], {}, str(data["attachments_error"])[:300]
+    rows = [{"attachment_id": a.get("id") or "", "name": a.get("name") or "",
+             "content_type": a.get("content_type") or "", "size": a.get("size") or 0,
+             "is_inline": bool(a.get("is_inline")), "is_image": bool(a.get("is_image")),
+             **({"small": True} if a.get("small") else {})}
+            for a in data.get("attachments") or [] if isinstance(a, dict)]
+    return rows, {"sealed": data.get("sealed") is True,
+                  "kept_level": str(data.get("kept_level") or "")}, ""
+
+
+def _drop_name(name: str) -> str:
+    """The attachment's file name, safe as one path part; its suffix
+    picks doc_text's reader."""
+    import re
+    p = Path(Path(str(name or "")).name)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", p.stem).strip("-.")[:80] or "attachment"
+    return stem + re.sub(r"[^A-Za-z0-9.]+", "", p.suffix)[:10].lower()
+
+
+def cmd_read_attachment(args) -> int:
+    """A document on a message (.docx, .xlsx, .pdf, text) fetched and
+    read as text in one call, the parse in this process (the resident's
+    under mediation). Exit 0 with the text, 1 with an error that lists the
+    attachments when none or several match."""
+    import shutil
+    import uuid
+    import doc_text
+    import owner_trust
+    if owner_trust.is_owner_process():
+        return _fail("read-attachment parses a sender's file, so it runs as the resident and "
+                     "never in an owner process: save the file with download-attachment and "
+                     "read it with doc_text.py", 1)
+    acct = None
+    if args.provider == "gmail":
+        acct = _gmail_account(args.account)
+        if not acct:
+            return _fail("No Gmail account configured")
+    rows, marks, err = _read_rows(args.provider, acct, args.message_id)
+    if err:
+        return _fail(err, 1)
+    listing = [{k: r[k] for k in _ROW_KEYS if k in r} for r in rows]
+    if args.attachment_id:
+        hits = [r for r in rows if r.get("attachment_id") == args.attachment_id]
+    else:
+        pat = (args.name or "").lower()
+        hits = [r for r in rows if pat and pat in (r.get("name") or "").lower()]
+    if len(hits) != 1:
+        problem = ("No attachment matched" if not hits
+                   else "Several attachments matched; pass --attachment-id")
+        print(json.dumps({"error": problem, "attachments": listing if not hits else
+                          [{k: r[k] for k in _ROW_KEYS if k in r} for r in hits]}, indent=2))
+        return 1
+    row = hits[0]
+    out = {"message_id": args.message_id, "provider": args.provider,
+           "attachment": {k: row[k] for k in _ROW_KEYS if k in row}}
+
+    def answer(rc: int) -> int:
+        print(json.dumps(out, indent=2))
+        return rc
+    if marks.get("kept_level"):
+        # This lane reads the message below full, so its files stay with
+        # the mail; the download would be refused the same way.
+        import mail_privacy
+        out["error"] = mail_privacy.FILES_REFUSAL
+        out["kept_level"] = marks["kept_level"]
+        return answer(1)
+    if marks.get("sealed"):
+        out["sealed"] = True
+        out["message"] = ("Mail is sealed: the file stays with the mail. Say what it is "
+                          "(name, size); mail_actions.py ask answers a question about it.")
+        return answer(0)
+    if row.get("is_image"):
+        out["error"] = "an image: read it with describe-attachment"
+        return answer(1)
+    if int(row.get("size") or 0) > doc_text.MAX_FILE_BYTES:
+        out["error"] = f"over {doc_text.MAX_FILE_BYTES // (1024 * 1024)} MB: too large to read here"
+        return answer(1)
+    if args.provider == "gmail":
+        script, pick = "gmail_client.py", ["--email", acct]
+    else:
+        script, pick = "graph_actions.py", []
+    pick += (["--attachment-id", row["attachment_id"]] if row.get("attachment_id")
+             else ["--name-pattern", row.get("name") or ""])
+    drop = doc_text.EA_DIR.expanduser() / "state" / READ_DROP / uuid.uuid4().hex
+    path = drop / _drop_name(row.get("name") or "")
+    try:
+        drop.mkdir(mode=0o700, parents=True)
+        rc, data = _tool_call(script, ["download-attachment", "--message-id", args.message_id,
+                                       *pick, "--output", str(path)])
+        if rc or (isinstance(data, dict) and data.get("error")) or not path.is_file():
+            out["error"] = _error_of(data, "the file was not fetched")
+            return answer(1)
+        try:
+            text = doc_text.document_text(doc_text.allowed_path(str(path)))
+        except Exception as e:  # DocError (a type it does not read), a damaged file
+            out["error"] = str(e)[:300]
+            return answer(1)
+    finally:
+        shutil.rmtree(drop, ignore_errors=True)
+    out["chars"] = len(text)
+    out["text"] = doc_text.page(text, args.max_chars, args.offset)
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def cmd_describe_attachment(args) -> int:
     """An image on a message (a file, or one the body shows inline) read
     as text by the local image model. With none, {"need": "no image
@@ -884,6 +1069,19 @@ def build_parser() -> argparse.ArgumentParser:
                              "when no model reads images.")
     p_desc.set_defaults(func=cmd_describe_attachment)
 
+    p_read = sub.add_parser("read-attachment", allow_abbrev=False,
+                            help="Read a document on a message (.docx, .xlsx, .pdf, text) as text")
+    p_read.add_argument("--provider", required=True, choices=PROVIDERS)
+    p_read.add_argument("--account", default=None, help=acct_help)
+    p_read.add_argument("--message-id", required=True, dest="message_id")
+    pick = p_read.add_mutually_exclusive_group(required=True)
+    pick.add_argument("--attachment-id", dest="attachment_id",
+                      help="Exact id from get-message, get-attachments or list-attachments")
+    pick.add_argument("--name", default=None, help="Case-insensitive substring of the file name")
+    p_read.add_argument("--max-chars", type=int, default=20000, dest="max_chars")
+    p_read.add_argument("--offset", type=int, default=0)
+    p_read.set_defaults(func=cmd_read_attachment)
+
     p_ask = sub.add_parser("ask", allow_abbrev=False,
                            help="Ask the local model one question about a message or a thread "
                                 "(forwarded parts included)")
@@ -936,8 +1134,9 @@ def main() -> int:
 if __name__ == "__main__":
     import id_handles as _id_handles
     sys.argv[1:] = _id_handles.resolve_argv(sys.argv[1:])
-    from mail_mediation import forward_or_none
-    forward_or_none("mail_actions", sys.argv[1:], transform=_id_handles.annotate_output)
+    if not (sys.argv[1:2] and sys.argv[1] in LOCAL_VERBS):
+        from mail_mediation import forward_or_none
+        forward_or_none("mail_actions", sys.argv[1:], transform=_id_handles.annotate_output)
     # The verb runs in this process: the owner's own action unless the
     # caller (a cron, the mediator for a background lane) set the lane.
     import retry_policy as _retry_policy

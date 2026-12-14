@@ -288,11 +288,11 @@ Where the order asked for more than a move:
 
 ## Part 3
 
-Seven parts, and the handlers of the two parts written as new code: 4,198
+Seven parts, and the handlers of the two parts written as new code: 4,211
 lines and 151 functions and classes, 22 of them handlers (23
 registrations: the old Send-all card's handler has two). Send execution
 (the plan's part 3), and two areas of the plan's part 4: close proposals
-and the event approvals. `ea-chat-bot.py` goes from 12,542 lines to 8,452
+and the event approvals. `ea-chat-bot.py` goes from 12,563 lines to 8,460
 (the imports back and the binds stay in it).
 
 | Part | What it holds | Lines moved | Defs | Handlers | Bound |
@@ -301,7 +301,7 @@ and the event approvals. `ea-chat-bot.py` goes from 12,542 lines to 8,452
 | `event_cards.py` | The Create, Reschedule and Delete cards, the button payloads, guestless events, the Google calendar a staged event names | 620 | 28 | 0 | 12 |
 | `send.py` | Send execution: `_execute_send`, deferred sends, the create-event pipeline, who may press a button, the passkey for a send, the stale-card guard, the Send and Schedule handlers | 980 | 19 | 6 | 20 |
 | `close_cards.py` | Close proposals and their notes, with Home's one list and its push | 586 | 32 | 5 | 7 |
-| `drafts.py` | The draft-confirmation registry, the rows a send settles, the check of a turn's closes | 918 | 32 | 0 | 15 |
+| `drafts.py` | The draft-confirmation registry, the rows a send settles, the check of a turn's closes | 931 | 32 | 0 | 15 |
 | `staged_posting.py` | Posting what a turn staged: the rest of the claim section | 141 | 3 | 0 | 7 |
 | `event_presses.py` | The Create, Reschedule and Delete presses | 354 | 8 | 6 | 9 |
 | `file_drop.py`, `transcripts.py` | Their buttons' handlers, from the bot | 46 | 5 | 5 | 1 more |
@@ -387,7 +387,7 @@ them), and the rest of part 4.
   the same 62 handlers in the same order (51 actions by name, 4 by
   pattern, 3 views, 3 events, the message handler). After that import
   every global a part's code reads is the very object the bot holds under
-  that name (1,057 names).
+  that name (1,059 names).
 - `scripts/boundary_lint.py --all`: the same hits before and after.
 - The prompt evals: 20/20, every assembled prompt byte-identical;
   `tests/test_packs.py` passes unchanged.
@@ -403,8 +403,8 @@ them), and the rest of part 4.
 - `tests/bot_source.py` has `bind_private_state()` (A part imported alone,
   above): `test_file_drop.py`, `test_transcript_wiring.py`,
   `test_owner_routing.py`, `test_web_rooms.py`, `test_web_sched.py`,
-  `test_bot_wiring.py` and `test_plain_failures.py` call it before they
-  import a part.
+  `test_bot_wiring.py`, `test_plain_failures.py` and
+  `test_antigravity_turn.py` call it before they import a part.
 - `tests/test_post_draft_hook.py` imports every part afresh before it
   imports the bot: a part an earlier file imported alone in the same
   process holds the package's own registry, which the bot's bind refuses.
