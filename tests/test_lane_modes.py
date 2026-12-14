@@ -340,6 +340,7 @@ def test_every_command_line_builder_is_a_known_lane():
     into its command line, or is one of the two bypass lanes."""
     builders = []
     for path in list(ROOT.glob("*.py")) + list(ROOT.glob("*.sh")) + list(ROOT.glob("preprocessor/*.py")) \
+            + list(ROOT.glob("preprocessor/chatbot/*.py")) \
             + list(ROOT.glob("scripts/*.py")) + list(ROOT.glob("scripts/*.sh")):
         text = path.read_text(errors="ignore")
         if not re.search(r"""["']--(allowedTools|tools)["']|--allowedTools \\?["']|--disallowed-tools \\?["']""",
@@ -348,6 +349,10 @@ def test_every_command_line_builder_is_a_known_lane():
         rel = str(path.relative_to(ROOT))
         if rel in BYPASS_LANES or rel == "preprocessor/claude_cli.py":
             continue
+        # The bot and its parts are one program: a part's flags reach the
+        # bot's sudo builder (preprocessor/chatbot/claude_run.py).
+        if rel == "ea-chat-bot.py" or rel.startswith("preprocessor/chatbot/"):
+            text = BOT_SRC
         if not ("claude_cli.apply(" in text or "_sudo_claude_cmd(" in text
                 or "--permission-mode dontAsk" in text):
             builders.append(rel)

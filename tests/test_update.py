@@ -1307,7 +1307,9 @@ def test_the_version_answer(env):
 
 
 def test_the_bot_answers_version_without_a_model_call():
-    bot = (REPO / "ea-chat-bot.py").read_text()
+    # the bot and its parts (preprocessor/chatbot/, docs/dev/bot-split.md)
+    bot = "".join(p.read_text() for p in [REPO / "ea-chat-bot.py",
+                                          *sorted((REPO / "preprocessor" / "chatbot").glob("*.py"))])
     m = re.search(r"_VERSION_RE = re\.compile\((r\".*?\")", bot)
     assert m, "the version command's pattern"
     rx = re.compile(eval(m.group(1)), re.I)

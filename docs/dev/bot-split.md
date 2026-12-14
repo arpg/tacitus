@@ -16,14 +16,50 @@ after are listed at the end.
 - A function or class moves with its decorators, signature and body
   unchanged. A constant moves with its expression unchanged.
 - `scripts/dev/bot_split.py` makes every move from a spec (`PARTS`), so a
-  move is a rerun, not an edit, and proves it: `check` compares the base
-  revision's `ea-chat-bot.py` with the bot and its parts now, node for node.
+  move is a rerun, not an edit, and proves it: `check` compares the bot
+  and its parts before the move with after, node for node.
 - The bot imports every name a part defines back into its own namespace.
   `bot.<name>`, the calls inside the bot and every test that reads the
   bot's source find each name as before.
 - A part never imports `ea-chat-bot.py`. A part imports only from a part
   the bot imports before it, so parts import each other in one direction
   only.
+
+## What `check` proves
+
+The code goes on changing after a part moves: a fix edits a function in
+a part, a feature adds one. Compared with the bot before the split, every
+such edit is a difference, so from part 4 on `check` proves the two
+things that stay true, and keeps the byte-for-byte proof for the commits
+that move code.
+
+- **The structure, in every commit.** Every top-level definition of the
+  bot and its parts is in one file. The bot imports back exactly the names
+  each part defines and binds none of them again. Every name each file
+  reads resolves in that file. Each part's `BOUND` names are bound by one
+  bind call, each to the bot's object of that name, after the bot makes
+  it, and a part with no `BOUND` has no bind call. No part imports the
+  bot, and none loads a part with handlers before the bot imports it (a
+  part with no handlers may load early: nothing it registers moves). A
+  part with handlers takes `app` from the package after the bot puts its
+  registry there.
+- **Each change since `origin/main`, on its own.** `check` takes each
+  commit since the merge base with `origin/main`, then the work tree,
+  against the state before it. A change that moves code (a function or
+  class changes file, or a part is new) gets the move proof: every
+  function and class the same AST, every other statement where it was,
+  what the move adds listed by kind, the handlers in the order before. A
+  change that edits code in place is listed as an edit, which the move
+  proof does not judge: it is reviewed as code. A change that does both
+  fails: a move is a commit of its own. A merge commit is named, and a
+  move it brings onto a new main is proved with `--base`.
+- **`check --base <rev>`** runs the move proof from `<rev>` to the work
+  tree in one step, as when every part is made again on a new main
+  (Rerunning a part after a merge, below).
+
+On `main`, with no change of its own, `check` proves the structure alone,
+and passes. `tests/test_bot_parts.py` pins the structure in the wall, in a
+tree with no git; the move proof needs git and the commit before.
 
 ## Where the parts live, and why
 

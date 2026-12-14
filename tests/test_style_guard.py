@@ -88,9 +88,7 @@ def test_resident_protocol_injects_style_rules():
     They live in resident_context.PRIMER, injected once per session by
     build_dispatch, not inline in _try_resident_dispatch."""
     # The dispatch path must route through the smart-context builder.
-    start = BOT_SRC.index("def _try_resident_dispatch")
-    end = BOT_SRC.index("def handle_message_async")
-    block = BOT_SRC[start:end]
+    block = bot_source.block("def _try_resident_dispatch", "def handle_message_async")
     assert "build_dispatch" in block, \
         "resident dispatch no longer routes through resident_context.build_dispatch"
     # The PRIMER must embed STYLE_RULES and the per-recipient lookup.
