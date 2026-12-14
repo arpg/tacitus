@@ -211,7 +211,7 @@ take in. Every channel starts read but the main one, whose weekly plan has
 two unread replies. POST /api/channels/<ch>/threads/<key>/read moves the
 thread's mark (never back, never past `upto`), with a `read` event when
 the counts change, and is recorded in `read_posts`; `thread_gets` records
-each GET of one thread.
+each GET of one thread, `list_gets` each GET of a channel's list.
 
 Each thread can have a state (`states`, seeded with made-up ones in three
 channels): the thread rows carry it, GET /api/needs lists the threads
@@ -653,6 +653,7 @@ class Stub:
         self.reads: dict[tuple[str, str], int] = {}  # (channel, thread key) -> its read mark
         self.read_posts: list[dict] = []  # each POST .../read: channel, thread key and body
         self.thread_gets: list[tuple[str, str]] = []  # each GET of one thread
+        self.list_gets: list[str] = []  # each GET of a channel's list of threads: the channel
         self.everything_gets: list[int | None] = []  # each GET of Everything's list: its `before`
         self.recent_gets = 0
         self.requests_gets = 0
@@ -1928,6 +1929,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["channels"]:
             return self._json(200, [s.channel_row(cid) for cid in list(s.channels)])
         if len(parts) == 3 and parts[0] == "channels" and parts[2] == "threads":
+            s.list_gets.append(parts[1])
             before = q.get("before", [None])[0]
             return self._json(200, s.parents(parts[1], int(q.get("limit", ["50"])[0]),
                                              int(before) if before else None))
