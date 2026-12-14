@@ -1521,6 +1521,12 @@ bot (`home_items.Hooks`):
   send is under way its request is not listed and holds its row's place,
   so the row's own item never comes back under the same ref in the seconds
   before the send closes it.
+- **An invite for an item settles the item.** An invite staged in a turn
+  about an item is for the item's rows (`item_drafts.event_rows`), kept
+  with its Create card's payload owner-side. Create closes a row declared
+  to close on its event, says so on the card's line, and leaves any other
+  row on Home with a proposal ("Tacitus thinks it is done: you created an
+  invite for it") for Done or Not done.
 - **Edit stays in that conversation.** Edit on a Send card asks for the
   change in the conversation that asked for the draft, as before; a draft
   whose conversation is in Action requests, or that has none, is asked

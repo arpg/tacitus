@@ -1001,3 +1001,43 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
                      f"(conv={conversation_id!r}, draft=...{draft_id[-20:]})")
     except Exception as e:
         log.warning(f"Could not close ledger item after send: {e}")
+
+
+def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
+                            announced: list | None = None) -> None:
+    """Settle the ledger rows an invite was staged for, once its Create
+    press made it (item_drafts.event_rows, kept in the card's owner-side
+    payload). A row of the item its turn was about (`bound`, the bot's own
+    word) goes to the closure policy with the signal linked_event, which
+    closes a row whose declared deliverable is the event (closes_on event)
+    and proposes any other for the owner to confirm (closure.tier). A row
+    only the staged file names (`named`, the resident's word) is proposed,
+    never closed. A row no longer open is left alone. With `announced`, the
+    closed rows are listed there for the card's one status line
+    (_with_closed)."""
+    import subprocess as sp
+    from preprocessor.draft_events import parse_ledger_ids
+    why = "you created an invite for it"
+    created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ledger_py = str(SCRIPT_DIR / "preprocessor" / "ledger.py")
+    try:
+        bound = parse_ledger_ids((rows or {}).get("bound") or ())
+        named = [lid for lid in parse_ledger_ids((rows or {}).get("named") or ()) if lid not in bound]
+        for lid in bound + named:
+            got = sp.run(["python3", ledger_py, "get", "--id", lid],
+                         capture_output=True, text=True, timeout=10, cwd=str(SCRIPT_DIR))
+            out = got.stdout or ""
+            try:
+                entry = json.loads(out[out.find("{"):]) if "{" in out else {}
+            except ValueError:
+                entry = {}
+            if entry.get("id") != lid or entry.get("status") not in _LEDGER_OPEN_STATUSES:
+                log.info(f"Invite created: ledger row {lid} is not open, left as it is")
+                continue
+            if lid in bound:
+                _close_ledger_row(channel, thread_ts, entry, why, skip_archive=False,
+                                  signal="linked_event", sweep=False, announced=announced)
+            else:
+                _propose_ledger_row(entry, why, "linked_event", created_at)
+    except Exception as e:
+        log.warning(f"Could not settle the ledger rows of a created invite: {e}")

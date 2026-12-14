@@ -740,7 +740,8 @@ ON_USER_TYPES = types_with("on_user")
 #               email: "send Zion the doc", "confirm the date")
 #   submission  an acknowledgement of the submission in its own thread
 #   event       the meeting it asks for is on the calendar or answered
-#   manual      only the user's word, or a draft or event that names it
+#   manual      only the user's word, or a draft that names it (an invite
+#               that names it proposes: closure.LINKED_EVENT)
 #   lapse       its date passing: a chance that closes (a vote, an RSVP,
 #               a registration, a call for nominations, an event), not
 #               work still owed after the date (lapses())
@@ -761,11 +762,11 @@ CLOSES_ON = ("reply", "submission", "event", "manual", "lapse")
 #   a detector row (response-, priority-,           reply   the row for mail that asks a reply
 #     sched-, thread-)
 #   by type, below                                  the rest
-# "manual" is: his word, or a draft, event or send that names the row;
-# other evidence proposes. A dated row intake made from mail still lapses
-# when its thread asks nothing (lapses() reads the thread, not this word),
-# and a row whose mail asks for work done elsewhere (a submission, a form)
-# is declared by intake.
+# "manual" is: his word, or a draft or send that names the row; other
+# evidence (an invite that names it among them) proposes. A dated row
+# intake made from mail still lapses when its thread asks nothing
+# (lapses() reads the thread, not this word), and a row whose mail asks
+# for work done elsewhere (a submission, a form) is declared by intake.
 DERIVED_CLOSES_ON = "closes_on_derived"
 DERIVED_BY_TYPE = {
     "response_needed": "reply",
@@ -824,7 +825,7 @@ def closes_on_reply(entry: dict) -> bool:
 def send_finishes(entry: dict) -> bool:
     """A send of a draft written for this row finishes it: a row a reply
     finishes (closes_on_reply), or one that closes by hand ("manual": his
-    word, or a draft, event or send that names it). Never a row waiting on
+    word, or a draft or send that names it). Never a row waiting on
     someone else, work beyond an email (a submission, a form), a work case's
     row, a plugin's row (the plugin ends its own), or one declared to close
     on a submission, an event or its date: the send only moves those on."""

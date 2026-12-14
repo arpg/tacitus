@@ -143,6 +143,13 @@ in `ea-config.json` cards every event. Add a one-line chat
 preface like ":calendar: Holding Tue 9-10am for focus time." before the
 bot's confirmation block.
 
+**The rows an invite is for:** add `"ledger_ids": ["<row id>", ...]` to
+the event object when the meeting is the work of ledger rows. When the
+Create button makes the event, a row added with `--closes-on event`
+closes, and any other row gets a proposal the user confirms. An invite
+staged in a Home item's conversation is for that item's rows without the
+key. A hold and an event created with no card settle no row.
+
 **Google calendars** (the family calendar or the personal one): add `"calendar": "<account>"` to the event
 object. The Create button then makes it on that Google calendar instead
 of Outlook. Any address in `calendar_accounts` of `user-profile.json`

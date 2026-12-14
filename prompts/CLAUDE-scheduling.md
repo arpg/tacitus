@@ -87,7 +87,9 @@ question) gets one line pointing the user to the EA channel.
    An online meeting uses the user's video platform (`institution.video`
    in the profile) and no other: set `"online": true`. Someone who is optional goes
    in `"optional_attendees"` (same format as `"attendees"`); Outlook
-   invites them as optional. Outlook event ids come from
+   invites them as optional. `"ledger_ids": ["<row id>"]` names the
+   rows the meeting is for: Create closes one added `--closes-on event`
+   and proposes the rest. Outlook event ids come from
    `graph_actions.py calendar-view --start <ISO> --end <ISO>` (id,
    subject, times, attendee count, `event_type`); an occurrence's id
    moves that occurrence only. Several moves go in ONE file as a JSON
