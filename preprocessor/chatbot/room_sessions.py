@@ -16,6 +16,7 @@ import uuid
 from preprocessor import model_tiers as _tiers
 from preprocessor.chatbot.turns import _active_lock, _active_threads, _session_lock
 from preprocessor.chatbot.cards import _post_card
+from preprocessor.chatbot.rooms import _handle_google_signin
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -24,8 +25,7 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "CHANNEL_ID", "EA_BOT_SCRIPT_DIR", "EA_BOT_USER", "FRONTEND", "MODEL", "_CHANNEL_SCOPE_CACHE",
-    "_channel_scope", "_colleague_command", "_handle_google_signin", "_swap_reaction",
-    "_turn_lane",
+    "_channel_scope", "_colleague_command", "_swap_reaction", "_turn_lane",
 )
 CHANNEL_ID = None
 EA_BOT_SCRIPT_DIR = None
@@ -35,7 +35,6 @@ MODEL = None
 _CHANNEL_SCOPE_CACHE = None
 _channel_scope = None
 _colleague_command = None
-_handle_google_signin = None
 _swap_reaction = None
 _turn_lane = None
 
