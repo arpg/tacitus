@@ -540,7 +540,13 @@ the file the writer wrote. The writer runs owner-side through the mediator, on
 a thread of its own, so a slow call never holds other mail operations. It
 reads the style profile itself, adds the thread (`--conversation-id`) and
 the current draft for a revision (`--draft-id`), and returns within 105
-seconds.
+seconds. For a row a `--ledger-id` names whose `elsewhere` record says the
+owner wrote to its people in another thread since their message, it also
+reads his own messages there (one thread read each, at most three) and
+adds them as what he already said, to be said none of again; a body that
+restates one of their sentences goes through the KNOW revision. A body
+that goes back to a hosted lane gets only those of his messages a keep
+decision leaves at full.
 
 Who writes the brief depends on where the draft starts:
 
@@ -2113,10 +2119,11 @@ The pass, at 01:30 (owner cron):
    for 53 proposals and 7 closes.
 4. **One tool-less Claude call per group** (the `reconcile` model in
    `ea-config.json`, default Opus) sees each row's title, type, dates,
-   last action and notes, and its thread as a list of dated gists and
-   asks, or its candidate threads by ref. A row with an `elsewhere`
-   record also shows those threads (`other_threads`), read with its own
-   as one exchange in time order: `done` only when the owner's later
+   last action and notes, and its thread as a list of gists and asks,
+   each with the minute it came on the owner's clock, or its candidate
+   threads by ref. A row with an `elsewhere` record also shows those
+   threads (`other_threads`, with the ask's minute as `since`), read with
+   its own as one exchange in time order: `done` only when the owner's later
    message there answers the whole ask, else `open` with a note naming
    the point left. A kept thread shows counts and
    dates only. It answers per row: `open`, `done` or `duplicate` (with

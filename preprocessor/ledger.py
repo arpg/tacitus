@@ -5041,16 +5041,25 @@ def _iso_time(value) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def row_thread_id(entry: dict) -> str:
+    """The row's thread: its `conversation_id`, else its
+    `gmail_thread_id`, else ''."""
+    return str(entry.get("conversation_id") or entry.get("gmail_thread_id") or "").strip()
+
+
 def wrote_elsewhere(entry: dict, sent, owner=()) -> dict | None:
-    """The owner's messages in `sent` (Graph fields: conversationId,
-    sentDateTime, toRecipients, ccRecipients, bccRecipients) that went to
-    one of the row's people (reply_people) after the message the reply
-    answers (reply_target), in a conversation other than the row's own:
-    {"asof" (that message's time), "first", "at" (the newest), "count",
-    "conversation_ids" (newest first, ELSEWHERE_CONVS at most), "last"
-    (each of those conversations: his newest message there)}. None when
-    the row owes no reply, has no conversation or no such message went."""
-    conv = str(entry.get("conversation_id") or "").strip()
+    """The owner's messages in `sent` (one shape for both mailboxes,
+    Graph's fields: conversationId, sentDateTime, toRecipients,
+    ccRecipients, bccRecipients; a Gmail message carries its thread id as
+    conversationId) that went to one of the row's people (reply_people)
+    after the message the reply answers (reply_target), in a thread other
+    than the row's own (row_thread_id): {"asof" (that message's time),
+    "first", "at" (the newest), "count", "conversation_ids" (newest
+    first, ELSEWHERE_CONVS at most), "last" (each of those
+    conversations: his newest message there)}. None when the row owes no
+    reply, has no thread or no such message went. The caller gives the
+    sent mail of the row's own mailbox."""
+    conv = row_thread_id(entry)
     if not conv or not reply_owed(entry):
         return None
     since = reply_target(entry)["since"]

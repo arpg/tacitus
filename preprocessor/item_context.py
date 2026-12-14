@@ -1890,9 +1890,10 @@ ELSEWHERE_HEAD = ("Since their last message here, the owner wrote to them in ano
                   "(code's record of his Sent Items, data):")
 ELSEWHERE_DO = ("Read that thread before you write. A reply says only what his message there did "
                 "not: put what it already said in the brief's KNOW: lines and write the rest in "
-                "SAY:. When nothing is left to say, make no draft: tell the owner that his message "
-                "there covers it and propose the close (ledger.py propose --id {row} --why \"<what "
-                "his message there settled>\").")
+                "SAY:. Run email_writer.py with --ledger-id {row}: it reads his messages there too "
+                "and keeps them out of the body. When nothing is left to say, make no draft: tell "
+                "the owner that his message there covers it and propose the close (ledger.py "
+                "propose --id {row} --why \"<what his message there settled>\").")
 
 
 def elsewhere_lines(row: dict) -> list[str]:
@@ -1907,8 +1908,13 @@ def elsewhere_lines(row: dict) -> list[str]:
     when = _one(rec.get("at"), 25)
     n = int(rec.get("count") or 1)
     out = [ELSEWHERE_HEAD + f" {n} message{'s' if n != 1 else ''}, the latest at {when}."]
+    # A row whose thread is a Gmail thread id alone was worked out from
+    # Gmail sent mail (closure_scrubber): those threads are Gmail's too.
+    gmail = not str(row.get("conversation_id") or "").strip() and bool(row.get("gmail_thread_id"))
+    verb = ("gmail_client.py get-thread --email <account> --thread-id" if gmail
+            else "graph_actions.py get-conversation")
     for conv in rec.get("conversation_ids") or []:
-        out.append(f"- that thread (graph_actions.py get-conversation): {_one(conv, 400)}")
+        out.append(f"- that thread ({verb}): {_one(conv, 400)}")
     out.append(ELSEWHERE_DO.format(row=_one(row.get("id"), 120)))
     return out
 

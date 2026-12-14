@@ -412,12 +412,14 @@ def test_gmail_reply_closes(tmp_path, monkeypatch):
          gmail_thread_id="g-thread-1",
          date_identified="2026-05-25T10:00:00Z")
     open_entries = ledger_mod.get_open_entries(db_path=db_path)
-    # Mock the Gmail index builder and thread reader so no real API fires.
+    # Mock the Gmail sent read and thread reader so no real API fires.
     # The thread carries an inbound message older than the user's sent
     # mail — the shape the reply verification requires.
-    monkeypatch.setattr(cs, "_build_gmail_sent_index",
-                        lambda account, days_back=60: {"g-thread-1":
-                                                       "2026-05-26T18:00:00Z"})
+    monkeypatch.setattr(cs, "_read_gmail_sent",
+                        lambda account, days_back=60: [
+                            {"id": "g-sent-1", "thread_id": "g-thread-1",
+                             "date": "Tue, 26 May 2026 12:00:00 -0600",
+                             "to": "someone@example.com"}])
     import gmail_client
     monkeypatch.setattr(gmail_client, "get_thread",
                         lambda email, tid: {"thread_id": tid, "messages": [
