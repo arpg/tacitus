@@ -309,6 +309,8 @@ UNLISTED = {
     "preprocessor/gate_passkey_page.py": "its one atomic write is the passkey request, in the owner-private directory",
     "preprocessor/mcp_tools.py": "runs only as the resident (it refuses an owner process): its "
                                  "writes are the resident's own, in its own state",
+    "preprocessor/attachment_reads.py": "runs only as the resident (it refuses an owner process): "
+                                        "its one write is a read's own folder, in its own state",
     "preprocessor/resident_io.py": "the mechanism itself (tests/test_resident_io.py)",
     "preprocessor/sentinel.py": "its one atomic write is its own results file, in the owner's home",
     "scripts/boundary-audit.py": "its one write is its own state file, in the owner's home",
