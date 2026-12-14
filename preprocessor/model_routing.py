@@ -958,11 +958,17 @@ def _there(path: Path) -> bool | None:
         return None
 
 
+# The harnesses whose sandbox must be shown to have no network before a
+# turn starts (sandbox_proof.py): set up only once the last probe passed.
+# Codex states its closed network itself (CODEX_SANDBOX_NETWORK_DISABLED).
+NETWORK_PROBED = frozenset({"antigravity"})
+
+
 def _sandbox_shown_closed(harness: str) -> bool | None:
-    """For a harness that must prove its sandbox has no network
-    (Antigravity: sandbox_proof.py), whether its last probe passed; None
-    when this process may not look, True for any other harness."""
-    if harness != "antigravity":
+    """For a harness in NETWORK_PROBED, whether its last network probe
+    passed; None when this process may not look, True for any other
+    harness."""
+    if harness not in NETWORK_PROBED:
         return True
     try:
         import sandbox_proof
