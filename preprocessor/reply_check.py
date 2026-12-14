@@ -198,9 +198,15 @@ def tool_reads(tool_calls) -> dict:
 
 # ── the claims ────────────────────────────────────────────────────────
 
+# The typographic apostrophes read as the straight one, so "can\u2019t" and
+# "can't" match the same triggers.
+_APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'"})
+
+
 def patterns_in(sentence: str, kind: str, *, retired: bool = False) -> list[str]:
     """The names of the `kind` triggers the sentence matches, after the
     kind's exclusion; with `retired`, the retired ones it matches too."""
+    sentence = sentence.translate(_APOSTROPHES)
     ex = _EXCLUDE.get(kind)
     if ex is not None and ex.search(sentence):
         return []
