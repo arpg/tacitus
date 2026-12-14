@@ -79,6 +79,7 @@ switched.
 | `audits` | `off` `remote` | `off` | `remote`: the Sunday audit is written by the remote model (remote_audit.py), with flagged items handed to one Claude session. `off`: the Claude lane on skills/weekly-audit.md. |
 | `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row that changed since it was last judged (or a week ago) is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
 | `housekeeping` | `off` `nightly` | `off` | `nightly`: after the night's reconcile, a few old ledger rows whose notes went out of date are read by the hosted model (the one the install runs on), which rewrites the notes, proposes a close or asks you one question (row_housekeeping.py, section 2.19). It needs no remote model. |
+| `project_link` | `intake` `off` | unset: `intake` | `intake`: a new ledger row gets its project soon after it is made, closed rows too: today's placement, else the mail tagger's call when it is also the top project by word similarity, else none (project_intake.py, section 2.19). The link only shows the project; it closes, merges, ranks, drafts and hides nothing. Code alone, no model call, so it needs no remote model. `off`: rows get a project only from the nightly reconcile, a room or you, as before. |
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
 | `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
@@ -2158,6 +2159,72 @@ rows are not read; a plugin's rows are its own. The run record
 row ids, never text. `run --dry-run` judges and writes nothing;
 `run --project <id>` does one project.
 
+#### The project link at intake (`project_link`, on unless `off`)
+
+The nightly placement reads open rows only, so a row made and closed
+between two nights never got a project (on one mailbox, 227 of 491
+mail rows in six weeks). `project_intake.py` places each new row soon
+after it is made: after every preprocessor run (each `run-agent.sh`
+job, the ten-minute intake check among them) and at the end of the
+nightly reconcile, over the core rows of the last four days that have
+no link and no loose mark, open or closed. The rule, first match wins:
+
+1. today's placement (`ledger_reconcile.place_row`: the tagger's call
+   when the row's words show a trace of it, else the one active project
+   its words name clearly);
+2. else the tagger's call, when that active project is also the top
+   project by word similarity: TF-IDF of the row's mail record
+   (subject, summary, ask) against each project's id, name, aliases,
+   summary, journal, filed messages and firmly linked rows with their
+   threads' records, cosine 0.1 or more;
+3. else no project, the default.
+
+Such a link is a **guess**, an annotation. It shows where a project tag
+shows: the row, Today's tag, the room slices, a drafting turn's item
+block, the nightly reconcile's groups (and so the answered-elsewhere
+reading). It changes nothing that closes, merges, ranks, drafts or is
+hidden: the closure signal on a project's people, the merge scan and
+This week read only firm links (`project_store.firm_links`); the words
+never learn from a guess; the reconcile files no thread on one; and the
+nightly placement makes a guess firm only where it makes the link it
+always made (the same project firms the guess, another replaces it).
+
+Every new link writes one `linked` ledger event: its actor names the
+path (`code:intake`, `reconcile`, `room:<project>`, `cli`, `dashboard`,
+...) and its evidence `{"project", "source"}`, the source one of
+`owner`, `assistant`, `reconcile`, `intake` (an intake link adds `by`,
+placement or agreement, and the cosine). The owner's or the assistant's
+link replaces a guess, and the rule never links a row that has a link.
+**A wrong guess** is fixed the way any wrong room is: tell the assistant
+("that is not the harbor project", in the room or the EA channel); it
+runs `project_store.py placement` (which says when a link is a guess)
+and `move-ledger --project <id or none> --quote "<your words>"`, and a
+move with your words is recorded with source `owner`. Dashboard and
+Home filing are yours too.
+
+The rule as built, on the measurement's own six weeks (issue #693,
+step 0; one mailbox, read-only, counts only). Cells: precision / recall
+/ share left with no project (rows placed).
+
+| Rule | Labelled set (242), logged tagger | Labelled set, shipped prompt | Six weeks, linked by the owner or the assistant (16) | Six weeks, unlinked rows placed (of 402) |
+|---|---|---|---|---|
+| The measurement | 0.84 / 0.60 / 0.47 (128) | 0.89 / 0.69 / 0.42 (140) | 13/13 right | 116 (of 398) |
+| This code, a dormant project placeable as the measurement had it | 0.84 / 0.60 / 0.47 (128) | 0.89 / 0.69 / 0.42 (140) | 13/13 right | 117 |
+| This code as it runs (today's placement takes active projects only) | 0.85 / 0.58 / 0.49 (123) | 0.89 / 0.66 / 0.44 (135) | 13/13 right | 117 |
+| Agreement alone (step 2) | 0.90 / 0.36 / 0.70 (72) | 0.92 / 0.44 / 0.64 (86) | 12/12 right | 96 |
+
+Row by row, the word similarity's top project and its cut agree with the
+measurement's on all 733 rows both read; the four rows where the rule
+differs are today's placement declining a dormant project. The 77 rows
+the nightly placement linked get the same project from the rule in 68
+and no project in 9. Mail rows with a project go from 19% to about 43%.
+
+`run --dry-run` decides and writes nothing; the owner-private
+`logs/project-intake.log` has one line per pass that linked a row (ids
+and counts). Kept and sealed mail rules hold: the tagger's call is the
+one it already made, the words are counted here, and a link carries a
+project id only.
+
 #### Housekeeping (`housekeeping = nightly`)
 
 The reconcile reads a row when something happened to it. A row that
@@ -2470,6 +2537,7 @@ Each row is independent. Turning back needs no code change and no restart.
 | `preprocessor/remote_briefing.py` | The briefings: candidates, the plan check, the rails, drafts, hand-offs, the render, the audit with Claude verdicts |
 | `preprocessor/item_work.py` | The work record: the store, the scrubber, the call hooks' entry points (`local_call`, `hosted_call`, `about`), `decision`, `verdict`, `shown`, the index, `close_month`, `verify`, `outcomes`, `replay`, `forget` |
 | `preprocessor/ledger_reconcile.py` | The nightly reconcile: `groups`, `candidate_threads`, `items_for`, `parse_verdicts`, `apply`, `run` |
+| `preprocessor/project_intake.py` | The project link at intake: `Words`, `build_docs`, `store_docs`, `decide`, `place`, `candidates`, `run`, `after_run` |
 | `preprocessor/row_housekeeping.py` | Housekeeping: `stale`, `pick`, `groups`, `items_for`, `parse`, `refused`, `apply`, `undo`, `tell_text`, `night` |
 | `run-agent.sh` | The branch to `remote_briefing.py` for the two briefings; the Claude call, its retry and the Sonnet audit run only when it exits 3 |
 | `ea-chat-bot.py` | `_remote_escalation_tick` (one topic per briefing's hand-offs, the brief in its prompt), `_used_scheduling_tools` (the shadow's trigger), `_remote_scheduling_live` (the live branch in `handle_message_async`) |
