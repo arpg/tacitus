@@ -1,0 +1,1 @@
+- **Tacitus at the top left opens Home.** It used to open the chat.
