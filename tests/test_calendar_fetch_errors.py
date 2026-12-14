@@ -332,6 +332,156 @@ def test_the_token_loader_says_what_its_working_hours_rest_on():
         gcal.LAST_FETCH_ERRORS.clear()
 
 
+def _raising_service(exc):
+    class _Req:
+        def execute(self):
+            raise exc
+
+    class _Events:
+        def list(self, **kw):
+            return _Req()
+
+    class _Svc:
+        def events(self):
+            return _Events()
+
+    return _Svc()
+
+
+def test_a_network_error_reading_a_google_calendar_marks_it_unread():
+    """A failure below HTTP leaves one journal line and the run goes on."""
+    orig_accounts = gcal._get_google_accounts
+    orig_build = gcal._build_service
+    orig_ea = gcal._ea_managed_source
+    gcal._get_google_accounts = lambda: [{"email": "pat@example.com"}]
+    gcal._build_service = lambda email: _raising_service(TimeoutError("timed out"))
+    gcal._ea_managed_source = lambda: None
+    try:
+        assert gcal.get_all_events(days_ahead=1) == []
+        assert gcal.LAST_FETCH_ERRORS == [
+            {"account": "pat@example.com", "error": "TimeoutError: timed out"}]
+    finally:
+        gcal._get_google_accounts = orig_accounts
+        gcal._build_service = orig_build
+        gcal._ea_managed_source = orig_ea
+        gcal.LAST_FETCH_ERRORS.clear()
+
+
+def test_a_network_error_reading_the_ea_managed_calendar_says_it_was_not_read():
+    from datetime import date
+    orig_ea = gcal._ea_managed_source
+    orig_build = gcal._build_service
+    orig_canned = sched_engine._canned
+    sched_engine._canned = lambda: None
+    day = date(2030, 3, 4)
+    try:
+        gcal.LAST_FETCH_ERRORS.clear()
+        gcal._ea_managed_source = lambda: {"email": "jo@example.com",
+                                           "calendar_id": "ea-id@example.com"}
+        gcal._build_service = lambda email: _raising_service(OSError("connection reset"))
+        got = sched_engine._load_token_constraints(day, day)
+        assert (got["read"], got["has_wh"]) == (False, False)
+    finally:
+        gcal._ea_managed_source = orig_ea
+        gcal._build_service = orig_build
+        sched_engine._canned = orig_canned
+        gcal.LAST_FETCH_ERRORS.clear()
+
+
+def test_a_network_error_reaches_the_status_light_record():
+    import calendar_reads
+    import status_light
+    orig_accounts = gcal._get_google_accounts
+    orig_build = gcal._build_service
+    orig_ea = gcal._ea_managed_source
+    orig_tokens = sched_engine._load_token_constraints
+    orig_private = os.environ.get("EA_PRIVATE_DIR")
+    private = Path(tempfile.mkdtemp(prefix="ea-test-calreads-"))
+    os.environ["EA_PRIVATE_DIR"] = str(private)
+    gcal._get_google_accounts = lambda: [{"email": "pat@example.com"}]
+    gcal._build_service = lambda email: _raising_service(TimeoutError("timed out"))
+    gcal._ea_managed_source = lambda: None
+    sched_engine._load_token_constraints = _wh_tokens
+    try:
+        preprocess.compute_merged_availability([])
+        [c] = status_light.src_calendars(status_light.Ctx(
+            now=0, private=private, logs=private, sentinel_dir=private,
+            boundary_file=private / "x", ea=private, live=private))
+        assert c.title == "A calendar cannot be read"
+    finally:
+        gcal._get_google_accounts = orig_accounts
+        gcal._build_service = orig_build
+        gcal._ea_managed_source = orig_ea
+        sched_engine._load_token_constraints = orig_tokens
+        gcal.LAST_FETCH_ERRORS.clear()
+        if orig_private is None:
+            os.environ.pop("EA_PRIVATE_DIR", None)
+        else:
+            os.environ["EA_PRIVATE_DIR"] = orig_private
+
+
+def test_a_background_sign_in_failure_prints_no_address():
+    """Every non-interactive failure path names no address on stderr; the
+    interactive sign-in keeps it."""
+    addr = "pat@example.com"
+    orig = {k: getattr(gcal, k) for k in ("_load_token", "_save_token", "_build_service",
+                                          "_token_path", "_checked_token_io")}
+
+    class _Creds:
+        valid = False
+        expired = True
+        refresh_token = "r"
+
+        def refresh(self, request):
+            raise RuntimeError(f"refresh failed for {addr}")
+
+    import contextlib
+    import io
+    buf = io.StringIO()
+    tokfile = Path(tempfile.mkdtemp(prefix="ea-test-tok-")) / "token.json"
+    gcal._token_path = lambda email: tokfile
+    gcal._checked_token_io = lambda: False
+    try:
+      with contextlib.redirect_stderr(buf):
+        # no token file
+        tokfile.unlink(missing_ok=True)
+        assert gcal.authenticate_account(addr, interactive=False) is None
+        # a token the owner checks refuse
+        tokfile.write_text("{}")
+        def refused(path):
+            raise gcal._owner_trust.OwnerTrustError(f"{addr} {path}")
+        gcal._load_token = refused
+        assert gcal.authenticate_account(addr, interactive=False) is None
+        # a refresh that fails
+        gcal._load_token = lambda path: _Creds()
+        assert gcal.authenticate_account(addr, interactive=False) is None
+        # a refreshed token that cannot be saved
+        class _Good(_Creds):
+            def refresh(self, request):
+                self.valid = True
+        gcal._load_token = lambda path: _Good()
+        def cannot_save(path, creds):
+            raise OSError(f"{addr} {path}")
+        gcal._save_token = cannot_save
+        assert gcal.authenticate_account(addr, interactive=False) is not None
+        # no service, then an API error
+        gcal._build_service = lambda email: None
+        assert gcal.get_events(addr, days_ahead=1) == []
+        gcal._build_service = lambda email: _raising_service(
+            gcal.HttpError(type("R", (), {"status": 500, "reason": "boom"})(),
+                           f"calendarId={addr}".encode()))
+        assert gcal.get_events(addr, days_ahead=1) == []
+      err = buf.getvalue()
+      assert err.strip() and "@" not in err, err
+      # the sign-in a person runs keeps the address
+      assert gcal._who(addr, True) == addr
+      assert gcal._who(addr, False) == "a Google account"
+    finally:
+        for k, v in orig.items():
+            setattr(gcal, k, v)
+        gcal.LAST_FETCH_ERRORS.clear()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

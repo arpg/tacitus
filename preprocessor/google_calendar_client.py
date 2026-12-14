@@ -179,6 +179,19 @@ def _client_flow() -> InstalledAppFlow:
 # -------------------------------------------------------------------
 # Authentication
 # -------------------------------------------------------------------
+def _who(email: str, interactive: bool) -> str:
+    """How a sign-in line names the account: its address for a person at a
+    sign-in, else a fixed phrase, since a background read repeats the line
+    and a log never holds an address."""
+    return email if interactive else "a Google account"
+
+
+def _why(error: Exception, interactive: bool) -> str:
+    """An error's text for a person at a sign-in, else its type alone: the
+    text can carry the address or the token's path."""
+    return str(error) if interactive else type(error).__name__
+
+
 def authenticate_account(email: str, interactive: bool = True) -> Optional[Credentials]:
     """
     Get valid credentials for a Google account.
@@ -191,7 +204,8 @@ def authenticate_account(email: str, interactive: bool = True) -> Optional[Crede
         try:
             creds = _load_token(token_file)
         except _owner_trust.OwnerTrustError as e:
-            print(f"Google token refused for {email}: {e}", file=sys.stderr)
+            print(f"Google token refused for {_who(email, interactive)}: {_why(e, interactive)}",
+                  file=sys.stderr)
             return None
 
     if creds and creds.valid:
@@ -201,7 +215,8 @@ def authenticate_account(email: str, interactive: bool = True) -> Optional[Crede
         try:
             creds.refresh(Request())
         except Exception as e:
-            print(f"Token refresh failed for {email}: {e}", file=sys.stderr)
+            print(f"Token refresh failed for {_who(email, interactive)}: {_why(e, interactive)}",
+                  file=sys.stderr)
             if not interactive:
                 return None
             creds = None
@@ -209,7 +224,8 @@ def authenticate_account(email: str, interactive: bool = True) -> Optional[Crede
             try:
                 _save_token(token_file, creds)
             except (OSError, _owner_trust.OwnerTrustError) as e:
-                print(f"Could not save refreshed token for {email} (non-fatal): {e}", file=sys.stderr)
+                print(f"Could not save refreshed token for {_who(email, interactive)} (non-fatal): "
+                      f"{_why(e, interactive)}", file=sys.stderr)
             if not _checked_token_io():
                 try:
                     os.chmod(token_file, 0o660)
@@ -218,7 +234,8 @@ def authenticate_account(email: str, interactive: bool = True) -> Optional[Crede
             return creds
 
     if not interactive:
-        print(f"No valid token for {email} and not in interactive mode.", file=sys.stderr)
+        print(f"No valid token for {_who(email, interactive)} and not in interactive mode.",
+              file=sys.stderr)
         return None
 
     if not _client_source():
@@ -306,7 +323,7 @@ def get_events(
     """
     service = _build_service(email)
     if not service:
-        print(f"WARNING: Could not connect to Google Calendar for {email}", file=sys.stderr)
+        print("WARNING: Could not connect to Google Calendar for a Google account", file=sys.stderr)
         LAST_FETCH_ERRORS.append({"account": email,
                                   "error": "could not build service (auth/token failure)"})
         return []
@@ -378,14 +395,23 @@ def get_events(
         return events
 
     except HttpError as e:
-        print(f"Google Calendar API error for {email}: {e}", file=sys.stderr)
         # Status+reason only, never str(e): the full HttpError can carry
-        # response headers and body, and this string flows into the briefing
-        # JSON, the LLM context, and ultimately Slack.
+        # response headers, the request URL (with the calendar's address)
+        # and body, and this string flows into the briefing JSON, the LLM
+        # context, and ultimately Slack.
         status = getattr(getattr(e, "resp", None), "status", "?")
         reason = getattr(getattr(e, "resp", None), "reason", "") or "API error"
+        print(f"Google Calendar API error for a Google account: HTTP {status} {reason}",
+              file=sys.stderr)
         LAST_FETCH_ERRORS.append({"account": email,
                                   "error": f"HTTP {status} {reason}"[:120]})
+        return []
+    except Exception as e:
+        # A failure below HTTP (a time-out, a name that does not resolve, a
+        # reset connection) leaves the calendar unread; the run goes on.
+        print(f"Google Calendar read failed: {type(e).__name__}", file=sys.stderr)
+        LAST_FETCH_ERRORS.append({"account": email,
+                                  "error": f"{type(e).__name__}: {e}"[:120]})
         return []
 
 
@@ -406,7 +432,7 @@ def get_all_events(
         events = get_events(account["email"], start, end, days_ahead)
         all_events.extend(events)
         print(
-            f"  Google Calendar {account['email']}: {len(events)} events",
+            f"  Google Calendar (a Google account): {len(events)} events",
             file=sys.stderr,
         )
 
