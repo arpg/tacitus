@@ -343,7 +343,9 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
                   "from": o.get("from_email") or "", "ledger_id": lid,
                   "brief": brief,
                   "wrote_since": ({"at": "", "subject": "this thread"}
-                                  if brief and brief.get("user_replied_after_latest") else None),
+                                  if brief and brief.get("user_replied_after_latest")
+                                  else elsewhere_since(o)),
+                  **({"elsewhere": _ledger.elsewhere(o)} if _ledger.elsewhere(o) else {}),
                   "message_id": o.get("source_message_id") or "",
                   "conversation_id": o.get("conversation_id") or "",
                   "summary": item_context.own_notes(o.get("notes"))[:400],
@@ -626,12 +628,22 @@ def _free(b: dict, today: date) -> list[str]:
     return out[:10]
 
 
+def elsewhere_since(row: dict) -> dict | None:
+    """A ledger row's `wrote_since` from its `elsewhere` record (the
+    owner's later mail to its people in another conversation,
+    ledger.elsewhere): when, and no subject (the other thread's words stay
+    in that thread)."""
+    rec = _ledger.elsewhere(row)
+    return {"at": str(rec.get("at") or ""), "subject": "", "elsewhere": True} if rec else None
+
+
 def _wrote_since_line(c: dict) -> str:
     w = c.get("wrote_since") or {}
     if not w:
         return ""
     when = str(w.get("at") or "")[:10]
-    return f"he wrote to them{' on ' + when if when else ''} since, subject: {w.get('subject') or ''}".strip()
+    where = f"subject: {w['subject']}" if w.get("subject") else "in another thread"
+    return f"he wrote to them{' on ' + when if when else ''} since, {where}".strip()
 
 
 def in_motion(c: dict) -> str:
@@ -956,6 +968,9 @@ def _refused(cand: dict, why: str) -> dict:
     if why == draft_gate.UNASKED_REFUSAL:
         return {"rule": "unasked", "why": draft_gate.UNASKED_WHY, "line": draft_gate.UNASKED_LINE,
                 "choices": [], "offer": True}
+    if why == draft_gate.ELSEWHERE_REFUSAL:
+        return {"rule": "elsewhere", "why": draft_gate.ELSEWHERE_WHY,
+                "line": draft_gate.ELSEWHERE_LINE, "choices": [], "offer": True}
     found = draft_gate.check(dict(cand, kind=""), "", own=_own_addresses()) or {}
     question = found.get("line") or (f"They ask: {_clean(cand.get('ask'), 140)}" if cand.get("ask")
                                      else f"Your answer on {_clean(cand.get('title'), 90)}")
@@ -1185,7 +1200,13 @@ def backlog_candidates(b: dict) -> dict[str, dict]:
             "received": e.get("since") or "", "subject": e.get("subject") or "",
             "total": int(e.get("total") or 0),
             "type": e.get("type") or "", "due": "", "tags": [], "brief": None,
-            "owner_said": [d for d in e.get("owner_said") or [] if isinstance(d, dict)]}
+            "owner_said": [d for d in e.get("owner_said") or [] if isinstance(d, dict)],
+            # He wrote to them since in another thread (ledger.elsewhere):
+            # draft_gate's rule 8 offers it rather than drafting it.
+            **({"elsewhere": e["elsewhere"],
+                "wrote_since": {"at": str(e["elsewhere"].get("at") or ""), "subject": "",
+                                "elsewhere": True}}
+               if isinstance(e.get("elsewhere"), dict) else {})}
     # Read live, as the plan's are (item_context.attach_words).
     item_context.attach_words(list(out.values()), lane="reply_queue")
     return out
@@ -1467,6 +1488,9 @@ def _queue_line(cands: dict[str, dict], drafts: list[dict], lists: dict, gone=()
                 names.append(f"{name} ({c['age_days']}d, kept mail)")
                 continue
             tag = ", a meeting to place" if _meeting(c) else ""
+            if c.get("elsewhere"):
+                # Not plainly owed: he wrote to them since, elsewhere.
+                tag += f", {_ledger.elsewhere_note(c['elsewhere'], _tz())}"
             names.append(f"{_words(_title(c), 60)} ({c['age_days']}d{tag})")
         line += " No draft yet: " + "; ".join(names) \
             + (f"; and {v['more']} more." if v["more"] > 0 else ".")
@@ -1609,7 +1633,11 @@ def _top_line(c: dict, p: dict, today: date) -> str:
     why = _clean(p.get("why"), 140)
     if _DATE_ONLY.match(why or "") or c.get("waiting"):
         why = "Others owe this" if c.get("waiting") else ""
-    parts = [x.rstrip(". ") for x in (why, _due_phrase(c.get("due"), today)) if x]
+    # He wrote to them since in another thread (ledger.elsewhere): the line
+    # says so in code's words, whatever the model wrote.
+    there = _ledger.elsewhere_note(c["elsewhere"], _tz()) if isinstance(c.get("elsewhere"), dict) else ""
+    there = there[:1].upper() + there[1:]
+    parts = [x.rstrip(". ") for x in (why, there, _due_phrase(c.get("due"), today)) if x]
     tail = ". ".join(parts)
     return (_line_of(c) + (f": {_clean(p.get('when'), 60)}" if p.get("when") else "")
             + (f". {tail}" if tail else ""))

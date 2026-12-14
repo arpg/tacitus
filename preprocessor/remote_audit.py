@@ -125,6 +125,9 @@ def candidates(rows: list[dict], b: dict, *, today: date) -> dict[str, dict]:
             "received": str(o.get("kept_received") or (brief or {}).get("last_inbound")
                             or (brief or {}).get("latest") or ""),
             "subject": str((brief or {}).get("subject") or ""),
+            # He wrote to its people since, in another thread (ledger.elsewhere).
+            **({"elsewhere": _ledger.elsewhere(o), "wrote_since": rb.elsewhere_since(o)}
+               if _ledger.elsewhere(o) else {}),
             "keep_level": keep_gate.label_level(o), "brief": brief}
     n = 0
     for t in b.get("new_dropped_threads") or []:
@@ -192,6 +195,7 @@ Use only the items given, and pick them by ref. Write short plain sentences. Nev
 - important: at most 8 more refs that need action within about a month, each with a short why.
 - patterns: at most 4 short observations that the items show across the week: kinds of mail that wait, senders who wait long, work that keeps slipping. Say nothing the items do not show.
 - handoffs: at most 3 refs that need more than these facts: a whole-thread read to know whether a reply is needed, a report or proposal to draft, <<audit.handoff>>. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model.
+- An item with `wrote_since`: he wrote to those people since their message, in another thread, and may have answered it there. Never say he owes it a reply; its why says what is still open, and a hand-off's task is to check that other thread first.
 Never state anything about the calendar: you cannot see it. Never call an item done; the ledger decides that.
 
 {rules}""")
@@ -201,6 +205,7 @@ def _prompt_items(cands: dict[str, dict]) -> list[dict]:
     keep = ("kind", "title", "who", "status", "type", "due", "days_left", "days_stale",
             "last_action", "summary", "ask")
     return [{"ref": r, **{k: c[k] for k in keep if c.get(k) not in (None, "", [])},
+             **({"wrote_since": rb._wrote_since_line(c)} if c.get("wrote_since") else {}),
              **({} if keep_gate.may_hand_off(c.get("keep_level")) else {"kept": True})}
             for r, c in cands.items()]
 
@@ -269,7 +274,12 @@ def _line(c: dict, why: str) -> str:
         return f"• {rb._kept_text(c)}"
     who = f" ({rb._clean(c.get('who'), 60)})" if c.get("who") else ""
     due = f", due {c['due']}" if c.get("due") else ""
-    return f"• *{rb._clean(c.get('title'), 120)}*{who}{due}: {rb._clean(why, 160)}"
+    # He wrote to them since in another thread: said in code's words, so a
+    # line never reads as a plain reply owed (ledger.elsewhere).
+    there = (f" ({_ledger.elsewhere_note(c['elsewhere'], rb._tz())})"
+             if isinstance(c.get("elsewhere"), dict) else "")
+    title = rb._title(c) if there else c.get("title")   # no "Needs response:" label then
+    return f"• *{rb._clean(title, 120)}*{who}{due}: {rb._clean(why, 160)}{there}"
 
 
 def _closure_block(m: dict) -> list[str]:

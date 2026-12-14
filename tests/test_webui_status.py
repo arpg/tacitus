@@ -186,12 +186,15 @@ def test_the_history_says_what_since_when_how_long_and_how_it_ended(app):
     items.nth(1).locator("summary").click()
     expect(items.nth(1).locator("pre").first).to_have_text("Reconcile: 12 rows in 3 groups.")
     # one true sequence: since when, when it cleared and came back, how long, that it cleared again
+    # A time is "9:09 PM", or "Sun 9:09 PM" once it falls on an earlier day
+    # (the hours after midnight).
+    t = r"(?:[A-Z][a-z]{2} )?\S+ \S+"
     expect(items.nth(2).locator(".s-key").first).to_have_text(re.compile(
-        r"^\S+ \S+ to \S+ \S+, 2 hours\. It cleared at \S+ \S+ and came back at \S+ \S+\. It cleared again\.$"))
+        rf"^{t} to {t}, 2 hours\. It cleared at {t} and came back at {t}\. It cleared again\.$"))
     expect(items.nth(2)).not_to_contain_text("it came back")  # no line of its own beside it
     # a server from before the record of a clear: the return alone; three or more: how many, and the last
     old = f"histWhen({{since: {NOW - 10800}, changes: [{{what: 'back', at: {NOW - 7200}}}]}})"
-    wait_for(lambda: re.fullmatch(r"Since \S+ \S+\. It cleared and came back at \S+ \S+\. Still so after 3 hours\.",
+    wait_for(lambda: re.fullmatch(rf"Since {t}\. It cleared and came back at {t}\. Still so after 3 hours\.",
                                   page.evaluate(old)) is not None)
     many = (f"histWhen({{since: {NOW - 10800}, changes: [1, 2, 3].map((i) => ({{what: 'back', "
             f"at: {NOW - 7200} + i * 600, cleared: {NOW - 7500} + i * 600}}))}})")

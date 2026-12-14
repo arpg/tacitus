@@ -94,7 +94,10 @@ The preprocessor (Python, no Claude tokens) produces a DELTA briefing JSON:
   nothing to send, or `offered`: the reply waits for the user's Draft it);
   a newer message clears it. `kept` marks mail whose text stays on the user's
   machine. Draft only an entry with `has_draft` false, `queued` empty
-  and `kept` false.
+  and `kept` false. `elsewhere` (also on an `open_obligations` row) means
+  the user wrote to these people in another thread after their message
+  (`at`, `conversation_ids`): never call it a reply he owes, and draft it
+  only after reading those threads, with what they settled in `KNOW:`.
 - `auto_merged`: sibling items folded into one group this run (shared
   ticket, manuscript or award id). Announce each in one line so a bad
   merge is caught.
