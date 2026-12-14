@@ -88,6 +88,11 @@ LAPSE_SIGNAL = "llm:reconcile-lapsed"
 ACTOR = "reconcile"
 MODEL = "opus"
 NO_ASK_SIGNAL = "llm:reconcile-no-ask"
+# A "done" on a row read together with the threads the owner wrote to its
+# people in after its ask (other_threads). It proposes until the owner's
+# record with it earns it the quiet tier (closure_policy): no structural
+# rule on one mailbox's six weeks got past six right in ten.
+ELSEWHERE_SIGNAL = "llm:reconcile-elsewhere"
 VERDICTS = ("open", "done", "duplicate", "lapsed", "no_ask")
 # A verdict that proposes a close, and the signal it proposes under.
 PROPOSING = {"done": SIGNAL, "duplicate": DUP_SIGNAL, "lapsed": LAPSE_SIGNAL,
@@ -484,6 +489,9 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
                 item["thread"] = view
             elif brief is None:
                 item["thread"] = {"no_records": True}
+            others = other_threads(row, brief_of)
+            if others:
+                item["other_threads"] = others
         else:
             cands = candidate_threads(row, table, df, people=group["people"])
             views = []
@@ -502,6 +510,21 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
     return items, threads
 
 
+def other_threads(row: dict, brief_of) -> list[dict]:
+    """The threads the owner wrote to this row's people in after its ask
+    (ledger.elsewhere), as the judge sees threads (thread_view: records,
+    a kept one as counts), each with `since`, the ask's time. [] when the
+    row has none. The judge reads them with the row's own thread as one
+    exchange, in time order."""
+    rec = _ledger.elsewhere(row)
+    out = []
+    for conv in (rec or {}).get("conversation_ids") or []:
+        view = thread_view(brief_of(conv))
+        if view:
+            out.append({"since": str(rec.get("asof") or "")[:16], **view})
+    return out
+
+
 # ── the judge ─────────────────────────────────────────────────────────
 
 # The role sentence and who "the user" is come from the install's pack
@@ -517,6 +540,7 @@ For every row, by its ref, answer:
 - verdict: "done" when the thread shows the row's work happened (he replied to the person who asked, the thing was sent, the meeting was placed, the question was answered); "duplicate" when another row in this group (give `of`) carries the same work; "lapsed" when the row's only work was a chance that ended at a time now past (a vote, an RSVP, a registration, a sign-up, a call for nominations or volunteers, going to an event) and the thread shows it ended (the event was held, the results came out, the window closed); else "open". Never say done because time passed, and never because the row's note sounds finished: the thread must show it. Work he still owes after its date (a letter, a review, a report, a form) is never lapsed.
 - "no_ask" is only for a row with `reopened_by_new_message`: his matter on that thread was settled, then a message came on that day and opened the row again. Two days have passed and he has not written. Decide whose move it is, in this order. First find the user's own last message in the thread and what it did: asked a question, requested something (a file, details, input), promised an action (to send, schedule, invite, check, update or follow up), offered times or a meeting, or answered or informed with nothing left hanging. Then read the messages after it. Say "no_ask" only when his last message left nothing hanging and the later messages put nothing to him: they thank him, acknowledge, confirm in a way that closes the matter with no detail left open, report status, or carry on among other people. Keep the row "open" when the later messages answer a question he asked, hand over what he requested or send something for his review (he asked because he means to act on it), accept, decline or counter a time when he is the one who places the meeting, or when a promise of his shows no sign that he kept it. A question put to him, a request, a decision, or work or a date he owes keeps the row "open", and so does any doubt. An `ask` that only says to acknowledge, to thank or to confirm receipt is no ask.
 - thread: for a row with candidate threads, the T ref that is the row's own thread, or "" when none is. A thread that merely mentions the topic is not the row's thread.
+- other_threads, when a row has them: after the row's ask (`since`) the user wrote to the same people in another thread. Read the row's thread and those as one exchange, in time order. Say "done" only when his later message there answers the row's whole ask; when a point of the ask is left that his message did not cover, keep the row "open" and the note names that point. The why of such a "done" names his message there (date and thread).
 - A submission, document, or form is completed by delivering the work, never by an acknowledgement or promise in email. A row with closes_on=submission needs submission evidence or the owner's explicit completion statement. Keep it open while it is only drafted or promised.
 - owner_said, when a row has it, is what the user already decided on its thread: his words in quotes, else what he did. Never write a note that goes against it.
 - note: one sentence, at most {note_chars} characters, on what the mail shows that the row's last_action does not: a reply arrived, the date moved, the thing was sent, who now owns it. Empty when nothing new happened, when the last_action already says it, or when the thread is kept (counts only); never write "nothing new" or that content is not visible. Plain words, no em-dash, no advice.
@@ -690,12 +714,22 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
             out["skipped"].append({"id": row["id"], "why": "the date rule closes it"})
         elif v["verdict"] in PROPOSING:
             why = f"duplicate of {rec['of']}: {v['why']}" if v["verdict"] == "duplicate" else v["why"]
+            # A "done" read across the row's other threads (other_threads)
+            # is its own signal: the owner's record with it, not the one
+            # with a reading of the row's own thread, decides whether it
+            # may ever close without asking (closure_policy).
+            there = v["verdict"] == "done" and bool(by_ref[v["ref"]].get("other_threads"))
+            latest = (by_ref[v["ref"]].get("thread") or {}).get("latest") or ""
+            if there:
+                latest = max(latest, str((_ledger.elsewhere(row) or {}).get("at") or ""))
             res = {"action": "dry-run"} if dry_run else propose(
-                row["id"], signal=PROPOSING[v["verdict"]],
+                row["id"], signal=ELSEWHERE_SIGNAL if there else PROPOSING[v["verdict"]],
                 note=why, evidence={"thread": rec.get("thread") or row.get("conversation_id") or "",
                                     "group": group["label"],
-                                    **({"of": rec["of"]} if rec.get("of") else {})},
-                evidence_ts=(by_ref[v["ref"]].get("thread") or {}).get("latest") or "")
+                                    **({"of": rec["of"]} if rec.get("of") else {}),
+                                    **({"elsewhere": (_ledger.elsewhere(row) or {}).get("conversation_ids")}
+                                       if there else {})},
+                evidence_ts=latest)
             rec["proposal"] = res.get("action")
             if res.get("action") in ("proposed", "dry-run"):
                 out["proposed"].append({"id": row["id"], "verdict": v["verdict"], "why": why})

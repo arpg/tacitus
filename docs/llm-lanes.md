@@ -2091,7 +2091,10 @@ The pass, at 01:30 (owner cron):
    yet (up to 120 threads a night). A row with no conversation id gets
    up to three candidate threads from the record index, matched on the
    row's own distinctive words plus its correspondent as a sender. The
-   index is a local file; nothing searches the mailbox.
+   index is a local file; nothing searches the mailbox. A reply row the
+   owner may have answered in another thread (its `elsewhere` record,
+   which the closure scrubber writes from his Sent Items) gets his
+   messages in those threads read too.
 2. **Code groups the rows by project.** A row in no project is placed
    in the one active project its words name clearly
    (`project_store.match`, a score of 3 with the runner-up 2 behind) and
@@ -2111,7 +2114,11 @@ The pass, at 01:30 (owner cron):
 4. **One tool-less Claude call per group** (the `reconcile` model in
    `ea-config.json`, default Opus) sees each row's title, type, dates,
    last action and notes, and its thread as a list of dated gists and
-   asks, or its candidate threads by ref. A kept thread shows counts and
+   asks, or its candidate threads by ref. A row with an `elsewhere`
+   record also shows those threads (`other_threads`), read with its own
+   as one exchange in time order: `done` only when the owner's later
+   message there answers the whole ask, else `open` with a note naming
+   the point left. A kept thread shows counts and
    dates only. It answers per row: `open`, `done` or `duplicate` (with
    the other row), the candidate that is the row's thread, and one line
    on what the mail shows that the last action does not. A ref it
@@ -2119,7 +2126,9 @@ The pass, at 01:30 (owner cron):
    candidates, a done without a why: dropped.
 5. **Code writes what the policy allows.** `done` and `duplicate` are
    close PROPOSALS (`closure.propose`, signals `llm:reconcile` and
-   `llm:reconcile-duplicate`): the row stays open, the morning
+   `llm:reconcile-duplicate`; a `done` read across other threads is
+   `llm:reconcile-elsewhere`, which proposes until the owner's record with
+   it earns the quiet tier): the row stays open, the morning
    briefing's "Looks done?" line and the DM card carry it, one click
    closes; a row the user kept open is skipped (closure's veto). A note
    is appended to `last_action` with the date and `(reconcile)`. A
