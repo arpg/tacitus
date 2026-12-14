@@ -1,4 +1,4 @@
-"""The web app's layout rules, checked by geometry (tests/test_webui_no_overlap.py,
+"""The web app's layout rules, checked by geometry (tests/test_webui_no_overlap*.py,
 tests/test_webui_popovers.py): what a person sees as a collision, as a
 class, at every window size the app meets.
 
@@ -40,7 +40,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
-from webui_browser import FAKE_VIEWPORT, first_drawn, settled, wait_for  # noqa: E402
+from webui_browser import FAKE_VIEWPORT, echoed, first_drawn, settled, wait_for  # noqa: E402
 
 # (width, height, how): a computer's window, a phone's screen (touch), or a
 # phone with its keyboard up (touch; the third number is the height the
@@ -49,6 +49,10 @@ DESKTOP = [(1187, 857), (1440, 900), (1024, 700), (1280, 600)]
 PHONES = [(382, 678), (594, 820), (669, 380), (867, 587), (951, 585)]  # the foldable open on its side, as an app and in Safari
 KEYBOARD = [(951, 400, 230), (867, 587, 241), (669, 380, 220), (382, 678, 306), (382, 678, 400), (594, 820, 420)]
 SIZES = [(w, h, 0) for w, h in DESKTOP] + [(w, h, 0) for w, h in PHONES] + list(KEYBOARD)
+# The grid by area for every_state, a file of its own each (tests/test_webui_no_overlap.py and its _short, _phones and
+# _keyboard siblings), so no file nears the wall's soft limit; together they are SIZES, each size once.
+AREAS = {"windows": [(1187, 857, 0), (1440, 900, 0)], "short windows": [(1024, 700, 0), (1280, 600, 0)],
+         "phones": [(w, h, 0) for w, h in PHONES], "keyboard": list(KEYBOARD)}
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
 
 LONG_PROJECT = "A project whose name runs on well past what any chip at the top can hold"
@@ -177,12 +181,18 @@ def talk(page) -> None:
 
 
 def keyboard_up(page, size, field="#text") -> None:
-    """The keyboard comes up for `field`: the window shrinks with it, as on iOS 27."""
+    """The keyboard comes up for `field`, a field a person can see and tap:
+    the window shrinks with it, as on iOS 27. A state with no such field
+    fails here (the app counts a field focused in the last second as still
+    focused, so the field before it would otherwise stand in)."""
+    from playwright.sync_api import expect
     w, _h, kb = size
+    expect(page.locator(field)).to_be_visible()
     page.focus(field)
     page.set_viewport_size({"width": w, "height": kb})
     page.evaluate(f"__vv.height = {kb}; __vv.dispatchEvent(new Event('resize'))")
     wait_for(lambda: "kb" in page.evaluate("document.body.className").split())  # a pane's field takes the pane whole too
+    expect(page.locator(field)).to_be_focused()
     settled(page)
 
 
@@ -212,6 +222,192 @@ def reset(page) -> None:
         closeStrip(); }""")
     page.mouse.move(1, 1)
     settled(page)
+
+
+# -- the states a person reaches ----------------------------------------------
+
+def states(page, stub, size):
+    """(name, a step that reaches it) for each state the size can show (every_state)."""
+    import webui_stub_server as W
+    w, h, kb = size
+    long_room = room_of(stub, LONG_PROJECT)
+    long_topic = next(m["thread_key"] for m in stub.messages if m["text"] == LONG_TITLE)
+    notes = next(m["thread_key"] for m in stub.messages if m["text"] == LONG_ASK)
+    wide, hover = w >= 900 and not touch(size), not touch(size)
+
+    def home():
+        go(page, "#/home")
+
+    def hovered():
+        main_talk()
+        page.hover("#channel-list .chip.room >> nth=0")
+
+    def main_talk():
+        go(page, f"#/{W.MAIN}")
+        talk(page)
+
+    def long_title():
+        go(page, f"#/{W.MAIN}/{long_topic}")
+        talk(page)
+
+    def project_long():
+        go(page, f"#/{long_room}")
+        talk(page)
+
+    def notes_half():
+        go(page, f"#/{W.ROOM}/{notes}")
+        talk(page)
+        page.wait_for_selector("#messages .msg >> nth=1")
+        page.evaluate("(b => { b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })($('messages'))")
+
+    def project():
+        go(page, f"#/{W.ROOM}")
+        talk(page)
+        page.wait_for_selector("#messages .trow")
+
+    long_woke = next(m["thread_key"] for m in stub.messages if m["text"] == LONG_ASK + " for the long project")
+
+    def from_everything():
+        go(page, "#/home")
+        go(page, f"#/{long_room}/{long_woke}")
+        talk(page)
+        page.wait_for_selector("#thread-proj:not([hidden])")
+
+    def active_now():  # where the screen shows it (not under 480px tall)
+        main_talk()
+        if page.evaluate("Boolean($('act-all')) && getComputedStyle($('active')).display !== 'none'"):
+            page.click("#act-all")
+            page.wait_for_selector("#act-all[aria-pressed='true']")
+
+    def search():
+        project()
+        page.click("#talk-find")
+        page.fill("#talk-q", "week 1")
+        page.wait_for_selector("#messages .trow")
+
+    def tag():
+        main_talk()
+        page.click("#tag")
+        page.wait_for_selector("#tag-box .sheet-item")
+
+    def more():
+        main_talk()
+        page.click("#all-rooms")
+        page.wait_for_selector("#explorer[open] .ex-row")
+
+    def more_found():
+        more()
+        page.fill("#ex-q", "project 1")
+        page.wait_for_selector("#explorer[open] .ex-row")
+
+    def colour():
+        main_talk()
+        page.locator("#channel-list .chip.room >> nth=0").click(button="right")
+        page.wait_for_selector("#room-menu[open] .swatches")
+
+    def to_read():
+        home()
+        page.click(".h-read-menu")  # on its folded line, under the action list
+        page.wait_for_selector("#room-menu[open]")
+
+    def item():  # an item's thread on the right (on a phone, the whole screen)
+        go(page, "#/item/reply%3Aresponse-r2")
+        page.wait_for_selector("#item .i-ctx[data-item='reply:response-r2'] [data-part='brief'] p")
+
+    def item_half():
+        item()
+        page.evaluate("(b => { b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })($('item-body'))")
+
+    def folds_open():  # every part under the list unfolded
+        home()
+        page.evaluate("document.querySelectorAll('.h-page details.h-card').forEach((d) => { d.open = true; })")
+
+    def settings(sub=None):
+        def step():
+            main_talk()
+            page.click("#open-settings")
+            page.wait_for_selector("#settings[open]")
+            if sub:
+                page.click(f"#go-{sub}")
+                page.wait_for_selector(f"#settings[data-page='{sub}']")
+        return step
+
+    def find():
+        main_talk()
+        page.click("#search-open")
+        page.fill("#find-q", "project")
+        page.wait_for_selector("#find-list .f-row")
+
+    def offer():
+        main_talk()
+        page.fill("#text", "Where does the example project stand?")
+        page.press("#text", "Enter")
+        m = wait_for(lambda: next(x for x in stub.messages if x["text"] == "Where does the example project stand?"))
+        go(page, f"#/{W.MAIN}/{m['thread_key']}")
+        echoed(page, stub, "Where does the example project stand?")
+        page.wait_for_selector("#messages .suggest")
+
+    def strip():
+        notes_half()
+        page.hover("#messages .msg >> nth=0")
+        page.click("#messages .msg >> nth=0 >> .msg-act")
+        page.wait_for_selector("#msg-strip")
+
+    def keyed(step, field="#text"):
+        def go():
+            step()
+            keyboard_up(page, size, field)
+        return go
+
+    if kb:
+        return [("conversation", keyed(main_talk)), ("a project's thread from everything", keyed(from_everything)),
+                ("long title", keyed(long_title)),
+                ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
+                ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag)),
+                ("the project explorer", keyed(more, "#ex-q")), ("an item's thread", keyed(item, "#item-text"))]
+    states = [("home", home), ("conversation", main_talk), ("long title", long_title),
+              ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
+              ("a project's thread from everything", from_everything), ("active now, narrowed", active_now),
+              ("search in a conversation", search), ("project tag", tag),
+              ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
+              ("settings", settings()), ("settings: notifications", settings("notify")),
+              ("settings: home", settings("home")), ("settings: models", settings("routing")),
+              ("settings: transcripts", settings("transcripts")), ("find", find),
+              ("an item's thread", item), ("an item's thread halfway", item_half), ("the parts under the list unfolded", folds_open)]
+    if hover:
+        states += [("a colour hovered", hovered), ("message options", strip)]
+    states.append(("the move offer", offer))  # last: its topic becomes the newest
+    return states
+
+
+def one_list_sources(tz=""):
+    """The edge data's sources as one list reads them (WebFrontend.one_list,
+    on wherever Home runs): an opened item takes a note, so it has its box."""
+    import webui_stub_server as W
+    got = F.sources("normal", dm=W.DM, main=W.MAIN)
+    got.one_list = True
+    return got
+
+
+def every_state(app, size) -> tuple[list[str], list]:
+    """At `size`, on the edge data with every Settings page there: each of
+    `states` reached in turn from the last, every popover closed first, and
+    with the keyboard up the screen given back to it whole. The breaks of
+    RULES, each named by its state, and the page's errors."""
+    page, stub, errors = open_app(app, size, settings=True, push=True, home_src=one_list_sources,
+                                  transcripts={"folders": [{"path": "~/Documents/Zoom", "problem": ""}], "auto_import": False})
+    found = []
+    for name, step in states(page, stub, size):
+        reset(page)
+        if size[2]:
+            page.set_viewport_size({"width": size[0], "height": size[1]})
+            page.evaluate(f"document.activeElement.blur(); __vv.height = {size[1]}; __vv.dispatchEvent(new Event('resize'))")
+        try:
+            step()
+        except AssertionError as e:  # the state a step could not reach, by name
+            raise AssertionError(f"[{name}] at {size_id(size)}: {e}") from e
+        found += [f"[{name}] {v}" for v in violations(page)]
+    return found, errors
 
 
 # -- the rules, in the page -------------------------------------------------

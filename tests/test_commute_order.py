@@ -434,7 +434,7 @@ def _body(name: str) -> str:
 
 def test_the_bot_routes_a_commute_order_to_code_before_any_turn():
     on_message = BOT_SRC[BOT_SRC.index("\ndef on_message("):]
-    kept = on_message.index("_keep_owner_words(ts, text, msg.raw)")
+    kept = on_message.index("_keep_owner_words(ts, text, msg.raw, files=bool(msg.files))")
     routed = on_message.index("if _commute_order_in(channel, thread_ts, ts, text):")
     dispatched = on_message.index("target=handle_message_async")
     assert kept < routed < dispatched

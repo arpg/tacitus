@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -145,8 +146,9 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     expect(head).to_have_attribute("aria-current", "true")  # the row marked; the item in its thread on the right
     block = page.locator("#item")
     brief = block.locator(".h-brief")
-    # under its head ("Reply owed", the subject, "From Alex Kim · Waiting 4 days"): nothing the head says again
-    expect(brief.locator("p")).to_have_text(["Sign the data access form and send it back.",
+    # under its head ("Reply owed", "Waiting 4 days", the subject): who wrote, and nothing the head says again
+    expect(page.locator("#item-meta .h-reason")).to_have_text("Waiting 4 days")
+    expect(brief.locator("p")).to_have_text(["A reply you owe Alex Kim.", "Sign the data access form and send it back.",
                                              "This needs a form filled in, not just a reply. Ask Tacitus to start it."])
     expect(brief.locator("li")).to_have_text(["You last wrote on it 5 days ago."])
     choices = block.locator(".h-choices button")
@@ -194,6 +196,39 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     settled(page)
     wait_for(lambda: stub.deeper_posts, equals=[ref])  # a request's card is the item: no deeper briefing beside it
     wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)  # Home never sends
+    assert not errors, errors
+
+
+def test_an_opened_items_head_says_its_reason_as_its_row_does(app):
+    """On a phone the item takes the screen, so its head says the reason its
+    row gives, after its label and in place of the urgency word: the day
+    it is due, or how long a reply has waited. The briefing under it says
+    who wrote and leaves out that day. From a bot that sends no reason (one
+    from before), the head keeps the urgency word and shows no reason."""
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app, **PHONE)
+    meta = page.locator("#item-meta")
+    todo = opened(page, "item:deadline-w1")
+    expect(meta.locator(".h-label")).to_have_text("To do")
+    expect(meta.locator(".h-reason")).to_have_text("Due tomorrow")
+    expect(meta.locator(".req-flag")).to_have_count(0)
+    expect(todo.locator(".h-deeper .text")).to_contain_text("The thread has three messages.")
+    expect(todo.locator(".h-deeper .text")).not_to_contain_text("It is due")
+    reply = opened(page, "reply:response-r2")
+    expect(meta.locator(".h-reason")).to_have_text("Waiting 4 days")
+    expect(reply.locator(".h-brief p").first).to_have_text("A reply you owe Alex Kim.")
+    # a bot from before: no reason on the row or in the item's read
+    ref = "item:deadline-w1"
+    old = stub.real_payload()
+    for it in old["left"]:
+        it.pop("why", None)
+        it.pop("why_kind", None)
+    stub.items[ref] = {k: v for k, v in stub.real.item(ref).items() if k not in ("why", "why_kind")}
+    stub.set_home(old)
+    expect(row_of(page, ref).locator(".h-reason")).to_have_text("To do")  # the row falls back to its label
+    opened(page, ref)
+    expect(meta.locator(".req-flag")).to_have_text("Soon")
+    expect(meta.locator(".h-reason")).to_have_count(0)
     assert not errors, errors
 
 
@@ -259,6 +294,7 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     ref = "item:deadline-w1"
     todo = opened(page, ref)
     stub.act_gate.clear()  # Home is read again, without the item, before the bot's answer comes
+    pressed = time.time()  # the bot's 30-second window starts at the press, and runs while its answer is held
     todo.get_by_role("button", name="Done", exact=True).click()
     expect(todo.locator(".h-note")).to_have_text("Working...")
     expect(page.locator(".h-list-head h2")).to_have_text("5 things.")
@@ -269,8 +305,9 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     expect(page.locator(".h-main .h-items > li")).to_have_count(6)  # its line keeps its place while Undo lasts
     expect(row_of(page, ref)).to_have_class(re.compile(r"\bh-gone\b"))  # off the list at once: its line and Undo
     left = todo.locator(".h-undo .h-quiet")
-    expect(left).to_have_text(re.compile(r"^(29|30) seconds to undo$"))
-    expect(left).to_have_text(re.compile(r"^(27|28) seconds to undo$"))  # it counts down
+    secs = lambda: int(re.fullmatch(r"(\d+) seconds to undo", left.inner_text()).group(1))  # noqa: E731
+    first = wait_for(lambda: (lambda n: n if 29 - (time.time() - pressed) <= n <= 30 else None)(secs()))  # what is left of it
+    wait_for(lambda: secs() < first)  # it counts down
     todo.get_by_role("button", name="Undo").click()
     wait_for(lambda: len(stub.undos) == 1)
     expect(todo.locator(".h-note")).to_have_text("Undone. It is back on your list.")

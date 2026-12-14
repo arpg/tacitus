@@ -7,6 +7,8 @@ assistant's messages, Ask <assistant>, the composer, the empty notes, and
 a "Powered by" line when the product has a name of its own. The browser
 keeps the last names, so the next start shows them before the bot answers.
 With no brand from the bot, the app shows the engine's names as before.
+The service worker's refusal page says the product's name too, which a
+page of the signed app tells the worker.
 
 The browser fixtures are in tests/webui_browser.py. Made-up names only.
 """
@@ -14,9 +16,13 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from webui_browser import app, browser, first_drawn, settled, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import (  # noqa: E402,F401
+    WEBUI, _worker_state, app, browser, first_drawn, settled, stub_factory, wait_for,
+)
 import webui_stub_server as W  # noqa: E402
 
 MARLOW = {"product": "Marlow", "assistant": "Marlow", "engine": "Tacitus",
@@ -88,4 +94,26 @@ def test_without_a_brand_the_app_keeps_the_engine_s_names(app):
     expect(page.locator("a.brand span")).to_have_text("Tacitus")
     expect(page.locator("#powered-by")).to_be_hidden()
     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "manifest.webmanifest")
+    assert not errors, errors
+
+
+def test_the_refusal_page_names_the_product(app):
+    """A file the bot did not sign stops the app on a page the service
+    worker writes itself (bundle.js, refusal). It says the product's name:
+    each start of the signed app tells the worker the name /api/me gave,
+    and the worker keeps it beside the trusted manifest."""
+    pytest.importorskip("cryptography")
+    from playwright.sync_api import expect
+    page, stub, errors = app(sign=True, setup=_branded)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    wait_for(lambda: _worker_state(page, "trusted"), 15)
+    page.reload()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    wait_for(lambda: _worker_state(page, "product"), 15, equals="Marlow")
+    stub.files_served["app.js"] = (WEBUI / "app.js").read_bytes() + b"\n// changed\n"
+    page.reload()
+    expect(page.locator("h1")).to_have_text("Marlow stopped", timeout=15000)
+    expect(page).to_have_title("Marlow stopped")
+    expect(page.locator("body")).to_contain_text("not the one your Marlow signed: app.js does not match it")
+    expect(page.locator("body")).not_to_contain_text("Tacitus")
     assert not errors, errors
