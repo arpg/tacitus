@@ -892,7 +892,21 @@ sets `EA_ROOM_PROJECT` for the turn; `ledger.py add` and `update` read it,
 and so does a work case opened or given a row there: its rows go under the
 room's project, each link one `project` event in the case's history,
 unless the case is already under another project).
-The nightly reconcile links rows by the same test. A work case (a
+The nightly reconcile links rows by the same test, and a row gets its
+project soon after it is made too (`project_intake.py`, after each
+preprocessor run and at the end of the nightly reconcile, over the core
+rows of the last four days, closed ones included): that test where it
+speaks, else the tagger's call when it is also the top project by word
+similarity (TF-IDF of the row's mail record against each project's name,
+aliases, summary, journal, filed messages and firmly linked rows, cosine
+0.1), else no project. Such a link is a guess, an annotation only: it
+shows where a project tag shows, while the closure signal on a project's
+people, the merge scan and This week read only the firm links
+(`project_store.firm_links`), the words never learn from a guess, and the
+nightly placement makes a guess firm only by making the same link it
+always made. Every link writes one `linked` ledger event with its actor
+and its source (owner, assistant, reconcile, intake); the owner's or the
+assistant's link replaces a guess. A work case (a
 letter in `letters.py`, a review, a form or a report in `cases.py`;
 `case_surface.py` builds what shows, `letter_surface.py` is the letters'
 layer over it) is one item in all of this: the preprocessor takes its
@@ -4227,6 +4241,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
 | `preprocessor/preprocess.py` | Zero-token briefing generation from mail/calendar/Slack; the sent-reply index (same thread, recipient+subject, and recipient alone: mail to the sender in another thread after theirs sets `wrote_to_since` on the open item, which the afternoon update holds out of "since this morning") |
+| `preprocessor/project_intake.py` | The project link at intake (docs/llm-lanes.md 2.19): after each preprocessor run and at the end of the nightly reconcile, the core rows of the last four days with no link and no loose mark get today's placement, else the tagger's call when it is the top project by word similarity (`Words`, cosine 0.1), else none; each link a guess (`project_store.guessed_links`) with its `linked` event; code only, no model call; `"project_link": "off"` in remote-llm.json turns it off |
 | `preprocessor/letters_work.py` | The work on a letter case (`docs/ea/letters.md`) over the `letters.py` store: the owner's first decision (`decide`: yes, ask only for what the request did not include, or a decline with its reply brief; every answer needs the owner's words), the request's files saved as materials, the email-author brief (materials, earlier letters, the owner's points; unsupported facts and ratings become questions), one copy per destination checked for any other destination's name, the PDF on the letterhead or plain, approval, and the submission steps by method. `answer()` is the Action requests buttons' handler in the owner's process: store only, then at most one EA turn. No output carries a letter's text; a case kept from hosted models gets no content verb |
 | `preprocessor/autonomy_tiers.py` | A task's autonomy tier: `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. The tiers are the owner's (`<private_dir>/autonomy-tiers.json`, adopted from the copy on the first owner read); `~/.ea/config/autonomy-tiers.json` is the copy the resident reads, rewritten by the owner after each change and kept in step after chat turns. From any process but the owner's a promotion is staged (`owner_staged.py`) and applied after the turn on the user's own words |
 | `preprocessor/brand.py` | The names a person meets (docs/brand.md): product, assistant, engine, tagline, home page, each checked, a refused or missing one falling back to `config/brand.json` key by key. An owner process reads `<private_dir>/brand.json`; any other reads the copy `~/.ea/config/brand.json`, which the bot rewrites at start and after chat turns (`sync_view`); `EA_BRAND_FILE` names a file for install time and tests |

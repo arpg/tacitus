@@ -255,9 +255,16 @@ def test_why_is_this_here_and_the_move_that_sticks(store):
     c = conn_of(store)
     assert [r[0] for r in c.execute("SELECT project_id FROM project_ledger WHERE ledger_id=?",
                                     (ROW_A[0],))] == ["tern-geo"]
-    ev = c.execute("SELECT kind, evidence, note FROM ledger_events WHERE entry_id=? AND kind != 'add'",
+    ev = c.execute("SELECT kind, evidence, note FROM ledger_events WHERE entry_id=? AND kind = 'placed'",
                    (ROW_A[0],)).fetchone()
     assert ev["kind"] == "placed" and json.loads(ev["evidence"])["to"] == "tern-geo"
+    # each link is recorded with who made it: the link-ledger, then the move
+    # with the owner's words
+    linked = [json.loads(r[0]) for r in c.execute(
+        "SELECT evidence FROM ledger_events WHERE entry_id=? AND kind = 'linked' ORDER BY seq",
+        (ROW_A[0],))]
+    assert [(x["project"], x["source"]) for x in linked][-1] == ("tern-geo", "owner")
+    assert [x["project"] for x in linked] == ["orca-bid", "tern-geo"]
     assert "this belongs in the Tern room" in c.execute(
         "SELECT text FROM project_events WHERE project_id='tern-geo'").fetchone()[0]
     # none: no room gets it, whatever its words say

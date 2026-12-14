@@ -82,6 +82,12 @@ about and who is in it".
   follow the link (with `none`, no room gets the row). When the cause is a project's
   words (a generic name, a loose alias), say so, and offer to change the
   name (`pending-rename.json`, above) or the aliases (`update-project`).
+- A new row can get its project in code soon after it is made: today's
+  placement, or the mail sorter's call when the row's words agree. That
+  link is a guess. `placement` says so. A guess only shows the project;
+  it is never a reason to close, merge or rank a row. When the user says
+  a guess is wrong, use `move-ledger` with `--quote` and his words: the
+  move then counts as his, and the code never overwrites it.
 - Aliases place mail in a project's room and link ledger rows to it.
   Write a name, an acronym or a phrase as it is written (`Northwind`,
   `ORION`, `foundation repair`). One lowercase word (`foundation`) is a

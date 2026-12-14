@@ -19,8 +19,10 @@ composes each thread into a brief, and Claude judges the briefs.
     2. Code groups the rows by project (project_store), linking an
        unlinked row to its project: the mail tagger's call on the row's
        mail when the row's words show a trace of it, or, with no call,
-       the one project the words name. The rest form a loose bucket,
-       chunked.
+       the one project the words name. A row whose link is the intake
+       rule's guess (project_intake.py) is placed the same way; where
+       nothing places it, it keeps its guess and joins that group. The
+       rest form a loose bucket, chunked.
     3. A group none of whose rows changed since it was last judged is
        skipped (row_changed: no ledger event but this lane's own, no new
        mail or sent mail on its thread, no date passed); a row judged
@@ -43,6 +45,9 @@ composes each thread into a brief, and Claude judges the briefs.
        `conversation_id` when the row's own reply cannot close it
        (ledger.closes_on_reply), else into metadata only; a row the
        words place in a project is linked there and the thread filed.
+    6. Last, the project link at intake (project_intake.run) places the
+       rows made in its window that still have no project, closed ones
+       too.
 
 With the remote model down the night is skipped and the health line
 says so. Nothing here is urgent, and a hosted reader would move the
@@ -379,8 +384,10 @@ def place_row(row: dict, conn, projects: dict[str, dict] | None = None,
 
 
 def link_row(conn, project_id: str, ledger_id: str) -> None:
-    conn.execute("INSERT OR IGNORE INTO project_ledger (project_id, ledger_id) VALUES (?, ?)",
-                 (project_id, ledger_id))
+    """The nightly placement's link, with its `linked` event
+    (project_store.link_ledger, source `reconcile`)."""
+    import project_store
+    project_store.link_ledger(conn, project_id, ledger_id, actor=ACTOR, source="reconcile")
     conn.commit()
 
 
@@ -398,19 +405,33 @@ def groups(rows: list[dict], conn, *, only: str = "", link=None,
     """[{label, project, name, people, rows}], and the rows this pass
     linked to a project ([{id, project}]). An unlinked row the words
     place is linked here (do-and-tell); the rest go to the loose
-    bucket in chunks."""
+    bucket in chunks.
+
+    A row whose link is the intake rule's guess (project_intake.py) is
+    placed as an unlinked row is: where today's placement names a
+    project, that link is made (the guess's own project makes the guess
+    firm; another replaces it), so the firm links stay the ones this pass
+    always made. Where it names none, the row keeps its guess and joins
+    that project's group, a guess still (the group's `guessed` ids: no
+    thread is filed to a project on a guess)."""
+    import project_store
     projects, links = project_map(conn)
     votes = votes if votes is not None else tagger_votes(projects)
+    guessed = project_store.guessed_links(conn)
     linked = []
     by_project: dict[str, list[dict]] = {}
     loose: list[dict] = []
+    still: set[str] = set()
     for row in rows:
         pid = links.get(row["id"]) or ""
-        if not pid:
-            pid = place_row(row, conn, projects, votes)
-            if pid:
-                (link or link_row)(conn, pid, row["id"])
-                linked.append({"id": row["id"], "project": pid})
+        if not pid or (row["id"], pid) in guessed:
+            placed = place_row(row, conn, projects, votes)
+            if placed:
+                (link or link_row)(conn, placed, row["id"])
+                linked.append({"id": row["id"], "project": placed})
+                pid = placed
+            elif pid:
+                still.add(row["id"])
         if pid:
             by_project.setdefault(pid, []).append(row)
         else:
@@ -420,9 +441,10 @@ def groups(rows: list[dict], conn, *, only: str = "", link=None,
         if only and pid != only:
             continue
         for i in range(0, len(prow), GROUP_CAP):
+            part = prow[i:i + GROUP_CAP]
             out.append({"label": pid if i == 0 else f"{pid}#{i // GROUP_CAP + 1}", "project": pid,
                         "name": projects[pid]["name"], "people": projects[pid]["people"],
-                        "rows": prow[i:i + GROUP_CAP]})
+                        "rows": part, "guessed": {r["id"] for r in part} & still})
     if not only:
         loose.sort(key=lambda r: (r.get("from_email") or "", r.get("id") or ""))
         for i in range(0, len(loose), GROUP_CAP):
@@ -719,7 +741,8 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
                 if not dry_run:
                     if not _ledger.closes_on_reply(row):
                         set_conv(row["id"], conv)
-                    if group.get("project") and store_conn is not None:
+                    if group.get("project") and store_conn is not None \
+                            and row["id"] not in (group.get("guessed") or ()):
                         file_thread(store_conn, group["project"], threads[v["thread"]],
                                     by_ref[v["ref"]].get("title") or "")
                         out["filed"] += 1
@@ -967,15 +990,22 @@ def reader_up(cfg: dict | None = None, chat=None, sleep=None) -> bool:
     return False
 
 
+def _intake_pass(**kw) -> dict | None:
+    import project_intake
+    return project_intake.after_run(**kw)
+
+
 def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
         rows: list[dict] | None = None, judge=None, sync=None, ping=None,
         store_conn=None, index=None, user: set[str] | None = None, brief_of=None,
-        events=None, own_sent: dict | None = None) -> dict:
+        events=None, own_sent: dict | None = None, intake=None) -> dict:
     """The night's pass. Returns the run record (counts, never text). A
     group none of whose rows changed since its last reconcile (row_changed)
     makes no model call and is counted as unchanged; `events` and
     `own_sent` stand in for the ledger's events and the mail tick's record
-    of the user's sends."""
+    of the user's sends. Last, the project link at intake places the rows
+    made in its window that have no project (`intake` stands in for it);
+    its links join the record's `linked` with `"by": "intake"`."""
     import mail_privacy
     now = now or _now()
     t0 = time.monotonic()
@@ -991,7 +1021,9 @@ def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
     index = index if index is not None else mail_privacy.load_index()
     user = user if user is not None else mail_privacy._user_addresses()
     conn = store_conn if store_conn is not None else _store_conn()
-    grp, linked = groups(rows, conn, only=only, link=(lambda *a: None) if dry_run else None)
+    votes = tagger_votes(project_map(conn)[0])
+    grp, linked = groups(rows, conn, only=only, link=(lambda *a: None) if dry_run else None,
+                         votes=votes)
     df = doc_freq(rows)
     table = thread_table(index, now=now, user=user)
     judge = judge or _hosted_judge
@@ -1034,6 +1066,12 @@ def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
                 save_state(st, now)
             except Exception as e:
                 print(f"ledger_reconcile: state not saved: {str(e)[:160]}", file=sys.stderr)
+    if not dry_run and not only:
+        # The project link at intake over the rows made in the last days,
+        # closed ones too: a row made and closed between two nights is
+        # placed as well (a guess, annotation only).
+        got = (intake or _intake_pass)(conn=conn, now=now, votes=votes, index=index) or {}
+        rec["linked"].extend({**x, "by": "intake"} for x in got.get("linked") or [])
     rec["seconds"] = round(time.monotonic() - t0, 1)
     remote_llm.append(RUNS, rec)
     return rec

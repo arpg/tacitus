@@ -2042,6 +2042,9 @@ def build_project_index(open_entries: list[dict],
     ledger.guarded_connect, so a database the guard refuses
     (ledger.UnsafeDatabase) degrades the same way, and a missing one is
     never created.
+
+    The links are the firm ones (project_store.firm_links): the intake
+    rule's guess shows a project and closes nothing.
     """
     open_ids = {e.get("id") for e in open_entries or [] if e.get("id")}
     if not open_ids:
@@ -2050,8 +2053,8 @@ def build_project_index(open_entries: list[dict],
     try:
         conn = ledger_mod.guarded_connect(path, timeout=10, read_only=True)
         try:
-            links = list(conn.execute(
-                "SELECT project_id, ledger_id FROM project_ledger"))
+            import project_store
+            links = project_store.firm_links(conn)
             people = list(conn.execute(
                 "SELECT project_id, email FROM project_people"))
         finally:
