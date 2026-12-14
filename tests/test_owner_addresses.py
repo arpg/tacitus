@@ -82,8 +82,8 @@ def _calendar_people_me(monkeypatch) -> set[str]:
     monkeypatch.setattr(graph_client, "graph_get_all", lambda path, params=None: [event])
     monkeypatch.setattr(calendar_people.LiveCalendars, "accounts", lambda self: [])
     start = datetime(2030, 3, 1, tzinfo=timezone.utc)
-    events, read, unread = calendar_people.LiveCalendars().read(start, start + timedelta(days=7))
-    assert read == ["outlook"] and unread == []
+    events, read, unread, errors = calendar_people.LiveCalendars().read(start, start + timedelta(days=7))
+    assert read == ["outlook"] and unread == [] and errors == {}
     (ev,) = events
     return set(everyone) - set(ev["others"])
 
