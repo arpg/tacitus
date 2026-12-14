@@ -7916,9 +7916,10 @@ def on_message(msg: "_chat.InboundMessage"):
     # a staged privacy or tier change, a close on his word or a letter
     # decision may quote (owner_staged.py, owner_words.py). A tap's fixed
     # text holds none; a pasted return block is his instruction, not his
-    # words. Never a reason to drop the message.
+    # words; a file's name is never his words. Never a reason to drop the
+    # message.
     try:
-        kept = _keep_owner_words(ts, text, msg.raw)
+        kept = _keep_owner_words(ts, text, msg.raw, files=bool(msg.files))
         if kept.get("kind") == "order":
             user_msg = ORDER_NOTE + "\n\n" + user_msg
         elif kept.get("handoff"):

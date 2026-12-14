@@ -497,8 +497,8 @@ def test_the_bot_keeps_the_typed_words_and_applies_after_every_turn():
     on_message = src[src.index("def on_message("):]
     on_message = on_message[:on_message.index("\n@app.")]
     # the words he typed (owner_words: none of a tap's text, none of a pasted block)
-    assert "_keep_owner_words(ts, text, msg.raw)" in on_message
-    assert on_message.index("_keep_owner_words(ts, text, msg.raw)") < on_message.index("target=handle_message_async")
+    assert "_keep_owner_words(ts, text, msg.raw, files=bool(msg.files))" in on_message
+    assert on_message.index("_keep_owner_words(ts, text, msg.raw, files=bool(msg.files))") < on_message.index("target=handle_message_async")
     keep = src[src.index("def _keep_owner_words("):]
     assert "_owner_staged.remember(ts, words, started=" in keep[:keep.index("\ndef ")]
     turn = src[src.index("def handle_message_async("):]
