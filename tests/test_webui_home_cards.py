@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -293,6 +294,7 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     ref = "item:deadline-w1"
     todo = opened(page, ref)
     stub.act_gate.clear()  # Home is read again, without the item, before the bot's answer comes
+    pressed = time.time()  # the bot's 30-second window starts at the press, and runs while its answer is held
     todo.get_by_role("button", name="Done", exact=True).click()
     expect(todo.locator(".h-note")).to_have_text("Working...")
     expect(page.locator(".h-list-head h2")).to_have_text("5 things.")
@@ -303,8 +305,9 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     expect(page.locator(".h-main .h-items > li")).to_have_count(6)  # its line keeps its place while Undo lasts
     expect(row_of(page, ref)).to_have_class(re.compile(r"\bh-gone\b"))  # off the list at once: its line and Undo
     left = todo.locator(".h-undo .h-quiet")
-    expect(left).to_have_text(re.compile(r"^(29|30) seconds to undo$"))
-    expect(left).to_have_text(re.compile(r"^(27|28) seconds to undo$"))  # it counts down
+    secs = lambda: int(re.fullmatch(r"(\d+) seconds to undo", left.inner_text()).group(1))  # noqa: E731
+    first = wait_for(lambda: (lambda n: n if 29 - (time.time() - pressed) <= n <= 30 else None)(secs()))  # what is left of it
+    wait_for(lambda: secs() < first)  # it counts down
     todo.get_by_role("button", name="Undo").click()
     wait_for(lambda: len(stub.undos) == 1)
     expect(todo.locator(".h-note")).to_have_text("Undone. It is back on your list.")
