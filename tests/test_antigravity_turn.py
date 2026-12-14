@@ -222,11 +222,19 @@ def test_a_pass_lasts_a_day_and_one_binary_and_a_failure_ten_minutes():
     assert sandbox_proof.state(good, now=t + sandbox_proof.PASS_TTL_S + 1, current_binary="/x/agy:10:5") == "probe"
     assert sandbox_proof.state(good, now=t + 60, current_binary="/x/agy:11:6") == "probe"
     assert sandbox_proof.state(good, now=t + 60, current_binary="") == "pass"   # the owner cannot see it
+    assert sandbox_proof.state(good, now=t + 60, current_binary="missing") == "probe"   # agy was removed
     assert sandbox_proof.state(good, now=t - 60) == "probe"                     # a record from the future
     bad = {"ok": False, "at": t}
     assert sandbox_proof.state(bad, now=t + 60) == "fail"
     assert sandbox_proof.state(bad, now=t + sandbox_proof.RETRY_S + 1) == "probe"
     assert sandbox_proof.state(None) == "probe"
+
+
+def test_binary_tells_a_missing_agy_from_a_directory_the_owner_cannot_look_at(tmp_path):
+    assert sandbox_proof.binary([str(tmp_path / "nonexistent")]) == "missing"
+    assert sandbox_proof.binary([str(tmp_path)]) == "missing"
+    (tmp_path / "agy").write_text("x")
+    assert sandbox_proof.binary([str(tmp_path)]).startswith(str(tmp_path.resolve()))
 
 
 def test_a_stale_pass_probes_again_before_the_turn(box):
