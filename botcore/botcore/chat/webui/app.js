@@ -215,6 +215,7 @@ const HOST_GONE_MS = 8000;
 // page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
 // before the owner flipped a switch never turns it back. <html data-calls> counts the calls on their way.
 const PATHS = new Map(), onWay = (d) => { document.documentElement.dataset.calls = String((onWay.n += d)); };
+const STOPPED = new Promise(() => {}); // an answer that lands after halt: it settles nothing, so no handler runs on a page with no panes
 onWay.n = 0;
 async function call(method, path, body) {
   const n = (call.n = (call.n || 0) + 1), p = request(method, path, body), read = method === 'GET';
@@ -223,12 +224,13 @@ async function call(method, path, body) {
   const kinds = /^\/settings\//.test(path) ? (read ? ['read', 'save'] : ['save']) : read ? ['read'] : [];
   onWay(1);
   try {
-    let got = await p;
+    let got;
+    try { got = await p; } catch (e) { if (S.halted) return STOPPED; throw e; }
     for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
       seen = q.n;
       try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
     }
-    return got;
+    return S.halted ? STOPPED : got; // the app stopped on a notice meanwhile: nothing is left to draw it in
   } finally { onWay(-1); if (--at.open === 0) PATHS.delete(path); }
 }
 
@@ -1248,7 +1250,7 @@ const giveRow = () => (S.giveRow ||= $('give'));
 const WIDE = matchMedia('(min-width: 900px)');
 // Today is a pane beside chat on a wide screen and on a phone on its side (body.side); else a tray chat pulls up.
 const docked = () => WIDE.matches || document.body.classList.contains('side');
-const talkShown = () => !$('today-tray').open && !S.item;
+const talkShown = () => !S.halted && !$('today-tray').open && !S.item; // a stopped app shows neither (halt)
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
 const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
@@ -1571,7 +1573,7 @@ const VISIT_MS = 30 * 60000; // back after this long: Today is read again
 const FOLD_AT = 10; // a screen of rows or so; a longer list folds behind "Show N more", in the same order
 Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', named: null, listAll: false, rowMenu: '' });
 const homeOn = () => Boolean(S.me && S.me.home);
-const todayVisible = () => homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
+const todayVisible = () => !S.halted && homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
 
 function placeToday() {
   const tray = $('today-tray'), pane = $('threads'), install = $('install');
