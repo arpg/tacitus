@@ -189,6 +189,15 @@ def test_the_keep_floor_names_admissions_only_while_the_admissions_switch_is_on(
     assert mr.KEEP_FLOOR[0] == mr.keep_floor(0), "the switch on: the line as it was"
 
 
+def test_the_digests_row_names_admissions_mail_only_while_the_admissions_switch_is_on(table, monkeypatch):
+    for on in (False, True):
+        monkeypatch.setattr(ea_config, "admissions_filter_enabled", lambda *a, on=on, **k: on)
+        for verbose in (False, True):
+            row = {r["task"]: r for r in mr.rows(verbose=verbose)}["digests"]
+            assert ("admissions" in row["what"]) is on, (on, verbose)
+            assert "mailing-list" in row["what"]
+
+
 def test_local_with_no_local_model_reads_hosted(table):
     table(drafting="local", chat="local")
     off = rl._off()

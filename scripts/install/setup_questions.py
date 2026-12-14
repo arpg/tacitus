@@ -438,9 +438,11 @@ PHASES: list[dict] = [
                example=[["domain_of", "work-email"], _lit("example.edu")],
                default=[_ex(PROFILE_FILE, "institution.domains"), ["domain_of", "work-email"]]),
             _q("institution-related-domains",
-               "Sister-campus domains the admissions filter treats as internal (optional)",
+               "Other domains of your organization that count as internal (optional)",
                "list", check="domains", example="med.example.edu",
-               default=[_ex(PROFILE_FILE, "institution.related_domains")]),
+               default=[_ex(PROFILE_FILE, "institution.related_domains")],
+               variants=[{"when": _ACADEMIC_KIND,
+                          "label": "Sister-campus domains the admissions filter treats as internal (optional)"}]),
             _q("institution-safety-rail-domain",
                "Safety-rail domain (a first email outside it is never sent on its own)",
                default=[_ex(PROFILE_FILE, "institution.safety_rail_domain"),
@@ -817,8 +819,8 @@ WHY = {
                         "briefings use it.",
     "institution-domains": "Mail from these domains counts as internal. {assistant} sets its tone and "
                            "its safety rules by this list.",
-    "institution-related-domains": "Mail from a sister campus is internal for the admissions "
-                                   "filter too. Without this list it looks like mail from a stranger.",
+    "institution-related-domains": "Mail from another domain of your organization is internal too. "
+                                   "Without this list it looks like mail from a stranger.",
     "institution-safety-rail-domain": "{assistant} never sends a first email outside this domain on its "
                                       "own. A wrong guess then cannot reach a stranger.",
     "video-platform": "An online meeting {assistant} proposes uses this platform, so the invitation "
