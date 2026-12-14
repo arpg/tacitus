@@ -20,6 +20,7 @@ import base64
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,7 @@ import attachment_reads as ar  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import mail_gate as mg  # noqa: E402
 import mail_mediation as MM  # noqa: E402
+import mail_mediator  # noqa: E402
 import mail_privacy as mp  # noqa: E402
 import owner_trust  # noqa: E402
 import pdf_utils  # noqa: E402
@@ -166,6 +168,11 @@ def env(tmp_path, monkeypatch):
     (ea / "config" / "user-profile.json").write_text(json.dumps({"email": ME}))
     monkeypatch.setenv("EA_DIR", str(ea))
     monkeypatch.setattr(ar, "EA_DIR", ea)
+    # The mediator's own view: its EA tree's roots and a staging root of
+    # the test's own (mail_mediation._allowed_roots, mail_mediator).
+    monkeypatch.setattr(MM, "EA_DIR", ea)
+    monkeypatch.setattr(mail_mediator, "STAGING_ROOT", tmp_path / "mediator-staging")
+    monkeypatch.setattr(mail_mediator, "_run_as_resident", None)
     monkeypatch.setattr(prefs, "PREFS_FILE", ea / "config" / "preferences.json")
     monkeypatch.setattr(rl, "_owner", lambda: True)
     monkeypatch.setattr(rl, "_breaker", lambda *a: None)
@@ -216,12 +223,17 @@ class Parser:
 
 
 class Mediator:
-    """The mediator for the resident's sub-calls: the real gate before and
-    after each read, the real owner-side handler in between (with the
-    parser guard up), as mail_mediator.handle and _execute run them."""
+    """The mediator for the resident's sub-calls, as mail_mediator.handle
+    and _execute run them: the path check and the real gate before each
+    read; the file flags staged (_stage_paths), the real owner-side
+    handler on the staged argv (with the parser guard up), the gate after
+    it; then each output delivered to the path the caller named
+    (_deliver: matched to an allowed root, every component below it
+    walked without following a link) and the caller's path names put
+    back. `delivery_errors` keeps what a delivery refused."""
 
     def __init__(self, parser, run_id):
-        self.parser, self.run_id, self.calls = parser, run_id, []
+        self.parser, self.run_id, self.calls, self.delivery_errors = parser, run_id, [], []
 
     def __call__(self, script, argv):
         tool, verb = script[:-len(".py")], argv[0]
@@ -231,21 +243,33 @@ class Mediator:
         refusal = mp.release_precheck(tool, verb, list(argv), self.run_id)
         if refusal:
             return 2, {"error": refusal}
+        child_argv, stage_dir, deliveries, rewrites = mail_mediator._stage_paths(
+            f"req-{len(self.calls)}", list(argv))
         buf, rc = io.StringIO(), 0
         self.parser.owner = True
         try:
             with redirect_stdout(buf):
-                parsed = ga.build_parser().parse_args(argv)
+                parsed = ga.build_parser().parse_args(child_argv)
                 parsed.func(parsed)
         except SystemExit as e:
             rc = int(e.code or 0)
         finally:
             self.parser.owner = False
         out = buf.getvalue()
-        if rc == 0:
-            out, refusal = mp.release_filter(tool, verb, list(argv), self.run_id, out)
-            if refusal:
-                return 2, {"error": refusal}
+        try:
+            if rc == 0:
+                out, refusal = mp.release_filter(tool, verb, list(argv), self.run_id, out)
+                if refusal:
+                    return 2, {"error": refusal}
+            errors = mail_mediator._deliver(deliveries)
+        finally:
+            if stage_dir is not None:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+        for staged, original in rewrites:
+            out = out.replace(staged, original)
+        if errors:
+            self.delivery_errors += errors
+            rc = rc or 2
         return rc, json.loads(out)
 
 
@@ -399,6 +423,33 @@ def test_with_a_real_pdf_reader_the_two_scans_agree(env, monkeypatch):
     # the real reader, with only the mediator's owner flag beside it
     new, _med = _new_scan(MIDS["full"], "1a2b-c3d4", type("Flag", (), {"owner": False})())
     assert new == old and new[1]["scanned_attachments"] == ["real.pdf"]
+
+
+@pytest.mark.parametrize("root_form,resident_form", [
+    ("real", "real"),   # this host's shape: the mediator's EA_DIR and the lanes' are the real tree
+    ("link", "real"),   # a mediator that reads the owner's ~/.ea, a link to the resident's tree
+    ("real", "link"),   # a lane handed the link
+    ("link", "link"),
+])
+def test_the_download_lands_through_a_symlinked_state_root(env, monkeypatch, tmp_path, root_form, resident_form):
+    """The owner's ~/.ea is a link to the resident's tree, and macOS puts
+    temp folders behind /var -> /private/var. Whichever form the
+    mediator's root and the resident's EA tree take, the scan's download
+    passes the path check, is delivered by the real staging and delivery
+    code, and is read. Runs on every platform: the link is made here."""
+    real = ar.EA_DIR
+    link = tmp_path / "ea-link"
+    link.symlink_to(real, target_is_directory=True)
+    forms = {"real": real, "link": link}
+    monkeypatch.setattr(MM, "EA_DIR", forms[root_form])
+    monkeypatch.setattr(ar, "EA_DIR", forms[resident_form])
+    Mailbox(monkeypatch, WITH_PDFS)
+    parser = Parser(monkeypatch)
+    new, med = _new_scan(MIDS["full"], "1a2b-c3d4", parser)
+    assert med.delivery_errors == []
+    assert new[0] == "served" and new[1]["scanned_attachments"] == ["call.pdf"], new
+    assert parser.ran == [CALL, BROKEN]
+    assert _drop_files() == []
 
 
 # ── where it runs ─────────────────────────────────────────────────────

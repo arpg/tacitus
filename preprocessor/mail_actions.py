@@ -729,7 +729,7 @@ def cmd_read_attachment(args) -> int:
         script, pick = "graph_actions.py", []
     pick += (["--attachment-id", row["attachment_id"]] if row.get("attachment_id")
              else ["--name-pattern", row.get("name") or ""])
-    drop = doc_text.EA_DIR.expanduser() / "state" / READ_DROP / uuid.uuid4().hex
+    drop = _attachment_reads.drop_base(doc_text.EA_DIR) / uuid.uuid4().hex
     path = drop / _drop_name(row.get("name") or "")
     try:
         drop.mkdir(mode=0o700, parents=True)
