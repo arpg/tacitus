@@ -23,20 +23,18 @@ from preprocessor.chatbot.drafts import (
     _draft_confirmation_state, _load_draft_confirms, _replace_buttons_with_status,
 )
 from preprocessor.chatbot.draft_reads import _fetch_draft_body
+from preprocessor.chatbot.room_scope import _channel_scope
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
-BOUND = (
-    "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCRIPT_DIR", "_USER_EMAIL", "_channel_scope",
-)
+BOUND = ("CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCRIPT_DIR", "_USER_EMAIL")
 CHANNEL_ID = None
 FRONTEND = None
 SCHED_CHANNEL_ID = None
 SCRIPT_DIR = None
 _USER_EMAIL = None
-_channel_scope = None
 
 
 _REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")

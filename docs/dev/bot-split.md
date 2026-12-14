@@ -503,12 +503,11 @@ deleted message and the catch-all events.
 
 ### Stayed in the bot
 
-- The room scope (`_CHANNEL_SCOPE_CACHE` to `_record_owner_room`) and the
-  catch-up (`_catchup_spawn` to `_validate_channel_privacy`): their
-  functions read `BOT_USER_ID`, which a `global` statement sets again, so a
-  part's copy would keep `None` (#722).
-- The post-draft hook and the dash rewrite: a test patches names on the
-  bot and runs them (#723).
+- Nothing of the room scope, the catch-up, the post-draft hook or the
+  dash rewrite: they moved to `room_scope.py`, `catchup.py` and
+  `dash_rewrite.py`. The bot's own user id is now `BOT_USER_ID_CELL`, a
+  one-item list the bot never replaces (#722), and the dash rewrite's test
+  patches the names in the module that holds the rewrite (#723).
 - `handle_message_async` (part 5, #721), the message and catch-all event
   handlers, and the isolation check, the logging, the values read at start
   and `main`.
@@ -620,10 +619,10 @@ conflicts with any open pull request on the bot.
      scan footer, the owner's staged changes, the style guard, the footer
      and the records, the post, the drafts and the staged cards, rooms,
      files, the button promise and the shadow runs.
-2. **What reads a name the bot sets again, and what a test patches on the
-   bot.** The room scope and the catch-up read `BOT_USER_ID` (#722); the
-   dash rewrite stays while its test patches names on the bot (#723). Each
-   first needs a small edit pull request, then moves as a part.
+2. **Done: what read a name the bot sets again, and what a test patched
+   on the bot.** The room scope and the catch-up moved after the user id
+   became a cell (#722); the dash rewrite moved after its test patched the
+   names where it looks them up (#723).
 3. **Into botcore**, once front-end-neutral and free of EA state: the
    in-flight keys and session locks, the watchdog of a dead connection and
    the text chunking the bot still keeps beside botcore's own.

@@ -139,7 +139,7 @@ def bot(tmp_path, monkeypatch):
     ns = {"json": json, "re": re, "time": time, "uuid": __import__("uuid"),
           "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": chat, "_brand": brand,
           "CHANNEL_ID": fe.main_channel, "SCHED_CHANNEL_ID": fe.sched_channel,
-          "OWNER_USER_ID": fe.owner_id, "BOT_USER_ID": fe.bot_user_id,
+          "OWNER_USER_ID": fe.owner_id, "BOT_USER_ID_CELL": [fe.bot_user_id],
           "EA_DIR": tmp_path, "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300,
           "_ROOM_MEMBERS_CACHE": {}, "_owner_rooms": owner_rooms,
           "_resolve_dm_channel": lambda: fe.dm_channel(fe.owner_id),
@@ -368,7 +368,7 @@ def test_shadow_mode_renames_the_primarys_room_and_the_mirror(bot, tmp_path):
     composite = ShadowFrontend(primary, web)
     bot.ns.update({"FRONTEND": composite, "CHANNEL_ID": composite.main_channel,
                    "OWNER_USER_ID": composite.owner_id,
-                   "BOT_USER_ID": composite.bot_user_id, "_resolve_dm_channel": lambda: "D_OWNER"})
+                   "BOT_USER_ID_CELL": [composite.bot_user_id], "_resolve_dm_channel": lambda: "D_OWNER"})
     try:
         cid = _room(bot, "hbr-07")
         bot.ns["_rename_project_action"]("C_MAIN", "", {"project": "hbr-07",

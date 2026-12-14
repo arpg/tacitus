@@ -1458,3 +1458,10 @@ def test_the_live_snapshot_reads_the_clock_it_is_given(env, tmp_path, monkeypatc
     C.live_snap(now=then, record={})
     assert seen["snap"].now == then and seen["snap"].today == datetime.fromtimestamp(then, ZONE).date()
     assert seen["end"].timestamp() == then
+
+
+def test_a_mark_comes_off_again(env):
+    C.mark("row:b", now=NOW)
+    assert C.is_marked("row:b") and not C.is_marked("row:c")
+    assert C.unmark("row:b") is True and C.unmark("row:b") is False
+    assert "row:b" not in C.load_record().get("marks", {})

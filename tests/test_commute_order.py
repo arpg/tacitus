@@ -457,3 +457,23 @@ def test_the_summary_keeps_a_long_open_line_from_the_talk_after_the_items():
     lines = CO.summary_text({"order": {"open": [note, "x" * 400]}}).splitlines()
     assert f"Still open: {' '.join(note.split())}" in lines
     assert max(len(ln) for ln in lines) <= len("Still open: ") + CO.OPEN_CHARS
+
+
+def test_the_project_write_sets_the_next_action_and_journals_what_it_replaced(tmp_path, monkeypatch):
+    import project_store as ps
+    monkeypatch.setattr(ps, "DB_PATH", tmp_path / "ledger.db")
+    conn = ps._get_db()
+    conn.execute("INSERT INTO projects (id,name,domain,status,next_actions,created_at,updated_at) "
+                 "VALUES ('lab','Lab','work','active','call the vendor','t0','t0')")
+    conn.commit()
+    conn.close()
+    assert CO._project_write({"act": "next", "pid": "lab", "task": "order the part", "due": "2026-12-20"},
+                             "2026-12-14")
+    assert CO._project_write({"act": "journal", "pid": "lab", "text": "chose the second quote"}, "2026-12-14")
+    assert not CO._project_write({"act": "next", "pid": "none", "task": "x"}, "2026-12-14")
+    conn = ps._get_db()
+    row = conn.execute("SELECT next_actions, updated_at FROM projects WHERE id='lab'").fetchone()
+    assert row[0] == "order the part (by 2026-12-20)" and row[1] != "t0"
+    got = [tuple(r) for r in conn.execute("SELECT kind, text FROM project_events WHERE project_id='lab' ORDER BY id")]
+    assert got == [("note", "Next action before the commute on 2026-12-14: call the vendor"),
+                   ("decision", "Commute 2026-12-14: chose the second quote")]

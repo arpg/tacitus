@@ -121,7 +121,7 @@ def test_a_stored_briefing_opens_complete_above_the_choices_with_each_action_onc
     # Later: waiting on them with nothing of their own, and Ask is the card's own: no step
     assert stub.real.item(ref)["deeper"]["steps"] == []
     expect(deeper.locator("[role='group'] button")).to_have_count(0)
-    expect(todo.locator(".h-choices button")).to_have_text(["Ask", "Done", "Later: waiting on them", "Later"])
+    expect(todo.locator(".h-choices button")).to_have_text(["Ask", "Done", "Later: waiting on them", "Later", "Not mine"])
     expect(todo.locator(".h-links button")).to_have_count(0)  # no second Ask
     wait_for(lambda: todo.locator(".req-busy").count(), equals=0)
     expect(deeper).not_to_contain_text("Your own model")  # agent and model details are off
@@ -152,7 +152,7 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
                                              "This needs a form filled in, not just a reply. Ask Tacitus to start it."])
     expect(brief.locator("li")).to_have_text(["You last wrote on it 5 days ago."])
     choices = block.locator(".h-choices button")
-    expect(choices).to_have_text(["Draft", "Draft with my words", "Later", "No reply needed", "Ask"])
+    expect(choices).to_have_text(["Draft", "Draft with my words", "Later", "No reply needed", "Not mine", "Ask"])
     expect(block.locator(".h-choices [role='group']")).to_have_attribute("aria-label", "Next step")
     expect(block.locator(".h-links button")).to_have_count(0)  # its Ask is the last choice, the card's one
     expect(block.locator(".h-deeper .req-busy")).to_have_text(BUSY)
@@ -241,7 +241,7 @@ def test_a_to_do_and_a_request_lead_to_their_places(app):
     stub.deeper_stored, stub.deeper_delay = False, None  # no briefing yet: Ask opens on the quick one
     owners = len([m for m in stub.messages if m["author"] == "owner"])
     todo = opened(page, "item:deadline-w1")
-    expect(todo.locator(".h-choices button")).to_have_text(["Ask", "Done", "Later: waiting on them", "Later"])
+    expect(todo.locator(".h-choices button")).to_have_text(["Ask", "Done", "Later: waiting on them", "Later", "Not mine"])
     expect(todo.locator(".h-brief p")).to_have_text(["A deadline, from Jo Rivera.", "Send your review of the four workshop papers."])
     # (its head says "Due tomorrow"; nothing it does on its own: no line says so)
     todo.get_by_role("button", name="Ask", exact=True).click()
@@ -270,7 +270,7 @@ def test_a_decision_is_answered_with_the_decision_control_of_action_requests(app
     picks, field, go = card.locator(".answer-pick"), card.locator(".answer-ctl input"), card.locator(".answer-ctl .btn.primary")
     expect(picks).to_have_text(["Yes, I can sign it", "No, ask the lab manager"])
     expect(go).to_be_hidden()  # with quick answers, the one filled button is for typed words
-    expect(card.locator(".answer-more .btn")).to_have_text(["Later", "No reply needed", "Ask"])  # as in Action requests, and Ask
+    expect(card.locator(".answer-more .btn")).to_have_text(["Later", "No reply needed", "Not mine", "Ask"])  # as in Action requests, and Ask
     expect(card.locator(".answer-q")).to_have_count(0)  # the quick briefing above says what it is
     card.get_by_role("button", name="Later").click()
     expect(q.locator(".h-in button").first).to_have_text("Tomorrow")
@@ -311,7 +311,7 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     todo.get_by_role("button", name="Undo").click()
     wait_for(lambda: len(stub.undos) == 1)
     expect(todo.locator(".h-note")).to_have_text("Undone. It is back on your list.")
-    expect(todo.locator(".h-choices button")).to_have_count(4)
+    expect(todo.locator(".h-choices button")).to_have_count(5)
     expect(page.locator(".h-list-head h2")).to_have_text("6 things.")
     assert stub.ledger_runs == []  # nothing was written in the window
     # No reply needed on a reply, and this time the window runs out (the bot's clock 26 seconds into it)
@@ -483,7 +483,7 @@ def test_a_failed_or_capped_deeper_briefing_says_so_and_leaves_the_rest(app):
     todo = opened(page, ref)
     deeper = todo.locator(".h-deeper")
     expect(deeper).to_contain_text("Tacitus could not write this now. Open it again in a minute.")
-    expect(todo.locator(".h-choices button")).to_have_count(4)
+    expect(todo.locator(".h-choices button")).to_have_count(5)
     expect(todo.locator(".h-brief")).to_contain_text("A deadline, from Jo Rivera.")
     stub.deeper_result = good
     deeper.get_by_role("button", name="Try again").click()
@@ -494,7 +494,7 @@ def test_a_failed_or_capped_deeper_briefing_says_so_and_leaves_the_rest(app):
     stub.deepers[capped] = {"state": "unavailable", "note": W.D().NOTE_CAP.format(n=40)}
     reply = opened(page, capped)
     expect(reply.locator(".h-deeper")).to_have_text("You reached today's limit of 40 deeper briefings. They start again tomorrow.")
-    expect(reply.locator(".h-choices button")).to_have_count(5)
+    expect(reply.locator(".h-choices button")).to_have_count(6)
     wait_for(lambda: stub.item_gets.count(capped) == 1)
     settled(page)
     wait_for(lambda: stub.deeper_posts, equals=[ref, ref])

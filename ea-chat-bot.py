@@ -225,7 +225,9 @@ EA_CHANNEL_LABEL = f"#{CHANNEL_NAME}" if CHANNEL_NAME else "the EA channel"
 # when unset.
 SCHED_CHANNEL_ID = FRONTEND.sched_channel
 MODEL = os.environ.get("EA_MODEL", "claude-opus-5-5[1m]")
-BOT_USER_ID = None  # Resolved at startup
+# The bot's own user id: one item, set by resolve_bot_user_id at startup and
+# never replaced, so a part bound this list sees every later value.
+BOT_USER_ID_CELL = [None]
 OWNER_USER_ID = FRONTEND.owner_id or None  # Explicit owner; unset = every click is refused
 
 # ── Moved to preprocessor/chatbot/turns.py ────────────────────────────────
@@ -841,9 +843,8 @@ _DISALLOWED_TOOLS = _load_disallowed_tools()
 def resolve_bot_user_id():
     """Take the bot's own user ID from the frontend so we can filter our
     own messages. FRONTEND.start() resolves it and logs the result; a
-    failed lookup leaves BOT_USER_ID None."""
-    global BOT_USER_ID
-    BOT_USER_ID = FRONTEND.bot_user_id or None
+    failed lookup leaves BOT_USER_ID_CELL[0] None."""
+    BOT_USER_ID_CELL[0] = FRONTEND.bot_user_id or None
 
 
 def fetch_thread_history(channel: str, thread_ts: str) -> str:
@@ -1120,226 +1121,15 @@ from preprocessor.chatbot.event_presses import (  # noqa: E402,F401
 )
 
 
-# ── Project-scoped channels ───────────────────────────────────────────
-# ~/.ea/config/ea-channels.json maps channel_id -> {"project": id,
-# "name": "ea-atlas"}. Two hard rails, enforced in code: only the
-# OWNER's messages dispatch there (a shared room must never prompt the
-# EA), and the channel must be PRIVATE (checked once, cached; a public
-# channel is refused so the user's data cannot leak into a browsable room).
-
-_CHANNEL_SCOPE_CACHE: dict = {}
-
-
-# Messages the bot answers itself, with no Claude call. They must reach
-# handle_message_async unprefixed from any lane (the project-channel and
-# DM prefixes would otherwise hide them from the regexes there).
-_BOT_COMMAND_RE = re.compile(
-    r"^\s*(?:usage|quota|limits|conversations|list conversations|"
-    r"(?:adopt|continue|resume)\s+session\s+\S+.*|"
-    r"(?:resume|continue|revive)\s+this\s+(?:conversation|thread)|"
-    r"(?:name|call)\s+this\s+(?:conversation|thread)\s+.+|"
-    r"(?:open|create|make|start|spin\s+up)\s+(?:up\s+)?(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:private\s+)?(?:project\s+)?(?:channel|room)\b.*)\s*$",
-    re.I | re.S)
-
-
-def _google_signin_mod():
-    """preprocessor/google_signin.py, or None when it cannot load (then the
-    connect command and a pasted sign-in address go to the EA as text)."""
-    try:
-        from preprocessor import google_signin
-        return google_signin
-    except Exception as e:
-        log.warning(f"google sign-in unavailable: {e}")
-        return None
-
-
-def _is_google_signin_text(text: str) -> bool:
-    """`connect Google Drive <account>` (or Google Calendar, or Gmail), or a
-    pasted Google sign-in address: both are the bot's own to answer, and
-    the address never reaches a model."""
-    gs = _google_signin_mod()
-    return bool(gs and (gs.parse_command(text) is not None or gs.is_redirect(text)))
-
-
-def _is_bot_command(text: str) -> bool:
-    return bool(_BOT_COMMAND_RE.match(text or "")) or _is_google_signin_text(text)
-
-
-# How long one membership answer for a registered room stands.
-ROOM_MEMBERS_TTL_S = 300
-_ROOM_MEMBERS_CACHE: dict = {}
-
-
-def _room_members_ok(channel_id: str) -> bool:
-    """True when the room's members, read owner side from the chat API, are
-    the owner and the bot and no one else. The registry that names the room
-    (ea-channels.json) is ea-bot space, so the bot posts to a registered
-    room, and takes instructions there, only after this check. An unknown
-    membership fails. Each answer stands for ROOM_MEMBERS_TTL_S."""
-    now = time.time()
-    hit = _ROOM_MEMBERS_CACHE.get(channel_id)
-    if hit and now - hit[0] < ROOM_MEMBERS_TTL_S:
-        return hit[1]
-    allowed = {str(x) for x in (OWNER_USER_ID, FRONTEND.bot_user_id, BOT_USER_ID) if x}
-    ok = False
-    try:
-        members = FRONTEND.channel_members(channel_id)
-    except Exception as e:
-        log.warning(f"room {channel_id}: membership lookup failed: {e}")
-        members = None
-    if members is None:
-        log.warning(f"room {channel_id}: membership unknown; the bot does not post there")
-    elif not OWNER_USER_ID:
-        log.warning(f"room {channel_id}: no owner id is set; the bot does not post there")
-    else:
-        others = {str(m) for m in members} - allowed
-        if others:
-            log.warning(f"room {channel_id} has {len(others)} member(s) besides the owner "
-                        f"and the bot; the bot does not post there")
-        else:
-            ok = True
-    _ROOM_MEMBERS_CACHE[channel_id] = (now, ok)
-    return ok
-
-
-def _core_room_names() -> set:
-    """The names of the bot's own fixed channels (the EA channel), from the
-    frontend. None of them is ever a room."""
-    name = getattr(FRONTEND, "main_channel_name", "")
-    return {str(name)} if name else set()
-
-
-def _core_channel(channel_id: str, name: str = "") -> bool:
-    """True for one of the bot's own fixed channels: the EA channel, the
-    scheduling channel, the owner's DM, or a channel named like one of them
-    (_core_room_names). A registry row that names one is refused, so room
-    hygiene can never archive it."""
-    cid = str(channel_id or "")
-    if cid in {str(CHANNEL_ID or ""), str(SCHED_CHANNEL_ID or "")} - {""}:
-        return True
-    try:
-        if cid in _owner_dm_channels():
-            return True
-    except Exception as e:
-        log.warning(f"owner DM lookup for {cid} failed: {e}")
-        return True
-    return bool(name) and name in _core_room_names()
-
-
-def _owned_room(channel_id: str) -> bool:
-    """True when the owner-private record (owner_rooms) names the room: one
-    the bot created for the owner, or took over once when the record began.
-    A registry row alone never makes a room the owner's."""
-    try:
-        return _owner_rooms.has(channel_id) and not _core_channel(channel_id)
-    except Exception as e:
-        log.warning(f"owner room record lookup for {channel_id} failed: {e}")
-        return False
-
-
-def _channel_scope(channel_id: str):
-    """The registry row of a project or session room the bot serves: a
-    registered room the owner-private record names as the bot's own
-    (_owned_room), that is private and not one of the bot's fixed channels
-    (checked once, cached), and whose members are the owner and the bot
-    (_room_members_ok, checked again after ROOM_MEMBERS_TTL_S). None for
-    any other channel."""
-    if channel_id in _CHANNEL_SCOPE_CACHE:
-        scope = _CHANNEL_SCOPE_CACHE[channel_id]
-        return scope if scope is not None and _room_members_ok(channel_id) else None
-    scope = None
-    try:
-        from preprocessor import ea_channels as _ea_channels
-        entry = _ea_channels.scope_of(channel_id)
-        if entry and (entry.get("project") or entry.get("session_id")):
-            info = FRONTEND.channel_info(channel_id) if _owned_room(channel_id) else None
-            if info is None:
-                log.warning(f"ea-channels: {channel_id} is not a room the bot created for "
-                            f"the owner (owner-rooms.json); refusing to scope it")
-            elif not info.exists:
-                log.warning(f"channel scope lookup failed for {channel_id}: channel_not_found")
-            elif _core_channel(channel_id, info.name):
-                log.warning(f"ea-channels: {channel_id} is one of the bot's own channels "
-                            f"({info.name}), not a room; refusing to scope it")
-            elif info.is_private:
-                scope = dict(entry)
-            else:
-                log.warning(f"ea-channels: {channel_id} is PUBLIC — refusing "
-                            f"to scope it (private channels only)")
-    except Exception as e:
-        log.warning(f"channel scope lookup failed for {channel_id}: {e}")
-    _CHANNEL_SCOPE_CACHE[channel_id] = scope
-    return scope if scope is not None and _room_members_ok(channel_id) else None
-
-
-def _adopt_registered_rooms() -> list:
-    """Begin the owner-private room record (owner_rooms) once, on the first
-    start that has none: each registered room that exists, is private, is
-    not one of the bot's fixed channels, and whose members are exactly the
-    owner and the bot is taken over; every other row is left out and named
-    in the log. Once the record exists, only a room the bot creates joins
-    it. Returns the ids taken over."""
-    from preprocessor import ea_channels as _ea_channels
-    try:
-        if _owner_rooms.load() is not None:
-            return []
-    except Exception as e:
-        log.error(f"owner room record {_owner_rooms.path()} is unreadable ({e}); no "
-                  f"registered room is served until it is fixed")
-        return []
-    owner = str(OWNER_USER_ID or "")
-    bots = {str(x) for x in (FRONTEND.bot_user_id, BOT_USER_ID) if x}
-    adopt: dict = {}
-    for cid, e in (_ea_channels.load() or {}).items():
-        if not isinstance(e, dict) or not (e.get("project") or e.get("session_id")):
-            continue
-        why = ""
-        try:
-            info = FRONTEND.channel_info(cid)
-            members = FRONTEND.channel_members(cid)
-        except Exception as ex:
-            info, members, why = None, None, f"lookup failed: {str(ex)[:120]}"
-        if info is None:
-            pass
-        elif not info.exists:
-            why = "not found"
-        elif _core_channel(cid, info.name):
-            why = f"one of the bot's own channels ({info.name})"
-        elif not info.is_private:
-            why = "public"
-        elif members is None:
-            why = "members unknown"
-        else:
-            members = {str(m) for m in members}
-            if not owner or owner not in members or not (members & bots) \
-                    or members - bots - {owner}:
-                why = "members are not exactly the owner and the bot"
-        if why:
-            log.warning(f"owner room record: registered room {cid} ({e.get('name')}) not "
-                        f"taken over: {why}")
-            continue
-        adopt[cid] = {"name": info.name or e.get("name") or "",
-                      "kind": e.get("kind", "project")}
-    try:
-        taken = _owner_rooms.start(adopt) or []
-    except Exception as e:
-        log.error(f"owner room record could not be written: {e}")
-        return []
-    for cid in taken:
-        _CHANNEL_SCOPE_CACHE.pop(cid, None)
-    log.info(f"owner room record begun at {_owner_rooms.path()}: took over "
-             f"{len(taken)} registered room(s) {taken}")
-    return taken
-
-
-def _record_owner_room(cid: str, name: str, kind: str) -> None:
-    """Name a room the bot just created in the owner-private record."""
-    try:
-        _owner_rooms.record(cid, name=name, kind=kind)
-    except Exception as e:
-        log.error(f"owner room record write for {cid} failed: {e}; the bot does not "
-                  f"serve the room until it is recorded")
-    _CHANNEL_SCOPE_CACHE.pop(cid, None)
+# ── Moved to preprocessor/chatbot/room_scope.py ───────────────────────────
+# The room scope and the owner-only rule for rooms.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import room_scope as _room_scope_part  # noqa: E402
+from preprocessor.chatbot.room_scope import (  # noqa: E402,F401
+    _CHANNEL_SCOPE_CACHE, _BOT_COMMAND_RE, _google_signin_mod, _is_google_signin_text,
+    _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
+    _core_channel, _owned_room, _channel_scope, _adopt_registered_rooms, _record_owner_room,
+)
 
 
 # ── Moved to preprocessor/chatbot/home_desk.py ────────────────────────────
@@ -1368,495 +1158,17 @@ from preprocessor.chatbot.draft_reads import (  # noqa: E402,F401
 )
 
 
-_EMDASH_ERROR_FRAGMENT = "em-dash"
-
-
-def _is_emdash_error(msg: str) -> bool:
-    return _EMDASH_ERROR_FRAGMENT in msg.lower()
-
-
-# Line starts, in text or in an HTML body. Used to tell a signature
-# delimiter from a dash someone typed mid-sentence.
-_LINE_START_RE = re.compile(r"(?i)(?:^|\n|<br\s*/?>|<div[^>]*>|</div>|<p[^>]*>)")
-
-
-def _has_authored_dash(body: str) -> bool:
-    """True if the body contains a dash the style rule forbids.
-
-    The true em/en dash is unambiguous. ASCII "--" is not: Outlook writes
-    it as the signature delimiter on every reply, so testing for the
-    substring would fire on every draft and hand the whole body to a
-    rewriter that would eat the signature. Count it only where a word
-    character precedes it on the same visual line, which a delimiter
-    (alone on its line) never has. Matches how style_analysis counts the
-    two forms apart.
-    """
-    body = _mask_dash_free_zones(body or "")[0]
-    if "—" in body or "–" in body:
-        return True
-    for match in re.finditer(r"--", body):
-        line_start = 0
-        for boundary in _LINE_START_RE.finditer(body, 0, match.start()):
-            line_start = boundary.end()
-        before = body[line_start:match.start()]
-        if re.search(r"\w", re.sub(r"<[^>]+>", "", before)):
-            return True
-    return False
-
-
-# Where the quoted thread starts, tested in the SAME order as
-# graph_client.preflight_check so the text the lint reads is exactly the
-# text the rewrite may touch. Outlook strips standalone HTML comments from
-# stored bodies, so EA_REPLY_END often does not survive the round trip and
-# divRplyFwdMsg / <hr> are what actually delimit the thread.
-_QUOTE_MARKERS_HTML = (r"<!--\s*EA_REPLY_END\s*-->",
-                       r'<div\s+id="divRplyFwdMsg"',
-                       r"<hr[\s/>]")
-_QUOTE_MARKERS_TEXT = ("-----Original Message-----", "\nFrom:")
-
-
-def _split_new_from_quoted(body: str,
-                           body_type: str = "HTML") -> tuple[str, str, str]:
-    """(prefix, new reply text, quoted thread). The three concatenate to
-    `body`.
-
-    `new` is what the EA wrote: below the document opener, above the quoted
-    thread. `prefix` is the `<html><head>…<body>` shell (or the EA_REPLY
-    opening marker), `quoted` is other people's words. When no quote
-    boundary is found, `new` is the whole body and the other two are empty,
-    so the caller still holds a complete body.
-    """
-    body = body or ""
-    if (body_type or "").lower().startswith("html"):
-        start = re.search(r"<!--\s*EA_REPLY_START\s*-->", body, re.IGNORECASE)
-        end = re.search(r"<!--\s*EA_REPLY_END\s*-->", body, re.IGNORECASE)
-        if start and end and start.end() < end.start():
-            # The markers graph_client writes, when Outlook has not eaten
-            # them: the reply is exactly what sits between the two.
-            return body[:start.end()], body[start.end():end.start()], \
-                body[end.start():]
-        # Same boundary graph_client._split_quoted_thread computes, so the
-        # fragment we hand back to update-draft lines up with where it will
-        # re-insert it: above the <hr> Outlook parks over the header block,
-        # not between the two.
-        fwd = re.search(r'<div\s+id=["\']?divRplyFwdMsg', body, re.IGNORECASE)
-        if fwd:
-            window_start = max(0, fwd.start() - 300)
-            hr = None
-            for m in re.finditer(r"<hr[\s/>]", body[window_start:fwd.start()],
-                                 re.IGNORECASE):
-                hr = m
-            boundary = window_start + hr.start() if hr else fwd.start()
-        else:
-            head = re.search(r"<body[^>]*>", body, re.IGNORECASE)
-            after_head = head.end() if head else 0
-            hr = re.search(r"<hr[\s/>]", body[after_head:], re.IGNORECASE)
-            boundary = after_head + hr.start() if hr else None
-        if boundary and boundary > 0:
-            head = re.search(r"<body[^>]*>", body, re.IGNORECASE)
-            head_end = head.end() if head and head.end() <= boundary else 0
-            return body[:head_end], body[head_end:boundary], body[boundary:]
-    else:
-        for marker in _QUOTE_MARKERS_TEXT:
-            idx = body.find(marker)
-            if idx > 0:
-                return "", body[:idx], body[idx:]
-    return "", body, ""
-
-
-_DASH_ENTITY_RE = re.compile(r"&(?:mdash|ndash|#8212|#8211|#x2014|#x2013);", re.IGNORECASE)
-_EN_ENTITIES = ("&ndash;", "&#8211;", "&#x2013;")
-# Spans no dash rule may change: an HTML comment, a code span (a
-# command-line flag is not punctuation), a tag's attributes, a URL, an
-# address, a punycode label, an arrow. A private-use character already in
-# the text is kept the same way, so every placeholder in the masked text
-# is one this code wrote.
-_DASH_KEEP_RE = re.compile(
-    r"<!--.*?-->"
-    r"|<code\b[^<>]*>.*?</code\s*>"
-    r"|<pre\b[^<>]*>.*?</pre\s*>"
-    r"|```.*?```"
-    r"|`[^`\n]+`"
-    r"|<(?P<name>/?[A-Za-z][\w:.-]*)(?P<attrs>[^<>]*)>"
-    r"|<[!?][^<>]*>"
-    r"|\b(?:https?|ftp)://[^\s<>\"']+"
-    r"|\bwww\.[^\s<>\"']+"
-    r"|\bmailto:[^\s<>\"']+"
-    r"|[^\s<>\"']*\bxn--[^\s<>\"']*"
-    r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
-    r"|\b[\w-]+(?:\.[\w-]+)+/[^\s<>\"']*"
-    r"|&lt;--|--&gt;|<--|-->"
-    r"|[\ue000-\ue00f]",
-    re.IGNORECASE | re.DOTALL)
-_DASH_MASK_OPEN, _DASH_MASK_CLOSE = "\ue000", "\ue00f"
-_DASH_MASK_RE = re.compile("\ue000([\ue001-\ue00a]+)\ue00f")
-_TIME_TOKEN = r"\d{1,2}(?::[0-5]\d)?(?:[ \t]?[AaPp]\.?[Mm]\b\.?)?"
-_TIME_RANGE_RE = re.compile(
-    rf"(?<![\d:.])({_TIME_TOKEN})[ \t]*[\u2014\u2013][ \t]*({_TIME_TOKEN})(?![\d:])")
-
-
-def _mask_dash_free_zones(text: str) -> tuple[str, list[str]]:
-    """(masked, originals): `text` with each _DASH_KEEP_RE span replaced
-    by a placeholder of private-use characters, which no dash rule reads
-    as a word, a digit, a dash or a space. A tag keeps its name, so the
-    line-start rules still see it; only its attributes are masked."""
-    originals: list[str] = []
-
-    def _ph(original: str) -> str:
-        originals.append(original)
-        n = len(originals) - 1
-        return (_DASH_MASK_OPEN + "".join(chr(0xE001 + int(c)) for c in str(n))
-                + _DASH_MASK_CLOSE)
-
-    def _one(m: re.Match) -> str:
-        if m.group("name") is not None:
-            attrs = m.group("attrs")
-            if not attrs.strip(" \t/"):
-                return m.group(0)
-            return "<" + m.group("name") + _ph(attrs) + ">"
-        return _ph(m.group(0))
-
-    return _DASH_KEEP_RE.sub(_one, text or ""), originals
-
-
-def _unmask_dash_free_zones(text: str, originals: list[str]) -> str:
-    def _one(m: re.Match) -> str:
-        n = int("".join(str(ord(c) - 0xE001) for c in m.group(1)))
-        return originals[n] if n < len(originals) else m.group(0)
-    return _DASH_MASK_RE.sub(_one, text)
-
-
-def _replace_dashes(text: str) -> str:
-    """The text with every dash the style rule forbids replaced, by fixed
-    rules: a dash between two times becomes " to ", a dash between digits
-    (a range) becomes a hyphen, a dash that opens a line (a bullet)
-    becomes "- ", an en dash joining two words becomes a hyphen, and any
-    other em or en dash becomes a comma. ASCII "--" counts only where
-    _has_authored_dash counts it (a word earlier on the same visual line);
-    the signature delimiter alone on its line stays. Works on plain text
-    and on HTML. Tag attributes, comments, URLs, addresses and arrows are
-    masked first (_mask_dash_free_zones), so no rule changes them."""
-    text, originals = _mask_dash_free_zones(text or "")
-    text = _DASH_ENTITY_RE.sub(
-        lambda m: "\u2013" if m.group(0).lower() in _EN_ENTITIES else "\u2014", text)
-
-    def _time_range(m: re.Match) -> str:
-        left, right = m.group(1), m.group(2)
-        if re.search(r":|[AaPp]\.?[Mm]", left + right):
-            return f"{left} to {right}"
-        return m.group(0)
-
-    text = _TIME_RANGE_RE.sub(_time_range, text)
-    text = re.sub(r"(?<=\d)[ \t]*[\u2014\u2013][ \t]*(?=\d)", "-", text)
-    text = re.sub(
-        r"((?:^|\n|<br\s*/?>|<div[^>]*>|<p[^>]*>|<li[^>]*>)[ \t]*)[\u2014\u2013][ \t]*",
-        r"\1- ", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?<=\w)\u2013(?=\w)", "-", text)
-
-    def _ascii(body: str) -> str:
-        out, last = [], 0
-        for m in re.finditer(r"[ \t]*(?<!-)--(?!-)[ \t]*", body):
-            line_start = 0
-            for b in _LINE_START_RE.finditer(body, 0, m.start()):
-                line_start = b.end()
-            before = re.sub(r"<[^>]+>", "", body[line_start:m.start()])
-            if re.search(r"\w", before):
-                out.append(body[last:m.start()] + ", ")
-                last = m.end()
-        out.append(body[last:])
-        return "".join(out)
-
-    text = _ascii(text)
-    text = re.sub(r"[ \t]*[\u2014\u2013][ \t]*", ", ", text)
-    # Tidy what a comma left behind: before other punctuation, before a
-    # line end, or doubled.
-    text = re.sub(r",[ \t]*(?=[,.;:!?)\]])", "", text)
-    text = re.sub(r",[ \t]+(?=\n|<br\s*/?>|</(?:p|div|li)>)", ",", text, flags=re.IGNORECASE)
-    return _unmask_dash_free_zones(text, originals)
-
-
-def _remote_text(prompt: str, *, purpose: str, max_tokens: int = 1500,
-                 timeout: float = 60, slot_wait: float | None = None) -> str | None:
-    """The remote model's answer to one prompt, or None when no remote
-    endpoint is configured (remote_llm.config() names none) or the call
-    fails. These small chat-side jobs never fall back to Claude. A chat
-    purpose waits CHAT_SLOT_WAIT_S for a request slot unless `slot_wait`
-    says otherwise (a long job can afford to queue)."""
-    try:
-        from preprocessor import remote_llm as _rl
-    except ImportError:
-        try:
-            import remote_llm as _rl
-        except ImportError:
-            return None
-    try:
-        cfg = _rl.config()
-        if not (cfg.get("endpoint") and cfg.get("model")):
-            return None
-        r = _rl.chat([{"role": "user", "content": prompt}], purpose=purpose,
-                     max_tokens=max_tokens, timeout=timeout, cfg=cfg, slot_wait=slot_wait)
-    except Exception as e:
-        log.warning(f"remote {purpose} failed: {e}")
-        return None
-    return str(r.get("content") or "").strip() or None
-
-
-# What stands in for each character of a dash the owner typed while the
-# dash rules run (private-use characters outside _DASH_KEEP_RE's range).
-_OWNER_DASH_PH = {"\u2014": "\ue010", "\u2013": "\ue011", "-": "\ue012"}
-
-
-def _auto_rewrite_remove_dashes(draft_id: str) -> tuple[bool, str]:
-    """Fetch the draft body, remove its em/en dashes, and update the draft
-    in place.
-
-    Fixed rules come first (_replace_dashes). Only a dash those rules
-    leave goes to the remote model, when one is configured; no Claude call
-    is made. Only the NEW reply text is touched: a dash in someone else's
-    quoted paragraph is not ours to rewrite, and the length guard below is
-    measured against the reply alone, because a long quoted thread can
-    absorb the loss of the whole reply.
-
-    A dash the owner typed in his own edit of the draft is his, not the
-    assistant's: the house rule is for the assistant's writing, so his
-    dashes are masked before the rules run and come back as he typed them
-    (draft_owner.own_dash_spans), and the remote model is not asked to
-    touch a body that holds any. The update-draft carries the backstop's
-    marker (draft_owner.BOT_REWRITE_ENV), the one bot write a draft he
-    edited takes.
-
-    Returns (success, status_message). On any failure, returns False with
-    a short reason; caller should fall back to the user-prompt path.
-    """
-    import subprocess as sp
-    import tempfile
-    try:
-        from preprocessor import draft_owner as _do
-    except ImportError:
-        import draft_owner as _do
-
-    # 1. Fetch the draft body
-    try:
-        result = sp.run(
-            ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-             "get-message", "--message-id", draft_id, "--raw-html"],
-            capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
-        )
-        msg = json.loads(result.stdout)
-    except Exception as e:
-        return False, f"could not fetch draft body: {e}"
-
-    # --raw-html keeps the true HTML body. Without it get-message replaces
-    # the body with extracted text truncated to 5000 chars, and writing that
-    # back would silently shorten the draft.
-    body = msg.get("body") or ""
-    # update-draft accepts "Text" or "HTML" and nothing else, while Graph
-    # reports "html" or "text".
-    body_type = "HTML" if (
-        msg.get("body_type") or "").lower().startswith("html") else "Text"
-    if not body:
-        return False, "draft body empty"
-    # The quoted thread is not ours to rewrite, and on a long thread it is
-    # most of the tokens. Split first, then test.
-    _prefix, new_part, quoted_part = _split_new_from_quoted(body, body_type)
-    if not new_part.strip():
-        return False, "draft has no new reply text above the quoted thread"
-    # The owner's own dashes stand in as placeholders no rule reads.
-    mine = _do.own_dash_spans(new_part, _do.keys_for(draft_id))
-    if mine and any(c in new_part for c in _OWNER_DASH_PH.values()):
-        return False, "the draft holds the characters that stand in for the owner's dashes"
-    held = new_part
-    for start, end in reversed(mine):
-        held = held[:start] + "".join(_OWNER_DASH_PH[c] for c in held[start:end]) + held[end:]
-    if not _has_authored_dash(held):
-        return False, "no em/en dashes found in the new reply text"
-
-    # 2. Fixed rules first; the remote model only for a dash they leave.
-    new_text = _replace_dashes(held)
-    rewriter = "fixed rules"
-    if _has_authored_dash(new_text) and not mine:
-        prompt = (
-            "Rewrite the email text below to remove every em-dash and "
-            "en-dash, and every double hyphen used as a dash, replacing "
-            "each with the most natural alternative punctuation (comma, "
-            "period, semicolon, colon, parenthesis) or rephrasing the "
-            "sentence if needed. Preserve everything else EXACTLY: HTML "
-            "structure (if any), line breaks, signature, indentation, "
-            "capitalisation, word choice. Do NOT add or remove any other "
-            "content. Output ONLY the rewritten text, with no preamble, no "
-            "markdown fences, no commentary.\n\n"
-            f"Text (contentType={body_type}):\n{new_text}"
-        )
-        remote = _remote_text(prompt, purpose="chat-dash-rewrite",
-                              max_tokens=min(8000, len(new_text) // 3 + 500),
-                              timeout=120)
-        if remote:
-            if remote.startswith("```"):
-                remote = re.sub(r"^```[a-zA-Z]*\n", "", remote)
-                remote = re.sub(r"\n```$", "", remote).strip()
-            # A dash the model left goes through the fixed rules again.
-            new_text = _replace_dashes(remote)
-            rewriter = "the remote model"
-
-    for ch, ph in _OWNER_DASH_PH.items():
-        new_text = new_text.replace(ph, ch)
-
-    # The rewrite keeps the text and changes only the dashes, so a large
-    # shrink means the model truncated or dropped structure. Measured
-    # against the NEW portion, where the loss cannot hide behind a long
-    # quoted thread.
-    if len(new_text) < len(new_part) * 0.8:
-        return False, (f"rewrite lost too much content ({len(new_part)} chars "
-                       f"in, {len(new_text)} out), draft left alone")
-
-    # What goes to update-draft is the NEW portion alone whenever a quoted
-    # thread was found: graph_client.update_draft re-assembles a reply
-    # around the thread it reads back from Graph. Handing it the whole
-    # document would make it insert the thread a second time. With no
-    # quoted thread, `new_text` IS the whole body.
-    new_body = new_text
-
-    # 3. Write to a temp file and call update-draft
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".txt", delete=False, encoding="utf-8",
-            dir=str(_private_tmp()),
-        ) as tf:
-            tf.write(new_body)
-            tmppath = tf.name
-        try:
-            result = sp.run(
-                ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                 "update-draft", "--message-id", draft_id,
-                 "--body", "x", "--body-file", tmppath,
-                 "--content-type", body_type],
-                capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
-                env={**os.environ, _do.BOT_REWRITE_ENV: "1"},
-            )
-            if result.returncode != 0:
-                return False, f"update-draft failed: {result.stderr[:200]}"
-        finally:
-            try:
-                os.remove(tmppath)
-            except OSError:
-                pass
-    except Exception as e:
-        return False, f"update-draft setup failed: {e}"
-
-    return True, f"rewrote body without em/en dashes ({rewriter})"
-
-
-def _run_post_draft_hook(draft_id: str, channel: str, thread_ts: str,
-                          email_system: str = "outlook") -> None:
-    """Run preflight checks on a newly-created draft and surface any
-    findings to Slack BEFORE the :lock: confirmation block is rendered.
-
-    This is the "post-draft" stage in the lifecycle: draft has been
-    created (or updated), but the user hasn't been asked to Send yet.
-    Surfacing preflight output here lets the user fix style/correctness
-    issues (Teams links, empty bodies, missing quoted threads) during
-    review rather than discovering them at Send time.
-
-    Em-dash / en-dash errors are auto-fixed: fixed rules replace the
-    dashes, the remote model rewrites any they leave (no Claude call), the
-    draft is updated in place, and preflight runs again. Other errors still
-    surface to Slack so the user can patch them. This avoids the
-    user prompt for the most common preflight nag.
-
-    Gmail drafts are skipped because preflight_check is Graph-specific.
-    """
-    if email_system != "outlook":
-        return
-    import subprocess as sp
-
-    def _run_once() -> tuple[list, list]:
-        try:
-            result = sp.run(
-                ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                 "preflight-check", "--message-id", draft_id],
-                capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
-            )
-            data = json.loads(result.stdout)
-            return list(data.get("errors") or []), list(data.get("warnings") or [])
-        except Exception as e:
-            log.warning(f"post-draft hook: preflight subprocess failed: {e}")
-            return [], []
-
-    def _run_preflight() -> tuple[list, list]:
-        """Preflight's findings. A read of the draft that missed it is tried
-        again (DRAFT_READ_RETRY_S); one that still fails is logged and left
-        out of the post, since the Send card's own read says so in one plain
-        line."""
-        errors, warnings = _run_once()
-        for wait in DRAFT_READ_RETRY_S:
-            if not any(_is_draft_read_error(e) and _send_error_is_missing(e) for e in errors):
-                break
-            time.sleep(wait)
-            errors, warnings = _run_once()
-        unread = [e for e in errors if _is_draft_read_error(e)]
-        if unread:
-            log.warning(f"post-draft hook: draft ...{draft_id[-12:]} not read: {str(unread[0])[:300]}")
-        return [e for e in errors if not _is_draft_read_error(e)], warnings
-
-    errors, warnings = _run_preflight()
-
-    # If em-dashes are flagged, try to auto-fix without bothering the user.
-    emdash_errors = [e for e in errors if _is_emdash_error(e)]
-    other_errors = [e for e in errors if not _is_emdash_error(e)]
-    rewrite_status = None  # None | "ok" | "failed:<reason>"
-
-    if emdash_errors:
-        ok, status = _auto_rewrite_remove_dashes(draft_id)
-        rewrite_status = "ok" if ok else f"failed: {status}"
-        log.info(f"post-draft hook: em-dash auto-fix → {rewrite_status}")
-        if ok:
-            # Re-run preflight; em-dash error should be gone.
-            errors, warnings = _run_preflight()
-            other_errors = [e for e in errors if not _is_emdash_error(e)]
-            emdash_errors = [e for e in errors if _is_emdash_error(e)]
-            # The body changed. A :lock: block already up for this draft
-            # shows the pre-rewrite text, and what the user reviews has to
-            # be what gets sent.
-            try:
-                _refresh_send_confirmation(draft_id)
-            except Exception as e:
-                log.warning(f"post-draft hook: confirmation refresh "
-                            f"failed: {e}")
-
-    if not errors and not warnings and rewrite_status is None:
-        return
-
-    lines: list[str] = []
-    if rewrite_status == "ok" and not errors and not warnings:
-        # Pure auto-fix success: short, low-key status only.
-        lines.append(":sparkles: _Auto-fixed em-dashes in the draft._")
-    else:
-        lines.append(":mag: *Preflight on the draft I just created:*")
-        if rewrite_status == "ok":
-            lines.append(":sparkles: Auto-fixed em-dashes.")
-        elif rewrite_status and rewrite_status.startswith("failed"):
-            lines.append(f":warning: Em-dash auto-fix did not complete ({rewrite_status[8:]}); "
-                         f"please remove dashes manually.")
-        for e in other_errors + emdash_errors:
-            lines.append(f":x: {e}")
-        for w in warnings:
-            lines.append(f":grey_exclamation: {w}")
-        if errors:
-            lines.append(
-                "_The :lock: Send/Cancel block still appears below — Send will be "
-                "blocked until errors are fixed. Reply with edits or open the draft "
-                "in Outlook to patch._"
-            )
-
-    if not lines:
-        return
-    try:
-        FRONTEND.post(
-            channel=channel, thread_ts=thread_ts,
-            text="\n".join(lines),
-        )
-    except Exception as e:
-        log.warning(f"post-draft hook: slack post failed: {e}")
+# ── Moved to preprocessor/chatbot/dash_rewrite.py ─────────────────────────
+# The post-draft hook and the dash rewrite.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import dash_rewrite as _dash_rewrite_part  # noqa: E402
+from preprocessor.chatbot.dash_rewrite import (  # noqa: E402,F401
+    _EMDASH_ERROR_FRAGMENT, _is_emdash_error, _LINE_START_RE, _has_authored_dash,
+    _QUOTE_MARKERS_HTML, _QUOTE_MARKERS_TEXT, _split_new_from_quoted, _DASH_ENTITY_RE,
+    _EN_ENTITIES, _DASH_KEEP_RE, _DASH_MASK_OPEN, _DASH_MASK_CLOSE, _DASH_MASK_RE, _TIME_TOKEN,
+    _TIME_RANGE_RE, _mask_dash_free_zones, _unmask_dash_free_zones, _replace_dashes, _remote_text,
+    _OWNER_DASH_PH, _auto_rewrite_remove_dashes, _run_post_draft_hook,
+)
 
 
 # The reader of proposed times in a draft lives in preprocessor/offer_check.py:
@@ -1901,7 +1213,7 @@ from preprocessor.chatbot import send_cards as _send_cards_part  # noqa: E402
 _chatbot.bind(
     _send_cards_part,
     FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID, SCRIPT_DIR=SCRIPT_DIR,
-    _GMAIL_ACCOUNT=_GMAIL_ACCOUNT, _PS=_PS, _run_post_draft_hook=_run_post_draft_hook,
+    _GMAIL_ACCOUNT=_GMAIL_ACCOUNT, _PS=_PS,
 )
 from preprocessor.chatbot.send_cards import (  # noqa: E402,F401
     _ERROR_URL_RE, _ERROR_ID_RE, _ERROR_LIMITED, _ERROR_SIGNED_OUT, _ERROR_NO_ANSWER,
@@ -1926,6 +1238,16 @@ _chatbot.bind(
     _post_send_confirmation=_post_send_confirmation,
     _refresh_send_confirmation=_refresh_send_confirmation,
     _replaced_card_line=_replaced_card_line, _reply_draft_carded=_reply_draft_carded,
+)
+
+
+# ── Bound: preprocessor/chatbot/dash_rewrite.py ───────────────────────────
+# The post-draft hook and the dash rewrite: bound here, once the bot has made each name it reads.
+_chatbot.bind(
+    _dash_rewrite_part,
+    DRAFT_READ_RETRY_S=DRAFT_READ_RETRY_S, FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR,
+    _is_draft_read_error=_is_draft_read_error, _private_tmp=_private_tmp,
+    _refresh_send_confirmation=_refresh_send_confirmation,
 )
 
 
@@ -2009,7 +1331,7 @@ from preprocessor.chatbot import context_export as _context_export_part  # noqa:
 _chatbot.bind(
     _context_export_part,
     EA_BOT_HOME=EA_BOT_HOME, EA_DIR=EA_DIR, FRONTEND=FRONTEND, MODEL=MODEL, SCRIPT_DIR=SCRIPT_DIR,
-    _DISALLOWED_TOOLS=_DISALLOWED_TOOLS, _remote_text=_remote_text, _swap_reaction=_swap_reaction,
+    _DISALLOWED_TOOLS=_DISALLOWED_TOOLS, _swap_reaction=_swap_reaction,
 )
 from preprocessor.chatbot.context_export import (  # noqa: E402,F401
     CONTEXT_EXPORT_MANIFEST_CHARS, CONTEXT_EXPORT_SLOT_WAIT_S, _handle_context_export,
@@ -2075,7 +1397,7 @@ _chatbot.bind(
     _bot_commands_part,
     CHANNEL_ID=CHANNEL_ID, CHANNEL_NAME=CHANNEL_NAME, EA_DIR=EA_DIR, FRONTEND=FRONTEND,
     ROOMS_OFF_TEXT=ROOMS_OFF_TEXT, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID, SCRIPT_DIR=SCRIPT_DIR,
-    _channel_scope=_channel_scope, _open_project_channel=_open_project_channel,
+    _open_project_channel=_open_project_channel,
     _open_project_channel_from_thread=_open_project_channel_from_thread,
     _open_session_channel=_open_session_channel, _rooms_on=_rooms_on,
 )
@@ -2086,7 +1408,7 @@ _chatbot.bind(
 _chatbot.bind(
     _resident_dispatch_part,
     CHANNEL_ID=CHANNEL_ID, EA_BOT_HOME=EA_BOT_HOME, FRONTEND=FRONTEND,
-    _channel_scope=_channel_scope, _note_resident_completion=_note_resident_completion,
+    _note_resident_completion=_note_resident_completion,
     _open_rooms_for_new_projects=_open_rooms_for_new_projects, _smart_chunk=_smart_chunk,
     _swap_reaction=_swap_reaction, fetch_thread_history=fetch_thread_history,
 )
@@ -2117,7 +1439,7 @@ from preprocessor.chatbot import arms as _arms_part  # noqa: E402
 _chatbot.bind(
     _arms_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID,
-    SCRIPT_DIR=SCRIPT_DIR, _USER_EMAIL=_USER_EMAIL, _channel_scope=_channel_scope,
+    SCRIPT_DIR=SCRIPT_DIR, _USER_EMAIL=_USER_EMAIL,
 )
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
@@ -2135,8 +1457,7 @@ from preprocessor.chatbot.arms import (  # noqa: E402,F401
 _chatbot.bind(
     _room_sessions_part,
     CHANNEL_ID=CHANNEL_ID, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, EA_BOT_USER=EA_BOT_USER,
-    FRONTEND=FRONTEND, MODEL=MODEL, _CHANNEL_SCOPE_CACHE=_CHANNEL_SCOPE_CACHE,
-    _channel_scope=_channel_scope, _swap_reaction=_swap_reaction, _turn_lane=_turn_lane,
+    FRONTEND=FRONTEND, MODEL=MODEL, _swap_reaction=_swap_reaction, _turn_lane=_turn_lane,
 )
 
 
@@ -3798,11 +3119,7 @@ _chatbot.bind(
 _chatbot.bind(
     _rooms_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID,
-    _CHANNEL_SCOPE_CACHE=_CHANNEL_SCOPE_CACHE, _ROOM_MEMBERS_CACHE=_ROOM_MEMBERS_CACHE,
-    _channel_scope=_channel_scope, _core_channel=_core_channel,
-    _google_signin_mod=_google_signin_mod, _owned_room=_owned_room,
-    _record_owner_room=_record_owner_room, _swap_reaction=_swap_reaction,
-    handle_message_async=handle_message_async,
+    _swap_reaction=_swap_reaction, handle_message_async=handle_message_async,
 )
 
 
@@ -3811,8 +3128,7 @@ _chatbot.bind(
 _chatbot.bind(
     _home_desk_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID,
-    _CHANNEL_SCOPE_CACHE=_CHANNEL_SCOPE_CACHE, _finish_project_renames=_finish_project_renames,
-    _owned_room=_owned_room, handle_message_async=handle_message_async,
+    _finish_project_renames=_finish_project_renames, handle_message_async=handle_message_async,
 )
 
 
@@ -4084,102 +3400,29 @@ _chatbot.bind(
 )
 
 
-# ---------------------------------------------------------------------------
-# Catch-up: messages that arrived while no listener was running
-# ---------------------------------------------------------------------------
-def _catchup_spawn(ts, thread_ts, msg, user, is_reply):
-    with _active_lock:
-        if ts in _active_threads:
-            return
-        _active_threads.add(ts)
-    log.info(f"restart catch-up: dispatching {ts}")
-    threading.Thread(
-        target=handle_message_async,
-        args=(CHANNEL_ID, thread_ts, ts, msg, user, is_reply),
-        daemon=True).start()
+# ── Bound: preprocessor/chatbot/room_scope.py ─────────────────────────────
+# The room scope and the owner-only rule for rooms: bound here, once the bot has made each name it reads.
+_chatbot.bind(
+    _room_scope_part,
+    BOT_USER_ID_CELL=BOT_USER_ID_CELL, CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND,
+    OWNER_USER_ID=OWNER_USER_ID, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID,
+    _owner_dm_channels=_owner_dm_channels,
+)
 
 
-def _is_owner_message(m) -> bool:
-    """A message the owner typed: its user id is the owner's, and it is not
-    the bot's own. Checked by id; the bot flag and the sender's address
-    prove nothing."""
-    uid = str(getattr(m, "user_id", "") or "")
-    return (bool(OWNER_USER_ID) and uid == str(OWNER_USER_ID)
-            and uid != str(BOT_USER_ID or "") and not getattr(m, "is_self", False))
-
-
-def _catchup_walk(hist: list, cancelled: set[str] | None = None) -> None:
-    """Dispatch the owner's messages in `hist` (the main channel's recent
-    history, oldest first) whose thread has no bot reply. Walks newest
-    first. The bot's own posts are never dispatched: they are replies, and
-    a reply is text an email could have steered. _active_threads dedupe
-    still applies, so this cannot double-run anything the live handler
-    already picked up."""
-    def was_cancelled(msg_id: str) -> bool:
-        return (msg_id in (cancelled or ()) or
-                bool(_turn_control_web and _turn_control_web.turn_was_cancelled(CHANNEL_ID, msg_id)))
-
-    if hist:
-        newest = hist[-1]
-        log.info(f"restart catch-up: scanning {len(hist)} recent messages; newest "
-                 f"{newest.msg_id} self={newest.is_self} bot={newest.is_bot} "
-                 f"replies={newest.reply_count}")
-    else:
-        log.info("restart catch-up: no recent messages to scan")
-    for m in reversed(hist):
-        text = m.text
-        ts = m.msg_id
-        is_user = _is_owner_message(m)
-
-        if m.reply_count > 0:
-            # A thread exists. Two recoverable shapes: every reply
-            # is an error (the ask died), or the LAST word is the
-            # user's (their follow-up died mid-dispatch).
-            reps = FRONTEND.thread_replies(CHANNEL_ID, ts, 20)[1:]
-            real = [r for r in reps if not r.text.startswith("Error:")]
-            if real and (_is_owner_message(real[-1])
-                         and not was_cancelled(real[-1].msg_id)
-                         and time.time() - real[-1].posted_at > 90):
-                _catchup_spawn(real[-1].msg_id, ts,
-                               real[-1].text,
-                               real[-1].user_id, True)
-                continue
-            else:
-                continue
-        elif not is_user:
-            continue
-
-        if not was_cancelled(ts):
-            _catchup_spawn(ts, ts, text, m.user_id, False)
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-def _validate_channel_privacy():
-    """Refuse to start if the EA channel is public (multi-user security risk)."""
-    try:
-        info = FRONTEND.channel_info(CHANNEL_ID)
-        if not info.exists:
-            log.warning("Could not validate channel privacy: channel_not_found -- proceeding anyway")
-            return
-        # is_private is False only for a public channel
-        if not info.is_private:
-            log.critical(
-                f"EA channel #{CHANNEL_NAME} ({CHANNEL_ID}) is PUBLIC. "
-                "The EA bot must run in a PRIVATE channel to protect sensitive data. "
-                "Convert it to private or create a new private channel."
-            )
-            sys.exit(1)
-        if not info.is_member:
-            log.critical(
-                f"Bot is not a member of #{CHANNEL_NAME} ({CHANNEL_ID}). "
-                "Invite the bot to the channel first."
-            )
-            sys.exit(1)
-        log.info(f"Channel validated: #{CHANNEL_NAME} (private, bot is member)")
-    except Exception as e:
-        log.warning(f"Could not validate channel privacy: {e} -- proceeding anyway")
+# ── Moved to preprocessor/chatbot/catchup.py ──────────────────────────────
+# The catch-up and the channel privacy check.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import catchup as _catchup_part  # noqa: E402
+_chatbot.bind(
+    _catchup_part,
+    BOT_USER_ID_CELL=BOT_USER_ID_CELL, CHANNEL_ID=CHANNEL_ID, CHANNEL_NAME=CHANNEL_NAME,
+    FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID, _turn_control_web=_turn_control_web,
+    handle_message_async=handle_message_async,
+)
+from preprocessor.chatbot.catchup import (  # noqa: E402,F401
+    _catchup_spawn, _is_owner_message, _catchup_walk, _validate_channel_privacy,
+)
 
 
 # --- Proactive scheduling dialogue ----------------------------------------
@@ -4218,8 +3461,8 @@ from preprocessor.chatbot.sched_dialogue import (  # noqa: E402,F401
 _chatbot.bind(
     _router_part,
     CHANNEL_ID=CHANNEL_ID, EA_DIR=EA_DIR, FRONTEND=FRONTEND, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID,
-    _channel_scope=_channel_scope, _smart_chunk=_smart_chunk,
-    _sweep_invite_offers=_sweep_invite_offers, _sweep_offer_holds=_sweep_offer_holds,
+    _smart_chunk=_smart_chunk, _sweep_invite_offers=_sweep_invite_offers,
+    _sweep_offer_holds=_sweep_offer_holds,
 )
 
 
@@ -4301,9 +3544,8 @@ from preprocessor.chatbot import file_drop as _file_drop_part  # noqa: E402
 _chatbot.bind(
     _file_drop_part,
     EA_BOT_HOME=EA_BOT_HOME, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, EA_BOT_USER=EA_BOT_USER,
-    EA_DIR=EA_DIR, FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _channel_scope=_channel_scope,
-    _resident_text=_resident_text, _swap_reaction=_swap_reaction,
-    handle_message_async=handle_message_async,
+    EA_DIR=EA_DIR, FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _resident_text=_resident_text,
+    _swap_reaction=_swap_reaction, handle_message_async=handle_message_async,
 )
 from preprocessor.chatbot.file_drop import (  # noqa: E402,F401
     FILEDROP_FILED_CARD, FILEDROP_ASK_CARD, FILEDROP_USER, FILEDROP_MAX_FILES,
@@ -4370,8 +3612,7 @@ _chatbot.bind(
     _doc_review_watch_part,
     CHANNEL_ID=CHANNEL_ID, EA_BOT_HOME=EA_BOT_HOME, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR,
     EA_DIR=EA_DIR, FRONTEND=FRONTEND, _DOC_REVIEW_URL_RE=_DOC_REVIEW_URL_RE,
-    _USER_FIRST_NAME=_USER_FIRST_NAME, _channel_scope=_channel_scope,
-    handle_message_async=handle_message_async,
+    _USER_FIRST_NAME=_USER_FIRST_NAME, handle_message_async=handle_message_async,
 )
 
 

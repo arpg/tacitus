@@ -26,6 +26,7 @@ from preprocessor.chatbot.send_cards import (
 )
 from preprocessor.chatbot.drafts import _reconfirm_updated_drafts, _retire_deleted_drafts
 from preprocessor.chatbot.staged_posting import _post_claimed_actions
+from preprocessor.chatbot.room_scope import _channel_scope
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -33,13 +34,12 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "CHANNEL_ID", "EA_BOT_HOME", "FRONTEND", "_channel_scope", "_note_resident_completion",
+    "CHANNEL_ID", "EA_BOT_HOME", "FRONTEND", "_note_resident_completion",
     "_open_rooms_for_new_projects", "_smart_chunk", "_swap_reaction", "fetch_thread_history",
 )
 CHANNEL_ID = None
 EA_BOT_HOME = None
 FRONTEND = None
-_channel_scope = None
 _note_resident_completion = None
 _open_rooms_for_new_projects = None
 _smart_chunk = None
