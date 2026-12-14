@@ -1417,27 +1417,11 @@ def _guess_mime(path: Path) -> tuple[str, str]:
 
 
 def _shrink_image(data: bytes, max_px: int) -> tuple[bytes, str]:
-    """A photo re-encoded as JPEG with its long side at most `max_px`.
-    Phone originals run 2 to 4 MB each and a dozen of them pass Gmail's
-    25 MB cap; an inspector or a colleague needs a legible picture, not
-    the sensor dump. Returns (bytes, mime subtype); the input is returned
-    unchanged when Pillow is missing or the image is already small."""
-    try:
-        from io import BytesIO
-        from PIL import Image, ImageOps
-    except Exception:
-        return data, "jpeg"
-    try:
-        im = Image.open(BytesIO(data))
-        im = ImageOps.exif_transpose(im)
-        if max(im.size) <= max_px:
-            return data, (im.format or "jpeg").lower()
-        im.thumbnail((max_px, max_px))
-        out = BytesIO()
-        im.convert("RGB").save(out, format="JPEG", quality=85, optimize=True)
-        return out.getvalue(), "jpeg"
-    except Exception:
-        return data, "jpeg"
+    """A photo re-encoded as JPEG with its long side at most `max_px`, or
+    unchanged (mail_images.shrink). The decode runs in a child as the
+    resident when this is an owner process (the mediator's child of
+    attach-file): no image decoder runs where the token is."""
+    return _mail_images.shrink_image(data, max_px)
 
 
 def _rebuild_with_attachments(raw_bytes: bytes, files: list, names: list | None,

@@ -172,7 +172,9 @@ shadow` (and moves `shadow_until` for the latter).
   read has its own circuit breaker (`remote-llm-image`), so a model that
   fails on pictures never closes the mail gate's. With no image model the
   verb answers `{"need": "no image model"}` and, outside sealed mail,
-  saves the picture for the lane to open.
+  saves the picture for the lane to open. The resize or conversion before
+  the model call runs in a child as the resident, never in the owner's
+  process (docs/SECURITY.md, "Mail attachments").
 - **The remote endpoint receives every message.** Nothing gates what goes
   to it.
 - **`keep_from_frontier`** (read under its old name `keep_from_anthropic`

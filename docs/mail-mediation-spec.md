@@ -49,7 +49,7 @@ ea-bot has no route to any of these.
 ### Verb classification (validated against a month of production logs — see below)
 **SAFE (mediated for ea-bot)** — the live `mail_mediation.SAFE` sets:
 - graph_actions read: `search-mail`, `list-mail`, `get-message`, `get-event`, `calendar-view`,
-  `events-with`, `check-tie` (meetings by person, calendar_people.py), `resolve-contact`, `get-attachments`, `download-attachment`, `scan-attachments`,
+  `events-with`, `check-tie` (meetings by person, calendar_people.py), `resolve-contact`, `get-attachments`, `download-attachment`,
   `get-gmail-draft` (an owner plugin's verb, such as `get-teams-dms`, is
   classified from the owner's plugin lock instead; docs/plugins.md)
 - graph_actions draft: `create-draft`, `create-reply`, `update-draft`, `delete-draft`,
@@ -62,13 +62,17 @@ ea-bot has no route to any of these.
 - `mail_actions.py` (the unified CLI): the reads and draft verbs it runs on either provider,
   and `describe-attachment`: one image on a message (an inline, `cid:` image included)
   fetched owner-side and read as text by the owner's local image model
-  (`remote_llm.image_model`), so the picture itself stays with the owner. `--output`
+  (`remote_llm.image_model`), so the lane gets text. The resize or conversion the
+  model call needs runs in a child as the resident (`mail_images.prepare`): the
+  image on its stdin, never a file, and its answer checked as data, so no image
+  decoder runs where the token is. On the owner's own call (not through the
+  mediator) a message whose files the keep gate keeps is not converted at all. `--output`
   is an OUTPUT_FLAGS path, staged and delivered like `download-attachment`'s; the
   child writes it only outside sealed mail. The verb waits on a model, so the
   mediator runs it on a thread of its own (`ASYNC_VERBS`). On a message kept from
   hosted models (any keep level below full, or applicant mail at every level;
   `privacy_rules.py`), it is refused before it runs for every lane, a chat turn
-  included, as its `download-attachment` and `scan-attachments` twins are.
+  included, as its `download-attachment` twin is.
   `ask`: one question about a message or a thread, answered owner-side by the local
   model from the full text (forwarded parts included); the lane gets the answer
   alone, in the thread's keep-level terms (`mail_ask.py`, docs/remote-llm.md). It
@@ -82,6 +86,15 @@ ea-bot has no route to any of these.
   `~/.ea/state/attachment-reads/`, staged and delivered like any download, where
   the keep gate refuses a kept message's files. `doc_text.py` reads the file as
   the resident, and the folder is removed. In sealed mail it fetches nothing.
+  `graph_actions.py scan-attachments` is not in this set either: it runs in the
+  resident's own process (`attachment_reads.LOCAL_VERBS`, dispatched before
+  graph_actions loads its mail client) and makes `get-attachments`, then one
+  `download-attachment` per PDF it reads, into a folder of its own there.
+  `pdf_utils` reads the text as the resident. The gate meets each read as it met
+  the old verb (the files of kept mail refused at the download, a cron lane's
+  kept thread at the listing), and the hints are the owner-side scan's for the
+  same files (`tests/test_scan_attachments.py`). Sealed mail gets the hints, as
+  before.
 - Every mediated read's request carries the turn's model (`EA_TURN_MODEL`: `claude:<model>`,
   `codex` or `local`), which the release log counts as data. The resident writes it, so
   no check gates on it: the keep levels apply by lane (cron or not) and by message.

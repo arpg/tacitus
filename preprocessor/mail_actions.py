@@ -34,8 +34,9 @@ Step 3:
 
 Images (an attachment or a picture shown in the body, the inline cid: kind):
     python3 mail_actions.py describe-attachment --provider outlook|gmail --message-id <id> (--attachment-id <id> | --name <substring> | --all-images) [--question "<what to read off it>"] [--output <file>]
-The image is fetched and read in the owner's process by the local model
+The image is fetched in the owner's process and read by the local model
 that reads images (remote_llm.image_model), and the lane gets its text.
+Its resize or conversion runs in a child as the resident (mail_images.py).
 With no such model the answer is {"need": "no image model"}, and outside
 sealed mail the one image picked is saved to --output for the lane to
 open (Read on Claude, view_image on Codex).
@@ -548,7 +549,9 @@ def cmd_delegated(args) -> int:
 
 # ── describe-attachment: an image read as text ───────────────────────
 # The verb runs where the mail token is (the mediator's child for the
-# resident): the image is fetched and read there, and the answer is text.
+# resident): the image is fetched there and handed to the local model,
+# and the answer is text. Its resize or conversion runs in a child as the
+# resident (mail_images.prepare), so no image decoder runs there.
 # The model calls share one budget that ends before the mediator's own
 # limit (mail_mediator.EXEC_TIMEOUT_S, 120 s), so a cold model ends in an
 # answer, not a killed child.
@@ -624,43 +627,12 @@ def _pick_images(rows: list[dict], args) -> tuple[list[dict], dict]:
 # refuse a kept message's files there (mail_privacy.release_precheck).
 # doc_text reads the file here, and the folder goes whatever the outcome.
 LOCAL_VERBS = ("read-attachment",)
-READ_DROP = "attachment-reads"
-READ_CALL_TIMEOUT_S = 180
-
-
-def _tool_call(script: str, argv: list[str]):
-    """One call of a provider CLI beside this file, in a child process:
-    under mail mediation the child forwards it to the mediator as it
-    forwards any of its reads. (exit code, its JSON or {"error": text})."""
-    import subprocess
-    try:
-        proc = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / script), *argv],
-                              capture_output=True, text=True, timeout=READ_CALL_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return 3, {"error": f"{script} {argv[0]} gave no answer in {READ_CALL_TIMEOUT_S} s"}
-    out = (proc.stdout or "").strip()
-    if out:
-        try:
-            return proc.returncode, json.loads(out)
-        except ValueError:
-            pass
-    err = (proc.stderr or "").strip()
-    msg = ""
-    for chunk in (err, err.splitlines()[-1] if err else ""):
-        try:
-            e = json.loads(chunk)
-        except ValueError:
-            continue
-        if isinstance(e, dict):
-            msg = str(e.get("message") or e.get("error") or "")
-            break
-    return proc.returncode or 1, {"error": msg or (out or err)[-300:] or f"exit {proc.returncode}"}
-
-
-def _error_of(data, default: str) -> str:
-    if isinstance(data, dict) and data.get("error"):
-        return str(data["error"])[:300]
-    return default
+# The fetch helpers scan-attachments shares (attachment_reads.py).
+import attachment_reads as _attachment_reads  # noqa: E402
+READ_DROP = _attachment_reads.READ_DROP
+_tool_call = _attachment_reads.tool_call
+_error_of = _attachment_reads.error_of
+_drop_name = _attachment_reads.drop_name
 
 
 def _read_rows(provider: str, acct: str | None, message_id: str):
@@ -691,15 +663,6 @@ def _read_rows(provider: str, acct: str | None, message_id: str):
             for a in data.get("attachments") or [] if isinstance(a, dict)]
     return rows, {"sealed": data.get("sealed") is True,
                   "kept_level": str(data.get("kept_level") or "")}, ""
-
-
-def _drop_name(name: str) -> str:
-    """The attachment's file name, safe as one path part; its suffix
-    picks doc_text's reader."""
-    import re
-    p = Path(Path(str(name or "")).name)
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", p.stem).strip("-.")[:80] or "attachment"
-    return stem + re.sub(r"[^A-Za-z0-9.]+", "", p.suffix)[:10].lower()
 
 
 def cmd_read_attachment(args) -> int:
@@ -788,6 +751,23 @@ def cmd_read_attachment(args) -> int:
     return 0
 
 
+def _files_reach_the_resident(args) -> bool:
+    """True when the resident may hold this message's files, so the image
+    decode may run in its child (mail_images.prepare). A mediated call has
+    passed the keep gate already: describe-attachment is a file read there
+    (mail_privacy.FILE_VERBS). An owner's own call asks the gate here."""
+    if getattr(args, "_mediated", False) or args.provider != "outlook":
+        return True
+    try:
+        import mail_privacy
+        return not mail_privacy.release_precheck(
+            "mail_actions", "describe-attachment",
+            ["describe-attachment", "--provider", "outlook", "--message-id", args.message_id],
+            os.environ.get("EA_RUN_ID", ""))
+    except Exception:
+        return False
+
+
 def cmd_describe_attachment(args) -> int:
     """An image on a message (a file, or one the body shows inline) read
     as text by the local image model. With none, {"need": "no image
@@ -816,6 +796,7 @@ def cmd_describe_attachment(args) -> int:
     model = mail_images.image_model()
     sealed = mail_images.sealed()
     datas: dict[int, bytes] = {}
+    resident = _files_reach_the_resident(args) if model else True
     if model:
         deadline = time.monotonic() + DESCRIBE_BUDGET_S
         read = 0
@@ -832,7 +813,7 @@ def cmd_describe_attachment(args) -> int:
             ctype = mail_images.image_type(row.get("name") or "", row.get("content_type") or "")
             try:
                 res = mail_images.describe(data, ctype, model=model, question=args.question or "",
-                                           timeout=min(75.0, left))
+                                           timeout=min(75.0, left), resident=resident)
             except Exception as e:  # RemoteLLMError, an image the model cannot take
                 item["error"] = f"the image model did not read it: {str(e)[:200]}"
                 continue

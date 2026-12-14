@@ -782,7 +782,7 @@ NOT_DRAFT_CHANGING = {
         "resolve-contact": "read", "get-attachments": "read",
         "get-teams-chats": "read; Teams chats, never mail",
         "download-attachment": "read; writes a local file",
-        "scan-attachments": "read", "get-gmail-draft": "read", "preflight-check": "read",
+        "get-gmail-draft": "read", "preflight-check": "read",
         "create-draft": "makes a new draft id, which gets its own card",
         "create-forward": "makes a new draft id, which gets its own card",
         "archive-message": "moves received mail; content unchanged",

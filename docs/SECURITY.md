@@ -899,6 +899,39 @@ on the descriptor it reads, and with no owner fallback.
 A reply can bring the owner only a file ea-bot could post itself with
 `chat_upload.py`.
 
+**Mail attachments.** No mediated verb parses a sender's file where the
+mail token is. A document parser (PDF, Word, a spreadsheet) runs as the
+resident: `mail_actions.py read-attachment` and `graph_actions.py
+scan-attachments` are not mediated; each runs in the caller's own process
+and fetches the file through the mediated `get-message` or
+`get-attachments` and `download-attachment`, into a folder of its own
+under `~/.ea/state/attachment-reads/` that it removes when the read ends
+(`attachment_reads.py`). The keep gate meets those reads as it met the
+verbs before: the files of kept mail are refused at the download, for
+every lane, unless the owner's own chat turn reads in full. An image
+decoder runs as the resident too: the resize or conversion the local image
+model needs (`describe-attachment`) and the shrink of a photo a Gmail
+draft attaches run in a child as ea-bot (`mail_images.as_resident`, `sudo
+-n -u ea-bot env -i ... python3 -I`, from `/`), with the image on its stdin
+and never in a file. The owner takes back only an image the child says it
+made, of a kind it may make, at the length it names and with that kind's
+first bytes, and never decodes it: the local model's endpoint does. The
+child gets only bytes the same run may download: a mediated call has
+passed the keep gate, and the owner's own call asks the gate first and,
+for kept files, converts nothing. In sealed mail a picture's bytes pass
+through that child's memory while the lane still gets text; the lane could
+download the same file (`download-attachment` is not sealed,
+docs/remote-llm.md "Not built"). With no child (no resident account, or
+a sudoers policy that refuses it) nothing is decoded owner-side: an image
+of a type the model takes goes as it is, and any other is not read. Still
+owner-side: the remote model's extraction reads the text of up to two
+PDFs of each message for its record (`mail_privacy.attachments_of`, which
+`mail_actions.py ask` and a sealed read's inline extraction run too), and
+the preprocessor's attachment hints (`preprocess.py`,
+`pdf_utils.scan_message_pdf_attachments`). Kept mail is among what those
+read, so the resident may not do that parse; the choice of where it goes
+is open (issue #662).
+
 Mail mediation is installed by the mandatory hardening (`scripts/install/setup-ea-user.sh`
 runs `deploy/enable-mail-mediation.sh`); that same enabler is the ops tool
 (`--status`, `--rollback`). The enabler locks the tokens first and no

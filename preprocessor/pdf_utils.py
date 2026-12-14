@@ -229,59 +229,57 @@ def extract_actionable_info(text: str) -> dict:
     return info
 
 
-def scan_message_pdf_attachments(
-    message_id: str,
-    graph_module,
-    max_pdfs: int = 3,
-    max_size_bytes: int = 2_000_000,
-) -> Optional[dict]:
-    """
-    Fetch PDF attachments for a message and extract actionable info.
+MAX_PDFS = 3
+MAX_PDF_BYTES = 2_000_000
 
-    Args:
-        message_id: Outlook message ID
-        graph_module: The graph_client module (to avoid circular imports)
-        max_pdfs: Max number of PDFs to scan per message
-        max_size_bytes: Skip PDFs larger than this (2MB default)
 
-    Returns:
-        Dict with attachment hints, or None if nothing actionable found.
-    """
-    try:
-        attachments = graph_module.get_attachments(message_id)
-    except Exception as e:
-        print(f"  Failed to fetch attachments for ...{message_id[-20:]}: {e}", file=sys.stderr)
-        return None
+def is_pdf(att: dict) -> bool:
+    """A Graph attachment ({"name", "contentType", ...}) that is a PDF, by
+    its type or its file name."""
+    return ((att.get("contentType") or "").lower() == "application/pdf"
+            or (att.get("name") or "").lower().endswith(".pdf"))
 
-    pdf_attachments = [
-        a for a in attachments
-        if a.get("contentType", "").lower() == "application/pdf"
-        or (a.get("name", "").lower().endswith(".pdf"))
-    ]
 
-    if not pdf_attachments:
+def pdfs_to_read(attachments: list, max_pdfs: int = MAX_PDFS,
+                 max_size_bytes: int = MAX_PDF_BYTES) -> list:
+    """The PDFs a scan reads, in order: the first `max_pdfs` PDFs of the
+    message, less any over `max_size_bytes` (a large one still counts
+    toward the first `max_pdfs`)."""
+    out = []
+    for att in [a for a in attachments if is_pdf(a)][:max_pdfs]:
+        size = att.get("size") or 0
+        if size > max_size_bytes:
+            print(f"  Skipping large PDF: {att.get('name', 'unknown.pdf')} ({size} bytes)", file=sys.stderr)
+            continue
+        out.append(att)
+    return out
+
+
+def scan_pdf_attachments(attachments: list, fetch, max_pdfs: int = MAX_PDFS,
+                         max_size_bytes: int = MAX_PDF_BYTES) -> Optional[dict]:
+    """The hints of one message's PDF attachments, or None when nothing
+    actionable was found and nothing went unread.
+
+    `attachments` is the message's Graph attachment list (name,
+    contentType, size). `fetch(att)` gives one PDF's bytes; None skips the
+    file without a word (an attachment with no bytes to read); a string is
+    why the file could not be fetched, reported with the files that could
+    not be read. The owner-side scan below and the resident's scan
+    (attachment_reads.py) both read through here."""
+    if not any(is_pdf(a) for a in attachments):
         return None
 
     combined_info = {}
     scanned_names = []
     unreadable = []
 
-    for att in pdf_attachments[:max_pdfs]:
+    for att in pdfs_to_read(attachments, max_pdfs, max_size_bytes):
         name = att.get("name", "unknown.pdf")
-        size = att.get("size", 0)
-
-        if size > max_size_bytes:
-            print(f"  Skipping large PDF: {name} ({size} bytes)", file=sys.stderr)
+        pdf_bytes = fetch(att)
+        if pdf_bytes is None:
             continue
-
-        # Get content bytes (inline attachments have contentBytes directly)
-        content_b64 = att.get("contentBytes", "")
-        if not content_b64:
-            continue
-
-        try:
-            pdf_bytes = base64.b64decode(content_b64)
-        except Exception:
+        if isinstance(pdf_bytes, str):
+            unreadable.append({"name": name, "reason": pdf_bytes})
             continue
 
         text, status = extract_text_from_pdf(pdf_bytes)
@@ -312,3 +310,42 @@ def scan_message_pdf_attachments(
         # in it".
         combined_info["unreadable_attachments"] = unreadable
     return combined_info
+
+
+def scan_message_pdf_attachments(
+    message_id: str,
+    graph_module,
+    max_pdfs: int = MAX_PDFS,
+    max_size_bytes: int = MAX_PDF_BYTES,
+) -> Optional[dict]:
+    """
+    Fetch PDF attachments for a message and extract actionable info, in
+    this process: the preprocessor's scan of new mail. A lane's scan is
+    `graph_actions.py scan-attachments`, which reads the files as the
+    resident (attachment_reads.py).
+
+    Args:
+        message_id: Outlook message ID
+        graph_module: The graph_client module (to avoid circular imports)
+        max_pdfs: Max number of PDFs to scan per message
+        max_size_bytes: Skip PDFs larger than this (2MB default)
+
+    Returns:
+        Dict with attachment hints, or None if nothing actionable found.
+    """
+    try:
+        attachments = graph_module.get_attachments(message_id)
+    except Exception as e:
+        print(f"  Failed to fetch attachments for ...{message_id[-20:]}: {e}", file=sys.stderr)
+        return None
+
+    def fetch(att):
+        # Graph's list carries each file attachment's bytes.
+        content_b64 = att.get("contentBytes", "")
+        if not content_b64:
+            return None
+        try:
+            return base64.b64decode(content_b64)
+        except Exception:
+            return None
+    return scan_pdf_attachments(attachments, fetch, max_pdfs, max_size_bytes)

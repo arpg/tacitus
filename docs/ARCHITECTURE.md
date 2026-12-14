@@ -3550,7 +3550,10 @@ account holds `owner` on the calendar).
   create-draft, create-reply, update-draft, delete-draft
   get-message, get-conversation, search-mail, list-mail,
   get-event, calendar-view
-  scan-attachments, get-attachments, download-attachment, attach-file
+  get-attachments, download-attachment, attach-file
+  scan-attachments (not mediated: it runs as the resident and fetches
+                        through get-attachments and download-attachment,
+                        attachment_reads.py)
   resolve-contact, preflight-check, create-todo
   archive-message / archive-conversation (usually via ledger close)
   snooze-message, wake-snoozed
@@ -3574,8 +3577,9 @@ account holds `owner` on the calendar).
                         as the graph_actions twin)
   mail_actions.py describe-attachment (an image on a message, inline ones
                         included, fetched owner-side and read as text by
-                        the local image model, remote_llm.image_model; on a
-                        mediator thread of its own, ASYNC_VERBS. With no
+                        the local image model, remote_llm.image_model, its
+                        resize in a child as the resident (mail_images.py);
+                        on a mediator thread of its own, ASYNC_VERBS. With no
                         model it answers need and, outside sealed mail,
                         saves the image to its staged --output)
   mail_actions.py ask (one question about a message or a thread,
@@ -4320,6 +4324,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/scheduled_sends.py` | Deferred-send queue; HMAC approval credential keyed by the owner-only `~/.ea/auth/scheduled-send-hmac.key`, re-verified by the */5 cron before any send |
 | `preprocessor/fetch_url.py` | Web page content extraction and the page's images; `--save-image` keeps one raster image in a deck's folder or `~/.ea/state`; from a Codex turn's sandbox the fetch runs through the mediator as the resident |
 | `preprocessor/email_to_pdf.py` | Email body to PDF conversion |
+| `preprocessor/attachment_reads.py` | A message's files fetched and read as the resident: `graph_actions.py scan-attachments` (its LOCAL_VERBS) lists the files and downloads each PDF it reads through the mediated reads into a folder of its own under `~/.ea/state/attachment-reads/`, reads the text with `pdf_utils` there and removes the folder; `read-attachment` shares its fetch helpers |
 | `preprocessor/doc_text.py` | Read-only text of a .docx (comments, tracked changes), an .xlsx (every sheet, with cell addresses), PDF or text file under the EA's document folders |
 | `preprocessor/file_intake.py` | A file dropped with no conversation chosen: its kind by cheap rules (a transcript by speaker turns and timestamps; a .vtt's cues joined per speaker), a one-line gist, the project match over its salient part with the filing rule (file at a score of 3 with a lead of 2, else ask), the meeting's time from the file name; run as the resident from the bot (`inspect_file`); docs/webchat.md, Filing a dropped file |
 | `preprocessor/transcript_watch.py` | Watched transcript folders (docs/transcripts.md), the owner's side: the folder list and `auto_import` in `<private_dir>/transcripts.json` (changed by the owner's shell, the Settings page's Meeting transcripts row (`WebSettings`, `/api/settings/transcripts`, in the bot's process), or a chat turn's `add-folder`/`remove-folder`/`auto` staged through `owner_staged.py`); `tick` lists each folder two levels deep without following a link, takes a file unchanged for a minute, once (the seen index by path, size, time and SHA-256 in `<private_dir>/transcript-watch.json`), keeps it only when `transcript_formats.detect` reads a meeting, copies that one file into `uploads/transcripts/<offer id>/` with the resident's access, matches the calendar event and offers the day's batch as a card staged for the bot (`bot_tick`, which the bot's minute step runs: `preprocessor/chatbot/transcripts.py`) or, with no bot step, a plain post; `act` runs an Import or Skip press in the bot's process |
