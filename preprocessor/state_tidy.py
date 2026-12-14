@@ -476,6 +476,28 @@ def set_mode(value: str) -> dict:
     return {"before": before, "after": value}
 
 
+class WebSettings:
+    """The web app's Settings row (`/api/settings/tidy`), served by the bot's
+    process, which is the owner's: GET answers the switch and the last run's
+    counts, POST `{"mode": "report" | "apply" | "off"}` writes the owner-private
+    switch with set_mode, as the shell's `set` does. Only the owner's own web
+    chat reaches it (the front end refuses a relayed save)."""
+
+    def get(self) -> dict:
+        last = (runs(1) or [None])[-1]
+        n, b = totals(last) if last else (0, 0)
+        return {"mode": mode(), "last": None if last is None else {
+            "at": last.get("at"), "mode": last.get("mode"), "files": n, "bytes": b}}
+
+    def save(self, body, who: dict | None = None) -> dict:
+        if not isinstance(body, dict) or set(body) != {"mode"} or body["mode"] not in MODES:
+            raise ValueError("The tidy takes Report, On or Off.")
+        out = set_mode(body["mode"])
+        print(f"state_tidy: Settings set {out['after']} ({str((who or {}).get('credential') or 'unknown')[:20]})",
+              file=sys.stderr)
+        return {**self.get(), "saved": True}
+
+
 # ── the daily step (the owner) ───────────────────────────────────────
 
 def _sudo() -> str:
@@ -553,7 +575,7 @@ def report_line(rec: dict) -> str:
     parts = [f"{name} {r['files']} ({_mb(r['bytes'])})" for name, r in rec["classes"].items() if r["files"]]
     tail = f"; archives dropped {rec.get('archives_dropped', 0)}" if rec.get("archives_dropped") else ""
     err = f"; errors: {'; '.join(rec['errors'])}" if rec.get("errors") else ""
-    on = "" if rec["mode"] == "apply" else f"; turn it on: python3 {HERE / 'state_tidy.py'} set apply"
+    on = "" if rec["mode"] == "apply" else "; turn it on in Settings, Home, or with: state_tidy.py set apply"
     return head + (": " + ", ".join(parts) if parts else "") + tail + err + on
 
 
@@ -625,7 +647,7 @@ def tell_text(rec: dict, past: list[dict]) -> str:
     lines.append(f"Each email and document file goes into a monthly archive first "
                  f"(state/{ARCHIVE_DIR}), and the archive stays {KEEP_MONTHS} months.")
     if rec["mode"] != "apply":
-        lines.append(f"To turn it on, run on the computer: python3 {HERE / 'state_tidy.py'} set apply")
+        lines.append("To turn it on, open Settings, Home, and set Tidy old scratch files to On.")
     return "\n".join(lines)
 
 

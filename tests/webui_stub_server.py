@@ -124,7 +124,9 @@ them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
 seconds later). With `transcripts` ({"folders": [{"path", "problem"}],
 "auto_import"}), GET /api/settings/transcripts answers the watched folders
 and POST makes one change (transcripts_change), each body in
-`transcript_posts`; POST /api/home/here
+`transcript_posts`. With `tidy` ({"mode", "last"}), GET /api/settings/tidy
+answers the scratch-file tidy's switch and POST {"mode"} sets it, each body
+in `tidy_posts`; POST /api/home/here
 (the tile's "Where am I?") records each body in `heres`. POST
 /api/home/commute (the commute card's prepare, start and Not today)
 records each body in `commute_posts` and answers `commute_delay` seconds
@@ -469,7 +471,8 @@ class Stub:
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
-                 cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None):
+                 cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None,
+                 tidy: dict | None = None):
         self.cond = threading.Condition()
         # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
         # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
@@ -574,6 +577,11 @@ class Stub:
         self.transcript_posts: list[dict] = []
         if transcripts is not None:
             self.settings.append("transcripts")
+        # The scratch-file tidy's switch (/api/settings/tidy), beside Home's page: None, a bot without it.
+        self.tidy = dict(tidy) if tidy is not None else None
+        self.tidy_posts: list[dict] = []
+        if tidy is not None:
+            self.settings.append("tidy")
         self.push = push
         self.subscriptions = list(subscriptions or [])
         self.routing = json.loads(json.dumps(ROUTING))
@@ -1893,6 +1901,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.sky)
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
             return self._json(200, {**s.transcripts, "max": 10})
+        if parts == ["settings", "tidy"] and s.tidy is not None:
+            return self._json(200, s.tidy)
         if parts == ["settings", "passkey"] and "passkey" in s.settings:
             return self._json(200, s.passkey)
         if parts == ["home"] and s.home is not None:
@@ -2115,6 +2125,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self._json(400, {"error": f"The sky has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
+        if parts == ["settings", "tidy"] and s.tidy is not None:
+            body = json.loads(self._body() or b"{}")
+            s.tidy_posts.append(body)
+            if body.get("mode") not in ("report", "apply", "off"):
+                return self._json(400, {"error": "The tidy takes Report, On or Off."})
+            s.tidy["mode"] = body["mode"]
+            return self._json(200, {**s.tidy, "saved": True})
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
             body = json.loads(self._body() or b"{}")
             s.transcript_posts.append(body)

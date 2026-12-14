@@ -1350,7 +1350,9 @@ Tacitus made in `state` for one piece of work.
 It starts in report mode: each day it writes what it would remove in
 `~/.ea-private/logs/persistence-digest.log`, and once a week it tells you
 the count (the status light's history on the web chat). Nothing is
-removed until you turn it on:
+removed until you turn it on. In the web app, Settings, Home, has the row
+"Tidy old scratch files" with Report, On and Off (the bot writes the switch
+as your process). From a terminal:
 
 ```bash
 python3 /opt/ea-system/preprocessor/state_tidy.py set apply    # report: count only; off: nothing

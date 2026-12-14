@@ -252,6 +252,33 @@ def test_settings_home_saves_the_briefings_place_and_has_no_greeting_rows(app):
     assert not errors, errors
 
 
+def test_settings_home_sets_the_tidy_of_old_scratch_files_and_shows_the_last_run(app):
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app, tidy={"mode": "report", "last": {"at": 1_700_000_000, "mode": "report", "files": 12, "bytes": 3000}})
+    page.click("#open-settings")
+    page.click("#go-home")
+    expect(page.locator("#tidy-rows")).to_be_visible()
+    expect(page.locator("#tidy-rows input[value='report']")).to_be_checked()
+    expect(page.locator("#tidy-last")).to_contain_text("12 could go")
+    for label, mode in (("On", "apply"), ("Off", "off"), ("Report", "report")):
+        page.click(f"#tidy-rows label:has-text('{label}')")
+        wait_for(lambda: stub.tidy_posts[-1:], equals=[{"mode": mode}])
+        expect(page.locator(f"#tidy-rows input[value='{mode}']")).to_be_checked()
+        expect(page.locator("#tidy-note")).to_have_text("Saved.")
+    assert stub.tidy["mode"] == "report" and len(stub.tidy_posts) == 3
+    assert not errors, errors
+
+
+def test_settings_home_leaves_out_the_tidy_where_the_bot_does_not_serve_it(app):
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app)
+    page.click("#open-settings")
+    page.click("#go-home")
+    expect(page.locator("#home-rows")).to_be_visible()
+    expect(page.locator("#tidy-rows")).to_be_hidden()
+    assert not errors, errors
+
+
 def test_this_week_is_a_quiet_page_in_settings(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)

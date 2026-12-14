@@ -2519,7 +2519,8 @@ class HomeSettings:
     holds (RETIRED among them). The bot's web wiring makes it; it registers
     the This week page (WeekPage, /api/settings/week) and the watched
     transcript folders' page (transcript_watch.WebSettings,
-    /api/settings/transcripts) beside it where the front end has none yet."""
+    /api/settings/transcripts) and the scratch-file tidy's switch (state_tidy.WebSettings,
+    /api/settings/tidy) beside it where the front end has none yet."""
 
     def __init__(self, fe) -> None:
         self.fe = fe
@@ -2535,6 +2536,15 @@ class HomeSettings:
                 pages["transcripts"] = tw.WebSettings()
             except Exception as e:
                 log.warning("home: the transcript folders' Settings page is not served: %s", e)
+        if isinstance(pages, dict) and "tidy" not in pages:
+            try:
+                try:
+                    import state_tidy
+                except ModuleNotFoundError:
+                    from preprocessor import state_tidy
+                pages["tidy"] = state_tidy.WebSettings()
+            except Exception as e:
+                log.warning("home: the tidy's Settings page is not served: %s", e)
 
     def _home(self) -> Home | None:
         return getattr(self.fe, "home", None)
