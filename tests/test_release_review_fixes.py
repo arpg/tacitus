@@ -306,9 +306,7 @@ def test_the_dash_rewrite_leaves_code_spans_alone():
 
 
 def test_the_rotation_holds_the_old_session_lock_and_journals():
-    start = BOT_SRC.index("def _maybe_rotate_room_session(")
-    end = BOT_SRC.index("# ---- Verify before you assert", start)
-    body = BOT_SRC[start:end]
+    body = bot_source.block("def _maybe_rotate_room_session(", "# ---- Verify before you assert")
     assert "old_lock.acquire(blocking=False)" in body
     assert "old_lock.release()" in body
     assert "_journal_room_rotation(room, old, new, size)" in body

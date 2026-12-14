@@ -208,9 +208,7 @@ import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def _block(start: str, end: str) -> str:
-    src = BOT.read_text()
-    i = src.index(start)
-    return src[i:src.index(end, i)]
+    return bot_source.block(start, end)
 
 
 class _Front:

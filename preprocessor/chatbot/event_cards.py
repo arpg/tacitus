@@ -17,6 +17,7 @@ from preprocessor.chatbot.cards import _event_card, _event_delete_card, _event_u
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.send_cards import _deliver_confirmation
 from preprocessor.chatbot.send import _csv, _execute_event_create
+from preprocessor.chatbot.sched_preflight import _attendee_check_lines
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -24,15 +25,14 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "EA_DIR", "FRONTEND", "_EMAIL_IN_TEXT", "_USER_FIRST_NAME", "_attendee_check_lines",
-    "_event_span_text", "_event_time_local", "_event_time_text", "_read_calendar_event",
-    "_resident_text", "_untrusted_field", "handle_message_async",
+    "EA_DIR", "FRONTEND", "_EMAIL_IN_TEXT", "_USER_FIRST_NAME", "_event_span_text",
+    "_event_time_local", "_event_time_text", "_read_calendar_event", "_resident_text",
+    "_untrusted_field", "handle_message_async",
 )
 EA_DIR = None
 FRONTEND = None
 _EMAIL_IN_TEXT = None
 _USER_FIRST_NAME = None
-_attendee_check_lines = None
 _event_span_text = None
 _event_time_local = None
 _event_time_text = None

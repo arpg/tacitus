@@ -1,6 +1,11 @@
 """The chat bot's parts (preprocessor/chatbot/, docs/dev/bot-split.md): code
-moved out of ea-chat-bot.py stays reachable and wired as it was.
+moved out of ea-chat-bot.py stays reachable and wired as it was, in every
+commit, a later edit of a function's body included. This is the wiring
+half of `scripts/dev/bot_split.py check` (its structure), pinned in the
+wall; the other half, that a move changes no function, is `check` on the
+commits that move code, which needs git and the commit before.
 
+- every top-level name of the bot and its parts is defined in one file;
 - ea-chat-bot.py imports back every name a part defines, so `bot.<name>`
   and every call in the bot resolve as before the move, and each name it
   imports exists in the part;
@@ -84,6 +89,23 @@ def test_the_bot_imports_back_every_name_the_part_defines(part):
     assert all(a.asname is None for a in imp.names), "a part's names keep their own names in the bot"
     assert _defined(part) <= got, sorted(_defined(part) - got)
     assert got <= _defined(part) | _bound_by_imports(part), sorted(got - _defined(part) - _bound_by_imports(part))
+
+
+def test_each_top_level_name_is_defined_in_one_file():
+    """A function, class or value lives in the bot or in one part, never in
+    two: the bot's import of a part's name would hide the bot's own, and a
+    second part's copy would drift from the first."""
+    where = {}
+    for path in [BOT] + PARTS:
+        names = _defined(path) if path != BOT else {
+            nm for n in BOT_TREE.body if not isinstance(n, (ast.Import, ast.ImportFrom))
+            for nm in ([n.name] if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                       else [x.id for x in ast.walk(n) if isinstance(x, ast.Name)
+                             and isinstance(x.ctx, ast.Store)] if isinstance(n, (ast.Assign, ast.AnnAssign))
+                       else [])}
+        for nm in names:
+            where.setdefault(nm, []).append(path.name)
+    assert {nm: f for nm, f in where.items() if len(f) > 1} == {}
 
 
 @pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)

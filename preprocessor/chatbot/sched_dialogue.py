@@ -23,6 +23,7 @@ from preprocessor.chatbot.send import (
 )
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
 from preprocessor.chatbot.staged_posting import _post_staged_action
+from preprocessor.chatbot.draft_sweeps import _graph_json
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -30,7 +31,7 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCHED_PROACTIVE_QUEUE", "_CARDS",
-    "_USER_FIRST_NAME", "_graph_json", "_resident_text", "handle_message_async",
+    "_USER_FIRST_NAME", "_resident_text", "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
@@ -38,7 +39,6 @@ SCHED_CHANNEL_ID = None
 SCHED_PROACTIVE_QUEUE = None
 _CARDS = None
 _USER_FIRST_NAME = None
-_graph_json = None
 _resident_text = None
 handle_message_async = None
 

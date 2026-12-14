@@ -233,8 +233,7 @@ def test_style_rules_imported_in_bot():
 # ---------------------------------------------------------------------------
 
 def _fn_block(name: str, end_marker: str) -> str:
-    start = BOT_SRC.index(f"def {name}")
-    return BOT_SRC[start:BOT_SRC.index(end_marker, start)]
+    return bot_source.block(f"def {name}", end_marker)
 
 
 def test_rotation_deferred_on_thread_followup():
@@ -269,8 +268,13 @@ def test_adopt_session_command_binds_the_thread_before_claude_runs():
     says so."""
     i = BOT_SRC.index("_adopt = re.match(")
     assert "_sessions_mod.adopt(thread_ts, sid, source=\"chat\"" in BOT_SRC[i:i + 1500]
-    assert BOT_SRC.index("Check master EA switch") > i, "adopt must be answered before the EA switch check"
-    assert BOT_SRC.index("_sessions.lookup(skey)") > i, "adopt must run before a session is minted"
+    # the bot's own commands answer adopt (_handle_bot_command), and the
+    # turn asks them first
+    assert "_adopt = re.match(" in _fn_body("_handle_bot_command")
+    turn = _fn_body("handle_message_async")
+    i = turn.index("_handle_bot_command(channel, thread_ts, msg_ts, user_msg)")
+    assert turn.index("Check master EA switch") > i, "adopt must be answered before the EA switch check"
+    assert turn.index("_sessions.lookup(skey)") > i, "adopt must run before a session is minted"
     assert 'session_meta.get("model") if pinned else ""' in BOT_SRC
     shell = (ROOT / "scripts" / "ea-bot-shell.sh").read_text()
     assert "--resume" in shell and "--thread" in shell and "adopt session $SESSION_ID" in shell
@@ -342,8 +346,10 @@ def test_colleague_rooms_are_wired_owner_only_and_marked():
     assert "not _is_bot_command(user_msg)" in gate
     assert "mirrors your session" in gate and "From your direct message" in gate
     # commands answered without Claude, before the EA switch
-    i = BOT_SRC.index("_colleague_command(channel, thread_ts, msg_ts, user_msg)")
-    assert BOT_SRC.index("Check master EA switch") > i
+    assert "_colleague_command(channel, thread_ts, msg_ts, user_msg)" in _fn_body("_handle_bot_command")
+    turn = _fn_body("handle_message_async")
+    assert turn.index("Check master EA switch") > turn.index(
+        "_handle_bot_command(channel, thread_ts, msg_ts, user_msg)")
     for cmd in ("_CONVERSATIONS_RE", "_NAME_THREAD_RE", "_OPEN_CHANNEL_RE", "_RESUME_THREAD_RE"):
         assert cmd in BOT_SRC
     # an aged-out thread is revived from the id its row kept, on its model

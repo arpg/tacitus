@@ -69,8 +69,9 @@ def _fn_body(name: str) -> str:
 
 
 def _stmt(name: str) -> str:
-    """A top-level assignment of the bot, its continuation lines included."""
-    start = BOT_SRC.index(f"\n{name} = ") + 1
+    """A top-level assignment of the bot, its continuation lines included;
+    not a part's placeholder for a name the bot binds it (`NAME = None`)."""
+    start = re.search(rf"\n{re.escape(name)} = (?!None\n)", BOT_SRC).start() + 1
     lines = BOT_SRC[start:].split("\n")
     out = [lines[0]]
     for line in lines[1:]:

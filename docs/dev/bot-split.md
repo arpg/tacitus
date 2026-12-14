@@ -8,7 +8,7 @@ sessions and queues, and seven background loops. The code audit
 (work package 11) asks for it to come apart one area at a time, by moves
 that change no behavior, each deployed alone.
 
-This note is the plan and the record. Parts 1 to 3 are done; part 4 and
+This note is the plan and the record. Parts 1 to 4 are done; part 5 and
 after are listed at the end.
 
 ## The rule: a move changes no code
@@ -16,14 +16,50 @@ after are listed at the end.
 - A function or class moves with its decorators, signature and body
   unchanged. A constant moves with its expression unchanged.
 - `scripts/dev/bot_split.py` makes every move from a spec (`PARTS`), so a
-  move is a rerun, not an edit, and proves it: `check` compares the base
-  revision's `ea-chat-bot.py` with the bot and its parts now, node for node.
+  move is a rerun, not an edit, and proves it: `check` compares the bot
+  and its parts before the move with after, node for node.
 - The bot imports every name a part defines back into its own namespace.
   `bot.<name>`, the calls inside the bot and every test that reads the
   bot's source find each name as before.
 - A part never imports `ea-chat-bot.py`. A part imports only from a part
   the bot imports before it, so parts import each other in one direction
   only.
+
+## What `check` proves
+
+The code goes on changing after a part moves: a fix edits a function in
+a part, a feature adds one. Compared with the bot before the split, every
+such edit is a difference, so from part 4 on `check` proves the two
+things that stay true, and keeps the byte-for-byte proof for the commits
+that move code.
+
+- **The structure, in every commit.** Every top-level definition of the
+  bot and its parts is in one file. The bot imports back exactly the names
+  each part defines and binds none of them again. Every name each file
+  reads resolves in that file. Each part's `BOUND` names are bound by one
+  bind call, each to the bot's object of that name, after the bot makes
+  it, and a part with no `BOUND` has no bind call. No part imports the
+  bot, and none loads a part with handlers before the bot imports it (a
+  part with no handlers may load early: nothing it registers moves). A
+  part with handlers takes `app` from the package after the bot puts its
+  registry there.
+- **Each change since `origin/main`, on its own.** `check` takes each
+  commit since the merge base with `origin/main`, then the work tree,
+  against the state before it. A change that moves code (a function or
+  class changes file, or a part is new) gets the move proof: every
+  function and class the same AST, every other statement where it was,
+  what the move adds listed by kind, the handlers in the order before. A
+  change that edits code in place is listed as an edit, which the move
+  proof does not judge: it is reviewed as code. A change that does both
+  fails: a move is a commit of its own. A merge commit is named, and a
+  move it brings onto a new main is proved with `--base`.
+- **`check --base <rev>`** runs the move proof from `<rev>` to the work
+  tree in one step, as when every part is made again on a new main
+  (Rerunning a part after a merge, below).
+
+On `main`, with no change of its own, `check` proves the structure alone,
+and passes. `tests/test_bot_parts.py` pins the structure in the wall, in a
+tree with no git; the move proof needs git and the commit before.
 
 ## Where the parts live, and why
 
@@ -420,6 +456,111 @@ them), and the rest of part 4.
   write (`drafts.py`, `event_cards.py`, `close_cards.py`), each in the
   owner-private directory.
 
+## Part 4
+
+Twelve parts: 4,082 lines and 126 functions and classes, 26 of them
+handlers. The rest of the handlers and their pollers (the plan's part 4).
+`ea-chat-bot.py` goes from 8,478 lines to 4,584; of the bot's 62 handler
+registrations, 59 are now in parts, and the bot keeps the message, the
+deleted message and the catch-all events.
+
+| Part | What it holds | Lines moved | Defs | Handlers | Bound |
+|---|---|---|---|---|---|
+| `draft_edit.py` | The draft edit and quoted-thread handlers: the quoted thread shown and hidden, the edit in the card and its modal, Handled | 358 | 9 | 5 | 12 |
+| `home_desk.py` | App Home: its publisher and loop, its asks, files, card menu and journal; the room hygiene loop | 423 | 20 | 11 | 7 |
+| `draft_reads.py` | The owner-side read of a draft, and whether it is still unsent | 160 | 2 | 0 | 1 |
+| `sched_preflight.py` | The scheduling check on a draft's proposed times and invitees | 137 | 4 | 0 | 2 |
+| `plugin_cards.py` | Plugin, publish and browser cards with their handlers, and the pending-events poller | 453 | 20 | 6 | 17 |
+| `context_export.py` | Context exports | 245 | 2 | 0 | 8 |
+| `resident_dispatch.py` | The resident's dispatch and the files a reply names | 406 | 5 | 0 | 9 |
+| `draft_sweeps.py` | The late and vanished draft sweeps, with the owner-side reads of drafts and sent mail | 371 | 11 | 0 | 8 |
+| `bot_commands.py` | The words of the bot's own commands and the colleague commands | 204 | 4 | 0 | 12 |
+| `rooms.py` | Project rooms: opening, the picker and its buttons, Google sign-in links, renames, rooms for new projects | 786 | 30 | 3 | 12 |
+| `room_sessions.py` | Usage tips, the bot's own commands and a room's session | 303 | 7 | 0 | 9 |
+| `quick.py` | Quick answers and Try again | 236 | 12 | 1 | 6 |
+
+### How it was made
+
+- **The order of `PARTS`.** A part is bound only names of parts the bot
+  imports after it, so the parts are made in the reverse of the bot's
+  order (`quick` first, `draft_edit` last): each late bind then goes after
+  the import of the part that holds the name, where a rerun of all the
+  parts puts it too.
+- **A late bind stops at a new import block.** When a late bind looks for
+  the binds standing after its place, it passes over code that moves in
+  the same run, and before part 4 it also passed the bind standing beyond
+  that code. One part at a time, that code is already an import block,
+  which stops it. `apply` now stops where a part made in the same run puts
+  its import block, so both reruns place the bind the same way.
+- **`quick.py` has two spans.** The close-proposal part's late bind stands
+  between `_quick_corrected` and `_quick_failed` in the bot; the two spans
+  leave it there.
+- **Bound names rewritten as imports.** Eight parts already there read
+  names from the new parts instead of a bind: `router.py` from 15 bound
+  names to 8, `staged_posting.py` 7 to 4, `send_cards.py` 8 to 6, and
+  `arms.py`, `event_cards.py`, `file_drop.py`, `sched_dialogue.py` and
+  `transcripts.py` one each.
+
+### Stayed in the bot
+
+- The room scope (`_CHANNEL_SCOPE_CACHE` to `_record_owner_room`) and the
+  catch-up (`_catchup_spawn` to `_validate_channel_privacy`): their
+  functions read `BOT_USER_ID`, which a `global` statement sets again, so a
+  part's copy would keep `None` (#722).
+- The post-draft hook and the dash rewrite: a test patches names on the
+  bot and runs them (#723).
+- `handle_message_async` (part 5, #721), the message and catch-all event
+  handlers, and the isolation check, the logging, the values read at start
+  and `main`.
+
+### The proof
+
+- `python3 scripts/dev/bot_split.py check` on the branch: the structure
+  holds (each definition in one file, every name resolved, every part
+  bound after what it gets, 62 handlers on the bot's registry), and each
+  of the twelve move commits gets the move proof against the commit before
+  it: every function and class unchanged, every other statement where it
+  was, the handlers in the order before. The first commit changes the tool
+  and the tests and moves nothing. `check` passes on `main` before it.
+- A rerun of `apply` from `main`, all at once or one part at a time (as
+  the commits are), makes the same files.
+- The registry at run time: the bot imported as
+  `tests/test_post_draft_hook.py` imports it holds, on `main` and after,
+  the same 62 handlers in the same order. After that import every global a
+  part's code reads is the very object the bot holds under that name.
+- `scripts/boundary_lint.py --all`: the same hits before and after.
+- The prompt evals: 20/20, every assembled prompt byte-identical;
+  `tests/test_packs.py` passes unchanged.
+- The wall after each commit, `tests/webui_stress.py`, and the diagnostic
+  run that fails a slice of the bot's source crossing a file's end (its one
+  hit is a prefix of the whole text that `tests/test_draft_owner_edits.py`
+  takes to count lines, which still holds).
+
+### What the tests needed
+
+- `tests/bot_source.py`: in the text tests read, each part's import block
+  and each late bind in the bot stands as `def _part_block():`, so a slice
+  of the bot's own code from one def to the next stops where a part's code
+  began and never takes the bot's wiring; `block()` ends a block whose end
+  marker went to a part at the first such marker; `defs()` passes over a
+  part's placeholders.
+- Slices whose start moved read through `bot_source.block()`:
+  `test_bot_wiring.py`, `test_release_review_fixes.py`,
+  `test_google_signin.py`, `test_room_rotation.py`, `test_style_guard.py`.
+- `test_bot_wiring.py` asserts the order it means, inside
+  `handle_message_async`: the bot's own commands (adopt, rooms) are
+  answered before the EA switch and the session lookup; it had used the
+  order of the text, which no longer says it across files.
+- `test_web_rooms.py` reads a value past a part's placeholder;
+  `test_update.py` reads the version command's pattern from the bot and
+  its parts; `test_lane_modes.py` scans the parts too and takes the bot
+  and its parts as one program for the sudo-builder rule.
+- `tests/test_boundary_tripwire.py` lists `context_export.py`, whose
+  workspace is in the owner-private directory and whose manifest and
+  briefing go through `resident_io`.
+- `tests/test_bot_parts.py` pins that each top-level name is defined in
+  one file.
+
 ## Rerunning a part after a merge
 
 A part is done when the bot no longer defines its first name. After a
@@ -429,26 +570,18 @@ into one, and rewrites bound names as imports), run
 `python3 scripts/dev/bot_split.py apply`, and every part is made again from
 them; `check` then proves the result.
 
-## Part 4 and after
+## Part 5 and after
 
 Each part is one pull request, deployed alone, between feature work: it
 conflicts with any open pull request on the bot.
 
-1. **Part 4: the rest of the handlers and their pollers.** First the draft
-   edit and quoted-thread handlers (`_toggle_quoted` to
-   `handle_draft_handled`, 358 lines, 5 handlers), which part 3 found
-   clean: they would import from the registry, the send and Replies parts,
-   and be bound the front end, `_fetch_draft_body`, `_private_tmp` (no
-   test patches it on the bot for this code), `_view_from_owner`, the
-   Send-card names and the router's `_delivery_channel`. Then App Home and
-   its publisher, project rooms and their hygiene loop, publish and plugin
-   cards with the pending-events and plugin-card pollers, usage tips, quick
-   answers, the catch-up and the bot's own commands.
-2. **Part 5 and after: `handle_message_async`** (1,588 lines). Not a
-   move: it is one function, so cutting it changes bodies. One phase per
-   pull request, each a function with explicit inputs, proven by
-   byte-identical prompts on the evals, `tests/test_prompt_size.py` and the
-   wall. Part 3 leaves it whole, since part 4 is not done. The cut:
+1. **Part 5 and after: `handle_message_async`** (about 1,600 lines,
+   #721). Not a move: it is one function, so cutting it changes bodies.
+   One phase per pull request, each a function with explicit inputs,
+   proven by byte-identical prompts on the evals,
+   `tests/test_prompt_size.py` and the wall; `check` lists each such pull
+   request as an edit, not a move. Part 4 leaves it whole: no phase comes
+   out as unchanged code. The cut:
    - **The state.** The phases share what the exception handlers and the
      `finally` read: `run_id`, the turn control (`set_turn_control`, which
      closes over `turn_control_open`), `heartbeat_stop`, `stage_tok`,
@@ -487,6 +620,10 @@ conflicts with any open pull request on the bot.
      scan footer, the owner's staged changes, the style guard, the footer
      and the records, the post, the drafts and the staged cards, rooms,
      files, the button promise and the shadow runs.
+2. **What reads a name the bot sets again, and what a test patches on the
+   bot.** The room scope and the catch-up read `BOT_USER_ID` (#722); the
+   dash rewrite stays while its test patches names on the bot (#723). Each
+   first needs a small edit pull request, then moves as a part.
 3. **Into botcore**, once front-end-neutral and free of EA state: the
    in-flight keys and session locks, the watchdog of a dead connection and
    the text chunking the bot still keeps beside botcore's own.

@@ -43,6 +43,7 @@ from preprocessor.chatbot.cards import _post_card
 from preprocessor.chatbot.turns import _active_lock, _active_threads
 from preprocessor.chatbot.send import _verify_button_user
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
+from preprocessor.chatbot.rooms import _rooms_on
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -50,7 +51,7 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "EA_BOT_USER", "EA_DIR", "FRONTEND", "SCRIPT_DIR",
-    "_channel_scope", "_resident_text", "_rooms_on", "_swap_reaction", "handle_message_async",
+    "_channel_scope", "_resident_text", "_swap_reaction", "handle_message_async",
 )
 EA_BOT_HOME = None
 EA_BOT_SCRIPT_DIR = None
@@ -60,7 +61,6 @@ FRONTEND = None
 SCRIPT_DIR = None
 _channel_scope = None
 _resident_text = None
-_rooms_on = None
 _swap_reaction = None
 handle_message_async = None
 
