@@ -438,6 +438,11 @@ what it changed.""",
 hidden on a Send card, the owner's edit of a draft in the card and its
 modal, and Handled, which deletes the draft and settles its rows.""",
          spans=[("_toggle_quoted", "handle_draft_handled")]),
+    dict(module="catchup", title="The catch-up and the channel privacy check",
+         doc="""The catch-up: messages that arrived while no listener was running are
+walked, and only the owner's are dispatched; and the check that refuses to
+start in a public channel.""",
+         spans=[("_catchup_spawn", "_validate_channel_privacy")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}

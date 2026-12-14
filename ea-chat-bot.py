@@ -4085,102 +4085,19 @@ _chatbot.bind(
 )
 
 
-# ---------------------------------------------------------------------------
-# Catch-up: messages that arrived while no listener was running
-# ---------------------------------------------------------------------------
-def _catchup_spawn(ts, thread_ts, msg, user, is_reply):
-    with _active_lock:
-        if ts in _active_threads:
-            return
-        _active_threads.add(ts)
-    log.info(f"restart catch-up: dispatching {ts}")
-    threading.Thread(
-        target=handle_message_async,
-        args=(CHANNEL_ID, thread_ts, ts, msg, user, is_reply),
-        daemon=True).start()
-
-
-def _is_owner_message(m) -> bool:
-    """A message the owner typed: its user id is the owner's, and it is not
-    the bot's own. Checked by id; the bot flag and the sender's address
-    prove nothing."""
-    uid = str(getattr(m, "user_id", "") or "")
-    return (bool(OWNER_USER_ID) and uid == str(OWNER_USER_ID)
-            and uid != str(BOT_USER_ID_CELL[0] or "") and not getattr(m, "is_self", False))
-
-
-def _catchup_walk(hist: list, cancelled: set[str] | None = None) -> None:
-    """Dispatch the owner's messages in `hist` (the main channel's recent
-    history, oldest first) whose thread has no bot reply. Walks newest
-    first. The bot's own posts are never dispatched: they are replies, and
-    a reply is text an email could have steered. _active_threads dedupe
-    still applies, so this cannot double-run anything the live handler
-    already picked up."""
-    def was_cancelled(msg_id: str) -> bool:
-        return (msg_id in (cancelled or ()) or
-                bool(_turn_control_web and _turn_control_web.turn_was_cancelled(CHANNEL_ID, msg_id)))
-
-    if hist:
-        newest = hist[-1]
-        log.info(f"restart catch-up: scanning {len(hist)} recent messages; newest "
-                 f"{newest.msg_id} self={newest.is_self} bot={newest.is_bot} "
-                 f"replies={newest.reply_count}")
-    else:
-        log.info("restart catch-up: no recent messages to scan")
-    for m in reversed(hist):
-        text = m.text
-        ts = m.msg_id
-        is_user = _is_owner_message(m)
-
-        if m.reply_count > 0:
-            # A thread exists. Two recoverable shapes: every reply
-            # is an error (the ask died), or the LAST word is the
-            # user's (their follow-up died mid-dispatch).
-            reps = FRONTEND.thread_replies(CHANNEL_ID, ts, 20)[1:]
-            real = [r for r in reps if not r.text.startswith("Error:")]
-            if real and (_is_owner_message(real[-1])
-                         and not was_cancelled(real[-1].msg_id)
-                         and time.time() - real[-1].posted_at > 90):
-                _catchup_spawn(real[-1].msg_id, ts,
-                               real[-1].text,
-                               real[-1].user_id, True)
-                continue
-            else:
-                continue
-        elif not is_user:
-            continue
-
-        if not was_cancelled(ts):
-            _catchup_spawn(ts, ts, text, m.user_id, False)
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-def _validate_channel_privacy():
-    """Refuse to start if the EA channel is public (multi-user security risk)."""
-    try:
-        info = FRONTEND.channel_info(CHANNEL_ID)
-        if not info.exists:
-            log.warning("Could not validate channel privacy: channel_not_found -- proceeding anyway")
-            return
-        # is_private is False only for a public channel
-        if not info.is_private:
-            log.critical(
-                f"EA channel #{CHANNEL_NAME} ({CHANNEL_ID}) is PUBLIC. "
-                "The EA bot must run in a PRIVATE channel to protect sensitive data. "
-                "Convert it to private or create a new private channel."
-            )
-            sys.exit(1)
-        if not info.is_member:
-            log.critical(
-                f"Bot is not a member of #{CHANNEL_NAME} ({CHANNEL_ID}). "
-                "Invite the bot to the channel first."
-            )
-            sys.exit(1)
-        log.info(f"Channel validated: #{CHANNEL_NAME} (private, bot is member)")
-    except Exception as e:
-        log.warning(f"Could not validate channel privacy: {e} -- proceeding anyway")
+# ── Moved to preprocessor/chatbot/catchup.py ──────────────────────────────
+# The catch-up and the channel privacy check.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import catchup as _catchup_part  # noqa: E402
+_chatbot.bind(
+    _catchup_part,
+    BOT_USER_ID_CELL=BOT_USER_ID_CELL, CHANNEL_ID=CHANNEL_ID, CHANNEL_NAME=CHANNEL_NAME,
+    FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID, _turn_control_web=_turn_control_web,
+    handle_message_async=handle_message_async,
+)
+from preprocessor.chatbot.catchup import (  # noqa: E402,F401
+    _catchup_spawn, _is_owner_message, _catchup_walk, _validate_channel_privacy,
+)
 
 
 # --- Proactive scheduling dialogue ----------------------------------------
