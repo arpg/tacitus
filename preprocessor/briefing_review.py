@@ -143,7 +143,7 @@ The actions:
 Rules:
 - Use only the records given. Never add an item. Never invent a fact, a date, a number or a name.
 - His own words (a `quote`, an `owner_said`) outrank the assistant's notes.
-- An item's `placement` is its own: `no_project` keeps it out of every room, `linked_to` keeps it in those rooms, and `owner_moved` is his move. Never move an item against it.
+- An item's `placement` is its own: `no_project` keeps it out of every room, `linked_to` keeps it in those rooms, and `owner_moved` is his move. Never move an item against it. `guessed_room` is only the intake rule's guess: the thread outranks it.
 - When the records do not settle it, keep the item.
 - An item with `letter_case` is one letter he writes for a person, with all its destinations; one with `work_case` is one review, form or report he owes, with all its parts. It is done only when every destination or part is delivered (its `rule` says how), and a reply in a thread is never a delivery: never drop it and never rewrite its line. You may move it.
 - `why` is one short sentence for him, in plain words.
@@ -368,7 +368,8 @@ def projects_of(ids, *, conn=None) -> dict[str, list[str]]:
 def placements_of(ids, *, conn=None) -> dict[str, dict]:
     """{ledger id: {"links": [project], "loose": bool, "placed": {...}}}
     for the rows that carry a placement of their own: an explicit project
-    link (project_ledger: the owner's move, a room's own row, a link),
+    link (project_ledger: the owner's move, a room's own row, a link; the
+    intake rule's guess is listed apart under "guessed" and is no placement),
     the loose mark (project_store move-ledger --project none: no
     project's), and the newest `placed` event, the owner's move with his
     words. The review never moves an item against these."""
@@ -377,6 +378,14 @@ def placements_of(ids, *, conn=None) -> dict[str, dict]:
         return {}
     own = conn is None
     conn = conn or _connect()
+    # The intake rule's guesses are not placements: they are reported apart
+    # and never refuse a move (project_store.guessed_links).
+    guessed: set = set()
+    try:
+        import project_store as _ps
+        guessed = _ps.guessed_links(conn)
+    except Exception:
+        guessed = set()
     factory, conn.row_factory = conn.row_factory, _dict_row
     out: dict[str, dict] = {}
 
@@ -389,7 +398,10 @@ def placements_of(ids, *, conn=None) -> dict[str, dict]:
                                   f"JOIN projects p ON p.id = l.project_id "
                                   f"WHERE l.ledger_id IN ({q}) AND COALESCE(p.status, '') != 'closed'",
                                   chunk):
-                at(r["ledger_id"])["links"].append(r["project_id"])
+                if (r["ledger_id"], r["project_id"]) in guessed:
+                    at(r["ledger_id"]).setdefault("guessed", []).append(r["project_id"])
+                else:
+                    at(r["ledger_id"])["links"].append(r["project_id"])
             for table, query in (
                     ("loose", f"SELECT ledger_id FROM loose_ledger WHERE ledger_id IN ({q})"),
                     ("placed", f"SELECT entry_id AS ledger_id, ts, evidence, note FROM ledger_events "
@@ -581,6 +593,8 @@ def _placement_view(placed: dict | None, names: dict | None = None) -> dict:
     out: dict = {}
     if placed.get("links"):
         out["linked_to"] = [f"room:{p}" for p in placed["links"]]
+    if placed.get("guessed"):
+        out["guessed_room"] = [f"room:{p}" for p in placed["guessed"]]
     if placed.get("loose"):
         out["no_project"] = True
     if placed.get("placed"):

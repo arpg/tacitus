@@ -218,15 +218,28 @@ def resolve_email_weblink(ledger_id: str) -> tuple:
 
 def unfiled_items(limit: int = 40) -> list:
     conn = project_store._get_db()
+    # A row whose only links are the intake rule's guesses is unfiled: the
+    # owner confirms or changes the guess here. A firm link keeps it out.
+    guesses: dict = {}
+    firm: set = set()
     try:
+        for lid, pid in sorted(project_store.guessed_links(conn)):
+            guesses.setdefault(lid, []).append(pid)
+        firm = {lid for _, lid in project_store.firm_links(conn)} if guesses else set()
+    except Exception:
+        guesses = {}
+    only_guessed = [i for i in guesses if i not in firm]
+    try:
+        marks = ",".join("?" * len(only_guessed))
         rows = [dict(r) for r in conn.execute(
             f"SELECT l.id, {shown_type_sql('l')} AS type, l.description, l.from_name, l.from_email, "
             "l.deadline, l.source_message_id FROM ledger l "
             f"WHERE l.status NOT IN ('completed','closed') AND NOT {made_item_sql('l')} "
-            "AND l.id NOT IN (SELECT ledger_id FROM project_ledger) "
+            "AND (l.id NOT IN (SELECT ledger_id FROM project_ledger)"
+            + (f" OR l.id IN ({marks})" if only_guessed else "") + ") "
             "AND l.id NOT IN (SELECT ledger_id FROM loose_ledger) "
             "AND l.id NOT IN (SELECT merged_id FROM item_merges) "
-            "ORDER BY l.updated_at DESC LIMIT ?", (limit,))]
+            "ORDER BY l.updated_at DESC LIMIT ?", (*only_guessed, limit))]
     except Exception as e:
         print(f"unfiled query failed: {e}", file=sys.stderr)
         rows = []
@@ -234,6 +247,8 @@ def unfiled_items(limit: int = 40) -> list:
     for r in rows:
         has_email = bool(r.pop("source_message_id", ""))
         r["email_link"] = email_weblink(r["id"]) if has_email else ""
+        if r["id"] in guesses and r["id"] not in firm:
+            r["guess"] = guesses[r["id"]][0]
         if r["id"] in merges:
             r["merge"] = merges[r["id"]]
     return rows
