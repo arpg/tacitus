@@ -1,0 +1,1 @@
++5  each city's landmarks once on a very wide window: the side copies of the land keep the landmark layers' outer columns and hide the windows that lie on a landmark (two masks)

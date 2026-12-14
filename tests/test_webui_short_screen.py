@@ -24,7 +24,8 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_today, settled, stub_factory, wait_for,
+    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, frames, open_today, settled, stub_factory,
+    wait_for,
 )
 
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
@@ -342,4 +343,23 @@ def test_a_stopped_app_reads_no_shape(app):
     page.set_viewport_size({"width": 587, "height": 867})
     page.evaluate("__vv.width = 587; __vv.height = 867; __vv.dispatchEvent(new Event('resize'))")
     wait_for(lambda: page.evaluate("bare"), equals=867)  # the resize was read
+    assert not errors, errors
+
+
+def test_an_answer_that_lands_after_the_app_stops_draws_nothing(app):
+    """A read on its way when the app stops on a notice (the status light's,
+    held a second here) lands on a page with no panes: it draws nothing and
+    throws nothing, and the notice stays."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 867, 587, status=L.status_summary())
+    settled(page)
+    stub.slow["GET /status"] = [1.0]
+    gets = stub.status_gets
+    page.evaluate("() => { loadLight(); }")  # not awaited: the answer comes after the stop
+    wait_for(lambda: stub.status_gets > gets)  # the read is on its way
+    page.evaluate("halt('A notice.')")
+    expect(page.locator("h1")).to_have_text("Tacitus stopped")
+    expect(page.locator("html")).to_have_attribute("data-calls", "0", timeout=10000)  # its answer came in, after the stop
+    frames(page)
+    expect(page.locator("h1")).to_have_text("Tacitus stopped")
     assert not errors, errors
