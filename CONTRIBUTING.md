@@ -219,11 +219,12 @@ in the wall's browser lane. It imports its fixtures from
 `python3 -m pytest -q tests/test_webui_drawer.py`; one test: add
 `-k <name>`.
 
-A change to the layout keeps `tests/test_webui_no_overlap.py` and
+A change to the layout keeps `tests/test_webui_no_overlap*.py` and
 `tests/test_webui_popovers.py` green: the layout rules as geometry, at
 every size of the grid and in every state a person reaches
-(`tests/webui_layout.py`); a new popover, menu or state goes into their
-lists.
+(`tests/webui_layout.py`, which lists the sizes, their areas and the
+states); a new popover, menu or state goes into its list, and a new size
+into one area, whose file checks it.
 
 A stable test waits for what a person would see and acts on what has
 stopped moving:

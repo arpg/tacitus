@@ -1426,11 +1426,14 @@ it is shown.
 
 On a window 1200 px and wider the land repeats, each nearer copy
 mirrored (The app's side). A city's landmarks stand in the middle of its
-art (columns 280 to 430) and its edges hold only what reads the same
-mirrored: the range, low buildings, trees, water. So up to about
-2,400 px of Home's width the mirrored copies show no named thing; wider
-than that, the copies' outer parts begin to show a mirrored part of the
-skyline.
+art (columns 200 to 440) and its edges hold only what reads the same
+mirrored: the range, low buildings, trees, water. The landmark layers
+(`house`, `gold`, `door` and `smoke`) stand in the middle copy alone:
+the other copies keep those layers' outer columns only (the `sky-edge`
+mask in `app.js`) and hide a window that lies on a landmark (`sky-pane`),
+so past about 2,000 px of Home's width no landmark shows backwards or
+twice. The other layers (the range, the skyline, water, trees and the
+skyline's windows) repeat whole.
 
 **Where it never snows** (`data-snow="no"`: San Francisco, Los Angeles,
 Rome, Sydney, Brisbane and Singapore), the scene draws a report of snow
@@ -2744,7 +2747,7 @@ through its words.
 **The layout rules, as a class** (`tests/webui_layout.py`). The browser
 tests check the screen by geometry at a grid of sizes (a computer's
 windows 1187x857, 1440x900, 1024x700 and 1280x600; the phones 382x678,
-594x820, 669x380 and 867x587; and the keyboard-up sizes of the short
+594x820, 669x380, 867x587 and 951x585; and the keyboard-up sizes of the short
 screen) in every state a person reaches, on data that reaches the edges
 (thirty projects, one with a long name, a long topic title, a long reply
 scrolled halfway): no two controls share pixels and none is partly under
@@ -2753,7 +2756,8 @@ a control is cut only along an axis its container scrolls and has room to
 show it whole; whatever is drawn over a scroller is opaque and above it;
 a popover lies inside the screen, has an edge a person can see, keeps its
 parts apart and, covering most of a pane, dims the rest; exactly one
-colour looks picked and it is in view (`tests/test_webui_no_overlap.py`).
+colour looks picked and it is in view (`tests/test_webui_no_overlap*.py`,
+one file per area of the grid).
 Each popover and menu is opened and let go by Escape, by a press outside
 and by opening another, and each docked sheet by a tap on the dim and a
 swipe down (`tests/test_webui_popovers.py`). `WEBUI_FONT="DejaVu Sans"` runs the layout tests with another machine's font (the CI runners' is wider), the way a break that shows only there is found.
@@ -4772,7 +4776,10 @@ its copies of the files (`tacitus-webchat-v3`).
 - When the app stops, the worker deletes its copies and records the name
   of the file. It sends each page of the app to a refusal page that it
   writes itself, with no script and `default-src 'none'`. The page gives
-  the name of the file and a "Check again" link (`./?recheck`). That link
+  the product's name (the one each start of the signed app tells the
+  worker after `/api/me`, `{product}`, kept beside the trusted manifest;
+  "Tacitus" until one has), the name of the file and a "Check again"
+  link (`./?recheck`). That link
   clears the refusal and the manifest: the next load is a first load
   again, and the next manifest checks it.
 - A browser with no service worker (none yet, or blocked): the page
@@ -4804,7 +4811,7 @@ with "Code verification unavailable" before it makes a key when it has no
    new hash after an update.
 
 At the first check, a file of the relay's copy that the bot did not sign
-shows the refusal ("Tacitus stopped", with the file), and the page
+shows the refusal ("<product> stopped", with the file), and the page
 attests nothing. A check that cannot run (a browser without
 Ed25519, a pairing record without the hash) stops the relay's copy too:
 it runs no chat it has not checked.

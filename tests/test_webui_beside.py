@@ -392,7 +392,10 @@ def test_a_request_s_card_opens_in_its_thread_and_sends_from_there(app, width):
     """A request that waits for a tap is an item on Home; a tap opens its
     thread on the right (the whole screen on a phone), its card there with
     the same buttons on the card's own route. Back returns to the
-    conversation; a link to the card (the bot's pointer) opens the item."""
+    conversation; a link to the card (the bot's pointer) opens the item,
+    and its Send sends. The link is followed before the press: once the
+    card's answer comes (0.2 s on, from the stub) its row holds the
+    answer's line for a while (app.js, hold) and has no link then."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
@@ -406,13 +409,13 @@ def test_a_request_s_card_opens_in_its_thread_and_sends_from_there(app, width):
     pane = open_item(page, "request:w41")
     expect(pane.locator(".h-req .card")).to_contain_text("Send this reply?")
     expect(pane.get_by_role("link", name="Open the card")).to_have_count(0)
-    pane.locator(".h-req .card").get_by_role("button", name="Send").click()
-    wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["send"])
     page.click("#item-back")
     expect(pane).to_be_hidden()
     page.evaluate(f"goTo({json.dumps(href)})")
     expect(page.locator(".h-main .h-block[data-ref='request:w41'] > a")).to_have_attribute("aria-current", "true")
     expect(pane.locator(".h-req .card")).to_be_visible()
+    pane.locator(".h-req .card").get_by_role("button", name="Send").click()
+    wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["send"])
     assert not errors, errors
 
 
@@ -479,12 +482,16 @@ def test_a_long_press_on_a_colour_opens_its_menu_as_a_sheet_on_a_phone(app):
 
 
 def test_a_muted_project_shows_a_grey_count_and_leaves_the_title_alone(app):
+    """A reply in a muted project's thread counts grey on its colour and not
+    in the window's title. A reply, since a new thread with one message is
+    read once its row shows in Everything's list (readRowsSoon)."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, 1280)
     stub.change_room(W.ROOM, muted=True)
     chip = page.locator("#channel-list .chip.room").first
-    stub.emit_bot(W.ROOM, "A note for the project.")
+    notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
+    stub.emit_bot(W.ROOM, "A note for the project.", thread_key=notes["thread_key"])
     expect(chip.locator(".badge")).to_have_class("badge muted")
     expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two replies alone
     assert not errors, errors

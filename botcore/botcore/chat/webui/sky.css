@@ -58,6 +58,8 @@
 .h-scene use[href*="#rain"], .h-scene use[href*="#drizzle"], .h-scene use[href*="#sleet"] { fill: var(--rain); color: var(--flake); }
 .h-scene use[href*="#snow"] { fill: var(--flake); }
 .h-scene use[href$="#bolt"] { fill: var(--bolt); }
+/* in the mask that hides a window on a landmark in the outer copies (app.js, sky-pane): the landmark in black */
+.h-scene mask use[href] { fill: #000; color: #000; }
 
 /* -- each scenery's own colours, by day -------------------------------------------------------------------------- */
 .sc-mountain { --far0: #a9c0d8; --far20: #93abc9; --cap0: #eef4fa; --mid0: #9cbf9a; --midtop0: #b3d0a6; --treefar0: #6d9a74;
