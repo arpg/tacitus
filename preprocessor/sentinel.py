@@ -146,6 +146,18 @@ LOGIN_LOST_WINDOW_MIN = 60
 GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
 GRAPH_SIGN_IN_FIX = ("sign in again as the owner in a terminal: python3 preprocessor/graph_client.py "
                      "(docs/AUTHENTICATION.md), or refresh the token an owner plugin's auth source supplies")
+# The words GmailBackend._svc raises when no Gmail token can be had; the
+# ledger sync prints them in its one JSON error line. The line carries the
+# account's address, so only the words are matched and no detail repeats it.
+GMAIL_SIGN_IN_MARKER = "no Gmail sign-in for"
+GMAIL_SIGN_IN_FIX = ("sign in again from the chat (connect Gmail <account>), or as the owner in a "
+                     "terminal: python3 preprocessor/gmail_client.py --setup --email <account> "
+                     "(docs/AUTHENTICATION.md)")
+TAGGER_LOG = owner_log("mail-tagger.log")
+TAGGER_MAX_AGE_MIN = 15         # the tagger runs every 2 minutes
+# A tagger run line starts with its ISO time; its detail lines are indented
+# and can name subjects, so only the shape of the last unindented line is read.
+_TAGGER_RUN_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\S+ (tagged=|mail_tagger: )")
 MEDIATOR_UNIT = "ea-mail-mediator"
 # The recoveries results.json keeps, for the status light's history.
 CLEARED_KEEP_S = 2 * 24 * 3600
@@ -903,6 +915,65 @@ def check_mail_sign_in() -> tuple[bool, str]:
     return (True, "Outlook sign-in renews (the ledger sync's last run)")
 
 
+def check_gmail_sign_in() -> tuple[bool, str]:
+    """Gmail's sign-in, by the ledger sync's last run, as check_mail_sign_in
+    reads Outlook's: where the mail backend is Gmail, its last line says
+    when no token could be had. The detail never repeats the address."""
+    try:
+        import accounts
+        backend = accounts.configured("mail")
+    except Exception as e:
+        return (True, f"Gmail sign-in check skipped ({type(e).__name__})")
+    if backend != "gmail":
+        return (True, "mail is not read through Gmail on this install; check does not apply")
+    if GMAIL_SIGN_IN_MARKER in _last_line(LEDGER_SYNC_LOG):
+        return (False, "Gmail sign-in is GONE: the ledger sync's last run could not get a Gmail "
+                       "token; mail reads, drafts and sends fail until it is renewed; fix: "
+                       + GMAIL_SIGN_IN_FIX)
+    return (True, "Gmail sign-in renews (the ledger sync's last run)")
+
+
+def _runs_tagger() -> bool | None:
+    """Whether the owner's crontab runs `mail_tagger.py tick`; None when
+    the crontab cannot be read."""
+    try:
+        out = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return None
+    return any("mail_tagger.py tick" in line for line in _cron_lines(out or ""))
+
+
+def check_tagger_heartbeat() -> tuple[bool, str]:
+    """The mail tagger (a cron job every 2 minutes): its owner log was
+    written in the last 15 minutes and its last run line is a run's
+    summary, not a failure. Reads the time and the line's shape only; the
+    log can name mail subjects, so no line of it is repeated."""
+    runs = _runs_tagger()
+    if runs is None:
+        return (True, "tagger check skipped (crontab unreadable)")
+    if not runs:
+        return (True, "no mail tagger on this install")
+    try:
+        age_min = (time.time() - TAGGER_LOG.stat().st_mtime) / 60.0
+    except OSError:
+        return (False, "mail tagger log missing: the tagger has never run (is its crontab line "
+                       "installed?)")
+    if age_min > TAGGER_MAX_AGE_MIN:
+        return (False, f"mail tagger STALE: its log untouched for {age_min:.0f}m (2-minute job; "
+                       "is cron running / the crontab line installed?)")
+    try:
+        with open(TAGGER_LOG, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 64_000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return (True, f"mail tagger ran {age_min:.0f}m ago")
+    last = next((ln for ln in reversed(lines) if ln.strip() and not ln[:1].isspace()), "")
+    if not _TAGGER_RUN_LINE.match(last):
+        return (False, "mail tagger's last run failed (its log does not end on a run summary)")
+    return (True, f"mail tagger ran {age_min:.0f}m ago")
+
+
 def check_mail_mediator() -> tuple[bool, str]:
     """The owner's mail mediator, where mail mediation is on and the host
     has its systemd unit: the resident's mail reads and drafts wait for it."""
@@ -956,6 +1027,8 @@ CHECKS = [
     ("resident_pane", check_resident_pane),
     ("ea_bot_login", check_ea_bot_login),
     ("mail_sign_in", check_mail_sign_in),
+    ("gmail_sign_in", check_gmail_sign_in),
+    ("tagger_heartbeat", check_tagger_heartbeat),
     ("mail_mediator", check_mail_mediator),
     ("ledger_parts", check_ledger_parts),
 ]
