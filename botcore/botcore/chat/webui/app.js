@@ -132,7 +132,7 @@ function drawBrand() {
   document.querySelectorAll('[data-brand]').forEach((el) => { el.textContent = B[el.dataset.brand] || ENGINE; });
   document.title = pageTitle();
   document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', B.product);
-  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to chat`);
+  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to Home`);
   $('welcome').setAttribute('aria-label', `Welcome to ${B.product}`);
   $('tour-again').querySelector('.s-label').textContent = `How ${B.product} works`;
   $('powered-by').textContent = B.powered_by;
