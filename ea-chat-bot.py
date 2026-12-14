@@ -92,6 +92,10 @@ except _owner_trust.OwnerTrustError as _untrusted:
     # The chat block (server, bot, owner id) comes only from the owner-private
     # chat.json; the bot does not start on ea-bot's copy.
     sys.exit(f"ea-chat-bot: {_untrusted}")
+except _chat.ChatError as _no_frontend:
+    # A front end that cannot be built (Slack's packages missing, an unknown
+    # name, the web chat not installed) ends the start with its one plain line.
+    sys.exit(f"ea-chat-bot: {_no_frontend}")
 # Posted cards, so a click, a reaction or a code resolves to its card and a
 # stale card can be refused. A frontend that keeps its own registry shares
 # it; otherwise it lives in the owner-only private directory.
