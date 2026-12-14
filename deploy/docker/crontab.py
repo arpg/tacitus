@@ -2,22 +2,24 @@
 """Write the container's crontab for supercronic.
 
 The scheduler service runs this at start, as the owner, and hands the
-output to supercronic. It holds the same jobs scripts/install/setup.sh and docs/SETUP.md "Cron schedule"
-install on a host, for the mode in ea-config.json (preprocessor/ea_config.py
-reads it: an old name counts as its mode):
+output to supercronic. The fixed jobs come from the one table
+scripts/install/setup.sh writes on a host (scripts/install/install_plan.py;
+docs/SETUP.md "Cron schedule" lists it by mode), for the mode in
+ea-config.json (preprocessor/ea_config.py reads it: an old name counts as
+its mode):
 
-  - every mode: intake, ledger sync, the closure scrubber, the calendar
+  - every mode: the report agents (the briefings and the weekly audit) on
+    reports.schedule (weekdays, daily, or none, which leaves them to a run
+    by hand), the ledger sync, the closure scrubber, the calendar
     reconciler, the persistence digest, the preferences digest, the
-    outbound review, the nightly closure labels (after the 01:30 ledger
-    reconcile; they feed the closure hill climb), and the style sync while
-    drafting is on;
-  - the report agents (the briefings and the weekly audit) on
-    reports.schedule: weekdays, daily, or none, which leaves them to a
-    run by hand;
-  - assistant and collaborator: the chat checks, deferred sends, the
-    quiet-hours flush and the monthly style analysis, which all need the
-    chat platform;
-  - the admissions filter and digest, when ea-config.json enables them;
+    outbound review, the nightly closure labels and the quiet-hours flush;
+  - while drafting is on: the weekly style sync and the monthly style run;
+  - assistant and collaborator: the chat checks, the intraday intake and
+    deferred sends, which need the chat platform, and the web chat's
+    nightly backup where the web chat runs (the owner's chat.json in the
+    private directory says so);
+  - the admissions filter and digest, when ea-config.json enables them
+    (a host install adds these two by hand);
   - one line per schedule of each plugin in ~/.ea/plugins: a v1 plugin
     from its own plugin.json when that says enabled; a v2 plugin from the
     owner's lock (plugins.lock.json in the private directory), the way
@@ -47,50 +49,13 @@ from pathlib import Path
 # directory, the same tree the scheduler runs this script from.
 TREE = Path(__file__).resolve().parent.parent.parent
 
-if str(TREE / "preprocessor") not in sys.path:
-    sys.path.insert(0, str(TREE / "preprocessor"))
+for _sub in ("preprocessor", "scripts/install"):
+    if str(TREE / _sub) not in sys.path:
+        sys.path.insert(0, str(TREE / _sub))
 import ea_config  # noqa: E402
+import install_plan  # noqa: E402
 
 PROFILES = ea_config.PROFILES
-
-# The report agents: (schedule with {days} for the reports.schedule days,
-# command, log file name). "none" leaves them out.
-REPORT_DAYS = {"weekdays": "1-5", "daily": "*", "none": ""}
-REPORTS = (
-    ("8 * * * {days}", "run-agent.sh morning-briefing", "morning.log"),
-    ("6 15 * * {days}", "run-agent.sh afternoon-catchup", "afternoon.log"),
-    ("9 20 * * 0", "run-agent.sh weekly-audit --model opus", "weekly.log"),
-)
-STYLE_SYNC = ("20 4 * * 1", "python3 {code}/preprocessor/style_profiles.py sync --days 21",
-              "style-profiles.log")
-# (schedule, command relative to the code dir, log file name)
-COMMON = (
-    ("3-59/10 7-19 * * 1-5", "run-agent.sh intake-check", "intake-check.log"),
-    ("4-59/15 * * * *", "python3 {code}/preprocessor/ledger_sync.py check", "ledger-sync.log"),
-    ("20 7-14,16-21 * * *", "python3 {code}/preprocessor/closure_scrubber.py check --json",
-     "closure-scrubber-cron.log"),
-    ("7,37 * * * *", "python3 {code}/preprocessor/calendar_reconciler.py --apply",
-     "calendar-reconciler.log"),
-    ("40 6 * * *", "python3 {code}/scripts/persistence-digest.py", "persistence-digest.log"),
-    ("32 6 * * *", "python3 {code}/scripts/preferences-digest.py", "preferences-digest.log"),
-    ("45 6 * * *", "python3 {code}/scripts/outbound-review.py", "outbound-review.log"),
-    ("45 1 * * *", "python3 {code}/preprocessor/closure_labels.py collect --report",
-     "closure-labels.log"),
-)
-# The chat modes' jobs (assistant and collaborator).
-CHAT = (
-    ("2 8-20 * * 1-5", "run-agent.sh scheduling-check", "scheduling-check.log"),
-    ("11,41 8-18 * * 1-5", "run-agent.sh priority-check", "priority-check.log"),
-    ("*/5 * * * *", "python3 {code}/preprocessor/scheduled_sends.py check", "scheduled-sends.log"),
-    ("1-59/15 * * * *", "python3 {code}/preprocessor/quiet_hours.py flush", "quiet-hours.log"),
-    ("40 4 1 * *", "python3 {code}/preprocessor/style_analysis.py run --dispatch",
-     "style-analysis.log"),
-)
-ADMISSIONS = (
-    ("1-59/5 * * * *", "python3 {code}/preprocessor/admissions_filter.py sweep",
-     "admissions-filter.log"),
-    ("12 8 * * 1", "run-agent.sh admissions-digest", "admissions-digest.log"),
-)
 
 # Plugin manifests are ea-bot space and their fields become cron lines that
 # run as the owner, so a field is used only when it has its shape. These are
@@ -114,19 +79,23 @@ def comment(value) -> str:
     return re.sub(r"[^\x20-\x7e]", "?", str(value))[:200]
 
 
+def config_text(ea_dir: Path) -> str:
+    try:
+        return (ea_dir / "config" / "ea-config.json").read_text()
+    except OSError:
+        return ""
+
+
 def read_config(ea_dir: Path) -> dict:
     try:
-        data = json.loads((ea_dir / "config" / "ea-config.json").read_text())
-    except (OSError, ValueError):
+        data = json.loads(config_text(ea_dir) or "{}")
+    except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def job(schedule: str, command: str, log: str, code: Path, log_dir: Path) -> str:
-    cmd = command.format(code=code)
-    if cmd.startswith("run-agent.sh"):
-        cmd = f"{code}/{cmd}"
-    return f"{schedule}  {cmd} >> {log_dir}/{log} 2>&1"
+def job(j: install_plan.Job, code: Path, log_dir: Path) -> str:
+    return f"{j.schedule}  {install_plan.command(j, code)} >> {log_dir}/{j.log} 2>&1"
 
 
 def _registry():
@@ -266,7 +235,10 @@ def render(profile: str | None, code: Path, ea_dir: Path, log_dir: Path, extra: 
            private: Path) -> str:
     """The crontab for `profile`, a mode or an old name (mapped, with the
     drafting switch it implied), else the mode the copied config holds,
-    with the config's drafting switch and reports.schedule."""
+    with the config's drafting switch and reports.schedule. The web chat
+    runs where the owner's chat.json in `private` (else the config's chat
+    block) names it."""
+    text = config_text(ea_dir)
     cfg = read_config(ea_dir)
     if profile:
         mode, implied = ea_config.profile_name(profile)
@@ -274,23 +246,18 @@ def render(profile: str | None, code: Path, ea_dir: Path, log_dir: Path, extra: 
         mode, implied, _ = ea_config.resolve_profile(cfg)
     drafting = ea_config.drafting_on(cfg, implied)
     schedule = ea_config.get_report_schedule(ea_dir / "config" / "ea-config.json")
+    block, _where = install_plan.chat_source(private, text)
+    admissions = cfg.get("admissions_filter")
+    jobs = install_plan.wanted_jobs(
+        reports=schedule, chat=ea_config.PROFILE_FEATURES[mode]["chat"], drafting=drafting,
+        webchat=install_plan.webchat_runs(block),
+        admissions=isinstance(admissions, dict) and bool(admissions.get("enabled")))
     lines = [f"# EA cron jobs for the {mode} mode. Written by deploy/docker/crontab.py",
              "# at scheduler start; edit ~/.ea-private/crontab.extra to add lines."]
-    days = REPORT_DAYS[schedule]
-    if days:
-        lines += [job(when.format(days=days), cmd, log, code, log_dir)
-                  for when, cmd, log in REPORTS]
-    else:
+    if not install_plan.REPORT_DAYS[schedule]:
         lines.append(f"# Reports on demand (reports.schedule none): {code}/run-agent.sh "
                      "morning-briefing --now")
-    lines += [job(*j, code, log_dir) for j in COMMON]
-    if drafting:
-        lines.append(job(*STYLE_SYNC, code, log_dir))
-    if ea_config.PROFILE_FEATURES[mode]["chat"]:
-        lines += [job(*j, code, log_dir) for j in CHAT]
-    admissions = cfg.get("admissions_filter")
-    if isinstance(admissions, dict) and admissions.get("enabled"):
-        lines += [job(*j, code, log_dir) for j in ADMISSIONS]
+    lines += [job(j, code, log_dir) for j in jobs]
     lines += plugin_lines(ea_dir, code, log_dir, private)
     lines += owner_lines(ea_dir, code, log_dir, private)
     lines += extra_lines(extra)

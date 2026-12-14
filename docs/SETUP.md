@@ -1085,7 +1085,10 @@ shows the comparison, and Home's first visit of a week gives last week's
 count. `reads --set listing` makes the listing decide (docs/RUNBOOK.md,
 "The ledger sync's reads").
 
-What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` features):
+What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py`
+features). The lines come from one table, `scripts/install/install_plan.py`,
+and the Docker image's schedule writes the same ones (docs/docker.md,
+"Modes and cron jobs"):
 
 ```
 # ---- every mode ----
@@ -1105,7 +1108,12 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # Closure evidence between briefings: closes a row on decisive evidence and
 # puts the rest on the confirm card (with a chat channel).
 20 7-14,16-21 * * * python3 /opt/ea-system/preprocessor/closure_scrubber.py check --json >> ~/.ea-private/logs/closure-scrubber-cron.log 2>&1
-# Quiet hours: deliver posts held during the local night once the window ends.
+# Calendar protection reconciler: p0 [auto] mirrors of standing commitments,
+# which the solver reads when it proposes times (in a report too), and the
+# ledger rows tied to a meeting move with it.
+7,37 * * * *       python3 /opt/ea-system/preprocessor/calendar_reconciler.py --apply >> ~/.ea-private/logs/calendar-reconciler.log 2>&1
+# Quiet hours: deliver posts held during the local night once the window ends
+# (the digests and the outbound review below post in every mode).
 1-59/15 * * * *    python3 /opt/ea-system/preprocessor/quiet_hours.py flush >> ~/.ea-private/logs/quiet-hours.log 2>&1
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
@@ -1130,18 +1138,19 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # ---- with drafting on (every mode, unless "drafting": false) ----
 # Weekly: refresh per-contact style profiles from sent mail with real bodies.
 20 4 * * 1         python3 /opt/ea-system/preprocessor/style_profiles.py sync --days 21 >> ~/.ea-private/logs/style-profiles.log 2>&1
-# Monthly: re-measure the writing-style corpus (see below).
+# Monthly: re-measure the writing-style corpus (see below), and purge the
+# draft copies it pairs with what was sent (a reviewer's drafts are copied too).
 40 4 1 * *         python3 /opt/ea-system/preprocessor/style_analysis.py run --dispatch >> ~/.ea-private/logs/style-analysis.log 2>&1
 
 # ---- assistant and collaborator (need the chat platform and its buttons) ----
 2 8-20 * * 1-5     /opt/ea-system/run-agent.sh scheduling-check >> ~/.ea-private/logs/scheduling-check.log 2>&1
 11,41 8-18 * * 1-5 /opt/ea-system/run-agent.sh priority-check >> ~/.ea-private/logs/priority-check.log 2>&1
-# Intraday ledger capture. Silent: items surface on the desk (and in the rooms on collaborator).
+# Intraday ledger capture. Silent: items surface on the desk (and in the rooms
+# on collaborator). It also stages invites and fills the scheduling queue the
+# chat bot works through, so a mode with no chat leaves it to the reports.
 3-59/10 7-19 * * 1-5 /opt/ea-system/run-agent.sh intake-check >> ~/.ea-private/logs/intake-check.log 2>&1
 # Deferred sends (the Schedule button). Needs the signing key below.
 */5 * * * *        python3 /opt/ea-system/preprocessor/scheduled_sends.py check >> ~/.ea-private/logs/scheduled-sends.log 2>&1
-# Calendar protection reconciler: p0 [auto] mirrors of standing commitments.
-7,37 * * * *       python3 /opt/ea-system/preprocessor/calendar_reconciler.py --apply >> ~/.ea-private/logs/calendar-reconciler.log 2>&1
 
 # ---- assistant and collaborator, where the web chat runs (frontend or shadow web) ----
 # The web chat's own data (the store, its uploads, the relay key, the pairing

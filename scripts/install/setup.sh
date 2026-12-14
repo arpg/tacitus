@@ -393,160 +393,41 @@ chmod 700 "$OWNER_PRIVATE_DIR" "$OWNER_LOG_DIR"
 echo "The following cron entries will be added:"
 echo ""
 
-# Each line starts off minute 0 and 30 where its exact minute does not
-# matter: many jobs that start together on the hour draw Microsoft's
-# throttling of mail reads (tests/test_cron_minutes.py). The deferred-send
-# check keeps */5, since a send goes out at the minute the owner chose.
-
-# The lines a mode gets follow its features (preprocessor/ea_config.py):
-# the chat checks, the intraday intake, deferred sends and the calendar
-# reconciler need the chat platform and its buttons; the style sync needs
-# drafting; the ledger sync, the closure scrubber, the quiet-hours flush,
-# the digests, the outbound review and the closure labels run in every
-# mode. docs/SETUP.md "Cron schedule" lists each line by mode, and the
-# lines left to add by hand (tests/test_setup_crontab.py holds the two
-# lists and deploy/docker/crontab.py to these lines). The report agents (the
-# briefings and the weekly audit) follow reports.schedule: weekdays, daily,
-# or none, which leaves them to a run by hand.
+# The lines a mode gets, with their comments, come from the one table both
+# installers write (scripts/install/install_plan.py; deploy/docker/crontab.py
+# writes the same jobs in the container). docs/SETUP.md "Cron schedule"
+# lists each line by mode, and the lines left to add by hand
+# (tests/test_setup_crontab.py holds the docs and the Docker schedule to
+# these lines). This script works out the features the table asks about:
+# the chat (the mode), drafting, reports.schedule (weekdays, daily, or none,
+# which leaves the report agents to a run by hand) and whether the web chat
+# runs.
 HAS_DRAFTING=$(EA_DIR="$EA_DIR" python3 "$SCRIPT_DIR/preprocessor/ea_config.py" features --profile "$PROFILE" 2>/dev/null \
     | python3 -c 'import json, sys; print(1 if json.load(sys.stdin).get("drafting") else 0)' 2>/dev/null || echo 1)
 REPORT_SCHEDULE=$(EA_DIR="$EA_DIR" python3 "$SCRIPT_DIR/preprocessor/ea_config.py" reports 2>/dev/null || echo weekdays)
 case "$REPORT_SCHEDULE" in
-    daily) REPORT_DAYS="*" ;;
-    none) REPORT_DAYS="" ;;
-    *) REPORT_SCHEDULE=weekdays; REPORT_DAYS="1-5" ;;
+    daily|none) ;;
+    *) REPORT_SCHEDULE=weekdays ;;
 esac
-if [[ -n "$REPORT_DAYS" ]]; then
-REPORT_ENTRIES="# Morning briefing: hourly ($REPORT_SCHEDULE); run-agent.sh runs it once, at 4 AM local
-# (quiet_hours.py local-due), on the briefing model (EA_MODEL, else opus).
-8 * * * $REPORT_DAYS        $CODE_DIR/run-agent.sh morning-briefing >> $OWNER_LOG_DIR/morning.log 2>&1
-
-# Afternoon catch-up: 3 PM ($REPORT_SCHEDULE), on the same model
-6 15 * * $REPORT_DAYS       $CODE_DIR/run-agent.sh afternoon-catchup >> $OWNER_LOG_DIR/afternoon.log 2>&1
-
-# Weekly deep audit: Sunday 8 PM (Opus)
-9 20 * * 0         $CODE_DIR/run-agent.sh weekly-audit --model opus >> $OWNER_LOG_DIR/weekly.log 2>&1
-"
-else
-REPORT_ENTRIES="# Reports on demand (reports.schedule none): no briefing runs from cron.
-# A briefing now: $CODE_DIR/run-agent.sh morning-briefing --now
-"
-fi
-
-CHAT_CHECK_ENTRIES=""
-CHAT_MAINTENANCE_ENTRIES=""
-if [[ "$HAS_CHAT" == 1 ]]; then
-CHAT_CHECK_ENTRIES="# Scheduling check: hourly during business hours (posts to chat)
-2 8-20 * * 1-5     $CODE_DIR/run-agent.sh scheduling-check >> $OWNER_LOG_DIR/scheduling-check.log 2>&1
-
-# Priority check: every 30 min during business hours (posts to chat)
-11,41 8-18 * * 1-5 $CODE_DIR/run-agent.sh priority-check >> $OWNER_LOG_DIR/priority-check.log 2>&1
-
-# Intraday ledger capture of needs-response mail (silent; the items
-# surface on the desk and in the rooms, not as posts)
-3-59/10 7-19 * * 1-5 $CODE_DIR/run-agent.sh intake-check >> $OWNER_LOG_DIR/intake-check.log 2>&1
-"
-CHAT_MAINTENANCE_ENTRIES="# Deferred sends (the Schedule button). Needs the signing key from docs/SETUP.md
-# 'Cron schedule'; without it the pass refuses and sends nothing.
-*/5 * * * *        python3 $CODE_DIR/preprocessor/scheduled_sends.py check >> $OWNER_LOG_DIR/scheduled-sends.log 2>&1
-
-# Calendar protection reconciler: standing attendee-less commitments become
-# p0 [auto] holds on the EA-Managed calendar (docs/SETUP.md, 'The EA-Managed calendar')
-7,37 * * * *       python3 $CODE_DIR/preprocessor/calendar_reconciler.py --apply >> $OWNER_LOG_DIR/calendar-reconciler.log 2>&1
-"
-fi
-
-STYLE_ENTRIES=""
-if [[ "$HAS_DRAFTING" == 1 ]]; then
-STYLE_ENTRIES="# Weekly: refresh the per-contact writing-style profiles from sent mail
-20 4 * * 1         python3 $CODE_DIR/preprocessor/style_profiles.py sync --days 21 >> $OWNER_LOG_DIR/style-profiles.log 2>&1
-
-# Monthly: re-measure the writing-style corpus from sent mail (docs/SETUP.md, 'Cron schedule')
-40 4 1 * *         python3 $CODE_DIR/preprocessor/style_analysis.py run --dispatch >> $OWNER_LOG_DIR/style-analysis.log 2>&1
-"
-fi
 
 # The web chat's nightly backup runs in a chat mode where the web chat is
 # the chat or runs beside it (frontend or shadow is web). Elsewhere there
 # is no store, and the script would exit with an error each night: the
 # reviewer mode runs no chat, whatever its block says (the template's
-# names the web chat).
-#
-# The chat block is read where the bot and the backup script read it: the
-# owner-private chat.json once the owner seed step has written it, and the
-# chat block of ea-config.json before that. After the seed the copy in
-# ea-config.json need not name the web chat at all, so reading only that
-# copy would strip the backup line on a re-run and write none.
+# names the web chat). The chat block is read where the bot and the backup
+# script read it: the owner-private chat.json once the owner seed step has
+# written it, and the chat block of ea-config.json before that
+# (install_plan.chat_source).
 RESIDENT_CONFIG=$("$OWNER_IO" read "$EA_DIR/config/ea-config.json" 2>/dev/null || true)
-HAS_WEBCHAT=$(printf '%s' "$RESIDENT_CONFIG" | python3 -c '
-import json, os, stat, sys
-block = None
-try:
-    st = os.lstat(sys.argv[1])
-    if stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o022:
-        with open(sys.argv[1]) as f:
-            own = json.load(f)
-        if isinstance(own, dict):
-            block = own
-except (OSError, ValueError):
-    pass
-if block is None:
-    try:
-        block = (json.loads(sys.stdin.read() or "{}") or {}).get("chat")
-    except Exception:
-        block = None
-print(1 if isinstance(block, dict) and "web" in (block.get("frontend"), block.get("shadow")) else 0)
-' "${EA_PRIVATE_DIR:-$OWNER_PRIVATE_DIR}/chat.json" 2>/dev/null || echo 0)
-WEBCHAT_ENTRIES=""
-if [[ "$HAS_CHAT" == 1 && "$HAS_WEBCHAT" == 1 ]]; then
-WEBCHAT_ENTRIES="# The web chat's own data (the store, its uploads, the relay key, the pairing
-# token, the closure labels): a snapshot each night in ~/.ea-private/backups/webchat,
-# seven days kept (docs/SETUP.md, 'Web chat', Backups)
-33 3 * * *         $CODE_DIR/scripts/webchat-backup.sh >> $OWNER_LOG_DIR/webchat-backup.log 2>&1
-"
+HAS_WEBCHAT=$(printf '%s' "$RESIDENT_CONFIG" | python3 "$SCRIPT_DIR/scripts/install/install_plan.py" webchat \
+    --private-dir "${EA_PRIVATE_DIR:-$OWNER_PRIVATE_DIR}" 2>/dev/null || echo 0)
+
+if ! CRONTAB_ENTRIES=$(python3 "$SCRIPT_DIR/scripts/install/install_plan.py" cron --profile "$PROFILE" \
+        --code "$CODE_DIR" --log-dir "$OWNER_LOG_DIR" --reports "$REPORT_SCHEDULE" \
+        --chat "$HAS_CHAT" --drafting "$HAS_DRAFTING" --webchat "$HAS_WEBCHAT"); then
+    echo "scripts/install/setup.sh: could not write the cron lines (scripts/install/install_plan.py cron failed; its message is above)." >&2
+    exit 1
 fi
-
-CRONTAB_ENTRIES="
-# ======================================================
-# EA System -- Preprocessor (zero Claude tokens), profile: $PROFILE
-# ======================================================
-${CHAT_CHECK_ENTRIES}
-# The preprocessor runs inside each run-agent.sh job below, so it has no
-# line of its own.
-
-# ======================================================
-# EA System -- Claude Code agents (Max subscription quota)
-# ======================================================
-${REPORT_ENTRIES}
-# ======================================================
-# EA System -- Background maintenance
-# ======================================================
-# Ledger sync: closes rows on sent mail and archive actions between briefings
-4-59/15 * * * *    python3 $CODE_DIR/preprocessor/ledger_sync.py check >> $OWNER_LOG_DIR/ledger-sync.log 2>&1
-
-# Closure evidence between briefings (the briefing hours run it already)
-20 7-14,16-21 * * * python3 $CODE_DIR/preprocessor/closure_scrubber.py check --json >> $OWNER_LOG_DIR/closure-scrubber-cron.log 2>&1
-
-# Quiet hours: deliver posts held during the local night once the window ends
-1-59/15 * * * *    python3 $CODE_DIR/preprocessor/quiet_hours.py flush >> $OWNER_LOG_DIR/quiet-hours.log 2>&1
-
-# Persistence digest: each change to the ea-bot files that steer later
-# sessions (settings, memory, config, plugins, shell and Python start-up
-# files) goes to the health channel; ea-doctor.py fails after 36 hours without a run.
-# The same tick rotates the logs in $OWNER_LOG_DIR (preprocessor/log_rotate.py)
-40 6 * * *         python3 $CODE_DIR/scripts/persistence-digest.py >> $OWNER_LOG_DIR/persistence-digest.log 2>&1
-
-# Standing-rule digest: each new or changed rule in preferences.json
-32 6 * * *         python3 $CODE_DIR/scripts/preferences-digest.py >> $OWNER_LOG_DIR/preferences-digest.log 2>&1
-
-# Outbound review: web requests and model web-tool calls that could carry mail out
-45 6 * * *         python3 $CODE_DIR/scripts/outbound-review.py >> $OWNER_LOG_DIR/outbound-review.log 2>&1
-
-# Closure labels: nightly, after the 01:30 ledger reconcile, every Done marker
-# into the owner-private label store, its evaluation and the closure hill
-# climb's step, which picks the closure signals to trust (docs/ea/closure-signals.md)
-45 1 * * *         python3 $CODE_DIR/preprocessor/closure_labels.py collect --report >> $OWNER_LOG_DIR/closure-labels.log 2>&1
-${CHAT_MAINTENANCE_ENTRIES}${WEBCHAT_ENTRIES}${STYLE_ENTRIES}"
 
 # ======================================================
 # Personal plugins (scan ~/.ea/plugins/*/plugin.json for enabled entries)

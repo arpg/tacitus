@@ -112,10 +112,10 @@ def test_every_profile_gets_the_briefings_and_maintenance():
         jobs = _jobs(_render(profile, _ea_dir({"profile": profile})))
         text = "\n".join(jobs)
         for must in ("run-agent.sh morning-briefing", "run-agent.sh afternoon-catchup",
-                     "run-agent.sh weekly-audit", "run-agent.sh intake-check",
+                     "run-agent.sh weekly-audit", "style_analysis.py run --dispatch",
                      "ledger_sync.py check", "closure_scrubber.py check",
                      "calendar_reconciler.py --apply", "style_profiles.py sync",
-                     f"python3 {CODE}/scripts/persistence-digest.py",
+                     "quiet_hours.py flush", f"python3 {CODE}/scripts/persistence-digest.py",
                      f"python3 {CODE}/preprocessor/closure_labels.py collect --report"):
             assert must in text, (profile, must)
         for job in jobs:
@@ -125,8 +125,7 @@ def test_every_profile_gets_the_briefings_and_maintenance():
 
 
 def test_chat_jobs_only_in_the_chat_modes():
-    chat = ("scheduling-check", "priority-check", "scheduled_sends.py", "quiet_hours.py",
-            "style_analysis.py")
+    chat = ("scheduling-check", "priority-check", "intake-check", "scheduled_sends.py")
     text = _render("reviewer", _ea_dir({"profile": "reviewer"}))
     for job in chat:
         assert job not in text, job

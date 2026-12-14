@@ -71,6 +71,7 @@ def _checkout(base: Path) -> Path:
     for sub in ("config", "preprocessor", "skills", "scripts", "scripts/install"):
         (repo / sub).mkdir(parents=True)
     shutil.copy2(ROOT / "scripts/install/setup.sh", repo / "scripts/install/setup.sh")
+    shutil.copy2(ROOT / "scripts/install/install_plan.py", repo / "scripts/install/install_plan.py")
     shutil.copy2(ROOT / "scripts" / "owner-io.sh", repo / "scripts" / "owner-io.sh")
     for name in ("ea_config.py", "policy_switches.py", "owner_trust.py"):
         shutil.copy2(ROOT / "preprocessor" / name, repo / "preprocessor" / name)
@@ -225,16 +226,16 @@ def test_a_manifest_field_that_is_not_plain_never_becomes_a_cron_line(tmp_path):
     _, home, _ = _run_setup(tmp_path, live, profile="reviewer")
     crontab = (tmp_path / "crontab").read_text()
     assert "owned" not in "\n".join(_jobs(crontab)), crontab
-    # the reviewer mode: no chat checks, no intake, no deferred sends, no
-    # reconciler; the ledger sync, scrubber, quiet-hours flush and style
-    # sync stay, and the mode is recorded
+    # the reviewer mode: no chat checks, no intake, no deferred sends; the
+    # ledger sync, scrubber, reconciler, quiet-hours flush and style sync
+    # stay, and the mode is recorded
     jobs = "\n".join(_jobs(crontab))
     for absent in ("scheduling-check", "priority-check", "intake-check",
-                   "scheduled_sends.py", "calendar_reconciler.py"):
+                   "scheduled_sends.py"):
         assert absent not in jobs, absent
-    for present in ("ledger_sync.py check", "closure_scrubber.py check", "quiet_hours.py flush",
-                    "style_profiles.py sync", "morning-briefing", "afternoon-catchup", "weekly-audit",
-                    "scripts/persistence-digest.py"):
+    for present in ("ledger_sync.py check", "closure_scrubber.py check", "calendar_reconciler.py",
+                    "quiet_hours.py flush", "style_profiles.py sync", "morning-briefing",
+                    "afternoon-catchup", "weekly-audit", "scripts/persistence-digest.py"):
         assert present in jobs, present
     assert json.loads((home / ".ea" / "config" / "ea-config.json").read_text())["profile"] == "reviewer"
     plugin_jobs = [j for j in _jobs(crontab) if "run-plugin.sh" in j]
@@ -351,6 +352,7 @@ def test_a_rerun_replaces_the_maintenance_lines_instead_of_doubling_them(tmp_pat
     assert len(jobs) == len(set(jobs)), "a line is doubled"
     assert sum("ledger_sync.py check" in j for j in jobs) == 1
     assert sum("quiet_hours.py flush" in j for j in jobs) == 1
+    assert sum("calendar_reconciler.py" in j for j in jobs) == 1
     assert len(jobs) > len(_jobs(first)), "assistant adds the chat lines"
     assert "profile: assistant" in second and "profile: reviewer" not in second
 
@@ -424,26 +426,27 @@ def _docker_crontab():
     return mod
 
 
-# The lines the Docker image's schedule still places apart from setup.sh,
-# by mode: (setup.sh only, Docker only). Docker puts the intake and the
-# calendar reconciler in every mode and the quiet-hours flush and the
-# monthly style run in the chat modes, where setup.sh does the reverse;
-# Docker has no web chat backup line. Which split is right is issue #627.
-DOCKER_APART = {
-    "reviewer": ({("1-59/15 * * * *", "preprocessor/quiet_hours.py flush"),
-                  ("40 4 1 * *", "preprocessor/style_analysis.py run --dispatch")},
-                 {("3-59/10 7-19 * * 1-5", "run-agent.sh intake-check"),
-                  ("7,37 * * * *", "preprocessor/calendar_reconciler.py --apply")}),
-    "assistant": ({("33 3 * * *", "scripts/webchat-backup.sh")}, set()),
-    "collaborator": ({("33 3 * * *", "scripts/webchat-backup.sh")}, set()),
-}
+def _docker_text(docker, tmp_path, mode: str, config: dict, chat_json: dict | None = None) -> str:
+    """The Docker schedule for `mode` with `config` as its ea-config.json and,
+    when given, `chat_json` as the owner's chat.json in its private dir."""
+    ea = tmp_path / f"docker-{mode}-{len(list(tmp_path.glob('docker-*')))}" / "ea"
+    (ea / "config").mkdir(parents=True)
+    private = ea.parent / "private"
+    private.mkdir(mode=0o700)
+    (ea / "config" / "ea-config.json").write_text(json.dumps(config))
+    if chat_json is not None:
+        (private / "chat.json").write_text(json.dumps(chat_json))
+        (private / "chat.json").chmod(0o600)
+    return docker.render(mode, Path("/opt/ea-system"), ea, Path("/home/owner/.ea-private/logs"),
+                         ea / "no-such-extra", private)
 
 
 def test_the_docs_and_the_docker_schedule_list_the_lines_setup_writes(tmp_path):
     """The lines setup.sh writes for each mode are the docs' sections for
     that mode, no line the docs leave to a hand is among them, and the
     nightly closure labels run in every mode. The Docker image's schedule
-    writes the same lines, but for the ones DOCKER_APART names."""
+    writes the same lines for the same mode and chat block: both render
+    scripts/install/install_plan.py's table."""
     sections, by_hand = _doc_lists()
     every = sections["every mode"]
     drafting = sections['with drafting on (every mode, unless "drafting": false)']
@@ -465,17 +468,40 @@ def test_the_docs_and_the_docker_schedule_list_the_lines_setup_writes(tmp_path):
         written = _keys(_jobs((tmp_path / "crontab").read_text()), str(live))
         assert written == want, (mode, written ^ want)
         assert not written & by_hand, mode
-        ea = tmp_path / f"docker-{mode}" / "ea"
-        (ea / "config").mkdir(parents=True)
-        (ea.parent / "private").mkdir(mode=0o700)
-        (ea / "config" / "ea-config.json").write_text(json.dumps({"profile": mode,
-                                                                  "profile_version": 2}))
-        code = "/opt/ea-system"
-        text = docker.render(mode, Path(code), ea, Path("/home/owner/.ea-private/logs"),
-                             ea / "no-such-extra", ea.parent / "private")
-        theirs = _keys(_jobs(text), code)
+        text = _docker_text(docker, tmp_path, mode, {"profile": mode, "profile_version": 2,
+                                                     "chat": {"frontend": "web"}})
+        theirs = _keys(_jobs(text), "/opt/ea-system")
         assert CLOSURE_LABELS in theirs, mode
-        assert (written - theirs, theirs - written) == DOCKER_APART[mode], mode
+        assert theirs == written, (mode, written - theirs, theirs - written)
+
+
+def test_the_docker_backup_line_follows_the_owners_chat_file(tmp_path):
+    """The container writes the web chat's backup where the host does: in a
+    chat mode where the web chat runs, by the owner's chat.json when it is
+    there, else by the config's chat block; never for a reviewer."""
+    docker = _docker_crontab()
+    backup = "scripts/webchat-backup.sh"
+    cases = (("assistant", {"chat": {"frontend": "web"}}, None, True),
+             ("assistant", {"chat": {"frontend": "slack"}}, None, False),
+             ("collaborator", {"chat": {"frontend": "slack"}}, {"frontend": "slack", "shadow": "web"},
+              True),
+             ("collaborator", {"chat": {"frontend": "web"}}, {"frontend": "slack"}, False),
+             ("reviewer", {"chat": {"frontend": "web"}}, {"frontend": "web"}, False))
+    for mode, config, chat_json, want in cases:
+        text = _docker_text(docker, tmp_path, mode, {"profile": mode, "profile_version": 2, **config},
+                            chat_json)
+        assert (backup in "\n".join(_jobs(text))) is want, (mode, config, chat_json)
+
+
+def test_both_installers_write_one_table():
+    """setup.sh and the Docker schedule take every fixed line from
+    install_plan.py: neither file holds a schedule of its own."""
+    setup = (ROOT / "scripts/install/setup.sh").read_text()
+    docker = (ROOT / "deploy" / "docker" / "crontab.py").read_text()
+    for job in ("ledger_sync.py check", "calendar_reconciler.py --apply", "quiet_hours.py flush",
+                "run-agent.sh intake-check", "style_analysis.py run", "webchat-backup.sh >>"):
+        assert job not in setup and job not in docker, job
+    assert "install_plan.py\" cron" in setup and "install_plan.wanted_jobs(" in docker
 
 
 def test_a_rerun_replaces_a_closure_labels_line_added_by_hand(tmp_path):
