@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The calendars the owner's last calendar read could not read.
+"""The calendars the owner's last calendar read could not read, and
+whether the EA-Managed calendar it read holds working hours.
 
 The owner-side preprocess reads every Google calendar before it works out
 free time (preprocess.compute_merged_availability). Each account whose
@@ -9,6 +10,15 @@ account of that kind that the next read reads well drops out. The status
 light reads the record (status_light.src_calendars) and shows one
 condition for every account in it. Each scheduling answer still says in
 its own reply when its times are not authoritative.
+
+The same read notes `no_working_hours` ({"since", "last"}) while the
+EA-Managed calendar it read holds no working-hours (`wh`) event in the
+days it reads ahead: the solver then offers no time at all
+(scheduling_engine.compute_free_slots). A read that finds one, or an
+install with no EA-Managed calendar, drops it; a read of that calendar
+that failed leaves it as it was (the failure is the condition above).
+The light shows it as its own condition: the calendar was read, so the
+cause and the fix are not a sign-in's.
 
 The record is an owner file in the owner-private directory
 (`calendar-reads.json`), read and written through owner_trust: a file the
@@ -64,13 +74,30 @@ def _accounts(doc) -> dict:
     return {a: e for a, e in accounts.items() if isinstance(e, dict)} if isinstance(accounts, dict) else {}
 
 
-def _noted(old: str, kind: str, errors, now: float) -> str | None:
+def _times(entry) -> dict | None:
+    """{"since", "last"} when `entry` holds both as times, else None."""
+    if not isinstance(entry, dict):
+        return None
+    since, last = entry.get("since"), entry.get("last")
+    if not all(isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 for t in (since, last)):
+        return None
+    return {"since": float(since), "last": float(last)}
+
+
+def _noted(old: str, kind: str, errors, now: float, no_wh: bool | None = None) -> str | None:
     """The record after one read of every calendar of `kind`, or None when
-    nothing fails and nothing did (no file to write)."""
+    nothing fails and nothing did (no file to write). `no_wh` is what the
+    read found on the EA-Managed calendar (`note`)."""
     try:
-        before = _accounts(json.loads(old)) if old.strip() else {}
+        doc = json.loads(old) if old.strip() else {}
     except ValueError:
-        before = {}
+        doc = {}
+    before = _accounts(doc)
+    wh_before = _times(doc.get("no_working_hours")) if isinstance(doc, dict) else None
+    if no_wh is True:
+        wh_after = {"since": wh_before["since"] if wh_before else now, "last": now}
+    else:
+        wh_after = None if no_wh is False else wh_before
     after = {a: e for a, e in before.items() if e.get("kind") != kind}
     for err in errors or []:
         if not isinstance(err, dict):
@@ -81,23 +108,30 @@ def _noted(old: str, kind: str, errors, now: float) -> str | None:
         prev = before.get(account) if (before.get(account) or {}).get("kind") == kind else {}
         since = prev.get("since") if isinstance(prev.get("since"), (int, float)) else now
         after[account] = {"kind": kind, "since": since, "last": now, "reason": reason(err.get("error"))}
-    if not after and not before:
+    if not after and not before and not wh_after and not wh_before:
         return None
     keep = sorted(after, key=lambda a: -float(after[a].get("last") or 0))[:MAX_ACCOUNTS]
-    return json.dumps({"version": 1, "accounts": {a: after[a] for a in sorted(keep)}}, sort_keys=True) + "\n"
+    out = {"version": 1, "accounts": {a: after[a] for a in sorted(keep)}}
+    if wh_after:
+        out["no_working_hours"] = wh_after
+    return json.dumps(out, sort_keys=True) + "\n"
 
 
-def note(kind: str, errors, *, now: float | None = None) -> bool:
+def note(kind: str, errors, *, now: float | None = None, no_working_hours: bool | None = None) -> bool:
     """Note one read of every calendar of `kind`: each account in `errors`
     ({"account", "error"}, google_calendar_client's journal) cannot be
-    read, and every other account of that kind can. True when the record
-    was written. Never raises: a record that cannot be written leaves one
-    line on stderr, and the read goes on."""
+    read, and every other account of that kind can. `no_working_hours` is
+    what the read found on the EA-Managed calendar: True, no `wh` event in
+    the days it reads ahead; False, one, or no such calendar; None, nothing
+    known (its read failed), so the record keeps what it said. True when
+    the record was written. Never raises: a record that cannot be written
+    leaves one line on stderr, and the read goes on."""
     if kind not in KINDS:
         raise ValueError(f"not a calendar kind: {kind!r}")
     now = time.time() if now is None else now
     try:
-        return owner_trust.update_owner_file(record_path(), lambda old: _noted(old, kind, errors, now))
+        return owner_trust.update_owner_file(
+            record_path(), lambda old: _noted(old, kind, errors, now, no_working_hours))
     except Exception as e:
         print(f"calendar_reads: not noted: {type(e).__name__}: {e}", file=sys.stderr)
         return False
@@ -109,13 +143,17 @@ def failing(doc) -> list[dict]:
     an unknown kind or reason, or with no time, is left out."""
     out = []
     for e in _accounts(doc).values():
-        since, last = e.get("since"), e.get("last")
-        if e.get("kind") not in KINDS or e.get("reason") not in REASONS:
+        times = _times(e)
+        if e.get("kind") not in KINDS or e.get("reason") not in REASONS or times is None:
             continue
-        if not all(isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 for t in (since, last)):
-            continue
-        out.append({"kind": e["kind"], "since": float(since), "last": float(last), "reason": e["reason"]})
+        out.append({"kind": e["kind"], **times, "reason": e["reason"]})
     return sorted(out, key=lambda e: (e["since"], e["kind"]))
+
+
+def no_working_hours(doc) -> dict | None:
+    """{"since", "last"} while the record says the EA-Managed calendar
+    holds no working hours, else None (an entry without both times too)."""
+    return _times(doc.get("no_working_hours")) if isinstance(doc, dict) else None
 
 
 def load() -> dict:
