@@ -136,13 +136,10 @@ def context(ea_dir: Path | None = None, reader=None) -> dict:
         import institution
     except ImportError:
         from preprocessor import institution
-    # The user's own addresses, and the accounts his calendars are read
-    # from, which answer an invitation as him.
+    # The user's own addresses, as every other lane counts them. A calendar
+    # account is not one: the list holds shared and family calendars too,
+    # and the person there is someone to invite.
     addrs = institution.owner_addresses(prof)
-    vals = prof.get("calendar_accounts")
-    for v in vals if isinstance(vals, list) else []:
-        if isinstance(v, str) and "@" in v:
-            addrs.add(v.strip().lower())
     try:
         import user_tz
         zone = user_tz.name(ea)

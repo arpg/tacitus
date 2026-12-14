@@ -6,3 +6,13 @@
   calendar. The next calendar read that finds working hours clears it.
   It never sends a notification, and an install with no EA-Managed
   calendar never shows it.
+- **A shared calendar's address no longer counts as you when a meeting
+  time is accepted.** The step that turns a yes to your offered time into
+  an invite counted every Google calendar account in your profile as
+  you, so a family or shared calendar's address counted as you there
+  and as someone else everywhere else. Now it counts your addresses as
+  every other part of the assistant does: a person who answers from a
+  shared calendar's address gets the invite. Setup's calendar question says a
+  shared calendar goes in that list, and a new later question, "Your
+  other addresses", lets your own personal accounts count as you
+  everywhere.

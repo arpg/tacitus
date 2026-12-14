@@ -1359,7 +1359,12 @@ account exists the directory is ea-bot's; owner tools write it through
 
 **`user-profile.json`**: `name`, `email`, `role`, `department`,
 `background`, `slack_channel`, `bio_blurb`, the Google calendar
-accounts, `drive_accounts` (the Google accounts the Drive reader signs
+accounts (`calendar_accounts`: read for their calendars and never
+counted as you, so a shared or family calendar goes there), your other
+addresses (`alt_emails`, setup's "Your other addresses": mail from them
+counts as yours in every part of the assistant, with `email`,
+`gmail_accounts` and the other keys `preprocessor/institution.py`
+names in `OWNER_ADDRESS_KEYS`), `drive_accounts` (the Google accounts the Drive reader signs
 in, [Google Drive](#google-drive)), and the `institution` block that
 says which mail is internal, where the safety rail sits and which video
 platform you use
