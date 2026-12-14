@@ -64,7 +64,7 @@ def _src(sched="request", times=None, one=True, **brief) -> H.Sources:
 
 
 def _ids(it: dict) -> list[str]:
-    return [c["id"] for c in it["choices"]]
+    return [c["id"] for c in it["choices"] if c["id"] != "not_mine"]
 
 
 def test_reply_with_times_shows_where_the_thread_asks_to_meet():

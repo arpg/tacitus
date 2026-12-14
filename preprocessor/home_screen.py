@@ -277,6 +277,9 @@ class Sources:
     # takes that row's item's place (and its ref), and a conversation that
     # needs the owner (what Needs you listed) is an item too.
     one_list: bool = False
+    # The web block's `home.commute` is "on": an opened item offers "For my
+    # commute" (home_items.choices).
+    commute_on: bool = False
     # One list: the conversations whose state is needs_you (WebStore.needs),
     # each with the ledger ids and mail conversations it names (`_ids`,
     # `_convs`: thread_state.link_keys and the items' own conversations)
@@ -1708,6 +1711,7 @@ class Home:
         src = Sources(now=now, zone=zone, device_zone=device_zone if _valid_zone(device_zone) else "",
                       dm=fe.dm_channel(fe.owner_id),
                       one_list=bool(getattr(fe, "one_list", False)),
+                      commute_on=self.commute_mode() == "on",
                       briefing_place=self.settings.get("briefing", DEFAULT_BRIEFING))
         src.briefing = self._briefing.read()
         if src.one_list and self.hooks.turns is not None:

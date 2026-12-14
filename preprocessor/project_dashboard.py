@@ -294,10 +294,7 @@ def apply_op(op: dict) -> dict:
     pid = op.get("project", "")
 
     def touch_and_note(text):
-        conn.execute("UPDATE projects SET updated_at=? WHERE id=?",
-                     (_now(), pid))
-        conn.execute("INSERT INTO project_events (project_id,ts,kind,text) "
-                     "VALUES (?,?,?,?)", (pid, _now(), "note", text))
+        project_store.add_event(conn, pid, "note", text, touch=True)
 
     # Project-less ops: item dispositions work on ledger items alone.
     if kind == "disposition":
@@ -329,16 +326,12 @@ def apply_op(op: dict) -> dict:
         lid = op.get("ledger_id", "")
         if not lid:
             return {"ok": False, "error": "ledger_id required"}
-        conn.execute("INSERT OR REPLACE INTO loose_ledger (ledger_id,"
-                     "marked_at) VALUES (?,?)", (lid, _now()))
         # The owner's "no project" ends the intake rule's guess on the row.
-        for _, p in project_store.guessed_links(conn, lid):
-            conn.execute("DELETE FROM project_ledger WHERE project_id=? AND ledger_id=?", (p, lid))
+        project_store.mark_loose_by_owner(conn, lid)
         conn.commit()
         return {"ok": True}
     if kind == "unmark_loose":
-        conn.execute("DELETE FROM loose_ledger WHERE ledger_id=?",
-                     (op.get("ledger_id", ""),))
+        project_store.unmark_loose(conn, op.get("ledger_id", ""))
         conn.commit()
         return {"ok": True}
 
@@ -353,7 +346,7 @@ def apply_op(op: dict) -> dict:
         dom = op.get("value", "")
         if dom not in project_store.DOMAINS:
             return {"ok": False, "error": "bad domain"}
-        conn.execute("UPDATE projects SET domain=? WHERE id=?", (dom, pid))
+        project_store.set_field(conn, pid, "domain", dom)
         touch_and_note(f"domain -> {dom} (via dashboard)")
     elif kind == "set_parent":
         parent = op.get("value") or None
@@ -374,27 +367,23 @@ def apply_op(op: dict) -> dict:
                 row = conn.execute("SELECT parent_id FROM projects WHERE id=?",
                                    (cur,)).fetchone()
                 cur = row["parent_id"] if row else None
-        conn.execute("UPDATE projects SET parent_id=? WHERE id=?",
-                     (parent, pid))
+        project_store.set_field(conn, pid, "parent_id", parent)
         touch_and_note(f"parent -> {parent or '(none)'} (via dashboard)")
     elif kind == "set_status":
         val = op.get("value", "")
         if val not in VALID_STATUS:
             return {"ok": False, "error": "bad status"}
-        conn.execute("UPDATE projects SET status=? WHERE id=?", (val, pid))
+        project_store.set_field(conn, pid, "status", val)
         touch_and_note(f"status -> {val} (via dashboard)")
     elif kind in ("set_summary", "set_next_actions", "set_instructions"):
         col = {"set_summary": "summary", "set_next_actions": "next_actions",
                "set_instructions": "instructions"}[kind]
-        conn.execute(f"UPDATE projects SET {col}=?, updated_at=? WHERE id=?",
-                     (op.get("value", ""), _now(), pid))
+        project_store.set_field(conn, pid, col, op.get("value", ""), touch=True)
     elif kind == "add_link":
         url = (op.get("url") or "").strip()
         if not re.match(r"^https?://", url):
             return {"ok": False, "error": "url must be http(s)"}
-        conn.execute("INSERT OR REPLACE INTO project_links (project_id,url,"
-                     "title,added_at) VALUES (?,?,?,?)",
-                     (pid, url, op.get("title", ""), _now()))
+        project_store.put_link(conn, pid, url, op.get("title", ""))
         touch_and_note(f"link added: {url[:80]} (via dashboard)")
     elif kind == "link_ledger":
         lid = op.get("ledger_id", "")
@@ -406,21 +395,13 @@ def apply_op(op: dict) -> dict:
         text = (op.get("text") or "").strip()
         if not text:
             return {"ok": False, "error": "text required"}
-        conn.execute("INSERT INTO project_events (project_id,ts,kind,text) "
-                     "VALUES (?,?,?,?)",
-                     (pid, _now(), op.get("kind", "note"), text))
-        conn.execute("UPDATE projects SET updated_at=? WHERE id=?",
-                     (_now(), pid))
+        project_store.add_event(conn, pid, op.get("kind", "note"), text, touch=True)
     elif kind == "link_person":
         email = (op.get("email") or "").lower()
         if not conn.execute("SELECT 1 FROM people WHERE email=?",
                             (email,)).fetchone():
             return {"ok": False, "error": f"no person {email}"}
-        conn.execute("INSERT INTO project_people (project_id,email,"
-                     "role_in_project,note) VALUES (?,?,?,?) "
-                     "ON CONFLICT(project_id,email) DO UPDATE SET "
-                     "role_in_project=excluded.role_in_project",
-                     (pid, email, op.get("role", ""), ""))
+        project_store.put_person(conn, pid, email, op.get("role", ""))
         touch_and_note(f"linked {email} (via dashboard)")
     conn.commit()
     return {"ok": True}

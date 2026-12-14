@@ -320,5 +320,76 @@ def test_unfiled_lists_a_row_whose_only_link_is_a_guess(d):
     assert ps.link_history(conn, "led-1")["solo"]["source"] == "owner"
 
 
+def _rows(conn, sql, *args):
+    return [tuple(r) for r in conn.execute(sql, args)]
+
+
+def test_each_dashboard_write_is_pinned(d):
+    """What every project op writes: the fields, the journal note and the
+    updated_at touch, so a move of the SQL into project_store keeps them."""
+    _seed(d)
+    conn = ps._get_db()
+    conn.execute("INSERT INTO people (email, name, created_at, updated_at) VALUES ('pat@example.edu', 'Pat', 'x', 'x')")
+    conn.commit()
+
+    def field(col):
+        return conn.execute(f"SELECT {col} FROM projects WHERE id='solo'").fetchone()[0]
+
+    def notes():
+        return [r[0] for r in conn.execute(
+            "SELECT text FROM project_events WHERE project_id='solo' AND kind='note' ORDER BY id")]
+    old = field("updated_at")
+    assert pd.apply_op({"op": "set_status", "project": "solo", "value": "dormant"})["ok"]
+    assert field("status") == "dormant" and notes()[-1] == "status -> dormant (via dashboard)"
+    assert not pd.apply_op({"op": "set_status", "project": "solo", "value": "gone"})["ok"]
+    assert field("updated_at") != old
+    for kind, col in (("set_summary", "summary"), ("set_next_actions", "next_actions"),
+                      ("set_instructions", "instructions")):
+        before = len(notes())
+        assert pd.apply_op({"op": kind, "project": "solo", "value": f"text {col}"})["ok"]
+        assert field(col) == f"text {col}" and len(notes()) == before  # no journal note
+    assert pd.apply_op({"op": "set_domain", "project": "solo", "value": "professional"})["ok"]
+    assert field("domain") == "professional"
+    assert pd.apply_op({"op": "set_parent", "project": "solo", "value": "umbrella"})["ok"]
+    assert field("parent_id") == "umbrella" and notes()[-1] == "parent -> umbrella (via dashboard)"
+    assert pd.apply_op({"op": "add_link", "project": "solo", "url": "https://example.org/x",
+                        "title": "X"})["ok"]
+    assert _rows(conn, "SELECT url, title FROM project_links WHERE project_id='solo'") == \
+        [("https://example.org/x", "X")]
+    assert not pd.apply_op({"op": "add_link", "project": "solo", "url": "ftp://x"})["ok"]
+    assert notes()[-1].startswith("link added: https://example.org/x")
+    assert pd.apply_op({"op": "link_person", "project": "solo", "email": "PAT@example.edu",
+                        "role": "collaborator"})["ok"]
+    assert _rows(conn, "SELECT email, role_in_project, note FROM project_people WHERE project_id='solo'") == \
+        [("pat@example.edu", "collaborator", "")]
+    assert pd.apply_op({"op": "link_person", "project": "solo", "email": "pat@example.edu",
+                        "role": "lead"})["ok"]
+    assert _rows(conn, "SELECT role_in_project FROM project_people WHERE project_id='solo'") == [("lead",)]
+    assert not pd.apply_op({"op": "link_person", "project": "solo", "email": "no@example.edu"})["ok"]
+    assert notes()[-1] == "linked pat@example.edu (via dashboard)"
+    assert pd.apply_op({"op": "journal_add", "project": "solo", "text": "chose X", "kind": "decision"})["ok"]
+    assert _rows(conn, "SELECT kind, text FROM project_events WHERE project_id='solo' ORDER BY id")[-1] == \
+        ("decision", "chose X")
+
+
+def test_a_dashboard_link_clears_the_loose_mark_and_the_owners_loose_mark_ends_a_guess(d):
+    _seed(d)
+    conn = ps._get_db()
+    assert pd.apply_op({"op": "mark_loose", "ledger_id": "led-1"})["ok"]
+    assert _rows(conn, "SELECT ledger_id FROM loose_ledger") == [("led-1",)]
+    assert pd.apply_op({"op": "link_ledger", "project": "solo", "ledger_id": "led-1"})["ok"]
+    assert _rows(conn, "SELECT ledger_id FROM loose_ledger") == []
+    assert _rows(conn, "SELECT project_id FROM project_ledger WHERE ledger_id='led-1'") == [("solo",)]
+    # a row whose only link is the intake rule's guess: his "no project" drops it
+    conn.execute("DELETE FROM project_ledger")
+    ps.link_ledger(conn, "solo", "led-1", actor="code:intake", source="intake")
+    conn.commit()
+    assert pd.apply_op({"op": "mark_loose", "ledger_id": "led-1"})["ok"]
+    assert _rows(conn, "SELECT project_id FROM project_ledger WHERE ledger_id='led-1'") == []
+    assert _rows(conn, "SELECT ledger_id FROM loose_ledger") == [("led-1",)]
+    assert pd.apply_op({"op": "unmark_loose", "ledger_id": "led-1"})["ok"]
+    assert _rows(conn, "SELECT ledger_id FROM loose_ledger") == []
+
+
 if __name__ == "__main__":
     main()

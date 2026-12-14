@@ -683,19 +683,11 @@ def _project_write(step: dict, day: str) -> bool:
     try:
         if not conn.execute("SELECT 1 FROM projects WHERE id = ?", (step["pid"],)).fetchone():
             return False
-        now = ps._now()
         if step["act"] == "next":
-            old = conn.execute("SELECT next_actions FROM projects WHERE id = ?", (step["pid"],)).fetchone()[0]
-            if old:
-                conn.execute("INSERT INTO project_events (project_id, ts, kind, text) VALUES (?, ?, 'note', ?)",
-                             (step["pid"], now, f"Next action before the commute on {day}: {old}"))
             text = step["task"] + (f" (by {step['due']})" if step.get("due") else "")
-            conn.execute("UPDATE projects SET next_actions = ?, updated_at = ? WHERE id = ?",
-                         (text, now, step["pid"]))
+            ps.set_next_action(conn, step["pid"], text, note_old=f"Next action before the commute on {day}: ")
         else:
-            conn.execute("INSERT INTO project_events (project_id, ts, kind, text) VALUES (?, ?, 'decision', ?)",
-                         (step["pid"], now, f"Commute {day}: {_c._one(step['text'], 400)}"))
-            conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (now, step["pid"]))
+            ps.add_event(conn, step["pid"], "decision", f"Commute {day}: {_c._one(step['text'], 400)}", touch=True)
         conn.commit()
         return True
     finally:

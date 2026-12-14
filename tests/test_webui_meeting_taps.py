@@ -95,8 +95,8 @@ def test_reply_with_times_has_its_own_row_and_no_row_holds_more_than_three(app, 
     wait_for(lambda: block.get_by_role("button", name="Reply with times").count(), equals=0)
     row = block
     block = opened(page)
-    times = block.locator("[data-part='choices'] .btn")
-    expect(times).to_have_text(["Reply with times"])
+    expect(block.locator("[data-part='choices'] .btn")).to_have_text(["Reply with times", "Not mine"])
+    times = block.locator("[data-part='choices'] .btn").first
     expect(times).to_have_class("btn primary")
     wait_for(lambda: (parts := block.locator(".h-body > [data-part]").evaluate_all(
         "(ns) => ns.filter((n) => n.childElementCount).map((n) => n.dataset.part)"))
@@ -134,7 +134,7 @@ def test_send_an_invite_shows_where_they_took_a_time_and_carries_it(app):
     when = _when(2)
     page, stub, errors = taps_app(app, "confirmation", [when], width=594)
     block = opened(page)
-    expect(block.locator("[data-part='choices'] .btn")).to_have_text(["Send an invite"])
+    expect(block.locator("[data-part='choices'] .btn")).to_have_text(["Send an invite", "Not mine"])
     expect(block.locator(".h-then")).to_have_text(I.INVITE_NEXT)
     expect(block.get_by_role("button", name="Reply with times")).to_have_count(0)
     wait_for(lambda: 0 < block.evaluate(MOST_IN_A_ROW) <= 3)

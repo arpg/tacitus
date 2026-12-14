@@ -421,11 +421,7 @@ def cmd_link_person(args) -> int:
         return _err(f"no project {args.project}")
     if not conn.execute("SELECT 1 FROM people WHERE email=?", (email,)).fetchone():
         return _err(f"no person {email} (add-person first)")
-    conn.execute(
-        "INSERT INTO project_people (project_id,email,role_in_project,note) "
-        "VALUES (?,?,?,?) ON CONFLICT(project_id,email) DO UPDATE SET "
-        "role_in_project=excluded.role_in_project, note=excluded.note",
-        (args.project, email, args.role or "", args.note or ""))
+    put_person(conn, args.project, email, args.role or "", args.note or "")
     conn.commit()
     return _out({"ok": True, "action": "linked", "project": args.project,
                  "email": email})
@@ -565,6 +561,19 @@ def mark_loose(conn, ledger_id: str) -> None:
     commits."""
     conn.execute("INSERT OR REPLACE INTO loose_ledger (ledger_id, marked_at) VALUES (?,?)",
                  (ledger_id, _now()))
+
+
+def unmark_loose(conn, ledger_id: str) -> None:
+    """End a row's "no project" mark. The caller commits."""
+    conn.execute("DELETE FROM loose_ledger WHERE ledger_id=?", (ledger_id,))
+
+
+def mark_loose_by_owner(conn, ledger_id: str) -> None:
+    """The owner's "no project" on a row: the mark, and the end of the
+    intake rule's guesses on it. The caller commits."""
+    mark_loose(conn, ledger_id)
+    for _, p in guessed_links(conn, ledger_id):
+        conn.execute("DELETE FROM project_ledger WHERE project_id=? AND ledger_id=?", (p, ledger_id))
 
 
 def cmd_link_ledger(args) -> int:
@@ -749,13 +758,59 @@ def cmd_journal(args) -> int:
     file_id = getattr(args, "file_id", None)
     if file_id is not None and get_file(conn, file_id) is None:
         return _err(f"no file {file_id}; `project_store.py files` lists them")
-    conn.execute(
-        "INSERT INTO project_events (project_id,ts,kind,text,file_id) VALUES (?,?,?,?,?)",
-        (args.project, _now(), args.kind or "note", args.text, file_id))
-    conn.execute("UPDATE projects SET updated_at=? WHERE id=?",
-                 (_now(), args.project))
+    add_event(conn, args.project, args.kind or "note", args.text, touch=True, file_id=file_id)
     conn.commit()
     return _out({"ok": True, "action": "journaled", "project": args.project})
+
+
+# A project's own fields and its journal. The caller commits.
+EDITABLE_FIELDS = ("domain", "parent_id", "status", "summary", "next_actions", "instructions")
+
+
+def add_event(conn, project: str, kind: str, text: str, *, touch: bool = False, file_id=None) -> None:
+    """One journal entry; `touch` also moves the project's updated_at."""
+    now = _now()
+    conn.execute("INSERT INTO project_events (project_id,ts,kind,text,file_id) VALUES (?,?,?,?,?)",
+                 (project, now, kind, text, file_id))
+    if touch:
+        touch_project(conn, project, now)
+
+
+def touch_project(conn, project: str, now: str = "") -> None:
+    conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (now or _now(), project))
+
+
+def set_field(conn, project: str, field: str, value, *, touch: bool = False) -> None:
+    """Set one of EDITABLE_FIELDS; `touch` also moves updated_at in the same
+    write. Checks no value: the caller does."""
+    if field not in EDITABLE_FIELDS:
+        raise ValueError(f"not an editable project field: {field}")
+    if touch:
+        conn.execute(f"UPDATE projects SET {field}=?, updated_at=? WHERE id=?", (value, _now(), project))
+    else:
+        conn.execute(f"UPDATE projects SET {field}=? WHERE id=?", (value, project))
+
+
+def set_next_action(conn, project: str, text: str, *, note_old: str = "") -> None:
+    """The project's next action, with the old one kept in the journal as
+    `note_old` says (the caller's words) when there was one."""
+    old = conn.execute("SELECT next_actions FROM projects WHERE id=?", (project,)).fetchone()
+    if old and old[0] and note_old:
+        add_event(conn, project, "note", f"{note_old}{old[0]}")
+    set_field(conn, project, "next_actions", text, touch=True)
+
+
+def put_link(conn, project: str, url: str, title: str = "") -> None:
+    conn.execute("INSERT OR REPLACE INTO project_links (project_id,url,title,added_at) VALUES (?,?,?,?)",
+                 (project, url, title, _now()))
+
+
+def put_person(conn, project: str, email: str, role: str = "", note: str | None = None) -> None:
+    """A person on a project, with a role; one already there takes the new
+    role, and the new note when one is given."""
+    sets = "role_in_project=excluded.role_in_project" + ("" if note is None else ", note=excluded.note")
+    conn.execute("INSERT INTO project_people (project_id,email,role_in_project,note) VALUES (?,?,?,?) "
+                 f"ON CONFLICT(project_id,email) DO UPDATE SET {sets}", (project, email, role, note or ""))
 
 
 # ── Files the owner dropped (file_intake.py) ────────────────────────────
@@ -1494,9 +1549,7 @@ def cmd_add_link(args) -> int:
     conn = _get_db()
     if not _project(conn, args.project):
         return _err(f"no project {args.project}")
-    conn.execute("INSERT OR REPLACE INTO project_links (project_id,url,"
-                 "title,added_at) VALUES (?,?,?,?)",
-                 (args.project, args.url, args.title or "", _now()))
+    put_link(conn, args.project, args.url, args.title or "")
     conn.commit()
     return _out({"ok": True, "action": "linked", "url": args.url})
 
