@@ -420,6 +420,68 @@ def test_a_network_error_reaches_the_status_light_record():
             os.environ["EA_PRIVATE_DIR"] = orig_private
 
 
+def test_a_background_sign_in_failure_prints_no_address():
+    """Every non-interactive failure path names no address on stderr; the
+    interactive sign-in keeps it."""
+    addr = "pat@example.com"
+    orig = {k: getattr(gcal, k) for k in ("_load_token", "_save_token", "_build_service",
+                                          "_token_path", "_checked_token_io")}
+
+    class _Creds:
+        valid = False
+        expired = True
+        refresh_token = "r"
+
+        def refresh(self, request):
+            raise RuntimeError(f"refresh failed for {addr}")
+
+    import contextlib
+    import io
+    buf = io.StringIO()
+    tokfile = Path(tempfile.mkdtemp(prefix="ea-test-tok-")) / "token.json"
+    gcal._token_path = lambda email: tokfile
+    gcal._checked_token_io = lambda: False
+    try:
+      with contextlib.redirect_stderr(buf):
+        # no token file
+        tokfile.unlink(missing_ok=True)
+        assert gcal.authenticate_account(addr, interactive=False) is None
+        # a token the owner checks refuse
+        tokfile.write_text("{}")
+        def refused(path):
+            raise gcal._owner_trust.OwnerTrustError(f"{addr} {path}")
+        gcal._load_token = refused
+        assert gcal.authenticate_account(addr, interactive=False) is None
+        # a refresh that fails
+        gcal._load_token = lambda path: _Creds()
+        assert gcal.authenticate_account(addr, interactive=False) is None
+        # a refreshed token that cannot be saved
+        class _Good(_Creds):
+            def refresh(self, request):
+                self.valid = True
+        gcal._load_token = lambda path: _Good()
+        def cannot_save(path, creds):
+            raise OSError(f"{addr} {path}")
+        gcal._save_token = cannot_save
+        assert gcal.authenticate_account(addr, interactive=False) is not None
+        # no service, then an API error
+        gcal._build_service = lambda email: None
+        assert gcal.get_events(addr, days_ahead=1) == []
+        gcal._build_service = lambda email: _raising_service(
+            gcal.HttpError(type("R", (), {"status": 500, "reason": "boom"})(),
+                           f"calendarId={addr}".encode()))
+        assert gcal.get_events(addr, days_ahead=1) == []
+      err = buf.getvalue()
+      assert err.strip() and "@" not in err, err
+      # the sign-in a person runs keeps the address
+      assert gcal._who(addr, True) == addr
+      assert gcal._who(addr, False) == "a Google account"
+    finally:
+        for k, v in orig.items():
+            setattr(gcal, k, v)
+        gcal.LAST_FETCH_ERRORS.clear()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0
