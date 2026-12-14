@@ -31,7 +31,12 @@ Ask Tacitus and Home keeps a copy (chat_notify.post(..., home=<agent>));
 the post's own push says it is there, and Today shows nothing of it. With
 "home" Home alone has it, Today shows it folded under the list, and one
 short push opens Today; with "post", on Slack, or while Home's tick has not
-run in five minutes, they only post.
+run in five minutes, they only post. Today never takes its items from the
+post: the post's list after its pre-send review stays the post's, and
+Today lists the ranking and the ledger, so the same ledger gives the same
+list on any day. The review reaches Today through the ledger alone: a
+"done" verdict is a close proposal ("Looks done?"), a held reply is its
+question in the reply queue.
 
 An item opened in place: each item Home lists carries its `ref`, and
 home_items.py builds the quick briefing and the choices for it and runs a
@@ -75,13 +80,11 @@ log = logging.getLogger("chat.web.home")
 
 try:
     import brand as _brand
-    import briefing_sections as _sections
     import home_insight as _insight
     import sky as _sky
     import urgency as _u
 except ModuleNotFoundError:  # imported as preprocessor.home_screen
     from preprocessor import brand as _brand
-    from preprocessor import briefing_sections as _sections
     from preprocessor import home_insight as _insight
     from preprocessor import sky as _sky
     from preprocessor import urgency as _u
@@ -452,12 +455,12 @@ def mode(src: Sources, evs: list[dict]) -> dict:
 # Home's payload goes to the browser and through the relay, and a
 # conversation started from it goes to a hosted model. An item kept below
 # Summary (keep_gate) is shown there in code's fixed words alone
-# (keep_gate.kept_line, as the post shows it): at `local` its date and an
-# Outlook link where the post had one, at `facts` also its sender and
-# subject as the headers give them. Nothing else of it is in the payload:
-# no line, no name, no project, no words to ask with. Every item Home
-# lists carries its `keep_level` (mark_keep, from the live sources); when
-# the keep check cannot run, every item from mail reads `local`.
+# (keep_gate.kept_line, as the post shows it): at `local` its date, at
+# `facts` also its sender and subject as the headers give them. Nothing
+# else of it is in the payload: no line, no name, no project, no words to
+# ask with. Every item Home lists carries its `keep_level` (mark_keep, from
+# the live sources); when the keep check cannot run, every item from mail
+# reads `local`.
 
 def _keep():
     try:
@@ -488,17 +491,6 @@ def kept_name() -> str:
         return "A kept message"
 
 
-_LINK_MARK = re.compile(r"<(https?://[^|>\s]+)\|([^>]*)>")
-
-
-def _unlink(text: str) -> tuple[str, str]:
-    """A post line's "<url|words>" as its words, and the url."""
-    m = _LINK_MARK.search(text or "")
-    if not m:
-        return text or "", ""
-    return text[:m.start()] + m.group(2) + text[m.end():], m.group(1)
-
-
 def _mail_day(value, zone: ZoneInfo) -> str:
     """"Nov 17" on the owner's clock for a mail time; '' with none."""
     ts = _ts(value)
@@ -516,11 +508,10 @@ def _from_mail(item: dict) -> bool:
 
 def mark_keep(src: Sources, levels=None) -> None:
     """Write `keep_level` on every item Home may list from mail: the replies
-    owed, the open rows, the rows closed, each request (by the rows and the
-    thread its card names) and each item of the post's own list. One shared
-    check (keep_gate.levels, or `levels`, a stand-in); when it cannot run,
-    every item from mail reads `local`. A level already written (the post's)
-    stays when it is stricter."""
+    owed, the open rows, the rows closed and each request (by the rows and
+    the thread its card names). One shared check (keep_gate.levels, or
+    `levels`, a stand-in); when it cannot run, every item from mail reads
+    `local`. A level already written stays when it is stricter."""
     rows = src.rows or {}
     pairs: list[tuple[dict, dict]] = []
     for r in src.replies or []:
@@ -541,13 +532,6 @@ def mark_keep(src: Sources, levels=None) -> None:
             check["conversation_id"] = convs[0]
         if check:
             pairs.append((r, check))
-    for rep_ in src.reports or []:
-        for it in ((rep_.get("view") or {}).get("items") or []) if isinstance(rep_.get("view"), dict) else []:
-            check = dict(rows.get(it.get("ledger_id")) or {})
-            if it.get("conversation_id"):
-                check["conversation_id"] = it["conversation_id"]
-            if check:
-                pairs.append((it, check))
     if not pairs:
         return
     try:
@@ -620,10 +604,6 @@ def _fire(urgency: str, due: float | None, now: float) -> bool:
     return _u.fire(urgency, due, now)
 
 
-# What the post's sections are on Home: the label and whether its line is a
-# question for the owner (its line after the item's name is the question),
-# from the one map (briefing_sections.py).
-VIEW_SECTIONS = _sections.home_view()
 def _no_reply(row: dict | None) -> bool:
     """The owner said no reply goes out on this thread (owner_said, the
     draft gate's record): it is not his to do, and code asks him once."""
@@ -653,16 +633,6 @@ def _off_list(row: dict | None, today: date) -> bool:
         return bool(ledger.waiting_off_list(row, today))
     except Exception:
         return False
-
-
-def views(src: Sources) -> list[dict]:
-    """Today's lists the briefing runs kept for Home (the post's own items
-    after the pre-send review), newest first; [] when no run kept one today
-    (the Claude lane, the review off, a run from before)."""
-    today = _today(src)
-    out = [r for r in src.reports or [] if isinstance(r.get("view"), dict)
-           and _local_day(float(r.get("at") or 0), src.zone) == today]
-    return [r["view"] for r in sorted(out, key=lambda r: -float(r.get("at") or 0))]
 
 
 def _due_at(day: str, zone: ZoneInfo) -> float | None:
@@ -729,21 +699,20 @@ def still_open(src: Sources) -> list[dict]:
 
 
 def _left_all(src: Sources) -> list[dict]:
-    """What waits for the owner, most urgent first, as the post has it.
+    """What waits for the owner, most urgent first.
 
     - The Action requests that wait for a tap (a decision the draft gate
       or the review made is one, with its answer buttons there).
-    - The briefing's items: the post's own sections after its pre-send
-      review where the run kept them for Home (views): what the review
-      dropped, held or the audit set aside is never here, a held reply is
-      its question, never a draft, and a rewritten line shows as rewritten.
-      With no view, the briefing's ranking with the rules the post applies
-      upstream: no row others owe before their date, no row merged into
-      another, no thread the owner said gets no reply.
-    - The replies owed a day or more (the ladder's first rung), less those threads:
-      a reply an earlier run turned into a decision is that question; one
-      it found needs none, or the owner said gets none, is not here; a kept
-      thread shows its subject and the post's fixed words only.
+    - The replies owed a day or more (the ladder's first rung): a reply an
+      earlier run turned into a decision is that question (a reply the
+      pre-send review held is one); one it found needs none, or the owner
+      said gets none, is not here; a kept thread shows keep_gate's fixed
+      words only.
+    - The briefing's ranking (`today_top`), less the rows listed already,
+      with the rules the post applies upstream: no row others owe before their
+      date, no row merged into another, no thread the owner said gets no
+      reply. The post's own list after its pre-send review is never read
+      here: Today is the same list for the same ledger on any day.
     - A row the owner holds (ledger.is_held: his Not done, "still open,
       not now") is in none of these, nor is a conversation about it: it is
       on_hold()'s, folded at the bottom of Home. Once its hold ends (new
@@ -832,52 +801,12 @@ def _left_all(src: Sources) -> list[dict]:
         (stand_ins if one else out).append(it)
     if src.one_list:
         _proposals(out, src, taken, take)
-    kept_views = views(src)
-    gone_ids, gone_convs = set(), set()
-    for v in kept_views:
-        for g in v.get("gone") or []:
-            if g.get("kind") == "held":
-                continue  # a held reply is under the post's Answer needed as its question
-            if g.get("ledger_id"):
-                gone_ids.add(g["ledger_id"])
-            if g.get("conversation_id"):
-                gone_convs.add(g["conversation_id"])
-    for v in kept_views:
-        for it in v.get("items") or []:
-            lid, conv = str(it.get("ledger_id") or ""), str(it.get("conversation_id") or "")
-            if taken(lid, conv) or lid in gone_ids or (conv and conv in gone_convs) or holds(lid, conv):
-                continue
-            take(lid, conv)
-            label, asks = VIEW_SECTIONS.get(it.get("section"), ("To do", False))
-            due = _due_at(str(it.get("due") or ""), src.zone)
-            urgency = "calm" if it.get("section") == "flex" else _urgency(due, now)
-            level = it.get("keep_level") or (it.get("kept") if is_kept(it.get("kept")) else "")
-            if is_kept(level):
-                # the post's own fixed line where it made one, else the date-only line
-                words, link = _unlink(str(it.get("line") or "")) if it.get("kept") else ("", "")
-                out.append({"id": f"item:{lid or conv}", "kind": "question" if asks else "item",
-                            "label": label, "title": _plain(words, 300) or kept_title(level), "detail": "",
-                            "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
-                            "kept": level,
-                            **({"link": link} if link else {}), "_lid": lid, "_conv": conv})
-                continue
-            head = _plain(it.get("head"), 120)
-            line = str(it.get("line") or "")
-            rest = line[len(it.get("head") or ""):].lstrip(" :,") if line.startswith(it.get("head") or "\0") \
-                else line
-            rest = _plain(rest, 200)
-            title, detail = (rest or head, head) if asks else (head or rest, rest)
-            out.append({"id": f"item:{lid or conv or hashlib.sha1(line.encode()).hexdigest()[:10]}",
-                        "kind": "question" if asks else "item", "label": label, "title": title or "An item",
-                        "detail": detail if detail != title else "", "urgency": urgency, "due": due,
-                        "fire": _fire(urgency, due, now),
-                        "_lid": lid, "_conv": conv})
     first, soon_at = _reply_min_days(), _u.waited_days("home_reply")
     for e in src.replies or []:
         if not isinstance(e, dict):
             continue
         lid, conv = str(e.get("id") or ""), str(e.get("conversation_id") or "")
-        if taken(lid, conv) or lid in gone_ids or (conv and conv in gone_convs) or holds(lid, conv):
+        if taken(lid, conv) or holds(lid, conv):
             continue
         age = int(e.get("age_days") or 0)
         queued = e.get("queued") if isinstance(e.get("queued"), dict) else {}
@@ -910,42 +839,41 @@ def _left_all(src: Sources) -> list[dict]:
                     "detail": " · ".join(x for x in (f"From {who}" if who else "", waited) if x),
                     "urgency": urgency, "due": None, "fire": False,
                     "_lid": lid, "_conv": conv, **mark})
-    if not kept_views:
-        merged = {o.get("id") for o in (src.briefing or {}).get("open_obligations") or []
-                  if isinstance(o, dict) and o.get("merged_into")}
-        for t in (src.briefing or {}).get("today_top") or []:
-            if not isinstance(t, dict):
-                continue
-            ref = str(t.get("ref") or "")
-            row = rows.get(ref)
-            if ref and (taken(ref, "") or (src.open_ids is not None and ref not in src.open_ids)
-                        or ref in merged or _off_list(row, today) or _no_reply(row)
-                        or holds(ref, str((row or {}).get("conversation_id") or ""))):
-                continue
-            title = _plain(t.get("title"), 120)
-            if not title:
-                continue
-            m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", str(t.get("title") or "") + " " + str(t.get("reason") or ""))
-            due = _due_at(m.group(1), src.zone) if m else None
-            urgency = _urgency(due, now)
-            title = re.sub(r"^Due \d{4}-\d{2}-\d{2}:\s*", "", title)
-            take(ref, str((row or {}).get("conversation_id") or ""))
-            if is_kept((row or {}).get("keep_level")):
-                brief = row.get("thread_brief") if isinstance(row.get("thread_brief"), dict) else {}
-                out.append({"id": f"item:{ref}", "kind": "item", "label": "To do",
-                            "title": kept_title(row["keep_level"], day=_mail_day(row.get("date_identified"), src.zone),
-                                                who=_plain(row.get("from_name") or row.get("from_email"), 60),
-                                                subject=_plain(brief.get("subject"), 100)),
-                            "detail": "", "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
-                            "kept": row["keep_level"], "_lid": ref,
-                            "_conv": str(row.get("conversation_id") or "")})
-                continue
-            out.append({"id": f"item:{ref or hashlib.sha1(title.encode()).hexdigest()[:10]}", "kind": "item",
-                        "label": "To do", "title": title, "detail": _plain(t.get("reason"), 120),
-                        "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
-                        "_lid": ref,
-                        "_conv": str((row or {}).get("conversation_id") or "")})
-    _returned(out, src, taken, take, gone_ids, gone_convs)
+    merged = {o.get("id") for o in (src.briefing or {}).get("open_obligations") or []
+              if isinstance(o, dict) and o.get("merged_into")}
+    for t in (src.briefing or {}).get("today_top") or []:
+        if not isinstance(t, dict):
+            continue
+        ref = str(t.get("ref") or "")
+        row = rows.get(ref)
+        if ref and (taken(ref, "") or (src.open_ids is not None and ref not in src.open_ids)
+                    or ref in merged or _off_list(row, today) or _no_reply(row)
+                    or holds(ref, str((row or {}).get("conversation_id") or ""))):
+            continue
+        title = _plain(t.get("title"), 120)
+        if not title:
+            continue
+        m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", str(t.get("title") or "") + " " + str(t.get("reason") or ""))
+        due = _due_at(m.group(1), src.zone) if m else None
+        urgency = _urgency(due, now)
+        title = re.sub(r"^Due \d{4}-\d{2}-\d{2}:\s*", "", title)
+        take(ref, str((row or {}).get("conversation_id") or ""))
+        if is_kept((row or {}).get("keep_level")):
+            brief = row.get("thread_brief") if isinstance(row.get("thread_brief"), dict) else {}
+            out.append({"id": f"item:{ref}", "kind": "item", "label": "To do",
+                        "title": kept_title(row["keep_level"], day=_mail_day(row.get("date_identified"), src.zone),
+                                            who=_plain(row.get("from_name") or row.get("from_email"), 60),
+                                            subject=_plain(brief.get("subject"), 100)),
+                        "detail": "", "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
+                        "kept": row["keep_level"], "_lid": ref,
+                        "_conv": str(row.get("conversation_id") or "")})
+            continue
+        out.append({"id": f"item:{ref or hashlib.sha1(title.encode()).hexdigest()[:10]}", "kind": "item",
+                    "label": "To do", "title": title, "detail": _plain(t.get("reason"), 120),
+                    "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
+                    "_lid": ref,
+                    "_conv": str((row or {}).get("conversation_id") or "")})
+    _returned(out, src, taken, take)
     for it in stand_ins:
         out = _stand_in(out, it)
     out = _cases_left(out, src)
@@ -1191,12 +1119,12 @@ def findables(src: Sources, closed: list[dict] | None = None) -> list[dict]:
     return out
 
 
-def _returned(out: list[dict], src: Sources, taken, take, gone_ids: set, gone_convs: set) -> None:
+def _returned(out: list[dict], src: Sources, taken, take) -> None:
     """A row whose hold has ended (new mail on its thread, a date coming two
     days away, a week gone by, the owner's own work on it) is back on the list at once,
     made from its row (_row_item), whether or not today's briefing listed
-    it; unless another part names it already, the post set it aside, or
-    it is parked, waits on others, or the owner said no reply goes out. A
+    it; unless another part names it already, or it is parked, waits on
+    others, or the owner said no reply goes out. A
     hold that ended in a close, or in a new close proposal (its own
     "Looks done" item), is not one."""
     led, today = _ledger(), _today(src)
@@ -1205,8 +1133,7 @@ def _returned(out: list[dict], src: Sources, taken, take, gone_ids: set, gone_co
                 or led.hold_released(row, today) not in ("worked", "mail", "due", "week"):
             continue
         conv = str(row.get("conversation_id") or "")
-        if taken(lid, conv) or lid in gone_ids or (conv and conv in gone_convs) \
-                or (src.open_ids is not None and lid not in src.open_ids):
+        if taken(lid, conv) or (src.open_ids is not None and lid not in src.open_ids):
             continue
         if str(row.get("status") or "open") != "open" or led.parked_until(row, today) \
                 or _off_list(row, today) or _no_reply(row):
@@ -1442,9 +1369,8 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
 
 # ── the one list ─────────────────────────────────────────────────────
 
-# An item from the briefing's list says the section it came from.
-SECTION_WHY = {"To do": "On today's briefing", "Can wait": "Can wait", "New today": "New today",
-               "Waiting on you": "Waits on your answer", "Answer needed": "Waits on your answer", "Due": "Due"}
+# An item from the briefing's ranking says it came from there.
+SECTION_WHY = {"To do": "On today's briefing"}
 
 
 def reason(src: Sources, x: dict) -> tuple[str, str]:
@@ -1457,7 +1383,7 @@ def reason(src: Sources, x: dict) -> tuple[str, str]:
     (a card waits for his tap), `check` (Looks done?), `answer` (a question
     for him), `room` (a new project), `waiting` (a reply, by the days it
     waited; "From someone on your list" first when its sender is on the
-    VIP list), `listed` (the briefing's section)."""
+    VIP list), `listed` (the briefing's ranking, else the item's label)."""
     kind, due, urgency = x.get("kind"), x.get("due"), x.get("urgency")
     if x.get("_seen") == "quiet":
         return "No change since you saw it", "quiet"
@@ -1934,7 +1860,9 @@ class Home:
     def reports(self) -> list[dict]:
         """The briefing texts the briefing lane handed to Home, the newest
         of each kind (build() shows today's text only where the briefing
-        goes to Home alone)."""
+        goes to Home alone): its kind, text and time. A `view` an older run
+        stored beside the text is not read; Today never lists the post's
+        own list."""
         out = []
         for kind in REPORTS:
             r = self._meta(f"report:{kind}")

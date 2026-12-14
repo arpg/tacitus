@@ -101,8 +101,9 @@ def test_a_stored_briefing_opens_complete_above_the_choices_with_each_action_onc
     deeper = todo.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The thread has three messages.")
     wait_for(lambda: order(todo), equals=["brief", "deeper", "choices"])  # the briefing, then the item's own choices
-    expect(deeper.locator(".text > p").first).to_have_text("Now")  # the moment's lines, added at the tap
-    expect(deeper.locator(".text li").first).to_have_text(re.compile(r"^It is due "))
+    # the moment's lines leave out the day its head names ("Due tomorrow")
+    expect(row_of(page, ref).locator(".h-reason")).to_have_text("Due tomorrow")
+    expect(deeper.locator(".text")).not_to_contain_text("It is due")
     more = deeper.get_by_role("button", name="Show more")
     expect(deeper.locator(".text")).to_have_class(re.compile(r"\bh-fold\b"))  # long: folded to a few lines
     expect(more).to_have_attribute("aria-expanded", "false")
@@ -521,14 +522,9 @@ def test_kept_mail_opens_to_its_fixed_line_outlook_done_and_later(app):
     page, stub, errors = home_app(app, "kept")
     for ref in ("item:row-k1", "reply:response-r1", "reply:response-r2"):
         block = opened(page, ref)
-        expect(block.locator(".h-choices .btn")).to_have_text(
-            ["Open in Outlook"] if ref == "item:row-k1" else ["Open in Outlook", "Done", "Later"])
+        expect(block.locator(".h-choices .btn")).to_have_text(["Open in Outlook", "Done", "Later"])
         expect(block.locator(".h-deeper")).to_have_text(W.D().NOTE_KEPT_NO_LOCAL)
         wait_for(lambda: block.locator(".h-brief *, .h-links *").count(), equals=0)  # no words of its own, no Ask
-        if ref == "item:row-k1":  # the post's own link
-            outlook = block.get_by_role("link", name="Open in Outlook")
-            expect(outlook).to_have_attribute("href", "https://outlook.example.com/mail/k1")
-            expect(outlook).to_have_attribute("target", "_blank")
     block.get_by_role("button", name="Done", exact=True).click()
     expect(block.locator(".h-said")).to_have_text("Done. It is off your list.")
     assert stub.deeper_posts == []  # no model reads kept mail from here

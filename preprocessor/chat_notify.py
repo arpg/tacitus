@@ -741,29 +741,12 @@ def home_carries(kind: str) -> bool:
     return home_place(kind) == "home"
 
 
-def _home_view(kind: str, run: str) -> dict | None:
-    """The list the remote briefing's run `run` kept for Home (its items
-    after the pre-send review; remote_briefing.home_handoff); None for a
-    report another lane wrote, or when it cannot be read."""
-    if not run:
-        return None
-    try:
-        try:
-            import remote_briefing
-        except ImportError:
-            from preprocessor import remote_briefing
-        return remote_briefing.home_handoff(kind, run)
-    except Exception as e:
-        print(f"[home] the {kind}'s list could not be read ({e}); Home lists from the briefing data")
-        return None
-
-
-def _home(kind: str, text: str, run: str = "", push: bool = True) -> bool:
-    """Hand a report to Home: its text kept in the store with the list its
-    run kept (`run`, the run id: what the post lists after the pre-send
-    review), a `home` event for the open apps, and with `push` one push that
-    opens Home (the Briefings switch and quiet hours apply, as to the post's
-    own push; a report that also posts takes the post's push instead).
+def _home(kind: str, text: str, push: bool = True) -> bool:
+    """Hand a report to Home: its text kept in the store, a `home` event for
+    the open apps, and with `push` one push that opens Home (the Briefings
+    switch and quiet hours apply, as to the post's own push; a report that
+    also posts takes the post's push instead). Home keeps the text alone:
+    Today lists the ranking and the ledger, never the post's own list.
     False when Home cannot take it (no Home running, a process that is not
     the owner's, a store that does not open), and the caller then posts it:
     no report is lost."""
@@ -779,7 +762,7 @@ def _home(kind: str, text: str, run: str = "", push: bool = True) -> bool:
             text = "\n\n".join(p.strip() for p in text.split(SPLIT_MARKER) if p.strip())
         body = text if len(text) <= HOME_REPORT_MAX else text[:HOME_REPORT_MAX] + "\n[cut]"
         # as a post would show: Slack marks become Markdown
-        store.home_report(kind, fe._out(body), view=_home_view(kind, run))
+        store.home_report(kind, fe._out(body))
         store.home_emit({"report": kind})
         if push:
             _home_push(fe, kind)
@@ -812,7 +795,7 @@ def _home_push(fe, kind: str) -> None:
 
 def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
          priority: str = "normal", _bypass_quiet: bool = False,
-         diagnostic: bool = False, light: str = "", home: str = "", home_run: str = "",
+         diagnostic: bool = False, light: str = "", home: str = "",
          conversation_id: str = "", message_id: str = "", notice: str = "") -> bool | str:
     """Post a message to the configured chat platform.
 
@@ -836,8 +819,7 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
     `home` names a report Home carries (HOME_KINDS): on the web chat Home
     keeps a copy and it posts too (home_place "both"), or with "home" it
     goes to Home alone and the call returns True; when Home cannot take it,
-    it posts. `home_run` is the run that wrote it, whose list
-    (after the pre-send review) Home shows.
+    it posts.
 
     `conversation_id` names the mail conversation a post is about (a
     priority alert), `message_id` the message: on the web chat it goes into
@@ -871,10 +853,10 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
             return True
         notice = notice or f"light:{light}"
     place = home_place(home) if home else ""
-    if place == "home" and _home(home, text, home_run):
+    if place == "home" and _home(home, text):
         return True
     if place == "both":
-        _home(home, text, home_run, push=False)
+        _home(home, text, push=False)
     run = notice if notice.startswith("run:") else ""
     if run and light_carries(run) and _light(run, text):
         _health_log(text)
@@ -1015,7 +997,6 @@ def main(argv: Optional[list] = None) -> int:
                    help="an alert or report the web chat's status light carries")
     p.add_argument("--home", default="", choices=("",) + HOME_KINDS,
                    help="a report Home carries on the web chat instead of a post")
-    p.add_argument("--home-run", default="", help="the run id that wrote that report")
     d = sub.add_parser("debug", help="say whether debug mode is on, or turn it on or off "
                                      "(writes the owner-private chat.json)")
     d.add_argument("state", nargs="?", choices=("on", "off"))
@@ -1037,7 +1018,7 @@ def main(argv: Optional[list] = None) -> int:
         print(f"Debug mode is {'on' if diagnostics_on() else 'off'}.")
         return 0
     return 0 if post(a.key, a.text, priority=a.priority, _bypass_quiet=a.bypass_quiet,
-                     diagnostic=a.diagnostic, light=a.light, home=a.home, home_run=a.home_run) else 1
+                     diagnostic=a.diagnostic, light=a.light, home=a.home) else 1
 
 
 if __name__ == "__main__":

@@ -945,12 +945,14 @@ class Stub:
 
         def state(self, fe, ref, item=None, *, row=None):
             """As home_deeper.stored_view: the moment's lines first ("Now",
-            from home_deeper.now_lines, never stored), the stored text, the
-            steps the item offers and Continue, who wrote it and when."""
+            from home_deeper.now_lines, never stored, less the due day the
+            item's head names), the stored text, the steps the item offers
+            and Continue, who wrote it and when."""
             job, d = self.job(ref, item), D()
             if job.get("state") not in ("ready", "working") or not job.get("text"):
                 return {k: v for k, v in job.items() if k != "steps"}
-            lines = d.now_lines(row, now=time.time(), zone=self.stub.home_src("").zone, briefing={})
+            lines = d.now_lines(row, now=time.time(), zone=self.stub.home_src("").zone, briefing={},
+                                head_day=d._date((item or {}).get("why_day")))
             text = ("Now\n" + "\n".join(f"- {x}" for x in lines) + "\n\n" if lines else "") + job["text"]
             steps = [d._public_step(x) for x in d.offered(job.get("steps") or [], item)]
             return {**job, "text": text, "steps": steps + ([] if (item or {}).get("kept") else
