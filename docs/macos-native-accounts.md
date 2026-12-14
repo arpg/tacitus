@@ -225,7 +225,7 @@ Status: **built** (in the prototype, tested with the fake), **design**
 | `delete-draft` | SAFE | `delete-draft` in the account's Drafts only | built |
 | `preflight-check`, `draft-snapshot` | SAFE / bot | the registry entry is the draft's content | design (port `graph_client.preflight_check`'s rules) |
 | `attach-file`, `remove-attachment` | SAFE | the registry's attachment list, then a re-save | design (Mail's attachment element to verify) |
-| `get-attachments`, `download-attachment`, `scan-attachments` | SAFE | Mail's `mail attachment` element and `save` | design; an attachment Mail has not downloaded is a limit |
+| `get-attachments`, `download-attachment` (`scan-attachments` runs as the resident through these two) | SAFE | Mail's `mail attachment` element and `save` | design; an attachment Mail has not downloaded is a limit |
 | `archive-message` | SAFE | `move-message` to the account's archive mailbox | built |
 | `archive-conversation` | SAFE | one move per message of the thread | design |
 | `mark-read` | SAFE | `set-flags` | helper built, client design |

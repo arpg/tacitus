@@ -800,3 +800,161 @@ def test_read_attachment_never_runs_in_an_owner_process(monkeypatch):
     monkeypatch.setattr(mail_actions, "_tool_call", lambda *a: calls.append(a) or (0, {}))
     rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
     assert rc == 1 and "runs as the resident" in out["error"] and calls == []
+
+
+# ── no image decoder runs where the token is (#635) ───────────────────
+# In an owner process (the mediator's child of describe-attachment, or of
+# Gmail's attach-file) the resize, the conversion and the shrink run in a
+# child as the resident. Here the child is this file run with -I in a
+# process of its own (resident_cmd without the sudo), and the owner's own
+# decoder is a guard that fails the test.
+
+def _child_here(monkeypatch):
+    calls = []
+
+    def cmd(op):
+        calls.append(list(op))
+        return [sys.executable, "-I", str(ROOT / "preprocessor" / "mail_images.py"), *op]
+    monkeypatch.setattr(mail_images, "resident_cmd", cmd)
+    return calls
+
+
+@pytest.fixture
+def owner_side(monkeypatch):
+    import owner_trust
+
+    def decoded(*a, **k):
+        raise AssertionError("an image was decoded in the owner process")
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(mail_images, "model_image", decoded)
+    monkeypatch.setattr(mail_images, "shrink", decoded)
+    return _child_here(monkeypatch)
+
+
+def _image(fmt, size):
+    PIL = pytest.importorskip("PIL.Image")
+    buf = io.BytesIO()
+    PIL.new("RGB", size, (200, 30, 30)).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def test_the_child_command_is_the_resident_with_a_clean_environment(monkeypatch):
+    import owner_trust
+    import pwd
+    monkeypatch.setattr(owner_trust, "resident_user", lambda: "ea-resident-made-up")
+    monkeypatch.setattr(pwd, "getpwnam", lambda u: SimpleNamespace(pw_dir="/home/" + u))
+    cmd = mail_images.resident_cmd(["model-image", "--type=image/png"])
+    assert cmd[:6] == ["sudo", "-n", "-u", "ea-resident-made-up", "env", "-i"]
+    assert cmd[6] == "HOME=/home/ea-resident-made-up" and cmd[7].startswith("PATH=")
+    assert cmd[8:10] == ["python3", "-I"] and cmd[10].endswith("preprocessor/mail_images.py")
+    assert cmd[11:] == ["model-image", "--type=image/png"]
+    monkeypatch.setattr(pwd, "getpwnam", lambda u: (_ for _ in ()).throw(KeyError(u)))
+    assert mail_images.resident_cmd(["shrink", "--max-px=10"]) is None
+
+
+def test_describe_in_an_owner_process_converts_in_the_resident_child(outlook, model, owner_side, monkeypatch):
+    wide = _image("PNG", (3000, 20))
+    monkeypatch.setattr(gc, "download_attachment", lambda mid, aid: wide)
+    rc, out = _describe("--provider", "outlook", "--message-id", MID, "--name", "image001")
+    assert rc == 0 and out["read_by"] == "local image model"
+    assert owner_side == [["model-image", "--type=image/png"]]
+    url = model[0]["messages"][1]["content"][1]["image_url"]["url"]
+    sent = base64.b64decode(url.split(",", 1)[1])
+    import PIL.Image
+    assert max(PIL.Image.open(io.BytesIO(sent)).size) == mail_images.MAX_SIDE_PX
+    # a small picture of a type the model takes goes as it is
+    model.clear()
+    owner_side.clear()
+    monkeypatch.setattr(gc, "download_attachment", lambda mid, aid: PNG)
+    rc, out = _describe("--provider", "outlook", "--message-id", MID, "--name", "image001")
+    url = model[0]["messages"][1]["content"][1]["image_url"]["url"]
+    assert url == "data:image/png;base64," + base64.b64encode(PNG).decode() and len(owner_side) == 1
+
+
+def test_a_type_the_model_does_not_take_is_converted_by_the_child(owner_side):
+    bmp = _image("BMP", (30, 10))
+    body, ctype = mail_images.prepare(bmp, "image/bmp")
+    assert ctype == "image/png" and body.startswith(b"\x89PNG") and owner_side[0][0] == "model-image"
+    with pytest.raises(ValueError, match="could not be decoded"):
+        mail_images.prepare(b"BM not a bitmap", "image/bmp")
+
+
+def test_an_answer_the_owner_cannot_check_is_never_used(owner_side, monkeypatch):
+    def reply(stdout, rc=0, stderr=b""):
+        return lambda cmd, **kw: SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
+    forged = [b"IMAGE-OK image/png 4\nGIF8",                       # not a PNG
+              b"IMAGE-OK image/png 99\n\x89PNG\r\n\x1a\n",          # the wrong length
+              b"IMAGE-OK text/html 6\n<html>",                    # not an image kind it makes
+              b"IMAGE-OK image/jpeg 3\n\xff\xd8\xff",              # model-image makes PNGs only
+              b"garbage", b""]
+    for out in forged:
+        assert mail_images.prepare(PNG, "image/png", runner=reply(out)) == (PNG, "image/png"), out
+        with pytest.raises(ValueError):
+            mail_images.prepare(b"BM", "image/bmp", runner=reply(out))
+    # the child could not start (no sudo rule, no account): no decode here either
+    def down(cmd, **kw):
+        raise OSError("sudo: a password is required")
+    assert mail_images.prepare(PNG, "image/png", runner=down) == (PNG, "image/png")
+    with pytest.raises(ValueError):
+        mail_images.prepare(b"BM", "image/bmp", runner=down)
+    # the child's own refusal is the reason given
+    with pytest.raises(ValueError, match="needs Pillow"):
+        mail_images.prepare(b"BM", "image/bmp", runner=reply(b"", 4, b"IMAGE-ERROR: image/bmp needs Pillow to convert\n"))
+
+
+def test_the_files_of_kept_mail_never_reach_the_child_on_the_owners_own_call(outlook, model, owner_side,
+                                                                               monkeypatch):
+    seen = []
+    monkeypatch.setattr(mp, "release_precheck", lambda tool, verb, argv, run_id: seen.append(
+        (tool, verb, argv[argv.index("--message-id") + 1])) or mp.FILES_REFUSAL)
+    rc, out = _describe("--provider", "outlook", "--message-id", MID, "--name", "image001")
+    assert rc == 0 and out["read_by"] == "local image model"
+    assert seen == [("mail_actions", "describe-attachment", MID)] and owner_side == []
+    url = model[0]["messages"][1]["content"][1]["image_url"]["url"]
+    assert url == "data:image/png;base64," + base64.b64encode(PNG).decode()
+    # a type the model does not take is not converted anywhere then
+    with pytest.raises(ValueError, match="stay on the machine"):
+        mail_images.prepare(b"BM", "image/bmp", resident=False)
+    # a mediated call passed the mediator's keep gate already
+    args = SimpleNamespace(_mediated=True, provider="outlook", message_id=MID)
+    assert mail_actions._files_reach_the_resident(args) is True and len(seen) == 1
+    # an unknown answer from the gate keeps the files from the child
+    monkeypatch.setattr(mp, "release_precheck", lambda *a: (_ for _ in ()).throw(RuntimeError("x")))
+    assert mail_actions._files_reach_the_resident(SimpleNamespace(
+        _mediated=False, provider="outlook", message_id=MID)) is False
+
+
+SHRINK_IN_PLACE = mail_images.shrink
+
+
+def test_the_gmail_attach_shrink_runs_in_the_resident_child(owner_side):
+    big = _image("JPEG", (1600, 900))
+    body, sub = gmail_client._shrink_image(big, 800)
+    assert sub == "jpeg" and body.startswith(b"\xff\xd8\xff") and len(body) < len(big)
+    assert owner_side == [["shrink", "--max-px=800"]]
+    # a small picture comes back as it is, with the subtype the in-place
+    # shrink gives it
+    small = _image("PNG", (40, 30))
+    assert gmail_client._shrink_image(small, 800) == SHRINK_IN_PLACE(small, 800) == (small, SHRINK_IN_PLACE(small, 800)[1])
+    # any failure leaves the file as it is, as before
+    assert mail_images.shrink_image(big, 800, runner=lambda c, **k: SimpleNamespace(
+        returncode=0, stdout=b"IMAGE-OK image/jpeg 3\nGIF", stderr=b"")) == (big, "jpeg")
+
+
+def test_outside_an_owner_process_the_decode_runs_in_place(monkeypatch):
+    import owner_trust
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
+    monkeypatch.delenv(MM.OWNER_SIDE_ENV, raising=False)
+    monkeypatch.setattr(mail_images, "resident_cmd", lambda op: (_ for _ in ()).throw(AssertionError("child")))
+    assert mail_images.prepare(PNG, "image/png") == (PNG, "image/png")
+
+
+def test_the_mediators_child_always_decodes_in_the_resident_child(monkeypatch):
+    """The mediator marks each child it starts as owner-side; there the
+    decode goes to the resident even if the owner checks misread the
+    environment."""
+    import owner_trust
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
+    monkeypatch.setenv(MM.OWNER_SIDE_ENV, "1")
+    seen = _child_here(monkeypatch)
+    assert mail_images.prepare(PNG, "image/png") == (PNG, "image/png") and seen == [["model-image", "--type=image/png"]]

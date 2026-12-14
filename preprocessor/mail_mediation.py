@@ -106,7 +106,10 @@ SAFE = {
         "events-with", "check-tie",
         # Read-only: Teams 1:1 and group chats through Graph (Chat.Read).
         "get-teams-chats",
-        "get-attachments", "download-attachment", "scan-attachments",
+        # The listing and one file's bytes. scan-attachments is not here:
+        # it parses a sender's PDF, so it runs in the resident's own
+        # process and fetches through these two (attachment_reads.py).
+        "get-attachments", "download-attachment",
         "get-gmail-draft",
         "create-draft", "create-reply", "update-draft", "delete-draft",
         "preflight-check", "attach-file", "create-forward",

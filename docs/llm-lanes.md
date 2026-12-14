@@ -1148,7 +1148,8 @@ messages are extracted the same way and marked `own: true`, so a thread
 reads as a conversation. Any failure while sealing refuses the read: raw
 text never passes by accident. The cron rules of `enforce` hold as
 before. `scan-attachments` and `download-attachment` are not sealed
-(section "Not built" in `docs/remote-llm.md`).
+(section "Not built" in `docs/remote-llm.md`); `scan-attachments` reads
+the PDFs as the resident, through `download-attachment`.
 
 Three parts of each record come from the text in code, not from the
 model, because they are what a paraphrase loses: `links` (every URL

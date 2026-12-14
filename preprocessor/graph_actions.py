@@ -63,6 +63,12 @@ if __name__ == "__main__":
     # has none, before the call leaves (mail_routes.py).
     import mail_routes as _mail_routes
     _mail_routes.refuse_on_gmail(sys.argv[1:])
+    # A verb that reads a sender's file runs here, as the caller, in every
+    # case: it fetches through this tool's mediated reads and parses the
+    # file in this process, never where the token is (attachment_reads.py).
+    import attachment_reads as _attachment_reads
+    if sys.argv[1:2] and sys.argv[1] in _attachment_reads.LOCAL_VERBS:
+        sys.exit(_attachment_reads.main(sys.argv[1:]))
     from mail_mediation import forward_or_none
     forward_or_none("graph_actions", sys.argv[1:], transform=_id_handles.annotate_output)
     # The verb runs in this process: the owner's own action unless the
@@ -1821,13 +1827,16 @@ def cmd_download_attachment(args):
 
 
 def cmd_scan_attachments(args):
-    """Scan PDF attachments on a message for actionable info."""
-    import pdf_utils
-    hints = pdf_utils.scan_message_pdf_attachments(args.message_id, graph)
-    if hints:
-        print(json.dumps(hints, indent=2))
-    else:
-        print(json.dumps({"result": "no actionable info found in PDF attachments"}))
+    """Scan PDF attachments on a message for actionable info, as the
+    resident: the files come through this tool's mediated reads and are
+    read in the caller's process (attachment_reads.py). The entry point
+    runs it before this module's token import; this handler is for a
+    caller that imported the module, and refuses an owner process the
+    same way."""
+    import attachment_reads
+    rc = attachment_reads.main(["scan-attachments", "--message-id", args.message_id])
+    if rc:
+        sys.exit(rc)
 
 
 def cmd_mark_read(args):

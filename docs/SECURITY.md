@@ -425,6 +425,25 @@ warns when that file sets hooks, allow rules or a bypassPermissions
 default. The interactive resident pane and the ea-bot shell run in
 bypass on purpose (below).
 
+**A hosted harness with no allow list runs with no network.** Codex and
+Antigravity run a turn's shell commands with no allow list, so the
+sandbox's closed network is what keeps a turn from sending what it reads
+anywhere; the bot's own network tools go through the mediator as the
+resident (`mail_mediation.RESIDENT_NET`). Codex states the closed network
+itself: it sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a
+sandbox with no network, under the policy `deploy/enable-codex.sh` writes
+(`network_access = false`). The `agy` CLI states nothing, so an
+Antigravity turn starts only on a network probe that passed
+(`antigravity_turn.net_probe`): one command in the `agy` sandbox, in the
+live turns' mode and policy, must reach no public address or name and see
+no proxy setting, while the same command run as ea-bot outside the sandbox
+reaches the internet. The result is kept in the owner-private directory
+(`sandbox_proof.py`), where ea-bot cannot write a pass; a pass holds for a
+day and for one `agy` binary, and with none in force the Claude run takes
+the turn. The probe shows the sandbox at that moment: a change ea-bot
+makes to the CLI's own settings stands until the next probe, a day at
+most.
+
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and
 Drive) load into any run that does not pass `--strict-mcp-config`. A lane
@@ -898,6 +917,39 @@ private copy and uploads the copy. So does a file a reply names
 on the descriptor it reads, and with no owner fallback.
 A reply can bring the owner only a file ea-bot could post itself with
 `chat_upload.py`.
+
+**Mail attachments.** No mediated verb parses a sender's file where the
+mail token is. A document parser (PDF, Word, a spreadsheet) runs as the
+resident: `mail_actions.py read-attachment` and `graph_actions.py
+scan-attachments` are not mediated; each runs in the caller's own process
+and fetches the file through the mediated `get-message` or
+`get-attachments` and `download-attachment`, into a folder of its own
+under `~/.ea/state/attachment-reads/` that it removes when the read ends
+(`attachment_reads.py`). The keep gate meets those reads as it met the
+verbs before: the files of kept mail are refused at the download, for
+every lane, unless the owner's own chat turn reads in full. An image
+decoder runs as the resident too: the resize or conversion the local image
+model needs (`describe-attachment`) and the shrink of a photo a Gmail
+draft attaches run in a child as ea-bot (`mail_images.as_resident`, `sudo
+-n -u ea-bot env -i ... python3 -I`, from `/`), with the image on its stdin
+and never in a file. The owner takes back only an image the child says it
+made, of a kind it may make, at the length it names and with that kind's
+first bytes, and never decodes it: the local model's endpoint does. The
+child gets only bytes the same run may download: a mediated call has
+passed the keep gate, and the owner's own call asks the gate first and,
+for kept files, converts nothing. In sealed mail a picture's bytes pass
+through that child's memory while the lane still gets text; the lane could
+download the same file (`download-attachment` is not sealed,
+docs/remote-llm.md "Not built"). With no child (no resident account, or
+a sudoers policy that refuses it) nothing is decoded owner-side: an image
+of a type the model takes goes as it is, and any other is not read. Still
+owner-side: the remote model's extraction reads the text of up to two
+PDFs of each message for its record (`mail_privacy.attachments_of`, which
+`mail_actions.py ask` and a sealed read's inline extraction run too), and
+the preprocessor's attachment hints (`preprocess.py`,
+`pdf_utils.scan_message_pdf_attachments`). Kept mail is among what those
+read, so the resident may not do that parse; the choice of where it goes
+is open (issue #662).
 
 Mail mediation is installed by the mandatory hardening (`scripts/install/setup-ea-user.sh`
 runs `deploy/enable-mail-mediation.sh`); that same enabler is the ops tool

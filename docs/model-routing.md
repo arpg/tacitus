@@ -454,7 +454,8 @@ Antigravity can take chat and scheduling turns through Google's `agy` CLI.
 Install an `agy` version that supports `--settings` and JSON streaming on the
 EA service account's PATH. Run `agy` interactively as that account to sign in,
 then verify it from the owner account with
-`python3 -m preprocessor.antigravity_turn` from the EA checkout.
+`python3 -m preprocessor.antigravity_turn` from the EA checkout: it checks
+that the CLI answers and that its sandbox has no network (below).
 
 Select Antigravity in Models, set it for Chat or Scheduling in Advanced, or
 start a chat message with `@antigravity`. For briefings, audits, reviews and other
@@ -462,3 +463,21 @@ background tasks, use a per-task override to keep using Codex when Antigravity
 is the default. Antigravity runs
 each chat turn in a separate sandbox. The bot's normal approval cards cover
 mail and calendar actions.
+
+The CLI runs a turn's shell commands with no allow list, so, as for Codex,
+the sandbox's closed network is what keeps a turn from sending what it
+reads anywhere. Codex states that itself; `agy` does not, so a turn starts
+only on a network probe that passed. The probe runs one command in the
+`agy` sandbox, in the live turns' mode and policy, that opens a TCP
+connection to a public address, looks up a public name and checks for a
+proxy setting (`preprocessor/net_probe.py`), and runs the same command as
+the service account outside the sandbox. It passes when the sandboxed
+command ran, reached nothing and saw no proxy, while the one outside
+reached the internet (else the check cannot tell). The result is kept in
+the owner's private folder (`antigravity-net.json`, `sandbox_proof.py`):
+a pass holds for a day and for the `agy` binary it was made with, then
+the next turn probes again; a failure stands for ten minutes. With no pass
+in force an Antigravity turn does not start, the Claude run takes the
+turn, and Models shows Antigravity as not set up. The readiness command
+above runs both probes and keeps the result. An install that never picks
+Antigravity runs none of this.
