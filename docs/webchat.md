@@ -760,6 +760,7 @@ he can answer (the housekeeping's).
 | The remote model's report | `mail_privacy.py report --post` | a history entry, in debug mode only |
 | The invite eval | `invite_eval.py --post` | a history entry, in debug mode only |
 | The night's housekeeping | `row_housekeeping.py` | a history entry ("Old items tidied") with the list in its Details; only its questions, which want his words, post in Ask Tacitus |
+| The daily tidy of old scratch files | `state_tidy.py` (the persistence digest's tick) | a history entry ("Old scratch files") with the counts in its Details, at most once a week and only when something can go or went |
 | A scheduled run that posted a status line in place of its work | `run-agent.sh`, `run-plugin.sh` (`notice="run:<job>"`) | a history entry ("A scheduled job did not run"); Home carries a briefing's, as before; three in a row are a condition |
 
 The must-read kinds are the security alerts of docs/SECURITY.md (Owner

@@ -1113,6 +1113,8 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # (preprocessor/log_rotate.py): an append log past 10 MB is copied to
 # <name>.log.1.gz and truncated in place (four copies kept), and per-run
 # logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
+# Then it tidies old scratch files in ~/.ea/state (preprocessor/state_tidy.py,
+# "Old scratch files" below): a report until you turn it on.
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
 # Standing-rule digest: each new or changed rule in preferences.json.
 32 6 * * *         python3 /opt/ea-system/scripts/preferences-digest.py >> ~/.ea-private/logs/preferences-digest.log 2>&1
@@ -1270,6 +1272,53 @@ flushed as one morning digest (`quiet_hours` and `travel_mode` in
 travelling: `python3 preprocessor/quiet_hours.py set-travel --timezone
 Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 `until`, and `clear-travel` ends it early.
+
+### Old scratch files
+
+Tacitus writes scratch files in `~/.ea/state` while it works: the brief
+for each email, the body file a draft is made from, a poll's answer list.
+Nothing reads them once the step that wrote them is done, and they pile
+up. The daily persistence digest tick, after the log rotation, runs the
+tidy (`preprocessor/state_tidy.py`): a file of a class below goes into a
+monthly archive in `~/.ea/state/tidy-archive/` once it has not changed for
+its time, and is then removed. An archive stays six months. A name no
+class holds is never touched: documents, letters, staged files, stores,
+registries and the ledger stay where they are, and so does any folder
+Tacitus made in `state` for one piece of work.
+
+It starts in report mode: each day it writes what it would remove in
+`~/.ea-private/logs/persistence-digest.log`, and once a week it tells you
+the count (the status light's history on the web chat). Nothing is
+removed until you turn it on:
+
+```bash
+python3 /opt/ea-system/preprocessor/state_tidy.py set apply    # report: count only; off: nothing
+python3 /opt/ea-system/preprocessor/state_tidy.py status       # the switch and the last runs
+```
+
+The switch is `~/.ea-private/state-tidy.json`, yours alone. The work runs
+as `ea-bot`, the user that owns those folders: your daily tick starts it
+with `sudo -n -u ea-bot` and reads back only its counts.
+
+| Class | Files | Written by | Read by | Kept | Then |
+|---|---|---|---|---|---|
+| `brief` | `state/*.txt` with a part `brief` or `brief<n>` | the EA, for the email writer (CLAUDE.md, `prompts/CLAUDE-scheduling.md`); `letters_work.py` | `email_writer.py write --brief-file`, once (the mediator reads it into a private copy) | 30 days | pack |
+| `body` | `state/*.txt` with a part `body` or `body<n>` (`reply-body.txt`) | `email_writer.py --out`; the EA | `mail_actions.py`, `graph_actions.py`, `gmail_client.py` `--body-file`, once | 30 days | pack |
+| `reply` | `state/reply-*.txt` | the EA, under the older body-file rule | `--body-file`, once | 30 days | pack |
+| `poll-slots` | `state/poll-slots-*.json` | the EA (`skills/fill-poll.md`) | `poll_filler.py --available-file`, once | 30 days | pack |
+| `doc-review` | `state/doc-review-<n>.md` | `doc_review.py fetch --out` (docs/ea/doc-review.md) | `doc_review.py update --file`, once; the pull request holds the text, and each change starts from a new fetch | 30 days | pack |
+| `mcp-reply` | `state/mcp/reply-<16 hex>.txt` | `mcp_tools.py`, one per staged reply | `mail_actions.py --body-file`, once | 30 days | pack |
+| `id-handles` | `state/id-handles/<run>.json` | `id_handles.save`, one table per run | `id_handles.load`, within that run only | 7 days | remove |
+| `near-miss-log` | `logs/closure-scrubber-suppressed.log` | the closure check before this release; it now writes to `~/.ea-private/logs` | nothing | 7 days unchanged | pack |
+| `near-miss-seen` | `logs/closure-scrubber-suppressed-seen.json` | the same | nothing; its keys last 30 days | 31 days unchanged | remove |
+
+The times are long against the one read each file gets: a brief or a body
+is read in the same minute it is written, and a revision writes a new one.
+Only a plain file with one link that `ea-bot` owns is taken (the two
+near-miss files whoever made them, since no code uses them now); a link, a
+folder reached through a link and a file of another user are left. To get
+a file back: `tar -xzf ~/.ea/state/tidy-archive/<class>-<YYYYMM>.tar.gz`;
+each member's name starts with its last change, in UTC.
 
 ## Hardening
 

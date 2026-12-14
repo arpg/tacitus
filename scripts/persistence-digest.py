@@ -5,8 +5,10 @@ has the watch list and the rules).
 
 The same daily tick then rotates the owner's logs (preprocessor/log_rotate.py):
 an append log past its size is copied and truncated, and per-run logs a week
-old go into their month's archive. A failure there never changes the
-digest's exit.
+old go into their month's archive. Then it tidies the old scratch files in
+the assistant's state and log folders (preprocessor/state_tidy.py): the sweep
+runs as the resident, and until the owner turns it on it only reports what
+would go. A failure in either never changes the digest's exit.
 
 Cron (owner, daily):  40 6 * * *  python3 /opt/ea-system/scripts/persistence-digest.py
 """
@@ -29,9 +31,18 @@ def rotate_logs() -> None:
         print(f"log rotation failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
 
 
+def tidy_state() -> None:
+    try:
+        import state_tidy
+        state_tidy.run()
+    except Exception as e:
+        print(f"state tidy failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+
+
 if __name__ == "__main__":
     import persistence_digest
     rc = persistence_digest.main(sys.argv[1:])
     if not sys.argv[1:]:
         rotate_logs()
+        tidy_state()
     sys.exit(rc)

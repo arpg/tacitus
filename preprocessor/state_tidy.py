@@ -1,0 +1,707 @@
+#!/usr/bin/env python3
+"""The state tidy: old scratch files in the assistant's state and log
+folders go into a monthly archive and are then removed, by a fixed list of
+names (CLASSES). A name the list does not hold is never touched.
+
+Each class names one folder below the EA tree, a pattern for a file name in
+that folder (never deeper), how long a file stays after its last change,
+and what happens then:
+
+  pack  the file goes into `state/tidy-archive/<class>-<YYYYMM>.tar.gz` (the
+        month of its last change; the member is `<YYYYMMDDTHHMMSS>-<name>`,
+        its last change in UTC), and is removed only once that archive holds
+        it whole. An archive goes when its month is KEEP_MONTHS old.
+  drop  the file is removed; nothing in it outlives its run.
+
+  class           folder            name                                   kept     then
+  brief           state             a .txt with a part brief or brief<n>   30 days  pack
+  body            state             a .txt with a part body or body<n>     30 days  pack
+  reply           state             reply-*.txt                            30 days  pack
+  poll-slots      state             poll-slots-*.json                      30 days  pack
+  doc-review      state             doc-review-<n>.md                      30 days  pack
+  mcp-reply       state/mcp         reply-<16 hex>.txt                     30 days  pack
+  id-handles      state/id-handles  <run>.json                              7 days  drop
+  near-miss-log   logs              closure-scrubber-suppressed.log         7 days  pack
+  near-miss-seen  logs              closure-scrubber-suppressed-seen.json  31 days  drop
+
+A part is the text between two of `-`, `_` and `.`; a name matches the first
+class of its folder that it fits. Who writes and who reads each class, and
+why its time is enough: docs/SETUP.md, "Old scratch files".
+
+Only a regular file with one link, owned by the user that runs the sweep,
+is taken. A link, a directory, a file with more links and a file of another
+user are left as they are, except the two near-miss files, which no code
+writes or reads once the closure check keeps them in the owner-private log
+folder (closure_scrubber), whoever made them. No folder is reached through a
+link. A file is removed only when it is still the file the sweep looked at.
+
+Who does the work. The sweep (`sweep`) runs as the resident, the user that
+owns both folders: an owner process removes and writes nothing there with
+its own access (docs/SECURITY.md, "Owner trust rules"), and the sweep refuses
+to run in one. The owner's daily tick (scripts/persistence-digest.py, after
+the log rotation) calls run(): it reads the switch, starts the sweep as one
+child (`sudo -n -u ea-bot /usr/bin/python3 -I <the resident's tree>/
+preprocessor/state_tidy.py sweep ...`), takes the counts the child prints
+as data, adds a line to its own record (`state-tidy.jsonl` in the
+owner-private log folder) and tells the owner. A process that is not the
+owner's (an install with one user, a test) sweeps in process.
+
+The switch: `<private_dir>/state-tidy.json`, `{"mode": "report" | "apply" |
+"off"}`, written by `state_tidy.py set <mode>`. No file means report: the
+tick counts what would go and changes nothing, so an install sees what the
+tidy would do before anything is removed. In apply the files go. The owner
+is told at most once every TELL_DAYS days, when there is something to say:
+an entry in the status light's history on the web chat (the `tidy` event),
+a post in the EA channel elsewhere.
+
+    state_tidy.py run [--dry-run]                    the daily step (owner)
+    state_tidy.py sweep [--apply] [--ea-dir DIR] [--now TS]
+                                                     the work (resident)
+    state_tidy.py set report|apply|off               the switch
+    state_tidy.py status                             the switch and the last runs
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+DAY = 86400
+ARCHIVE_DIR = "tidy-archive"            # below state/
+KEEP_MONTHS = 6
+TELL_DAYS = 7
+MAX_FILES = 5000                        # files one run takes, over every class
+SWITCH_FILE = "state-tidy.json"         # in the owner-private dir
+RUNS_FILE = "state-tidy.jsonl"          # in the owner-private log folder
+MODES = ("report", "apply", "off")
+DEFAULT_MODE = "report"
+CHILD_TIMEOUT_S = 600
+CHILD_ENV = {"PATH": "/usr/bin:/bin"}
+OUT_MAX = 64 * 1024
+RESIDENT_SCRIPT = ("ea-system", "preprocessor", "state_tidy.py")
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | _CLOEXEC
+
+
+def _part(word: str) -> str:
+    """A .txt name with `word` (or `word` and digits) as one of its parts."""
+    return (r"^(?=[A-Za-z0-9])(?:[A-Za-z0-9._-]*[-_.])?" + word
+            + r"\d*(?:[-_.][A-Za-z0-9._-]*)?\.txt$")
+
+
+@dataclass(frozen=True)
+class Cls:
+    name: str
+    folder: str          # below the EA tree
+    pattern: str
+    days: int
+    how: str             # pack | drop
+    label: str           # what the owner reads
+    any_owner: bool = False
+
+
+CLASSES = (
+    Cls("brief", "state", _part("brief"), 30, "pack", "Email briefs"),
+    Cls("body", "state", _part("body"), 30, "pack", "Email body files"),
+    Cls("reply", "state", r"^reply-[A-Za-z0-9._-]+\.txt$", 30, "pack", "Older reply body files"),
+    Cls("poll-slots", "state", r"^poll-slots-[A-Za-z0-9._-]+\.json$", 30, "pack", "Poll answer lists"),
+    Cls("doc-review", "state", r"^doc-review-\d+\.md$", 30, "pack", "Copies of documents under review"),
+    Cls("mcp-reply", "state/mcp", r"^reply-[0-9a-f]{16}\.txt$", 30, "pack",
+        "Reply bodies from your other tools"),
+    Cls("id-handles", "state/id-handles", r"^[A-Za-z0-9][A-Za-z0-9._-]*\.json$", 7, "drop",
+        "Short-name tables of past runs"),
+    Cls("near-miss-log", "logs", r"^closure-scrubber-suppressed\.log$", 7, "pack",
+        "The old log of near closes", any_owner=True),
+    Cls("near-miss-seen", "logs", r"^closure-scrubber-suppressed-seen\.json$", 31, "drop",
+        "The old index of near closes", any_owner=True),
+)
+BY_NAME = {c.name: c for c in CLASSES}
+_COMPILED = {c.name: re.compile(c.pattern) for c in CLASSES}
+_ARCHIVE = re.compile(r"^(?P<cls>[a-z0-9-]+)-(?P<month>\d{6})\.tar\.gz$")
+_ARCHIVE_TMP = re.compile(r"^\.[a-z0-9-]+-\d{6}\.tar\.gz\.[0-9a-f]{12}\.tmp$")
+
+
+def classify(folder: str, name: str) -> Cls | None:
+    """The class a name in `folder` belongs to: the first that fits, else None."""
+    for c in CLASSES:
+        if c.folder == folder and _COMPILED[c.name].match(name):
+            return c
+    return None
+
+
+# ── the sweep (the resident) ─────────────────────────────────────────
+
+def _rio():
+    try:
+        import resident_io
+    except ModuleNotFoundError:  # imported as preprocessor.state_tidy
+        from preprocessor import resident_io
+    return resident_io
+
+
+def _refuse_owner() -> None:
+    """The sweep removes and writes in the resident's folders, which an
+    owner process does only with the resident's access: run() starts it as
+    the resident."""
+    if _rio().is_owner():
+        raise PermissionError("the sweep runs as the resident: an owner process starts it "
+                              "with state_tidy.py run, which runs it through sudo -n -u ea-bot")
+
+
+def _uid() -> int:
+    return os.geteuid()
+
+
+def _open_dir(name: str, parent: int | None = None) -> int | None:
+    """A folder opened without following a link, when it is a directory of
+    this user; None when it is missing. Any other folder raises."""
+    try:
+        fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    if os.fstat(fd).st_uid != _uid():
+        os.close(fd)
+        raise PermissionError(f"{name} is not a folder of this user")
+    return fd
+
+
+def _open_path(root: int, rel: str) -> int | None:
+    fd: int | None = root
+    opened: list[int] = []
+    try:
+        for part in rel.split("/"):
+            fd = _open_dir(part, fd)
+            if fd is None:
+                return None
+            opened.append(fd)
+        return opened.pop()
+    finally:
+        for o in opened:
+            os.close(o)
+
+
+def _takes(st: os.stat_result, c: Cls) -> bool:
+    return (stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+            and (c.any_owner or st.st_uid == _uid()))
+
+
+def _same(dfd: int, name: str, st: os.stat_result, c: Cls) -> bool:
+    """`name` is still the file the sweep looked at."""
+    try:
+        now = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except OSError:
+        return False
+    return (_takes(now, c) and (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns)
+            == (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+
+
+def _member(name: str, st: os.stat_result) -> str:
+    return time.strftime("%Y%m%dT%H%M%S", time.gmtime(st.st_mtime)) + "-" + name
+
+
+def _archive_name(c: Cls, st: os.stat_result) -> str:
+    return f"{c.name}-{time.strftime('%Y%m', time.gmtime(st.st_mtime))}.tar.gz"
+
+
+def _members(arch: int, name: str) -> dict[str, int]:
+    """{member: size} of an archive; {} when there is none. One that does
+    not read raises, and no file joins it."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC, dir_fd=arch)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != _uid():
+            raise OSError(f"{name} is not an archive of this user")
+        with tarfile.open(fileobj=f, mode="r:gz") as tf:
+            return {m.name: m.size for m in tf.getmembers() if m.isfile()}
+
+
+def _write_archive(arch: int, name: str, have: dict, src: int, todo: list) -> None:
+    """The archive again, with its members and each of `todo` ((name, stat,
+    member)) that is still the file looked at; written beside it under a
+    random name, then renamed over it."""
+    tmp = f".{name}.{secrets.token_hex(6)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC, 0o640,
+                 dir_fd=arch)
+    try:
+        with os.fdopen(fd, "wb") as raw:
+            with tarfile.open(fileobj=raw, mode="w:gz") as out:
+                if have:
+                    ofd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | _CLOEXEC, dir_fd=arch)
+                    with os.fdopen(ofd, "rb") as of, tarfile.open(fileobj=of, mode="r:gz") as old:
+                        for m in old.getmembers():
+                            if m.isfile():
+                                out.addfile(m, old.extractfile(m))
+                for fname, st, member in todo:
+                    try:
+                        sfd = os.open(fname, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC,
+                                      dir_fd=src)
+                    except OSError:
+                        continue
+                    with os.fdopen(sfd, "rb") as f:
+                        now = os.fstat(f.fileno())
+                        if (now.st_ino, now.st_size, now.st_mtime_ns) != (st.st_ino, st.st_size,
+                                                                          st.st_mtime_ns):
+                            continue
+                        info = tarfile.TarInfo(member)
+                        info.size, info.mtime, info.mode = st.st_size, int(st.st_mtime), 0o640
+                        out.addfile(info, f)
+            raw.flush()
+            os.fsync(raw.fileno())
+        os.replace(tmp, name, src_dir_fd=arch, dst_dir_fd=arch)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=arch)
+        except OSError:
+            pass
+        raise
+
+
+def _pack(src: int, arch: int, c: Cls, items: list) -> list[int]:
+    """Each of `items` ((name, stat)) into its month's archive, then removed
+    once that archive holds it whole. The sizes of those removed."""
+    groups: dict[str, list] = {}
+    for fname, st in items:
+        groups.setdefault(_archive_name(c, st), []).append((fname, st, _member(fname, st)))
+    gone = []
+    for aname, group in sorted(groups.items()):
+        have = _members(arch, aname)
+        todo = [g for g in group if g[2] not in have]
+        if todo:
+            _write_archive(arch, aname, have, src, todo)
+            have = _members(arch, aname)
+        for fname, st, member in group:
+            if have.get(member) == st.st_size and _same(src, fname, st, c):
+                os.unlink(fname, dir_fd=src)
+                gone.append(st.st_size)
+    return gone
+
+
+def _drop(src: int, c: Cls, items: list) -> list[int]:
+    gone = []
+    for fname, st in items:
+        if _same(src, fname, st, c):
+            os.unlink(fname, dir_fd=src)
+            gone.append(st.st_size)
+    return gone
+
+
+def _month_index(yyyymm: str) -> int:
+    return int(yyyymm[:4]) * 12 + int(yyyymm[4:6]) - 1
+
+
+def _prune(root: int, now: float, apply: bool) -> int:
+    """Archives whose month is KEEP_MONTHS old, and a write cut short a day
+    ago: removed in apply, counted in report. The count of archives."""
+    state = _open_path(root, "state")
+    if state is None:
+        return 0
+    try:
+        arch = _open_dir(ARCHIVE_DIR, state)
+    finally:
+        os.close(state)
+    if arch is None:
+        return 0
+    try:
+        t = time.gmtime(now)
+        cutoff = t.tm_year * 12 + t.tm_mon - 1 - KEEP_MONTHS
+        dropped = 0
+        for name in sorted(os.listdir(arch)):
+            m = _ARCHIVE.match(name)
+            tmp = _ARCHIVE_TMP.match(name)
+            if not (m and m.group("cls") in BY_NAME) and not tmp:
+                continue
+            st = os.stat(name, dir_fd=arch, follow_symlinks=False)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != _uid():
+                continue
+            if m and _month_index(m.group("month")) <= cutoff:
+                dropped += 1
+                if apply:
+                    os.unlink(name, dir_fd=arch)
+            elif tmp and apply and now - st.st_mtime > DAY:
+                os.unlink(name, dir_fd=arch)
+        return dropped
+    finally:
+        os.close(arch)
+
+
+def _archive_dir(root: int) -> int:
+    state = _open_path(root, "state")
+    if state is None:
+        raise FileNotFoundError("state")
+    try:
+        try:
+            os.mkdir(ARCHIVE_DIR, 0o750, dir_fd=state)
+        except FileExistsError:
+            pass
+        fd = _open_dir(ARCHIVE_DIR, state)
+        if fd is None:
+            raise FileNotFoundError(ARCHIVE_DIR)
+        return fd
+    finally:
+        os.close(state)
+
+
+def empty(mode: str) -> dict:
+    return {"mode": mode, "classes": {c.name: {"files": 0, "bytes": 0, "left": 0} for c in CLASSES},
+            "archives_dropped": 0, "errors": []}
+
+
+def sweep(ea_dir, *, apply: bool = False, now: float | None = None) -> dict:
+    """One pass over the classes below `ea_dir`. In report it counts what
+    would go and changes nothing; in apply it packs and removes. Never
+    raises for a file or a class: what failed is named in `errors`.
+
+    classes: {class: {files, bytes, left}}: files and bytes are what went
+    (in report: what would go); left counts the names of the class that
+    stay (too new, not a plain file, another user's, over MAX_FILES)."""
+    _refuse_owner()
+    now = time.time() if now is None else now
+    out = empty("apply" if apply else "report")
+    try:
+        root = os.open(os.path.realpath(ea_dir), os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+    except OSError as e:
+        out["errors"].append(f"the EA folder does not open: {type(e).__name__}")
+        return out
+    budget = MAX_FILES
+    arch: int | None = None
+    try:
+        folders: dict[str, list[Cls]] = {}
+        for c in CLASSES:
+            folders.setdefault(c.folder, []).append(c)
+        for folder in folders:
+            try:
+                dfd = _open_path(root, folder)
+            except OSError as e:
+                out["errors"].append(f"{folder}: {type(e).__name__}")
+                continue
+            if dfd is None:
+                continue
+            try:
+                picked: dict[str, list] = {}
+                for fname in sorted(os.listdir(dfd)):
+                    c = classify(folder, fname)
+                    if c is None:
+                        continue
+                    row = out["classes"][c.name]
+                    try:
+                        st = os.stat(fname, dir_fd=dfd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if not _takes(st, c) or now - st.st_mtime < c.days * DAY or budget <= 0:
+                        row["left"] += 1
+                        continue
+                    budget -= 1
+                    picked.setdefault(c.name, []).append((fname, st))
+                for cname, items in picked.items():
+                    c, row = BY_NAME[cname], out["classes"][cname]
+                    if not apply:
+                        row["files"] += len(items)
+                        row["bytes"] += sum(st.st_size for _, st in items)
+                        continue
+                    try:
+                        if c.how == "drop":
+                            gone = _drop(dfd, c, items)
+                        else:
+                            if arch is None:
+                                arch = _archive_dir(root)
+                            gone = _pack(dfd, arch, c, items)
+                    except (OSError, tarfile.TarError, EOFError) as e:
+                        out["errors"].append(f"{cname}: {type(e).__name__}")
+                        continue
+                    row["files"] += len(gone)
+                    row["bytes"] += sum(gone)
+                    row["left"] += len(items) - len(gone)
+            finally:
+                os.close(dfd)
+        try:
+            out["archives_dropped"] = _prune(root, now, apply)
+        except OSError as e:
+            out["errors"].append(f"{ARCHIVE_DIR}: {type(e).__name__}")
+    finally:
+        if arch is not None:
+            os.close(arch)
+        os.close(root)
+    return out
+
+
+# ── the switch (the owner) ───────────────────────────────────────────
+
+def _ot():
+    try:
+        import owner_trust
+    except ModuleNotFoundError:
+        from preprocessor import owner_trust
+    return owner_trust
+
+
+def mode() -> str:
+    """The switch: report when no file says otherwise, and when the file
+    does not pass the owner checks or does not read."""
+    ot = _ot()
+    try:
+        raw = json.loads(ot.read_owner_file(ot.private_dir() / SWITCH_FILE))
+    except FileNotFoundError:
+        return DEFAULT_MODE
+    except Exception as e:
+        print(f"state_tidy: the switch does not read ({type(e).__name__}); report only", file=sys.stderr)
+        return DEFAULT_MODE
+    got = raw.get("mode") if isinstance(raw, dict) else None
+    return got if got in MODES else DEFAULT_MODE
+
+
+def set_mode(value: str) -> dict:
+    if value not in MODES:
+        raise ValueError(f"the tidy takes {' | '.join(MODES)}, not {value!r}")
+    ot = _ot()
+    before = mode()
+    private = ot.private_dir()
+    private.mkdir(mode=0o700, exist_ok=True)
+    ot.write_owner_file(private / SWITCH_FILE, json.dumps({"mode": value}) + "\n", mode=0o600)
+    return {"before": before, "after": value}
+
+
+# ── the daily step (the owner) ───────────────────────────────────────
+
+def _sudo() -> str:
+    return "/usr/bin/sudo" if os.path.exists("/usr/bin/sudo") else "sudo"
+
+
+def _python() -> str:
+    return "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
+
+
+def resident_argv(*, apply: bool, now: float) -> list[str]:
+    """The child that sweeps: the resident's own copy of this file, as the
+    resident, isolated (-I), on the EA tree the owner's processes use."""
+    ot = _ot()
+    script = ot.resident_home().joinpath(*RESIDENT_SCRIPT)
+    argv = [_sudo(), "-n", "-u", ot.resident_user(), _python(), "-I", str(script), "sweep",
+            "--ea-dir", os.path.realpath(ot.ea_dir()), "--now", str(int(now))]
+    return argv + (["--apply"] if apply else [])
+
+
+def run_resident(argv: list[str]) -> tuple[int, str, str]:
+    """Run the child; (returncode, stdout, stderr). Tests replace RUN."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
+                           cwd="/", env=dict(CHILD_ENV))
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return -1, "", f"timed out after {CHILD_TIMEOUT_S}s"
+    except OSError as e:
+        return -1, "", str(e)
+
+
+RUN = run_resident
+
+
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10 ** 13 else 0
+
+
+def clean(text: str, want: str) -> dict | None:
+    """The child's answer as data: its last line, the known classes and
+    counts only, each a bounded number; None when it is not one."""
+    lines = (text or "")[-OUT_MAX:].strip().splitlines()
+    try:
+        data = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("classes"), dict):
+        return None
+    out = empty(want)
+    for c in CLASSES:
+        row = data["classes"].get(c.name)
+        if isinstance(row, dict):
+            out["classes"][c.name] = {k: _count(row.get(k)) for k in ("files", "bytes", "left")}
+    out["archives_dropped"] = _count(data.get("archives_dropped"))
+    errors = data.get("errors") if isinstance(data.get("errors"), list) else []
+    out["errors"] = [" ".join(e.split())[:200] for e in errors[:20] if isinstance(e, str)]
+    return out
+
+
+def totals(rec: dict) -> tuple[int, int]:
+    rows = (rec.get("classes") or {}).values()
+    return sum(r.get("files", 0) for r in rows), sum(r.get("bytes", 0) for r in rows)
+
+
+def _mb(n: int) -> str:
+    return "under 0.1 MB" if 0 < n < 50_000 else f"{n / 1e6:,.1f} MB"
+
+
+def report_line(rec: dict) -> str:
+    """The line the tick writes in its log."""
+    n, b = totals(rec)
+    verb = "removed" if rec["mode"] == "apply" else "would remove"
+    head = f"state tidy ({'apply' if rec['mode'] == 'apply' else 'report only'}): {verb} {n:,} files, {_mb(b)}"
+    parts = [f"{name} {r['files']} ({_mb(r['bytes'])})" for name, r in rec["classes"].items() if r["files"]]
+    tail = f"; archives dropped {rec.get('archives_dropped', 0)}" if rec.get("archives_dropped") else ""
+    err = f"; errors: {'; '.join(rec['errors'])}" if rec.get("errors") else ""
+    on = "" if rec["mode"] == "apply" else f"; turn it on: python3 {HERE / 'state_tidy.py'} set apply"
+    return head + (": " + ", ".join(parts) if parts else "") + tail + err + on
+
+
+def _runs_path() -> Path:
+    import log_paths
+    return log_paths.owner_log(RUNS_FILE)
+
+
+def runs(limit: int = 60) -> list[dict]:
+    try:
+        lines = _runs_path().read_text().splitlines()[-limit:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def _record(rec: dict) -> None:
+    try:
+        fd = os.open(_runs_path(), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | _CLOEXEC,
+                     0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(json.dumps(rec, sort_keys=True) + "\n")
+    except OSError as e:
+        print(f"state_tidy: the record was not written: {type(e).__name__}", file=sys.stderr)
+
+
+def _since_told(past: list[dict]) -> list[dict]:
+    out = []
+    for rec in reversed(past):
+        if rec.get("told"):
+            break
+        out.append(rec)
+    return list(reversed(out))
+
+
+def tell_due(past: list[dict], now: float) -> bool:
+    for rec in reversed(past):
+        if rec.get("told"):
+            return now - float(rec.get("at") or 0) >= TELL_DAYS * DAY
+    return True
+
+
+def tell_text(rec: dict, past: list[dict]) -> str:
+    """What the owner reads; '' when there is nothing to say. In report the
+    latest count; in apply what went since the last time he was told."""
+    if rec["mode"] == "apply":
+        recs = [r for r in _since_told(past) if r.get("mode") == "apply"] + [rec]
+        rows = {c.name: [sum(((r.get("classes") or {}).get(c.name) or {}).get(k, 0) for r in recs)
+                         for k in ("files", "bytes")] for c in CLASSES}
+    else:
+        rows = {name: [r["files"], r["bytes"]] for name, r in rec["classes"].items()}
+    n, b = sum(v[0] for v in rows.values()), sum(v[1] for v in rows.values())
+    if not n:
+        return ""
+    if rec["mode"] == "apply":
+        lines = [f"Tidy: I removed {n:,} old scratch files ({_mb(b)}) from my folders."]
+    else:
+        lines = [f"Tidy: {n:,} old scratch files ({_mb(b)}) in my folders can go. "
+                 "I removed nothing: the tidy only reports for now."]
+    lines += [f"- {BY_NAME[name].label}: {v[0]:,} ({_mb(v[1])})" for name, v in rows.items() if v[0]]
+    lines.append(f"Each email and document file goes into a monthly archive first "
+                 f"(state/{ARCHIVE_DIR}), and the archive stays {KEEP_MONTHS} months.")
+    if rec["mode"] != "apply":
+        lines.append(f"To turn it on, run on the computer: python3 {HERE / 'state_tidy.py'} set apply")
+    return "\n".join(lines)
+
+
+def tell(text: str) -> bool:
+    try:
+        import chat_alerts
+        return bool(chat_alerts.post_to_chat("personal", text, light="tidy"))
+    except Exception as e:
+        print(f"state_tidy: the report did not post: {str(e)[:160]}", file=sys.stderr)
+        return False
+
+
+def run(*, dry_run: bool = False, now: float | None = None, post: bool = True) -> dict:
+    """The daily step: the switch, the sweep (as the resident), the report
+    line, the record and, when due, the owner told. `dry_run` counts only
+    and keeps no record."""
+    now = time.time() if now is None else now
+    switch = mode()
+    if switch == "off":
+        print("state tidy: off")
+        return {"mode": "off"}
+    apply = switch == "apply" and not dry_run
+    want = "apply" if apply else "report"
+    if _rio().is_owner():
+        rc, out, err = RUN(resident_argv(apply=apply, now=now))
+        rec = clean(out, want)
+        if rec is None:
+            rec = empty(want)
+            rec["errors"].append(f"the sweep did not answer (exit {rc}): {' '.join((err or '').split())[-200:]}")
+    else:
+        try:
+            rec = clean(json.dumps(sweep(_ot().ea_dir(), apply=apply, now=now)), want) or empty(want)
+        except Exception as e:
+            rec = empty(want)
+            rec["errors"].append(f"the sweep failed: {type(e).__name__}")
+    rec["at"] = int(now)
+    print(report_line(rec))
+    if dry_run:
+        return rec
+    past = runs()
+    text = tell_text(rec, past) if post and tell_due(past, now) else ""
+    rec["told"] = bool(text) and tell(text)
+    _record(rec)
+    return rec
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="the daily step: the sweep as the resident, the report, the tell")
+    r.add_argument("--dry-run", action="store_true", help="count what would go; change nothing")
+    s = sub.add_parser("sweep", help="the work itself, as the resident; prints one JSON line")
+    s.add_argument("--apply", action="store_true", help="pack and remove (else count only)")
+    s.add_argument("--ea-dir", help="the EA tree (default: EA_DIR, else ~/.ea)")
+    s.add_argument("--now", type=float, help="the time to count ages from (seconds)")
+    st = sub.add_parser("set", help="the switch")
+    st.add_argument("mode", choices=MODES)
+    sub.add_parser("status", help="the switch and the last runs")
+    a = ap.parse_args(argv)
+    if a.cmd == "sweep":
+        try:
+            res = sweep(a.ea_dir or _ot().ea_dir(), apply=a.apply, now=a.now)
+        except PermissionError as e:
+            print(f"state_tidy: {e}", file=sys.stderr)
+            return 2
+        print(json.dumps(res, sort_keys=True))
+        return 1 if res["errors"] else 0
+    if a.cmd == "set":
+        print(json.dumps(set_mode(a.mode)))
+        return 0
+    if a.cmd == "status":
+        print(json.dumps({"mode": mode(), "last": runs(5)}, indent=2))
+        return 0
+    rec = run(dry_run=a.dry_run)
+    return 1 if rec.get("errors") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

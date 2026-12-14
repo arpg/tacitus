@@ -642,7 +642,7 @@ def web_direct(text: str) -> bool:
 LIGHT_STATE_KINDS = ("sentinel", "boundary", "plugin-integrity")
 LIGHT_NOTICE_KINDS = ("tripwire", "persistence", "outbound", "outbound-check", "preferences")
 LIGHT_EVENT_KINDS = ("eval", "release-tests", "reconcile", "closure-signals", "remote-report", "invite-eval",
-                     "housekeeping")
+                     "housekeeping", "tidy")
 LIGHT_KINDS = LIGHT_STATE_KINDS + LIGHT_NOTICE_KINDS + LIGHT_EVENT_KINDS
 # The notice an alert under the health key that names no kind becomes
 # while the health room is hidden (status_light.GENERIC_NOTICE's words).
