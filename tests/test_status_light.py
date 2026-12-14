@@ -1194,11 +1194,14 @@ def test_working_hours_not_set_is_one_history_entry_and_never_pushes(ctx, store)
     assert s["level"] == "ok" and e["how"] == "fixed"
 
 
-def test_gmail_sign_in_offers_connect(ctx):
+def test_gmail_sign_in_offers_connect_and_the_tagger_warns_without_a_push(ctx):
     sentinel(ctx, [{"check": "gmail_sign_in", "ok": False, "detail": "Gmail sign-in is GONE"},
-                   ])
+                   {"check": "tagger_heartbeat", "ok": False, "detail": "mail tagger STALE"}])
     got = {c.id: c for c in L.src_sentinel(ctx)}
     gm = got["sentinel:gmail_sign_in"]
     assert (gm.level, gm.title, gm.push) == ("problem", "Mail sign-in needs you", True)
     assert gm.action == {"label": "Connect", "say": "connect Gmail"}
     assert gm.todo == "Tap Connect, and Tacitus sends you a link to sign in to Gmail again."
+    tg = got["sentinel:tagger_heartbeat"]
+    assert (tg.level, tg.title, tg.push, tg.action) == ("warn", "Mail sorting stopped", False, None)
+    assert tg.todo == "Tacitus's schedule needs a look on its computer. If someone set Tacitus up for you, ask them."
