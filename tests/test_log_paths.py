@@ -52,6 +52,10 @@ def test_owner_writers_use_the_private_dir():
     assert '_owner_log("slack-bot.log")' in rr and '_owner_log("reply-check.jsonl")' in rr
 
 
+def test_the_missed_closure_log_is_under_the_tests_own_tree(tmp_path):
+    import log_missed_closure as lmc
+    assert tmp_path in lmc.LOG_PATH.parents
+
 
 if __name__ == "__main__":
     import pytest

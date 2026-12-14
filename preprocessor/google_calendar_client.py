@@ -29,6 +29,7 @@ events off the EA-Managed calendar.
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -451,7 +452,11 @@ def get_all_events(
             all_events.extend(holds)
             print(f"  EA-Managed calendar: {len(holds)} holds", file=sys.stderr)
         except Exception as e:
-            LAST_FETCH_ERRORS.append({"account": "ea-managed", "error": str(e)})
+            # The type and a bounded reason with no address or URL: this
+            # text reaches the briefing JSON and the model's context.
+            reason = re.sub(r"\S*[@/]\S*", "<redacted>", str(e))
+            LAST_FETCH_ERRORS.append({"account": "ea-managed",
+                                      "error": f"{type(e).__name__}: {reason}"[:120]})
 
     all_events.sort(key=lambda e: e["start"]["dateTime"])
     return all_events

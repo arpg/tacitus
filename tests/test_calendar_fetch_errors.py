@@ -482,6 +482,23 @@ def test_a_background_sign_in_failure_prints_no_address():
         gcal.LAST_FETCH_ERRORS.clear()
 
 
+def test_an_error_outside_the_ea_managed_read_journals_no_address_or_url():
+    def boom(*a, **kw):
+        raise RuntimeError("x@example.com at https://example.com/cal?id=y@example.com " + "z" * 300)
+    saved = (gcal._get_google_accounts, gcal.ea_managed_target, gcal.get_events)
+    gcal._get_google_accounts = lambda: []
+    gcal.ea_managed_target = lambda: {"email": "a@example.com", "calendar_id": "b@example.com"}
+    gcal.get_events = boom
+    try:
+        gcal.get_all_events(days_ahead=1)
+        errs = [e for e in gcal.LAST_FETCH_ERRORS if e["account"] == "ea-managed"]
+    finally:
+        gcal._get_google_accounts, gcal.ea_managed_target, gcal.get_events = saved
+    assert errs and errs[0]["error"].startswith("RuntimeError")
+    assert "@" not in errs[0]["error"] and "example.com" not in errs[0]["error"]
+    assert len(errs[0]["error"]) <= 120
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

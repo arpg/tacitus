@@ -306,5 +306,19 @@ def main():
     sys.exit(1 if failed else 0)
 
 
+def test_unfiled_lists_a_row_whose_only_link_is_a_guess(d):
+    _seed(d)
+    conn = ps._get_db()
+    ps.link_ledger(conn, "solo", "led-1", actor="code:intake", source="intake")
+    conn.commit()
+    rows = pd.unfiled_items()
+    assert [(r["id"], r.get("guess")) for r in rows] == [("led-1", "solo")]
+    # the owner files it: the link is his, and the row leaves the list
+    ps.link_ledger(conn, "solo", "led-1", actor="owner", source="owner")
+    conn.commit()
+    assert pd.unfiled_items() == []
+    assert ps.link_history(conn, "led-1")["solo"]["source"] == "owner"
+
+
 if __name__ == "__main__":
     main()

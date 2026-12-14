@@ -3623,10 +3623,12 @@ Write the briefing markdown to: {briefing_path}
 
 Read the manifest now and produce the briefing."""
 
-            manifest_claude_args = ["-p", prompt] + export_flags
+            # The prompt goes in on stdin: an argument is readable in the
+            # process list.
+            manifest_claude_args = ["-p"] + export_flags
             sp.run(
                 _sudo_claude_cmd(manifest_claude_args),
-                capture_output=True, text=True, timeout=300,
+                input=prompt, capture_output=True, text=True, timeout=300,
                 cwd=EA_BOT_HOME,
             )
 
