@@ -1453,6 +1453,10 @@ def rollback(paths: Paths, host=None, gate_kw: dict | None = None) -> int:
         restarted, problems = restart_services(host, names)
         ok, detail = check_health(host, restarted, marks, befores, **(gate_kw or {})) if not problems \
             else (False, "; ".join(problems))
+        if ok:
+            for line in host.restart_user_units():
+                say(f"warning: {line}")
+                detail += f"; warning: {line}"
         st = base_status(paths)
         if us.version_key(cur or ""):
             st["held_back"] = {"version": cur, "at": now_iso(), "reason": "rolled back by hand"}
@@ -1868,6 +1872,9 @@ def main(argv: list[str] | None = None) -> int:
             if problems:
                 raise UpdateError("; ".join(problems))
             ok, detail = check_health(host, restarted, marks, befores)
+            if ok:
+                for line in host.restart_user_units():
+                    say(f"warning: {line}")
         else:   # verify: the gate's checks on what runs now
             results = [verify_now(host, r, names[r]) for r in roles]
             ok = all(r[0] for r in results)

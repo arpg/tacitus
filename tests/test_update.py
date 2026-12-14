@@ -1629,6 +1629,38 @@ def test_a_healthy_update_restarts_the_user_units_and_a_failed_one_only_warns(in
     assert last["result"] == "ok" and "ea-dashboard did not restart" in last["detail"]
 
 
+def test_a_rollback_and_a_manual_restart_restart_the_user_units(install, monkeypatch, capsys):
+    paths, host = install["paths"], FakeHost()
+    update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: [])
+    host.user_restarts = 0
+    host.user_warnings = ["ea-dashboard did not restart (exit 1); it runs old code until: systemctl --user restart ea-dashboard"]
+    assert update.rollback(paths, host, gate_kw=fast_gate()) == 0
+    assert host.user_restarts == 1
+    assert "ea-dashboard did not restart" in us.load_status(paths.private)["last_apply"]["detail"]
+    # The restart verb: the same call, a warning that leaves the exit code alone.
+    host.user_restarts = 0
+    monkeypatch.setattr(update, "Host", lambda private: host)
+    monkeypatch.setattr(update, "wait_idle", lambda paths, *a, **k: [])
+    monkeypatch.setattr(update, "check_health", lambda *a, **k: (True, "healthy"))
+    capsys.readouterr()
+    args = ["--live", str(paths.live), "--private", str(paths.private), "--ea-dir", str(paths.ea),
+            "--lanes", str(install["lanes"])]
+    assert update.main(args + ["restart"]) == 0
+    assert host.user_restarts == 1
+    assert "warning: ea-dashboard did not restart" in capsys.readouterr().out
+
+
+def test_an_unhealthy_manual_restart_leaves_the_user_units_alone(install, monkeypatch):
+    paths, host = install["paths"], FakeHost()
+    monkeypatch.setattr(update, "Host", lambda private: host)
+    monkeypatch.setattr(update, "wait_idle", lambda paths, *a, **k: [])
+    monkeypatch.setattr(update, "check_health", lambda *a, **k: (False, "boom"))
+    args = ["--live", str(paths.live), "--private", str(paths.private), "--ea-dir", str(paths.ea),
+            "--lanes", str(install["lanes"])]
+    assert update.main(args + ["restart"]) == 1
+    assert host.user_restarts == 0
+
+
 def test_a_release_that_fails_the_gate_leaves_the_user_units_alone(install):
     host = FakeHost(healthy=lambda n: n != 1)
     assert update.apply(install["paths"], host, channel="latest", gate_kw=fast_gate(),

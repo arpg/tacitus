@@ -324,17 +324,17 @@ print(sum(1 for v in d.values() if v.get('lane') not in ('resident', 'deferred')
             fi
         fi
     fi
-    # ea-mail-mediator IMPORTS mail_mediation/mail_mediator once at startup, and
-    # mail_privacy/remote_llm (its shadow-run release note) on first use, so
-    # changes there run STALE until it restarts (the tool scripts it exec()s are
-    # fresh each call and don't need this). It runs as the owner with Restart=always,
-    # so kill it and let systemd respawn with the new code — no sudo needed.
-    # Only when those files changed, to avoid a needless mail blip per deploy.
-    # (2026-07-17: the Branch-B auto-hold was refused because the mediator held
-    # pre-change is_allowed() until manually restarted.) codex_harness holds
-    # the ghost rule the mediator imports on first use, so it is in the list too.
+    # ea-mail-mediator imports mail_mediation, draft_lock, resident_io,
+    # log_paths, owner_trust and plugin_registry at start, and mail_privacy,
+    # remote_llm and codex_harness on first use; those reach most of
+    # preprocessor/. Python keeps what it imports, so a change to any
+    # preprocessor/*.py file leaves it on old code until it restarts (the
+    # tool scripts it exec()s are fresh each call). A hand list is always
+    # short, so the whole directory counts, as for the tool gateway. It runs
+    # as the owner with Restart=always: kill it and let systemd respawn it
+    # with the new code, no sudo needed.
     if deploy_git diff --name-only 'HEAD@{1}' HEAD 2>/dev/null \
-         | grep -qE "preprocessor/(mail_mediat(ion|or)|mail_privacy|remote_llm|codex_harness)\.py"; then
+         | grep -qE '^preprocessor/.*\.py$'; then
         echo "[deploy] mediation code changed — restarting ea-mail-mediator"
         # Anchored at the interpreter, so it matches the mediator and never
         # a shell whose command line merely names the file (a `git add` of it).
