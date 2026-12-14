@@ -44,10 +44,8 @@ BOT_SRC = bot_source.text()
 CONV = "AAQkAQQQQQQQQQQQQQAQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAQAQQQQQQ="
 
 
-def _exec_block(start_marker: str, end_marker: str, ns: dict) -> dict:
-    start = BOT_SRC.index(start_marker)
-    end = BOT_SRC.index(end_marker, start)
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[block]", "exec"), ns)
+def _exec_defs(first: str, last: str, ns: dict) -> dict:
+    exec(compile(bot_source.defs(first, last), "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 
@@ -171,7 +169,7 @@ def _closure_ns():
         "FRONTEND": frontend,
         "_load_draft_confirms": lambda: {},
     }
-    _exec_block("_LEDGER_OPEN_STATUSES = (", "def _execute_send", ns)
+    _exec_defs("_LEDGER_OPEN_STATUSES", "_close_ledger_for_draft", ns)
     return ns, frontend.posts
 
 

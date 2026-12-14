@@ -25,9 +25,10 @@ A meeting transcript imported from a watched folder (docs/transcripts.md)
 takes the same path from the step after the download: filedrop_file, which
 transcript_offer.hand_to_intake calls in the bot's process.
 
-New code, not a move (docs/dev/bot-split.md). The bot calls filedrop_start
-from its message handler and the three button handlers from its own
-@app.action handlers; it binds what this part reads of its own objects.
+New code, not a move (docs/dev/bot-split.md), but for the @app.action
+handlers of the receipt's three buttons at its end, moved here unchanged
+from the bot. The bot calls filedrop_start from its message handler and
+binds what this part reads of its own objects.
 """
 import json
 import logging
@@ -37,8 +38,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from preprocessor import chat as _chat, claude_cli as _claude_cli, file_intake as _intake
 from preprocessor import owner_trust as _owner_trust, project_store as _ps
+from preprocessor.chatbot import app
 from preprocessor.chatbot.cards import _post_card
 from preprocessor.chatbot.turns import _active_lock, _active_threads
+from preprocessor.chatbot.send import _verify_button_user
+from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -46,8 +50,7 @@ log = logging.getLogger("ea-chat-bot")
 # the bot's own objects, made once at its start and never replaced.
 BOUND = (
     "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "EA_BOT_USER", "EA_DIR", "FRONTEND", "SCRIPT_DIR",
-    "_channel_scope", "_replace_buttons_with_status", "_resident_text", "_rooms_on",
-    "_swap_reaction", "handle_message_async",
+    "_channel_scope", "_resident_text", "_rooms_on", "_swap_reaction", "handle_message_async",
 )
 EA_BOT_HOME = None
 EA_BOT_SCRIPT_DIR = None
@@ -56,7 +59,6 @@ EA_DIR = None
 FRONTEND = None
 SCRIPT_DIR = None
 _channel_scope = None
-_replace_buttons_with_status = None
 _resident_text = None
 _rooms_on = None
 _swap_reaction = None
@@ -450,3 +452,33 @@ def filedrop_transcript_turn(fid: int, channel: str, thread_ts: str) -> str:
                      args=(where_ch, key, ts, prompt, FILEDROP_USER, bool(where_ts)),
                      daemon=True).start()
     return room
+
+
+@app.action("filedrop_pick")
+def on_filedrop_pick(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev):
+        return
+    try:
+        filedrop_pick(ev)
+    except Exception as e:
+        log.warning(f"filedrop_pick failed: {e}")
+
+
+@app.action("filedrop_pick_menu")
+def on_filedrop_pick_menu(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev):
+        return
+    try:
+        filedrop_pick_menu(ev)
+    except Exception as e:
+        log.warning(f"filedrop_pick_menu failed: {e}")
+
+
+@app.action("filedrop_wrong")
+def on_filedrop_wrong(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev):
+        return
+    try:
+        filedrop_wrong(ev)
+    except Exception as e:
+        log.warning(f"filedrop_wrong failed: {e}")

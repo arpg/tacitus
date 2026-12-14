@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import bot_source  # noqa: E402  (the bot's source, its parts included)
+bot_source.bind_private_state()  # a part file_drop imports makes a store's path as it loads
 from preprocessor.chatbot.file_drop import filedrop_is_intake  # noqa: E402  (a drop with no conversation)
 BOT_SRC = bot_source.text()
 

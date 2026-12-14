@@ -30,10 +30,10 @@ import transcript_offer as to  # noqa: E402
 import transcript_watch as tw  # noqa: E402
 from preprocessor import project_store as ps  # noqa: E402
 from preprocessor.chat.types import ActionEvent, MessageRef  # noqa: E402
+import bot_source  # noqa: E402
+bot_source.bind_private_state()  # a part these import makes a store's path as it loads
 from preprocessor.chatbot import file_drop as fd  # noqa: E402
 from preprocessor.chatbot import transcripts as tp  # noqa: E402
-
-import bot_source  # noqa: E402
 
 STORE = str(ROOT / "preprocessor" / "project_store.py")
 UTC = timezone.utc

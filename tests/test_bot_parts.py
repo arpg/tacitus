@@ -12,10 +12,14 @@ moved out of ea-chat-bot.py stays reachable and wired as it was.
 - a part with handlers registers them on the bot's registry: it imports
   `app` from the package, which the bot sets to its registry right where
   it makes it, before it imports such a part;
+- every name a part's code reads is defined, imported or bound in the
+  part itself;
 - every part imports, and the release smoke compiles it.
 """
 import ast
+import builtins
 import importlib
+import symtable
 import sys
 from pathlib import Path
 
@@ -181,6 +185,49 @@ def test_a_part_with_handlers_registers_them_on_the_bots_registry():
                    and [a.name for a in n.names] == ["app"] for n in _tree(part).body), part.stem
         (imp,) = _bot_imports_of(f"preprocessor.chatbot.{part.stem}")
         assert imp.lineno > shared, f"{part.stem} is imported before the bot shares its registry"
+
+
+def _unresolved(text: str) -> dict:
+    """{name: the function that reads it} for each global the module's code
+    reads that the module never defines, imports or assigns, and that is no
+    builtin: Python finds such a name only when the line runs."""
+    top = symtable.symtable(text, "<part>", "exec")
+    defined = {s.get_name() for s in top.get_symbols()
+               if s.is_assigned() or s.is_imported() or s.is_namespace()}
+    defined |= set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__spec__", "__package__",
+                                     "__conditional_annotations__"}
+
+    def assigned_as_global(table):
+        for s in table.get_symbols():
+            if s.is_global() and s.is_assigned():
+                defined.add(s.get_name())
+        for child in table.get_children():
+            assigned_as_global(child)
+    out = {s.get_name(): "<module>" for s in top.get_symbols()
+           if s.is_referenced() and s.get_name() not in defined}
+
+    def read(table):
+        for s in table.get_symbols():
+            if s.is_referenced() and s.is_global() and s.get_name() not in defined:
+                out.setdefault(s.get_name(), table.get_name())
+        for child in table.get_children():
+            read(child)
+    for child in top.get_children():
+        assigned_as_global(child)
+    for child in top.get_children():
+        read(child)
+    return out
+
+
+@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
+def test_every_name_a_part_reads_is_defined_imported_or_bound_in_it(part):
+    """A part reads each name from its own module: its own code, an import,
+    or a BOUND placeholder the bot binds. A name only the bot has would
+    fail at the line that reads it, a press or a turn later; a name that
+    moved to another part is imported from it or bound."""
+    assert _unresolved(part.read_text(encoding="utf-8")) == {}
+    broken = part.read_text(encoding="utf-8") + "\n\ndef _probe():\n    return _a_name_no_file_has\n"
+    assert _unresolved(broken) == {"_a_name_no_file_has": "_probe"}
 
 
 def test_bind_refuses_a_part_whose_handlers_are_on_another_registry():

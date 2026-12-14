@@ -791,19 +791,21 @@ _INFER_ONLINE = None
 
 
 def _bot_infer_online(ev: dict) -> bool:
-    """The bot's own _infer_online, read from ea-chat-bot.py, so the judge
-    scores the invite exactly as production would build it: True means
-    create-event gets --online and the user's Zoom link."""
+    """The bot's own _infer_online, read from the bot's source (its part
+    preprocessor/chatbot/event_cards.py), so the judge scores the invite
+    exactly as production would build it: True means create-event gets
+    --online and the user's Zoom link."""
     global _INFER_ONLINE
     if _INFER_ONLINE is None:
         repo = Path(__file__).resolve().parents[2]
         if str(repo) not in sys.path:
             sys.path.insert(0, str(repo))   # _infer_online imports preprocessor.institution
-        src = (repo / "ea-chat-bot.py").read_text()
-        start = src.index("_ONLINE_PLACEHOLDERS = ")
-        end = src.index("\ndef _resolve_online_location", start)
+        if str(repo / "tests") not in sys.path:
+            sys.path.insert(0, str(repo / "tests"))
+        import bot_source  # the bot's source, its parts included
+        block = bot_source.block("_ONLINE_PLACEHOLDERS = ", "\ndef _resolve_online_location")
         ns = {"json": json, "EA_DIR": Path("/nonexistent")}
-        exec(compile(src[start:end], "ea-chat-bot.py[_infer_online]", "exec"), ns)
+        exec(compile(block, "ea-chat-bot.py[_infer_online]", "exec"), ns)
         _INFER_ONLINE = ns["_infer_online"]
     return bool(_INFER_ONLINE(ev))
 
