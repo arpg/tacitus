@@ -695,12 +695,14 @@ REQUESTER_NOTE = ("A request from outside the institution never takes the time o
                   "--owner-allows \"<his words>\".")
 
 
-def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list:
-    """Raw EA-Managed calendar event instances across [earliest, latest].
+def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list | None:
+    """Raw EA-Managed calendar event instances across [earliest, latest],
+    or None when no EA-Managed calendar is set up to read.
 
     A single seam so tests can mock the calendar read. get_events expands
     recurrences (singleEvents=True), so each instance already has a concrete
-    date -- no weekday math needed here.
+    date -- no weekday math needed here. A read that fails returns [] and
+    leaves its line in gcal.LAST_FETCH_ERRORS.
     """
     start = datetime(earliest_date.year, earliest_date.month, earliest_date.day,
                      0, 0, 0, tzinfo=USER_TZ).astimezone(timezone.utc)
@@ -711,7 +713,7 @@ def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list:
         return _canned_in_window(canned["ea_managed"], start, end)
     ea = gcal._ea_managed_source()
     if not ea:
-        return []
+        return None
     return gcal.get_events(ea["email"], start, end, calendar_id=ea["calendar_id"])
 
 
@@ -719,16 +721,24 @@ def _load_token_constraints(earliest_date: date, latest_date: date) -> dict:
     """Fetch + parse EA-Managed token events into concrete dated instances.
 
     Returns {"instances": [ {token,label,date,start_min,end_min,all_day} ],
-             "has_wh": bool}. Non-token EA-Managed events (regular auto-holds)
-    are skipped here -- they remain in the busy view. Since preferences live
-    ONLY on this calendar (no config fallback), 'has_wh' is the solver's
-    go/no-go signal: false => refuse rather than guess.
+             "has_wh": bool, "read": bool | None}. Non-token EA-Managed
+    events (regular auto-holds) are skipped here -- they remain in the busy
+    view. Since preferences live ONLY on this calendar (no config
+    fallback), 'has_wh' is the solver's go/no-go signal: false => refuse
+    rather than guess. 'read' says what 'has_wh' rests on: True when the
+    calendar was read, False when its read failed (a line in the fetch
+    journal), None when no EA-Managed calendar is set up.
 
     A multi-day all-day token (`nm IROS travel` dragged across a week) yields
     ONE instance PER DAY it covers, clamped to the requested horizon, so a
     five-day travel block closes five working days.
     """
+    journal = getattr(gcal, "LAST_FETCH_ERRORS", None)
+    before = len(journal) if isinstance(journal, list) else 0
     raw = _fetch_ea_managed_events(earliest_date, latest_date)
+    failed = isinstance(journal, list) and len(journal) > before
+    read = None if raw is None else not failed
+    raw = raw or []
     instances = []
     has_wh = False
     for e in raw:
@@ -764,7 +774,7 @@ def _load_token_constraints(earliest_date: date, latest_date: date) -> dict:
                               "all_day": is_all_day})
         if days and token == "wh":
             has_wh = True
-    return {"instances": instances, "has_wh": has_wh}
+    return {"instances": instances, "has_wh": has_wh, "read": read}
 
 
 def _hhmm(minutes: int) -> str:
@@ -1084,13 +1094,16 @@ def compute_free_slots(
     calendar), `_build_busy_intervals` (non-blocking calendars, `[note]`
     events and all-day events excluded) and `_all_day_disposition`.
 
-    Returns {"slots", "calendar_fetch_errors", "has_wh", "unavailable_days",
-             "all_day_events", "work_hours"}. Each slot keeps the published
-    shape: {start, end, duration_minutes, day} (+ "notes" when a soft token
-    or an all-day event touches it), start/end being ISO UTC. `work_hours`
-    is the wh windows as read, before any block: {"from", "to", "days":
-    {"YYYY-MM-DD": [["HH:MM", "HH:MM"], ...]}}, a day in the span with no
-    window absent (the briefing carries it: the owner's working hours).
+    Returns {"slots", "calendar_fetch_errors", "has_wh", "ea_managed_read",
+             "unavailable_days", "all_day_events", "work_hours"}. Each slot
+    keeps the published shape: {start, end, duration_minutes, day} (+
+    "notes" when a soft token or an all-day event touches it), start/end
+    being ISO UTC. `ea_managed_read` is what `has_wh` rests on
+    (_load_token_constraints' "read": True read, False failed, None no
+    EA-Managed calendar). `work_hours` is the wh windows as read, before
+    any block: {"from", "to", "days": {"YYYY-MM-DD": [["HH:MM", "HH:MM"],
+    ...]}}, a day in the span with no window absent (the briefing carries
+    it: the owner's working hours).
     """
     now = datetime.now(timezone.utc)
     if start is None:
@@ -1230,6 +1243,7 @@ def compute_free_slots(
         "slots": slots,
         "calendar_fetch_errors": errors,
         "has_wh": bool(token_constraints.get("has_wh")),
+        "ea_managed_read": token_constraints.get("read", True),
         "unavailable_days": unavailable_days,
         "all_day_events": all_day_events,
         "work_hours": {"from": first_date.isoformat(), "to": last_date.isoformat(), "days": work_days},
