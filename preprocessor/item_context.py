@@ -34,7 +34,10 @@ The parts (Part), each with its source, the time its source last changed
               each certain or possible, with who of them is on it, and the
               events the item's rows name (a meeting a row is tied to, the
               thread's offer holds, a staged event); what the lookup found
-              (found, possible, none, unread, no_people). Built only when
+              (found, possible, none, unread, no_people), and, when the
+              read was not a fresh one of every calendar, whether it was
+              slow or failed, the age of the read given instead and the
+              kinds of calendar not read. Built only when
               a caller asks (for_items' `calendar`, block for
               CALENDAR_PURPOSES), in an owner process, from one read of
               the calendars for the whole call. Times and person
@@ -148,7 +151,7 @@ import sqlite3
 import sys
 import time
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, TypedDict
 
@@ -1489,10 +1492,22 @@ def _calendar_data(got: dict, named: list[dict]) -> dict:
     certain = [e for e in ahead if e["match"] == "certain"]
     ahead = sorted((certain + [e for e in ahead if e["match"] != "certain"])[:CALENDAR_NEXT],
                    key=lambda e: (e["start"], e["id"]))
-    return {"status": got["status"], "horizon_days": got["horizon_days"], "read": len(got["read"]),
-            "unread": len(got["unread"]),
-            "people": [{"role": p["role"], "person": p["person"], "name": p["shown"]} for p in got["people"]],
-            "next": ahead, "last": last, "named": named}
+    cp = _cp()
+    unread = [_calendar_kind({"calendar": c}) for c in got["unread"] if c != cp.EVERY]
+    out = {"status": got["status"], "horizon_days": got["horizon_days"], "read": len(got["read"]),
+           "unread": len(unread),
+           "people": [{"role": p["role"], "person": p["person"], "name": p["shown"]} for p in got["people"]],
+           "next": ahead, "last": last, "named": named}
+    # How the read went, only when it was not a fresh read of every
+    # calendar: slow or failed (calendar_people.WHY), the age in minutes of
+    # the read given instead, the kinds of calendar not read.
+    if got.get("why") in cp.WHY:
+        out["why"] = got["why"]
+    if got.get("age_s"):
+        out["age_min"] = int(got["age_s"] // 60)
+    if unread:
+        out["unread_kinds"] = {k: unread.count(k) for k in ("outlook", "google") if k in unread}
+    return out
 
 
 def _add_calendar(all_ps: list[dict], rows: dict, *, now: datetime | None = None) -> None:
@@ -1504,7 +1519,9 @@ def _add_calendar(all_ps: list[dict], rows: dict, *, now: datetime | None = None
         return
     now = now or datetime.now(timezone.utc)
     days = cp.horizon_days()
-    w = cp.window(days=days, now=now, timeout=None if cp.SOURCE is not None else cp.READ_TIMEOUT_S)
+    w = cp.window(days=days, now=now, timeout=cp.READ_TIMEOUT_S)
+    # A read served stale is as of its own time (calendar_people.window).
+    as_of = (now - timedelta(seconds=w.age_s)) if w.age_s else now
     for ps in all_ps:
         ident = ps["identity"].data
         member = {rid: rows[rid] for rid in ident["rows"] if rid in rows}
@@ -1513,7 +1530,7 @@ def _add_calendar(all_ps: list[dict], rows: dict, *, now: datetime | None = None
         who = cp.resolve(refs, roles=roles, shown=names)
         got = cp.lookup(who, w, now=now, days=days)
         data = _calendar_data(got, _named_events(member, ident["conversations"], w))
-        ps["calendar"] = make_part("calendar", "calendars", data, as_of=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ps["calendar"] = make_part("calendar", "calendars", data, as_of=as_of.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                    keep="summary", provenance="mail", gaps=CALENDAR_GAPS)
 
 
@@ -1538,10 +1555,35 @@ CAL_NONE = ("When his words refer to a meeting with them, there is none on his c
             "to a meeting.")
 CAL_POSSIBLE = ("A possible meeting is not a certain one: ask him whether he means it before you give its "
                 "date as the meeting or tie anything to it.")
-CAL_UNREAD = ("Say his calendars could not be read now. Never guess a date, and never tie a follow-up to a "
-              "meeting now.")
+CAL_UNREAD = ("Say nothing about his calendars unless his words or your reply turn on a date or a meeting "
+              "with them; then say what this line says of the read, never that his calendars cannot be read. "
+              "Never guess a date, and never tie a follow-up to a meeting now.")
+CAL_STALE = ("These are his calendars as read {ago} ago: when you give a date or a time from them, say how old "
+             "the read is.")
 CAL_NO_PEOPLE = ("When his words refer to a meeting, ask him which one. Never guess a date, and never tie "
                  "a follow-up to a meeting.")
+# How a read that was not a fresh one of every calendar is said (the part's
+# `why`, `age_min` and `unread_kinds`).
+CAL_FRESH_WAS = {"slow": "a fresh read was slow", "failed": "a fresh read failed"}
+CAL_NO_READ = {"slow": "his calendars gave no answer in time (a slow read, not a failure).",
+               "failed": "the read of his calendars failed."}
+
+
+def _ago(minutes: int) -> str:
+    if minutes < 1:
+        return "less than a minute"
+    if minutes < 120:
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    return f"{minutes // 60} hours"
+
+
+def _unread_words(kinds: dict) -> str:
+    """'his Outlook calendar', '2 of his Google calendars', or both."""
+    out = ["his Outlook calendar"] if kinds.get("outlook") else []
+    g = int(kinds.get("google") or 0)
+    if g:
+        out.append("one of his Google calendars" if g == 1 else f"{g} of his Google calendars")
+    return " and ".join(out) or "a calendar"
 
 
 def _event_when(ev: dict) -> str:
@@ -1618,20 +1660,31 @@ def calendar_lines(data: dict | None, *, shown: int = 2) -> tuple[list[str], lis
     nxt = data.get("next") or []
     last = data.get("last")
     last_line = [_event_line("Last", last, ids=False, match=False)] if last else []
+    # A read given in place of a fresh one that was slow or failed: its age
+    # in the head and in the rule, never a date without it.
+    age = data.get("age_min")
+    stale = isinstance(age, int) and data.get("why") in CAL_FRESH_WAS
+    if stale:
+        head += f", as read {_ago(age)} ago ({CAL_FRESH_WAS[data['why']]})"
+
+    def rule(text: str) -> str:
+        return f"{text} {CAL_STALE.format(ago=_ago(age))}" if stale else text
     if status == "found":
         must = [f"{head}:", *named, _event_line("Next", nxt[0])]
-        return must + [CAL_TIE], [_event_line("Then", e) for e in nxt[1:shown]], last_line
+        return must + [rule(CAL_TIE)], [_event_line("Then", e) for e in nxt[1:shown]], last_line
     if status == "possible":
         must = [f"{head}: none certain with {who} in the next {days} days. Possible only:", *named,
                 _event_line("Possible", nxt[0])]
-        return must + [CAL_POSSIBLE], [_event_line("Possible", e) for e in nxt[1:shown]], last_line
+        return must + [rule(CAL_POSSIBLE)], [_event_line("Possible", e) for e in nxt[1:shown]], last_line
     if status == "none":
         read = data.get("read") or 0
         return ([f"{head}: none with {who} in the next {days} days; every calendar was read "
-                 f"({read} calendar{'s' if read != 1 else ''}).", *named, CAL_NONE], [], last_line)
+                 f"({read} calendar{'s' if read != 1 else ''}).", *named, rule(CAL_NONE)], [], last_line)
     if status == "unread":
-        return [f"{head}: his calendars could not be read now ({data.get('unread') or 1} not read).",
-                *named, CAL_UNREAD], [], []
+        kinds = data.get("unread_kinds") or {}
+        what = (CAL_NO_READ[data["why"]] if not kinds and data.get("why") in CAL_NO_READ else
+                f"{_unread_words(kinds)} could not be read now.")
+        return [f"{head}: {what}", *named, CAL_UNREAD], [], []
     return [f"{head}: the item names no one to look for.", *named, CAL_NO_PEOPLE], [], []
 
 

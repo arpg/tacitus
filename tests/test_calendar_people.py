@@ -188,7 +188,7 @@ def test_the_home_note_block_names_the_meeting_sixteen_days_out(world, monkeypat
     assert ic.CAL_TIE in lines
     assert "Lab meeting" not in text and "@" not in "\n".join(head)
     assert len(text) <= ic.BLOCK_CHARS["home_note"]
-    assert ctx.views["calendar"] == "full" and cal.reads == 1
+    assert ctx.views["calendar"] == "full" and cal.reads == 2       # the days ahead, the days back
     # the part: certain, who of the item's people, never an address
     part = ctx.parts["calendar"]
     assert part.data["status"] == "found" and part.data["next"][0]["match"] == "certain"
@@ -483,7 +483,7 @@ def test_one_read_of_the_calendars_serves_every_item_of_a_pack(world, monkeypatc
                              records=False)
     finally:
         conn.close()
-    assert cal.reads == 1
+    assert cal.reads == 2                                       # the days ahead and the days back, once
     assert [c.parts["calendar"].data["status"] for c in got] == ["found", "none"]
     assert "calendar" not in plain[0].parts and "calendar" in plain[0].missing
     # outside the owner's process, with the owner's calendars, nothing is read
