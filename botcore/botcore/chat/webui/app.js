@@ -1343,7 +1343,7 @@ function threadRow(p) {
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
 // page holds yet) waits for its page, and meanwhile counts in Active now.
-function drawRows() {
+function drawRows() { if (S.halted) return; // the refusal took the page
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
@@ -1619,7 +1619,7 @@ function peekPull() {
 
 function closeToday() {
   const tray = $('today-tray');
-  if (tray.open) {
+  if (tray && tray.open) {
     S.todayScroll = $('thread-list').scrollTop;
     tray.close();
   }
@@ -2534,9 +2534,9 @@ function renderThread() {
 
 const nearBottom = () => {
   const box = $('messages');
-  return box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  return !!box && box.scrollHeight - box.scrollTop - box.clientHeight < 120;
 };
-const toBottom = () => { const box = $('messages'); box.scrollTop = box.scrollHeight; };
+const toBottom = () => { const box = $('messages'); if (box) box.scrollTop = box.scrollHeight; };
 
 // The channel: its rows from the list of its threads, read first when it has none yet. Back from a thread finds the list
 // where it was left: the opened row where it was on screen, else as far from the foot.
@@ -5944,7 +5944,7 @@ async function init() {
   // app on an older iOS): one forced layout brings it back, the thread's place kept.
   document.addEventListener('focusout', () => setTimeout(() => {
     const vv = window.visualViewport;
-    if (editing() || full.w !== window.innerWidth || !full.h || window.innerHeight >= full.h - 4) return;
+    if (S.halted || editing() || full.w !== window.innerWidth || !full.h || window.innerHeight >= full.h - 4) return;
     if (vv && vv.height < window.innerHeight - 1) return; // the keyboard is still there
     const box = $('messages'), at = box.scrollTop;
     document.body.style.display = 'none';

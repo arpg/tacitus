@@ -118,3 +118,19 @@ def test_the_refusal_page_names_the_product(app):
     expect(page.locator("body")).to_contain_text("not the one your Marlow signed: app.js does not match it")
     expect(page.locator("body")).not_to_contain_text("Tacitus")
     assert not errors, errors
+
+
+def test_the_app_code_that_reads_a_scroll_position_stops_on_a_stopped_page(app):
+    """The refusal replaces the page body while timers and events of the app
+    may still run (a slow machine runs them after it): none of the code
+    that reads a pane's scroll position throws once the panes are gone."""
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    out = page.evaluate("""() => {
+      halt('stopped');
+      const fails = [];
+      for (const f of [drawRows, toBottom, nearBottom, closeToday]) { try { f(); } catch (e) { fails.push(`${f.name}: ${e.message}`); } }
+      return fails;
+    }""")
+    assert out == [], out
+    assert not errors, errors
