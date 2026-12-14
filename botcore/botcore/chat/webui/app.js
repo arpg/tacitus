@@ -216,6 +216,7 @@ const HOST_GONE_MS = 8000;
 // page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
 // before the owner flipped a switch never turns it back. <html data-calls> counts the calls on their way.
 const PATHS = new Map(), onWay = (d) => { document.documentElement.dataset.calls = String((onWay.n += d)); };
+const STOPPED = new Promise(() => {}); // an answer that lands after halt: it settles nothing, so no handler runs on a page with no panes
 onWay.n = 0;
 async function call(method, path, body) {
   const n = (call.n = (call.n || 0) + 1), p = request(method, path, body), read = method === 'GET';
@@ -224,12 +225,13 @@ async function call(method, path, body) {
   const kinds = /^\/settings\//.test(path) ? (read ? ['read', 'save'] : ['save']) : read ? ['read'] : [];
   onWay(1);
   try {
-    let got = await p;
+    let got;
+    try { got = await p; } catch (e) { if (S.halted) return STOPPED; throw e; }
     for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
       seen = q.n;
       try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
     }
-    return got;
+    return S.halted ? STOPPED : got; // the app stopped on a notice meanwhile: nothing is left to draw it in
   } finally { onWay(-1); if (--at.open === 0) PATHS.delete(path); }
 }
 
@@ -1249,7 +1251,7 @@ const giveRow = () => (S.giveRow ||= $('give'));
 const WIDE = matchMedia('(min-width: 900px)');
 // Today is a pane beside chat on a wide screen and on a phone on its side (body.side); else a tray chat pulls up.
 const docked = () => WIDE.matches || document.body.classList.contains('side');
-const talkShown = () => !$('today-tray').open && !S.item;
+const talkShown = () => !S.halted && !$('today-tray').open && !S.item; // a stopped app shows neither (halt)
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
 const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
@@ -1572,7 +1574,7 @@ const VISIT_MS = 30 * 60000; // back after this long: Today is read again
 const FOLD_AT = 10; // a screen of rows or so; a longer list folds behind "Show N more", in the same order
 Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', named: null, listAll: false, rowMenu: '' });
 const homeOn = () => Boolean(S.me && S.me.home);
-const todayVisible = () => homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
+const todayVisible = () => !S.halted && homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
 
 function placeToday() {
   const tray = $('today-tray'), pane = $('threads'), install = $('install');
@@ -2038,10 +2040,11 @@ const itemBack = () => {
 };
 // Its title, its project in its colour, and where it stands (its kind, how urgent, Working, what a send left open).
 function itemHead(it, x) {
-  const c = projOf(it), word = URGENT[it.urgency], busy = busyOn(it, x || {});
+  // Its reason, as its row says it ("Due tomorrow", "Waiting 4 days"), says Due or Overdue already: no urgency word then.
+  const c = projOf(it), why = (x && x.why) || it.why || '', word = why ? '' : URGENT[it.urgency], busy = busyOn(it, x || {});
   $('item-title').textContent = (x && x.title) || it.title || 'An item';
   $('item-meta').replaceChildren(...[h('span', { class: 'h-label' }, (x && x.label) || it.label || ''),
-    word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
+    why ? h('span', { class: 'h-reason' }, why) : null, word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
     it.project ? h('a', { class: 'req-proj' + (c ? ' room' : ''), href: c ? hashFor(c.id) : null, css: c && c.color ? { '--room-color': c.color } : null }, it.project) : null,
     busy ? h('span', { class: 'sticker st-working' }, 'Working') : null,
     S.itemLeft ? h('span', { class: 'sticker st-done' }, 'Done here') : null].filter(Boolean));
@@ -2160,7 +2163,7 @@ async function deeper(ref) {
 // or the date a choice asks for, the bot's line (and the deeper briefing that came later). Ask is one of the choices. An act Undo
 // can take back: the bot's line and Undo.
 function itemBody(it, o = {}) {
-  const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = shownBrief((x && x.brief) || {}, x || it);
+  const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = (x && x.brief) || {};
   const held = a && !a.back ? a : x && x.pending && { ...x.pending, end: Date.now() + undoLeft(x.pending.until) };
   if (held) undoTick();
   const m = S.homeIn && S.homeIn.ref === ref && !onRow(x || it, S.homeIn.id) ? S.homeIn : null, step = Boolean(m && m.id.startsWith('step:'));
@@ -2187,14 +2190,6 @@ function itemBody(it, o = {}) {
     h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null) : null];
 }
 const reqPart = (r) => part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff()], reqBody(r));
-// The quick briefing under the item's head says nothing the head says: a reply's or a question's `what` (the head names
-// who and what), how long it waited where the head says Waiting, a due line the head's detail has already.
-const WAIT_LINE = /^(It came in today\.|It has waited \d+ days? for your reply\.)$/;
-function shownBrief(b, x) {
-  const detail = String(x.detail || '').toLowerCase(), due = String(b.due || '').replace(/\.$/, '').toLowerCase();
-  return { ...b, what: ['reply', 'question'].includes(x.kind) ? '' : b.what, due: due && detail.includes(due) ? '' : b.due,
-    standing: /waiting/.test(detail) ? (b.standing || []).filter((t) => !WAIT_LINE.test(t)) : b.standing };
-}
 const part = (name, sig, ...kids) => h('div', { class: `h-${name}`, 'data-part': name, 'data-sig': JSON.stringify(sig) }, ...kids);
 const onRow = (x, id) => (x.acts || []).some((c) => c.id === id);
 const saidLine = (said) => h('p', { class: 'card-note h-note', 'data-part': 'note', 'data-sig': JSON.stringify(said), 'aria-live': 'polite' },

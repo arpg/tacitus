@@ -1800,8 +1800,11 @@ ends any line it cuts with an ellipsis, and a marker from a cut upstream
 reads as one. The marker stays in text a model reads. A project chip too
 long for its place shows its first words whole (its title the whole
 name). Under the item's head (its title and the reason the list gives
-beside it, `why`) the quick briefing leaves out what the head says
-already, in code (`home_items.under_head`): `what` where the title says
+beside it, `why`, which the opened item's head shows too, after its
+label and in place of the urgency word; an item with none keeps that
+word) the quick briefing leaves out what the head says
+already, in code (`home_items.under_head`), and the app draws it as it
+comes: `what` where the title says
 it (a case's name), the due line where the reason names that day ("Due
 Friday", "Overdue 2 days"), and how long a reply waited where the reason
 says Waiting. A case's count ("3 of 9 letters submitted.") stays: the head
