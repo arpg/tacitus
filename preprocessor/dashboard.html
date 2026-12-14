@@ -346,6 +346,15 @@ function render() {
                  (it.deadline ? " · due " + it.deadline : "")));
     who.append(feedbackEl(it.id));
     item.append(head, who);
+    if (it.guess) {  // the intake rule's guess: one tap files it there, as the owner
+      const pr = Object.values(BOARD.board.domains).flat().find(p => p.id === it.guess);
+      const g = el("div", "who guess", "guess: " + (pr ? pr.name : it.guess) + " ");
+      const yes = el("button", null, "File here");
+      yes.addEventListener("click", () =>
+        op({op:"link_ledger", project:it.guess, ledger_id:it.id}));
+      g.append(yes);
+      item.append(g);
+    }
     item.addEventListener("dragstart", ev =>
       ev.dataTransfer.setData("text/ledger", it.id));
     tray.appendChild(item);
