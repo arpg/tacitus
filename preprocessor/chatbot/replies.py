@@ -1726,7 +1726,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
         return {"ok": False, "said": why}
     dm = _resolve_dm_channel()
     if not dm or not OWNER_USER_ID:
-        return {"ok": False, "said": f"{_brand.assistant()} cannot reach Action requests. Nothing was done."}
+        return {"ok": False, "said": f"{_brand.assistant()} cannot reach {_chat.prompt_strings_for_config()['card_place']}. Nothing was done."}
     state, draft_id = _reply_state(row, _reply_linked_drafts())
     if state == "card":
         return {"ok": False, "said": f"Its Send card is already in {_CARDS_HERE}."}
@@ -2042,8 +2042,8 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
            "question alone. A direction: do it. ")
     if lid and item.get("reply"):
         how += ("For this reply, write the reply that follows his direction, in his voice, and create "
-                f"it as a draft on the thread now, with `--ledger-id {lid}`; its Send card goes to his "
-                "Action requests, and nothing goes out until he taps Send. Then say in one line what "
+                f"it as a draft on the thread now, with `--ledger-id {lid}`; its Send card goes to "
+                f"{_chat.prompt_strings_for_config()['card_place']}, and nothing goes out until he taps Send. Then say in one line what "
                 f"the draft says, and record it: `{ledger_py} note-reply --id {lid} --outcome drafted "
                 "--draft-id <the draft id>`. ")
     how += ("Both: answer first, then do it. When you do not do what the note asks, say why in one line. "
@@ -2069,7 +2069,7 @@ def _home_tap_direction(item: dict, tap: str) -> str:
                 "wants the reply that offers times for the meeting this thread asks for. Write it in his "
                 "voice and create it as a reply-all draft on the thread now"
                 + (f", with `--ledger-id {lid}`" if lid else "")
-                + "; its Send card goes to his Action requests, and nothing goes out until he taps Send. "
+                + f"; its Send card goes to {_chat.prompt_strings_for_config()['card_place']}, and nothing goes out until he taps Send. "
                 "The times come from the solver alone: run "
                 f"`{engine} propose-meeting` for the length, the people and the window the thread asks "
                 "for, and offer two or three of the times it returns, as it returns them. When they "

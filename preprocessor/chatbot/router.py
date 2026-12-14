@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 import time
+from preprocessor import brand as _brand
 from preprocessor import reply_files as _reply_files
 from preprocessor.chatbot.staged_claims import _web_thread_channel
 from preprocessor.chatbot.cases import _post_letter_cards
@@ -240,7 +241,7 @@ def resident_router_loop():
                 ch = _delivery_channel(d["thread_ts"])
                 try:
                     for chunk in _smart_chunk(
-                            text + "\n\n---\n_EA resident (background)_",
+                            text + f"\n\n---\n_{_brand.assistant()}, background_",
                             FRONTEND.limits.message_chars):
                         FRONTEND.post(
                             channel=ch,
@@ -289,8 +290,8 @@ def resident_router_loop():
                         text, _n = _strip_em(text)
                     except Exception:
                         pass
-                    text += ("\n\n---\n_EA resident (delayed reply, ran "
-                             "past the response window)_")
+                    text += (f"\n\n---\n_{_brand.assistant()}, delayed reply, ran "
+                             "past the response window_")
                     for chunk in _smart_chunk(text, FRONTEND.limits.message_chars):
                         FRONTEND.post(
                             channel=ch, thread_ts=tts, text=chunk)

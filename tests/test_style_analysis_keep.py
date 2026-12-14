@@ -362,3 +362,33 @@ def test_the_strings_of_the_job_carry_no_em_dash():
     assert all("\u2014" not in t for t in texts)
     assert "em-dash: 1 in 1/3 msgs" in texts[0] and "1 pair is left out" in texts[0]
 
+
+
+# ── a mode with no chat gets the digest as a report file ──────────────
+
+def test_a_reviewer_gets_the_digest_as_a_report_file_and_no_chat_post(env):
+    import ea_config
+    _open_capture()
+    _kept_capture()
+    seen = _bridge(env)
+    cfg = env["ea"] / "config" / "ea-config.json"
+    cfg.write_text(json.dumps({"profile": "reviewer", "profile_version": 2}), encoding="utf-8")
+    env["mp"].setattr(ea_config, "CONFIG_FILE", cfg)
+    target = env["ea"] / "state" / "reports" / "style-analysis-latest.md"
+    env["mp"].setattr(sa, "REPORT_FILE", target)
+    pushed = []
+    env["mp"].setitem(sys.modules, "push_notify", types.SimpleNamespace(
+        push=lambda agent, text: pushed.append((agent, text))))
+    result, _report = _run(env, OPEN_MAIL + KEPT_MAIL, dispatch=True)
+    assert result["delivery"] == "report-file"
+    assert seen == {"pane": [], "chat": []}
+    text = target.read_text(encoding="utf-8")
+    assert "1 pair is left out" in text and _clean(text)
+    assert pushed and pushed[0][0] == "style-analysis"
+
+
+def test_a_chat_mode_keeps_the_resident_then_chat_order(env):
+    _open_capture()
+    seen = _bridge(env)
+    result, _report = _run(env, OPEN_MAIL, dispatch=True)
+    assert result["delivery"] == "dispatched" and len(seen["pane"]) == 1

@@ -92,6 +92,10 @@ except _owner_trust.OwnerTrustError as _untrusted:
     # The chat block (server, bot, owner id) comes only from the owner-private
     # chat.json; the bot does not start on ea-bot's copy.
     sys.exit(f"ea-chat-bot: {_untrusted}")
+except _chat.ChatError as _no_frontend:
+    # A front end that cannot be built (Slack's packages missing, an unknown
+    # name, the web chat not installed) ends the start with its one plain line.
+    sys.exit(f"ea-chat-bot: {_no_frontend}")
 # Posted cards, so a click, a reaction or a code resolves to its card and a
 # stale card can be refused. A frontend that keeps its own registry shares
 # it; otherwise it lives in the owner-only private directory.
@@ -570,7 +574,7 @@ def _usage_refresh_run() -> None:
 
 
 def _record_invocation(model: str, elapsed_sec: float, stderr_text: str,
-                       cost_usd: float = 0.0, usage: dict = None, label: str = "EA",
+                       cost_usd: float = 0.0, usage: dict = None, label: str = None,
                        provider: str = "") -> str:
     """Record an invocation and return a usage footer for Slack; `label`
     opens the footer ("EA · fable" names the tier that wrote the reply).
@@ -4115,7 +4119,7 @@ def _try_resident_dispatch(channel: str, thread_ts: str, msg_ts: str,
 
     # The same usage line as the per-thread lane: the resident is a Claude
     # session on the resident's Claude account (turn_usage.turn_footer).
-    footer = _turn_usage.turn_footer("claude", elapsed, label="EA resident")
+    footer = _turn_usage.turn_footer("claude", elapsed, label=f"{_brand.assistant()} resident")
     response = reply + footer
     for chunk in _smart_chunk(response, FRONTEND.limits.message_chars):
         FRONTEND.post(channel=channel, thread_ts=thread_ts,
@@ -7355,7 +7359,7 @@ Reminders:
         # for a Codex turn); the local model has none, so its time alone.
         usage_footer = _record_invocation(
             run_model, elapsed, cr.stderr, cost_usd=cr.cost_usd, usage=cr.usage,
-            label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
+            label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
             provider=_routing.harness_of(tier_name))
         _note_answer(msg_ts, response)
         response = hosted_notice + response + usage_footer

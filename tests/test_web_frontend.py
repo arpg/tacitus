@@ -2666,6 +2666,24 @@ def test_a_reply_marks_where_its_agent_and_model_details_begin(fe):
     assert "details_at" not in mine
 
 
+def test_a_reply_footer_folds_under_the_assistants_name_and_the_old_ea_name():
+    """The footer opens with the assistant's name (set_footer_names); a
+    stored reply that opens with "EA" still folds."""
+    from claude_usage import format_usage_footer
+    body = "Tuesday works."
+    old = format_usage_footer({"error": "x"}, 11, label="EA resident")
+    new = format_usage_footer({"error": "x"}, 11, label="Atlas \u00b7 opus")
+    background = "\n\n---\n_Atlas, background_"
+    keep = wf._USAGE_TAIL
+    try:
+        wf.set_footer_names("Atlas")
+        for footer in (old, new, background):
+            assert wf.details_at(body + footer) == len(body), footer
+        assert wf.details_at(body + "\n\n---\n_Atlases are books_") is None
+    finally:
+        wf._USAGE_TAIL = keep
+
+
 def test_the_details_page_saves_the_switch_off_by_default(fe, notify_page, caplog):
     """GET is the web block's `show_details` (off for a block from before
     the switch); POST {"on": bool} writes it and keeps every other key. A

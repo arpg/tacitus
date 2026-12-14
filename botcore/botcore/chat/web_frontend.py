@@ -669,14 +669,29 @@ def _status_name(status: Status | str) -> str:
 
 
 # A bot reply's details (docs/webchat.md, Agent and model details): the line the chat
-# bot appends to a reply ("---", then "_EA · opus: 11s · 10% session ..._",
+# bot appends to a reply ("---", then "_Tacitus · opus: 11s · 10% session ..._",
 # maybe a rate-limit warning under it: claude_usage.format_usage_footer), and
 # the scheduler's tool trace ("─────", then one ":calendar: ..." line per
 # call: ea-chat-bot's _format_scheduler_trace), in either order at the end.
 # The store holds the bot's _italics_ as *italics* (post's mrkdwn to
 # markdown), so either mark ends a line. tests/test_web_frontend.py pins
 # both to the functions that write them.
-_USAGE_TAIL = re.compile(r"(?:\A|\n+)---\n[_*]EA\b[^\n]*[_*](?:\n[_*]:warning:[^\n]*[_*])*\s*\Z")
+# The footer opens with the assistant's name; "EA" is the name stored replies
+# carry from before the brand file named the assistant, so it always matches.
+def _usage_tail(names: tuple[str, ...]) -> "re.Pattern[str]":
+    opener = "|".join(re.escape(n) for n in names)
+    return re.compile(r"(?:\A|\n+)---\n[_*](?:" + opener + r")(?!\w)[^\n]*[_*](?:\n[_*]:warning:[^\n]*[_*])*\s*\Z")
+
+
+_USAGE_TAIL = _usage_tail(("EA",))
+
+
+def set_footer_names(*names: str) -> None:
+    """Fold the footers that open with these names (the bot's assistant
+    name) as well as the old "EA" ones."""
+    global _USAGE_TAIL
+    given = [n.strip() for n in names if isinstance(n, str) and n.strip()]
+    _USAGE_TAIL = _usage_tail(tuple(dict.fromkeys(given + ["EA"])))
 _TRACE_TAIL = re.compile(r"(?:\A|\n+)\u2500{3,}\n(?::calendar:[^\n]*(?:\n|\Z))+\s*\Z")
 
 
