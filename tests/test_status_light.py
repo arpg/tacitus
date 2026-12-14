@@ -809,7 +809,7 @@ ROUTES = {  # docs/webchat.md, Status light: each alert kind on the web chat, in
     "tripwire": "light with read", "persistence": "light with read", "outbound": "light with read",
     "outbound-check": "light with read", "preferences": "light with read",
     "eval": "history", "release-tests": "history", "reconcile": "history", "closure-signals": "history",
-    "remote-report": "history", "invite-eval": "history", "housekeeping": "history",
+    "remote-report": "history", "invite-eval": "history", "housekeeping": "history", "tidy": "history",
 }
 POSTERS = {
     "preprocessor/sentinel.py": "sentinel", "scripts/boundary-audit.py": "boundary",
@@ -818,7 +818,7 @@ POSTERS = {
     "scripts/preferences-digest.py": "preferences", "tests/release/run_release.py": "release-tests",
     "preprocessor/ledger_reconcile.py": "reconcile", "preprocessor/closure_policy.py": "closure-signals",
     "preprocessor/mail_privacy.py": "remote-report", "preprocessor/invite_eval.py": "invite-eval",
-    "preprocessor/row_housekeeping.py": "housekeeping",
+    "preprocessor/row_housekeeping.py": "housekeeping", "preprocessor/state_tidy.py": "tidy",
 }
 # The security alerts the owner must read and mark seen (docs/SECURITY.md:
 # the sealed-mail tripwire, a protection on the web that did not hold, the

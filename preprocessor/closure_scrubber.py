@@ -39,7 +39,9 @@ Signals 5 and 7-10 carry a standing human veto: an entry a human
 reopened after one of them closed it is never closed by that signal
 again (see `VetoStore`). Matches the tightened rules suppress are
 appended to `closure-scrubber-suppressed.log` for the next tuning pass,
-each one once (SUPPRESSED_SEEN_DAYS).
+each one once (SUPPRESSED_SEEN_DAYS); an owner process keeps that log in
+the owner-private log folder (log_paths), where the daily log rotation
+keeps it in bounds.
 
 A fired signal goes to the closure policy (closure.settle): it closes
 the row on decisive evidence (a reply to the person a reply row owes)
@@ -94,8 +96,12 @@ LOG_PATH = _ea_dir() / "logs" / "closure-scrubber.log"
 # filters or by a human veto) go to their OWN log, not the audit log:
 # closure_metrics reads closure-scrubber.log as the record of what really
 # closed, and mixing suppressions in would inflate every count there.
-# Derived from LOG_PATH at call time so that redirecting the audit log
-# redirects this too.
+# No code reads it. An owner process (the crons, the briefing's preprocess)
+# keeps it in the owner-private log folder, where log_rotate copies and
+# truncates it past its size; any other process keeps it beside LOG_PATH,
+# derived at call time so that redirecting the audit log redirects this too.
+# The copy an owner process wrote beside LOG_PATH before goes with the
+# state tidy (state_tidy, the near-miss classes).
 SUPPRESSED_LOG_NAME = "closure-scrubber-suppressed.log"
 # A near-miss is written once per row, signal, event and reason: the same
 # miss came back on every run (14 a day), 97% of the log's lines. The keys
@@ -105,11 +111,29 @@ SUPPRESSED_SEEN_NAME = "closure-scrubber-suppressed-seen.json"
 SUPPRESSED_SEEN_DAYS = 30
 
 
+def _near_misses_private() -> bool:
+    """True in an owner process: the near-miss log and its seen file are
+    then the owner's alone, in the owner-private log folder."""
+    return _resident_io.is_owner()
+
+
+def _owner_log(name: str) -> Path:
+    try:
+        import log_paths
+    except ModuleNotFoundError:
+        from preprocessor import log_paths
+    return log_paths.owner_log(name)
+
+
 def _suppressed_log_path() -> Path:
+    if _near_misses_private():
+        return _owner_log(SUPPRESSED_LOG_NAME)
     return LOG_PATH.with_name(SUPPRESSED_LOG_NAME)
 
 
 def _suppressed_seen_path() -> Path:
+    if _near_misses_private():
+        return _owner_log(SUPPRESSED_SEEN_NAME)
     return LOG_PATH.with_name(SUPPRESSED_SEEN_NAME)
 
 
@@ -122,9 +146,9 @@ def _near_miss_key(nm: dict) -> str:
 
 def _new_near_misses(near_misses: list[dict], now: datetime | None = None) -> list[dict]:
     """The near-misses not written in the last SUPPRESSED_SEEN_DAYS, each
-    once; their keys go into the seen file beside the log (with the
-    resident's access, as the log itself). When the seen file cannot be
-    updated nothing is written, so a failure never brings the repeats back."""
+    once; their keys go into the seen file beside the log (with the access
+    the log itself is written with). When the seen file cannot be updated
+    nothing is written, so a failure never brings the repeats back."""
     if not near_misses:
         return []
     now = now or datetime.now(timezone.utc)
@@ -148,9 +172,42 @@ def _new_near_misses(near_misses: list[dict], now: datetime | None = None) -> li
                 fresh.append(nm)
         return json.dumps(seen, sort_keys=True) + "\n"
 
-    if not _resident_io.update_text(_suppressed_seen_path(), merge):
+    if _near_misses_private():
+        try:
+            _owner_trust().update_owner_file(_suppressed_seen_path(), merge, mode=0o600)
+        except (OSError, RuntimeError) as e:  # RuntimeError: owner_trust.OwnerTrustError
+            print(f"closure_scrubber: the near-miss seen file was not updated: {e}", file=sys.stderr)
+            return []
+    elif not _resident_io.update_text(_suppressed_seen_path(), merge):
         return []
     return list(fresh)
+
+
+def _owner_trust():
+    try:
+        import owner_trust
+    except ModuleNotFoundError:
+        from preprocessor import owner_trust
+    return owner_trust
+
+
+def _append_near_misses(records: list[dict]) -> None:
+    """The near-misses into their log: in an owner process the owner-private
+    one, never through a link; elsewhere as the other logs are written."""
+    if not _near_misses_private():
+        _append_jsonl(_suppressed_log_path(), records)
+        return
+    if not records:
+        return
+    try:
+        text = "".join(json.dumps(rec, default=str) + "\n" for rec in records)
+        fd = os.open(_owner_log(SUPPRESSED_LOG_NAME),
+                     os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                     0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(text)
+    except (OSError, TypeError, ValueError) as e:
+        print(f"closure_scrubber: the near-miss log was not written: {e}", file=sys.stderr)
 
 
 # Standing human vetoes, keyed (entry_id, signal). See `VetoStore`.
@@ -2529,7 +2586,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
     if not dry_run:
         if closures:
             _append_jsonl(LOG_PATH, closures)
-        _append_jsonl(_suppressed_log_path(), _new_near_misses(near_misses))
+        _append_near_misses(_new_near_misses(near_misses))
         vetoes.save()
 
     return {

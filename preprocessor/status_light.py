@@ -514,6 +514,7 @@ EVENT_WORDS = {
     "remote-report": ("info", "Your own AI's report", "Your own AI model reported on the mail it read."),
     "invite-eval": ("info", "Invite check report", "The nightly check of meeting invites sent a report."),
     "housekeeping": ("info", "Old items tidied", f"{_brand.product()} tidied the notes on old items overnight."),
+    "tidy": ("info", "Old scratch files", f"{_brand.product()}'s daily tidy looked at its old scratch files."),
 }
 GENERIC_EVENT = ("info", "A report", f"One of {_brand.product()}'s own checks sent a report.")
 
