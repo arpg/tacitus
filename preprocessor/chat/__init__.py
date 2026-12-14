@@ -292,6 +292,21 @@ def untrusted_roots() -> tuple[Path, ...]:
     return owner_trust.resident_roots()
 
 
+# Slack's two packages are not in requirements.txt: an install whose chat
+# runs on Slack installs this file too (scripts/install/install_plan.py).
+SLACK_REQUIREMENTS = Path(__file__).resolve().parents[2] / "requirements-slack.txt"
+
+
+def slack_packages_line(module: str) -> str:
+    """The one line a process prints when the chat runs on Slack and
+    Slack's packages are not installed: what is missing and the command
+    that installs them into this interpreter."""
+    return (f"the chat runs on Slack, and Slack's Python packages are not installed "
+            f"({module} is missing). Install them: {_sys.executable} -m pip install -r "
+            f"{SLACK_REQUIREMENTS} (scripts/install/setup.sh does it on its next run; "
+            f"docs/SETUP.md, Slack), then start the bot again")
+
+
 def _load_primary(cfg: dict, *, for_cli: bool, ea_dir: str | Path | None,
                   env: Mapping[str, str] | None, trusted: bool = False) -> ChatFrontend:
     """The frontend `cfg["frontend"]` names (see load_frontend)."""
@@ -303,7 +318,11 @@ def _load_primary(cfg: dict, *, for_cli: bool, ea_dir: str | Path | None,
         env = _with_secrets(env, ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"), legacy)
         if ea_dir is None and owner_trust.is_owner_process():
             env = _trusted_slack_owner(env, cfg, for_cli)
-        return mod.SlackFrontend.from_env(env, for_cli=for_cli)
+        not_installed = getattr(mod, "SlackNotInstalled", ())
+        try:
+            return mod.SlackFrontend.from_env(env, for_cli=for_cli)
+        except not_installed as e:
+            raise ChatError(slack_packages_line(e.module)) from None
     if name == "memory":
         from .memory_frontend import MemoryFrontend
         return MemoryFrontend.from_config(cfg.get("memory", {}))

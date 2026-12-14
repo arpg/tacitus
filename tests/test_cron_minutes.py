@@ -58,17 +58,16 @@ def test_fires_at_reads_the_cron_minute_forms():
 
 
 def test_the_installers_lines_start_off_the_hour_and_the_half_hour():
-    _check(_lines((REPO / "scripts" / "install" / "setup.sh").read_text()), "setup.sh")
-
-
-def test_the_docker_schedule_starts_off_the_hour_and_the_half_hour():
-    spec = importlib.util.spec_from_file_location("ea_docker_crontab_minutes",
-                                                  REPO / "deploy" / "docker" / "crontab.py")
-    crontab = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(crontab)
-    rows = [r for group in (crontab.REPORTS, (crontab.STYLE_SYNC,), crontab.COMMON, crontab.CHAT,
-                            crontab.ADMISSIONS) for r in group]
-    _check([(r[0].split()[0], r[1]) for r in rows], "deploy/docker/crontab.py")
+    """setup.sh and the Docker schedule both write install_plan.py's table."""
+    spec = importlib.util.spec_from_file_location("ea_install_plan_minutes",
+                                                  REPO / "scripts" / "install" / "install_plan.py")
+    plan = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plan)
+    rows = [*plan.REPORTS, *plan.JOBS]
+    _check([(j.schedule.split()[0], j.command) for j in rows], "scripts/install/install_plan.py")
+    text = plan.setup_block(profile="collaborator", code="/opt/ea-system", log_dir="/x/logs",
+                            reports="weekdays", chat=True, drafting=True, webchat=True)
+    _check(_lines(text), "setup.sh's block")
 
 
 def test_the_setup_doc_shows_the_same_minutes():

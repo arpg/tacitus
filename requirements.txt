@@ -5,8 +5,9 @@ beautifulsoup4>=4.15.0
 google-api-python-client>=2.202.0
 google-auth-httplib2>=0.4.4
 google-auth-oauthlib>=1.5.0
-slack-bolt>=1.30.0
-slack-sdk>=3.48.0
+# Slack's two packages are in requirements-slack.txt: install.sh and setup
+# add them only for an install whose chat runs on Slack
+# (scripts/install/install_plan.py).
 ortools>=9.15.6755
 python-docx>=1.2.0
 # doc_text reads and doc_write writes .xlsx sheets for the chat lane.

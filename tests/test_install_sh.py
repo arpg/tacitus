@@ -411,7 +411,7 @@ def test_the_package_probe_asks_for_every_requirement(tmp_path):
     """A new line in requirements.txt makes the second run install again."""
     import sys as _sys
     body = SCRIPT[SCRIPT.index("install_python_packages() {"):]
-    probe = body[body.index(" -c '") + len(" -c '"):body.index("' \"$SRC/requirements.txt\"")]
+    probe = body[body.index(" -c '") + len(" -c '"):body.index("' \"${req_files[@]}\"")]
     assert '"$PY" -c' in body[:body.index(" -c '") + 4], "no -I: the user site-packages count"
     req = tmp_path / "requirements.txt"
     req.write_text("# a comment\npip>=1.0\n\n")
@@ -419,6 +419,67 @@ def test_the_package_probe_asks_for_every_requirement(tmp_path):
     req.write_text("pip>=1.0\nno-such-package-for-the-probe>=1.0  # new\n")
     assert subprocess.run([_sys.executable, "-I", "-c", probe, str(req)],
                           capture_output=True).returncode != 0
+    # a second file counts too: a Slack install's requirements-slack.txt
+    req.write_text("pip>=1.0\n")
+    extra = tmp_path / "requirements-slack.txt"
+    extra.write_text("no-such-package-for-the-probe>=1.0\n")
+    assert subprocess.run([_sys.executable, "-I", "-c", probe, str(req), str(extra)],
+                          capture_output=True).returncode != 0
+
+
+def _packages_box(tmp_path):
+    """A copy of the checkout's shape with the package lists and the code
+    that picks them, and a python3 that runs this interpreter but answers
+    the package probe "missing" and `-m pip` itself, writing each pip
+    call's arguments to pip.log."""
+    import sys as _sys
+    copy = tmp_path / "ea-system"
+    for sub in ("preprocessor", "scripts/install", "config"):
+        (copy / sub).mkdir(parents=True)
+    for name in ("install.sh", "scripts/install/setup.sh", "scripts/install/install_plan.py",
+                 "requirements.txt", "requirements-slack.txt", "preprocessor/ea_config.py",
+                 "config/ea-config.json"):
+        (copy / name).write_bytes((REPO / name).read_bytes())
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    log = tmp_path / "pip.log"
+    _stub(stubs, "claude", '[ "$1" = --version ] && echo "9.9.9 (Claude Code)"\nexit 0\n')
+    _stub(stubs, "sudo", "exit 0\n")
+    _stub(stubs, "python3",
+          '[ "$1" = --version ] && echo "Python 3.12.0" && exit 0\n'
+          f'if [ "$1" = -m ] && [ "$2" = pip ]; then echo "$*" >> {log}; exit 0; fi\n'
+          'case "$2" in *md.version*) exit 1 ;; esac\n'
+          f'exec {_sys.executable} "$@"\n')
+    return copy, host_tools.stub_path(stubs, base="/usr/bin:/bin"), log
+
+
+def test_install_sh_adds_slacks_packages_only_for_a_slack_chat(tmp_path):
+    """A new install (no config yet: the web chat) and a web chat install
+    get requirements.txt alone; a run on an install whose chat runs on
+    Slack (the owner's chat.json, else ea-config.json) adds
+    requirements-slack.txt, and the probe asks for its packages too."""
+    for case, config, chat_json, slack in (
+            ("new", None, None, False),
+            ("web", {"chat": {"frontend": "web"}}, None, False),
+            ("slack", {"chat": {"frontend": "slack"}}, None, True),
+            ("seeded", {"chat": {"frontend": "web"}}, {"frontend": "slack"}, True)):
+        base = tmp_path / case
+        copy, path, log = _packages_box(base)
+        ea, priv = base / "ea", base / "private"
+        priv.mkdir(mode=0o700)
+        if config is not None:
+            (ea / "config").mkdir(parents=True)
+            (ea / "config" / "ea-config.json").write_text(json.dumps(config))
+        if chat_json is not None:
+            (priv / "chat.json").write_text(json.dumps(chat_json))
+            (priv / "chat.json").chmod(0o600)
+        r = _run(["--no-launch"], cwd=copy, path=path,
+                 env={"EA_DIR": str(ea), "EA_PRIVATE_DIR": str(priv)})
+        assert r.returncode == 0, case + r.stdout + r.stderr
+        [call] = [ln for ln in log.read_text().splitlines() if ln.startswith("-m pip install")]
+        assert f"-r {copy}/requirements.txt" in call, (case, call)
+        assert ("requirements-slack.txt" in call) is slack, (case, call)
+        assert ("Slack's packages too" in r.stdout) is slack, case
 
 
 def test_the_summary_is_the_owner_steps_source(copy_with_stubs):

@@ -393,18 +393,27 @@ token files in from a host install: a copied file arrives as root, and
 ## Modes and cron jobs
 
 The scheduler writes its crontab at every start with
-`deploy/docker/crontab.py`, from the mode in `ea-config.json`:
+`deploy/docker/crontab.py`, from the mode in `ea-config.json`. A mode gets
+the lines a host install of that mode gets, from the same table
+(`scripts/install/install_plan.py`; SETUP.md, Cron schedule, lists them):
 
-- **Every mode:** intake, ledger sync, the closure scrubber, the calendar
-  reconciler, and the weekly style sync while drafting is on.
+- **Every mode:** ledger sync, the closure scrubber, the calendar
+  reconciler, the digests, the outbound review, the nightly closure
+  labels and the quiet-hours flush.
 - **The reports:** the morning briefing, the afternoon update and the
   weekly audit, on `reports.schedule`: `weekdays` (the default), `daily`,
   or `none`, which leaves them to a run by hand
   (`run-agent.sh morning-briefing --now`).
+- **While drafting is on:** the weekly style sync and the monthly style
+  analysis.
 - **assistant and collaborator:** also the scheduling and priority checks,
-  deferred sends, the quiet-hours flush and the monthly style analysis.
+  the intraday intake and deferred sends; and the
+  web chat's nightly backup where the web chat runs (the `chat.json` in
+  the `ea-private` volume names it). The snapshots stay in that volume, so
+  they guard against a damaged store, not a lost volume: copy the volume
+  itself elsewhere for that.
 - **Admissions filter and digest:** when `ea-config.json` enables
-  `admissions_filter`.
+  `admissions_filter` (a host install adds these two by hand).
 - **Plugins:** one line per schedule of each plugin in `~/.ea/plugins/`.
   A v1 plugin's own `plugin.json` decides; a v2 plugin is scheduled from
   the owner's lock (`plugins.lock.json` in the `ea-private` volume), so

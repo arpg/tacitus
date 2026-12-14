@@ -51,7 +51,8 @@ name.
   you can install an app.
 - **Optional**: one or more Google accounts for calendar merging and the
   EA-Managed rules calendar; a Gmail account the EA may draft from.
-- **pip packages**: `pip install -r requirements.txt`. Playwright
+- **pip packages**: `pip install -r requirements.txt`, and for a Slack
+  chat `-r requirements-slack.txt` too ([Slack](#slack)). Playwright
   (`pip install playwright && playwright install chromium`) is needed only
   by form-filling plugins; on Ubuntu or Debian Chromium also wants
   `libnspr4 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
@@ -746,6 +747,15 @@ risk that another member installs an app with scopes that read private
 channels. `python3 scripts/install/user_init.py --phase auth` collects the tokens and
 channel id once the app exists.
 
+Slack's two Python packages (`slack-bolt`, `slack-sdk`) are in
+`requirements-slack.txt`, not in `requirements.txt`, since the web chat
+never imports them. Setup's chat question installs them when you pick
+Slack, and `install.sh` and `scripts/install/setup.sh` add them on every
+run while the chat runs on Slack (the owner's `chat.json`, else the chat
+block of `ea-config.json`; `scripts/install/install_plan.py` decides). No
+step removes a package. The doctor's `slack: packages` row fails with the
+command when one is missing, and the bot then stops with the same line.
+
 ### The Slack app
 
 1. [api.slack.com/apps](https://api.slack.com/apps) > **Create New App** >
@@ -1085,7 +1095,10 @@ shows the comparison, and Home's first visit of a week gives last week's
 count. `reads --set listing` makes the listing decide (docs/RUNBOOK.md,
 "The ledger sync's reads").
 
-What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` features):
+What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py`
+features). The lines come from one table, `scripts/install/install_plan.py`,
+and the Docker image's schedule writes the same ones (docs/docker.md,
+"Modes and cron jobs"):
 
 ```
 # ---- every mode ----
@@ -1105,7 +1118,12 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # Closure evidence between briefings: closes a row on decisive evidence and
 # puts the rest on the confirm card (with a chat channel).
 20 7-14,16-21 * * * python3 /opt/ea-system/preprocessor/closure_scrubber.py check --json >> ~/.ea-private/logs/closure-scrubber-cron.log 2>&1
-# Quiet hours: deliver posts held during the local night once the window ends.
+# Calendar protection reconciler: p0 [auto] mirrors of standing commitments,
+# which the solver reads when it proposes times (in a report too), and the
+# ledger rows tied to a meeting move with it.
+7,37 * * * *       python3 /opt/ea-system/preprocessor/calendar_reconciler.py --apply >> ~/.ea-private/logs/calendar-reconciler.log 2>&1
+# Quiet hours: deliver posts held during the local night once the window ends
+# (the digests and the outbound review below post in every mode).
 1-59/15 * * * *    python3 /opt/ea-system/preprocessor/quiet_hours.py flush >> ~/.ea-private/logs/quiet-hours.log 2>&1
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
@@ -1132,18 +1150,19 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # ---- with drafting on (every mode, unless "drafting": false) ----
 # Weekly: refresh per-contact style profiles from sent mail with real bodies.
 20 4 * * 1         python3 /opt/ea-system/preprocessor/style_profiles.py sync --days 21 >> ~/.ea-private/logs/style-profiles.log 2>&1
-# Monthly: re-measure the writing-style corpus (see below).
+# Monthly: re-measure the writing-style corpus (see below), and purge the
+# draft copies it pairs with what was sent (a reviewer's drafts are copied too).
 40 4 1 * *         python3 /opt/ea-system/preprocessor/style_analysis.py run --dispatch >> ~/.ea-private/logs/style-analysis.log 2>&1
 
 # ---- assistant and collaborator (need the chat platform and its buttons) ----
 2 8-20 * * 1-5     /opt/ea-system/run-agent.sh scheduling-check >> ~/.ea-private/logs/scheduling-check.log 2>&1
 11,41 8-18 * * 1-5 /opt/ea-system/run-agent.sh priority-check >> ~/.ea-private/logs/priority-check.log 2>&1
-# Intraday ledger capture. Silent: items surface on the desk (and in the rooms on collaborator).
+# Intraday ledger capture. Silent: items surface on the desk (and in the rooms
+# on collaborator). It also stages invites and fills the scheduling queue the
+# chat bot works through, so a mode with no chat leaves it to the reports.
 3-59/10 7-19 * * 1-5 /opt/ea-system/run-agent.sh intake-check >> ~/.ea-private/logs/intake-check.log 2>&1
 # Deferred sends (the Schedule button). Needs the signing key below.
 */5 * * * *        python3 /opt/ea-system/preprocessor/scheduled_sends.py check >> ~/.ea-private/logs/scheduled-sends.log 2>&1
-# Calendar protection reconciler: p0 [auto] mirrors of standing commitments.
-7,37 * * * *       python3 /opt/ea-system/preprocessor/calendar_reconciler.py --apply >> ~/.ea-private/logs/calendar-reconciler.log 2>&1
 
 # ---- assistant and collaborator, where the web chat runs (frontend or shadow web) ----
 # The web chat's own data (the store, its uploads, the relay key, the pairing
@@ -1992,7 +2011,9 @@ jobs and the Claude subprocesses resolve `python3` differently, so the
 requirements go in three places, plus a plugin venv:
 
 ```bash
-# 1. your project venv, used by the bot's own Python
+# 1. your project venv, used by the bot's own Python (with the chat on
+#    Slack, add -r $HOME/ea-system/requirements-slack.txt: only the bot
+#    imports Slack's client)
 python3 -m venv $HOME/ea-system/.venv
 $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 

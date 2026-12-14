@@ -1333,10 +1333,35 @@ def check_frontend(ci: bool = False) -> None:
         f"then restart the bot")
 
 
+def check_slack_packages() -> None:
+    """Slack's two packages (requirements-slack.txt), which only an install
+    whose chat runs on Slack gets: FAIL with the install command when this
+    interpreter lacks one, as the bot cannot start without them."""
+    name = "slack: packages"
+    req = REPO / "requirements-slack.txt"
+    if not req.is_file():
+        return
+    sys.path.insert(0, str(REPO / "scripts" / "install"))
+    try:
+        import install_plan
+        gone = install_plan.missing([req])
+    except Exception as e:
+        warn(name, f"not checked: {e}")
+        return
+    if gone:
+        fail(name, f"missing {', '.join(gone)}; the bot does not start on Slack without them",
+             f"{sys.executable} -m pip install -r {req} (scripts/install/setup.sh does it on "
+             "its next run on a Slack install)")
+    else:
+        ok(name, "installed")
+
+
 def check_chat(env: dict):
     """The chat platform checks for the configured frontend, and the web
     chat's when it runs alone or as the shadow (both are reported)."""
     if CHAT_FRONTEND == "slack":
+        if NEEDS_CHAT:
+            check_slack_packages()
         check_slack(env)
     elif CHAT_FRONTEND == "memory":
         if not NEEDS_CHAT:

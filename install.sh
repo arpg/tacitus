@@ -576,22 +576,39 @@ find_or_clone_src() {
 }
 
 # The same step as scripts/install/setup.sh: the packages go into the
-# python3 the scripts call. The probe asks for every package
-# requirements.txt names, so a second run skips pip and a new requirement
-# runs it. It runs without -I: pip's user site-packages must count.
+# python3 the scripts call. The files are requirements.txt, and
+# requirements-slack.txt for an install whose chat already runs on Slack (a
+# run on an existing install; scripts/install/install_plan.py decides, and
+# a new install starts on the web chat, which needs none). The probe asks
+# for every package those files name, so a second run skips pip and a new
+# requirement runs it. It runs without -I: pip's user site-packages must count.
 install_python_packages() {
     heading "Step 3 of 3: the Python packages"
+    local req_files=("$SRC/requirements.txt") req
+    if [ -f "$SRC/scripts/install/install_plan.py" ]; then
+        while IFS= read -r req; do
+            if [ -n "$req" ] && [ "${req##*/}" != requirements.txt ]; then
+                req_files+=("$req")
+            fi
+        done < <("$PY" "$SRC/scripts/install/install_plan.py" requirements \
+                     --config "${EA_DIR:-$HOME/.ea}/config/ea-config.json" \
+                     --private-dir "${EA_PRIVATE_DIR:-$HOME/.ea-private}" 2>/dev/null </dev/null || true)
+    fi
     if "$PY" -c '
 import importlib.metadata as md, re, sys
-for line in open(sys.argv[1], encoding="utf-8"):
-    name = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line.split("#", 1)[0])
-    if name:
-        md.version(name.group(1))
-' "$SRC/requirements.txt" >/dev/null 2>&1; then
+for path in sys.argv[1:]:
+    for line in open(path, encoding="utf-8"):
+        name = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line.split("#", 1)[0])
+        if name:
+            md.version(name.group(1))
+' "${req_files[@]}" >/dev/null 2>&1; then
         say "  Python packages: already installed."
         return 0
     fi
     say "  Installing the packages in requirements.txt into $PY."
+    if [ "${#req_files[@]}" -gt 1 ]; then
+        say "  The chat runs on Slack: Slack's packages too (requirements-slack.txt)."
+    fi
     say "  This takes a few minutes and needs no password."
     # PEP 668: the flag goes only to an externally managed interpreter, and
     # pip runs once, so a failure shows its own error, not the refusal.
@@ -599,7 +616,11 @@ for line in open(sys.argv[1], encoding="utf-8"):
     if "$PY" -c 'import os, sys, sysconfig; sys.exit(0 if os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)' 2>/dev/null; then
         pip_flags="--break-system-packages"
     fi
-    if ! "$PY" -m pip install $pip_flags -r "$SRC/requirements.txt" </dev/null; then
+    local pip_reqs=() f
+    for f in "${req_files[@]}"; do
+        pip_reqs+=(-r "$f")
+    done
+    if ! "$PY" -m pip install $pip_flags "${pip_reqs[@]}" </dev/null; then
         die "pip could not install the Python packages into $PY ($("$PY" -V 2>&1)). The lines above name the package. The usual cause is a Python newer than the packages support: install Python 3.12 and run install.sh again."
     fi
     say "  Python packages: installed."

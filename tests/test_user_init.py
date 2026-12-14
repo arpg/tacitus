@@ -16,6 +16,14 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import ea_config  # noqa: E402
 import user_init  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _no_pip(monkeypatch):
+    """A Slack answer installs Slack's packages when they are missing
+    (install_plan.ensure_slack); here pip is never run."""
+    monkeypatch.setattr(user_init.install_plan, "pip_run", lambda cmd: 0)
+
+
 ANSWERS = {
     "Full name": "Test User",
     "Primary work email": "test@example.edu",

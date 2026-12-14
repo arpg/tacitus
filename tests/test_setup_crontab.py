@@ -27,6 +27,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -71,6 +73,7 @@ def _checkout(base: Path) -> Path:
     for sub in ("config", "preprocessor", "skills", "scripts", "scripts/install"):
         (repo / sub).mkdir(parents=True)
     shutil.copy2(ROOT / "scripts/install/setup.sh", repo / "scripts/install/setup.sh")
+    shutil.copy2(ROOT / "scripts/install/install_plan.py", repo / "scripts/install/install_plan.py")
     shutil.copy2(ROOT / "scripts" / "owner-io.sh", repo / "scripts" / "owner-io.sh")
     for name in ("ea_config.py", "policy_switches.py", "owner_trust.py"):
         shutil.copy2(ROOT / "preprocessor" / name, repo / "preprocessor" / name)
@@ -99,14 +102,27 @@ def _plugin(ea_dir: Path, folder: str, manifest) -> None:
     (d / "plugin.json").write_text(manifest if isinstance(manifest, str) else json.dumps(manifest))
 
 
+def _pip_logging_python(log: Path) -> str:
+    """A python3 that runs the host's and answers `-m pip ...` itself,
+    writing its arguments to `log`, one call a line."""
+    real = host_tools.host_tool("python3")
+    return ('#!/bin/sh\n'
+            f'if [ "$1" = -m ] && [ "$2" = pip ]; then echo "$*" >> "{log}"; exit 0; fi\n'
+            f'exec "{real}" "$@"\n')
+
+
 def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assistant",
-               extra_env: dict | None = None, extra_args: list[str] | None = None):
+               extra_env: dict | None = None, extra_args: list[str] | None = None,
+               pip_log: Path | None = None):
     """scripts/install/setup.sh with stdin from a pipe, so non-interactive by itself: a
-    "y" answer is --install-cron, as the setup skill runs it."""
+    "y" answer is --install-cron, as the setup skill runs it. With `pip_log`
+    each pip call's arguments go there."""
     repo = base / "repo" if (base / "repo").exists() else _checkout(base)
     home = base / "home"
     home.mkdir(exist_ok=True)
-    stubs = dict(STUBS, python3=host_tools.python_stub(host_tools.host_tool("python3")))
+    python = (_pip_logging_python(pip_log) if pip_log
+              else host_tools.python_stub(host_tools.host_tool("python3")))
+    stubs = dict(STUBS, python3=python)
     env = {
         "PATH": host_tools.toolbox(base, stubs, NEEDED),
         "HOME": str(home),
@@ -225,16 +241,16 @@ def test_a_manifest_field_that_is_not_plain_never_becomes_a_cron_line(tmp_path):
     _, home, _ = _run_setup(tmp_path, live, profile="reviewer")
     crontab = (tmp_path / "crontab").read_text()
     assert "owned" not in "\n".join(_jobs(crontab)), crontab
-    # the reviewer mode: no chat checks, no intake, no deferred sends, no
-    # reconciler; the ledger sync, scrubber, quiet-hours flush and style
-    # sync stay, and the mode is recorded
+    # the reviewer mode: no chat checks, no intake, no deferred sends; the
+    # ledger sync, scrubber, reconciler, quiet-hours flush and style sync
+    # stay, and the mode is recorded
     jobs = "\n".join(_jobs(crontab))
     for absent in ("scheduling-check", "priority-check", "intake-check",
-                   "scheduled_sends.py", "calendar_reconciler.py"):
+                   "scheduled_sends.py"):
         assert absent not in jobs, absent
-    for present in ("ledger_sync.py check", "closure_scrubber.py check", "quiet_hours.py flush",
-                    "style_profiles.py sync", "morning-briefing", "afternoon-catchup", "weekly-audit",
-                    "scripts/persistence-digest.py"):
+    for present in ("ledger_sync.py check", "closure_scrubber.py check", "calendar_reconciler.py",
+                    "quiet_hours.py flush", "style_profiles.py sync", "morning-briefing",
+                    "afternoon-catchup", "weekly-audit", "scripts/persistence-digest.py"):
         assert present in jobs, present
     assert json.loads((home / ".ea" / "config" / "ea-config.json").read_text())["profile"] == "reviewer"
     plugin_jobs = [j for j in _jobs(crontab) if "run-plugin.sh" in j]
@@ -351,6 +367,7 @@ def test_a_rerun_replaces_the_maintenance_lines_instead_of_doubling_them(tmp_pat
     assert len(jobs) == len(set(jobs)), "a line is doubled"
     assert sum("ledger_sync.py check" in j for j in jobs) == 1
     assert sum("quiet_hours.py flush" in j for j in jobs) == 1
+    assert sum("calendar_reconciler.py" in j for j in jobs) == 1
     assert len(jobs) > len(_jobs(first)), "assistant adds the chat lines"
     assert "profile: assistant" in second and "profile: reviewer" not in second
 
@@ -424,26 +441,27 @@ def _docker_crontab():
     return mod
 
 
-# The lines the Docker image's schedule still places apart from setup.sh,
-# by mode: (setup.sh only, Docker only). Docker puts the intake and the
-# calendar reconciler in every mode and the quiet-hours flush and the
-# monthly style run in the chat modes, where setup.sh does the reverse;
-# Docker has no web chat backup line. Which split is right is issue #627.
-DOCKER_APART = {
-    "reviewer": ({("1-59/15 * * * *", "preprocessor/quiet_hours.py flush"),
-                  ("40 4 1 * *", "preprocessor/style_analysis.py run --dispatch")},
-                 {("3-59/10 7-19 * * 1-5", "run-agent.sh intake-check"),
-                  ("7,37 * * * *", "preprocessor/calendar_reconciler.py --apply")}),
-    "assistant": ({("33 3 * * *", "scripts/webchat-backup.sh")}, set()),
-    "collaborator": ({("33 3 * * *", "scripts/webchat-backup.sh")}, set()),
-}
+def _docker_text(docker, tmp_path, mode: str, config: dict, chat_json: dict | None = None) -> str:
+    """The Docker schedule for `mode` with `config` as its ea-config.json and,
+    when given, `chat_json` as the owner's chat.json in its private dir."""
+    ea = tmp_path / f"docker-{mode}-{len(list(tmp_path.glob('docker-*')))}" / "ea"
+    (ea / "config").mkdir(parents=True)
+    private = ea.parent / "private"
+    private.mkdir(mode=0o700)
+    (ea / "config" / "ea-config.json").write_text(json.dumps(config))
+    if chat_json is not None:
+        (private / "chat.json").write_text(json.dumps(chat_json))
+        (private / "chat.json").chmod(0o600)
+    return docker.render(mode, Path("/opt/ea-system"), ea, Path("/home/owner/.ea-private/logs"),
+                         ea / "no-such-extra", private)
 
 
 def test_the_docs_and_the_docker_schedule_list_the_lines_setup_writes(tmp_path):
     """The lines setup.sh writes for each mode are the docs' sections for
     that mode, no line the docs leave to a hand is among them, and the
     nightly closure labels run in every mode. The Docker image's schedule
-    writes the same lines, but for the ones DOCKER_APART names."""
+    writes the same lines for the same mode and chat block: both render
+    scripts/install/install_plan.py's table."""
     sections, by_hand = _doc_lists()
     every = sections["every mode"]
     drafting = sections['with drafting on (every mode, unless "drafting": false)']
@@ -465,17 +483,40 @@ def test_the_docs_and_the_docker_schedule_list_the_lines_setup_writes(tmp_path):
         written = _keys(_jobs((tmp_path / "crontab").read_text()), str(live))
         assert written == want, (mode, written ^ want)
         assert not written & by_hand, mode
-        ea = tmp_path / f"docker-{mode}" / "ea"
-        (ea / "config").mkdir(parents=True)
-        (ea.parent / "private").mkdir(mode=0o700)
-        (ea / "config" / "ea-config.json").write_text(json.dumps({"profile": mode,
-                                                                  "profile_version": 2}))
-        code = "/opt/ea-system"
-        text = docker.render(mode, Path(code), ea, Path("/home/owner/.ea-private/logs"),
-                             ea / "no-such-extra", ea.parent / "private")
-        theirs = _keys(_jobs(text), code)
+        text = _docker_text(docker, tmp_path, mode, {"profile": mode, "profile_version": 2,
+                                                     "chat": {"frontend": "web"}})
+        theirs = _keys(_jobs(text), "/opt/ea-system")
         assert CLOSURE_LABELS in theirs, mode
-        assert (written - theirs, theirs - written) == DOCKER_APART[mode], mode
+        assert theirs == written, (mode, written - theirs, theirs - written)
+
+
+def test_the_docker_backup_line_follows_the_owners_chat_file(tmp_path):
+    """The container writes the web chat's backup where the host does: in a
+    chat mode where the web chat runs, by the owner's chat.json when it is
+    there, else by the config's chat block; never for a reviewer."""
+    docker = _docker_crontab()
+    backup = "scripts/webchat-backup.sh"
+    cases = (("assistant", {"chat": {"frontend": "web"}}, None, True),
+             ("assistant", {"chat": {"frontend": "slack"}}, None, False),
+             ("collaborator", {"chat": {"frontend": "slack"}}, {"frontend": "slack", "shadow": "web"},
+              True),
+             ("collaborator", {"chat": {"frontend": "web"}}, {"frontend": "slack"}, False),
+             ("reviewer", {"chat": {"frontend": "web"}}, {"frontend": "web"}, False))
+    for mode, config, chat_json, want in cases:
+        text = _docker_text(docker, tmp_path, mode, {"profile": mode, "profile_version": 2, **config},
+                            chat_json)
+        assert (backup in "\n".join(_jobs(text))) is want, (mode, config, chat_json)
+
+
+def test_both_installers_write_one_table():
+    """setup.sh and the Docker schedule take every fixed line from
+    install_plan.py: neither file holds a schedule of its own."""
+    setup = (ROOT / "scripts/install/setup.sh").read_text()
+    docker = (ROOT / "deploy" / "docker" / "crontab.py").read_text()
+    for job in ("ledger_sync.py check", "calendar_reconciler.py --apply", "quiet_hours.py flush",
+                "run-agent.sh intake-check", "style_analysis.py run", "webchat-backup.sh >>"):
+        assert job not in setup and job not in docker, job
+    assert "install_plan.py\" cron" in setup and "install_plan.wanted_jobs(" in docker
 
 
 def test_a_rerun_replaces_a_closure_labels_line_added_by_hand(tmp_path):
@@ -638,3 +679,55 @@ def test_acknowledged_records_the_notice_date_once(tmp_path):
     assert "Profile already recorded" in r.stdout
     assert json.loads(cfg.read_text())["acknowledged"]["responsibility"] == "2026-01-02"
 
+
+
+SLACK_REQS = "slack-bolt>=1.30.0\nslack-sdk>=3.48.0\n"
+
+
+def _pip_installs(log: Path) -> list[str]:
+    return [ln for ln in log.read_text().splitlines() if ln.startswith("-m pip install")] \
+        if log.exists() else []
+
+
+@pytest.mark.parametrize("profile, config, chat_json, slack", [
+    # a new install: no ea-config.json yet, so the template's web chat
+    ("assistant", None, None, False),
+    # the owner's install: the web chat, with or without the seed step's file
+    ("collaborator", {"chat": {"frontend": "web"}}, None, False),
+    ("collaborator", {"chat": {"frontend": "slack"}}, {"frontend": "web", "web": {}}, False),
+    # a Slack install, by its config before the seed and by the owner's file after it
+    ("assistant", {"chat": {"frontend": "slack"}}, None, True),
+    ("collaborator", {"chat": {"frontend": "web"}}, {"frontend": "slack"}, True),
+    # an older Slack install whose file has no chat block
+    ("assistant", {"profile": "assistant", "profile_version": 2}, None, True),
+    # no chat at all
+    ("reviewer", {"chat": {"frontend": "slack"}}, {"frontend": "slack"}, False),
+])
+def test_setup_installs_slacks_packages_only_where_the_chat_runs_on_slack(
+        tmp_path, profile, config, chat_json, slack):
+    """Every run installs requirements.txt; a chat mode whose chat runs on
+    Slack also gets requirements-slack.txt. The run after a switch to Slack
+    (setup's re-run in docs/INSTALL.md "Upgrade", and the root step's cron
+    step) adds the Slack packages; no run removes a package, so the web
+    chat install that has them keeps them."""
+    repo = _checkout(tmp_path)
+    (repo / "requirements.txt").write_text("requests>=2\n")
+    (repo / "requirements-slack.txt").write_text(SLACK_REQS)
+    (repo / "config" / "ea-config.json").write_text(json.dumps({"chat": {"frontend": "web"}}))
+    home = tmp_path / "home"
+    if config is not None:
+        (home / ".ea" / "config").mkdir(parents=True)
+        (home / ".ea" / "config" / "ea-config.json").write_text(json.dumps(config))
+    if chat_json is not None:
+        priv = home / ".ea-private"
+        priv.mkdir(parents=True, mode=0o700)
+        (priv / "chat.json").write_text(json.dumps(chat_json))
+        (priv / "chat.json").chmod(0o600)
+    log = tmp_path / "pip.log"
+    _, _, r = _run_setup(tmp_path, _live_tree(tmp_path), answer="n", profile=profile, pip_log=log)
+    [call] = _pip_installs(log)
+    args = call.split()
+    assert args[args.index("-r") + 1] == f"{repo}/requirements.txt", call
+    assert ("requirements-slack.txt" in call) is slack, call
+    assert ("Slack's packages too" in r.stdout) is slack
+    assert "uninstall" not in log.read_text()

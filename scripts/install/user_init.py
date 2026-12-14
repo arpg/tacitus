@@ -44,6 +44,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import install_plan  # noqa: E402
 import owner_steps  # noqa: E402
 import product_name  # noqa: E402
 import setup_questions as Q  # noqa: E402
@@ -1582,6 +1583,11 @@ def phase_chat(ctx: dict) -> dict:
     write_chat(values, ctx)
     if values.get("chat-platform"):
         ctx["chat"] = values["chat-platform"]
+    if values.get("chat-platform") == "slack":
+        # Slack's two packages are not in requirements.txt (a web chat
+        # install never imports them): install them now, so the bot the
+        # root step starts finds them. Nothing happens when they are there.
+        install_plan.ensure_slack()
     return values
 
 
@@ -2055,6 +2061,8 @@ def main():
     block = chat_block(args.chat, args.web_host, args.web_login)
     if block:
         write_chat_config(block)
+    if args.chat == "slack":
+        install_plan.ensure_slack()
 
     # Style-only mode
     if args.out is not None and not (args.style_only or args.phase == "tone"):

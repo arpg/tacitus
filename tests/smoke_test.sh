@@ -26,13 +26,24 @@ echo ""
 
 # ---- Python imports ----
 echo "Python imports:"
-for mod in msal requests google.oauth2.credentials googleapiclient.discovery slack_bolt; do
+for mod in msal requests google.oauth2.credentials googleapiclient.discovery; do
     if python3 -c "import $mod" 2>/dev/null; then
         green "$mod"
     else
         red "$mod (pip install -r requirements.txt)"
     fi
 done
+# Slack's client only where the chat runs on Slack (scripts/install/install_plan.py).
+SLACK_REQ="$(python3 "$SCRIPT_DIR/scripts/install/install_plan.py" requirements \
+    --config "$EA_DIR/config/ea-config.json" --private-dir "${EA_PRIVATE_DIR:-$HOME/.ea-private}" 2>/dev/null \
+    | grep -F requirements-slack.txt || true)"
+if [[ -z "$SLACK_REQ" ]]; then
+    skip "slack_bolt (the chat does not run on Slack)"
+elif python3 -c "import slack_bolt" 2>/dev/null; then
+    green "slack_bolt"
+else
+    red "slack_bolt (pip install -r requirements-slack.txt)"
+fi
 
 echo ""
 echo "Internal modules:"
