@@ -4856,6 +4856,18 @@ the 2026-09-02 briefing. `scrub_closures` also reads `outlook_archive`,
 because archiving a conversation moves the user's own sent copy out of Sent
 Items and a folder-scoped Sent view therefore hides finished threads.
 
+A row no signal reaches gets one fact from the same sent mail: the user's
+later messages to its people in another conversation
+(`ledger.wrote_elsewhere`, metadata `elsewhere`). It is no signal: on one
+mailbox over six weeks such a message answered the row 18 times and was
+followed by the user's own reply in the row's thread 25 times. The ranking,
+Home, the reply queue and the briefings say it instead of "reply owed";
+`draft_gate` rule 8 offers the row rather than drafting it; a drafting
+turn's item block names those threads and says to read them first; the
+nightly reconcile reads them beside the row's own, and its `done` there is
+`llm:reconcile-elsewhere`, a proposal until the hill climb earns it the
+quiet tier.
+
 Two more layers sit around the scrubber since 2026-09-02, both from the user's
 "are these really open?" request. **The pre-send audit**
 (`preprocessor/open_claims_audit.py`) runs inside run-agent.sh after a

@@ -2478,6 +2478,46 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
             except Exception as e:
                 out["errors"] += 1
                 print(f"mail_privacy.sync_briefs: write {row.get('id')}: {str(e)[:120]}", file=sys.stderr)
+    # The other threads a row's people got the owner's later mail in
+    # (ledger.elsewhere): his messages there get records too, so the
+    # nightly reconcile can read the row and those threads as one. No row
+    # holds those threads, so no brief is written for them.
+    mine = {(r.get("conversation_id") or "").strip() for r in rows}
+    for conv, at in sorted(_elsewhere_convs(rows, ledger_mod).items()):
+        if conv in mine:
+            continue
+        if out["fetched"] >= cap:
+            break
+        recs = index["by_conv"].get(conv) or []
+        have = max((str(r.get("received") or "") for r in recs if r.get("own")), default="")
+        if have and have >= at:
+            continue    # his newest message there has its record
+        try:
+            graph = graph or _default_graph()
+            msgs, _trunc = graph.get_conversation_messages(conv, top=50)
+            out["fetched"] += 1
+            own_new = [m for m in msgs if not m.get("isDraft") and _addr(m.get("from")) in user
+                       and (index["by_key"].get(message_key(m)) or {}).get("status") != "ok"]
+            if own_new:
+                _inline_records(own_new, graph=graph, cfg=cfg, chat=chat, user=user)
+                out["own_extracted"] += len(own_new)
+                index = load_index()
+        except Exception as e:
+            out["errors"] += 1
+            print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
+    return out
+
+
+def _elsewhere_convs(rows: list[dict], ledger_mod) -> dict[str, str]:
+    """{conversation: the newest of the owner's messages there a record
+    names} for the open rows' `elsewhere` records."""
+    out: dict[str, str] = {}
+    for row in rows:
+        rec = ledger_mod.elsewhere(row) if isinstance(row, dict) else None
+        last = (rec or {}).get("last") if isinstance((rec or {}).get("last"), dict) else {}
+        for c in (rec or {}).get("conversation_ids") or []:
+            if c:
+                out[str(c)] = max(out.get(str(c), ""), str(last.get(c) or rec.get("at") or ""))
     return out
 
 

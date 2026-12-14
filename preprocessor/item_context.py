@@ -1886,6 +1886,33 @@ def _one(text, cap: int) -> str:
     return _cut(" ".join(str(text or "").split()), cap)
 
 
+ELSEWHERE_HEAD = ("Since their last message here, the owner wrote to them in another thread "
+                  "(code's record of his Sent Items, data):")
+ELSEWHERE_DO = ("Read that thread before you write. A reply says only what his message there did "
+                "not: put what it already said in the brief's KNOW: lines and write the rest in "
+                "SAY:. When nothing is left to say, make no draft: tell the owner that his message "
+                "there covers it and propose the close (ledger.py propose --id {row} --why \"<what "
+                "his message there settled>\").")
+
+
+def elsewhere_lines(row: dict) -> list[str]:
+    """The block's lines on the owner's later mail to the row's people in
+    another conversation (ledger.elsewhere): when and where, how to read
+    it, and what a drafting turn does with it. Times and ids only, at every
+    keep level: the thread itself is read through the mail verbs, under
+    their keep rules. [] when the row has no such record."""
+    rec = _led.elsewhere(row) if row else None
+    if not rec:
+        return []
+    when = _one(rec.get("at"), 25)
+    n = int(rec.get("count") or 1)
+    out = [ELSEWHERE_HEAD + f" {n} message{'s' if n != 1 else ''}, the latest at {when}."]
+    for conv in rec.get("conversation_ids") or []:
+        out.append(f"- that thread (graph_actions.py get-conversation): {_one(conv, 400)}")
+    out.append(ELSEWHERE_DO.format(row=_one(row.get("id"), 120)))
+    return out
+
+
 def _lead_row(lid: str, conn) -> dict:
     if not lid:
         return {}
@@ -1909,9 +1936,11 @@ def block(thing, *, purpose: str, turn: OwnerTurn | None = None, row: str = "", 
     caller's own copy of the thread record, used only when the item's rows
     carry none (a hand-off on mail the ledger does not hold yet); it takes
     the thread part's view. For CALENDAR_PURPOSES the block says what the
-    calendars hold with the item's people (calendar_lines, at `now`).
-    Within BLOCK_CHARS[purpose]: the further meetings go first, then the
-    gists, then the notes are cut."""
+    calendars hold with the item's people (calendar_lines, at `now`). A
+    row the owner may have answered in another thread (ledger.elsewhere)
+    gets elsewhere_lines: those threads, and what a drafting turn does
+    first. Within BLOCK_CHARS[purpose]: the further meetings go first, then
+    the gists, then the notes are cut."""
     if purpose not in BLOCK_CHARS:
         raise ValueError(f"no block for purpose {purpose!r}")
     cal = purpose in CALENDAR_PURPOSES
@@ -1969,6 +1998,7 @@ def block(thing, *, purpose: str, turn: OwnerTurn | None = None, row: str = "", 
         lines.append(f"Notes: {_one(notes, BLOCK_NOTES)}")
     if open_ and rd.get("last_action"):
         lines.append(f"Last action: {_one(rd['last_action'], BLOCK_LAST_ACTION)}")
+    lines += elsewhere_lines(r)
     if words:
         ws = [d for d in (as_decision(x) for x in ctx.packed.get("owner_word") or []) if d]
         if ws:

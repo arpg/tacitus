@@ -782,7 +782,13 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
         if owed is not None:
             stale = owed
         score += min(stale * 2, 20)
-        if owed is not None and owed >= ask_days:
+        # He wrote to these people in another thread since their message
+        # (ledger.elsewhere): the reply may be done there, so the row is
+        # not called a reply owed and gets no ladder credit.
+        there = _ledger_mod.elsewhere(ob) if owed is not None else None
+        if there:
+            reasons.append(f"reply owed? {_ledger_mod.elsewhere_note(there, _user_zone())}")
+        elif owed is not None and owed >= ask_days:
             score += 15; reasons.append(f"reply owed for {owed}d")
         elif stale >= 5:
             reasons.append(f"open {stale}d without action")
