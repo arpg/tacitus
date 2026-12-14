@@ -387,6 +387,13 @@ def get_events(
         LAST_FETCH_ERRORS.append({"account": email,
                                   "error": f"HTTP {status} {reason}"[:120]})
         return []
+    except Exception as e:
+        # A failure below HTTP (a time-out, a name that does not resolve, a
+        # reset connection) leaves the calendar unread; the run goes on.
+        print(f"Google Calendar read failed: {type(e).__name__}", file=sys.stderr)
+        LAST_FETCH_ERRORS.append({"account": email,
+                                  "error": f"{type(e).__name__}: {e}"[:120]})
+        return []
 
 
 def get_all_events(

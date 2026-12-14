@@ -332,6 +332,94 @@ def test_the_token_loader_says_what_its_working_hours_rest_on():
         gcal.LAST_FETCH_ERRORS.clear()
 
 
+def _raising_service(exc):
+    class _Req:
+        def execute(self):
+            raise exc
+
+    class _Events:
+        def list(self, **kw):
+            return _Req()
+
+    class _Svc:
+        def events(self):
+            return _Events()
+
+    return _Svc()
+
+
+def test_a_network_error_reading_a_google_calendar_marks_it_unread():
+    """A failure below HTTP leaves one journal line and the run goes on."""
+    orig_accounts = gcal._get_google_accounts
+    orig_build = gcal._build_service
+    orig_ea = gcal._ea_managed_source
+    gcal._get_google_accounts = lambda: [{"email": "pat@example.com"}]
+    gcal._build_service = lambda email: _raising_service(TimeoutError("timed out"))
+    gcal._ea_managed_source = lambda: None
+    try:
+        assert gcal.get_all_events(days_ahead=1) == []
+        assert gcal.LAST_FETCH_ERRORS == [
+            {"account": "pat@example.com", "error": "TimeoutError: timed out"}]
+    finally:
+        gcal._get_google_accounts = orig_accounts
+        gcal._build_service = orig_build
+        gcal._ea_managed_source = orig_ea
+        gcal.LAST_FETCH_ERRORS.clear()
+
+
+def test_a_network_error_reading_the_ea_managed_calendar_says_it_was_not_read():
+    from datetime import date
+    orig_ea = gcal._ea_managed_source
+    orig_build = gcal._build_service
+    orig_canned = sched_engine._canned
+    sched_engine._canned = lambda: None
+    day = date(2030, 3, 4)
+    try:
+        gcal.LAST_FETCH_ERRORS.clear()
+        gcal._ea_managed_source = lambda: {"email": "jo@example.com",
+                                           "calendar_id": "ea-id@example.com"}
+        gcal._build_service = lambda email: _raising_service(OSError("connection reset"))
+        got = sched_engine._load_token_constraints(day, day)
+        assert (got["read"], got["has_wh"]) == (False, False)
+    finally:
+        gcal._ea_managed_source = orig_ea
+        gcal._build_service = orig_build
+        sched_engine._canned = orig_canned
+        gcal.LAST_FETCH_ERRORS.clear()
+
+
+def test_a_network_error_reaches_the_status_light_record():
+    import calendar_reads
+    import status_light
+    orig_accounts = gcal._get_google_accounts
+    orig_build = gcal._build_service
+    orig_ea = gcal._ea_managed_source
+    orig_tokens = sched_engine._load_token_constraints
+    orig_private = os.environ.get("EA_PRIVATE_DIR")
+    private = Path(tempfile.mkdtemp(prefix="ea-test-calreads-"))
+    os.environ["EA_PRIVATE_DIR"] = str(private)
+    gcal._get_google_accounts = lambda: [{"email": "pat@example.com"}]
+    gcal._build_service = lambda email: _raising_service(TimeoutError("timed out"))
+    gcal._ea_managed_source = lambda: None
+    sched_engine._load_token_constraints = _wh_tokens
+    try:
+        preprocess.compute_merged_availability([])
+        [c] = status_light.src_calendars(status_light.Ctx(
+            now=0, private=private, logs=private, sentinel_dir=private,
+            boundary_file=private / "x", ea=private, live=private))
+        assert c.title == "A calendar cannot be read"
+    finally:
+        gcal._get_google_accounts = orig_accounts
+        gcal._build_service = orig_build
+        gcal._ea_managed_source = orig_ea
+        sched_engine._load_token_constraints = orig_tokens
+        gcal.LAST_FETCH_ERRORS.clear()
+        if orig_private is None:
+            os.environ.pop("EA_PRIVATE_DIR", None)
+        else:
+            os.environ["EA_PRIVATE_DIR"] = orig_private
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0
