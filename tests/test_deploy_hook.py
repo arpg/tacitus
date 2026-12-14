@@ -216,6 +216,87 @@ def test_the_deploy_restarts_the_gateway_from_the_runtime_change_list():
     assert hook.index("restart_tool_gateway() {") < call
 
 
+# The wall's failure summary: whatever way a run ends, the lines under the
+# banner name each failed file with its tests, or say that the run was cut off
+# or died, and name the one log that holds the whole output.
+def _wall_summary(output: str, rc: int, limit: int = 900) -> tuple[str, Path]:
+    base = Path(tempfile.mkdtemp(prefix="deploy-wall-")).resolve()
+    log = base / "wall.log"
+    log.write_bytes(output.encode())
+    fn = re.search(r"^wall_failure_summary\(\) \{\n.*?^\}\n", HOOK.read_text(), re.M | re.S)
+    assert fn, "wall_failure_summary not found in the hook"
+    script = fn.group(0) + f'wall_failure_summary "{log}" {rc} {limit}\n'
+    path = host_tools.toolbox(base, {}, ("grep", "head", "tail"))
+    r = subprocess.run([host_tools.host_tool("bash"), "-c", script], capture_output=True,
+                       text=True, env={"PATH": path}, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout, log
+
+
+ONE_FAILED = """  browser files, 4 at a time, beside 500 other files
+  ✅ test_alpha.py                          12 passed  (3 s)
+  ❌ test_beta.py                           2 failed, 9 passed  (8 s)
+      ❌ tests/test_beta.py::test_one
+      ❌ tests/test_beta.py::test_two
+      output: /tmp/tacitus-wall-1000/test_beta.4242.log
+
+  wall: 522/523 files clean in 140 s
+"""
+
+
+def test_a_failed_file_is_named_with_its_tests_and_the_log():
+    out, log = _wall_summary(ONE_FAILED, 1)
+    assert "[tests]     ❌ test_beta.py" in out and "test_beta.py::test_one" in out, out
+    assert "test_beta.py::test_two" in out and "wall: 522/523 files clean" in out, out
+    assert "test_alpha.py" not in out and "no failed file is named" not in out, out
+    assert out.rstrip().endswith(f"full output: {log}"), out
+
+
+def test_a_file_that_timed_out_is_named():
+    text = ("  ❌ test_slow.py                           TIMEOUT after 240s  (240 s)\n"
+            "      output: /tmp/tacitus-wall-1000/test_slow.7.log\n\n"
+            "  wall: 522/523 files clean in 260 s\n")
+    out, _ = _wall_summary(text, 1)
+    assert "test_slow.py" in out and "TIMEOUT after 240s" in out, out
+
+
+def test_a_wall_cut_off_by_the_timeout_says_so_and_still_names_the_failed_files():
+    text = "  ✅ test_alpha.py   3 passed  (1 s)\n  ❌ test_beta.py   1 failed  (2 s)\n      ❌ tests/test_beta.py::test_x\n"
+    out, _ = _wall_summary(text, 124)
+    assert "cut off after 900 s" in out and "test_beta.py::test_x" in out, out
+    assert "no failed file is named" not in out, out
+    # Cut off before any file failed: the tail shows how far it got.
+    out, _ = _wall_summary("  ✅ test_alpha.py   3 passed  (1 s)\n", 124)
+    assert "cut off after 900 s" in out and "no failed file is named" in out, out
+    assert "test_alpha.py" in out, out
+
+
+def test_a_runner_that_died_says_so_and_shows_the_end_of_its_output():
+    text = "Traceback (most recent call last):\n  File \"run_wall.py\", line 9\nOSError: out of file handles\n"
+    out, log = _wall_summary(text, 1)
+    assert "stopped (exit 1) before it printed a summary" in out, out
+    assert "OSError: out of file handles" in out and f"full output: {log}" in out, out
+
+
+def test_a_failure_with_a_summary_and_no_file_shows_the_tail():
+    out, _ = _wall_summary("  wall: 510/523 files clean in 99 s\n", 1)
+    assert "wall: 510/523 files clean" in out and "no failed file is named" in out, out
+
+
+def test_output_with_stray_bytes_still_names_the_failed_file():
+    out, _ = _wall_summary("\x00\x01 noise\n  ❌ test_beta.py   1 failed  (2 s)\n  wall: 1/2 files clean in 3 s\n", 1)
+    assert "test_beta.py" in out and "Binary file" not in out, out
+
+
+def test_the_hook_keeps_the_wall_output_in_one_log_and_reports_its_exit_code():
+    hook = HOOK.read_text()
+    run = hook.index("run_wall.py\" >\"$WALL_LOG\" 2>&1")
+    assert "WALL_RC=$?" in hook[run:run + 60]
+    assert 'wall_failure_summary "$WALL_LOG" "$WALL_RC" 900' in hook
+    assert hook.index("wall_failure_summary() {") < run
+    assert "WALL_OUT" not in hook
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0
