@@ -1136,3 +1136,96 @@ def test_a_ledger_write_loads_no_hook_module_that_has_no_hook(monkeypatch):
     src = (REPO / "preprocessor" / "home_deeper.py").read_text()
     ledger._row_written("task-z9", created=True)
     assert ("home_deeper" in sys.modules) == ("def row_written(" in src)
+
+
+# ── For my commute ──────────────────────────────────────────────────
+
+class FakeCommute:
+    def __init__(self):
+        self.marks: dict = {}
+
+    def mark(self, key, by="owner"):
+        self.marks[key] = by
+
+    def unmark(self, key):
+        return self.marks.pop(key, None) is not None
+
+    def is_marked(self, key):
+        return key in self.marks
+
+
+@pytest.fixture
+def commute(monkeypatch):
+    fake = FakeCommute()
+    monkeypatch.setattr(I, "_commute_mod", lambda: fake)
+    return fake
+
+
+def commute_home(on=True):
+    def make(tz):
+        src = F.sources()
+        src.commute_on = on
+        return src
+    return home(src=make)
+
+
+def test_for_my_commute_shows_on_the_opened_item_only_with_the_switch_on(commute):
+    for on in (True, False):
+        src = F.sources()
+        src.commute_on = on
+        for ref in ("reply:response-r2", "item:task-s2"):
+            it = I.item(src, ref)
+            assert (I.COMMUTE in it["choices"]) is on
+            assert I.COMMUTE not in (it.get("acts") or [])      # never on the folded row
+    src = F.sources()
+    assert I.COMMUTE not in I.item(src, "reply:response-r2")["choices"]  # the default is off
+
+
+def test_the_other_choices_are_the_same_with_the_commute_on_or_off(commute):
+    off, on = F.sources(), F.sources()
+    on.commute_on = True
+    for ref in ("reply:response-r2", "reply:response-r1", "item:task-s2"):
+        a, b = I.item(off, ref), I.item(on, ref)
+        assert [c for c in b["choices"] if c["id"] != "commute"] == a["choices"]
+        assert b.get("acts") == a.get("acts") and b["version"] == a["version"]
+
+
+def test_the_choice_waits_out_the_undo_then_marks_the_item_by_its_registry_key(commute):
+    _fe, h, _bot, clock = commute_home()
+    out, _a = h.act("item:task-s2", "commute")
+    assert out["ok"] and out["said"] == I.COMMUTE_SAID and out["undo"]
+    assert commute.marks == {}                                  # nothing yet
+    clock[0] += I.UNDO_S
+    (got,) = h.acts.commit_due()
+    assert got["ok"] and list(commute.marks.values()) == ["owner"]
+    (key,) = commute.marks
+    assert key.split(":")[0] in ("row", "conv", "case")
+
+
+def test_undo_inside_the_window_marks_nothing(commute):
+    _fe, h, _bot, clock = commute_home()
+    out, _a = h.act("item:task-s2", "commute")
+    assert h.undo(out["undo"])["ok"]
+    clock[0] += I.UNDO_S * 2
+    assert h.acts.commit_due() == [] and commute.marks == {}
+
+
+def test_a_marked_item_offers_the_way_off_and_that_clears_the_mark(commute):
+    _fe, h, _bot, clock = commute_home()
+    h.act("item:task-s2", "commute")
+    clock[0] += I.UNDO_S
+    h.acts.commit_due()
+    src = h.sources()
+    it = I.item(src, "item:task-s2")
+    assert I.UNCOMMUTE in it["choices"] and I.COMMUTE not in it["choices"]
+    out, _a = h.act("item:task-s2", "uncommute")
+    assert out["said"] == I.UNCOMMUTE_SAID
+    clock[0] += I.UNDO_S
+    h.acts.commit_due()
+    assert commute.marks == {}
+
+
+def test_the_choice_is_refused_with_the_switch_off(commute):
+    _fe, h, _bot, _clock = commute_home(on=False)
+    out, _a = h.act("item:task-s2", "commute")
+    assert out["ok"] is False and commute.marks == {}

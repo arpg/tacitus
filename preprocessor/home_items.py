@@ -173,7 +173,7 @@ THREAD_KEYS = ("latest", "last_inbound", "last_from_user", "message_count", "nee
                "scheduling", "subject")
 ROW_KEYS = ("status", "type", "deadline", "snooze_until", "follow_up_after", "description",
             "last_action", "closes_on", "from_name", "from_email", "notes")
-DEFERRED = ("done", "not_needed", "later", "waiting", "not_now")
+DEFERRED = ("done", "not_needed", "later", "waiting", "not_now", "commute", "uncommute")
 # The choices whose words the work record keeps with the choice (his note,
 # his words for a draft, his answer).
 WORDED = ("say", "answer", "note")
@@ -233,6 +233,13 @@ NOTE = {"id": "note", "label": f"Tell {_brand.assistant()}", "style": "primary"}
 # once (Hooks.room); Not now waits for its Undo, then Home asks no more.
 OPEN_ROOM = {"id": "room", "label": "Open a room", "style": "primary"}
 NOT_NOW = {"id": "not_now", "label": "Not now"}
+# The commute's mark on an opened item (commute.mark): it leads the next
+# commute's batch. Offered, never applied; Home's order does not change.
+COMMUTE = {"id": "commute", "label": "For my commute"}
+UNCOMMUTE = {"id": "uncommute", "label": "Not for my commute"}
+COMMUTE_KINDS = ("reply", "question", "item", "letter", "case")
+COMMUTE_SAID = "On your next commute."
+UNCOMMUTE_SAID = "Off your next commute."
 NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project again."
 ROOM_FAILED = f"{_brand.assistant()} could not open the room. Try again in a minute."
 
@@ -1303,7 +1310,46 @@ def row_acts(src, hit: dict) -> list[dict]:
         return []
 
 
+def commute_key(f: Found) -> str:
+    """The item's key as the item registry spells it (commute.mark takes it)."""
+    if __package__:
+        from . import item_registry as reg
+    else:
+        import item_registry as reg
+    return reg.key_of(case=str(f.item.get("_case") or ""), conv=f.conv, row=f.lid)
+
+
+def _commute_mod():
+    if __package__:
+        from . import commute as mod
+    else:
+        import commute as mod
+    return mod
+
+
+def commute_choice(f: Found, src) -> list[dict]:
+    """The commute's choice on an opened item, with Home's `commute` switch
+    on: For my commute, or once marked, Not for my commute. [] otherwise."""
+    if not getattr(src, "commute_on", False) or f.item.get("kind") not in COMMUTE_KINDS:
+        return []
+    key = commute_key(f)
+    if not key:
+        return []
+    try:
+        marked = _commute_mod().is_marked(key)
+    except Exception as e:
+        log.debug("home: the commute mark could not be read: %s", e)
+        return []
+    return [dict(UNCOMMUTE if marked else COMMUTE)]
+
+
 def choices(f: Found, src) -> list[dict]:
+    """The code-built choices, in their order, then the commute's."""
+    got = _choices(f, src)
+    return got + commute_choice(f, src)
+
+
+def _choices(f: Found, src) -> list[dict]:
     """The code-built choices, in their order; the deeper briefing's steps
     go after them. With a note (noting) no choice starts a turn: Draft,
     Draft with my words, an answer and Ask are the note's."""
@@ -2310,6 +2356,8 @@ class Acts:
             rec["said"] = "No reply needed. It is off your list."
         elif choice == "not_now":
             rec["said"] = NOT_NOW_SAID
+        elif choice in ("commute", "uncommute"):
+            rec["said"] = COMMUTE_SAID if choice == "commute" else UNCOMMUTE_SAID
         else:
             rec["proposal"] = isinstance((f.row or {}).get("close_proposal"), dict)
             rec["said"] = "Done. It is off your list."
@@ -2372,6 +2420,26 @@ class Acts:
         self.home.changed()
         return out
 
+    def _commit_commute(self, op: str, f: Found | None, ref: str, rec: dict) -> dict:
+        """The commute's mark, written once the Undo window has passed. An
+        item that left Home before the write is left alone."""
+        if f is None or version(f) != rec.get("version"):
+            log.info("home: %s on %s not written: it left Home or changed", op, ref)
+            return {"op": op, "id": ref, "ok": False, "why": "gone"}
+        key = commute_key(f)
+        try:
+            cm = _commute_mod()
+            if op == "commute":
+                cm.mark(key, by="owner")
+            else:
+                cm.unmark(key)
+            ok = True
+        except Exception as e:
+            log.warning("home: %s on %s failed: %s", op, ref, e)
+            ok = False
+        log.info("home: %s on %s written: %s", op, ref, "ok" if ok else "refused")
+        return {"op": op, "id": ref, "ok": ok}
+
     def _commit(self, rec: dict) -> dict:
         op, lid, ref = rec.get("op"), str(rec.get("lid") or ""), str(rec.get("ref") or "")
         try:
@@ -2380,6 +2448,8 @@ class Acts:
         except Exception as e:
             log.warning("home: %s on %s not written: the item could not be read: %s", op, lid, e)
             return {"op": op, "id": lid, "ok": False, "why": "unread"}
+        if op in ("commute", "uncommute"):
+            return self._commit_commute(op, f, ref, rec)
         talk = rec.get("kind") == "conversation"
         room = rec.get("kind") == "room"
         if f is None or (not (talk or room) and (not _open_row(f) or f.lid != lid)):
