@@ -119,6 +119,7 @@ function useBrand(b, keep = true) {
   B.manifest = b.manifest === BRAND_MANIFEST ? BRAND_MANIFEST : '';
   if (keep) { // the engine's own names keep nothing
     try { if (NAMES.some((k) => B[k] !== ENGINE)) localStorage.setItem(BRAND_KEY, JSON.stringify(B)); else localStorage.removeItem(BRAND_KEY); } catch { /* read from /api/me at each start */ }
+    navigator.serviceWorker?.ready.then((r) => r.active?.postMessage({ product: B.product })); // for the worker's own words (bundle.js)
   }
   drawBrand();
 }
@@ -215,6 +216,7 @@ const HOST_GONE_MS = 8000;
 // page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
 // before the owner flipped a switch never turns it back. <html data-calls> counts the calls on their way.
 const PATHS = new Map(), onWay = (d) => { document.documentElement.dataset.calls = String((onWay.n += d)); };
+const STOPPED = new Promise(() => {}); // an answer that lands after halt: it settles nothing, so no handler runs on a page with no panes
 onWay.n = 0;
 async function call(method, path, body) {
   const n = (call.n = (call.n || 0) + 1), p = request(method, path, body), read = method === 'GET';
@@ -223,12 +225,13 @@ async function call(method, path, body) {
   const kinds = /^\/settings\//.test(path) ? (read ? ['read', 'save'] : ['save']) : read ? ['read'] : [];
   onWay(1);
   try {
-    let got = await p;
+    let got;
+    try { got = await p; } catch (e) { if (S.halted) return STOPPED; throw e; }
     for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
       seen = q.n;
       try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
     }
-    return got;
+    return S.halted ? STOPPED : got; // the app stopped on a notice meanwhile: nothing is left to draw it in
   } finally { onWay(-1); if (--at.open === 0) PATHS.delete(path); }
 }
 
@@ -1248,7 +1251,7 @@ const giveRow = () => (S.giveRow ||= $('give'));
 const WIDE = matchMedia('(min-width: 900px)');
 // Today is a pane beside chat on a wide screen and on a phone on its side (body.side); else a tray chat pulls up.
 const docked = () => WIDE.matches || document.body.classList.contains('side');
-const talkShown = () => !$('today-tray').open && !S.item;
+const talkShown = () => !S.halted && !$('today-tray').open && !S.item; // a stopped app shows neither (halt)
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
 const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
@@ -1571,7 +1574,7 @@ const VISIT_MS = 30 * 60000; // back after this long: Today is read again
 const FOLD_AT = 10; // a screen of rows or so; a longer list folds behind "Show N more", in the same order
 Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', named: null, listAll: false, rowMenu: '' });
 const homeOn = () => Boolean(S.me && S.me.home);
-const todayVisible = () => homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
+const todayVisible = () => !S.halted && homeOn() && ($('today-tray').open || docked() && !document.body.classList.contains('talk-full'));
 
 function placeToday() {
   const tray = $('today-tray'), pane = $('threads'), install = $('install');
@@ -1664,10 +1667,10 @@ function newTopic(text = '', pick = [text.length, text.length]) {
 }
 const askAbout = (text) => newTopic(text);
 
-const svgEl = (tag, attrs) => {
+const svgEl = (tag, attrs, ...kids) => {
   const el = document.createElementNS($('search-open').querySelector('svg').namespaceURI, tag);
   Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
-  return el;
+  el.append(...kids); return el;
 };
 // A row of Today (docs/webchat.md, Today): its title on one line, and under it the plain reason it sits where it does
 // (or what a send did and what still waits), its project's colour and Working; its edge by urgency. A tap opens it in
@@ -1710,11 +1713,16 @@ const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric',
 const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('hid', !e.isIntersecting))) : null;
 const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift: '0 0 640 40', low: '0 -16 640 56' };
 // Each layer twice more on each side for a wide window (sky.css), the nearer copy mirrored, so every edge meets its own twin.
+// What makes the place (LANDMARK: in columns 200 to 440 of every scenery) is in the middle copy alone, as past about 2,000 px
+// it would show backwards or twice: the others keep those layers' outer columns (OUTER) and hide a window that lies on it.
 const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
+const LANDMARK = /#(house|gold|door|smoke)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
+const skyMasks = (land, r = (x, width) => svgEl('rect', { x, width, height: 40, fill: '#fff' })) => svgEl('defs', {}, svgEl('mask', { id: 'sky-edge' }, r(0, 200), r(440, 200)),
+  svgEl('mask', { id: 'sky-pane' }, r(200, 240), ...land.filter((x) => LANDMARK.test(x)).map((href) => svgEl('use', { href })), r(0, 200), r(440, 200)));
 function skyScene(head, s) {
   head.classList.add('scene', `sc-${s.look || s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
   ['x', 'h'].forEach((k) => head.style.setProperty(`--${k}`, s[k]));
-  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); (k === 'body' ? [0] : [0, -1, 1, -2, 2]).forEach((i) => [s[k]].flat().forEach((href) => art.append(svgEl('use', { href, ...TILE(i) })))); return h('div', { class: `sc-${k}` }, art); };
+  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }, ...(k === 'land' ? [skyMasks(s.land)] : [])); (k === 'body' ? [0] : [0, -1, 1, -2, 2]).forEach((i) => [s[k]].flat().forEach((href) => art.append(svgEl('use', { href, ...TILE(i), ...(i && k === 'land' ? OUTER(href) : {}) })))); return h('div', { class: `sc-${k}` }, art); };
   head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, h('div', { class: 'h-stage' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer))));
   head.append(h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: 'h-sky', role: s.ask ? null : 'img', 'aria-label': s.say,
     onclick: s.ask ? skyHere : null }, h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null,
@@ -2032,10 +2040,11 @@ const itemBack = () => {
 };
 // Its title, its project in its colour, and where it stands (its kind, how urgent, Working, what a send left open).
 function itemHead(it, x) {
-  const c = projOf(it), word = URGENT[it.urgency], busy = busyOn(it, x || {});
+  // Its reason, as its row says it ("Due tomorrow", "Waiting 4 days"), says Due or Overdue already: no urgency word then.
+  const c = projOf(it), why = (x && x.why) || it.why || '', word = why ? '' : URGENT[it.urgency], busy = busyOn(it, x || {});
   $('item-title').textContent = (x && x.title) || it.title || 'An item';
   $('item-meta').replaceChildren(...[h('span', { class: 'h-label' }, (x && x.label) || it.label || ''),
-    word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
+    why ? h('span', { class: 'h-reason' }, why) : null, word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
     it.project ? h('a', { class: 'req-proj' + (c ? ' room' : ''), href: c ? hashFor(c.id) : null, css: c && c.color ? { '--room-color': c.color } : null }, it.project) : null,
     busy ? h('span', { class: 'sticker st-working' }, 'Working') : null,
     S.itemLeft ? h('span', { class: 'sticker st-done' }, 'Done here') : null].filter(Boolean));
@@ -2154,7 +2163,7 @@ async function deeper(ref) {
 // or the date a choice asks for, the bot's line (and the deeper briefing that came later). Ask is one of the choices. An act Undo
 // can take back: the bot's line and Undo.
 function itemBody(it, o = {}) {
-  const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = shownBrief((x && x.brief) || {}, x || it);
+  const ref = refOf(it), a = S.homeActed.get(ref), x = S.homeCards.get(ref) || (it.brief ? it : null), b = (x && x.brief) || {};
   const held = a && !a.back ? a : x && x.pending && { ...x.pending, end: Date.now() + undoLeft(x.pending.until) };
   if (held) undoTick();
   const m = S.homeIn && S.homeIn.ref === ref && !onRow(x || it, S.homeIn.id) ? S.homeIn : null, step = Boolean(m && m.id.startsWith('step:'));
@@ -2181,14 +2190,6 @@ function itemBody(it, o = {}) {
     h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null) : null];
 }
 const reqPart = (r) => part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff()], reqBody(r));
-// The quick briefing under the item's head says nothing the head says: a reply's or a question's `what` (the head names
-// who and what), how long it waited where the head says Waiting, a due line the head's detail has already.
-const WAIT_LINE = /^(It came in today\.|It has waited \d+ days? for your reply\.)$/;
-function shownBrief(b, x) {
-  const detail = String(x.detail || '').toLowerCase(), due = String(b.due || '').replace(/\.$/, '').toLowerCase();
-  return { ...b, what: ['reply', 'question'].includes(x.kind) ? '' : b.what, due: due && detail.includes(due) ? '' : b.due,
-    standing: /waiting/.test(detail) ? (b.standing || []).filter((t) => !WAIT_LINE.test(t)) : b.standing };
-}
 const part = (name, sig, ...kids) => h('div', { class: `h-${name}`, 'data-part': name, 'data-sig': JSON.stringify(sig) }, ...kids);
 const onRow = (x, id) => (x.acts || []).some((c) => c.id === id);
 const saidLine = (said) => h('p', { class: 'card-note h-note', 'data-part': 'note', 'data-sig': JSON.stringify(said), 'aria-live': 'polite' },

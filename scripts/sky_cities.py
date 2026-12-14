@@ -21,7 +21,10 @@ vote buttons over the first 55 of them, so each city's landmarks stand
 between columns 280 and 415, and its skyline runs across the whole width.
 On a wide window the art repeats, each nearer copy mirrored, so the outer
 columns (below about 200 and above about 440) hold only what reads the
-same mirrored: a range, low buildings, trees, water. Home shows the land
+same mirrored: a range, low buildings, trees, water. The copies show the
+landmark roles (house, gold, door) only outside columns 200 to 440, and
+none of the windows on them there (app.js, LANDMARK), so a landmark
+drawn in another role repeats with the skyline. Home shows the land
 down to about row 21 and fades it from about row 12, so what makes a city
 stands in rows 1 to 16.
 
