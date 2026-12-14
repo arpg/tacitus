@@ -1496,6 +1496,16 @@ rules, and where each is enforced:
   `scripts/owner-io.sh` (as ea-bot). Owner Python state writes use
   `atomic_io` (random temp name, then replace), so a link at the name is
   replaced, never followed.
+- **Old scratch files go as ea-bot.** The daily tidy of `~/.ea/state` and
+  `~/.ea/logs` (`preprocessor/state_tidy.py`, docs/SETUP.md "Old scratch
+  files") removes nothing with the owner's access: the owner's tick starts
+  the sweep as one isolated child (`sudo -n -u ea-bot /usr/bin/python3 -I`),
+  the sweep refuses to run in an owner process, and the owner takes back
+  only its counts, as bounded numbers. It takes only the file classes it
+  names, never through a link. Whether it removes anything is the owner's
+  switch (`~/.ea-private/state-tidy.json`, read through the owner checks);
+  without it the tidy only reports. The closure check's near-miss log,
+  which only owner processes write, lives in the owner-private log folder.
 - **The deploy trusts only the committer's repo.** `/opt/ea-system` is
   built from `git archive` of the committed HEAD. git runs in the lanes'
   copy only after a pinned check that it is a real, committer-owned tree,
