@@ -788,8 +788,10 @@ def test_read_attachment_on_gmail_downloads_by_id_and_reads_here(monkeypatch):
     down = calls[1][1]
     assert down[down.index("--email") + 1] == "pat@example.org"
     assert down[down.index("--attachment-id") + 1] == "ANGjdJ8"
+    # named by its resolved path, which the mediator's delivery accepts
+    # whatever form its root takes (attachment_reads.drop_base)
     assert Path(down[down.index("--output") + 1]).parent.parent == \
-        doc_text.EA_DIR / "state" / mail_actions.READ_DROP
+        Path(os.path.realpath(doc_text.EA_DIR)) / "state" / mail_actions.READ_DROP
     assert _drop_files() == []
 
 
