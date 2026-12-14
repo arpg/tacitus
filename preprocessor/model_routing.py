@@ -299,8 +299,16 @@ def harness_limit(harness: str, pick: int = 0) -> str:
 # row, a refused `@local` tag and a refused `use local` pin say; the
 # floor's name is what model_tiers.resolve carries as `floor`.
 CHAT_FLOORED = ("chat", "scheduling")
-LOCAL_CHAT_NOTE = ("Your own model does not hold up in conversation yet. Chat and meeting scheduling "
-                   "use the hosted provider you select.",
+
+
+def _or(items: list[str]) -> str:
+    """Names a person picks one of: "Claude", "Claude or Codex", "Claude, Codex or Antigravity"."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} or {items[-1]}"
+
+
+LOCAL_CHAT_NOTE = ("Your own model does not hold up in conversation yet. Chat and meeting scheduling use "
+                   + _or([MODEL_NAMES[k] for k in REGISTRY if all(_ea_config.hosted_takes(k, t) for t in CHAT_FLOORED)])
+                   + ", the one you pick.",
                    "Chat floor: chat and scheduling never run on the local model while "
                    "local_chat_ready is false in ea-config.json.")
 LOCAL_CHAT_FLOOR = "local_chat"
@@ -1107,7 +1115,7 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
         if task not in TASKS:
             plain = f"{_brand.product()} has no task named {task!r}."
         elif v not in VALUES:
-            plain = f"{name} takes your own model, a supported hosted provider, or Auto."
+            plain = f"{name} takes your own model, {_or([MODEL_NAMES[k] for k in allowed(task)])}, or Auto."
         elif tech:
             plain = f"{name} always stays on Claude or Codex: {JUDGMENT}."
         elif v == "local" and chat_floor_holds(task):

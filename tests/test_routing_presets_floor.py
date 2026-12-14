@@ -25,7 +25,7 @@ from plain_words import JARGON  # noqa: E402
 import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 NOTE = ("Your own model does not hold up in conversation yet. Chat and meeting scheduling "
-        "use the hosted provider you select.")
+        "use Claude, Codex or Antigravity, the one you pick.")
 EMPTY_KEEP = {"domains": [], "addresses": [], "admissions": False}
 KEEP = {"domains": ["contractor.example.com"], "addresses": [], "admissions": True}
 CHAT_LANES = ("main", "dm", "room", "sched-channel", "proactive")
