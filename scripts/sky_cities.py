@@ -26,13 +26,16 @@ landmark roles (house, gold, door) only outside columns 200 to 440, and
 none of the windows on them there (app.js, LANDMARK), so a landmark
 drawn in another role repeats with the skyline. Home shows the land
 down to about row 21 and fades it from about row 12, so what makes a city
-stands in rows 1 to 16.
+stands in rows 1 to 16. A white landmark (a dome, an obelisk, a shell) is
+white stone (house) with its shaded side and its dark details in the door
+role's two tones, since white alone barely shows on a pale sky; a sprite
+draws one cell by cell.
 
 Mountains close behind a city are one continuous range (crest, range_wall),
 never single peaks: its crest through a few named points, the faces that
 rise to the right lit, the rest in shade, snow under the crest. A lone
-volcano far off (Tokyo's) is one cone with a flat top, clear of the roofs,
-its snow under its outline. ORDER draws the mountains in the mid layer and
+volcano far off (Tokyo's, Seattle's) is one cone with a flat top, clear of
+the roofs, its snow under its outline. ORDER draws the mountains in the mid layer and
 the city in front of them in the far layer's pale tones, so they stand out
 against a pale sky; Los Angeles draws its hills in the near layer's green.
 """
@@ -155,21 +158,6 @@ def hills(L, role, base, amp, period, phase, x0=0, x1=LW, rim=0):
     S.land(tops, rim, L[role])
 
 
-def peaks(L, spec, snow_from, salt):
-    """Far mountains with snow on what is above row snow_from."""
-    tops = [LH] * LW
-    for x in range(LW):
-        t = float(LH)
-        for px, py, s in spec:
-            t = min(t, py + abs(x - px) * s)
-        t += 1 if rnd(x, salt) > .8 else 0
-        tops[x] = max(2, round(t))
-    S.land(tops, 0, L["far"], 30)
-    for x, t in enumerate(tops):
-        for y in range(t, min(snow_from + (1 if rnd(x, salt + 1) > .5 else 0), t + 4)):
-            put(L, "cap", x, y)
-
-
 def crest(points, salt, smooth=()):
     """A range's crest, a row for each column: straight runs between the points (x, row) and out to both
     edges, a cell up or down here and there, except over the (x0, x1) runs in `smooth` (a flat top)."""
@@ -229,17 +217,20 @@ def palm(L, x, base, h):
         put(L, "tree", x + dx, top + dy)
 
 
-def round_tree(L, x, base, h=5):
-    box(L, "tree", x - 2, base - h, 5, h - 2)
-    box(L, "tree", x - 1, base - h - 1, 3, 1)
-    box(L, "tree", x, base - 2, 1, 2, "+")
-
-
 def umbrella_pine(L, x, base, h):
     for y in range(base - h, base):
         put(L, "tree", x, y, "+")
     box(L, "tree", x - 4, base - h - 2, 9, 2)
     box(L, "tree", x - 3, base - h - 3, 7, 1)
+
+
+def sprite(L, art, x0, y0, key):
+    """A drawing with its top left at (x0, y0), one character a cell: key[ch] is its (role, tone); any other
+    character is empty."""
+    for y, row in enumerate(art.strip("\n").split("\n")):
+        for x, ch in enumerate(row):
+            if ch in key:
+                put(L, key[ch][0], x0 + x, y0 + y, key[ch][1])
 
 
 def boat(L, x, y):
@@ -281,44 +272,118 @@ def san_francisco():
     return L
 
 
+# The needle: its spire, the cap, the halo's ring, the deck, the restaurant's glass, the saucer's underside,
+# the legs drawing in to the waist and spreading to the ground on each side of the core. W white, s its shade,
+# d dark.
+NEEDLE = """
+.......d.......
+.......d.......
+......sWs......
+sWWWWWWWWWWWWWs
+.sWWWWWWWWWWWs.
+..ddddddddddd..
+....sWWWWWs....
+.....sWWWs.....
+......sWs......
+......sWs......
+.....s.W.s.....
+.....s.W.s.....
+....s..W..s....
+....s..W..s....
+...s...W...s...
+...s...W...s...
+..s....W....s..
+"""
+
+
 def seattle():
+    """The city from the hill to its north: the volcano's broad cone behind it in the mid layer, snow under its
+    outline; downtown's towers in front in the far layer's pale tones (ORDER), the tallest dark; the needle at
+    the left, standing on its legs; the bay at the right."""
     L = new()
-    peaks(L, [(372, 2, .5)], 10, 21)  # the volcano far behind, white on top
-    skyline(L, 318, 345, 21, 11, 31)
-    skyline(L, 400, LW, 22, 12, 32)
-    skyline(L, 0, 268, 24, 18, 33)
-    water(L, 24, 0, 300, salt=2)
-    ground(L, 25, 300, LW)
-    box(L, "house", 298, 1, 1, 4)  # the needle: its spire, the wide saucer, the slim waist, the legs spread
-    box(L, "house", 290, 5, 17, 2)
-    box(L, "door", 291, 7, 15, 1)
-    taper(L, "house", 298, 8, 15, 5, 1)
-    taper(L, "house", 298, 16, 25, 1, 9)
-    for y in range(17, 25, 2):
-        L["house"].pop((298, y), None)
-    boat(L, 272, 27)
+    fx, peak = 380, 2  # the volcano: a broad top, its slopes steepest under it and easing out, its left flank lit
+    top = {}
+    for y in range(peak, 18):
+        d = y - peak
+        half = 6 + 1.9 * d + .1 * d * d
+        for x in range(round(fx - half), round(fx + half) + 1):
+            top.setdefault(x, y)
+            put(L, "mid", x, y, "+" if x < fx - 4 - d * 1.1 else "#")
+    for x, t in top.items():  # the snow, under the outline, deep on the top and down the glaciers
+        if t > peak + 7:
+            continue
+        low = peak + 4 + (3 if rnd(x // 2, 22) > .55 else 0) + (2 if rnd(x // 3, 23) > .7 else 0) - (t - peak) // 3
+        for y in range(t + 1, low + 1):
+            put(L, "cap", x, y)
+    for x in range(LW):  # the low hills round the city
+        t = round(14.5 + .8 * math.sin(x / 19 + 1.0) + .5 * math.sin(x / 7.3))
+        box(L, "mid", x, t, 1, 18 - t)
+    towers(L, 304, 368, 12, 7, 31, bottom=18)  # downtown, close together; lower blocks on to both sides
+    skyline(L, 0, 304, 16, 12, 33, gap=0, role="far", bottom=18)
+    skyline(L, 368, LW, 16, 13, 32, gap=0, role="far", bottom=18)
+    box(L, "door", 340, 5, 3, 13)  # the tallest tower, dark, stepping out
+    box(L, "door", 338, 7, 7, 11)
+    box(L, "door", 343, 5, 1, 13, "+")
+    box(L, "door", 345, 7, 1, 11, "+")
+    water(L, 18, 400, LW, salt=2)
+    sprite(L, NEEDLE, 285, 1, STONE)
     return L
 
 
+# The great dome from the Mall: the statue on the lantern, the dome lit at the left and shaded at the right,
+# the attic's small windows, the colonnade's columns against the dark behind them, the drum. W white stone, s its
+# shade, d dark.
+DOME = """
+.........s.........
+........WWs........
+........WdW........
+.......WWWss.......
+.....WWWWWWWss.....
+....WWWWWWWWWss....
+...WWWWWWWWWWWss...
+..sWWWWWWWWWWWWss..
+..sWWWWWWWWWWWWss..
+..dWdWdWdWdWdWdWd..
+.WWWWWWWWWWWWWWWss.
+.WdWdWdWdWdWdWdWdW.
+.WdWdWdWdWdWdWdWdW.
+sWWWWWWWWWWWWWWWWss
+"""
+# The memorial at the Mall's west end: its attic, the frieze in shade, the colonnade, the steps.
+MEMORIAL = """
+..sWWWWWWWWWWWWWWWs..
+.sssssssssssssssssss.
+.WdWdWdWdWdWdWdWdWdW.
+.WdWdWdWdWdWdWdWdWdW.
+.WdWdWdWdWdWdWdWdWdW.
+sWWWWWWWWWWWWWWWWWWWs
+"""
+STONE = {"W": ("house", "#"), "s": ("door", "+"), "d": ("door", "#")}
+
+
 def washington():
+    """The Mall: the obelisk, far the tallest, its shaded side to the right; the great dome on its colonnade
+    over the long wings at the right; the memorial's colonnade at the left; the low, even city behind the
+    trees, nothing in it near the obelisk's height."""
     L = new()
-    skyline(L, 0, LW, 22, 17, 41, windows=False)
-    ground(L, 25)
-    taper(L, "house", 297, 1, 2, 1, 3)  # the obelisk
-    box(L, "house", 296, 3, 3, 23)
-    box(L, "house", 322, 20, 56, 6)  # the domed building: wings, a colonnade, the drum, the dome, a lantern
-    box(L, "house", 330, 17, 40, 3)
-    for x in range(323, 377, 2):
-        put(L, "door", x, 22)
-    box(L, "house", 340, 12, 20, 5)
-    for x in range(341, 359, 2):
-        put(L, "door", x, 14)
-        put(L, "door", x, 15)
-    dome(L, "house", 350, 11, 8)
-    box(L, "house", 349, 2, 3, 2)
-    put(L, "house", 350, 1)
-    for x in (282, 288, 312, 388, 396, 404, 414, 430, 250, 262, 440, 452):
-        round_tree(L, x, 26)
+    skyline(L, 0, LW, 15, 13, 41, windows=False, role="far")
+    box(L, "door", 290, 1, 1, 1, "+")  # the obelisk: its point, the shaft
+    box(L, "house", 289, 2, 1, 20)
+    box(L, "door", 290, 2, 1, 20, "+")
+    box(L, "door", 291, 2, 1, 20, "+")
+    cx = 356
+    sprite(L, DOME, cx - 9, 2, STONE)
+    box(L, "house", cx - 34, 16, 69, 6)  # the wings and the portico's pediment
+    box(L, "door", cx + 28, 16, 7, 6, "+")
+    taper(L, "house", cx, 15, 15, 13, 13)
+    for x in range(cx - 33, cx + 34, 2):
+        put(L, "door", x, 17)
+        put(L, "door", x, 18)
+    sprite(L, MEMORIAL, 228, 11, STONE)
+    canopy(L, 0, 226, 15, 168)  # the trees along the Mall, the monuments above them
+    canopy(L, 250, 286, 16, 169)
+    canopy(L, 294, cx - 35, 16, 170)
+    canopy(L, cx + 35, LW, 15, 171)
     return L
 
 
@@ -654,101 +719,212 @@ def tokyo():
     return L
 
 
+def shell(L, tx, ty, base, w):
+    """One of the opera house's shells, its point at (tx, ty) facing right: the back a round curve down to the
+    left, edged in shade where it meets the sky, the mouth's edge falling steeply under the point, in shade."""
+    for y in range(ty, base):
+        t = (y - ty) / max(1, base - 1 - ty)
+        left, right = tx - round(w * (1 - (1 - t) ** 2.2)), tx - round(w * .2 * t * t)
+        for x in range(left, right + 1):
+            shade = x == left or x >= right - (1 if t > .25 else 0)
+            put(L, "door" if shade else "house", x, y, "+" if shade else "#")
+
+
 def sydney():
+    """The harbour from the east: the city's towers behind, the slim tower with its gold turret the tallest;
+    the opera house's white shells in front of them in two rows rising to the right, on their podium; at the
+    right the arch bridge: its two chords and the truss between them, the deck hung from the arch, a granite
+    pylon at each end."""
     L = new()
-    skyline(L, 330, 430, 16, 7, 121)
-    skyline(L, 430, LW, 20, 12, 122)
-    water(L, 19, salt=6)
-    box(L, "house", 280, 23, 44, 2, "+")  # the white shells on their podium
-    for sx, h, w in ((284, 7, 8), (292, 10, 9), (302, 8, 8), (311, 6, 7), (318, 4, 5)):
-        for y in range(23 - h, 23):
-            t = (y - (23 - h)) / h
-            box(L, "house", sx + round(w * (1 - t) * .6), y, max(1, round(w * (.4 + .6 * t))), 1)
-    for x in range(338, 424):  # the arch bridge, its deck and its stone towers
-        m = (x - 381) / 43
-        put(L, "door", x, round(8 + 13 * m * m))
-        put(L, "door", x, round(9 + 13 * m * m))
-        if x % 4 == 0:
-            for y in range(round(10 + 13 * m * m), 18):
+    towers(L, 200, 282, 10, 4, 121, bottom=17)  # the city's towers, close together, lower behind the shells
+    skyline(L, 276, 336, 14, 12, 125, windows=False, role="far", bottom=17)
+    skyline(L, 0, 200, 14, 10, 122, gap=0, role="far", bottom=17)
+    skyline(L, 336, LW, 14, 10, 123, gap=0, role="far", bottom=17)
+    skyline(L, 200, 276, 14, 9, 124, role="mid", bottom=17)
+    water(L, 17, salt=6)
+    cx = 252  # the slim tower: its spire, the gold turret, the shaft
+    box(L, "door", cx, 1, 1, 3)
+    box(L, "gold", cx - 2, 4, 5, 3)
+    box(L, "gold", cx - 2, 5, 5, 1, "+")
+    box(L, "door", cx - 1, 7, 3, 1)
+    box(L, "door", cx, 8, 1, 9, "+")
+    for args in ((310, 3, 15, 11), (302, 6, 15, 9), (295, 9, 15, 7), (316, 6, 15, 8), (309, 8, 15, 7),
+                 (302, 10, 15, 5), (287, 12, 15, 4)):
+        shell(L, *args)
+    box(L, "door", 280, 15, 40, 1, "+")  # the podium
+    box(L, "door", 276, 16, 48, 1, "+")
+    t1, t2, crown, top, deck = 340, 408, 3, 5, 12  # the bridge
+    mid = (t1 + t2) / 2
+    for x in range(t1 + 3, t2 - 2):
+        m = (x - mid) / ((t2 - t1 - 6) / 2)
+        hi, lo = round(crown + (deck - 1 - crown) * m * m), round(top + (16 - top) * m * m)
+        put(L, "door", x, hi)
+        put(L, "door", x, lo)
+        for y in range(hi + 1, lo):
+            if (x + y) % 3 == 0 or x % 6 == 0:
                 put(L, "door", x, y, "+")
-    box(L, "door", 330, 18, 100, 1)
-    box(L, "house", 334, 13, 4, 6)
-    box(L, "house", 424, 13, 4, 6)
-    boat(L, 270, 26)
+        if lo < deck and x % 3 == 0:
+            for y in range(lo + 1, deck):
+                put(L, "door", x, y, "+")
+    box(L, "door", 330, deck, 92, 1)
+    for px in (t1 - 2, t2 - 2):  # the pylons
+        box(L, "house", px, 7, 5, 10)
+        box(L, "door", px + 4, 7, 1, 10, "+")
+        box(L, "house", px + 1, 6, 3, 1)
+        box(L, "door", px + 1, 9, 3, 1)
     return L
 
 
 def brisbane():
+    """The river from the east: the steel bridge in front, its top chord high over its two piers and low over
+    the middle of the span, the deck through its trusses; the city's towers behind it at the right; palms."""
     L = new()
-    skyline(L, 340, 440, 12, 3, 131, gap=0)
-    skyline(L, 440, LW, 20, 11, 132)
-    skyline(L, 0, 270, 21, 15, 133)
-    water(L, 21, salt=7)
-    deck, piers = 18, (300, 340)  # the steel bridge: its top chord high over two piers and low between them
-    chord = {}
-    for x in range(272, 369):
+    towers(L, 352, 440, 10, 4, 131, bottom=18)  # the city's towers, close together, lower blocks on to both sides
+    skyline(L, 360, 430, 14, 9, 134, role="mid", bottom=18)
+    skyline(L, 440, LW, 16, 11, 132, bottom=18)
+    skyline(L, 0, 352, 16, 12, 133, bottom=18)
+    water(L, 18, salt=7)
+    deck, piers = 13, (288, 336)  # the steel bridge: its top chord high over two piers and low between them
+    top, low = {}, {}
+    for x in range(258, 367):
         d = min(abs(x - piers[0]), abs(x - piers[1]))
-        chord[x] = min(deck - 1, 6 + round(d * .45)) if x < piers[0] or x > piers[1] else min(deck - 1, 6 + round(d * .3))
-        put(L, "door", x, chord[x])
+        inside = piers[0] < x < piers[1]
+        top[x] = min(deck - 1, 3 + round(d * (.3 if inside else .38)))
+        low[x] = max(deck, 17 - round(d * .4))
+        put(L, "door", x, top[x])
         put(L, "door", x, deck)
-    for x in range(272, 369, 4):
-        line(L, "door", x, chord[x], x + 2, deck - 1, "+")
-        line(L, "door", x + 4 if x + 4 in chord else x, chord.get(x + 4, chord[x]), x + 2, deck - 1, "+")
-        line(L, "door", x, chord[x], x, deck)
+        put(L, "door", x, low[x])
+    mid = sum(piers) / 2
+    for x in range(258, 363, 4):  # the trusses: a post at each panel, its diagonal leaning down toward each span's middle
+        line(L, "door", x, top[x], x, low[x])
+        if x < piers[0] or piers[0] <= x < mid:
+            line(L, "door", x, top[x], x + 4, low[x + 4], "+")
+        else:
+            line(L, "door", x, low[x], x + 4, top[x + 4], "+")
     for px in piers:
-        box(L, "door", px - 1, deck, 3, LH - deck)
-    for x, h in ((278, 14), (420, 16), (450, 14)):
-        palm(L, x, 21, h)
+        box(L, "door", px - 1, 17, 3, LH - 17)
+    for x, h in ((250, 12), (420, 14), (452, 12)):
+        palm(L, x, 18, h)
     return L
 
 
+# The black tower of bundled tubes from the south-east: its two antennas, the two tubes that rise to the top,
+# the five that stop below them, all nine at the foot, each setback's sunny edge lit. d its dark, s the light.
+TUBES = """
+.d..d.......
+.d..d.......
+.d..d.......
+dddddds.....
+dddddds.....
+dddddddds...
+dddddddds...
+dddddddds...
+dddddddddds
+dddddddddds
+dddddddddds
+dddddddddds
+dddddddddds
+dddddddddds
+dddddddddds
+dddddddddds
+dddddddddds
+"""
+# The black tower that tapers, from its two masts down: each face crossed by its braces, one X over the top
+# floors and a wider one below. d its dark, s a brace.
+BRACED = """
+.....d.d.....
+.....d.d.....
+.....d.d.....
+.....d.d.....
+....sddds....
+....dsdsd....
+....ddsdd....
+....dsdsd....
+...ssdddss...
+...dsdddsd...
+...ddsdsdd...
+...dddsddd...
+...ddsdsdd...
+...dsdddsd...
+..dsdddddsd..
+..ddddddddd..
+"""
+
+
 def chicago():
+    """The skyline from the lake shore's south end: a wall of towers down to the lake; at the left the black tower
+    of bundled tubes stepping in to its top and its two antennas, the silver tower stepping in to its spire, the
+    white slab in stripes, at the right the black tower that tapers, its crossed braces and two masts."""
     L = new()
-    skyline(L, 0, LW, 21, 11, 141)
-    water(L, 25, salt=8)
-    box(L, "door", 299, 12, 13, 14)  # the black tower of stepped tubes and its two masts
-    box(L, "door", 301, 7, 9, 5)
-    box(L, "door", 303, 4, 5, 3)
-    box(L, "door", 303, 1, 1, 3)
-    box(L, "door", 307, 1, 1, 3)
-    taper(L, "door", 386, 6, 25, 5, 11)  # the tapered black tower with crossed braces and two masts
-    for k in range(6, 25, 6):
-        line(L, "door", 382, k, 390, k + 5, "+")
-        line(L, "door", 390, k, 382, k + 5, "+")
-    box(L, "door", 384, 2, 1, 4)
-    box(L, "door", 388, 2, 1, 4)
+    shore = 20
+    towers(L, 200, 440, 11, 7, 141, bottom=shore)  # the dense wall: far towers, nearer and darker ones in front
+    skyline(L, 0, 200, 15, 10, 142, gap=0, role="far", bottom=shore)
+    skyline(L, 440, LW, 15, 10, 143, gap=0, role="far", bottom=shore)
+    towers(L, 210, 430, 14, 10, 144, role="mid", bottom=shore)
+    water(L, shore, salt=8)
+    tones = {"d": ("door", "#"), "s": ("door", "+")}
+    sprite(L, TUBES, 294, 1, tones)
+    box(L, "door", 294, 18, 10, shore - 18)
+    box(L, "door", 304, 18, 1, shore - 18, "+")
+    for wy in range(11, shore, 2):
+        for wx in range(295, 304, 2):
+            if rnd(wx * 5 + wy, 145) > .7:
+                put(L, "window", wx, wy, "+")
+    cx = 340  # the silver tower: its spire, three setbacks, its shaded side
+    box(L, "door", cx, 2, 1, 4, "+")
+    for top, half in ((6, 1), (8, 2), (11, 3)):
+        box(L, "house", cx - half, top, 2 * half, shore - top)
+        box(L, "door", cx + half, top, 1, shore - top, "+")
+    for wy in range(7, shore, 2):
+        put(L, "window", cx - 1, wy, "#" if rnd(wy, 146) > .5 else "+")
+    cx = 364  # the white slab, its stripes
+    box(L, "house", cx - 3, 5, 6, shore - 5)
+    for x in (cx - 2, cx, cx + 2):
+        box(L, "door", x, 6, 1, shore - 6, "+")
+    sprite(L, BRACED, 392, 2, tones)
+    box(L, "door", 394, 18, 9, shore - 18)
     return L
 
 
 def boston():
+    """Brick row houses at the left; the cable bridge's two white forked towers with their spires, the deck
+    passing between the legs, the cables fanned to it; the clock tower with its pointed roof, the slim glass
+    slab, the boxy tower with its mast."""
     L = new()
-    skyline(L, 330, 430, 18, 8, 151)
-    skyline(L, 430, LW, 22, 14, 152)
+    skyline(L, 330, 430, 15, 8, 151, bottom=18)
+    skyline(L, 430, LW, 17, 12, 152, bottom=18)
     x, i = 0, 0
     while x < 280:  # brick row houses wall to wall, their heights uneven, a dark cornice, windows in rows
-        w, top = 4 + int(rnd(i, 153) * 3), 17 + int(rnd(i, 154) * 4)
+        w, top = 4 + int(rnd(i, 153) * 3), 11 + int(rnd(i, 154) * 4)
         box(L, "house", x, top, w, LH - top, "+")
         box(L, "door", x, top, w, 1)
-        for wy in range(top + 2, 25, 3):
+        for wy in range(top + 2, 22, 2):
             for wx in range(x + 1, x + w - 1, 2):
                 put(L, "window", wx, wy, "#" if rnd(wx * 7 + wy, 155) > .5 else "+")
         x, i = x + w, i + 1
-    water(L, 25, salt=9)
+    water(L, 18, 280, LW, salt=9)
+    deck = 13
     for tx in (290, 318):  # the cable bridge: two white forked towers, a few cables fanned to the deck
-        line(L, "house", tx - 3, 20, tx - 1, 9)
-        line(L, "house", tx + 3, 20, tx + 1, 9)
-        box(L, "house", tx - 1, 3, 3, 7)
+        line(L, "house", tx - 1, 9, tx - 4, 17)
+        line(L, "house", tx + 1, 9, tx + 4, 17)
+        line(L, "door", tx + 2, 10, tx + 5, 17, "+")
+        box(L, "house", tx - 1, 3, 2, 6)
+        box(L, "door", tx + 1, 3, 1, 6, "+")
         put(L, "house", tx, 2)
+        put(L, "house", tx, 1)
         for k in (4, 6, 8):
-            line(L, "door", tx, k, tx - 16 + k, 19, "+")
-            line(L, "door", tx, k, tx + 16 - k, 19, "+")
-    box(L, "house", 268, 20, 72, 1)
-    box(L, "mid", 372, 2, 7, 24, "+")  # the slim glass slab, the clock tower, the tower with the mast
-    box(L, "house", 350, 9, 5, 16)
+            line(L, "door", tx, k, tx - 15 + k, deck - 1, "+")
+            line(L, "door", tx, k, tx + 15 - k, deck - 1, "+")
+    box(L, "house", 266, deck, 76, 1)
+    box(L, "door", 266, deck + 1, 76, 1, "+")
+    box(L, "door", 372, 2, 7, 16, "+")  # the slim glass slab, its notch, the clock tower, the boxy tower with the mast
+    box(L, "door", 377, 2, 1, 16)
+    box(L, "house", 350, 9, 5, 9)
     taper(L, "house", 352, 4, 8, 1, 5, "+")
     box(L, "window", 351, 10, 3, 2)
-    box(L, "door", 398, 5, 8, 21)
-    box(L, "door", 401, 1, 1, 4)
+    box(L, "door", 398, 5, 8, 13)
+    box(L, "door", 399, 4, 6, 1)
+    box(L, "door", 401, 1, 1, 3)
     return L
 
 
@@ -823,25 +999,32 @@ def denver():
 
 
 def singapore():
+    """The bay from the east: the garden's tree-like towers at the left, the walkway between two of them; the
+    three towers with the long pale deck across their tops, its far end reaching out past the last tower; the
+    wheel at the right; the city's towers behind."""
     L = new()
     skyline(L, 380, LW, 18, 8, 171)
     skyline(L, 0, 270, 20, 12, 172)
     water(L, 22, salt=10)
-    for tx in (332, 346, 360):  # three towers and the long deck across their tops
-        box(L, "house", tx, 7, 6, 16)
+    for tx in (332, 346, 360):  # three towers, each two slabs leaning together, and the deck across their tops
+        box(L, "door", tx, 7, 6, 16, "+")
+        box(L, "house", tx, 7, 1, 16)
         for wy in range(9, 22, 2):
-            put(L, "window", tx + 2, wy, "+")
-    box(L, "house", 328, 5, 50, 2, "+")
-    box(L, "house", 378, 5, 5, 1, "+")
+            put(L, "window", tx + 3, wy, "+")
+    box(L, "house", 329, 4, 53, 1)  # the deck, pale, its shaded underside
+    box(L, "house", 328, 5, 55, 1)
+    box(L, "door", 330, 6, 51, 1)
     ring(L, "door", 404, 12, 9)  # the wheel
     for a in range(0, 360, 45):
         line(L, "door", 404, 12, round(404 + 9 * math.cos(math.radians(a))), round(12 + 9 * math.sin(math.radians(a))), "+")
     line(L, "door", 404, 12, 398, 22)
     line(L, "door", 404, 12, 410, 22)
-    for sx in (284, 296, 306, 316):  # the tree-like towers in the garden
-        taper(L, "tree", sx, 10, 21, 7, 1)
-        box(L, "tree", sx - 4, 9, 9, 1, "+")
-        box(L, "tree", sx, 21, 1, 3, "+")
+    for sx, top in ((280, 11), (290, 8), (300, 10), (310, 7), (320, 12)):  # the tree-like towers: a slim trunk, a
+        box(L, "tree", sx, top + 3, 1, 22 - top)                           # crown flaring out like a funnel
+        box(L, "tree", sx - 1, top + 2, 3, 1)
+        box(L, "tree", sx - 2, top + 1, 5, 1)
+        box(L, "tree", sx - 3, top, 7, 1, "+")
+    box(L, "door", 290, 14, 21, 1, "+")  # the walkway
     return L
 
 
@@ -871,7 +1054,7 @@ CITIES = {
 # Angeles draws its hills in the near layer (green, as its hills are in the rainy months) at the very back,
 # the sign's letters on them in the snow's white.
 ORDER = {c: ("mid", "cap", "far", "sea", "house", "gold", "door", "window", "near", "tree")
-         for c in ("denver", "zurich", "tokyo")}
+         for c in ("denver", "zurich", "tokyo", "seattle")}
 ORDER["los-angeles"] = ("near", "cap", "mid", "far", "sea", "house", "gold", "door", "window", "tree")
 
 
