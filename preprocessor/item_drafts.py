@@ -99,7 +99,8 @@ def event_rows(channel: str, thread: str, named=()) -> dict:
     try:
         de, _t, _w = _modules()
         bound = turn_rows(channel, thread)
-        named = [r for r in de.parse_ledger_ids(named or ()) if r not in bound]
+        given = named if isinstance(named, (list, tuple, str)) else ()
+        named = [r for r in de.parse_ledger_ids(given) if r not in bound]
     except Exception as e:
         log.warning(f"item drafts: the rows of a staged invite were not read: {e}")
         return {}

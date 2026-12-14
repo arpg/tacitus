@@ -95,6 +95,9 @@ def test_an_items_conversation_binds_its_rows_and_the_staged_file_names_more(thr
     # a conversation about no item: only what the staged file names
     assert item_drafts.event_rows("main", "t41", "task-q2") == {"bound": [], "named": ["task-q2"]}
     assert item_drafts.event_rows("main", "t41") == {}
+    # a staged value of another shape names nothing and keeps the item's rows
+    assert item_drafts.event_rows("main", "t40", {"task-q2": 1}) == {"bound": ["sched-q1"], "named": []}
+    assert item_drafts.event_rows("main", "t40", 7) == {"bound": ["sched-q1"], "named": []}
 
 
 def test_a_turn_about_two_items_binds_none(threads):
