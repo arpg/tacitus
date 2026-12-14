@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    app, browser, stub_factory,
+    app, browser, first_drawn, stub_factory,
 )
 
 
@@ -41,6 +41,7 @@ def test_the_arrows_pick_the_row_enter_opens(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
+    first_drawn(page)  # the places and conversations Find lists are in: a late one would move the last row
     page.keyboard.press("Control+k")
     items = page.locator("dialog#find .f-row")
     on = re.compile(r"\bon\b")
