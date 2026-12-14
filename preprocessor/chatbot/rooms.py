@@ -20,27 +20,20 @@ from preprocessor.chatbot.send import _verify_button_user
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
 from preprocessor.chatbot.bot_commands import _dashboard_project_url
 from preprocessor.chatbot.home_desk import _journal_room_note, _publish_home
+from preprocessor.chatbot.room_scope import (
+    _CHANNEL_SCOPE_CACHE, _ROOM_MEMBERS_CACHE, _channel_scope, _core_channel, _google_signin_mod,
+    _owned_room, _record_owner_room,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py once it has made the last of them, before any
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
-BOUND = (
-    "CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_CHANNEL_SCOPE_CACHE", "_ROOM_MEMBERS_CACHE",
-    "_channel_scope", "_core_channel", "_google_signin_mod", "_owned_room", "_record_owner_room",
-    "_swap_reaction", "handle_message_async",
-)
+BOUND = ("CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_swap_reaction", "handle_message_async")
 CHANNEL_ID = None
 FRONTEND = None
 OWNER_USER_ID = None
-_CHANNEL_SCOPE_CACHE = None
-_ROOM_MEMBERS_CACHE = None
-_channel_scope = None
-_core_channel = None
-_google_signin_mod = None
-_owned_room = None
-_record_owner_room = None
 _swap_reaction = None
 handle_message_async = None
 

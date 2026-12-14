@@ -11,6 +11,7 @@ import threading
 import time
 from preprocessor.chatbot.staged_claims import _thread_channel
 from preprocessor.chatbot.sched_dialogue import _untrusted_field
+from preprocessor.chatbot.room_scope import _channel_scope
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -19,7 +20,7 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "CHANNEL_ID", "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "EA_DIR", "FRONTEND", "_DOC_REVIEW_URL_RE",
-    "_USER_FIRST_NAME", "_channel_scope", "handle_message_async",
+    "_USER_FIRST_NAME", "handle_message_async",
 )
 CHANNEL_ID = None
 EA_BOT_HOME = None
@@ -28,7 +29,6 @@ EA_DIR = None
 FRONTEND = None
 _DOC_REVIEW_URL_RE = None
 _USER_FIRST_NAME = None
-_channel_scope = None
 handle_message_async = None
 
 

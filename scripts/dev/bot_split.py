@@ -438,6 +438,23 @@ what it changed.""",
 hidden on a Send card, the owner's edit of a draft in the card and its
 modal, and Handled, which deletes the draft and settles its rows.""",
          spans=[("_toggle_quoted", "handle_draft_handled")]),
+    dict(module="catchup", title="The catch-up and the channel privacy check",
+         doc="""The catch-up: messages that arrived while no listener was running are
+walked, and only the owner's are dispatched; and the check that refuses to
+start in a public channel.""",
+         spans=[("_catchup_spawn", "_validate_channel_privacy")]),
+    dict(module="room_scope", title="The room scope and the owner-only rule for rooms",
+         doc="""The room scope: which channel a message came from belongs to the
+owner's rooms, the membership check that lets the bot post and take
+instructions in a room only when the owner and the bot are in it, and the
+registered rooms the bot adopts.""",
+         spans=[("_CHANNEL_SCOPE_CACHE", "_record_owner_room")]),
+    dict(module="dash_rewrite", title="The post-draft hook and the dash rewrite",
+         doc="""The post-draft hook and the dash rewrite: the check a draft gets after
+it is made, and the rewrite that takes an em-dash or en-dash out of a
+body the owner did not write that way, with the rules that mask what
+must keep its dash.""",
+         spans=[("_EMDASH_ERROR_FRAGMENT", "_run_post_draft_hook")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}

@@ -16,6 +16,7 @@ from preprocessor.chatbot.turns import _active_lock, _active_threads
 from preprocessor.chatbot.turn_prompt import _owner_staged
 from preprocessor.chatbot.replies import _note_turn_items
 from preprocessor.chatbot.send import _card_value, _verify_button_user
+from preprocessor.chatbot.room_scope import _CHANNEL_SCOPE_CACHE, _owned_room
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -23,15 +24,12 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_CHANNEL_SCOPE_CACHE", "_finish_project_renames",
-    "_owned_room", "handle_message_async",
+    "CHANNEL_ID", "FRONTEND", "OWNER_USER_ID", "_finish_project_renames", "handle_message_async",
 )
 CHANNEL_ID = None
 FRONTEND = None
 OWNER_USER_ID = None
-_CHANNEL_SCOPE_CACHE = None
 _finish_project_renames = None
-_owned_room = None
 handle_message_async = None
 
 
