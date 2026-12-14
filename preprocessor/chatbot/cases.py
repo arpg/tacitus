@@ -15,6 +15,9 @@ from preprocessor import atomic_io as _atomic, brand as _brand, chat as _chat
 from preprocessor.chatbot import app
 from preprocessor.chatbot.cards import _card_ref, _post_card
 from preprocessor.chatbot.private_state import _private_state
+from preprocessor.chatbot.send import _verify_button_user
+from preprocessor.chatbot.close_cards import _home_push, _one_list
+from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -22,21 +25,16 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "FRONTEND", "OWNER_USER_ID", "_CARDS", "_home_push", "_item_conversation",
-    "_keep_item_conversation", "_one_list", "_replace_buttons_with_status", "_resolve_dm_channel",
-    "_strip_slack_markup", "_verify_button_user", "handle_message_async",
+    "FRONTEND", "OWNER_USER_ID", "_CARDS", "_item_conversation", "_keep_item_conversation",
+    "_resolve_dm_channel", "_strip_slack_markup", "handle_message_async",
 )
 FRONTEND = None
 OWNER_USER_ID = None
 _CARDS = None
-_home_push = None
 _item_conversation = None
 _keep_item_conversation = None
-_one_list = None
-_replace_buttons_with_status = None
 _resolve_dm_channel = None
 _strip_slack_markup = None
-_verify_button_user = None
 handle_message_async = None
 
 

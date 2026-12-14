@@ -138,12 +138,13 @@ def test_today_seen_on_one_device_clears_its_notification_on_the_others(pushing)
 def test_the_report_push_opens_the_report_and_a_today_push_its_rows():
     src = (ROOT / "preprocessor" / "chat_notify.py").read_text()
     assert 'f"{fe.app_url()}#/home/{kind}"' in src
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    # The bot's source with its parts (preprocessor/chatbot/, docs/dev/bot-split.md).
+    bot = "".join(p.read_text() for p in [ROOT / "ea-chat-bot.py",
+                                          *sorted((ROOT / "preprocessor" / "chatbot").glob("*.py"))])
     assert 'f"{FRONTEND.app_url()}#/today/{\',\'.join(names)}"' in bot
     for call in ('refs=[r["id"] for r in rows]', 'refs=[r["id"] for r, _s in todo]', "refs=[cid]",
                  'refs=[f"which:{q[\'id\']}"]'):
-        assert call in bot + (ROOT / "preprocessor" / "chatbot" / "replies.py").read_text() \
-            + (ROOT / "preprocessor" / "chatbot" / "cases.py").read_text(), call
+        assert call in bot, call
 
 
 def test_the_card_push_opens_the_card_itself(pushing):

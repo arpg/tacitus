@@ -480,9 +480,8 @@ def test_the_briefing_lists_proposals_and_keeps_them_off_the_queue():
 
 
 def _bot_ns(calls: dict):
-    src = bot_source.text()
-    start = src.index("_CLOSE_BATCHES = _private_state(")
-    end = src.index("# The web chat's Mark done or Needs me on a proposal card's thread")
+    block = bot_source.block("_CLOSE_BATCHES = _private_state(",
+                             "# The web chat's Mark done or Needs me on a proposal card's thread")
     from preprocessor import chat as _chat
 
     class App:
@@ -522,7 +521,7 @@ def _bot_ns(calls: dict):
           "_replace_buttons_with_status": replace,
           "FRONTEND": types.SimpleNamespace(), "threading": __import__("threading"),
           "_dispatch_lock": __import__("threading").Lock(), "_active_dispatches": {}}
-    exec(compile(src[start:end], "bot[close-proposals]", "exec"), ns)
+    exec(compile(block, "bot[close-proposals]", "exec"), ns)
     ns["_load_close_batches"] = lambda: store.get("d", {})
     return ns
 
