@@ -11,6 +11,13 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "preprocessor"))
+sys.path.insert(0, str(REPO / "tests"))
+
+# mail_tagger reads the role vocabulary once on import, and a pytest process
+# imports it for the first file that names it: give it the academic words,
+# as tests/test_mail_tagger.py expects, whichever file collects first.
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()
 
 import institution  # noqa: E402
 import mail_privacy  # noqa: E402
