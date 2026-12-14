@@ -36,7 +36,8 @@ The sources:
               job that failed three times in a row, the weekly release
               tests once
   calendars   the record of calendars the owner's last calendar read could
-              not read (calendar_reads.py, written by the preprocess)
+              not read (calendar_reads.py, written by the preprocess), and
+              of an EA-Managed calendar it read that holds no working hours
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -821,11 +822,12 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
     return out
 
 
-# ── calendars that cannot be read ────────────────────────────────────
+# ── calendars that cannot be read, working hours not set ─────────────
 # The record the owner's preprocess writes (calendar_reads.py). Its
 # account names come from the resident's space, so the words name only
 # the calendars' kind and count. There is no chat sign-in for a calendar
 # yet, so no Connect button: signing in again is done on the computer.
+# Working hours are set on the calendar itself, so that warning says how.
 
 CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
 CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
@@ -844,12 +846,22 @@ def _kinds(rows: list[dict]) -> str:
 def src_calendars(ctx: Ctx) -> list[Condition]:
     """The calendars the owner's last calendar read could not read: one
     warning for them all, since the oldest; the next good read of an
-    account clears it. Each scheduling answer still says so itself."""
+    account clears it. And, from the same record, an EA-Managed calendar
+    that holds no working hours: its own warning, cleared by the next read
+    that finds them. Each scheduling answer still says so itself."""
     try:
         import calendar_reads
     except ModuleNotFoundError:
         from preprocessor import calendar_reads
-    rows = calendar_reads.failing(_owner_json(ctx.private / calendar_reads.FILE_NAME) or {})
+    doc = _owner_json(ctx.private / calendar_reads.FILE_NAME) or {}
+    out = _unread_calendars(calendar_reads.failing(doc))
+    wh = calendar_reads.no_working_hours(doc)
+    if wh:
+        out.append(_no_working_hours(wh))
+    return out
+
+
+def _unread_calendars(rows: list[dict]) -> list[Condition]:
     if not rows:
         return []
     n, kinds = len(rows), _kinds(rows)
@@ -872,6 +884,23 @@ def src_calendars(ctx: Ctx) -> list[Condition]:
         + [CALENDAR_FIX[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in signed_out)])
     return [Condition("calendars", "warn", "A calendar cannot be read", line, todo, "", detail,
                       since=rows[0]["since"])]
+
+
+def _no_working_hours(wh: dict) -> Condition:
+    """The EA-Managed calendar was read and holds no working hours, so the
+    solver offers no time at all. Fixed words: the calendar's name comes
+    from the resident's space."""
+    return Condition(
+        "working-hours", "warn", "Working hours are not set",
+        f"Your EA-Managed calendar has no working hours, so {_brand.product()} offers no meeting times.",
+        "Add your working hours to the EA-Managed calendar in Google Calendar: a repeating event "
+        "named \"wh Working Hours\", for example Monday to Friday, 9:00 to 17:00. This clears at "
+        "the next calendar read.", "",
+        f"The last read of the EA-Managed calendar, at {_iso(wh['last'])}, found no working-hours "
+        f"(wh) event in the days it reads ahead, and no read since {_iso(wh['since'])} has found one "
+        "(calendar-reads.json, preprocessor/calendar_reads.py). Each scheduling answer says that "
+        "availability cannot be computed. How to set them: docs/SCHEDULING.md, Change working hours.",
+        since=wh["since"])
 
 
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [

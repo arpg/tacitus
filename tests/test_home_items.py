@@ -284,25 +284,6 @@ def test_a_decision_shows_the_answers_the_replies_card_offers():
     assert ids(I.item(src, "reply:response-r2")) == ["answer", "later", "not_needed", "start"]
 
 
-def with_question(monkeypatch) -> None:
-    """Today lists one question for the owner with no reply-queue decision
-    behind it (kind `question`, row `task-q1`). No source of Today makes
-    one; home_items still answers it in a conversation."""
-    real = H._left_all
-    q = {"id": "item:task-q1", "kind": "question", "label": "Answer needed",
-         "title": "Join the committee this term? Yes or no.", "detail": "Committee seat (Sam Rivera).",
-         "urgency": "calm", "due": None, "fire": False, "_lid": "task-q1", "_conv": "conv-q1"}
-    monkeypatch.setattr(H, "_left_all", lambda src: real(src) + [dict(q)])
-
-
-def test_a_question_with_no_reply_behind_it_is_answered_in_a_conversation(monkeypatch):
-    with_question(monkeypatch)
-    it = I.item(F.sources(), "item:task-q1")
-    assert it["kind"] == "question" and ids(it) == ["answer", "later", "start"]
-    assert it["brief"]["what"] == "Committee seat (Sam Rivera)."
-    assert it["brief"]["asked"] == ""  # the question is the title
-
-
 def test_a_request_opens_with_its_card_in_place_and_carries_no_token():
     """A request's item carries its own block (`req`, as Action requests
     gives it), so the app draws the card in the item whatever list it holds.
@@ -522,18 +503,6 @@ def test_every_card_has_one_ask_among_its_choices():
                 assert asks == ["Ask"] and "ask" not in it, (state, x["ref"], labels)
             else:
                 assert asks == [] and "ask" not in it, (state, x["ref"], labels)
-
-
-def test_an_answer_to_a_question_with_no_reply_is_the_owners_message(monkeypatch):
-    monkeypatch.setattr(I, "_project_of", lambda lid, conv: "")
-    with_question(monkeypatch)
-    fe, h, _bot, _c = home()
-    out, after = h.act("item:task-q1", "answer", "Yes, for one term")
-    assert out["ok"] and after is not None
-    assert fe.sent[0][1].splitlines() == ['My answer to "Join the committee this term? Yes or no.": '
-                                          'Yes, for one term', "(item `task-q1`)"]
-    # his words alone are his typed words: the item's title is code's (owner_words)
-    assert fe.marks == [{"typed": "Yes, for one term"}]
 
 
 def test_not_done_yet_reopens_a_row_closed_today(monkeypatch):

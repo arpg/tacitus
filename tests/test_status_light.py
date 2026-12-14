@@ -1114,3 +1114,64 @@ def test_the_calendar_record_is_read_only_as_an_owner_file(ctx):
         GOOGLE_B: {"kind": "google", "since": "soon", "last": NOW, "reason": "sign-in"}}})
     assert L.src_calendars(ctx) == []
     assert ("calendars", L.src_calendars) in L.SOURCES
+
+
+# ── working hours not set ─────────────────────────────────────────────
+
+def test_no_working_hours_shows_as_its_own_warning_and_a_read_that_finds_them_clears_it(ctx):
+    """Each scheduling answer said availability cannot be computed, and the
+    light said nothing: the calendar was read, so it is not "A calendar
+    cannot be read". The owner's read now notes it, and the light shows one
+    warning that says how to set working hours."""
+    import calendar_reads as CR
+    assert CR.note("google", [], no_working_hours=True, now=NOW - 3600)
+    [c] = L.src_calendars(ctx)
+    assert (c.id, c.level, c.title, c.push, c.since) == ("working-hours", "warn", "Working hours are not set",
+                                                        False, NOW - 3600)
+    assert c.line == "Your EA-Managed calendar has no working hours, so Tacitus offers no meeting times."
+    assert '"wh Working Hours"' in c.todo and "clears at the next calendar read" in c.todo
+    assert "docs/SCHEDULING.md" in c.detail
+    for words in (c.title, c.line, c.todo, c.detail):
+        assert not JARGON.search(words) and "\u2014" not in words, words
+    CR.note("google", [], no_working_hours=True, now=NOW)
+    [c] = L.src_calendars(ctx)
+    assert c.since == NOW - 3600 and L._iso(NOW) in c.detail  # still none: since the first read
+    CR.note("google", [], no_working_hours=None, now=NOW + 600)  # its read failed: kept as it was
+    assert [c.id for c in L.src_calendars(ctx)] == ["working-hours"]
+    CR.note("google", [], no_working_hours=False, now=NOW + 1200)
+    assert L.src_calendars(ctx) == []
+
+
+def test_a_calendar_that_cannot_be_read_and_no_working_hours_are_two_conditions(ctx):
+    import calendar_reads as CR
+    CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 503 Service Unavailable"}],
+            no_working_hours=True, now=NOW)
+    assert [c.id for c in L.src_calendars(ctx)] == ["calendars", "working-hours"]
+    CR.note("google", [], now=NOW + 600)  # the account reads again; nothing known of the hours
+    assert [c.id for c in L.src_calendars(ctx)] == ["working-hours"]
+    _write(ctx.private / CR.FILE_NAME, {"version": 1, "accounts": {},
+                                        "no_working_hours": {"since": "soon", "last": NOW}})
+    assert L.src_calendars(ctx) == []
+
+
+def test_working_hours_not_set_is_one_history_entry_and_never_pushes(ctx, store):
+    """The read runs every hour; an unchanged condition stays one entry,
+    a warning, with no push."""
+    import calendar_reads as CR
+    clock = Clock()
+    fe = FakeFE(store)
+    ctx.store = store
+    light = L.Light(fe, ctx=lambda: ctx, clock=clock, sources=[("calendars", L.src_calendars)])
+    for hour in range(6):
+        CR.note("google", [], no_working_hours=True, now=NOW + hour * 3600)
+        clock.t = NOW + hour * 3600 + 60
+        s = light.tick()
+    [e] = s["history"]
+    assert (s["level"], e["id"], e["title"], e["until"], e["changes"]) == (
+        "warn", "working-hours", "Working hours are not set", None, [])
+    assert fe.pushes == []
+    CR.note("google", [], no_working_hours=False, now=clock.t + 3600)
+    clock.t += 3600
+    s = light.tick()
+    [e] = s["history"]
+    assert s["level"] == "ok" and e["how"] == "fixed"

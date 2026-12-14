@@ -233,7 +233,9 @@ def test_the_owners_read_notes_each_calendar_it_could_not_read_for_the_status_li
         sched_engine._load_token_constraints = lambda a, b: {"instances": [], "has_wh": False}
         preprocess.compute_merged_availability([])
         assert [e["account"] for e in preprocess.LAST_CALENDAR_FETCH_ERRORS] == ["ea-managed"]
-        assert light() == []
+        # The calendar was read and holds no working hours: its own
+        # condition, never "A calendar cannot be read".
+        assert [c.id for c in light()] == ["working-hours"]
     finally:
         gcal.get_all_events = orig_all
         gcal._get_google_accounts = orig_accounts
@@ -242,6 +244,92 @@ def test_the_owners_read_notes_each_calendar_it_could_not_read_for_the_status_li
             os.environ.pop("EA_PRIVATE_DIR", None)
         else:
             os.environ["EA_PRIVATE_DIR"] = orig_private
+
+
+def test_the_owners_read_notes_working_hours_only_from_a_calendar_it_read():
+    """The record says "no working hours" while the EA-Managed calendar was
+    read and holds no wh event; a read of it that failed keeps what the
+    record said; an install with no EA-Managed calendar, or a read that
+    finds working hours, clears it."""
+    import calendar_reads
+    orig_all = gcal.get_all_events
+    orig_fetch = sched_engine._fetch_ea_managed_events
+    orig_accounts = gcal._get_google_accounts
+    orig_private = os.environ.get("EA_PRIVATE_DIR")
+    private = Path(tempfile.mkdtemp(prefix="ea-test-calwh-"))
+    os.environ["EA_PRIVATE_DIR"] = str(private)
+    ea = {"events": [], "fails": False}
+
+    def fake_fetch(first, last):
+        if ea["events"] is None:
+            return None  # no EA-Managed calendar set up
+        if ea["fails"]:
+            gcal.LAST_FETCH_ERRORS.append({"account": "jo.ambrose4@example.com",
+                                           "error": "could not build service (auth/token failure)"})
+            return []
+        return list(ea["events"])
+
+    def record():
+        return calendar_reads.load().get("no_working_hours")
+
+    gcal.get_all_events = lambda **kw: (gcal.LAST_FETCH_ERRORS.clear() or [])
+    gcal._get_google_accounts = lambda: []
+    sched_engine._fetch_ea_managed_events = fake_fetch
+    try:
+        preprocess.compute_merged_availability([])
+        first = record()
+        assert first and first["since"] == first["last"]
+        ea["fails"] = True
+        preprocess.compute_merged_availability([])
+        assert record() == first  # nothing known of the hours: kept as it was
+        assert "working-hours" in preprocess.LAST_CALENDAR_FETCH_ERRORS[-1]["error"]
+        ea["fails"] = False
+        ea["events"] = None
+        preprocess.compute_merged_availability([])
+        assert record() is None
+        ea["events"] = []
+        preprocess.compute_merged_availability([])
+        assert record()
+        from datetime import datetime, timedelta, timezone
+        day = datetime.now(timezone.utc) + timedelta(days=1)
+        ea["events"] = [{"subject": "wh Working Hours",
+                         "start": {"dateTime": day.replace(hour=15, minute=0).isoformat()},
+                         "end": {"dateTime": day.replace(hour=23, minute=0).isoformat()}}]
+        preprocess.compute_merged_availability([])
+        assert record() is None
+    finally:
+        gcal.get_all_events = orig_all
+        gcal._get_google_accounts = orig_accounts
+        sched_engine._fetch_ea_managed_events = orig_fetch
+        if orig_private is None:
+            os.environ.pop("EA_PRIVATE_DIR", None)
+        else:
+            os.environ["EA_PRIVATE_DIR"] = orig_private
+
+
+def test_the_token_loader_says_what_its_working_hours_rest_on():
+    """read: True when the EA-Managed calendar was read, False when its read
+    left a line in the fetch journal, None when there is no such calendar."""
+    from datetime import date
+    orig_ea = gcal._ea_managed_source
+    orig_build = gcal._build_service
+    orig_canned = sched_engine._canned
+    sched_engine._canned = lambda: None
+    day = date(2030, 3, 4)
+    try:
+        gcal.LAST_FETCH_ERRORS.clear()
+        gcal._ea_managed_source = lambda: None
+        assert sched_engine._load_token_constraints(day, day)["read"] is None
+        gcal._ea_managed_source = lambda: {"email": "jo.ambrose4@example.com",
+                                           "calendar_id": "ea-managed-id@example.com"}
+        gcal._build_service = lambda email: None
+        got = sched_engine._load_token_constraints(day, day)
+        assert (got["read"], got["has_wh"]) == (False, False)
+    finally:
+        gcal._ea_managed_source = orig_ea
+        gcal._build_service = orig_build
+        sched_engine._canned = orig_canned
+        gcal.LAST_FETCH_ERRORS.clear()
 
 
 if __name__ == "__main__":
