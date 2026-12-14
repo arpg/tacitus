@@ -15,6 +15,9 @@ from preprocessor.chatbot.event_cards import (
     _post_event_confirmation, _post_event_delete_confirmation, _post_event_update_confirmation,
     _repeat_fields,
 )
+from preprocessor.chatbot.plugin_cards import (
+    _post_browser_card, _post_plugin_card, _post_publish_card,
+)
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -22,15 +25,12 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "_google_signin_action", "_open_channel_action", "_owner_destination", "_post_browser_card",
-    "_post_plugin_card", "_post_publish_card", "_rename_project_action",
+    "_google_signin_action", "_open_channel_action", "_owner_destination",
+    "_rename_project_action",
 )
 _google_signin_action = None
 _open_channel_action = None
 _owner_destination = None
-_post_browser_card = None
-_post_plugin_card = None
-_post_publish_card = None
 _rename_project_action = None
 
 
