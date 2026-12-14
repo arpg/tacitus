@@ -8462,6 +8462,14 @@ if __name__ == "__main__":
         _item_work.start_turn_worker()
     except Exception as e:
         log.warning(f"work record: the turn recorder did not start: {e}")
+    # The calendars the meetings lookup reads (calendar_people): read now and
+    # kept fresh on a timer, so a turn after a restart or a quiet spell does
+    # not wait on a cold read.
+    try:
+        from preprocessor import calendar_people as _calendar_people
+        _calendar_people.start_warm()
+    except Exception as e:
+        log.warning(f"calendar warm-up did not start: {e}")
 
     import signal as _signal
     _signal.signal(_signal.SIGTERM, _on_sigterm)

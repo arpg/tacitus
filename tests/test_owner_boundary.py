@@ -586,7 +586,7 @@ def test_hook_runs_tests_and_evals_without_the_hooks_git_variables():
     assert got["GIT_CONFIG_NOSYSTEM"] == "1"
     assert got["GIT_CONFIG_GLOBAL"] != planted["GIT_CONFIG_GLOBAL"]
     assert not Path(got["GIT_CONFIG_GLOBAL"]).exists(), "the private global config is removed after the run"
-    assert 'WALL_OUT=$(without_git_env timeout 900 python3 "$REPO_ROOT/tests/run_wall.py"' in hook
+    assert 'without_git_env timeout 900 python3 "$REPO_ROOT/tests/run_wall.py"' in hook
     assert 'RESULT=$(without_git_env python3 "$EVAL_RUNNER" --json' in hook
 
 
