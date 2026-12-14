@@ -278,6 +278,7 @@ def test_the_item_block_names_the_other_thread_and_what_to_do_first():
     assert "conv-plan" in text and "get-conversation" in text
     assert "KNOW:" in text and "only what" in text
     assert "ledger.py propose --id response-budget" in text
+    assert "email_writer.py with --ledger-id response-budget" in text
     assert item_context.elsewhere_lines(_row()) == []
     assert "—" not in text
 

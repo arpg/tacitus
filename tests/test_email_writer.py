@@ -396,6 +396,192 @@ def test_a_clean_body_makes_one_call(store, work):
     assert "know_fix" not in rl.read(ew.STORE)[-1]
 
 
+# ── what the owner already said in another thread (issue #690) ────────
+#
+# Pat asks for a decision on conv-budget; later the owner settles it in a
+# message to Pat and Sam on conv-plan. The row on conv-budget carries the
+# `elsewhere` record (ledger.wrote_elsewhere). Made-up people and words.
+
+OWNER = "kit@example.edu"
+PAT, SAM = "pat@example.edu", "sam@example.org"
+ASK_AT, SAID_AT = "2026-03-10T21:32:00Z", "2026-03-11T04:04:00Z"
+SETTLED = ("Hi Pat and Sam,\n\nThe revised estimate of forty thousand looks right to me. "
+           "The second grant pays for the field season.\n\nKit")
+SAID_BRIEF = ("Recipient: pat@example.edu.\nSAY: Correct the start date field to June 3.\n"
+              "KNOW: the start date in the form is wrong.")
+REPEATS = ("Hi Pat,\n\nThe start date should be June 3. The second grant pays for the "
+           "field season.\n\nKit")
+NEW_ONLY = "Hi Pat,\n\nThe start date should be June 3.\n\nKit"
+
+
+def _said_msg(mid, conv, sender, when, text, to=(PAT,), cc=()):
+    return {"id": mid, "conversationId": conv, "isDraft": False, "subject": "Budget",
+            "from": {"emailAddress": {"address": sender}},
+            "toRecipients": [{"emailAddress": {"address": a}} for a in to],
+            "ccRecipients": [{"emailAddress": {"address": a}} for a in cc],
+            "receivedDateTime": when, "sentDateTime": when,
+            "body": {"contentType": "text", "content": text}}
+
+
+class Mailbox:
+    """The mailbox the writer reads, thread by thread, with every read
+    recorded."""
+
+    def __init__(self, threads):
+        self.threads, self.reads = threads, []
+
+    def get_conversation_messages(self, conversation_id, top=50, include_drafts=False):
+        self.reads.append(conversation_id)
+        return list(self.threads.get(conversation_id, [])), False
+
+    def get_message_full(self, mid):
+        return {}
+
+
+def _said_threads():
+    return {
+        "conv-budget": [_said_msg("m-a", "conv-budget", PAT, ASK_AT,
+                                  "Here are the revised numbers. Which grant pays?", to=(OWNER,))],
+        "conv-plan": [
+            _said_msg("m-old", "conv-plan", OWNER, "2026-03-09T10:00:00Z",
+                      "Before the ask: an older note on the plan for the spring workshop."),
+            _said_msg("m-other", "conv-plan", OWNER, "2026-03-11T05:00:00Z",
+                      "A later note to someone else about the shared lab calendar.",
+                      to=("lee@example.net",)),
+            _said_msg("m-said", "conv-plan", OWNER, SAID_AT, SETTLED, to=(PAT,), cc=(SAM,))]}
+
+
+def _said_row(**over):
+    row = {"id": "response-budget", "type": "response_needed", "status": "open",
+           "from_email": PAT, "conversation_id": "conv-budget", "source_message_id": "m-a",
+           "date_identified": ASK_AT,
+           "thread_brief": {"needs_reply": True, "user_replied_after_latest": False,
+                            "last_inbound": ASK_AT, "messages": [
+                                {"id": "m-a", "from": PAT, "own": False, "received": ASK_AT}]},
+           "elsewhere": {"asof": ASK_AT, "first": SAID_AT, "at": SAID_AT, "count": 1,
+                         "conversation_ids": ["conv-plan"], "last": {"conv-plan": SAID_AT}}}
+    row.update(over)
+    return row
+
+
+@pytest.fixture
+def said_rows(monkeypatch):
+    import institution
+    import ledger
+    rows = {"response-budget": _said_row()}
+    monkeypatch.setattr(ledger, "get_entry", lambda lid, db_path=None: rows.get(lid))
+    monkeypatch.setattr(institution, "owner_addresses", lambda prof=None: {OWNER})
+    return rows
+
+
+def test_the_writer_gets_what_he_already_said_in_the_other_thread(store, work, said_rows):
+    box = Mailbox(_said_threads())
+    chat = _chats(NEW_ONLY)
+    ans, code = ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget",
+                         graph=box, chat=chat, ledger_ids=["response-budget"])
+    assert code == 0 and (work / "b.txt").read_text() == NEW_ONLY
+    user = chat.calls[0][-1]["content"]
+    head = user.index(ew.SAID_HEAD)
+    assert "say none of it again; write only what is new" in ew.SAID_HEAD
+    assert user.index("=== The thread (oldest first) ===") < head
+    section = user[head:]
+    # His message after their ask, to these people; not one from before
+    # the ask, and not one to someone else.
+    assert "The second grant pays for the field season." in section
+    assert "older note" not in section and "lab calendar" not in section
+    assert box.reads == ["conv-budget", "conv-plan"]
+    rec = rl.read(ew.STORE)[-1]
+    assert rec["elsewhere_threads"] == 1 and rec["elsewhere_read"] == 1
+    assert "said_leaks" not in rec and len(chat.calls) == 1
+
+
+def test_a_body_that_repeats_his_other_message_gets_the_know_revision(store, work, said_rows):
+    chat = _chats(REPEATS, NEW_ONLY)
+    ans, code = ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget",
+                         graph=Mailbox(_said_threads()), chat=chat, ledger_ids=["response-budget"])
+    assert code == 0 and (work / "b.txt").read_text() == NEW_ONLY
+    ask = chat.calls[1][-1]["content"]
+    assert ask.startswith("These sentences repeat what the owner already wrote to them in another thread:")
+    assert "- The second grant pays for the field season." in ask
+    rec = rl.read(ew.STORE)[-1]
+    assert rec["know_fix"] == "revised" and rec["said_leaks"] == 1
+    # The SAY part may carry the point again on purpose.
+    again = SAID_BRIEF.replace("June 3.", "June 3. Say again that the second grant pays for the field season.")
+    chat = _chats(REPEATS)
+    ew.write(PAT, again, str(work / "b2.txt"), conversation_id="conv-budget",
+             graph=Mailbox(_said_threads()), chat=chat, ledger_ids=["response-budget"])
+    assert len(chat.calls) == 1
+
+
+def test_a_greeting_or_sign_off_is_no_point_he_made():
+    assert ew.said_lines("Hi Pat and Sam,\n\nThanks so much!\n\nKit") == []
+    assert ew.said_lines(SETTLED) == ["The revised estimate of forty thousand looks right to me.",
+                                      "The second grant pays for the field season."]
+
+
+def test_no_record_reads_no_other_thread(store, work, said_rows):
+    said_rows["response-budget"] = _said_row(elsewhere=None)
+    box = Mailbox(_said_threads())
+    chat = _chats(NEW_ONLY)
+    ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget", graph=box,
+             chat=chat, ledger_ids=["response-budget"])
+    assert box.reads == ["conv-budget"] and ew.SAID_HEAD not in chat.calls[0][-1]["content"]
+    rec = rl.read(ew.STORE)[-1]
+    assert "elsewhere_read" not in rec and "elsewhere_threads" not in rec
+    # Nor does a run that names no row.
+    box = Mailbox(_said_threads())
+    ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget", graph=box,
+             chat=_chats(NEW_ONLY))
+    assert box.reads == ["conv-budget"]
+
+
+def test_an_id_from_the_row_that_is_no_plain_mail_id_is_never_read(store, work, said_rows):
+    said_rows["response-budget"] = _said_row(elsewhere=dict(
+        _said_row()["elsewhere"], conversation_ids=["../me/messages", "conv-budget", "conv-plan"]))
+    box = Mailbox(_said_threads())
+    ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget", graph=box,
+             chat=_chats(NEW_ONLY), ledger_ids=["response-budget"])
+    # Never the draft's own thread twice, never a path.
+    assert box.reads == ["conv-budget", "conv-plan"]
+
+
+class _Keep:
+    """The keep decision: anything on conv-kept is kept on the machine."""
+    ok, ctx = True, {"user": [OWNER]}
+
+    def message(self, msg):
+        return "local" if msg.get("conversationId") == "conv-kept" else "full"
+
+    def contact(self, addr):
+        return "full"
+
+
+def test_a_body_for_a_hosted_lane_gets_only_what_the_keep_decision_leaves_at_full(store, work, said_rows):
+    said_rows["response-budget"] = _said_row(elsewhere=dict(
+        _said_row()["elsewhere"], conversation_ids=["conv-plan", "conv-kept"],
+        last={"conv-plan": SAID_AT, "conv-kept": SAID_AT}))
+    threads = _said_threads()
+    threads["conv-kept"] = [_said_msg("m-kept", "conv-kept", OWNER, SAID_AT,
+                                      "The kept matter of the private appeal is settled now.")]
+    route = ew.Route(to=PAT, message_id="m-a", ledger_ids=["response-budget"], active=True,
+                     owner_full=False, keep=_Keep(), runner=lambda *a: pytest.fail("draft made"))
+    chat = _chats(NEW_ONLY)
+    ans, code = ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget",
+                         graph=Mailbox(threads), chat=chat, route=route)
+    assert code == 0 and ans["body"] == NEW_ONLY and route.level == "full"
+    user = chat.calls[0][-1]["content"]
+    assert "second grant" in user and "private appeal" not in user
+    rec = rl.read(ew.STORE)[-1]
+    assert rec["elsewhere_read"] == 1 and rec["elsewhere_kept_out"] == 1
+    # A body that stays on the owner's side may read it all.
+    route = ew.Route(to=PAT, message_id="m-a", ledger_ids=["response-budget"], active=True,
+                     owner_full=True, keep=_Keep())
+    chat = _chats(NEW_ONLY)
+    ew.write(PAT, SAID_BRIEF, str(work / "b.txt"), conversation_id="conv-budget",
+             graph=Mailbox(threads), chat=chat, route=route)
+    assert "private appeal" in chat.calls[0][-1]["content"]
+
+
 # ── the user's own emails ─────────────────────────────────────────────
 
 def _switch(store, value):

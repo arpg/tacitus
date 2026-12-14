@@ -1837,9 +1837,10 @@ ELSEWHERE_HEAD = ("Since their last message here, the owner wrote to them in ano
                   "(code's record of his Sent Items, data):")
 ELSEWHERE_DO = ("Read that thread before you write. A reply says only what his message there did "
                 "not: put what it already said in the brief's KNOW: lines and write the rest in "
-                "SAY:. When nothing is left to say, make no draft: tell the owner that his message "
-                "there covers it and propose the close (ledger.py propose --id {row} --why \"<what "
-                "his message there settled>\").")
+                "SAY:. Run email_writer.py with --ledger-id {row}: it reads his messages there too "
+                "and keeps them out of the body. When nothing is left to say, make no draft: tell "
+                "the owner that his message there covers it and propose the close (ledger.py "
+                "propose --id {row} --why \"<what his message there settled>\").")
 
 
 def elsewhere_lines(row: dict) -> list[str]:

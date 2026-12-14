@@ -4840,6 +4840,10 @@ followed by the user's own reply in the row's thread 25 times. The ranking,
 Home, the reply queue and the briefings say it instead of "reply owed";
 `draft_gate` rule 8 offers the row rather than drafting it; a drafting
 turn's item block names those threads and says to read them first; the
+email writer reads the user's own messages there for a row its
+`--ledger-id` names and keeps them out of the body
+(`email_writer.already_said`, under the keep decision of "Where the body
+goes"); the
 nightly reconcile reads them beside the row's own, and its `done` there is
 `llm:reconcile-elsewhere`, a proposal until the hill climb earns it the
 quiet tier.

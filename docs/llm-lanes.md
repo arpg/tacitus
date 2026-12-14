@@ -540,7 +540,13 @@ the file the writer wrote. The writer runs owner-side through the mediator, on
 a thread of its own, so a slow call never holds other mail operations. It
 reads the style profile itself, adds the thread (`--conversation-id`) and
 the current draft for a revision (`--draft-id`), and returns within 105
-seconds.
+seconds. For a row a `--ledger-id` names whose `elsewhere` record says the
+owner wrote to its people in another thread since their message, it also
+reads his own messages there (one thread read each, at most three) and
+adds them as what he already said, to be said none of again; a body that
+restates one of their sentences goes through the KNOW revision. A body
+that goes back to a hosted lane gets only those of his messages a keep
+decision leaves at full.
 
 Who writes the brief depends on where the draft starts:
 
