@@ -22,6 +22,9 @@ sys.path.insert(0, str(ROOT))
 
 from preprocessor import project_store as ps  # noqa: E402
 from preprocessor.chat.types import ActionEvent, FileRef, InboundMessage, MessageRef  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+import bot_source  # noqa: E402
+bot_source.bind_private_state()  # a part this one imports makes a store's path as it loads
 from preprocessor.chatbot import file_drop as fd  # noqa: E402
 
 STORE = str(ROOT / "preprocessor" / "project_store.py")

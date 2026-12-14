@@ -2,8 +2,11 @@
 import json
 from types import SimpleNamespace
 
+import bot_source
 from preprocessor import antigravity_turn as agy, reply_check_pass
-from preprocessor.chatbot import arms
+
+bot_source.bind_private_state()  # a part arms imports makes a store's path as it loads
+from preprocessor.chatbot import arms  # noqa: E402
 
 
 def test_probe_runs_under_the_resident_with_a_scoped_policy(tmp_path, monkeypatch):

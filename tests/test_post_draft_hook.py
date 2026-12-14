@@ -94,6 +94,15 @@ def _import_bot():
     # The bot lists ea-bot's venv at import (its tool PATH note), in the
     # deployed tree; no test lists that tree, so the import sees no venv.
     claude_cli.resident_venv_missing = lambda venv, requirements: None
+    # The bot imports and binds its parts (preprocessor/chatbot/). A part an
+    # earlier test file imported alone in this process registered its
+    # handlers on the package's own registry, which the bot's bind refuses,
+    # so the bot imports every part afresh: none in sys.modules, and none on
+    # the package, where `from preprocessor.chatbot import x` finds it first.
+    import preprocessor.chatbot as _parts
+    for name in [m for m in sys.modules if m.startswith("preprocessor.chatbot.")]:
+        del sys.modules[name]
+        vars(_parts).pop(name.rsplit(".", 1)[1], None)
     try:
         spec = importlib.util.spec_from_file_location(
             "ea_chat_bot", str(PROJECT_ROOT / "ea-chat-bot.py")
