@@ -310,6 +310,9 @@ def _staged_button_value(base: dict, payload: dict) -> str:
     ref = _stash_button_payload(payload)
     if ref:
         return json.dumps({**base, "payload_ref": ref})
+    # The rows an invite is for stay owner-side: a button value never
+    # carries a ledger id, so its Create settles none.
+    payload = {k: v for k, v in payload.items() if k != "item_rows"}
     value = json.dumps({**base, "event": payload})
     if len(value) > _SLACK_BUTTON_VALUE_MAX:
         trimmed = {k: v for k, v in payload.items() if k != "body"}
@@ -404,7 +407,8 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                              body: str = "", online: bool = False,
                              repeat: dict | None = None, hold: bool = False,
                              optional_attendees: str = "", calendar: str = "",
-                             owner_allows: str = "", conversation_id: str = ""):
+                             owner_allows: str = "", conversation_id: str = "",
+                             ledger_ids=()):
     """Post the :lock: confirmation block for a calendar invite with buttons.
 
     `hold` marks an EA hold: created tentative and tagged "EA Hold", which
@@ -418,7 +422,12 @@ def _post_event_confirmation(channel: str, thread_ts: str,
     overlaps is a line on the card, and an invite that would give someone
     outside the institution the time of a p0 or p1 meeting or of one the
     user set up gets no card, unless the staged event carries his words
-    as `owner_allows`; the thread and the lane are told why."""
+    as `owner_allows`; the thread and the lane are told why.
+
+    The rows the invite is for (item_drafts.event_rows: the item of the
+    conversation's turn, and the staged `ledger_ids`) ride in the payload
+    kept owner-side, never in the button's value; the press that creates
+    it settles them. A hold is for no row."""
     google, ok = _staged_google_target("Create", subject, calendar, attendees,
                                        optional_attendees, channel, thread_ts)
     if not ok:
@@ -449,6 +458,11 @@ def _post_event_confirmation(channel: str, thread_ts: str,
         event_data["optional_attendees"] = optional_attendees
     if google:
         event_data["calendar"] = google
+    if not hold:
+        from preprocessor import item_drafts as _item_drafts
+        rows = _item_drafts.event_rows(channel, thread_ts, ledger_ids)
+        if rows:
+            event_data["item_rows"] = rows
 
     btn_value = _staged_button_value(
         {"thread_ts": thread_ts, "ea_channel": channel}, event_data)

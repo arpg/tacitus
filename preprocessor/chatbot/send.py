@@ -21,7 +21,8 @@ from preprocessor.chatbot.cards import (
     _send_card,
 )
 from preprocessor.chatbot.drafts import (
-    _claim_draft_for_send, _close_ledger_for_draft, _draft_confirmation_state,
+    _claim_draft_for_send, _close_ledger_for_draft, _close_ledger_for_event,
+    _draft_confirmation_state,
     _file_admissions_after_send, _load_draft_confirms, _mark_draft_confirmation,
     _note_draft_confirmation, _note_draft_sent, _post_result, _replace_buttons_with_status,
     _send_error_is_missing, _with_closed,
@@ -539,9 +540,16 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
                           announce: bool = True):
     """Execute token -> create-event pipeline. Called by button action
     handler, and for a guestless event by _create_guestless_event, which
-    passes announce=False and posts one line for the batch itself."""
+    passes announce=False and posts one line for the batch itself.
+
+    The rows the invite is for (`item_rows`, kept owner-side in the Create
+    card's payload by _post_event_confirmation) are settled once it is
+    created (_close_ledger_for_event), and the card's line names the ones
+    that closed."""
     import subprocess as sp
     confirm_channel = dm_channel or channel
+    rows = event_data.get("item_rows") or {}
+    event_data = {k: v for k, v in event_data.items() if k != "item_rows"}
     try:
         subject = str(event_data.get("subject", ""))
         # A Google account in the payload means one of the user's Google
@@ -606,6 +614,10 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
             _release_holds_under(event_data)
             where = f" on {google}" if google else ""
             msg = f":white_check_mark: Calendar event created{where}: {subject}"
+            if rows:
+                closed: list = []
+                _close_ledger_for_event(channel, thread_ts, rows, announced=closed)
+                msg = _with_closed(msg, closed)
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             if announce:

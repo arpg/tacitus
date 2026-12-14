@@ -303,11 +303,11 @@ the project.
 These verbs need a one-time token the bot mints only after the user
 clicks a button. You CANNOT call them:
 - `send-draft` (sends email as the user)
-- `create-event`. Write `~/.ea/state/pending-event.json`; the bot
-  posts a `:lock:` Create card. An Outlook event with no attendees
-  is created at once, no card. For a Google calendar add
-  `"calendar": "<account>"` and no attendees; the update and delete
-  files take the same key.
+- `create-event`. Write `~/.ea/state/pending-event.json`
+  (`"ledger_ids"`: the rows it is for); the bot posts a `:lock:` Create
+  card. An Outlook event with no attendees is created at once, no
+  card. For a Google calendar add `"calendar": "<account>"` and no
+  attendees; the update and delete files take the same key.
 - `update-event` (write `pending-event-update.json`), `delete-event`
   (write `pending-event-delete.json`)
 - `schedule-send`: write `~/.ea/state/pending-schedule-send.json`. Never
@@ -370,8 +370,8 @@ asks: `create-draft --no-body`, then `attach-file`.
 4a. Name the ledger row a draft delivers: `--ledger-id <id>` on
    `create-draft`, `create-reply`, `update-draft`, `create-forward`;
    repeat for more rows. A send closes
-   the rows its draft names and the reply row on its thread; any other
-   row on that thread gets a proposal the user confirms.
+   the rows its draft names and the reply row on its thread; other rows
+   there get a proposal.
 5. Outlook replies: write the body to a file first (Write tool), then
    `python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py create-reply --provider outlook --message-id <id> --conversation-id <conversation_id> --body-file /home/ea-bot/.ea/state/reply-body.txt [--ledger-id <row id>]`.
    ALWAYS pass

@@ -1,4 +1,5 @@
-"""The item a chat turn is about, bound to the drafts the turn makes.
+"""The item a chat turn is about, bound to the drafts the turn makes and
+the invites it stages.
 
 A turn Home starts for one item (a note on it, a tap such as Reply with
 times, Draft on a reply: the work record's frame, item_work.about with the
@@ -15,9 +16,17 @@ A row that closes on a submission or an event, work beyond an email or a
 row waiting on someone else stays open; the send moved it on, and Home says
 what was sent and what still waits.
 
+An invite works the same way (event_rows): one staged in a turn about an
+item is for the item's rows, kept owner-side with its Create card's
+payload, and the press that creates it settles them through the closure
+policy (closure.LINKED_EVENT): a row declared to close on its event
+closes, any other is proposed for the owner to confirm. The rows the
+staged event names itself (`ledger_ids` in pending-event.json, the
+resident's file) are only ever proposed.
+
 The frame is the bot's own, set in its process; the record of an item's
-conversation is owner-private (item_threads). Nothing here reads what the
-resident or the model wrote.
+conversation is owner-private (item_threads). Nothing here takes what the
+resident or the model wrote as the bot's word.
 """
 from __future__ import annotations
 
@@ -78,3 +87,20 @@ def bind_turn(channel: str, thread: str, draft_ids) -> list[str]:
     except Exception as e:
         log.warning(f"item drafts: the item's rows were not bound: {e}")
         return []
+
+
+def event_rows(channel: str, thread: str, named=()) -> dict:
+    """The rows an invite staged in this conversation is for, kept with its
+    Create card's payload and settled when the press creates it:
+    {"bound": the rows of the item the turn is about (turn_rows, the bot's
+    own word), "named": the rows the staged event names (`ledger_ids`, the
+    resident's word) that are not bound}. {} when there are none; never
+    raises."""
+    try:
+        de, _t, _w = _modules()
+        bound = turn_rows(channel, thread)
+        named = [r for r in de.parse_ledger_ids(named or ()) if r not in bound]
+    except Exception as e:
+        log.warning(f"item drafts: the rows of a staged invite were not read: {e}")
+        return {}
+    return {"bound": bound, "named": named} if bound or named else {}

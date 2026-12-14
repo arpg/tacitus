@@ -877,7 +877,7 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
     _quietly, _post_result, _propose_ledger_row, CLAIM_CHECK_MESSAGES, CLAIM_CHECK_CHARS,
     _owner_words, _settle_turn_claims, _check_turn_claims, _close_ledger_for_conversation,
     _new_ask_reply_signal, _file_admissions_after_send, _ledger_rows_for_draft, _DRAFT_OUTCOMES,
-    _LEFT_OPEN_WHY, _HINTED_WHY, _close_ledger_for_draft,
+    _LEFT_OPEN_WHY, _HINTED_WHY, _close_ledger_for_draft, _close_ledger_for_event,
 )
 
 
