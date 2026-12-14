@@ -85,3 +85,13 @@ def test_the_tuning_line_falls_back_to_the_packs_words(profile, monkeypatch, tmp
     assert line == packs.fragment("profile.none", who="The user")
     assert line == "The user handles their own mail, meetings and paperwork."
     assert "professor" not in line.lower()
+
+
+def test_a_profile_with_only_an_address_gets_the_neutral_line(profile):
+    """No name, title, role, department or institution: the tagger's line
+    is the sentence an unreadable profile gets, never "The user: ."."""
+    profile({"email": "pat@example.com"})
+    line = mail_tagger._profile_line()
+    assert line == mail_tagger._VOCAB["profile_fallback"]
+    assert not line.startswith("The user: .")
+    assert mail_privacy._profile_line() == packs.fragment("profile.none", who="The user")

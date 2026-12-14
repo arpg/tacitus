@@ -1555,8 +1555,7 @@ missing one is `missing` and a failing one `failed` (one stderr line, no
 content): the ledger's senders, the thread briefs' senders and record names,
 the people table and its aliases, `project_people`, `project_messages`, the
 case counterparts and their aliases, the style store; and, owner-side, the
-owner's addresses (`institution.owner_addresses`, read through the mail
-tagger's and the admissions filter's names, with how far they disagree), the
+owner's addresses (`institution.owner_addresses`, read once), the
 engaged list, the mail records (sender, sender's name and participants;
 streamed, no other field kept) and the Teams read in the briefing data.
 Every SQLite source opens read-only (`ledger.guarded_connect`, `query_only`).

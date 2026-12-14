@@ -539,19 +539,15 @@ def _read_style(c: _Collector) -> None:
 
 
 def _read_self(c: _Collector, out: Sources) -> None:
-    """The owner's addresses through mail_tagger's and the admissions
-    filter's names for institution.owner_addresses, which agree unless a
-    test gives each its own; a disagreement is counted."""
-    import admissions_filter
-    import mail_tagger
-    a = {x for x in mail_tagger._user_addresses() if _mail(x)}
-    b = {x for x in admissions_filter._user_addresses() if _mail(x)}
-    if not a and not b:
+    """The owner's addresses, from institution.owner_addresses, each
+    linked to the one `self` person."""
+    import institution
+    addrs = {x for x in institution.owner_addresses() if _mail(x)}
+    if not addrs:
         raise _Missing()
-    for x in a | b:
+    for x in addrs:
         c.add("self", "owner", x)
-    out.self_readers.update(tagger=len({_mail(x) for x in a}), admissions=len({_mail(x) for x in b}),
-                            disagree=len({_mail(x) for x in a} ^ {_mail(x) for x in b}))
+    out.self_readers.update(addresses=len({_mail(x) for x in addrs}))
 
 
 def _engaged_path() -> Path:
@@ -1022,9 +1018,7 @@ def census_lines(c: dict) -> list[str]:
         f"{r['sender_in_a_proposal']} inside a proposal",
     ]
     if c.get("self"):
-        out.append(f"the owner's addresses: {c['self'].get('tagger', 0)} by the tagger's keys, "
-                   f"{c['self'].get('admissions', 0)} by the admissions filter's; "
-                   f"{_n(c['self'].get('disagree', 0), 'differs', 'differ')}")
+        out.append(f"the owner's addresses: {c['self'].get('addresses', 0)}")
     return out
 
 

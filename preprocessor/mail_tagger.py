@@ -261,7 +261,8 @@ def _profile_line() -> str:
     import institution
     bits = [prof.get("name"), prof.get("title") or prof.get("role"),
             prof.get("department"), institution.name_in(prof)]
-    return "The user: " + ", ".join(str(b) for b in bits if b) + "."
+    bits = [str(b) for b in bits if b]
+    return "The user: " + ", ".join(bits) + "." if bits else _VOCAB["profile_fallback"]
 
 
 def compact(msg: dict, idx: int, user: set[str]) -> dict:

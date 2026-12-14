@@ -115,9 +115,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "DB_PATH", _ledger(tmp_path / "obligations-ledger.db"))
     import style_profiles
     monkeypatch.setattr(style_profiles, "DB_PATH", _style(tmp_path / "style-profiles.db"))
-    import mail_tagger
-    monkeypatch.setattr(mail_tagger, "_user_addresses", lambda: {OWNER})
-    monkeypatch.setattr(admissions_filter, "_user_addresses", lambda: {OWNER})
+    (ea / "config").mkdir()
+    (ea / "config" / "user-profile.json").write_text(json.dumps({"email": OWNER}))
     monkeypatch.setattr(admissions_filter, "STATE_FILE", priv / "admissions-filter.json")
     monkeypatch.setattr(ledger, "_now", lambda: NOWS)
     monkeypatch.setattr(closure, "_now", lambda: NOWS)

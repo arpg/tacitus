@@ -143,10 +143,9 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "DB_PATH", _ledger(tmp_path / "obligations-ledger.db"))
     import style_profiles
     monkeypatch.setattr(style_profiles, "DB_PATH", _style(tmp_path / "style-profiles.db"))
-    import admissions_filter
-    import mail_tagger
-    monkeypatch.setattr(mail_tagger, "_user_addresses", lambda: {"owner@example.edu"})
-    monkeypatch.setattr(admissions_filter, "_user_addresses", lambda: {"owner.personal@example.com"})
+    (ea / "config").mkdir()
+    (ea / "config" / "user-profile.json").write_text(json.dumps(
+        {"email": "owner@example.edu", "gmail_accounts": ["owner.personal@example.com"]}))
     return tmp_path
 
 
@@ -285,7 +284,7 @@ def test_the_census_counts_the_made_up_world(world):
     assert c["names"] == {"record_names": 4, "one_person": 1, "several": 1, "no_person": 1, "one_word": 1,
                           "no_address": 2, "identifiers_with_a_name": 11,
                           "identifiers_with_two_or_more_names": 1}
-    assert c["self"] == {"tagger": 1, "admissions": 1, "disagree": 2}
+    assert c["self"] == {"addresses": 2}
     assert c["rows"] == {"core_with_address": 9, "core_without_address": 2, "not_an_address": 1,
                          "sender_in_people_table": 3, "sender_with_a_person": 9, "sender_in_a_proposal": 5}
 
