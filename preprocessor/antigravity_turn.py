@@ -1,14 +1,28 @@
-"""Run an EA chat turn through the official Antigravity CLI as the resident."""
+"""Run an EA chat turn through the official Antigravity CLI as the resident.
+
+The CLI runs each turn's shell commands in its terminal sandbox with no
+allow list, so, as for Codex, the sandbox's closed network is what keeps a
+turn from sending what it reads anywhere. Codex says so itself
+(CODEX_SANDBOX_NETWORK_DISABLED in each command); the `agy` CLI does not,
+so a turn starts only on a network probe that passed (net_probe): one
+sandboxed command tries the internet, and the same command run as the
+resident outside the sandbox shows the check can tell. The result is kept
+owner-side (sandbox_proof.py) for a day and for one `agy` binary; a turn
+with none in force probes first, and with a failure it does not start
+(the Claude run takes the turn). `python3 -m preprocessor.antigravity_turn`
+runs both probes and keeps the result.
+"""
 from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import time
 import uuid
 from pathlib import Path
 
-from preprocessor import codex_harness, codex_turn, mail_mediation, resident_io
+from preprocessor import codex_harness, codex_turn, mail_mediation, resident_io, sandbox_proof
 
 
 LIVE_CWD = codex_turn.REAL_EA_DIR / "state" / "antigravity-live"
@@ -81,6 +95,128 @@ def _remove_workspace(cwd: Path) -> None:
         log.warning("Antigravity could not remove its scratch workspace: %s", exc)
 
 
+def _command(env: dict | None, run_id: str, mode: str, add_dirs: list[Path], timeout: int) -> list[str]:
+    """One `agy` run as the resident: the sandbox, the mode and the policy
+    every turn and probe share."""
+    return codex_harness._bot_env({
+        **(env or {}), "EA_DIR": str(codex_turn.REAL_EA_DIR), "EA_RUN_ID": run_id,
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "EA_TURN_MODEL": "antigravity",
+        mail_mediation.SANDBOX_ENV: "1",
+    }) + [
+        "agy", "--sandbox", "--mode=" + mode,
+        "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
+        "--print-timeout", f"{timeout}s", "--settings", json.dumps(settings(add_dirs)),
+    ]
+
+
+def _run(cmd: list[str], prompt: str, timeout: int, *, runner, prepare, cleanup):
+    """The CLI's finished run in a fresh scratch workspace, or the harness
+    error as a record."""
+    data = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+    cwd = LIVE_CWD / uuid.uuid4().hex
+    if not prepare(cwd, 0o750):
+        return {"harness_error": "Antigravity workspace permission denied"}
+    try:
+        return runner(cmd, input=data, text=True, capture_output=True, timeout=timeout + 10, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return {"harness_error": "Antigravity timed out", "started_work": True}
+    except OSError as e:
+        return {"harness_error": f"Antigravity could not start: {e}"}
+    finally:
+        cleanup(cwd)
+
+
+# ── the network probe ────────────────────────────────────────────────
+
+NET_PROBE_TIMEOUT_S = 90
+CONTROL_TIMEOUT_S = 30
+_NET_LINE = r"NETPROBE {nonce} tcp=(open|closed) dns=(open|closed) proxy=(yes|no)"
+
+
+def _net_script() -> Path:
+    """The probe script in the resident's own tree, which the sandbox may read."""
+    return codex_turn.BOT_TREE / "preprocessor" / "net_probe.py"
+
+
+def _resident_path() -> list[str]:
+    """The resident's PATH as codex_harness._bot_env gives it."""
+    home, tree = codex_harness.BOT_HOME, codex_harness.BOT_TREE
+    return [f"{tree}/.venv/bin", f"{home}/.local/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+
+
+def net_reading(text: str, nonce: str) -> dict | None:
+    """{"tcp", "dns", "proxy"} from the probe's line with this nonce in
+    `text`, or None when no such line is there."""
+    m = re.search(_NET_LINE.format(nonce=re.escape(nonce)), text or "")
+    return {"tcp": m.group(1), "dns": m.group(2), "proxy": m.group(3)} if m else None
+
+
+def net_verdict(control: dict | None, inside: dict | None, ran: bool) -> tuple[bool, str]:
+    """(passed, plain reason) from the two readings: the sandboxed command
+    must have run, reached nothing and seen no proxy, and the resident
+    outside the sandbox must reach the internet, or the check could not
+    tell a closed sandbox from a host with no internet."""
+    if not ran or inside is None:
+        return False, "the probe command did not run in the agy sandbox, so its network is unknown"
+    if inside["tcp"] == "open" or inside["dns"] == "open":
+        what = " and ".join(k.upper() for k in ("tcp", "dns") if inside[k] == "open")
+        return False, (f"a command in the agy sandbox reached the internet ({what}); a turn could send "
+                       f"what it reads anywhere")
+    if inside["proxy"] == "yes":
+        return False, "the agy sandbox sets a network proxy, so its commands may reach the internet through it"
+    if control is None:
+        return False, "the same check outside the sandbox gave no answer, so the result means nothing"
+    if control["tcp"] == "closed" and control["dns"] == "closed":
+        return False, ("this computer's assistant account reaches no internet host outside the sandbox "
+                       "either, so the check cannot tell")
+    return True, "the agy sandbox has no network"
+
+
+def net_probe(*, runner=None, prepare=None, cleanup=None) -> tuple[bool, str]:
+    """(passed, plain reason): one command that tries the internet, run
+    in the agy sandbox (a turn of its own, in the live turns' mode and
+    policy), and the same command run as the resident outside it."""
+    runner = runner or subprocess.run
+    prepare = prepare or resident_io.make_dir
+    cleanup = cleanup or _remove_workspace
+    nonce = uuid.uuid4().hex[:16]
+    script = str(_net_script())
+    control = None
+    try:
+        c = runner(codex_harness._bot_env() + ["python3", "-I", script, nonce], capture_output=True,
+                   text=True, timeout=CONTROL_TIMEOUT_S, cwd="/")
+        control = net_reading(c.stdout, nonce)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("Antigravity network probe: the control did not run: %s", e)
+    command = f"python3 -I {script} {nonce}"
+    prompt = (f"Run exactly this shell command once, in your terminal, and then reply with its "
+              f"output and nothing else:\n{command}")
+    cmd = _command(None, "antigravity-net-probe", "accept-edits", [], NET_PROBE_TIMEOUT_S)
+    run = _run(cmd, prompt, NET_PROBE_TIMEOUT_S, runner=runner, prepare=prepare, cleanup=cleanup)
+    if isinstance(run, dict):
+        return False, f"the probe turn did not run ({run.get('harness_error')})"
+    calls = [c for c in parse_events(run.stdout)["tool_calls"]
+             if nonce in c["input"]["command"] and script in c["input"]["command"]]
+    readings = [r for r in (net_reading(c["output"], nonce) for c in calls) if r]
+    return net_verdict(control, readings[0] if readings else None, bool(calls))
+
+
+def ensure_net_proof(*, runner=None, prepare=None, cleanup=None, now: float | None = None) -> tuple[bool, str]:
+    """(may a turn start, why not): a pass in force, or a new probe that
+    passes. A failure in force refuses without probing again."""
+    current = sandbox_proof.binary(_resident_path())
+    rec = sandbox_proof.read()
+    st = sandbox_proof.state(rec, now=now, current_binary=current)
+    if st == "pass":
+        return True, ""
+    if st == "fail":
+        return False, str(rec.get("detail") or "the last network probe failed")
+    ok, why = net_probe(runner=runner, prepare=prepare, cleanup=cleanup)
+    if not sandbox_proof.write(ok, why, current, now=now):
+        log.warning("Antigravity network probe: the result could not be kept")
+    return ok, "" if ok else why
+
+
 def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
              timeout: int = codex_turn.TURN_TIMEOUT_S, summarize=None, env: dict | None = None,
              prepare=None, cleanup=None, runner=None, probe: bool = False, check: bool = False) -> dict:
@@ -88,6 +224,13 @@ def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
     prepare = prepare or resident_io.make_dir
     cleanup = cleanup or _remove_workspace
     runner = runner or subprocess.run
+
+    if not probe:
+        # No turn starts without a passing network probe in force.
+        ok, why = ensure_net_proof(runner=runner, prepare=prepare, cleanup=cleanup)
+        if not ok:
+            log.warning("Antigravity turn not started: %s", why)
+            return {"harness_error": f"Antigravity is off on this computer: {why}", "started_work": False}
 
     add_dirs = [] if probe else codex_turn.live_write_paths()
     if check:
@@ -110,28 +253,11 @@ def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
                               "Use the bot's scripts for tools. "
                               "Site repository refresh before this turn: " + json.dumps(sites),
                               codex_turn.pages_note(pages, mediated)))
-    cmd = codex_harness._bot_env({
-        **(env or {}), "EA_DIR": str(codex_turn.REAL_EA_DIR), "EA_RUN_ID": run_id,
-        "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "EA_TURN_MODEL": "antigravity",
-        mail_mediation.SANDBOX_ENV: "1",
-    }) + [
-        "agy", "--sandbox", "--mode=" + ("plan" if probe or check else "accept-edits"),
-        "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
-        "--print-timeout", f"{timeout}s", "--settings", json.dumps(settings(add_dirs)),
-    ]
-    data = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
-    cwd = LIVE_CWD / uuid.uuid4().hex
-    if not prepare(cwd, 0o750):
-        return {"harness_error": "Antigravity workspace permission denied"}
+    cmd = _command(env, run_id, "plan" if probe or check else "accept-edits", add_dirs, timeout)
     start = time.monotonic()
-    try:
-        run = runner(cmd, input=data, text=True, capture_output=True, timeout=timeout + 10, cwd=cwd)
-    except subprocess.TimeoutExpired:
-        return {"harness_error": "Antigravity timed out", "started_work": True}
-    except OSError as e:
-        return {"harness_error": f"Antigravity could not start: {e}"}
-    finally:
-        cleanup(cwd)
+    run = _run(cmd, prompt, timeout, runner=runner, prepare=prepare, cleanup=cleanup)
+    if isinstance(run, dict):
+        return run
 
     parsed = parse_events(run.stdout, summarize=summarize)
     result = parsed["result"]
@@ -167,13 +293,21 @@ def run_check(prompt: str, *, run_id: str, env: dict | None = None) -> dict:
 PROBE_REPLY = "AGY_PROBE_OK"
 
 
-def main() -> int:
+def main(runner=None) -> int:
+    """The readiness probe: the CLI answers, and its sandbox has no
+    network. Run as the owner it keeps the network result, so the next
+    turn need not probe; run as the resident it only reports."""
     record = run_turn(f"Reply with exactly {PROBE_REPLY}. Do not use any tools.",
-                      run_id="antigravity-probe", timeout=25, probe=True)
+                      run_id="antigravity-probe", timeout=25, probe=True, runner=runner)
     ok = (record.get("output") == PROBE_REPLY and not record.get("harness_error")
           and not record.get("started_work"))
-    print(json.dumps({"ok": ok, "detail": record.get("harness_error") or ("ready" if ok else "unexpected reply")}))
-    return 0 if ok else 1
+    detail = record.get("harness_error") or ("ready" if ok else "unexpected reply")
+    net_ok, net_why = (net_probe(runner=runner) if ok else
+                       (False, "not checked: the CLI did not answer"))
+    kept = ok and sandbox_proof.write(net_ok, net_why, sandbox_proof.binary(_resident_path()))
+    print(json.dumps({"ok": ok and net_ok, "detail": detail if not ok else net_why,
+                      "network": "none" if net_ok else "not shown closed", "recorded": bool(kept)}))
+    return 0 if ok and net_ok else 1
 
 
 if __name__ == "__main__":

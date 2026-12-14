@@ -958,12 +958,26 @@ def _there(path: Path) -> bool | None:
         return None
 
 
+def _sandbox_shown_closed(harness: str) -> bool | None:
+    """For a harness that must prove its sandbox has no network
+    (Antigravity: sandbox_proof.py), whether its last probe passed; None
+    when this process may not look, True for any other harness."""
+    if harness != "antigravity":
+        return True
+    try:
+        import sandbox_proof
+        return sandbox_proof.ready()
+    except Exception:
+        return None
+
+
 def hosted_ready(home: Path | None = None) -> dict[str, bool]:
     """{model: set up} for each hosted model: its harness's program is on
     the resident's PATH and, where the owner can see the harness's login
-    file, the file is there. A check the owner cannot make counts as set
-    up, so a model that works is never hidden; with no resident on this
-    host every model counts as set up."""
+    file, the file is there; for Antigravity, its last network probe
+    passed too (its turns start on nothing else). A check the owner
+    cannot make counts as set up, so a model that works is never hidden;
+    with no resident on this host every model counts as set up."""
     home = home if home is not None else _resident_home()
     out = {}
     for key, m in REGISTRY.items():
@@ -973,7 +987,8 @@ def hosted_ready(home: Path | None = None) -> dict[str, bool]:
             continue
         found = [_there((Path(d) if d.startswith("/") else home / d) / prog) for d in RESIDENT_PATH]
         has = True if True in found else (None if None in found else False)
-        out[key] = has is not False and (not login or _there(home / login) is not False)
+        out[key] = (has is not False and (not login or _there(home / login) is not False)
+                    and _sandbox_shown_closed(m["harness"]) is not False)
     return out
 
 

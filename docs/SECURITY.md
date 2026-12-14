@@ -425,6 +425,25 @@ warns when that file sets hooks, allow rules or a bypassPermissions
 default. The interactive resident pane and the ea-bot shell run in
 bypass on purpose (below).
 
+**A hosted harness with no allow list runs with no network.** Codex and
+Antigravity run a turn's shell commands with no allow list, so the
+sandbox's closed network is what keeps a turn from sending what it reads
+anywhere; the bot's own network tools go through the mediator as the
+resident (`mail_mediation.RESIDENT_NET`). Codex states the closed network
+itself: it sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a
+sandbox with no network, under the policy `deploy/enable-codex.sh` writes
+(`network_access = false`). The `agy` CLI states nothing, so an
+Antigravity turn starts only on a network probe that passed
+(`antigravity_turn.net_probe`): one command in the `agy` sandbox, in the
+live turns' mode and policy, must reach no public address or name and see
+no proxy setting, while the same command run as ea-bot outside the sandbox
+reaches the internet. The result is kept in the owner-private directory
+(`sandbox_proof.py`), where ea-bot cannot write a pass; a pass holds for a
+day and for one `agy` binary, and with none in force the Claude run takes
+the turn. The probe shows the sandbox at that moment: a change ea-bot
+makes to the CLI's own settings stands until the next probe, a day at
+most.
+
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and
 Drive) load into any run that does not pass `--strict-mcp-config`. A lane

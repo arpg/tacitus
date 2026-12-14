@@ -154,6 +154,15 @@ def test_hosted_ready_reads_the_resident_home(tmp_path, monkeypatch):
     (home / ".codex" / "auth.json").write_text("{}")
     assert mr.hosted_ready(home) == {**ALL_SET_UP, "antigravity": False}
     (home / ".local" / "bin" / "agy").write_text("#!/bin/sh\n")
+    # Antigravity also needs a network probe that passed (sandbox_proof.py)
+    import sandbox_proof
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    assert mr.hosted_ready(home) == {**ALL_SET_UP, "antigravity": False}
+    assert sandbox_proof.write(False, "a command in the agy sandbox reached the internet (TCP)")
+    assert mr.hosted_ready(home) == {**ALL_SET_UP, "antigravity": False}
+    assert sandbox_proof.write(True, "the agy sandbox has no network")
     assert mr.hosted_ready(home) == ALL_SET_UP
     monkeypatch.setenv("EA_BOT_HOME", str(home))
     assert mr._resident_home() == home and mr.hosted_ready() == ALL_SET_UP
