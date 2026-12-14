@@ -249,3 +249,11 @@ if __name__ == "__main__":
                 print(f"FAIL  {name}: {e!r}")
     print(f"{'OVERALL: [FAIL]' if failed else 'OVERALL: [PASS]'} ({failed} failed)")
     sys.exit(1 if failed else 0)
+
+
+def test_a_footer_with_no_label_opens_with_the_assistants_name(monkeypatch):
+    from preprocessor import brand
+    monkeypatch.setattr(brand, "assistant", lambda: "Atlas")
+    footer = tu.turn_footer("codex", 9.0, now=NOW, codex_reader=lambda: {"error": "none"})
+    assert footer == "\n\n---\n_Atlas: 9s_"
+    assert "EA" not in footer

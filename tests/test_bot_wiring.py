@@ -522,7 +522,7 @@ def test_resident_replies_carry_the_usage_footer():
     times, as a per-thread reply does; only the label differs. The
     resident is a Claude session, so the footer is Claude's plan."""
     fn = _fn_body("_try_resident_dispatch")
-    assert '_turn_usage.turn_footer("claude", elapsed, label="EA resident")' in fn
+    assert '_turn_usage.turn_footer("claude", elapsed, label=f"{_brand.assistant()} resident")' in fn
     assert "response = reply + footer" in fn
 
 
@@ -1409,7 +1409,7 @@ def test_the_tier_is_picked_after_the_draw_and_named_in_the_footer():
     assert 'if tier_pick["explicit"] and tier_pick["tier"] == "local" and arm != "remote":' in hm
     assert 'run_model, tier_effort = _tiers.model_for(tier_pick["tier"], default_model=MODEL)' in hm
     # the footer names the tier and the turn is recorded per tier
-    assert 'label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", ""))' in hm
+    assert 'label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", ""))' in hm
     assert 'footer_backstop = (pipeline_turn or {}).get("backstop") if live_cr is not None else arm_backstop' in hm
     assert "_tiers.note_turn(tier=tier_name, source=tier_pick.get(\"source\", \"\")" in hm
     cmd = _fn_body("_handle_bot_command")

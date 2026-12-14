@@ -241,6 +241,11 @@ def _web_class():
         if e.name == "botcore.chat.web_frontend":
             raise ChatError("frontend 'web' is not installed yet") from e
         raise
+    try:
+        from preprocessor import brand
+        web_frontend.set_footer_names(brand.assistant())
+    except Exception:  # noqa: BLE001  # the old "EA" footers still fold
+        pass
     return web_frontend.WebFrontend
 
 
