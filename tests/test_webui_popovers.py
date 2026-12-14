@@ -4,6 +4,10 @@ tap outside it closes it, Escape closes it, opening another closes the
 first, and the focus goes back to the control that opened it. On a phone a
 sheet docked to the foot closes with a tap on the dimmed area or a swipe
 down. Made-up data only.
+
+The first check runs by area, so neither file nears the wall's soft limit:
+this file holds a computer's windows, tests/test_webui_popovers_phones.py
+the phones' screens, with the helpers here (every_popover_lets_go).
 """
 from __future__ import annotations
 
@@ -132,8 +136,7 @@ def _press_outside(page, size, sel):
         page.mouse.click(*at)
 
 
-@pytest.mark.parametrize("size", [s for s in L.SIZES if not s[2]], ids=L.size_id)
-def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
+def every_popover_lets_go(app, size) -> None:
     """Each popover and menu, opened from its control: Escape closes it and
     the focus is back on that control; opened again, a click or a tap on a
     plain point outside it closes it, the focus back on the control too."""
@@ -143,6 +146,11 @@ def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
         failed += [f"{name}: {why}" for why in _lets_go(page, size, step, sel, opener)]
     assert not failed, f"at {L.size_id(size)}:\n  " + "\n  ".join(failed)
     assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(w, h, 0) for w, h in L.DESKTOP], ids=L.size_id)
+def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
+    every_popover_lets_go(app, size)
 
 
 @pytest.mark.parametrize("size", [(1187, 857, 0), (382, 678, 0)], ids=L.size_id)

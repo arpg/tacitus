@@ -113,6 +113,10 @@
   const setState = (name, value) => caches.open(STATE).then((c) => (value == null ? c.delete(stateKey(name))
     : c.put(stateKey(name), new Response(JSON.stringify(value)))));
   const hashOf = async (res) => sha256Hex(new Uint8Array(await res.clone().arrayBuffer()));
+  // The product's name on the refusal page: the one a page of the signed app last told the worker ({product}, after
+  // /api/me; docs/brand.md), else the engine's. A push reads none: the bot gives each one a title.
+  const named = (p) => typeof p === 'string' && /^\p{L}[\p{L}0-9 .'-]{0,23}$/u.test(p);
+  const product = () => getState('product').then((p) => (named(p) ? p : 'Tacitus'), () => 'Tacitus');
   // Copies are kept and found by their exact URL: one with a query string is never kept, so no
   // address the page was opened at (`?relay=`) holds a copy that outlives an adoption.
   const kept = (req) => caches.open(CACHE).then((c) => c.match(req));
@@ -285,14 +289,15 @@
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-  function refusal(req, path) {
+  async function refusal(req, path) {
     if (req.mode !== 'navigate') return Response.error();
+    const name = esc(await product());
     const page = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-      + '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Tacitus stopped</title></head><body>'
-      + '<h1>Tacitus stopped</h1>'
-      + `<p>This copy of the app is not the one your Tacitus signed: <code>${esc(path)}</code> does not match it. `
+      + `<meta name="viewport" content="width=device-width, initial-scale=1"><title>${name} stopped</title></head><body>`
+      + `<h1>${name} stopped</h1>`
+      + `<p>This copy of the app is not the one your ${name} signed: <code>${esc(path)}</code> does not match it. `
       + 'The phone deleted its copy of the app and runs none of it.</p>'
-      + '<p>The server that sent the app sent a file your Tacitus did not sign: one from another version, '
+      + `<p>The server that sent the app sent a file your ${name} did not sign: one from another version, `
       + 'or a changed file. Open the app on your own network, or tell whoever runs the away-from-home connection.</p>'
       + '<p><a href="./?recheck">Check again</a></p></body></html>';
     return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8',
@@ -396,6 +401,7 @@
     if (msg.bundle) return adopt(msg.bundle, msg.pin).then(reply, fail);
     if (msg.fromRelay) return adopt(msg.fromRelay, msg.pin, true, msg.files, msg.replace).then(reply, fail);
     if (msg.refuse) return refuse(String(msg.refuse)).then(reply);
+    if (msg.product) return getState('trusted').then((t) => t && setState('product', named(msg.product) ? msg.product : null)).catch(() => {});
     return undefined;
   }
 

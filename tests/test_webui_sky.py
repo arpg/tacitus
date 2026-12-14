@@ -81,11 +81,11 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
         stub.set_home(home_with(s))
         shown(page, s)
         expect(page.locator(".h-scene")).to_have_attribute("aria-hidden", "true")
-        land = page.locator(".sc-land use:not([transform])")  # the header's own copy, back to front
+        land = page.locator(".sc-land svg > use:not([transform])")  # the header's own copy, back to front
         expect(land).to_have_count(len(s["land"]))
         for i, layer in enumerate(s["land"]):
             expect(land.nth(i)).to_have_attribute("href", layer)
-        expect(page.locator(".sc-land use")).to_have_count(5 * len(s["land"]))  # and twice more each side, for a wide window
+        expect(page.locator(".sc-land svg > use")).to_have_count(5 * len(s["land"]))  # and twice more each side, for a wide window
         expect(page.locator(".sc-body use")).to_have_count(1 if s["body"] else 0)  # one sun or moon
         expect(page.locator(".sc-sky use:not([transform])")).to_have_count(len(s["sky"]))
         expect(page.locator(".sky-words b")).to_have_text(s["temp"])
@@ -106,11 +106,11 @@ EDGES = """() => { const tl = $('chat-sky'), r = tl.getBoundingClientRect(), sc 
   for (const div of sc.querySelectorAll('div[class^="sc-"]:not(.sc-body)')) {
     const svg = div.querySelector('svg'), b = svg.getBoundingClientRect(), d = div.getBoundingClientRect();
     const cut = getComputedStyle(div).overflowX !== 'visible';
-    const xs = [...svg.querySelectorAll('use')].flatMap((u) => [0, 640].map((x) => new DOMPoint(x, 0).matrixTransform(u.getScreenCTM()).x));
+    const xs = [...svg.querySelectorAll(':scope > use')].flatMap((u) => [0, 640].map((x) => new DOMPoint(x, 0).matrixTransform(u.getScreenCTM()).x));
     layers[div.className] = [Math.max(Math.min(...xs), b.left, cut ? d.left : -1e9, s.left, area[0]),
       Math.min(Math.max(...xs), b.right, cut ? d.right : 1e9, s.right, area[1])];
   }
-  const own = sc.querySelector('.sc-land use:not([transform])'), body = sc.querySelector('.sc-body svg');
+  const own = sc.querySelector('.sc-land svg > use:not([transform])'), body = sc.querySelector('.sc-body svg');
   const hello = document.querySelector('.h-hello').getBoundingClientRect();
   return { area, scene: [s.left, s.right], layers, hello: [hello.left, hello.right], bar: tl.offsetWidth - tl.clientWidth,
     land: new DOMPoint(320, 0).matrixTransform(own.getScreenCTM()).x,
@@ -183,6 +183,62 @@ def test_the_scene_follows_the_chat_pane_as_the_window_resizes(classic, stub_fac
         ctx.close()
 
 
+LANDMARK = {"house", "gold", "door", "smoke"}  # the layers that make the place (app.js, LANDMARK)
+# Each copy of the land: its layer, whether it is one of the side copies (it has a transform), and its mask.
+COPIES = """() => [...document.querySelectorAll('.sc-land svg > use')]
+  .map((u) => [u.getAttribute('href'), u.hasAttribute('transform'), u.getAttribute('mask')])"""
+# The land as the window shows it: the strip's box on screen, and where the middle copy's middle column is.
+STRIP = """() => { const s = document.querySelector('.h-scene').getBoundingClientRect(), l = document.querySelector('.sc-land').getBoundingClientRect();
+  const own = document.querySelector('.sc-land svg > use:not([transform])'), x = Math.max(s.left, 0), y = Math.max(s.top, l.top);
+  return { x, y, width: Math.min(s.right, innerWidth) - x, height: Math.min(s.bottom, l.bottom) - y,
+    mid: new DOMPoint(320, 0).matrixTransform(own.getScreenCTM()).x - x }; }"""
+# The columns of a screenshot, in px from `mid`, that hold the gilded dome's hue (the red and the green well above the
+# blue, the red the higher): no other colour of the scene is that warm by day.
+GOLD_AT = r"""async ([shot, mid]) => {
+  const i = await new Promise((ok) => { const im = new Image(); im.onload = () => ok(im); im.src = `data:image/png;base64,${shot}`; });
+  const c = document.createElement('canvas'); [c.width, c.height] = [i.width, i.height];
+  const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data, xs = new Set();
+  for (let p = 0; p < d.length; p += 4) if (d[p] - d[p + 2] > 60 && d[p + 1] - d[p + 2] > 30 && d[p] > d[p + 1]) xs.add(Math.round((p / 4) % c.width - mid));
+  return [...xs].sort((a, b) => a - b); }"""
+
+
+def gold_columns(page) -> tuple[dict, list[int]]:
+    """The land's box on screen (STRIP) and the columns of its screenshot that hold the dome's hue (GOLD_AT)."""
+    box = page.evaluate(STRIP)
+    shot = base64.b64encode(page.screenshot(clip={k: box[k] for k in ("x", "y", "width", "height")})).decode()
+    return box, page.evaluate(GOLD_AT, [shot, box["mid"]])
+
+
+def test_a_wide_window_shows_each_landmark_once(app):
+    """Past about 2,000 px of Home's width the copies of the land on each
+    side would show a city's landmarks backwards or twice. The landmark
+    layers stand in the middle copy alone: the other copies keep their
+    outer columns (sky-edge) and hide a window that lies on a landmark
+    (sky-pane), and every other layer repeats whole, as does a scene with
+    no landmark layer. On a 3,400 px window Denver's gilded dome shows once,
+    left of the middle, where both mirrored copies would show it too."""
+    s = scene(12, "denver", 3)  # overcast: no sun over the land
+    page, stub, errors = app(home=home_with(s), viewport={"width": 3400, "height": 900}, context={**CLOCK, "color_scheme": "light"})
+    shown(page, s)
+
+    def outer(href: str) -> str | None:
+        role = href.rsplit("#", 1)[1]
+        return "url(#sky-edge)" if role in LANDMARK else "url(#sky-pane)" if role == "window" else None
+    assert {h.rsplit("#", 1)[1] for h in s["land"]} >= {"house", "gold", "door", "window", "far", "mid"}
+    wait_for(lambda: page.evaluate(COPIES), equals=[[h, bool(i), outer(h) if i else None] for i in (0, -1, 1, -2, 2) for h in s["land"]])
+    wait_for(lambda: page.evaluate("[...document.querySelectorAll('#sky-pane use')].map((u) => u.getAttribute('href'))"),
+             equals=[h for h in s["land"] if h.rsplit("#", 1)[1] in LANDMARK])
+    # Denver's dome is columns 287 to 300: in the middle copy alone, with both mirrored copies' in view.
+    wait_for(lambda: (lambda b, g: b["mid"] > 1400 and b["width"] - b["mid"] > 1400 and g and -70 <= g[0] and g[-1] <= -30)(
+        *gold_columns(page)))
+
+    plain = dict(s, land=[h for h in s["land"] if outer(h) is None])  # no landmark layer: every copy whole
+    stub.set_home(home_with(plain))
+    wait_for(lambda: page.evaluate(COPIES), equals=[[h, bool(i), None] for i in (0, -1, 1, -2, 2) for h in plain["land"]])
+    wait_for(lambda: page.locator("#sky-pane use").count(), equals=0)
+    assert not errors, errors
+
+
 def test_only_the_scenery_shown_is_fetched(app):
     """Each scenery's land is a file of its own, read only while it is the
     one shown: Home fetches sky.svg and that one file, and a new scenery
@@ -195,7 +251,7 @@ def test_only_the_scenery_shown_is_fetched(app):
     s = scene(12, "desert", 0)
     stub.set_home(home_with(s))
     shown(page, s)
-    expect(page.locator(".sc-land use").first).to_have_attribute("href", "scenery/desert.svg#far")
+    expect(page.locator(".sc-land svg > use").first).to_have_attribute("href", "scenery/desert.svg#far")
     wait_for(lambda: "scenery/desert.svg" in got)
     page.wait_for_timeout(300)
     assert [u for u in got if u.startswith("scenery/")] == ["scenery/desert.svg"]  # no other scenery's land
@@ -222,7 +278,7 @@ def test_a_named_city_draws_from_its_own_file_and_where_it_never_snows_snow_is_d
     shown(page, s)
     expect(page.locator(".h-hello.sc-city.f-rain")).to_have_count(1)
     expect(page.locator(".h-sky")).to_contain_text("Snow all night")
-    expect(page.locator(".sc-land use").first).to_have_attribute("href", s["land"][0])
+    expect(page.locator(".sc-land svg > use").first).to_have_attribute("href", s["land"][0])
     wait_for(lambda: "scenery/singapore.svg" in got)
     page.wait_for_timeout(300)
     assert [u for u in got if u.startswith("scenery/")] == ["scenery/singapore.svg"]  # no other city's skyline
