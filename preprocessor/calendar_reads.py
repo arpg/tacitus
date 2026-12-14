@@ -6,10 +6,13 @@ The owner-side preprocess reads every Google calendar before it works out
 free time (preprocess.compute_merged_availability). Each account whose
 read failed is noted here (`note`) with its kind (google, outlook), since
 when it fails, the time of the last read and a fixed kind of reason; an
-account of that kind that the next read reads well drops out. The status
-light reads the record (status_light.src_calendars) and shows one
-condition for every account in it. Each scheduling answer still says in
-its own reply when its times are not authoritative.
+account of that kind that the next read reads well drops out. The bot's
+lookup of meetings with an item's people (calendar_people) notes one
+calendar at a time (`mark`) when it was not read on several reads in a
+row, and drops an Outlook calendar it reads well. The status light reads
+the record (status_light.src_calendars) and shows one condition for
+every account in it. Each scheduling answer still says in its own reply
+when its times are not authoritative.
 
 The same read notes `no_working_hours` ({"since", "last"}) while the
 EA-Managed calendar it read holds no working-hours (`wh`) event in the
@@ -134,6 +137,51 @@ def note(kind: str, errors, *, now: float | None = None, no_working_hours: bool 
             record_path(), lambda old: _noted(old, kind, errors, now, no_working_hours))
     except Exception as e:
         print(f"calendar_reads: not noted: {type(e).__name__}: {e}", file=sys.stderr)
+        return False
+
+
+def _marked(old: str, kind: str, account: str, error, now: float) -> str | None:
+    """The record with one calendar noted as not read (`error` not None,
+    its first failure kept as since when) or dropped; None when nothing
+    changes."""
+    try:
+        doc = json.loads(old) if old.strip() else {}
+    except ValueError:
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+    accounts = _accounts(doc)
+    account = _PRINTABLE.sub("?", " ".join(str(account or "").split()))[:ACCOUNT_CHARS]
+    if not account:
+        return None
+    prev = accounts.get(account) if (accounts.get(account) or {}).get("kind") == kind else None
+    if error is None:
+        if prev is None:
+            return None
+        accounts.pop(account)
+    else:
+        since = prev.get("since") if prev and isinstance(prev.get("since"), (int, float)) else now
+        accounts[account] = {"kind": kind, "since": since, "last": now, "reason": reason(error)}
+    keep = sorted(accounts, key=lambda a: -float(accounts[a].get("last") or 0))[:MAX_ACCOUNTS]
+    out = {"version": 1, "accounts": {a: accounts[a] for a in sorted(keep)}}
+    wh = _times(doc.get("no_working_hours"))
+    if wh:
+        out["no_working_hours"] = wh
+    return json.dumps(out, sort_keys=True) + "\n"
+
+
+def mark(kind: str, account: str, error, *, now: float | None = None) -> bool:
+    """Note one calendar of `kind` from a read of it alone (the bot's
+    lookup, calendar_people): with `error` (its text, "" when none is
+    known) it cannot be read; with None it was read, and its entry, if any,
+    drops. Every other entry stays as it was. True when the record was
+    written. Never raises, as `note`."""
+    if kind not in KINDS:
+        raise ValueError(f"not a calendar kind: {kind!r}")
+    now = time.time() if now is None else now
+    try:
+        return owner_trust.update_owner_file(record_path(), lambda old: _marked(old, kind, account, error, now))
+    except Exception as e:
+        print(f"calendar_reads: not noted: {type(e).__name__}", file=sys.stderr)
         return False
 
 
