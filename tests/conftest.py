@@ -140,9 +140,34 @@ def pytest_sessionstart(session):
     _tmp_retention.prune()
 
 
+# The modules that read the role vocabulary once, on import. One pytest
+# process imports every test file before it runs a test, so the first file
+# to import them would fix the words every later file sees. Each test file
+# gets them fresh, from a fresh EA tree, as it is collected: a file that
+# wants the academic words says so (tests/academic_vocabulary.py) before its
+# imports and gets them whatever file came before.
+VOCABULARY_READERS = ("role_vocabulary", "mail_tagger", "mail_privacy", "mail_tuning",
+                      "project_store", "preprocess", "plugin_manifest")
+
+
+def pytest_collectstart(collector):
+    if not isinstance(collector, pytest.Module):
+        return
+    for name in VOCABULARY_READERS:
+        _sys.modules.pop(name, None)
+    os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
+    os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
+    _retention.mark_in_use(os.environ["EA_DIR"])
+
+
+_READERS_BY_FILE: dict[str, dict] = {}
+
+
 def pytest_collectreport(report):
     if report.nodeid.endswith(".py"):
         _EA_DIR_BY_FILE[report.nodeid] = os.environ.get("EA_DIR")
+        _READERS_BY_FILE[report.nodeid] = {n: _sys.modules[n] for n in VOCABULARY_READERS
+                                           if n in _sys.modules}
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -151,7 +176,17 @@ def _file_ea_dir(request):
     before = os.environ.get("EA_DIR")
     if want is not None:
         os.environ["EA_DIR"] = want
+    # The readers this file imported are the ones a lazy `import` inside the
+    # code under test finds while its tests run.
+    mine = _READERS_BY_FILE.get(request.node.nodeid) or {}
+    kept = {n: _sys.modules.get(n) for n in VOCABULARY_READERS}
+    _sys.modules.update(mine)
     yield
+    for n, m in kept.items():
+        if m is None:
+            _sys.modules.pop(n, None)
+        else:
+            _sys.modules[n] = m
     if before is None:
         os.environ.pop("EA_DIR", None)
     else:
