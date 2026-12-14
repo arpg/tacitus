@@ -111,7 +111,7 @@ def _ns(monkeypatch, *, registry=None, owner="U_OWNER", dm="D_OWNER", owned=None
     log = _Log()
     ns = {"json": json, "re": re, "time": time, "threading": threading, "log": log,
           "FRONTEND": fe, "_chat": _chat, "_brand": _brand, "CHANNEL_ID": fe.main_channel,
-          "SCHED_CHANNEL_ID": SCHED, "OWNER_USER_ID": owner, "BOT_USER_ID": "U_BOT",
+          "SCHED_CHANNEL_ID": SCHED, "OWNER_USER_ID": owner, "BOT_USER_ID_CELL": ["U_BOT"],
           "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300, "_ROOM_MEMBERS_CACHE": {},
           "_resolve_dm_channel": lambda: dm,
           "_owner_rooms": _Rooms(list(reg) if owned is None else owned), **extra}
@@ -571,3 +571,21 @@ def test_the_on_message_gate_checks_the_owner_by_id():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_the_bots_own_id_is_one_cell_a_reset_fills_and_never_replaces():
+    class _Fe:
+        bot_user_id = "U_FIRST"
+
+    cell = [None]
+    ns = {"FRONTEND": _Fe, "BOT_USER_ID_CELL": cell}
+    exec(compile(_fn_body("resolve_bot_user_id"), "ea-chat-bot.py[resolve_bot_user_id]", "exec"), ns)
+    ns["resolve_bot_user_id"]()
+    assert cell == ["U_FIRST"]
+    _Fe.bot_user_id = ""
+    ns["resolve_bot_user_id"]()
+    assert ns["BOT_USER_ID_CELL"] is cell and cell == [None]
+    _Fe.bot_user_id = "U_SECOND"
+    ns["resolve_bot_user_id"]()
+    assert cell == ["U_SECOND"]
+    assert "global BOT_USER_ID" not in _fn_body("resolve_bot_user_id")

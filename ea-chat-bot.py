@@ -225,7 +225,9 @@ EA_CHANNEL_LABEL = f"#{CHANNEL_NAME}" if CHANNEL_NAME else "the EA channel"
 # when unset.
 SCHED_CHANNEL_ID = FRONTEND.sched_channel
 MODEL = os.environ.get("EA_MODEL", "claude-opus-5-5[1m]")
-BOT_USER_ID = None  # Resolved at startup
+# The bot's own user id: one item, set by resolve_bot_user_id at startup and
+# never replaced, so a part bound this list sees every later value.
+BOT_USER_ID_CELL = [None]
 OWNER_USER_ID = FRONTEND.owner_id or None  # Explicit owner; unset = every click is refused
 
 # ── Moved to preprocessor/chatbot/turns.py ────────────────────────────────
@@ -841,9 +843,8 @@ _DISALLOWED_TOOLS = _load_disallowed_tools()
 def resolve_bot_user_id():
     """Take the bot's own user ID from the frontend so we can filter our
     own messages. FRONTEND.start() resolves it and logs the result; a
-    failed lookup leaves BOT_USER_ID None."""
-    global BOT_USER_ID
-    BOT_USER_ID = FRONTEND.bot_user_id or None
+    failed lookup leaves BOT_USER_ID_CELL[0] None."""
+    BOT_USER_ID_CELL[0] = FRONTEND.bot_user_id or None
 
 
 def fetch_thread_history(channel: str, thread_ts: str) -> str:
@@ -1180,7 +1181,7 @@ def _room_members_ok(channel_id: str) -> bool:
     hit = _ROOM_MEMBERS_CACHE.get(channel_id)
     if hit and now - hit[0] < ROOM_MEMBERS_TTL_S:
         return hit[1]
-    allowed = {str(x) for x in (OWNER_USER_ID, FRONTEND.bot_user_id, BOT_USER_ID) if x}
+    allowed = {str(x) for x in (OWNER_USER_ID, FRONTEND.bot_user_id, BOT_USER_ID_CELL[0]) if x}
     ok = False
     try:
         members = FRONTEND.channel_members(channel_id)
@@ -1288,7 +1289,7 @@ def _adopt_registered_rooms() -> list:
                   f"registered room is served until it is fixed")
         return []
     owner = str(OWNER_USER_ID or "")
-    bots = {str(x) for x in (FRONTEND.bot_user_id, BOT_USER_ID) if x}
+    bots = {str(x) for x in (FRONTEND.bot_user_id, BOT_USER_ID_CELL[0]) if x}
     adopt: dict = {}
     for cid, e in (_ea_channels.load() or {}).items():
         if not isinstance(e, dict) or not (e.get("project") or e.get("session_id")):
@@ -4105,7 +4106,7 @@ def _is_owner_message(m) -> bool:
     prove nothing."""
     uid = str(getattr(m, "user_id", "") or "")
     return (bool(OWNER_USER_ID) and uid == str(OWNER_USER_ID)
-            and uid != str(BOT_USER_ID or "") and not getattr(m, "is_self", False))
+            and uid != str(BOT_USER_ID_CELL[0] or "") and not getattr(m, "is_self", False))
 
 
 def _catchup_walk(hist: list, cancelled: set[str] | None = None) -> None:
