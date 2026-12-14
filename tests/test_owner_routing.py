@@ -569,10 +569,6 @@ def test_the_on_message_gate_checks_the_owner_by_id():
     assert "_is_owner_message(m)" in _fn_body("_catchup_walk")
 
 
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 def test_the_bots_own_id_is_one_cell_a_reset_fills_and_never_replaces():
     class _Fe:
         bot_user_id = "U_FIRST"
@@ -589,3 +585,8 @@ def test_the_bots_own_id_is_one_cell_a_reset_fills_and_never_replaces():
     ns["resolve_bot_user_id"]()
     assert cell == ["U_SECOND"]
     assert "global BOT_USER_ID" not in _fn_body("resolve_bot_user_id")
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
+
