@@ -171,7 +171,8 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    (SETUP.md "Google OAuth app").
 4. **Sign in to Google.** In the second terminal:
    `python3 preprocessor/google_calendar_client.py --setup` signs in each
-   Google account the EA reads.
+   Google account the EA reads. Once the chat runs, you can say
+   `connect Google Calendar <account>` there instead.
 5. **Make the EA-Managed calendar.** In Google Calendar: a secondary
    calendar named `EA-Managed` with one recurring `wh Working Hours`
    event. The solver proposes times only inside it.
