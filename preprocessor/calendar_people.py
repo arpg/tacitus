@@ -237,15 +237,16 @@ class LiveCalendars:
         of those: its exception}). The caller logs the failures (window)."""
         me = _mod("institution").owner_addresses()   # never someone he meets
         events, read, unread, errors = [], [], [], {}
-        try:
-            graph = _mod("graph_client")
-            params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
-                      "$select": OUTLOOK_SELECT, "$orderby": "start/dateTime", "$top": 200}
-            events += [from_graph(e, me) for e in graph.graph_get_all("/me/calendarView", params)]
-            read.append(OUTLOOK)
-        except Exception as e:
-            unread.append(OUTLOOK)
-            errors[OUTLOOK] = e
+        if _outlook_is_read():
+            try:
+                graph = _mod("graph_client")
+                params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
+                          "$select": OUTLOOK_SELECT, "$orderby": "start/dateTime", "$top": 200}
+                events += [from_graph(e, me) for e in graph.graph_get_all("/me/calendarView", params)]
+                read.append(OUTLOOK)
+            except Exception as e:
+                unread.append(OUTLOOK)
+                errors[OUTLOOK] = e
         gcal = None
         for acct in self.accounts():
             try:
@@ -377,6 +378,16 @@ def _owner() -> bool:
         return bool(_mod("owner_trust").is_owner_process())
     except Exception:
         return False
+
+
+def _outlook_is_read() -> bool:
+    """Whether the lookup reads Outlook: any install whose calendar is not
+    Google. The unwired `macos` value takes the Graph client in the accounts
+    seam, so it reads Outlook too."""
+    try:
+        return _mod("accounts").configured("calendar", owner=True) != "google"
+    except Exception:
+        return True
 
 
 def _outlook_is_the_calendar() -> bool:

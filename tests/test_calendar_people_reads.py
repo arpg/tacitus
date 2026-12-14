@@ -214,6 +214,45 @@ def test_an_outlook_calendar_goes_on_the_light_only_where_the_calendar_is_outloo
     settle()
 
 
+def _live_reads(monkeypatch, backend):
+    """LiveCalendars.read on made-up modules: the install's calendar backend
+    is `backend`, Graph raises, one Google account reads empty."""
+    import types
+    calls = []
+
+    def graph_get_all(path, params):
+        calls.append(path)
+        raise RuntimeError("HTTP 503")
+
+    class _List:
+        def execute(self):
+            return {"items": []}
+
+    class _Events:
+        def list(self, **kw):
+            return _List()
+
+    svc = types.SimpleNamespace(events=lambda: _Events())
+    mods = {
+        "accounts": types.SimpleNamespace(configured=lambda kind, **kw: backend),
+        "graph_client": types.SimpleNamespace(graph_get_all=graph_get_all),
+        "institution": types.SimpleNamespace(owner_addresses=lambda: set()),
+        "google_calendar_client": types.SimpleNamespace(
+            _get_google_accounts=lambda: [{"email": G1}], _build_service=lambda a: svc),
+    }
+    monkeypatch.setattr(CP, "_mod", lambda name: mods[name])
+    got = CP.LiveCalendars().read(*AHEAD)
+    return got, calls
+
+
+def test_the_lookup_reads_outlook_only_where_the_calendar_is_not_google(monkeypatch):
+    (events, read, unread, errors), calls = _live_reads(monkeypatch, "google")
+    assert (read, unread, errors, calls) == ([G1], [], {}, [])
+    for backend in ("graph", "macos"):
+        (events, read, unread, errors), calls = _live_reads(monkeypatch, backend)
+        assert (read, unread, calls) == ([G1], ["outlook"], ["/me/calendarView"])
+
+
 # ── the days back and the days ahead ─────────────────────────────────
 
 def test_the_days_back_are_read_less_often_than_the_days_ahead(world, monkeypatch, clock):
