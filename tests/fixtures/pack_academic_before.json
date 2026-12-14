@@ -33,12 +33,12 @@
  "chat": {
   "calendar": {
    "guides_only": {
-    "chars": 11828,
-    "sha256": "bd5b008c2fbb235412ee90409477157064b09b88c8919852c83d611a808c858e"
+    "chars": 12233,
+    "sha256": "872075ac0341bbff690c1b285fcdd8d7b5c45e279060ce01049f2b2852ab693a"
    },
    "instructions": {
-    "chars": 36809,
-    "sha256": "3fd54713c11679a6870b988ec3003094107577413933535f4643cad9e9e42f25"
+    "chars": 37214,
+    "sha256": "eedbb761782af065aab26b7767c29d976ead5f1b9874ce7858e881ebdfb7a874"
    },
    "modules": [
     "calendar"
@@ -92,12 +92,12 @@
   },
   "gmail": {
    "guides_only": {
-    "chars": 20419,
-    "sha256": "85fd6c86f382c114fe71c740dba96e826009d3058e5eae718432f713f02d1c4b"
+    "chars": 20799,
+    "sha256": "58a225eac4a514f0a5810241127f6fe3d0ff77dde159cd3155e40599de4dfb06"
    },
    "instructions": {
-    "chars": 45400,
-    "sha256": "7baed6073c1bd1be7e378349cecf78e90f05fc7269fe22e73d6da96405b23741"
+    "chars": 45780,
+    "sha256": "c55f9cd47168f67f2d155068835d6d8767a8cd5bf529f263afbc15d2ea3e7cc7"
    },
    "modules": [
     "drafting",
@@ -222,12 +222,12 @@
   },
   "poll": {
    "guides_only": {
-    "chars": 13856,
-    "sha256": "df84c248ef91dec97a47d55c540a9415426cd8cb0f1977e998a0430ea48d9c79"
+    "chars": 14261,
+    "sha256": "c137e2675eddbc2421254ca8a3412b620a4df4910fc15e63aaf7fe1a86c77bb4"
    },
    "instructions": {
-    "chars": 38837,
-    "sha256": "03176df7a4e97ccc1a2c82572c16586d7e0dc6f734d3cdd8717927ff074b79da"
+    "chars": 39242,
+    "sha256": "3dfc4595f61f49d11c9a806c60dc5d0c75507aeb85935d155c71f6226180e0ba"
    },
    "modules": [
     "polls",
@@ -323,12 +323,12 @@
   },
   "schedule": {
    "guides_only": {
-    "chars": 11828,
-    "sha256": "bd5b008c2fbb235412ee90409477157064b09b88c8919852c83d611a808c858e"
+    "chars": 12233,
+    "sha256": "872075ac0341bbff690c1b285fcdd8d7b5c45e279060ce01049f2b2852ab693a"
    },
    "instructions": {
-    "chars": 36809,
-    "sha256": "3fd54713c11679a6870b988ec3003094107577413933535f4643cad9e9e42f25"
+    "chars": 37214,
+    "sha256": "eedbb761782af065aab26b7767c29d976ead5f1b9874ce7858e881ebdfb7a874"
    },
    "modules": [
     "scheduling"
@@ -557,7 +557,7 @@
    "provost": "dean"
   }
  },
- "house_style": "=== HOUSE STYLE (applies to all drafted content) ===\n- NEVER use em-dashes or en-dashes (-- or \u2014). Use commas, periods,\n  colons, semicolons, or parentheses instead.\n- Strip non-technical LLM-tell adverbs. These read as machine-written\n  and add no signal: directly, exactly, honestly, truly, really,\n  ultimately, actually, simply, clearly, fundamentally, essentially,\n  particularly, notably, specifically, significantly, effectively,\n  merely, completely, certainly, obviously, naturally, crucially,\n  importantly, newly, unusually. Adverbs doing real technical work\n  (internationally recognized, spatially explicit, pre-trained) stay.\n- Avoid \"X is Y, not Z\" constructions. State the positive directly:\n  \"Foundation models drive the workflow end-to-end\" beats \"AI is the\n  spine here, not a black-box tool.\"\n- Match the user's real voice for this recipient. AUTHORITATIVE source:\n  run `python3 /home/ea-bot/ea-system/preprocessor/style_profiles.py\n  get --contact <recipient-addr>` \u2014 it returns the accumulated profile\n  (greeting, closing, avg length, contractions) PLUS the user's most\n  recent real emails to that person. MIMIC those examples: same\n  formality, same length class, same sign-off. If `found: false`, use\n  the writing_style.default_* values from the briefing. Do not write a\n  200-word draft to someone the user answers in 60.\n- Mark judgments as judgments. The user adds \"as I see it\", \"IMO\",\n  \"I think\" to anything a draft asserts flatly. Facts stay flat; opinions\n  read as opinions. To disagree, prefer \"I don't follow the X argument\"\n  over telling someone they are wrong.\n- End a long email with an invitation or an open question, often a\n  request to talk in real time. Do NOT end with a summary paragraph, a\n  verdict, or a rhetorical last line; the user deletes those every time.\n- Name the concrete local thing (the course, the person, the meeting)\n  instead of citing a principle. Use \"we\" for departmental action.\n- Keep the user's parenthetical asides and exclamation marks in\n  collegial mail. They are the user's register, not noise to smooth out.\n- Cut anything the recipient already knows, starting with context the\n  thread already contains.\n=== END HOUSE STYLE ===",
+ "house_style": "=== HOUSE STYLE (applies to all drafted content) ===\n- NEVER use em-dashes or en-dashes (-- or —). Use commas, periods,\n  colons, semicolons, or parentheses instead.\n- Strip non-technical LLM-tell adverbs. These read as machine-written\n  and add no signal: directly, exactly, honestly, truly, really,\n  ultimately, actually, simply, clearly, fundamentally, essentially,\n  particularly, notably, specifically, significantly, effectively,\n  merely, completely, certainly, obviously, naturally, crucially,\n  importantly, newly, unusually. Adverbs doing real technical work\n  (internationally recognized, spatially explicit, pre-trained) stay.\n- Avoid \"X is Y, not Z\" constructions. State the positive directly:\n  \"Foundation models drive the workflow end-to-end\" beats \"AI is the\n  spine here, not a black-box tool.\"\n- Match the user's real voice for this recipient. AUTHORITATIVE source:\n  run `python3 /home/ea-bot/ea-system/preprocessor/style_profiles.py\n  get --contact <recipient-addr>` — it returns the accumulated profile\n  (greeting, closing, avg length, contractions) PLUS the user's most\n  recent real emails to that person. MIMIC those examples: same\n  formality, same length class, same sign-off. If `found: false`, use\n  the writing_style.default_* values from the briefing. Do not write a\n  200-word draft to someone the user answers in 60.\n- Mark judgments as judgments. The user adds \"as I see it\", \"IMO\",\n  \"I think\" to anything a draft asserts flatly. Facts stay flat; opinions\n  read as opinions. To disagree, prefer \"I don't follow the X argument\"\n  over telling someone they are wrong.\n- End a long email with an invitation or an open question, often a\n  request to talk in real time. Do NOT end with a summary paragraph, a\n  verdict, or a rhetorical last line; the user deletes those every time.\n- Name the concrete local thing (the course, the person, the meeting)\n  instead of citing a principle. Use \"we\" for departmental action.\n- Keep the user's parenthetical asides and exclamation marks in\n  collegial mail. They are the user's register, not noise to smooth out.\n- Cut anything the recipient already knows, starting with context the\n  thread already contains.\n=== END HOUSE STYLE ===",
  "intake": {
   "profile": "The user: Pat Quill, Hydrology, Hollowmere University.",
   "prompt": "You read one email for a professor's assistant and fill a JSON record. Answer with JSON only, in the given schema.\n\n{profile}\nToday is {today}.\n\nFields:\n- sensitivity: \"confidential\" when the message carries a student's records or grades, a personnel or hiring matter about a named person, health or family-medical information, a letter of recommendation or what it says, a confidential manuscript or proposal review, a legal or money matter about a person, or a prospective student's application details. Otherwise \"normal\". confidential_kind names which one (\"none\" when normal).\n- needs_reply: true only when the sender explicitly asks the user himself for an EMAIL answer. Writing a letter, submitting a recommendation or report, uploading a file, completing a form, and doing work requested by email are not email replies. Do not invent an acknowledgement, thanks, or confirmation as the ask. A genuine question about whether he is willing to write a letter can require an email answer; a request to write and submit it does not. False for sympathy, thanks, acknowledgements, status reports, answers to his question, and asks addressed to someone else.\n- response_mode: what completes the actual ask: email (an email answer), submission (submit/upload the deliverable, e.g. a recommendation through a portal), document (write/revise a deliverable), form (complete a form/survey), other (non-email action), none (nothing owed), unknown (unclear). Submission confirmations are none unless they contain a new ask. Keep the actual work and deadline in ask/deadline even when needs_reply is false. An email saying he will do the work does not complete the work.\n- ask: what the sender wants from the user, one sentence; \"\" when nothing, and \"\" when the request is addressed to someone else.\n- deadline: the date the ask is due, YYYY-MM-DD; \"\" when none. deadline_text: the words that state it; \"\" when none.\n- scheduling: the meeting-time content of the message. request: asks to meet, with no times. proposes-times: names times to choose from. reschedule: asks to move a meeting already set. booking-link: a cal.com or Calendly link. poll: a When2Meet or Doodle. confirmation: takes one of the times the user offered for a meeting with him. cancellation: calls off a meeting. \"none\" when it is not about a meeting time; a message that confirms a talk, a room, attendance or logistics for a time already set is \"none\".\n- offered_times: each meeting time the sender states with its day, ISO 8601 local time; for a confirmation, the time it takes; [] when none. Never infer a date from words like \"most days\", \"next week\" or \"mornings\": those go in the summary. A day with no clock time is not an offered time.\n- people: each person who matters to the ask, with their role relative to the user (student, colleague, staff, dean, program officer, external, family). At most 8.\n- tone: the flags that apply; [] when none.\n- state: needs-reply, todo (the user must do something other than reply), decide, scheduling, awaiting-reply (the user is waiting on the sender), or fyi (nothing is owed by the user: a notification, a confirmation, a thank-you, a group discussion with no ask to him). A reminder that the user owes something by a date (a recommendation, a report, a form) is todo with that deadline, even when it asks for no reply.\n- domain: research, service, teaching, professional or personal.\n- summary: what the message says, at most two sentences of plain fact.\n- letter: a letter the user is asked to write about a person (a recommendation, a reference, a nomination, a letter of support or a character letter, for a student, an employee, a colleague, a tenant or a client). role: request (the person, or a program, an employer, a portal or a committee on the person's behalf, asks him to write or submit one), reminder (a letter he was asked for is still due), confirmation (a letter he wrote was received or submitted), none (anything else, including a call for nominations that names no person and a message about someone else's letter). person: the full name of the person the letter is about, \"\" when none. kind: what letter. destination: where it goes (the program, employer, award or portal), \"\" when not stated. due: YYYY-MM-DD, \"\" when none. method: portal (a link or an online form), email (sent to an address), upload, unknown. destinations: each place and date the message lists, at most 12. For role none, fill \"\" and [] and kind other.\n- work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (an office, a journal, an agency), \"\" when unclear. part: what to return when there is more than one thing, else \"\". item: the item's own id (a manuscript, proposal or form number), \"\" when none. due: YYYY-MM-DD, \"\" when none. For anything else fill kind none, role none and \"\". A letter goes in letter, never here.",
