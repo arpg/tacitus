@@ -3461,7 +3461,8 @@ bullet below about one list off holds only in shadow mode.
 Every button the owner presses, on a card, on Home or in a thread's
 header, is one of six verbs, or Edit for a draft that exists, or Tell
 Tacitus for the note on a Home item, or one of a meeting thread's two
-fixed notes (Reply with times, Send an invite), and the
+fixed notes (Reply with times, Send an invite), or Not mine or For my
+commute on an opened Home item, and the
 line after the press says what happened in the same verb, then the one
 fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
 until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
@@ -3474,6 +3475,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
 | Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences, and Send an invite on a sent reply's card that agrees a time; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
+| Not mine, For my commute (exceptions: the owner's own words on an opened item; Not mine closes it with no archive and the briefing learns from it, For my commute puts it on the next commute and Not for my commute takes it off) | Not mine, For my commute, Not for my commute | |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |

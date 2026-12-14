@@ -173,7 +173,7 @@ THREAD_KEYS = ("latest", "last_inbound", "last_from_user", "message_count", "nee
                "scheduling", "subject")
 ROW_KEYS = ("status", "type", "deadline", "snooze_until", "follow_up_after", "description",
             "last_action", "closes_on", "from_name", "from_email", "notes")
-DEFERRED = ("done", "not_needed", "later", "waiting", "not_now", "commute", "uncommute")
+DEFERRED = ("done", "not_needed", "later", "waiting", "not_now", "not_mine", "commute", "uncommute")
 # The choices whose words the work record keeps with the choice (his note,
 # his words for a draft, his answer).
 WORDED = ("say", "answer", "note")
@@ -233,6 +233,11 @@ NOTE = {"id": "note", "label": f"Tell {_brand.assistant()}", "style": "primary"}
 # once (Hooks.room); Not now waits for its Undo, then Home asks no more.
 OPEN_ROOM = {"id": "room", "label": "Open a room", "style": "primary"}
 NOT_NOW = {"id": "not_now", "label": "Not now"}
+# Not mine, on an opened item (item_feedback's not_mine): the row closes with
+# no archive and the briefing learns from it, once the Undo window passes.
+NOT_MINE = {"id": "not_mine", "label": "Not mine"}
+NOT_MINE_KINDS = ("item", "reply", "question")
+NOT_MINE_SAID = "Not yours. Closed, and the briefing learns from it."
 # The commute's mark on an opened item (commute.mark): it leads the next
 # commute's batch. Offered, never applied; Home's order does not change.
 COMMUTE = {"id": "commute", "label": "For my commute"}
@@ -1346,6 +1351,10 @@ def commute_choice(f: Found, src) -> list[dict]:
 def choices(f: Found, src) -> list[dict]:
     """The code-built choices, in their order, then the commute's."""
     got = _choices(f, src)
+    if got and f.lid and not f.keep and f.item.get("kind") in NOT_MINE_KINDS and _open_row(f):
+        # Ask stays the last, quiet choice
+        at = len(got) - 1 if got[-1].get("id") == ASK["id"] else len(got)
+        got = got[:at] + [dict(NOT_MINE)] + got[at:]
     return got + commute_choice(f, src)
 
 
@@ -2356,6 +2365,8 @@ class Acts:
             rec["said"] = "No reply needed. It is off your list."
         elif choice == "not_now":
             rec["said"] = NOT_NOW_SAID
+        elif choice == "not_mine":
+            rec["said"] = NOT_MINE_SAID
         elif choice in ("commute", "uncommute"):
             rec["said"] = COMMUTE_SAID if choice == "commute" else UNCOMMUTE_SAID
         else:
@@ -2495,6 +2506,9 @@ class Acts:
                     return {"op": op, "id": lid, "ok": False, "why": "no hook"}
                 got = hooks.not_needed(lid, NOT_NEEDED_NOTE) or {}
                 ok = bool(got.get("ok"))
+            elif op == "not_mine":
+                res = wts.RUN("item_feedback.py", "--id", lid, "--kind", "not_mine", "--source", "home")
+                ok = bool(res.get("ok")) and bool(res.get("close"))
             elif op == "later":
                 res = wts.RUN("ledger.py", "update", "--id", lid, "--status", "snoozed", "--snooze-until",
                               rec["day"], "--last-action", f"{today}: snoozed until {rec['day']} on Home",
