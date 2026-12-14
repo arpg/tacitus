@@ -1121,226 +1121,15 @@ from preprocessor.chatbot.event_presses import (  # noqa: E402,F401
 )
 
 
-# ── Project-scoped channels ───────────────────────────────────────────
-# ~/.ea/config/ea-channels.json maps channel_id -> {"project": id,
-# "name": "ea-atlas"}. Two hard rails, enforced in code: only the
-# OWNER's messages dispatch there (a shared room must never prompt the
-# EA), and the channel must be PRIVATE (checked once, cached; a public
-# channel is refused so the user's data cannot leak into a browsable room).
-
-_CHANNEL_SCOPE_CACHE: dict = {}
-
-
-# Messages the bot answers itself, with no Claude call. They must reach
-# handle_message_async unprefixed from any lane (the project-channel and
-# DM prefixes would otherwise hide them from the regexes there).
-_BOT_COMMAND_RE = re.compile(
-    r"^\s*(?:usage|quota|limits|conversations|list conversations|"
-    r"(?:adopt|continue|resume)\s+session\s+\S+.*|"
-    r"(?:resume|continue|revive)\s+this\s+(?:conversation|thread)|"
-    r"(?:name|call)\s+this\s+(?:conversation|thread)\s+.+|"
-    r"(?:open|create|make|start|spin\s+up)\s+(?:up\s+)?(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:private\s+)?(?:project\s+)?(?:channel|room)\b.*)\s*$",
-    re.I | re.S)
-
-
-def _google_signin_mod():
-    """preprocessor/google_signin.py, or None when it cannot load (then the
-    connect command and a pasted sign-in address go to the EA as text)."""
-    try:
-        from preprocessor import google_signin
-        return google_signin
-    except Exception as e:
-        log.warning(f"google sign-in unavailable: {e}")
-        return None
-
-
-def _is_google_signin_text(text: str) -> bool:
-    """`connect Google Drive <account>` (or Google Calendar, or Gmail), or a
-    pasted Google sign-in address: both are the bot's own to answer, and
-    the address never reaches a model."""
-    gs = _google_signin_mod()
-    return bool(gs and (gs.parse_command(text) is not None or gs.is_redirect(text)))
-
-
-def _is_bot_command(text: str) -> bool:
-    return bool(_BOT_COMMAND_RE.match(text or "")) or _is_google_signin_text(text)
-
-
-# How long one membership answer for a registered room stands.
-ROOM_MEMBERS_TTL_S = 300
-_ROOM_MEMBERS_CACHE: dict = {}
-
-
-def _room_members_ok(channel_id: str) -> bool:
-    """True when the room's members, read owner side from the chat API, are
-    the owner and the bot and no one else. The registry that names the room
-    (ea-channels.json) is ea-bot space, so the bot posts to a registered
-    room, and takes instructions there, only after this check. An unknown
-    membership fails. Each answer stands for ROOM_MEMBERS_TTL_S."""
-    now = time.time()
-    hit = _ROOM_MEMBERS_CACHE.get(channel_id)
-    if hit and now - hit[0] < ROOM_MEMBERS_TTL_S:
-        return hit[1]
-    allowed = {str(x) for x in (OWNER_USER_ID, FRONTEND.bot_user_id, BOT_USER_ID_CELL[0]) if x}
-    ok = False
-    try:
-        members = FRONTEND.channel_members(channel_id)
-    except Exception as e:
-        log.warning(f"room {channel_id}: membership lookup failed: {e}")
-        members = None
-    if members is None:
-        log.warning(f"room {channel_id}: membership unknown; the bot does not post there")
-    elif not OWNER_USER_ID:
-        log.warning(f"room {channel_id}: no owner id is set; the bot does not post there")
-    else:
-        others = {str(m) for m in members} - allowed
-        if others:
-            log.warning(f"room {channel_id} has {len(others)} member(s) besides the owner "
-                        f"and the bot; the bot does not post there")
-        else:
-            ok = True
-    _ROOM_MEMBERS_CACHE[channel_id] = (now, ok)
-    return ok
-
-
-def _core_room_names() -> set:
-    """The names of the bot's own fixed channels (the EA channel), from the
-    frontend. None of them is ever a room."""
-    name = getattr(FRONTEND, "main_channel_name", "")
-    return {str(name)} if name else set()
-
-
-def _core_channel(channel_id: str, name: str = "") -> bool:
-    """True for one of the bot's own fixed channels: the EA channel, the
-    scheduling channel, the owner's DM, or a channel named like one of them
-    (_core_room_names). A registry row that names one is refused, so room
-    hygiene can never archive it."""
-    cid = str(channel_id or "")
-    if cid in {str(CHANNEL_ID or ""), str(SCHED_CHANNEL_ID or "")} - {""}:
-        return True
-    try:
-        if cid in _owner_dm_channels():
-            return True
-    except Exception as e:
-        log.warning(f"owner DM lookup for {cid} failed: {e}")
-        return True
-    return bool(name) and name in _core_room_names()
-
-
-def _owned_room(channel_id: str) -> bool:
-    """True when the owner-private record (owner_rooms) names the room: one
-    the bot created for the owner, or took over once when the record began.
-    A registry row alone never makes a room the owner's."""
-    try:
-        return _owner_rooms.has(channel_id) and not _core_channel(channel_id)
-    except Exception as e:
-        log.warning(f"owner room record lookup for {channel_id} failed: {e}")
-        return False
-
-
-def _channel_scope(channel_id: str):
-    """The registry row of a project or session room the bot serves: a
-    registered room the owner-private record names as the bot's own
-    (_owned_room), that is private and not one of the bot's fixed channels
-    (checked once, cached), and whose members are the owner and the bot
-    (_room_members_ok, checked again after ROOM_MEMBERS_TTL_S). None for
-    any other channel."""
-    if channel_id in _CHANNEL_SCOPE_CACHE:
-        scope = _CHANNEL_SCOPE_CACHE[channel_id]
-        return scope if scope is not None and _room_members_ok(channel_id) else None
-    scope = None
-    try:
-        from preprocessor import ea_channels as _ea_channels
-        entry = _ea_channels.scope_of(channel_id)
-        if entry and (entry.get("project") or entry.get("session_id")):
-            info = FRONTEND.channel_info(channel_id) if _owned_room(channel_id) else None
-            if info is None:
-                log.warning(f"ea-channels: {channel_id} is not a room the bot created for "
-                            f"the owner (owner-rooms.json); refusing to scope it")
-            elif not info.exists:
-                log.warning(f"channel scope lookup failed for {channel_id}: channel_not_found")
-            elif _core_channel(channel_id, info.name):
-                log.warning(f"ea-channels: {channel_id} is one of the bot's own channels "
-                            f"({info.name}), not a room; refusing to scope it")
-            elif info.is_private:
-                scope = dict(entry)
-            else:
-                log.warning(f"ea-channels: {channel_id} is PUBLIC — refusing "
-                            f"to scope it (private channels only)")
-    except Exception as e:
-        log.warning(f"channel scope lookup failed for {channel_id}: {e}")
-    _CHANNEL_SCOPE_CACHE[channel_id] = scope
-    return scope if scope is not None and _room_members_ok(channel_id) else None
-
-
-def _adopt_registered_rooms() -> list:
-    """Begin the owner-private room record (owner_rooms) once, on the first
-    start that has none: each registered room that exists, is private, is
-    not one of the bot's fixed channels, and whose members are exactly the
-    owner and the bot is taken over; every other row is left out and named
-    in the log. Once the record exists, only a room the bot creates joins
-    it. Returns the ids taken over."""
-    from preprocessor import ea_channels as _ea_channels
-    try:
-        if _owner_rooms.load() is not None:
-            return []
-    except Exception as e:
-        log.error(f"owner room record {_owner_rooms.path()} is unreadable ({e}); no "
-                  f"registered room is served until it is fixed")
-        return []
-    owner = str(OWNER_USER_ID or "")
-    bots = {str(x) for x in (FRONTEND.bot_user_id, BOT_USER_ID_CELL[0]) if x}
-    adopt: dict = {}
-    for cid, e in (_ea_channels.load() or {}).items():
-        if not isinstance(e, dict) or not (e.get("project") or e.get("session_id")):
-            continue
-        why = ""
-        try:
-            info = FRONTEND.channel_info(cid)
-            members = FRONTEND.channel_members(cid)
-        except Exception as ex:
-            info, members, why = None, None, f"lookup failed: {str(ex)[:120]}"
-        if info is None:
-            pass
-        elif not info.exists:
-            why = "not found"
-        elif _core_channel(cid, info.name):
-            why = f"one of the bot's own channels ({info.name})"
-        elif not info.is_private:
-            why = "public"
-        elif members is None:
-            why = "members unknown"
-        else:
-            members = {str(m) for m in members}
-            if not owner or owner not in members or not (members & bots) \
-                    or members - bots - {owner}:
-                why = "members are not exactly the owner and the bot"
-        if why:
-            log.warning(f"owner room record: registered room {cid} ({e.get('name')}) not "
-                        f"taken over: {why}")
-            continue
-        adopt[cid] = {"name": info.name or e.get("name") or "",
-                      "kind": e.get("kind", "project")}
-    try:
-        taken = _owner_rooms.start(adopt) or []
-    except Exception as e:
-        log.error(f"owner room record could not be written: {e}")
-        return []
-    for cid in taken:
-        _CHANNEL_SCOPE_CACHE.pop(cid, None)
-    log.info(f"owner room record begun at {_owner_rooms.path()}: took over "
-             f"{len(taken)} registered room(s) {taken}")
-    return taken
-
-
-def _record_owner_room(cid: str, name: str, kind: str) -> None:
-    """Name a room the bot just created in the owner-private record."""
-    try:
-        _owner_rooms.record(cid, name=name, kind=kind)
-    except Exception as e:
-        log.error(f"owner room record write for {cid} failed: {e}; the bot does not "
-                  f"serve the room until it is recorded")
-    _CHANNEL_SCOPE_CACHE.pop(cid, None)
+# ── Moved to preprocessor/chatbot/room_scope.py ───────────────────────────
+# The room scope and the owner-only rule for rooms.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import room_scope as _room_scope_part  # noqa: E402
+from preprocessor.chatbot.room_scope import (  # noqa: E402,F401
+    _CHANNEL_SCOPE_CACHE, _BOT_COMMAND_RE, _google_signin_mod, _is_google_signin_text,
+    _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
+    _core_channel, _owned_room, _channel_scope, _adopt_registered_rooms, _record_owner_room,
+)
 
 
 # ── Moved to preprocessor/chatbot/home_desk.py ────────────────────────────
@@ -2076,7 +1865,7 @@ _chatbot.bind(
     _bot_commands_part,
     CHANNEL_ID=CHANNEL_ID, CHANNEL_NAME=CHANNEL_NAME, EA_DIR=EA_DIR, FRONTEND=FRONTEND,
     ROOMS_OFF_TEXT=ROOMS_OFF_TEXT, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID, SCRIPT_DIR=SCRIPT_DIR,
-    _channel_scope=_channel_scope, _open_project_channel=_open_project_channel,
+    _open_project_channel=_open_project_channel,
     _open_project_channel_from_thread=_open_project_channel_from_thread,
     _open_session_channel=_open_session_channel, _rooms_on=_rooms_on,
 )
@@ -2087,7 +1876,7 @@ _chatbot.bind(
 _chatbot.bind(
     _resident_dispatch_part,
     CHANNEL_ID=CHANNEL_ID, EA_BOT_HOME=EA_BOT_HOME, FRONTEND=FRONTEND,
-    _channel_scope=_channel_scope, _note_resident_completion=_note_resident_completion,
+    _note_resident_completion=_note_resident_completion,
     _open_rooms_for_new_projects=_open_rooms_for_new_projects, _smart_chunk=_smart_chunk,
     _swap_reaction=_swap_reaction, fetch_thread_history=fetch_thread_history,
 )
@@ -2118,7 +1907,7 @@ from preprocessor.chatbot import arms as _arms_part  # noqa: E402
 _chatbot.bind(
     _arms_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID,
-    SCRIPT_DIR=SCRIPT_DIR, _USER_EMAIL=_USER_EMAIL, _channel_scope=_channel_scope,
+    SCRIPT_DIR=SCRIPT_DIR, _USER_EMAIL=_USER_EMAIL,
 )
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
@@ -2136,8 +1925,7 @@ from preprocessor.chatbot.arms import (  # noqa: E402,F401
 _chatbot.bind(
     _room_sessions_part,
     CHANNEL_ID=CHANNEL_ID, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, EA_BOT_USER=EA_BOT_USER,
-    FRONTEND=FRONTEND, MODEL=MODEL, _CHANNEL_SCOPE_CACHE=_CHANNEL_SCOPE_CACHE,
-    _channel_scope=_channel_scope, _swap_reaction=_swap_reaction, _turn_lane=_turn_lane,
+    FRONTEND=FRONTEND, MODEL=MODEL, _swap_reaction=_swap_reaction, _turn_lane=_turn_lane,
 )
 
 
@@ -3799,11 +3587,7 @@ _chatbot.bind(
 _chatbot.bind(
     _rooms_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID,
-    _CHANNEL_SCOPE_CACHE=_CHANNEL_SCOPE_CACHE, _ROOM_MEMBERS_CACHE=_ROOM_MEMBERS_CACHE,
-    _channel_scope=_channel_scope, _core_channel=_core_channel,
-    _google_signin_mod=_google_signin_mod, _owned_room=_owned_room,
-    _record_owner_room=_record_owner_room, _swap_reaction=_swap_reaction,
-    handle_message_async=handle_message_async,
+    _swap_reaction=_swap_reaction, handle_message_async=handle_message_async,
 )
 
 
@@ -3812,8 +3596,7 @@ _chatbot.bind(
 _chatbot.bind(
     _home_desk_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID,
-    _CHANNEL_SCOPE_CACHE=_CHANNEL_SCOPE_CACHE, _finish_project_renames=_finish_project_renames,
-    _owned_room=_owned_room, handle_message_async=handle_message_async,
+    _finish_project_renames=_finish_project_renames, handle_message_async=handle_message_async,
 )
 
 
@@ -4085,6 +3868,16 @@ _chatbot.bind(
 )
 
 
+# ── Bound: preprocessor/chatbot/room_scope.py ─────────────────────────────
+# The room scope and the owner-only rule for rooms: bound here, once the bot has made each name it reads.
+_chatbot.bind(
+    _room_scope_part,
+    BOT_USER_ID_CELL=BOT_USER_ID_CELL, CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND,
+    OWNER_USER_ID=OWNER_USER_ID, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID,
+    _owner_dm_channels=_owner_dm_channels,
+)
+
+
 # ── Moved to preprocessor/chatbot/catchup.py ──────────────────────────────
 # The catch-up and the channel privacy check.
 # Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
@@ -4136,8 +3929,8 @@ from preprocessor.chatbot.sched_dialogue import (  # noqa: E402,F401
 _chatbot.bind(
     _router_part,
     CHANNEL_ID=CHANNEL_ID, EA_DIR=EA_DIR, FRONTEND=FRONTEND, SCHED_CHANNEL_ID=SCHED_CHANNEL_ID,
-    _channel_scope=_channel_scope, _smart_chunk=_smart_chunk,
-    _sweep_invite_offers=_sweep_invite_offers, _sweep_offer_holds=_sweep_offer_holds,
+    _smart_chunk=_smart_chunk, _sweep_invite_offers=_sweep_invite_offers,
+    _sweep_offer_holds=_sweep_offer_holds,
 )
 
 
@@ -4219,9 +4012,8 @@ from preprocessor.chatbot import file_drop as _file_drop_part  # noqa: E402
 _chatbot.bind(
     _file_drop_part,
     EA_BOT_HOME=EA_BOT_HOME, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, EA_BOT_USER=EA_BOT_USER,
-    EA_DIR=EA_DIR, FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _channel_scope=_channel_scope,
-    _resident_text=_resident_text, _swap_reaction=_swap_reaction,
-    handle_message_async=handle_message_async,
+    EA_DIR=EA_DIR, FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _resident_text=_resident_text,
+    _swap_reaction=_swap_reaction, handle_message_async=handle_message_async,
 )
 from preprocessor.chatbot.file_drop import (  # noqa: E402,F401
     FILEDROP_FILED_CARD, FILEDROP_ASK_CARD, FILEDROP_USER, FILEDROP_MAX_FILES,
@@ -4288,8 +4080,7 @@ _chatbot.bind(
     _doc_review_watch_part,
     CHANNEL_ID=CHANNEL_ID, EA_BOT_HOME=EA_BOT_HOME, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR,
     EA_DIR=EA_DIR, FRONTEND=FRONTEND, _DOC_REVIEW_URL_RE=_DOC_REVIEW_URL_RE,
-    _USER_FIRST_NAME=_USER_FIRST_NAME, _channel_scope=_channel_scope,
-    handle_message_async=handle_message_async,
+    _USER_FIRST_NAME=_USER_FIRST_NAME, handle_message_async=handle_message_async,
 )
 
 

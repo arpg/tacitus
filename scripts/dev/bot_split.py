@@ -443,6 +443,12 @@ modal, and Handled, which deletes the draft and settles its rows.""",
 walked, and only the owner's are dispatched; and the check that refuses to
 start in a public channel.""",
          spans=[("_catchup_spawn", "_validate_channel_privacy")]),
+    dict(module="room_scope", title="The room scope and the owner-only rule for rooms",
+         doc="""The room scope: which channel a message came from belongs to the
+owner's rooms, the membership check that lets the bot post and take
+instructions in a room only when the owner and the bot are in it, and the
+registered rooms the bot adopts.""",
+         spans=[("_CHANNEL_SCOPE_CACHE", "_record_owner_room")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}

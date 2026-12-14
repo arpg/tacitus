@@ -11,13 +11,14 @@ import time
 from datetime import datetime, timezone
 from preprocessor import brand as _brand
 from preprocessor.chatbot.turn_prompt import _session_index_run
+from preprocessor.chatbot.room_scope import _channel_scope
 
 # Bound by ea-chat-bot.py once it has made the last of them, before any
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
     "CHANNEL_ID", "CHANNEL_NAME", "EA_DIR", "FRONTEND", "ROOMS_OFF_TEXT", "SCHED_CHANNEL_ID",
-    "SCRIPT_DIR", "_channel_scope", "_open_project_channel", "_open_project_channel_from_thread",
+    "SCRIPT_DIR", "_open_project_channel", "_open_project_channel_from_thread",
     "_open_session_channel", "_rooms_on",
 )
 CHANNEL_ID = None
@@ -27,7 +28,6 @@ FRONTEND = None
 ROOMS_OFF_TEXT = None
 SCHED_CHANNEL_ID = None
 SCRIPT_DIR = None
-_channel_scope = None
 _open_project_channel = None
 _open_project_channel_from_thread = None
 _open_session_channel = None

@@ -25,6 +25,7 @@ from preprocessor.chatbot.draft_sweeps import (
 from preprocessor.chatbot.resident_dispatch import (
     _SENT_FILES, _attach_reply_files, _file_digest, _resident_post_run_detection,
 )
+from preprocessor.chatbot.room_scope import _channel_scope
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -32,14 +33,13 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "CHANNEL_ID", "EA_DIR", "FRONTEND", "SCHED_CHANNEL_ID", "_channel_scope", "_smart_chunk",
+    "CHANNEL_ID", "EA_DIR", "FRONTEND", "SCHED_CHANNEL_ID", "_smart_chunk",
     "_sweep_invite_offers", "_sweep_offer_holds",
 )
 CHANNEL_ID = None
 EA_DIR = None
 FRONTEND = None
 SCHED_CHANNEL_ID = None
-_channel_scope = None
 _smart_chunk = None
 _sweep_invite_offers = None
 _sweep_offer_holds = None
