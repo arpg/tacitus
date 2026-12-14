@@ -182,9 +182,10 @@ E2E = textwrap.dedent(r"""
     out["push"] = wpp.message_push(Store(), row, wpp.Settings.from_config({})).title
     out["status"] = status_light.SENTINEL_WORDS["service_active"][1:4]
     out["home"] = [home_items.NOTE_STARTED, home_screen.NOTE_WORKING]
-    # The chat bot's strings: its own assignments, run here.
-    src = (root / "ea-chat-bot.py").read_text()
-    body = [n for n in ast.parse(src).body if isinstance(n, ast.Assign)
+    # The chat bot's strings: its own assignments and its parts'
+    # (preprocessor/chatbot/), run here.
+    bot = [root / "ea-chat-bot.py", *sorted((root / "preprocessor" / "chatbot").glob("*.py"))]
+    body = [n for f in bot for n in ast.parse(f.read_text()).body if isinstance(n, ast.Assign)
             and any(getattr(t, "id", "") in ("_WEB_CHANNEL_NAMES", "HOLD_SAID") for t in n.targets)]
     ns = {"_brand": brand}
     exec(compile(ast.Module(body=body, type_ignores=[]), "ea-chat-bot.py", "exec"), ns)

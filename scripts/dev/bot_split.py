@@ -24,12 +24,16 @@ defines. A part whose names the bot no longer defines is done and is
 left alone, so `apply` runs again after a merge: take the other side's
 ea-chat-bot.py, run `apply`, and the parts are made again from it.
 
-A part that reads a runtime object of the bot lists it in `bind`; the
-bot binds it where it imports the part, or, when the bot makes one of
-those names further down (a function defined later, a name another part
-defines), right after the statement that makes the last of them. Between
-the import and such a late bind no code of the part may run while the bot
-is imported (`apply` refuses a statement there that could call it). A
+A part that reads a runtime object of the bot is bound it (`bind` lists
+them; a part from part 3 on lists none and is bound every name it cannot
+import); the bot binds them where it imports the part, or, when the bot
+makes one of those names further down (a function defined later, a name
+another part defines), right after the statement that makes the last of
+them. Between the import and such a late bind no code of the part may run
+while the bot is imported (`apply` refuses a statement there that could
+call it). A name a part the bot imports earlier defines is imported from
+that part, and `apply` rewrites a part already made that was bound such a
+name. A part with `into` adds its spans to a part that is there. A
 part's handlers keep their decorators: the part imports the bot's
 registry, `app`, from the package, where the bot puts it as it makes it.
 
@@ -40,8 +44,11 @@ AST (decorators, signature and body); every other statement must be
 there as it was. What the move adds is listed by kind: the part
 modules' docstrings and imports, the logger, the BOUND names and their
 placeholders, and in the bot the imports, the bind calls and the
-registry put on the package. Anything else, and every difference, is
-printed, and the exit status is 1.
+registry put on the package; so is such a statement an earlier move
+added and this one writes anew. Every name each file reads must resolve
+in that file, each BOUND name must be bound by the bot, and the handlers
+must register in the base's order. Anything else, and every difference,
+is printed, and the exit status is 1.
 """
 from __future__ import annotations
 
@@ -71,10 +78,16 @@ REGISTRY_LINES = ["# A part's handlers register on this registry as the part is 
                   "# (preprocessor/chatbot/__init__.py, app; docs/dev/bot-split.md).",
                   REGISTRY]
 
-# The parts, in the order they are made: a part imports only from parts
-# before it. `bind` names the bot's own runtime objects the part reads
-# (chatbot.bind); `anchor` names the statement the bot's import goes
-# after, when it cannot go where the first span was.
+# The parts, in the order they are made. A part imports only from parts the
+# bot imports before it, and is bound what the rest of the bot holds. A part
+# comes after the parts that take code it is bound, so its bind goes after
+# their import, where a rerun one part at a time puts it too. `bind` names
+# the bot's own runtime objects the part reads (chatbot.bind); a part that
+# lists none is bound every name it reads that it cannot import. `anchor`
+# names the statement the bot's import goes after, when it cannot go where
+# the first span was. A part with `into` adds its spans to a part that is
+# there already (one written as new code): `doc_edits` change that part's
+# docstring and `bot_edits` the bot's comment above its import.
 PARTS = [
     dict(module="sched_trace", title="The scheduler trace",
          doc="""The scheduler trace: which scheduling or calendar tool fired for an
@@ -247,6 +260,98 @@ document's own conversation; a merge gets one line there.""",
          spans=[("DOC_REVIEW_INTERVAL_S", "_doc_review_cli"), ("_doc_review_event", "doc_review_loop")],
          bind=["CHANNEL_ID", "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "EA_DIR", "FRONTEND",
                "_DOC_REVIEW_URL_RE", "_USER_FIRST_NAME", "_channel_scope", "handle_message_async"]),
+
+    # Part 3 (docs/dev/bot-split.md): send execution. The draft-confirmation
+    # registry stays where it stood, above the Replies section, so Replies
+    # imports what it reads of it, and the registry is bound the two Replies
+    # names it reads (a late bind). Each part comes after the parts that take
+    # code it is bound, so a rerun one part at a time binds it where a rerun
+    # of all of them does.
+    dict(module="send_cards", title="The Send and Schedule cards",
+         doc="""The Send and Schedule cards: a draft read again while it is not there
+yet, the card built and posted where it goes (in its conversation, or the
+owner's DM with a pointer) and drawn again in place after a rewrite, an
+error said in plain words; what a turn posted, for the check of a reply
+that names a button; and the Gmail drafts the journal did not record.""",
+         spans=[("_ERROR_URL_RE", "_post_unjournalled_gmail_drafts")],),
+
+    dict(module="event_cards", title="The Create, Reschedule and Delete cards",
+         doc="""The Create, Reschedule and Delete cards of a staged calendar event: the
+online meeting's link and the recurrence, the button payloads kept
+owner-side, the guestless events created with no card, the Google
+calendar a staged event names, and what a Create card checks on the
+user's calendars and the invitees'.""",
+         spans=[("_ONLINE_PLACEHOLDERS", "_refuse_event_card")],),
+
+    dict(module="send", title="Send execution: the Send, Schedule and Create presses",
+         doc="""Send execution (docs/SECURITY.md): a press on Send reads the draft again
+and sends only what its card showed (the fingerprint), through the
+preflight, a one-time token and the send verb, and a draft that changed
+gets a new card instead; a press on Schedule signs its queue entry the same
+way; a press on Create runs the create-event pipeline. With them, who may
+press a button, the owner's passkey for a send (the Graph gate), the guard
+on a stale card, and the Send and Schedule cards' handlers.""",
+         spans=[("_CHANGED_DRAFT_NOTE", "handle_retired_bulk_card")],),
+
+    dict(module="close_cards", title="Close proposals, and Home's one list",
+         doc="""Close proposals (closure.py): the rows a signal says look done, gathered
+on one card in the owner's DM with Close all, and Close or Still open per
+row; the notes for the closes a promoted signal made at once, with Reopen;
+the presses on both and the quick answer's Not done. With them the one
+list of the web chat (_one_list), where Home lists those rows instead of
+the cards, and the one notification that opens Home (_home_push).""",
+         spans=[("_CLOSE_BATCHES", "_quick_reopened")]),
+
+    dict(module="drafts", title="The draft-confirmation registry and the rows a send settles",
+         doc="""The draft-confirmation registry and the ledger rows a send settles: per
+draft, whether a Send card with live buttons is up and the fingerprint of
+what it shows, claimed by one press; the drafts a run made, revised or
+deleted given their send path again; the rows a sent or handled draft
+closes or proposes, with the outcome's one line in its conversation; and
+the check, after a turn, of the closes it made on the owner's word.""",
+         spans=[("_DRAFT_CONFIRMS", "_close_ledger_for_draft")],),
+
+    dict(module="staged_posting", title="Posting what a turn staged",
+         doc="""Posting what a turn staged, the end of the claim protocol
+(staged_claims.py): the thread a claimed action posts in, and the card or
+the step for each kind of action (an event, a deferred send, a plugin's
+card, a room, a publish, a browser step, a sign-in).""",
+         spans=[dict(first="_staged_route", last="_post_claimed_actions",
+                     end_at="# === end staged-action claim protocol")],),
+
+    dict(module="event_presses", title="The Create, Reschedule and Delete presses",
+         doc="""The Create, Reschedule and Delete presses (docs/SECURITY.md): each reads
+its payload from the owner-side store, refuses a stale card, checks at
+the press that the event still reads as its card showed, mints a one-time
+token and runs the calendar verb; Cancel drops the payload.""",
+         spans=[("handle_approve_event", "handle_cancel_event_delete")]),
+
+    # The two parts written as new code take their handlers from the bot, the
+    # one pattern for a handler: code moved into a part that is there already.
+    dict(module="file_drop", into=True, spans=[("on_filedrop_pick", "on_filedrop_wrong")],
+         doc_edits=[("""New code, not a move (docs/dev/bot-split.md). The bot calls filedrop_start
+from its message handler and the three button handlers from its own
+@app.action handlers; it binds what this part reads of its own objects.""",
+                     """New code, not a move (docs/dev/bot-split.md), but for the @app.action
+handlers of the receipt's three buttons at its end, moved here unchanged
+from the bot. The bot calls filedrop_start from its message handler and
+binds what this part reads of its own objects.""")],
+         bot_edits=[("# handler hands it over (filedrop_start); the receipt's buttons come here.\n",
+                     "# handler hands it over (filedrop_start); the part handles the receipt's\n"
+                     "# buttons.\n")]),
+    dict(module="transcripts", into=True, spans=[("on_transcript_import", "on_transcript_skip")],
+         doc_edits=[("from the bot's Import and Skip handlers,\n",
+                     "from the Import and Skip handlers below,\n"),
+                    ("""New code, not a move (docs/dev/bot-split.md). The bot calls
+transcripts_tick from its sweep and transcripts_press from its two
+@app.action handlers; it binds what this part reads of its own objects.""",
+                     """New code, not a move (docs/dev/bot-split.md), but for the @app.action
+handlers of Import and Skip at its end, moved here unchanged from the bot.
+The bot calls transcripts_tick from its sweep and binds what this part
+reads of its own objects.""")],
+         bot_edits=[("# cards; Import and Skip come here, from the owner only, one press per card.\n",
+                     "# cards; the part handles Import and Skip, from the owner only, one press\n"
+                     "# per card.\n")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
@@ -469,11 +574,16 @@ def is_done(bot: Bot, part) -> bool:
 def part_names(path: Path) -> set[str]:
     """The names a part's moved code defines: not its docstring, header
     imports, logger, BOUND or the placeholders of its bound names."""
-    text = path.read_text(encoding="utf-8")
+    return set(part_names_of(path.read_text(encoding="utf-8")))
+
+
+def part_names_of(text: str) -> list[str]:
+    """part_names of a part's text, in the order the part defines them."""
     first, bound = first_moved_line(text), part_bound_of(text)
-    return {nm for s, e, n in top_statements(ast.parse(text)) if s >= first
-            and added_kind(f"{PKG}/x.py", n, {f"{PKG}/x.py": bound}) not in (
-                "docstring", "logger", "BOUND", "placeholder") for nm in bound_names(n)}
+    return list(dict.fromkeys(
+        nm for s, e, n in top_statements(ast.parse(text)) if s >= first
+        and added_kind(f"{PKG}/x.py", n, {f"{PKG}/x.py": bound}) not in (
+            "docstring", "logger", "BOUND", "placeholder") for nm in bound_names(n)))
 
 
 def import_text(imports) -> list[str]:
@@ -500,17 +610,121 @@ def import_text(imports) -> list[str]:
     return head
 
 
+def module_key(m: str):
+    """The order a part's imports of other parts are written in: the order
+    of PARTS, then the parts written by hand, by name."""
+    mods = [q["module"] for q in PARTS]
+    return (mods.index(m) if m in mods else len(mods), m)
+
+
+def part_import_line(mod: str, names) -> str:
+    """A part's import of names from another part."""
+    items = sorted(names)
+    line = f"from {PKG.replace('/', '.')}.{mod} import " + ", ".join(items)
+    if len(line) > 99:
+        line = wrap_items(f"from {PKG.replace('/', '.')}.{mod} import (", items, ")").rstrip("\n")
+    return line
+
+
+def bound_text(binds) -> str:
+    """A part's BOUND and the placeholder of each name in it."""
+    one = "BOUND = (" + ", ".join(f'"{b}"' for b in binds) + ("," if len(binds) == 1 else "") + ")"
+    head = one if len(one) <= 99 else wrap_items("BOUND = (", [f'"{b}"' for b in binds], ")").rstrip("\n")
+    return "\n".join([head] + [f"{b} = None" for b in binds]) + "\n"
+
+
+def bind_text(m: str, binds) -> str:
+    """The bot's bind call of a part."""
+    return wrap_items(f"_chatbot.bind(\n    _{m}_part,", [f"{b}={b}" for b in binds], ")")
+
+
+def names_import_text(m: str, names) -> str:
+    """The bot's import of every name a part defines."""
+    return wrap_items(f"from preprocessor.chatbot.{m} import (  # noqa: E402,F401", names, ")")
+
+
+def edit_part(text: str, *, bound=None, from_parts=None, add_app: bool = False,
+              doc_edits=(), tail: str = "") -> str:
+    """An existing part with its header changed and moved code added: the
+    names of `from_parts` ({part: names}) imported from those parts, into
+    the import of that part it has, else on a line after its last import
+    of a part; `app` imported from the package when `add_app`; BOUND and
+    its placeholders made `bound` (None leaves them); each (old, new) of
+    `doc_edits` made in its docstring, where `old` occurs once; `tail`
+    after its own code."""
+    tree = ast.parse(text)
+    lines = text.splitlines(keepends=True)
+    first = first_moved_line(text)
+    head = [(s, e, n) for s, e, n in top_statements(tree) if s < first]
+    pkg_mod = PKG.replace("/", ".")
+    inserts = collections.defaultdict(list)    # line -> text put before it
+    replace = {}                                # first line -> (last line, text)
+    if doc_edits:
+        s, e, n = head[0]
+        if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)):
+            raise SystemExit("bot_split: a part to edit has no docstring")
+        doc = "".join(lines[s - 1:e])
+        for old, new in doc_edits:
+            if doc.count(old) != 1:
+                raise SystemExit(f"bot_split: the docstring holds {old[:60]!r} {doc.count(old)} times")
+            doc = doc.replace(old, new)
+        replace[s] = (e, doc)
+    imports = [(s, e, n) for s, e, n in head if isinstance(n, (ast.Import, ast.ImportFrom))]
+    of_parts = {n.module.rsplit(".", 1)[1]: (s, e, n) for s, e, n in imports
+                if isinstance(n, ast.ImportFrom) and (n.module or "").startswith(pkg_mod + ".")}
+    after = max([e for s, e, n in of_parts.values()] or [e for s, e, n in imports] or [0]) + 1
+    has_app = any(isinstance(n, ast.ImportFrom) and n.module == pkg_mod and [a.name for a in n.names] == ["app"]
+                  for s, e, n in imports)
+    if add_app and not has_app:
+        inserts[min([s for s, e, n in of_parts.values()] or [after])].append(f"from {pkg_mod} import app\n")
+    for mod in sorted(from_parts or {}, key=module_key):
+        if mod in of_parts:
+            s, e, n = of_parts[mod]
+            replace[s] = (e, part_import_line(mod, set(from_parts[mod]) | {a.name for a in n.names}) + "\n")
+        else:
+            # After the last import of a part made before it, so the lines
+            # stand in one order however many reruns added them.
+            lower = [e for m_, (s, e, n) in of_parts.items() if module_key(m_) < module_key(mod)]
+            at = (max(lower) + 1) if lower else min([s for s, e, n in of_parts.values()] or [after])
+            inserts[at].append(part_import_line(mod, from_parts[mod]) + "\n")
+    if bound is not None:
+        old = part_bound_of(text)
+        stmt = [(s, e) for s, e, n in head if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "BOUND" for t in n.targets)]
+        if len(stmt) != 1 or not bound:
+            raise SystemExit("bot_split: a part to edit has no BOUND, or would be left with none")
+        holders = [e for s, e, n in head
+                   if added_kind(f"{PKG}/x.py", n, {f"{PKG}/x.py": old}) == "placeholder"]
+        replace[stmt[0][0]] = (max([stmt[0][1]] + holders), bound_text(sorted(bound)))
+    out, ln = [], 1
+    while ln <= len(lines):
+        out += inserts.get(ln, [])
+        if ln in replace:
+            end, new = replace[ln]
+            out.append(new)
+            ln = end + 1
+            continue
+        out.append(lines[ln - 1])
+        ln += 1
+    out += inserts.get(len(lines) + 1, [])
+    return "".join(out) + ("\n\n" + tail if tail else "")
+
+
 def apply(tree_root: Path, upto: int | None) -> dict:
     bot_path = tree_root / BOT
     bot = Bot(bot_path.read_text(encoding="utf-8"))
     parts = PARTS[:upto] if upto else PARTS
     todo = [p for p in parts if not is_done(bot, p)]
     pkg = tree_root / PKG
-    done_names = {}       # name -> module of a part already made
-    for p in parts:
-        if p not in todo and (pkg / f"{p['module']}.py").exists():
-            for nm in part_names(pkg / f"{p['module']}.py"):
-                done_names.setdefault(nm, p["module"])
+    made_now = {p["module"] for p in todo if not p.get("into")}
+    # Every part there is but the ones made now: its text, and the names it
+    # defines (a part made before, or one written by hand).
+    existing = {path.stem: path.read_text(encoding="utf-8") for path in sorted(pkg.glob("*.py"))
+                if path.name != "__init__.py" and path.stem not in made_now} if pkg.is_dir() else {}
+    done_names = {}       # name -> the part already there that defines it
+    for m, t in existing.items():
+        for nm in part_names_of(t):
+            done_names.setdefault(nm, m)
 
     owner = {}            # bot line -> index in todo
     for k, p in enumerate(todo):
@@ -543,35 +757,76 @@ def apply(tree_root: Path, upto: int | None) -> dict:
         if owner.get(s) is None:
             for nm in bound_names(n):
                 made_end[nm] = e
-    graph = reads_graph([bot.tree] + [ast.parse((pkg / f"{q['module']}.py").read_text(encoding="utf-8"))
-                                      for q in parts if q not in todo and (pkg / f"{q['module']}.py").exists()])
-    # Where the bot imports each part: a part made before at its import
-    # statement, a part made now where its first span is (or its anchor).
+    graph = reads_graph([bot.tree] + [ast.parse(t) for t in existing.values()])
+    # Where the bot imports each part: a part there already at its import of
+    # the part's names, a part made now where its first span is (or its
+    # anchor). A part's code moved into an existing part loads with it.
     import_at = {(n.module or "").rsplit(".", 1)[1]: e for s, e, n in bot.stmts if isinstance(n, ast.ImportFrom)
                  and (n.module or "").startswith("preprocessor.chatbot.")}
     for q in todo:
-        import_at[q["module"]] = ((bot.stmts[bot.stmt_index(q["anchor"])][1] + 1) if q.get("anchor")
-                                  else min(bot.span_lines(sp)[0] for sp in q["spans"]))
+        if q.get("into"):
+            if q["module"] not in import_at or q["module"] not in existing:
+                raise SystemExit(f"bot_split: {q['module']}, which a part moves code into, is not a part "
+                                 f"the bot imports")
+            if set(part_names_of(existing[q["module"]])) & {nm for k, p in enumerate(todo) if p is q
+                                                           for s, e, n in moved[k] for nm in bound_names(n)}:
+                raise SystemExit(f"bot_split: {q['module']}.py defines code the bot still has; take it "
+                                 f"from the bot's revision")
+        else:
+            import_at[q["module"]] = ((bot.stmts[bot.stmt_index(q["anchor"])][1] + 1) if q.get("anchor")
+                                      else min(bot.span_lines(sp)[0] for sp in q["spans"]))
     # A bound name the bot imports from a part is made where that import is.
     for nm, k in defined_by.items():
         made_end.setdefault(nm, import_at[todo[k]["module"]])
     for nm, m in done_names.items():
         made_end.setdefault(nm, import_at.get(m, 0))
+    # The bot's bind call and its import of the names of each part there.
+    bind_stmt, names_stmt = {}, {}
+    for s, e, n in bot.stmts:
+        if (isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func) == "_chatbot.bind"):
+            bind_stmt[ast.unparse(n.value.args[0])[1:-len("_part")]] = (s, e)
+        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("preprocessor.chatbot."):
+            names_stmt[n.module.rsplit(".", 1)[1]] = (s, e)
+
+    def defining(nm):
+        """The part that defines a name once the move is made, or None."""
+        return todo[defined_by[nm]]["module"] if nm in defined_by else done_names.get(nm)
+
+    def importable(nm, at, me):
+        """The part a name comes from when the bot imports it before line
+        `at`: a part reads it from there, not from a bind."""
+        m = defining(nm)
+        return m if m and m != me and import_at.get(m, 10 ** 9) < at else None
 
     modules, blocks, late_binds, problems = {}, {}, {}, []
+    replace_at = {}       # bot line -> (last line, text): a bind or an import of a part there, rewritten
     registry = []         # the import lines of parts with handlers: the bot puts its registry on the package
     for k, p in enumerate(todo):
+        m, into = p["module"], p.get("into", False)
         listed = [bot.span_lines(sp) for sp in p["spans"]]
         spans = sorted(listed)
         text = "\n\n\n".join("".join(bot.lines[a - 1:b]).strip("\n")
                               for a, b in (spans if p.get("in_order", True) else listed)) + "\n"
         own = {nm for s, e, n in moved[k] for nm in bound_names(n)}
-        anchor = (bot.stmts[bot.stmt_index(p["anchor"])][1] + 1) if p.get("anchor") else spans[0][0]
-        imports, from_parts, binds, logger = [], {}, [], False
+        if into:
+            own |= set(part_names_of(existing[m]))
+            anchor = import_at[m]
+        else:
+            anchor = (bot.stmts[bot.stmt_index(p["anchor"])][1] + 1) if p.get("anchor") else spans[0][0]
+        imports, from_parts, binds, logger, uses_app = [], {}, [], False, False
+        # A part that lists no `bind` is bound every name it reads that the bot
+        # keeps, or that a part the bot imports after it defines; it imports
+        # a name a part the bot imports before it defines.
+        auto = "bind" not in p
         for nm in free_names(text):
             if nm in own:
                 continue
-            if nm in p["bind"]:
+            src = importable(nm, anchor, m)
+            if not auto and nm in p["bind"]:
+                if src:
+                    problems.append(f"{m}: bind names {nm}, which {src} defines and the bot imports "
+                                    f"first; import it from there")
                 binds.append(nm)
             elif nm == "log":
                 logger = True
@@ -580,27 +835,65 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                 # as the part is imported (chatbot.app, set by the bot).
                 imports.append(("from", "preprocessor.chatbot", "app", None))
                 registry.append(anchor)
+                uses_app = True
             elif nm in bot.imports:
                 imports.append(bot.imports[nm])
+            elif auto and src:
+                from_parts.setdefault(src, set()).add(nm)
+            elif auto and (nm in staying or nm in defined_by or nm in done_names):
+                binds.append(nm)
             elif nm in defined_by:
-                if defined_by[nm] > k:
-                    problems.append(f"{p['module']}: {nm} is in a later part, {todo[defined_by[nm]]['module']}")
                 from_parts.setdefault(todo[defined_by[nm]]["module"], set()).add(nm)
             elif nm in done_names:
                 from_parts.setdefault(done_names[nm], set()).add(nm)
             elif nm in staying:
-                problems.append(f"{p['module']}: {nm} (bot line {staying[nm]}) is read but not bound")
+                problems.append(f"{m}: {nm} (bot line {staying[nm]}) is read but not bound")
             else:
-                problems.append(f"{p['module']}: {nm} is not defined anywhere")
-        for nm in sorted(set(p["bind"]) - set(binds)):
-            problems.append(f"{p['module']}: bind names {nm}, which the part does not read")
+                problems.append(f"{m}: {nm} is not defined anywhere")
+        for nm in sorted(set(p.get("bind", ())) - set(binds)):
+            problems.append(f"{m}: bind names {nm}, which the part does not read")
         # A part the bot imports further down would be imported, and its
         # handlers registered, at this part's import: a part imports only
         # from parts the bot imports before it.
         for mod in sorted(from_parts):
             if import_at.get(mod, 0) >= anchor:
-                problems.append(f"{p['module']}: imports from {mod}, which the bot imports later "
+                problems.append(f"{m}: imports from {mod}, which the bot imports later "
                                 f"(line {import_at.get(mod)}); bind its names instead")
+        if into:
+            # Code moved into a part there already: the part keeps its
+            # header, with the imports and the bound names the code adds,
+            # and the bot's bind and import of it say so.
+            have = existing[m]
+            had = {nm for s, e, n in top_statements(ast.parse(have))
+                   if isinstance(n, (ast.Import, ast.ImportFrom)) for nm in bound_names(n)}
+            for i in imports:
+                name = (i[3] or i[2]) if i[0] == "from" else (i[2] or i[1]).split(".")[0]
+                if name not in had and name != "app":
+                    problems.append(f"{m}: the moved code reads {name}, which {m}.py does not import")
+            if logger and "log" not in set(part_names_of(have)) | {nm for s, e, n in top_statements(
+                    ast.parse(have)) for nm in bound_names(n)}:
+                problems.append(f"{m}: the moved code logs, and {m}.py has no logger")
+            want = set(part_bound_of(have)) | set(binds)
+            for nm in sorted(want):
+                src = importable(nm, anchor, m)
+                if src:
+                    from_parts.setdefault(src, set()).add(nm)
+            final = sorted(nm for nm in want if not importable(nm, anchor, m))
+            if m not in bind_stmt:
+                problems.append(f"{m}: the bot does not bind it")
+                continue
+            for nm in final:
+                if made_end.get(nm, 0) >= bind_stmt[m][0]:
+                    problems.append(f"{m}: bound {nm} is made after the bind (line {bind_stmt[m][0]})")
+            modules[m] = edit_part(have, bound=final, from_parts=from_parts, add_app=uses_app,
+                                   doc_edits=p.get("doc_edits", ()), tail=text)
+            s, e = bind_stmt[m]
+            replace_at[s] = (e, bind_text(m, final))
+            s, e = names_stmt[m]
+            names = part_names_of(have) + [nm for nm in dict.fromkeys(
+                nm for s_, e_, n in moved[k] for nm in bound_names(n))]
+            replace_at[s] = (e, names_import_text(m, names))
+            continue
         # The bind goes in the import block, or, when the bot makes a bound
         # name after the import, right after the statement that makes the
         # last of them.
@@ -617,11 +910,11 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                 bind_at = e + 1
         for nm in binds:
             if nm not in staying and defined_by.get(nm, k) == k and nm not in done_names:
-                problems.append(f"{p['module']}: bound {nm} is not a name the bot keeps or imports "
+                problems.append(f"{m}: bound {nm} is not a name the bot keeps or imports "
                                 f"from another part")
             late = [ln for ln in bot.stores[nm] if ln >= bind_at and owner.get(ln) is None]
             if late or nm in bot.globals_rebound:
-                problems.append(f"{p['module']}: bound {nm} is set again after the part's bind "
+                problems.append(f"{m}: bound {nm} is set again after the part's bind "
                                 f"(line {late[0] if late else 'a global statement'})")
         # Between the import and a later bind no code of the part may run:
         # what the bot runs there while it is imported never calls a function
@@ -638,13 +931,13 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                     mine = set(bound_names(n))
                     for nm in sorted({nm for nm, kept in import_reads(n)
                                       if nm in reaching and not kept and nm not in mine}):
-                        problems.append(f"{p['module']}: bot line {s} can run the part's code ({nm}) "
+                        problems.append(f"{m}: bot line {s} can run the part's code ({nm}) "
                                         f"before its bind at line {bind_at}")
         # The module's own names differ in a part.
         for s, e, n in moved[k]:
             dunder = {x.id for x in ast.walk(n) if isinstance(x, ast.Name) and x.id in ("__file__", "__name__")}
             if dunder:
-                problems.append(f"{p['module']}: line {s} reads {sorted(dunder)}, which is the part's own")
+                problems.append(f"{m}: line {s} reads {sorted(dunder)}, which is the part's own")
         # A name the part defines that a `global` statement sets again must
         # be set and read only in the part: the bot's imported copy would
         # keep the old object.
@@ -654,7 +947,7 @@ def apply(tree_root: Path, upto: int | None) -> dict:
             readers = [s for s, e, n in bot.stmts if owner.get(s) != k
                        and any(isinstance(x, ast.Name) and x.id == nm for x in ast.walk(n))]
             if any(owner.get(s) != k for s in sites) or readers:
-                problems.append(f"{p['module']}: {nm} is set again by a global statement (line "
+                problems.append(f"{m}: {nm} is set again by a global statement (line "
                                 f"{sites[0]}) and read outside the part (line "
                                 f"{(readers or [s for s in sites if owner.get(s) != k])[0]})")
         # Code that runs when the part is imported must not read a bound
@@ -671,7 +964,7 @@ def apply(tree_root: Path, upto: int | None) -> dict:
             for x in at_import:
                 read = {sub.id for sub in ast.walk(x) if isinstance(sub, ast.Name)} & set(binds)
                 if read:
-                    problems.append(f"{p['module']}: line {s} reads {sorted(read)} at import")
+                    problems.append(f"{m}: line {s} reads {sorted(read)} at import")
         # Bot code between the part's first span and its import must not
         # read the part's names when the bot is imported.
         for s, e, n in bot.stmts:
@@ -679,15 +972,11 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                     n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 read = {sub.id for sub in ast.walk(n) if isinstance(sub, ast.Name)} & own
                 if read:
-                    problems.append(f"{p['module']}: bot line {s} reads {sorted(read)} before the import")
+                    problems.append(f"{m}: bot line {s} reads {sorted(read)} before the import")
 
         head = import_text(imports + ([("import", "logging", None)] if logger else []))
-        for mod in sorted(from_parts, key=lambda m: [q["module"] for q in PARTS].index(m)):
-            items = sorted(from_parts[mod])
-            line = f"from {PKG.replace('/', '.')}.{mod} import " + ", ".join(items)
-            if len(line) > 99:
-                line = wrap_items(f"from {PKG.replace('/', '.')}.{mod} import (", items, ")").rstrip("\n")
-            head.append(line)
+        for mod in sorted(from_parts, key=module_key):
+            head.append(part_import_line(mod, from_parts[mod]))
         out = ['"""' + p["doc"].strip("\n") + "\n\n" + MOVED + '\n"""\n', "\n".join(head) + "\n"]
         if logger:
             out.append("\n" + LOGGER + "\n")
@@ -699,17 +988,40 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                 bl[1:] = ["# Bound by ea-chat-bot.py once it has made the last of them, before any",
                           "# code of this module runs (chatbot.bind): the bot's own objects, never",
                           "# replaced after that."]
-            one = "BOUND = (" + ", ".join(f'"{b}"' for b in binds) + ("," if len(binds) == 1 else "") + ")"
-            bl.append(one if len(one) <= 99 else wrap_items("BOUND = (", [f'"{b}"' for b in binds],
-                                                             ")").rstrip("\n"))
-            bl += [f"{b} = None" for b in binds]
-            out.append("\n".join(bl) + "\n")
+            out.append("\n".join(bl) + "\n" + bound_text(binds))
         out.append("\n\n" + text)
-        modules[p["module"]] = "".join(out)
+        modules[m] = "".join(out)
         names = list(dict.fromkeys(nm for s, e, n in moved[k] for nm in bound_names(n)))
         blocks[anchor] = (p, names, binds, bind_at == anchor)
         if binds and bind_at > anchor:
             late_binds.setdefault(bind_at, []).append((p, binds))
+
+    # A part there already whose bound name a part the bot imports before it
+    # now defines reads that name from there: its BOUND, its imports and the
+    # bot's bind of it change, and nothing else. Every name it is still bound
+    # is made before the bind.
+    into_mods = {p["module"] for p in todo if p.get("into")}
+    for m, t in existing.items():
+        if m in into_mods or not part_bound_of(t):
+            continue
+        if m not in bind_stmt:
+            problems.append(f"{m}: it lists BOUND names and the bot does not bind it")
+            continue
+        old = part_bound_of(t)
+        from_parts = {}
+        for nm in sorted(old):
+            src = importable(nm, import_at.get(m, 0), m)
+            if src:
+                from_parts.setdefault(src, set()).add(nm)
+        final = sorted(nm for nm in old if not importable(nm, import_at.get(m, 0), m))
+        for nm in final:
+            if made_end.get(nm, 0) >= bind_stmt[m][0]:
+                problems.append(f"{m}: bound {nm} is made after the bind (line {bind_stmt[m][0]})")
+        if from_parts:
+            modules[m] = edit_part(t, bound=final, from_parts=from_parts)
+            s, e = bind_stmt[m]
+            replace_at[s] = (e, bind_text(m, final))
+
     bind_helper = "from preprocessor import chatbot as _chatbot"
     app_end = made_end.get("app")
     shared = [s for s, e, n in bot.stmts if dump(n) == dump(ast.parse(REGISTRY).body[0])]
@@ -723,19 +1035,21 @@ def apply(tree_root: Path, upto: int | None) -> dict:
         raise SystemExit("bot_split: the parts cannot be made:\n  " + "\n  ".join(problems))
 
     # The bot: each part's import where its first span was, its bind there
-    # or after the last name it is bound to, the spans cut, at most two
+    # or after the last name it is bound to, the spans cut, the binds and
+    # imports of parts there already rewritten where they stand, at most two
     # blank lines where code left.
     # The bind helper's import goes before the first bind; an older one
     # further down is then left out.
     have_helper = False
     items = []
-    for ln in range(1, len(bot.lines) + 1):
+    ln = 1
+    while ln <= len(bot.lines):
         if ln in late_binds:
             for p, binds in late_binds[ln]:
                 m = p["module"]
                 blk = [f"# ── Bound: {PKG}/{m}.py ".ljust(76, "─") + "\n",
                        f"# {p['title']}: bound here, once the bot has made each name it reads.\n",
-                       wrap_items(f"_chatbot.bind(\n    _{m}_part,", [f"{b}={b}" for b in binds], ")")]
+                       bind_text(m, binds)]
                 items += [("gap",), ("late", "".join(blk)), ("gap",)]
         if ln in blocks:
             p, names, binds, bind_here = blocks[ln]
@@ -749,16 +1063,22 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                     have_helper = True
                 blk.append(f"from preprocessor.chatbot import {m} as _{m}_part  # noqa: E402\n")
                 if bind_here:
-                    blk.append(wrap_items(f"_chatbot.bind(\n    _{m}_part,", [f"{b}={b}" for b in binds], ")"))
-            blk.append(wrap_items(f"from preprocessor.chatbot.{m} import (  # noqa: E402,F401",
-                                  names, ")"))
+                    blk.append(bind_text(m, binds))
+            blk.append(names_import_text(m, names))
             items += [("block", "".join(blk)), ("gap",)]
         if ln in owner:
             if not items or items[-1] != ("gap",):
                 items.append(("gap",))
+            ln += 1
+            continue
+        if ln in replace_at:
+            end, new = replace_at[ln]
+            items.append(("line", new))
+            ln = end + 1
             continue
         if bot.lines[ln - 1].startswith(bind_helper):
             if have_helper:
+                ln += 1
                 continue
             have_helper = True
         items.append(("line", bot.lines[ln - 1]))
@@ -767,6 +1087,7 @@ def apply(tree_root: Path, upto: int | None) -> dict:
                 items.append(("line", bind_helper + "  # noqa: E402\n"))
                 have_helper = True
             items += [("line", line + "\n") for line in REGISTRY_LINES]
+        ln += 1
     out, i, last = [], 0, None
     while i < len(items):
         it = items[i]
@@ -795,7 +1116,15 @@ def apply(tree_root: Path, upto: int | None) -> dict:
         out.append(it[1])
         last = it[0]
         i += 1
-    bot_path.write_text("".join(out), encoding="utf-8")
+    text = "".join(out)
+    # A part that takes code into it may change the bot's comment above its
+    # import, which said where that code was.
+    for p in todo:
+        for old, new in p.get("bot_edits", ()):
+            if text.count(old) != 1:
+                raise SystemExit(f"bot_split: the bot holds {old[:60]!r} {text.count(old)} times")
+            text = text.replace(old, new)
+    bot_path.write_text(text, encoding="utf-8")
     pkg.mkdir(exist_ok=True)
     for m, t in modules.items():
         (pkg / f"{m}.py").write_text(t, encoding="utf-8")
@@ -934,6 +1263,66 @@ def first_moved_line(text: str) -> int:
     return 10 ** 9
 
 
+def unresolved(text: str) -> dict:
+    """{name: the function that reads it} for each global a module's code
+    reads that the module never defines, imports or assigns, and that is no
+    builtin: Python finds such a name only when the line runs."""
+    top = symtable.symtable(text, "<module>", "exec")
+    defined = {s.get_name() for s in top.get_symbols()
+               if s.is_assigned() or s.is_imported() or s.is_namespace()} | BUILTINS | {"__spec__", "__package__"}
+
+    def assigned_as_global(table):
+        for s in table.get_symbols():
+            if s.is_global() and s.is_assigned():
+                defined.add(s.get_name())
+        for child in table.get_children():
+            assigned_as_global(child)
+
+    out = {}
+
+    def read(table):
+        for s in table.get_symbols():
+            if s.is_referenced() and s.is_global() and s.get_name() not in defined:
+                out.setdefault(s.get_name(), table.get_name())
+        for child in table.get_children():
+            read(child)
+    for child in top.get_children():
+        assigned_as_global(child)
+    for s in top.get_symbols():
+        if s.is_referenced() and s.get_name() not in defined:
+            out.setdefault(s.get_name(), "<module>")
+    for child in top.get_children():
+        read(child)
+    return out
+
+
+def handler_order(files: dict[str, str]) -> list[tuple[str, str]]:
+    """(decorator and handler, file) of each handler the bot registers, in
+    the order it registers them: its own where each stands, a part's where
+    the bot first imports the part (after the parts that part imports
+    first), each def's decorators from the innermost out."""
+    trees = {path: ast.parse(text) for path, text in files.items()}
+    order, loaded = [], set()
+
+    def load(path):
+        if path not in loaded and path in trees:
+            loaded.add(path)
+            walk(path, trees[path])
+
+    def walk(path, tree):
+        for n in tree.body:
+            if isinstance(n, ast.ImportFrom) and n.module == PKG.replace("/", "."):
+                for a in n.names:
+                    load(f"{PKG}/{a.name}.py")
+            elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith(PKG.replace("/", ".") + "."):
+                load(n.module.replace(".", "/") + ".py")
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                order.extend((f"{ast.unparse(d)} {n.name}", path) for d in reversed(n.decorator_list)
+                             if isinstance(d, ast.Call) and ast.unparse(d.func).startswith("app."))
+    load(BOT)
+    return order
+
+
 def check(base: str) -> int:
     old_bot = git_show(base, BOT)
     if old_bot is None:
@@ -959,13 +1348,8 @@ def check(base: str) -> int:
     for name in sorted(set(new_defs) - set(old_defs)):
         bad.append(f"{name}: a new definition at {new_defs[name][0][0]}:{new_defs[name][0][1]}")
 
-    part_bound = {}
-    for path, text in new.items():
-        if path.startswith(PKG):
-            for s, e, n in top_statements(ast.parse(text)):
-                if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BOUND"
-                                                     for t in n.targets):
-                    part_bound[path] = set(ast.literal_eval(n.value))
+    part_bound = {path: part_bound_of(text) for path, text in new.items() if path.startswith(PKG)}
+    old_bound = {path: part_bound_of(text) for path, text in old.items() if path.startswith(PKG)}
     left = collections.Counter(dump(n) for _, _, n in old_other)
     added = collections.Counter()
     added_imports = []
@@ -981,12 +1365,36 @@ def check(base: str) -> int:
                 added_imports.append((path, s, n))
         else:
             bad.append(f"{path}:{s}: a statement the base does not have: {ast.unparse(n)[:120]!r}")
+    # A statement an earlier move added (an import, a docstring, BOUND and
+    # its placeholders, a bind call) may be written again: a part takes more
+    # code, or reads a name from a part instead of a bind. What reads the
+    # names it bound is proved below: every name resolves in its file.
     gone = collections.Counter(left)
+    replaced = collections.Counter()
     for path, s, n in old_other:
         if gone[dump(n)] > 0:
             gone[dump(n)] -= 1
-            bad.append(f"{path}:{s}: a statement that is gone: {ast.unparse(n)[:120]!r}")
+            kind = added_kind(path, n, old_bound)
+            if kind in ("import", "docstring", "BOUND", "placeholder", "bind"):
+                replaced[kind] += 1
+            else:
+                bad.append(f"{path}:{s}: a statement that is gone: {ast.unparse(n)[:120]!r}")
     bad += import_problems(old, new, added_imports)
+    for path, text in sorted(new.items()):
+        for nm, where in sorted(unresolved(text).items()):
+            bad.append(f"{path}: {where} reads {nm}, which the file does not define, import or bind")
+    for path, text in sorted(new.items()):
+        if path.startswith(PKG):
+            for nm in sorted(part_bound[path] - {k.arg for s, e, n in top_statements(ast.parse(new[BOT]))
+                                                 if added_kind(BOT, n, {}) == "bind"
+                                                 and ast.unparse(n.value.args[0]) == f"_{Path(path).stem}_part"
+                                                 for k in n.value.keywords}):
+                bad.append(f"{path}: BOUND names {nm}, which the bot does not bind")
+    before, after = handler_order(old), handler_order(new)
+    if [h for h, _ in before] != [h for h, _ in after]:
+        i = next((i for i, (a, b) in enumerate(zip(before, after)) if a[0] != b[0]), min(len(before), len(after)))
+        bad.append(f"the handlers register in another order from #{i + 1}: "
+                   f"{before[i:i + 1] or 'none'} at the base, {after[i:i + 1] or 'none'} now")
 
     old_lines = old_bot.count("\n")
     new_lines = new[BOT].count("\n")
@@ -997,6 +1405,10 @@ def check(base: str) -> int:
         if path.startswith(PKG) and path not in old:
             print(f"  {path}: {text.count(chr(10))} lines")
     print("  statements the move adds: " + (", ".join(f"{v} {k}" for k, v in sorted(added.items())) or "none"))
+    print("  statements it writes anew in their place: "
+          + (", ".join(f"{v} {k}" for k, v in sorted(replaced.items())) or "none"))
+    print(f"  handlers: {len(after)}, registered in the order of the base "
+          f"({sum(1 for h, p in after if p.startswith(PKG))} of them in parts)")
     if bad:
         print(f"\n{len(bad)} difference(s):")
         for b in bad:

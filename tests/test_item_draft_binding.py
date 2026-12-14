@@ -141,19 +141,15 @@ def test_send_finishes_by_the_rows_own_rule():
     assert not L.send_finishes(row(type="task", source="plugin:example"))
 
 
-def _bot_block(start: str, end: str, ns: dict) -> dict:
-    a = BOT_SRC.index(start)
-    exec(compile(BOT_SRC[a:BOT_SRC.index(end, a)], "ea-chat-bot.py[block]", "exec"), ns)
-    return ns
-
-
 def _send_ns(confirms: dict):
     from chat.memory_frontend import MemoryFrontend
     ns = {"json": json, "datetime": datetime, "timezone": timezone, "SCRIPT_DIR": REPO,
           "FRONTEND": MemoryFrontend(), "_load_draft_confirms": lambda: confirms,
           "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                                        warning=lambda *a, **k: None, error=lambda *a, **k: None)}
-    return _bot_block("_LEDGER_OPEN_STATUSES = (", "def _execute_send", ns)
+    exec(compile(bot_source.defs("_LEDGER_OPEN_STATUSES", "_close_ledger_for_draft"),
+                 "ea-chat-bot.py[block]", "exec"), ns)
+    return ns
 
 
 def _ledger_stub(calls, rows: dict, conv_rows=()):

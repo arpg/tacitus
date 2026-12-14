@@ -288,8 +288,7 @@ BOT_SRC = bot_source.text()
 
 
 def _bot_block(start: str, end: str, ns: dict) -> dict:
-    i = BOT_SRC.index(start)
-    exec(compile(BOT_SRC[i:BOT_SRC.index(end, i)], "ea-chat-bot.py[block]", "exec"), ns)
+    exec(compile(bot_source.block(start, end), "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 
@@ -658,7 +657,8 @@ def _send_ns(confirms: dict):
           "FRONTEND": fe, "_load_draft_confirms": lambda: confirms,
           "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                                        warning=lambda *a, **k: None, error=lambda *a, **k: None)}
-    _bot_block("_LEDGER_OPEN_STATUSES = (", "def _execute_send", ns)
+    exec(compile(bot_source.defs("_LEDGER_OPEN_STATUSES", "_close_ledger_for_draft"),
+                 "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 
