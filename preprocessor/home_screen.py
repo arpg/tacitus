@@ -813,13 +813,22 @@ def _left_all(src: Sources) -> list[dict]:
         if age < first or queued.get("outcome") == "left" or _no_reply(e) or _no_reply(rows.get(lid)):
             continue
         take(lid, conv)
-        urgency = "soon" if age >= soon_at else "calm"
+        there = e.get("elsewhere") if isinstance(e.get("elsewhere"), dict) else None
+        # He wrote to them since in another thread (ledger.elsewhere): it
+        # may be answered there, so it is not called owed and its age does
+        # not raise it.
+        urgency = "soon" if age >= soon_at and not there else "calm"
+        owed = "Reply owed?" if there else "Reply owed"
         waited = f"Waiting {_n(age, 'day')}"
+        if there:
+            note = _ledger().elsewhere_note(there, src.zone)
+            waited = note[:1].upper() + note[1:]
         # how long it waited and whether its sender is on the VIP list: its reason (reason())
-        mark = {"_age": age, "_vip": str(e.get("from") or "").strip().lower() in src.vips}
+        mark = {"_age": age, "_vip": str(e.get("from") or "").strip().lower() in src.vips,
+                **({"_elsewhere": True} if there else {})}
         level = e.get("keep_level") or ("facts" if e.get("kept") else "")
         if is_kept(level):
-            out.append({"id": f"reply:{lid}", "kind": "reply", "label": "Reply owed",
+            out.append({"id": f"reply:{lid}", "kind": "reply", "label": owed,
                         "title": kept_title(level, day=_mail_day(e.get("since"), src.zone),
                                             who=_plain(e.get("from_name") or e.get("from"), 60),
                                             subject=_plain(e.get("subject"), 100)),
@@ -835,7 +844,7 @@ def _left_all(src: Sources) -> list[dict]:
                         "urgency": urgency, "due": None, "fire": False,
                         "_lid": lid, "_conv": conv, **mark})
             continue
-        out.append({"id": f"reply:{lid}", "kind": "reply", "label": "Reply owed", "title": title,
+        out.append({"id": f"reply:{lid}", "kind": "reply", "label": owed, "title": title,
                     "detail": " · ".join(x for x in (f"From {who}" if who else "", waited) if x),
                     "urgency": urgency, "due": None, "fire": False,
                     "_lid": lid, "_conv": conv, **mark})
@@ -1381,9 +1390,11 @@ def reason(src: Sources, x: dict) -> tuple[str, str]:
     for a week), `overdue` ("Overdue 2 days"), `due` ("Due today", "Due
     Friday"; a card's own date "Starts today", "Expires tomorrow"), `tap`
     (a card waits for his tap), `check` (Looks done?), `answer` (a question
-    for him), `room` (a new project), `waiting` (a reply, by the days it
-    waited; "From someone on your list" first when its sender is on the
-    VIP list), `listed` (the briefing's ranking, else the item's label)."""
+    for him), `room` (a new project), `elsewhere` (a reply he may have
+    given in another thread: he wrote to them there since), `waiting` (a
+    reply, by the days it waited; "From someone on your list" first when
+    its sender is on the VIP list), `listed` (the briefing's ranking, else
+    the item's label)."""
     kind, due, urgency = x.get("kind"), x.get("due"), x.get("urgency")
     if x.get("_seen") == "quiet":
         return "No change since you saw it", "quiet"
@@ -1407,6 +1418,8 @@ def reason(src: Sources, x: dict) -> tuple[str, str]:
         return "Waits on your answer in chat", "answer"
     if kind == "room":
         return "A new project with no room", "room"
+    if kind == "reply" and x.get("_elsewhere"):
+        return "You wrote to them since, in another thread", "elsewhere"
     if kind == "reply":
         age = int(x.get("_age") or 0)
         waited = f"waiting {_n(age, 'day')}" if age else "waiting for your reply"

@@ -53,6 +53,15 @@ the user mid-briefing-build.
 Every closure is appended to `~/.ea/logs/closure-scrubber.log` so the
 user can spot-check what the scrubber did.
 
+A row no signal reaches gets one fact from the same sent mail: the
+owner's later messages to its people in another conversation
+(ledger.wrote_elsewhere, kept on the row as `elsewhere`). It closes and
+proposes nothing. On one mailbox over six weeks such a message answered
+the row 18 times and was followed by the owner's own reply in the row's
+thread 25 times, and no rule on the subjects, the times or the people did
+better than six in ten; whether it answered is the nightly reconcile's
+reading of both conversations (ledger_reconcile).
+
 Designed to be cheap: one regex pass per inbound plus a hash-map lookup
 per ledger entry against `sent`. The Gmail signal does one
 `search_messages` call per account, regardless of ledger size.
@@ -679,6 +688,33 @@ def _store_move(entry_id: str, move: dict, db_path: Path | None = None) -> bool:
     try:
         ledger_mod.patch(entry_id, meta={"move": dict(move)},
                          actor="code:closure_scrubber", verb="move", touch=False,
+                         db_path=db_path)
+        return True
+    except Exception:
+        return False
+
+
+def _elsewhere_change(entry: dict, sent: list, owner: set[str]) -> tuple[bool, dict | None]:
+    """(whether the row's `elsewhere` record changes, the new record or
+    None to drop it): the owner's later mail to the row's people in another
+    conversation (ledger.wrote_elsewhere), worked out from this run's sent
+    mail. A record about an older message, or on a row that owes no reply
+    now, goes; one that still holds stays when this run's mail cannot see
+    it (an older send the sent window no longer reaches)."""
+    new = ledger_mod.wrote_elsewhere(entry, sent, owner)
+    old = entry.get(ledger_mod.ELSEWHERE) if isinstance(entry.get(ledger_mod.ELSEWHERE), dict) else None
+    if new is None:
+        if old is None or ledger_mod.elsewhere(entry):
+            return False, None
+        return True, None
+    return (old != new), new
+
+
+def _store_elsewhere(entry_id: str, rec: dict | None, db_path: Path | None = None) -> bool:
+    """Keep the record on the row, or take it off (None)."""
+    try:
+        ledger_mod.patch(entry_id, meta={ledger_mod.ELSEWHERE: rec if rec else ledger_mod.DROP},
+                         actor="code:closure_scrubber", verb="elsewhere", touch=False,
                          db_path=db_path)
         return True
     except Exception:
@@ -2459,6 +2495,11 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
     closures: list[dict] = []
     moves: dict[str, dict] = {}
     checked = 0
+    elsewhere_n = 0
+    try:
+        owner = _user_addresses()
+    except Exception:
+        owner = set()
     for entry in open_entries:
         checked += 1
         entry_id = entry.get("id") or ""
@@ -2560,6 +2601,14 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
         if entry_id in moves and not dry_run:
             _store_move(entry_id, moves[entry_id], db_path)
         if not signal:
+            # No signal for this row: the owner's later mail to its people
+            # in another conversation is kept on it as a fact (elsewhere),
+            # never as evidence that closes or proposes.
+            changed, rec = _elsewhere_change(entry, sent_all, owner)
+            if changed:
+                elsewhere_n += 1
+                if not dry_run:
+                    _store_elsewhere(entry_id, rec, db_path)
             continue
 
         # The policy decides what the signal may do to this row: close on
@@ -2596,6 +2645,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
         "closures": closures,
         "suppressed": near_misses,
         "new_vetoes": new_vetoes,
+        "elsewhere": elsewhere_n,
         "dry_run": dry_run,
     }
 

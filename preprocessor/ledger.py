@@ -5002,6 +5002,107 @@ def reply_rung(age: int | None, ladder: dict | None = None) -> str:
     return "ask" if age >= rungs["ask"] else "name" if age >= rungs["name"] else "draft"
 
 
+# The owner's later mail to a reply row's people in another conversation:
+# the row may be answered there. One person often writes about one matter
+# on two chains, and the owner answers on one of them. The closure scrubber
+# works it out on each run from the Sent Items it reads already and keeps
+# it on the row (`elsewhere`). It is code's fact, never a close: whether
+# that mail answered the row is a reading of both chains (the nightly
+# reconcile), so every place that shows the row says the fact, scheduled
+# lanes do not draft the row blind (draft_gate) and a drafting turn reads
+# those conversations first (item_context.block).
+ELSEWHERE = "elsewhere"
+ELSEWHERE_CONVS = 3
+
+
+def _addr(value) -> str:
+    if isinstance(value, dict):
+        value = (value.get("emailAddress") or {}).get("address") if "emailAddress" in value \
+            else value.get("address")
+    return str(value or "").strip().lower()
+
+
+def reply_people(entry: dict) -> set[str]:
+    """The addresses of the people a reply row answers: its sender and
+    everyone who wrote in its thread (the thread record's senders)."""
+    out = {_addr(entry.get("from_email"))}
+    for m in _thread(entry).get("messages") or []:
+        if isinstance(m, dict) and not m.get("own"):
+            out.add(_addr(m.get("from")))
+    return {a for a in out if "@" in a}
+
+
+def _iso_time(value) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def wrote_elsewhere(entry: dict, sent, owner=()) -> dict | None:
+    """The owner's messages in `sent` (Graph fields: conversationId,
+    sentDateTime, toRecipients, ccRecipients, bccRecipients) that went to
+    one of the row's people (reply_people) after the message the reply
+    answers (reply_target), in a conversation other than the row's own:
+    {"asof" (that message's time), "first", "at" (the newest), "count",
+    "conversation_ids" (newest first, ELSEWHERE_CONVS at most), "last"
+    (each of those conversations: his newest message there)}. None when
+    the row owes no reply, has no conversation or no such message went."""
+    conv = str(entry.get("conversation_id") or "").strip()
+    if not conv or not reply_owed(entry):
+        return None
+    since = reply_target(entry)["since"]
+    after = _iso_time(since)
+    people = reply_people(entry) - {_addr(a) for a in owner or ()}
+    if after is None or not people:
+        return None
+    hits = []
+    for m in sent or ():
+        if not isinstance(m, dict) or m.get("isDraft"):
+            continue
+        other = str(m.get("conversationId") or "")
+        at = _iso_time(m.get("sentDateTime") or m.get("receivedDateTime"))
+        if not other or other == conv or at is None or at <= after:
+            continue
+        to = {_addr(r) for f in ("toRecipients", "ccRecipients", "bccRecipients")
+              for r in m.get(f) or [] if isinstance(r, dict)}
+        if to & people:
+            hits.append((at, other))
+    if not hits:
+        return None
+    hits.sort(reverse=True)
+    convs = list(dict.fromkeys(c for _at, c in hits))[:ELSEWHERE_CONVS]
+
+    def z(dt):
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    last = {c: z(next(at for at, c2 in hits if c2 == c)) for c in convs}
+    return {"asof": since, "first": z(hits[-1][0]), "at": z(hits[0][0]), "count": len(hits),
+            "conversation_ids": convs, "last": last}
+
+
+def elsewhere(entry: dict) -> dict | None:
+    """The row's `elsewhere` record while it still holds: about the message
+    the reply answers now (a newer one from them clears it) on a row that
+    still owes a reply; else None."""
+    rec = entry.get(ELSEWHERE) if isinstance(entry, dict) else None
+    if not isinstance(rec, dict) or not rec.get("conversation_ids") or not reply_owed(entry):
+        return None
+    return rec if str(rec.get("asof") or "") == reply_target(entry)["since"] else None
+
+
+def elsewhere_note(rec: dict | None, zone=None) -> str:
+    """'you wrote to them on Dec 11, in another thread' (the newest of his
+    messages, on his clock), or '' with no record."""
+    when = _iso_time((rec or {}).get("at"))
+    if when is None:
+        return ""
+    day = when.astimezone(zone) if zone else when.astimezone()
+    n = len((rec or {}).get("conversation_ids") or [])
+    where = "in another thread" if n <= 1 else f"in {n} other threads"
+    return f"you wrote to them on {day:%b} {day.day}, {where}"
+
+
 # The Scheduling channel's mark on a row of a thread it holds: {"channel",
 # "thread", "at"}, and "ended" once that thread is done. The bot sets it
 # (ea-chat-bot.py, _sched_mark_held) on the open scheduling rows of each
@@ -5097,6 +5198,10 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
             "last_action": str(o.get("last_action") or "")[:200],
             "has_draft": None if drafts is None else bool(conv) and conv in drafts,
             "queued": queued, "kept": kept,
+            # The owner wrote to these people in another thread since
+            # (elsewhere): the reply may be done there.
+            **({"elsewhere": {k: elsewhere(o)[k] for k in ("at", "count", "conversation_ids")}}
+               if elsewhere(o) else {}),
             # The local model's reading of whose move it is (whose_move.py),
             # when the row has one of the thread as it stands.
             **({"move": {k: str(o["move"].get(k) or "") for k in
