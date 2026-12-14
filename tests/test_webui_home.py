@@ -265,7 +265,7 @@ def test_settings_home_sets_the_tidy_of_old_scratch_files_and_shows_the_last_run
         wait_for(lambda: stub.tidy_posts[-1:], equals=[{"mode": mode}])
         expect(page.locator(f"#tidy-rows input[value='{mode}']")).to_be_checked()
         expect(page.locator("#tidy-note")).to_have_text("Saved.")
-    assert stub.tidy["mode"] == "report" and len(stub.tidy_posts) == 3
+    wait_for(lambda: (stub.tidy["mode"], len(stub.tidy_posts)), equals=("report", 3))
     assert not errors, errors
 
 

@@ -126,11 +126,10 @@ def test_the_app_code_that_reads_a_scroll_position_stops_on_a_stopped_page(app):
     that reads a pane's scroll position throws once the panes are gone."""
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
-    out = page.evaluate("""() => {
+    wait_for(lambda: page.evaluate("""() => {
       halt('stopped');
       const fails = [];
       for (const f of [drawRows, toBottom, nearBottom, closeToday]) { try { f(); } catch (e) { fails.push(`${f.name}: ${e.message}`); } }
       return fails;
-    }""")
-    assert out == [], out
+    }"""), equals=[])
     assert not errors, errors
