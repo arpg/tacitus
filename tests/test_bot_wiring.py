@@ -1538,3 +1538,24 @@ if __name__ == "__main__":
             failed += 1
     print(f"\n  {passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
+
+
+def test_the_drafting_prompts_and_the_failure_line_name_the_card_place_by_the_front_end(monkeypatch):
+    """The note and Reply-with-times prompts say where the Send card goes in
+    the front end's `card_place` words, on the web chat and on Slack alike;
+    the failure line names the same place."""
+    from preprocessor import chat as _chat
+    src = BOT_SRC
+    start = src.index("def _home_note_prompt(")
+    end = src.index("\ndef ", src.index("def _home_tap_direction(") + 10)
+    assert "cannot reach {_chat.prompt_strings_for_config()['card_place']}" in src
+    for place in ("your list on Home", "your DM"):
+        monkeypatch.setattr(_chat, "prompt_strings_for_config", lambda place=place: {"card_place": place})
+        ns = {"_chat": _chat, "_item_context": lambda *a, **k: "",
+              "HOME_NOTE_CHARS": 600, "_brand": __import__("brand")}
+        exec(src[start:end], ns)
+        item = {"lid": "response-x1", "title": "Lunch", "reply": True}
+        note = ns["_home_note_prompt"](item, "Say yes.")
+        times = ns["_home_tap_direction"](item, "times")
+        for text in (note, times):
+            assert f"its Send card goes to {place}" in text and "Action requests" not in text
