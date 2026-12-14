@@ -1343,7 +1343,7 @@ function threadRow(p) {
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
 // page holds yet) waits for its page, and meanwhile counts in Active now.
-function drawRows() {
+function drawRows() { if (S.halted) return; // the refusal took the page
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
@@ -1619,7 +1619,7 @@ function peekPull() {
 
 function closeToday() {
   const tray = $('today-tray');
-  if (tray.open) {
+  if (tray && tray.open) {
     S.todayScroll = $('thread-list').scrollTop;
     tray.close();
   }
@@ -2534,9 +2534,9 @@ function renderThread() {
 
 const nearBottom = () => {
   const box = $('messages');
-  return box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  return !!box && box.scrollHeight - box.scrollTop - box.clientHeight < 120;
 };
-const toBottom = () => { const box = $('messages'); box.scrollTop = box.scrollHeight; };
+const toBottom = () => { const box = $('messages'); if (box) box.scrollTop = box.scrollHeight; };
 
 // The channel: its rows from the list of its threads, read first when it has none yet. Back from a thread finds the list
 // where it was left: the opened row where it was on screen, else as far from the foot.
@@ -4886,6 +4886,8 @@ async function settingsPage(page) {
     $('home-note').textContent = '';
     call('GET', '/settings/home').then(renderHomeSettings, (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; });
     call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; }); // a bot without the sky has no page
+    $('tidy-rows').hidden = true;
+    if (((S.me && S.me.settings) || []).includes('tidy')) call('GET', '/settings/tidy').then(renderTidy, () => {}); // the owner's own copy
     return;
   }
   if (page === 'week') { // This week: the measured facts Today no longer says, each a line; only reads
@@ -4930,6 +4932,7 @@ function settingsMenu() {
   $('tr-go').addEventListener('click', addFolder);
   $('tr-rows').addEventListener('change', ({ target: t }) => { if (t.name === 'auto' && t.checked) saveTranscripts({ auto: t.value === 'auto' }); });
   $('home-rows').addEventListener('change', saveHomeSettings);
+  $('tidy-rows').addEventListener('change', ({ target: t }) => { if (t.checked) { $('tidy-note').textContent = ''; saveTidy(t.value); } });
   $('sky-rows').addEventListener('change', ({ target: t }) => { if (t.type === 'checkbox' || t.checked) saveSky({ [t.name]: t.type === 'checkbox' ? t.checked : t.value }); });
   $('sky-save').addEventListener('click', skyPlace);
   $('sky-allow').addEventListener('click', () => located((c) => sendPlace(c).then(() => call('GET', '/settings/sky').then((d) => renderSky(d, false)), (e) => toast(`Not saved: ${e.message}`))));
@@ -5044,6 +5047,15 @@ async function saveHomeSettings(e) {
     await call('GET', '/settings/home').then(renderHomeSettings, () => {});
   } finally { inputs.forEach((i) => { i.disabled = false; }); }
 }
+
+// The scratch-file tidy's switch on Home's page: Report, On or Off, saved on change by the bot as the owner's.
+function renderTidy(d) {
+  $('tidy-rows').hidden = false;
+  $('tidy-rows').querySelectorAll('input').forEach((el) => { el.checked = d.mode === el.value; });
+  $('tidy-last').textContent = d.last ? `Last run, ${new Date(d.last.at * 1000).toLocaleDateString()}: ${d.last.files} ${d.last.mode === 'apply' ? 'removed' : 'could go'}.` : '';
+}
+const saveTidy = (mode) => call('POST', '/settings/tidy', { mode }).then((d) => { renderTidy(d); $('tidy-note').textContent = 'Saved.'; },
+  (e) => { $('tidy-note').textContent = `Not saved: ${e.message}`; call('GET', '/settings/tidy').then(renderTidy, () => {}); });
 
 // The sky's part of Home's page (docs/webchat.md, The sky): a choice saves on change, the place on Save; the location
 // button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
@@ -5932,7 +5944,7 @@ async function init() {
   // app on an older iOS): one forced layout brings it back, the thread's place kept.
   document.addEventListener('focusout', () => setTimeout(() => {
     const vv = window.visualViewport;
-    if (editing() || full.w !== window.innerWidth || !full.h || window.innerHeight >= full.h - 4) return;
+    if (S.halted || editing() || full.w !== window.innerWidth || !full.h || window.innerHeight >= full.h - 4) return;
     if (vv && vv.height < window.innerHeight - 1) return; // the keyboard is still there
     const box = $('messages'), at = box.scrollTop;
     document.body.style.display = 'none';

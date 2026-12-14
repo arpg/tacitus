@@ -351,6 +351,36 @@ def test_a_switch_that_does_not_pass_the_owner_checks_means_report(owner):
     assert T.mode() == "report"
 
 
+def test_settings_page_writes_the_switch_privately_and_shows_the_last_run(owner, capsys):
+    page = T.WebSettings()
+    assert page.get() == {"mode": "report", "last": None}
+    for value in ("apply", "off", "report"):
+        out = page.save({"mode": value}, who={"credential": "cookie"})
+        assert out["mode"] == value and out["saved"] is True
+        path = owner.private / T.SWITCH_FILE
+        assert json.loads(path.read_text()) == {"mode": value}
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert T.mode() == value
+    for bad in ({"mode": "now"}, {"mode": "apply", "x": 1}, {}, "apply", None):
+        with pytest.raises(ValueError, match="Report, On or Off"):
+            page.save(bad)
+    assert T.mode() == "report"
+    T.run(now=NOW)
+    last = page.get()["last"]
+    assert last["mode"] == "report" and last["files"] == 1315 and last["at"] == int(NOW)
+    assert "Settings" in T.tell_text(T.run(now=NOW), []) and "set apply" not in T.tell_text(T.run(now=NOW), [])
+
+
+def test_home_s_settings_page_serves_the_tidy_switch_beside_it(owner):
+    import home_screen
+    fe = types.SimpleNamespace(settings_pages={}, cfg={}, home=None)
+    home_screen.HomeSettings(fe)
+    page = fe.settings_pages["tidy"]
+    assert isinstance(page, T.WebSettings)
+    home_screen.HomeSettings(fe)
+    assert fe.settings_pages["tidy"] is page
+
+
 def test_the_child_s_answer_is_data(owner, capsys):
     owner.answer = "Traceback: something"
     rec = T.run(now=NOW)
