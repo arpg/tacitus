@@ -747,7 +747,10 @@ def write_identity(values: dict, ctx: dict) -> dict:
     """user-profile.json: the identity answers and the `institution` block
     (preprocessor/institution.py documents every key). Keys the phase
     does not ask about (gmail_accounts, family, the notes, the
-    institution's boilerplate and letterhead) stay as the file has them."""
+    institution's boilerplate and letterhead) stay as the file has them.
+    The other addresses go to `alt_emails`, one of the keys
+    institution.owner_addresses reads; the calendar accounts are read
+    for their calendars and never count as the user."""
     kept = ctx["files"][Q.PROFILE_FILE]
     raw_inst = kept.get("institution") if isinstance(kept.get("institution"), dict) else {}
     profile = {
@@ -761,6 +764,9 @@ def write_identity(values: dict, ctx: dict) -> dict:
         "bio_blurb": values["bio-blurb"],
         "calendar_accounts": values["calendar-accounts"],
     }
+    others = values.get("other-addresses")
+    if isinstance(others, list) and (others or "alt_emails" in kept):
+        profile["alt_emails"] = others
     letterhead = raw_inst.get("letterhead")
     profile["institution"] = {
         "name": values["institution-name"],

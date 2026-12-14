@@ -2301,11 +2301,25 @@ def compute_merged_availability(
               f"{err['error']}", file=sys.stderr)
     # The accounts this read could not read (the journal, not the solver's
     # own "no working hours" line) go to the owner's record the status
-    # light shows; a good read clears an account (calendar_reads.py).
+    # light shows; a good read clears an account (calendar_reads.py). So
+    # does an EA-Managed calendar read that found no working hours: its
+    # own condition, kept as it was when that calendar's read failed.
     import calendar_reads
-    calendar_reads.note("google", sched_engine.calendar_fetch_errors())
+    calendar_reads.note("google", sched_engine.calendar_fetch_errors(),
+                        no_working_hours=no_working_hours(result))
 
     return result.get("slots", [])
+
+
+def no_working_hours(result: dict) -> bool | None:
+    """What a compute_free_slots result says of the working hours for the
+    owner's record (calendar_reads.note): True when the EA-Managed calendar
+    was read and holds no `wh` event, False when it holds one or there is
+    no such calendar, None when its read failed."""
+    read = result.get("ea_managed_read", True)
+    if read is False:
+        return None
+    return read is True and not result.get("has_wh")
 
 
 # -------------------------------------------------------------------

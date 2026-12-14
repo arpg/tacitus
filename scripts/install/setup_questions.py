@@ -427,8 +427,18 @@ PHASES: list[dict] = [
             _q("bio-blurb", "Brief professional bio (for letter drafting, optional)",
                default=[_ex(PROFILE_FILE, "bio_blurb")]),
             _q("calendar-accounts", "Google Calendar email(s), comma-separated", "list",
-               check="emails", example="you@gmail.com, shared@example.com",
+               check="emails", example="you@gmail.com, family@gmail.com",
+               note=["\n  {assistant} reads these calendars and can put an event on one. An",
+                     "  address here never counts as you: a shared or family calendar goes in",
+                     "  this list alone. If one is your own account, add it to your other",
+                     "  addresses too.\n"],
                default=[_ex(PROFILE_FILE, "calendar_accounts")]),
+            _q("other-addresses", "Your other addresses, comma-separated (optional)", "list",
+               check="emails", example="you@gmail.com",
+               note=["\n  Your own addresses besides your work email, such as a personal Gmail.",
+                     "  Mail from them counts as yours. A shared or family address does not",
+                     "  go here.\n"],
+               default=[_ex(PROFILE_FILE, "alt_emails")]),
             _q("institution-name", "Institution name",
                note=["\n  Your institution. CLAUDE.md names none; these answers are rendered",
                      "  into the install overlay that every session carries.\n"],
@@ -813,8 +823,11 @@ WHY = {
                           "Other chat platforms do not use it.",
     "bio-blurb": "Letters and introductions need a short description of you. With this text "
                  "{assistant} does not have to invent one.",
-    "calendar-accounts": "{assistant} reads these Google calendars when it looks for your free time. "
-                         "It names them when it says where an event is.",
+    "calendar-accounts": "{assistant} reads these Google calendars and can put an event on one. "
+                         "It names them when it says where an event is. A shared calendar can go "
+                         "here, since an address here never counts as you.",
+    "other-addresses": "{assistant} knows your own mail by these addresses. Your reply from one "
+                       "counts as yours, so the item you answered closes.",
     "institution-name": "Every {assistant} session knows your institution by this name, and letters and "
                         "briefings use it.",
     "institution-domains": "Mail from these domains counts as internal. {assistant} sets its tone and "
@@ -986,7 +999,7 @@ def _all_questions() -> list[dict]:
 #                    (the page's full list; `user_init.py --all` or --phase)
 # A question with no entry is a first-run question.
 _SETTINGS = ("role-description", "department", "university", "office", "slack-channel-name",
-             "bio-blurb", "calendar-accounts", "institution-name", "institution-domains",
+             "bio-blurb", "calendar-accounts", "other-addresses", "institution-name", "institution-domains",
              "institution-related-domains", "institution-safety-rail-domain", "video-platform",
              "video-link", "cluster-meetings", "default-duration-minutes", "vip-end-time",
              "google-calendars", "inbox-zero", "archive-as-completion", "stale-thread-days",

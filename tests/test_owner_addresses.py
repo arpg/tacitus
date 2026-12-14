@@ -2,7 +2,9 @@
 (institution.owner_addresses), and every lane that asks takes its answer:
 the closure scrubber, the admissions filter, calendar people, graph_actions,
 the mail tagger, the mail records, the tuning set, the keep rules and the
-scheduling acceptance pass."""
+scheduling acceptance pass. A calendar account is read for its calendar
+and counts as the user in no lane: the list holds shared and family
+calendars too."""
 from __future__ import annotations
 
 import io
@@ -98,11 +100,6 @@ def test_every_lane_sees_every_address_key(profile, monkeypatch, tmp_path):
         assert reader() == EXPECTED, name
     assert _calendar_people_me(monkeypatch) == EXPECTED
     assert _acceptance_addrs(tmp_path) == EXPECTED
-    # The acceptance pass also counts the accounts his calendars are read
-    # from as him, as it did.
-    profile(dict(EVERY_KEY, calendar_accounts=["Pat.Cal@calendar.example.com"]))
-    assert _acceptance_addrs(tmp_path) == EXPECTED | {"pat.cal@calendar.example.com"}
-    assert institution.owner_addresses() == EXPECTED
 
 
 def test_a_profile_with_only_its_address_gives_what_each_lane_gave_before(profile, monkeypatch,
@@ -157,3 +154,75 @@ def test_only_institution_reads_the_address_keys():
         text = path.read_text()
         hits += [f"{path.relative_to(REPO)}: {k}" for k in only if f'"{k}"' in text]
     assert hits == []
+
+
+SHARED = "family.calendar@gmail.example.com"
+
+
+def test_a_shared_calendar_counts_as_the_user_in_no_lane(profile, monkeypatch, tmp_path):
+    """The acceptance pass added every calendar account to the user's own
+    addresses, and no other lane did; a shared or family calendar's
+    address then counted as the user there alone. Now no lane counts it."""
+    profile(dict(EVERY_KEY, calendar_accounts=[SHARED, "pat.home@gmail.example.com"]))
+    assert institution.owner_addresses() == EXPECTED
+    for name, reader in READERS.items():
+        assert SHARED not in reader(), name
+    assert SHARED not in _calendar_people_me(monkeypatch) | _acceptance_addrs(tmp_path)
+    assert _acceptance_addrs(tmp_path) == EXPECTED
+
+
+def test_an_offer_to_a_shared_calendars_address_invites_whoever_accepts_from_it(profile, tmp_path):
+    """The person at a family account is someone to invite: their yes to
+    the user's offer stages an invite to them. While the pass counted the
+    address as the user, it found no one left to invite."""
+    import sched_thread_state as st
+    from zoneinfo import ZoneInfo
+    profile({"email": WORK, "calendar_accounts": [SHARED]})
+    tz = ZoneInfo("America/Denver")
+    sent = {"id": "m-offer", "conversationId": "conv-1", "sentDateTime": "2030-03-01T16:00:00Z",
+            "subject": "Dinner", "from": {"emailAddress": {"address": WORK.lower()}},
+            "toRecipients": [{"emailAddress": {"address": SHARED}}], "ccRecipients": [],
+            "body": {"contentType": "text",
+                     "content": "Could we meet for 30 minutes on Monday, March 4, 2030, 9:00 to 9:30 am?"}}
+    offer = st.offers_from_sent([sent], today=datetime(2030, 3, 1).date(), tz=tz)["conv-1"]
+    reply = {"from": SHARED, "from_name": "Robin", "to": [WORK.lower()], "cc": [], "subject": "Re: Dinner",
+             "text": "Monday, March 4, 9:00 to 9:30 am works for me."}
+    kind, picks, _ = st.classify_reply(reply["text"], offer["times"], today=datetime(2030, 3, 1).date(), tz=tz)
+    assert kind == "accepted"
+    ctx = dict(sched_acceptance.context(tmp_path, reader=lambda p: p.read_text() if p.exists() else None),
+               tz="America/Denver")
+    plan = sched_acceptance.build_event(picks[0], offer=offer, reply=reply, ctx=ctx, conversation_id="conv-1",
+                                        now=datetime(2030, 3, 1, 18, 0, tzinfo=timezone.utc))
+    assert plan["why"] == "" and plan["event"]["attendees"] == SHARED
+
+
+def test_setup_writes_the_other_addresses_where_every_lane_reads_them(tmp_path, monkeypatch):
+    """Setup's calendar list is read for calendars only; the user's own
+    accounts count as the user through the other addresses, which setup
+    writes to `alt_emails`. An install that names none gets no new key."""
+    import builtins
+    sys.path.insert(0, str(REPO / "scripts" / "install"))
+    import user_init
+
+    def run(answers):
+        path = tmp_path / "answers.json"
+        path.write_text(json.dumps(answers))
+        monkeypatch.setattr(builtins, "input", lambda p="": (_ for _ in ()).throw(AssertionError(p)))
+        monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+        monkeypatch.setattr(user_init, "detect_system_timezone", lambda: "America/Denver")
+        monkeypatch.setattr(sys, "argv", ["scripts/install/user_init.py", "--ea-dir", str(tmp_path / "ea"),
+                                          "--answers", str(path), "--phase", "identity"])
+        user_init.main()
+        return json.loads((tmp_path / "ea" / "config" / "user-profile.json").read_text())
+
+    base = {k: v for k, v in json.loads((REPO / "tests" / "install" / "answers-reviewer.json").read_text()).items()
+            if not k.startswith("_")}
+    got = run(dict(base, **{"calendar-accounts": ["pat.home@gmail.example.com", SHARED]}))
+    assert "alt_emails" not in got
+    got = run(dict(base, **{"calendar-accounts": ["pat.home@gmail.example.com", SHARED],
+                            "other-addresses": ["pat.home@gmail.example.com"]}))
+    assert got["alt_emails"] == ["pat.home@gmail.example.com"]
+    assert got["calendar_accounts"] == ["pat.home@gmail.example.com", SHARED]
+    assert institution.owner_addresses(got) == {"pat.example@example.edu", "pat.home@gmail.example.com"}
+    got = run(base)  # a later run keeps them: the profile's list is the default
+    assert got["alt_emails"] == ["pat.home@gmail.example.com"]
