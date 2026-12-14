@@ -1109,6 +1109,33 @@ def test_s6_create_reply_proceeds_when_other_is_latest():
             ga.graph, ga._user_addresses, ga._draft_events = orig_graph, orig_ua, orig_de
 
 
+def test_s6_a_reply_goes_under_the_newest_message_someone_else_sent():
+    # Regression (2026-12-13): the row's source was an older message, before
+    # a colleague was added; the reply went under it and left her off.
+    with tempfile.TemporaryDirectory() as td:
+        ga = _ga(Path(td))
+        made = []
+        orig_graph, orig_ua, orig_de = ga.graph, ga._user_addresses, ga._draft_events
+        ga._user_addresses = lambda: {"wren.fairbanks84@example.edu"}
+        ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: None)
+        ga.graph = types.SimpleNamespace(
+            conversation_latest_sender=lambda cid: "site.host@example.com",
+            conversation_newest_inbound_id=lambda cid, own: (
+                "AAMkNEWEST=" if own == {"wren.fairbanks84@example.edu"} else ""),
+            get_message_full=lambda mid: {"conversationId": "CONV1"},
+            create_draft=lambda **k: made.append(k["reply_to_id"]) or {"id": "AAMkNEW="})
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                ga.cmd_create_reply(_reply_args(message_id="AAMkOLDER="))
+            out = json.loads(buf.getvalue())
+            assert out.get("status") == "reply_draft_created", out
+            assert made == ["AAMkNEWEST="], made
+            assert "anchored_to_newest" in out
+        finally:
+            ga.graph, ga._user_addresses, ga._draft_events = orig_graph, orig_ua, orig_de
+
+
 def _reply_with_latest(latest_recipients, target_sender="sawyer.lark@example.edu"):
     """create-reply where the user sent the latest message, to
     latest_recipients, and the message being answered came from

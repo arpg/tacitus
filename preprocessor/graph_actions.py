@@ -843,6 +843,18 @@ def cmd_create_reply(args):
                     print(json.dumps(refusal, indent=2))
                     return
 
+    # A reply answers the thread as it stands: it goes under the newest
+    # message someone else sent, whichever message the caller found (a
+    # ledger row's source can be an older one, before people were added).
+    anchored_from = ""
+    if _conv_for_dedupe and not getattr(args, "to", None):
+        try:
+            newest = graph.conversation_newest_inbound_id(_conv_for_dedupe, _user_addresses())
+        except Exception:
+            newest = ""  # keep the caller's anchor
+        if isinstance(newest, str) and newest and newest != args.message_id:
+            anchored_from, args.message_id = args.message_id, newest
+
     # Branch-off anchoring: when --to redirects a reply to a third party,
     # the quoted context should be the FULLEST version of the thread, so
     # anchor on the conversation's LATEST message rather than whichever
@@ -892,7 +904,11 @@ def cmd_create_reply(args):
         subject=result.get("subject", ""),
         to=[a.get("emailAddress", {}).get("address", "")
             for a in (result.get("toRecipients") or [])], msg=result)
-    print(json.dumps({"status": "reply_draft_created", "id": result.get("id", "")}, indent=2))
+    output = {"status": "reply_draft_created", "id": result.get("id", "")}
+    if anchored_from:
+        output["anchored_to_newest"] = ("the reply goes under the newest message in the "
+                                        "conversation, not the older one given")
+    print(json.dumps(output, indent=2))
 
 
 # ---------------------------------------------------------------------------
