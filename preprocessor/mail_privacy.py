@@ -2720,7 +2720,7 @@ def _run_claude(prompt: str, model: str, tools: str, *,
     hosted_text records where it is the caller."""
     claude_bin = _claude_bin()
     stream = bool(tools)
-    args = ["-p", prompt, "--model", model, "--output-format", "stream-json" if stream else "json",
+    args = ["-p", "--model", model, "--output-format", "stream-json" if stream else "json",
             "--strict-mcp-config", "--no-session-persistence"] + (["--verbose"] if stream else [])
     if tools:
         args += ["--allowedTools", tools,
@@ -2735,7 +2735,8 @@ def _run_claude(prompt: str, model: str, tools: str, *,
            + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
     started = time.time()
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+    # The prompt goes on standard input, so no process list shows it.
+    p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
                        cwd=str(EA_BOT_HOME))
     out = p.stdout or ""
     data = {}
