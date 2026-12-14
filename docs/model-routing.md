@@ -462,7 +462,12 @@ start a chat message with `@antigravity`. For briefings, audits, reviews and oth
 background tasks, use a per-task override to keep using Codex when Antigravity
 is the default. Antigravity runs
 each chat turn in a separate sandbox. The bot's normal approval cards cover
-mail and calendar actions.
+mail and calendar actions. Cancel stops an Antigravity turn at once, as it
+stops a Codex or Claude turn, and a turn past its time is stopped the same
+way: the bot asks `agy` to end (SIGTERM, which `sudo` passes on) and ends
+it after ten seconds if it is still running. When `agy` cannot run at all
+(not installed on the service account's PATH, or `sudo` refuses it), the
+Claude run takes the turn with the usual fallback notice.
 
 The CLI runs a turn's shell commands with no allow list, so, as for Codex,
 the sandbox's closed network is what keeps a turn from sending what it

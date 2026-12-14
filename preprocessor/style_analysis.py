@@ -751,13 +751,47 @@ def _readable_path(path: Path) -> str:
     return text
 
 
+REPORT_FILE = EA_DIR / "state" / "reports" / "style-analysis-latest.md"
+
+
+def _has_chat() -> bool:
+    """False for a mode with no chat (the reviewer): its reports are files.
+    An unreadable config counts as a chat, today's order."""
+    try:
+        import ea_config
+        return bool(ea_config.PROFILE_FEATURES[ea_config.get_profile()]["chat"])
+    except Exception:
+        return True
+
+
+def _deliver_as_report(digest: str) -> str:
+    """A mode with no chat gets the digest as a report file, written as
+    `save` writes its report, and a phone push when push.json exists (a
+    failed push never fails the run). The digest holds no text of mail
+    kept from hosted models."""
+    try:
+        _write_report(REPORT_FILE, digest.rstrip() + "\n")
+    except Exception as exc:
+        print(f"  report file failed: {exc}", file=sys.stderr)
+        return "undelivered"
+    try:
+        import push_notify
+        push_notify.push("style-analysis", digest)
+    except Exception as exc:
+        print(f"  push failed: {exc}", file=sys.stderr)
+    return "report-file"
+
+
 def dispatch(report_path: Path, digest: str) -> str:
-    """Hand the interpretation to the resident pane.
+    """Hand the interpretation to the resident pane; a mode with no chat
+    gets a report file instead (_deliver_as_report).
 
     Falls back to posting the digest directly: the measurement already
     cost a Graph fetch, and a report nobody sees is worse than one
     without commentary.
     """
+    if not _has_chat():
+        return _deliver_as_report(digest)
     text = RESIDENT_PROMPT.format(path=_readable_path(report_path),
                                   digest=digest)
     try:

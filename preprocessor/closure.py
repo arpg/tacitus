@@ -4,9 +4,11 @@ Two goals pull against each other: no row may close by mistake, and every
 row that is done should close. The policy splits the evidence in two.
 
   decisive   evidence tied to this row that means its work happened: the
-             user said so or clicked; a draft, event or scheduled send that
-             names the row went out; the user's own reply to the person a
-             reply row owes; the user's archive of a detector row's mail; on
+             user said so or clicked; a draft or scheduled send that names
+             the row went out; an invite created for a row whose declared
+             deliverable is its event (closes_on event); the user's own
+             reply to the person a reply row owes; the user's archive of a
+             detector row's mail; on
              any row intake made from one mail, the user's message in its
              thread followed by his archive of it, or his reply with a
              file; a duplicate folded into a row that stays open. It closes.
@@ -111,6 +113,11 @@ USER_SIGNALS = frozenset({
 # The EA's own action named this row and the user approved it: a sent draft
 # (`--ledger-id`), a created event, a scheduled send that went out.
 LINKED_SIGNALS = frozenset({"linked_send", "linked_event", "linked_scheduled_send"})
+# An invite the Create button made for the row (the bot's binding of the
+# item its turn was about, item_drafts.event_rows). It finishes only a row
+# declared to close on its event; on any other row the meeting may be one
+# step of the work, so it proposes.
+LINKED_EVENT = "linked_event"
 # The user's own message to the person a row owes a reply. Decisive only
 # on a reply row (ledger.closes_on_reply); on any other row a reply in its
 # thread can be about something else, so it proposes.
@@ -253,6 +260,8 @@ def tier(signal: str, entry: dict, *, plain: bool = False) -> str:
         # Someone else owes this row's deliverable: nothing the user sends
         # finishes it, linked or not.
         return PROPOSAL
+    if signal == LINKED_EVENT:
+        return DECISIVE if _ledger.closes_on(entry) == "event" else PROPOSAL
     if signal in LINKED_SIGNALS:
         return PROPOSAL if mail_completion.non_email_work(entry) else DECISIVE
     if signal == NEW_ASK_REPLY and not kept_open_at(entry):

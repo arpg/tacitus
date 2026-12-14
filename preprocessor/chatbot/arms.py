@@ -188,10 +188,16 @@ def _antigravity_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
         from preprocessor import antigravity_turn
         rec = antigravity_turn.run_turn(
             fresh_prompt or prompt, run_id=run_id, claude_cwd=claude_cwd, user_text=user_text,
-            summarize=_scheduler_trace_summary, env=_room_env(run_id))
+            summarize=_scheduler_trace_summary, env=_room_env(run_id),
+            on_process=lambda proc: _LIVE_RUNS.register(run_id, proc),
+            is_cancelled=lambda: _LIVE_RUNS.cancelled(run_id))
     except Exception as e:
         log.exception("Antigravity turn failed")
         rec = {"harness_error": str(e)[:200], "started_work": True}
+    finally:
+        _LIVE_RUNS.unregister(run_id)
+    if rec.get("cancelled"):
+        return ClaudeResult(output="", cancelled=True), rec
     if rec.get("harness_error"):
         log.warning("Antigravity turn failed: %s", rec["harness_error"])
         if not rec.get("started_work"):

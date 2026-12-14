@@ -54,9 +54,11 @@ def settings(add_dirs: list[Path]) -> dict:
 
 
 def parse_events(stdout: str, summarize=None) -> dict:
-    """Capture the terminal result and completed shell calls."""
+    """Capture the terminal result and completed shell calls, and how many
+    events the CLI wrote (`events`: none means it never ran)."""
     result, calls = {}, []
     started_work = False
+    events = 0
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -64,6 +66,7 @@ def parse_events(stdout: str, summarize=None) -> dict:
             continue
         if not isinstance(event, dict):
             continue
+        events += 1
         if event.get("event") == "result" and isinstance(event.get("result"), dict):
             result = event["result"]
             continue
@@ -84,7 +87,7 @@ def parse_events(stdout: str, summarize=None) -> dict:
             "output": output[-2000:], "exit_code": 1 if info.get("error") else None,
             "summary": summarize(command, output) if summarize and command else "",
         })
-    return {"result": result, "tool_calls": calls, "started_work": started_work}
+    return {"result": result, "tool_calls": calls, "started_work": started_work, "events": events}
 
 
 def _remove_workspace(cwd: Path) -> None:
@@ -109,15 +112,63 @@ def _command(env: dict | None, run_id: str, mode: str, add_dirs: list[Path], tim
     ]
 
 
-def _run(cmd: list[str], prompt: str, timeout: int, *, runner, prepare, cleanup):
+# A run is stopped with SIGTERM, which sudo hands to agy: a SIGKILL would
+# end sudo alone and leave agy running as the resident under the turn's run
+# id. SIGKILL follows only when the run outlasts this grace.
+STOP_GRACE_S = 10
+# The seconds a run gets past the CLI's own --print-timeout.
+TIMEOUT_SLACK_S = 10
+
+
+def _stop(proc) -> None:
+    """End a run started through sudo: SIGTERM, then SIGKILL after
+    STOP_GRACE_S."""
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=STOP_GRACE_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    except OSError:
+        pass
+
+
+def run_cli(cmd: list[str], *, input: str | None = None, timeout: float, cwd=None,
+            on_process=None, popen=None, text: bool = True, capture_output: bool = True):
+    """One run as subprocess.run gives it (stdout, stderr, returncode), from
+    a child the caller may hold: `on_process` gets it before it reads its
+    input, so a Cancel can stop it. Past `timeout` the run is stopped
+    (_stop) and TimeoutExpired raised, as subprocess.run raises it."""
+    p = (popen or subprocess.Popen)(
+        cmd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
+    if on_process is not None:
+        on_process(p)
+    try:
+        out, err = p.communicate(input=input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _stop(p)
+        try:
+            p.communicate(timeout=5)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def _run(cmd: list[str], prompt: str, timeout: int, *, runner, prepare, cleanup, on_process=None):
     """The CLI's finished run in a fresh scratch workspace, or the harness
-    error as a record."""
+    error as a record. `on_process` gets the child as it starts."""
     data = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
     cwd = LIVE_CWD / uuid.uuid4().hex
     if not prepare(cwd, 0o750):
         return {"harness_error": "Antigravity workspace permission denied"}
+    extra = {"on_process": on_process} if on_process is not None else {}
     try:
-        return runner(cmd, input=data, text=True, capture_output=True, timeout=timeout + 10, cwd=cwd)
+        return runner(cmd, input=data, text=True, capture_output=True, timeout=timeout + TIMEOUT_SLACK_S,
+                      cwd=cwd, **extra)
     except subprocess.TimeoutExpired:
         return {"harness_error": "Antigravity timed out", "started_work": True}
     except OSError as e:
@@ -176,7 +227,7 @@ def net_probe(*, runner=None, prepare=None, cleanup=None) -> tuple[bool, str]:
     """(passed, plain reason): one command that tries the internet, run
     in the agy sandbox (a turn of its own, in the live turns' mode and
     policy), and the same command run as the resident outside it."""
-    runner = runner or subprocess.run
+    runner = runner or run_cli
     prepare = prepare or resident_io.make_dir
     cleanup = cleanup or _remove_workspace
     nonce = uuid.uuid4().hex[:16]
@@ -217,13 +268,37 @@ def ensure_net_proof(*, runner=None, prepare=None, cleanup=None, now: float | No
     return ok, "" if ok else why
 
 
+# What a run that never reached agy leaves, with no event on stdout: the
+# exit the shell gives a command it cannot find (127) or cannot run (126),
+# or a refusal from sudo -n (a password asked, a user not allowed).
+_NOT_RUN_EXITS = (126, 127)
+_SUDO_REFUSALS = ("sudo:", "Sorry, user ")
+
+
+def _never_ran(run, parsed: dict) -> bool:
+    """True when the CLI never ran, so no tool of it could have staged
+    anything and the Claude run may take the turn."""
+    if parsed["events"]:
+        return False
+    if run.returncode in _NOT_RUN_EXITS:
+        return True
+    first = next(iter((run.stderr or "").strip().splitlines()), "")
+    return bool(run.returncode) and first.startswith(_SUDO_REFUSALS)
+
+
 def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
              timeout: int = codex_turn.TURN_TIMEOUT_S, summarize=None, env: dict | None = None,
-             prepare=None, cleanup=None, runner=None, probe: bool = False, check: bool = False) -> dict:
-    """Run one fresh conversation, then apply the normal staged chat changes."""
+             prepare=None, cleanup=None, runner=None, probe: bool = False, check: bool = False,
+             on_process=None, is_cancelled=None) -> dict:
+    """Run one fresh conversation, then apply the normal staged chat changes.
+    `on_process` gets the CLI's child as it starts (the bot's live-run
+    registry, so a Cancel stops it); `is_cancelled()` true before or after
+    the run gives {"cancelled": True}, with no staged change applied. The
+    network probe's own runs are not handed over: a probe a Cancel cut
+    would stand as a failure."""
     prepare = prepare or resident_io.make_dir
     cleanup = cleanup or _remove_workspace
-    runner = runner or subprocess.run
+    runner = runner or run_cli
 
     if not probe:
         # No turn starts without a passing network probe in force.
@@ -254,8 +329,12 @@ def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
                               "Site repository refresh before this turn: " + json.dumps(sites),
                               codex_turn.pages_note(pages, mediated)))
     cmd = _command(env, run_id, "plan" if probe or check else "accept-edits", add_dirs, timeout)
+    if is_cancelled is not None and is_cancelled():
+        return {"cancelled": True}
     start = time.monotonic()
-    run = _run(cmd, prompt, timeout, runner=runner, prepare=prepare, cleanup=cleanup)
+    run = _run(cmd, prompt, timeout, runner=runner, prepare=prepare, cleanup=cleanup, on_process=on_process)
+    if is_cancelled is not None and is_cancelled():
+        return {"cancelled": True}
     if isinstance(run, dict):
         return run
 
@@ -279,13 +358,17 @@ def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
         "duration_s": time.monotonic() - start, "usage": result.get("usage"),
     }, str(result.get("conversation_id") or ""), "check" if check else "live")
     auth_failure = "authentication" in error.lower() or "not logged in" in error.lower()
-    return {**shaped, "started_work": parsed["started_work"] or (not result and not auth_failure)}
+    never_ran = _never_ran(run, parsed)
+    if never_ran:
+        log.warning("Antigravity did not run: %s", error)
+    return {**shaped, "started_work": parsed["started_work"] or (not result and not auth_failure and not never_ran)}
 
 
-def run_check(prompt: str, *, run_id: str, env: dict | None = None) -> dict:
+def run_check(prompt: str, *, run_id: str, env: dict | None = None, on_process=None) -> dict:
     from preprocessor.reply_check import SECOND_PASS_TIMEOUT_S
 
-    return run_turn(prompt, run_id=run_id, env=env, timeout=SECOND_PASS_TIMEOUT_S, check=True)
+    return run_turn(prompt, run_id=run_id, env=env, timeout=SECOND_PASS_TIMEOUT_S, check=True,
+                    on_process=on_process)
 
 
 # The probe's reply. Not an EA_ name: scripts/env_table.py reads every

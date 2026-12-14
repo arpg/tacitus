@@ -37,8 +37,10 @@ import time
 from datetime import datetime, timezone
 
 try:
+    import brand as _brand
     import claude_usage
 except ModuleNotFoundError:  # imported as preprocessor.turn_usage
+    from preprocessor import brand as _brand
     from preprocessor import claude_usage
 
 # Codex's windows by the slot codex_harness.read_limits names, and the keys
@@ -179,12 +181,14 @@ def codex_footer_usage(*, load=None, refresh=None, spawn=None, now: datetime | N
         return {"error": str(e) or "Codex usage failed"}
 
 
-def turn_footer(provider: str, elapsed_sec: float, *, label: str = "EA",
+def turn_footer(provider: str, elapsed_sec: float, *, label: str | None = None,
                 now: datetime | None = None, claude_reader=None, codex_reader=None) -> str:
     """The footer line for a turn `provider` ran (the harness, 'claude' or
     'codex'): that provider's plan, never another's. Any other provider,
     '' included, and a failed read give the elapsed time alone. Never
-    raises."""
+    raises. `label` opens the line; the default is the assistant's name."""
+    if label is None:
+        label = _brand.assistant()
     # Each harness's own reading, by harness (model_routing.HARNESS_FILES'
     # keys): a hosted model on a harness reads that harness's login.
     readers = {"claude": claude_reader or claude_usage.footer_usage,

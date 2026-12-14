@@ -522,7 +522,7 @@ def test_resident_replies_carry_the_usage_footer():
     times, as a per-thread reply does; only the label differs. The
     resident is a Claude session, so the footer is Claude's plan."""
     fn = _fn_body("_try_resident_dispatch")
-    assert '_turn_usage.turn_footer("claude", elapsed, label="EA resident")' in fn
+    assert '_turn_usage.turn_footer("claude", elapsed, label=f"{_brand.assistant()} resident")' in fn
     assert "response = reply + footer" in fn
 
 
@@ -1409,7 +1409,7 @@ def test_the_tier_is_picked_after_the_draw_and_named_in_the_footer():
     assert 'if tier_pick["explicit"] and tier_pick["tier"] == "local" and arm != "remote":' in hm
     assert 'run_model, tier_effort = _tiers.model_for(tier_pick["tier"], default_model=MODEL)' in hm
     # the footer names the tier and the turn is recorded per tier
-    assert 'label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", ""))' in hm
+    assert 'label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", ""))' in hm
     assert 'footer_backstop = (pipeline_turn or {}).get("backstop") if live_cr is not None else arm_backstop' in hm
     assert "_tiers.note_turn(tier=tier_name, source=tier_pick.get(\"source\", \"\")" in hm
     cmd = _fn_body("_handle_bot_command")
@@ -1522,6 +1522,29 @@ def test_no_function_of_the_bot_reads_a_name_the_file_does_not_define():
     broken = BOT_SRC.replace("batches=dict)", "batches=_a_helper_that_is_gone)")
     assert broken != BOT_SRC
     assert _undefined_names(broken, "ea-chat-bot.py") == {"_a_helper_that_is_gone": "_gate_proof"}
+
+
+def test_the_drafting_prompts_and_the_failure_line_name_the_card_place_by_the_front_end():
+    """The note and Reply-with-times prompts say where the Send card goes in
+    the front end's `card_place` words, on the web chat and on Slack alike;
+    the failure line names the same place."""
+    from preprocessor import chat as _chat
+    src = BOT_SRC
+    start = src.index("def _home_note_prompt(")
+    end = src.index("\ndef ", src.index("def _home_tap_direction(") + 10)
+    assert "cannot reach {_chat.prompt_strings_for_config()['card_place']}" in src
+    real = _chat.prompt_strings_for_config
+    for place in ("your list on Home", "your DM"):
+        _chat.prompt_strings_for_config = lambda place=place: {"card_place": place}
+        ns = {"_chat": _chat, "_item_context": lambda *a, **k: "",
+              "HOME_NOTE_CHARS": 600, "_brand": __import__("brand")}
+        exec(src[start:end], ns)
+        item = {"lid": "response-x1", "title": "Lunch", "reply": True}
+        note = ns["_home_note_prompt"](item, "Say yes.")
+        times = ns["_home_tap_direction"](item, "times")
+        for text in (note, times):
+            assert f"its Send card goes to {place}" in text and "Action requests" not in text
+    _chat.prompt_strings_for_config = real
 
 
 if __name__ == "__main__":
