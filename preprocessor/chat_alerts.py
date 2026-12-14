@@ -39,23 +39,22 @@ SPLIT_MARKER = "---===FF_BRIEFING_SPLIT===---"
 
 def post_to_chat(channel_key: str, text: str, blocks: Optional[list] = None,
                   priority: str = "normal", _bypass_quiet: bool = False,
-                  diagnostic: bool = False, light: str = "", home: str = "", home_run: str = "",
+                  diagnostic: bool = False, light: str = "", home: str = "",
                   conversation_id: str = "", message_id: str = "", notice: str = "") -> bool:
     """Post a message through chat_notify.post (debug-mode and quiet-hours
     gates, split, route by frontend). `diagnostic=True` marks one of the
     bot's own reports, posted only in debug mode; `light` names the alert
     the web chat's status light can carry (chat_notify.LIGHT_KINDS); `home`
-    names a report the web chat's Home carries (chat_notify.HOME_KINDS),
-    `home_run` the run that wrote it. `conversation_id` and `message_id`
-    name the mail a post is about: on the web chat it joins that
-    conversation's thread (item_threads). `notice` names a system notice
-    (system_notices.KINDS), which stops counting as unread once settled.
-    Returns True on success, deferral, a diagnostic left out, an alert
-    the light carries or a report Home carries, False on a real send
-    failure."""
+    names a report the web chat's Home carries (chat_notify.HOME_KINDS).
+    `conversation_id` and `message_id` name the mail a post is about: on
+    the web chat it joins that conversation's thread (item_threads).
+    `notice` names a system notice (system_notices.KINDS), which stops
+    counting as unread once settled. Returns True on success, deferral, a
+    diagnostic left out, an alert the light carries or a report Home
+    carries, False on a real send failure."""
     return bool(chat_notify.post(channel_key, text, blocks=blocks, priority=priority,
                                  _bypass_quiet=_bypass_quiet, diagnostic=diagnostic, light=light,
-                                 home=home, home_run=home_run, conversation_id=conversation_id,
+                                 home=home, conversation_id=conversation_id,
                                  message_id=message_id, notice=notice))
 
 

@@ -543,6 +543,29 @@ def test_archive_moves_an_inbox_message_to_the_archive_mailbox(mail, fake):
         mail.archive_message(na.message_handle("reply-2@example.edu"))      # a sent copy
 
 
+def test_archive_records_its_move_and_retires_the_shared_listing(mail, fake, tmp_path, monkeypatch):
+    """The assistant's archive is on the move record (ledger_sync reads it
+    to tell it from the user's own) and retires the shared listings."""
+    import ea_moves
+    import mail_snapshot
+    monkeypatch.setattr(ea_moves, "journal_path", lambda: tmp_path / "moves.jsonl")
+    store = mail_snapshot.Store(tmp_path / "snap")
+    retired = []
+    monkeypatch.setattr(store, "retire", lambda: retired.append(1))
+    monkeypatch.setattr(mail_snapshot.Store, "default", classmethod(lambda cls, **k: store))
+    handle = na.message_handle("other-4@example.org")
+    mail.archive_message(handle)
+    (line,) = (tmp_path / "moves.jsonl").read_text().splitlines()
+    rec = json.loads(line)
+    assert rec["from_id"] == handle and rec["to_id"] == handle and rec["dest"] == "archive"
+    assert rec["conv"].startswith("nt_")
+    assert retired == [1]
+    # A refused archive records nothing.
+    with pytest.raises(na.NativeError):
+        mail.archive_message(na.message_handle("reply-2@example.edu"))
+    assert len((tmp_path / "moves.jsonl").read_text().splitlines()) == 1
+
+
 # ── calendars ────────────────────────────────────────────────────────
 
 def _events(fake):

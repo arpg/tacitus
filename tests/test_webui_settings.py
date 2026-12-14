@@ -182,8 +182,8 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     expect(advanced).to_have_attribute("open", "")
     expect(advanced.locator("summary")).to_be_focused()
     expect(page.locator("#routing-settings .s-key").first).to_have_text(
-        "Each task runs on your own model, on Claude or Codex, or on Auto, which lets Tacitus choose. "
-        "A task that can use both Claude and Codex can be set apart from your pick at the top.")
+        "Each task runs on your own model, on a hosted provider, or on Auto, which lets Tacitus choose. "
+        "If a task supports several hosted providers, you can choose one for that task.")
     # the presets head Advanced: a button each, and Save current as...
     presets = page.locator("#settings-presets")
     expect(presets.locator(".s-name")).to_have_text("Presets")

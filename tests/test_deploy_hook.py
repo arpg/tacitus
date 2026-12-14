@@ -191,6 +191,24 @@ def test_a_failed_restart_is_a_plain_warning_and_the_deploy_goes_on():
                    "ea-tool-gateway.service"), out
 
 
+def _mediator_restarts(files: list[str]) -> bool:
+    """Whether the hook's mediator test fires for these changed files."""
+    m = re.search(r"deploy_git diff --name-only 'HEAD@\{1\}' HEAD[^\n]*\\\n\s*\| grep -qE '([^']+)'",
+                  HOOK.read_text())
+    assert m, "the mediator restart test was not found in the hook"
+    r = subprocess.run(["grep", "-qE", m.group(1)], input="\n".join(files) + "\n", text=True)
+    return r.returncode == 0
+
+
+def test_any_preprocessor_module_restarts_the_mediator():
+    for f in ("preprocessor/owner_trust.py", "preprocessor/draft_lock.py",
+              "preprocessor/mail_mediator.py", "preprocessor/chatbot/turn_prompt.py"):
+        assert _mediator_restarts(["docs/SETUP.md", f]), f
+    for files in (["docs/ea/scheduling.md"], ["skills/x.md", "CLAUDE.md"],
+                  ["preprocessor/README.md"], ["ea-chat-bot.py", "tests/test_x.py"], []):
+        assert not _mediator_restarts(files), files
+
+
 def test_the_deploy_restarts_the_gateway_from_the_runtime_change_list():
     hook = HOOK.read_text()
     call = hook.index('restart_tool_gateway "$RUNTIME_CHANGED"')

@@ -189,6 +189,15 @@ def test_the_keep_floor_names_admissions_only_while_the_admissions_switch_is_on(
     assert mr.KEEP_FLOOR[0] == mr.keep_floor(0), "the switch on: the line as it was"
 
 
+def test_the_digests_row_names_admissions_mail_only_while_the_admissions_switch_is_on(table, monkeypatch):
+    for on in (False, True):
+        monkeypatch.setattr(ea_config, "admissions_filter_enabled", lambda *a, on=on, **k: on)
+        for verbose in (False, True):
+            row = {r["task"]: r for r in mr.rows(verbose=verbose)}["digests"]
+            assert ("admissions" in row["what"]) is on, (on, verbose)
+            assert "mailing-list" in row["what"]
+
+
 def test_local_with_no_local_model_reads_hosted(table):
     table(drafting="local", chat="local")
     off = rl._off()
@@ -475,7 +484,7 @@ def test_the_screen_rows_name_the_hosted_model_and_what_it_cannot_do(table, monk
     monkeypatch.setattr(mr, "_mediated", lambda: False)
     assert mr.harness_limit("codex", 1) == mr.CODEX_NOTE[1] and mr.harness_limit("claude") == ""
     rows = {r["task"]: r for r in mr.rows(cfg=remote(), tiers=lanes)}
-    assert rows["chat"]["hosted"] == "codex" and rows["chat"]["hosted_allowed"] == ["claude", "codex"]
+    assert rows["chat"]["hosted"] == "codex" and rows["chat"]["hosted_allowed"] == ["claude", "codex", "antigravity"]
     assert rows["chat"]["why"] == "set to Codex" and rows["chat"]["runs_on"] == "Codex"
     assert rows["chat"]["hosted_note"] == mr.CODEX_NOTE[0] and "mail mediation is off" in mr.CODEX_NOTE[0]
     assert "@claude" not in " ".join(mr.CODEX_NOTE), "no row sends the owner to a second subscription"
@@ -494,8 +503,21 @@ def test_the_screen_rows_name_the_hosted_model_and_what_it_cannot_do(table, monk
     rows = {r["task"]: r for r in mr.rows(cfg=remote(mail="enforce"), tiers=lanes)}
     assert rows["mail"]["runs_on"] == "your own model" and rows["chat"]["hosted_note"]
     data = mr.payload(cfg=remote(), tiers=lanes)
-    assert data["hosted_values"] == ["claude", "codex"]
-    assert data["hosted_names"] == {"claude": "Claude", "codex": "Codex"}
+    assert data["hosted_values"] == ["claude", "codex", "antigravity"]
+    assert data["hosted_names"] == {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+
+
+def test_antigravity_can_run_chat_and_scheduling():
+    import model_tiers
+
+    route = {"hosted_default": "antigravity", "hosted": {"briefing": "codex"}}
+    assert mr.hosted_map(route)["chat"] == "antigravity"
+    assert mr.hosted_map(route)["scheduling"] == "antigravity"
+    assert mr.hosted_map(route)["briefing"] == "codex"
+    assert mr.hosted_map(route)["audit"] == "claude"
+    assert model_tiers.split_tag("@antigravity find the thread")[0] == "antigravity"
+    pick = model_tiers.resolve(lane="dm", routing=route, local_chat_ready=False)
+    assert pick["tier"] == "antigravity"
 
 
 def test_saving_a_hosted_model_keeps_the_values_and_refuses_codex_without_a_route(owner, monkeypatch):

@@ -160,31 +160,16 @@ def test_a_red_light_is_the_status_icons_to_say_never_todays(app):
     assert not errors, errors
 
 
-def test_the_posts_own_list_shows_on_today_and_not_its_check_line(app):
-    """Where the remote run kept its post's list, Today lists that: a
-    question as its own row; the post's "Not checked before sending" line
-    is the post's to say; an item the review left out is not there."""
-    from playwright.sync_api import expect
-    page, stub, errors = home_app(app, "unchecked")
-    expect(page.locator(".h-unchecked")).to_have_count(0)
-    q = page.locator(".h-item", has_text="Join the committee this term? Yes or no.")
-    expect(q.locator(".h-reason")).to_have_text("Waits on your answer")
-    expect(page.locator(".h-main")).not_to_contain_text("Send the slides to the committee")
-    assert not errors, errors
-
-
-def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app):
+def test_kept_mail_shows_its_fixed_words_opens_in_outlook_and_no_way_to_ask(app):
     """An item kept from hosted models is keep_gate's fixed line: at local
-    its date, at facts its sender and subject; opened, the post's link
-    opens Outlook and nothing starts a conversation about it."""
+    its date, at facts its sender and subject; opened, it opens in Outlook,
+    Done and Later settle it, and nothing starts a conversation about it."""
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, "kept")
-    linked = open_item(page, "item:row-k1")  # the post's own line, with its link
-    outlook = linked.get_by_role("link", name="Open in Outlook")
-    expect(outlook).to_have_attribute("href", "https://outlook.example.com/mail/k1")
-    expect(outlook).to_have_attribute("rel", "noopener noreferrer")
-    expect(linked.locator(".h-choices .btn")).to_have_text(["Open in Outlook"])  # no words of its own
-    wait_for(lambda: linked.locator(".h-brief *, .h-links *").count(), equals=0)
+    kept = open_item(page, "item:row-k1")  # a row on the briefing's ranking: its date alone
+    expect(page.locator(".h-item", has_text="A kept message from")).not_to_have_count(0)
+    expect(kept.locator(".h-choices .btn")).to_have_text(["Open in Outlook", "Done", "Later"])  # no words of its own
+    wait_for(lambda: kept.locator(".h-brief *, .h-links *").count(), equals=0)
     expect(page.locator(".h-item", has_text="Seminar date")).to_have_count(0)  # a local reply names no subject
     expect(page.locator(".h-item", has_text="A kept message from Alex Kim on")).to_contain_text("Data access form")
     page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")  # So far today's rows too
@@ -194,6 +179,7 @@ def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app)
         expect(pane.get_by_role("button", name="Ask", exact=True)).to_have_count(0)
     expect(page.locator(".h-main")).not_to_contain_text("Seminar date")
     expect(page.locator(".h-main")).not_to_contain_text("Pat Example")
+    expect(page.locator(".h-main")).not_to_contain_text("Words from the kept mail")
     assert not errors, errors
 
 

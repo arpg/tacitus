@@ -23,14 +23,20 @@ Kinds of trigger:
   negative  a claim that something does not exist or was not found,
             always (it needs two targeted searches, and the logged passes
             changed such replies even after the turn had searched)
+  inability a claim that the assistant has no tool or cannot do a thing
+            (open a file, download an attachment), always: a turn said it
+            had no tool to download an Outlook attachment while one
+            existed. This kind runs on every chat turn, not only a
+            project room's (kinds_for).
 
-The check applies to a project room's turn that Claude or Codex answered
-(applies(), HARNESSES); reply_check_pass runs the second pass on the
+The check applies to a turn that Claude, Codex or Antigravity answered
+(applies(), HARNESSES; every kind in a project room, the inability kind
+elsewhere); reply_check_pass runs the second pass on the
 harness that answered. A turn the local model answered gets none.
 
-The read test is the same for both harnesses: a Codex turn's commands
-arrive as Bash rows with the command line (codex_turn._shape), and its
-hosted web search as a WebSearch row.
+The harnesses use the same read test. Codex and Antigravity commands arrive
+as Bash rows with the command line (codex_turn._shape). Codex's hosted web
+search arrives as a WebSearch row.
 
 Pure: no ledger, no mail, no chat. The bot passes the reply and the tool
 calls in and writes the record this module builds.
@@ -104,6 +110,17 @@ TRIGGERS: dict[str, tuple[tuple[str, str], ...]] = {
         ("not-anywhere", r"\bnot (?:listed|available|reachable|findable|published|public) anywhere\b"),
         ("is-not-public", r"\b(?:is|are) not (?:public|listed|online|reachable)\b"),
     ),
+    "inability": (
+        ("no-tool", r"\b(?:I )?(?:have|has) no (?:tool|way|verb|command|access)\b"
+                    r"|\bno tool (?:that|to|for|here)\b"),
+        ("cannot-act", r"\bI (?:can ?no?t|can'?t|could ?n(?:o|')t|am (?:not able|unable)|was "
+                       r"(?:not able|unable)) (?:to )?(?:still )?(?:open|download|read|retrieve|access"
+                       r"|fetch|attach|send|see|view)\b"),
+        ("cannot-open-it", r"\b(?:can ?no?t|can'?t|could ?n(?:o|')t|unable to) (?:be )?(?:open(?:ed)?"
+                           r"|download(?:ed)?|read|retrieve(?:d)?) (?:the|this|that|its|it|your)\b"),
+        ("not-supported", r"\b(?:only reads|does ?n(?:o|')t support|is not supported|not available "
+                          r"to me|outside (?:my|what I))\b"),
+    ),
 }
 
 # Patterns the logged passes showed to catch nothing: they no longer
@@ -123,10 +140,12 @@ EXCLUDE: dict[str, str] = {
     "ledger": (r"\$\s?\d|\b(?:deposit|payment|invoice|surcharge|promotion|promo|APR|credit card"
                r"|0% card|students?|teams?|homework|assignments?|concept document|syllabus|exam)\b"),
     "negative": r"\b(?:if|unless|whether|told|said|says)\b|\bno (?:need|room|time|space|rush|hurry)\b",
+    # someone else's inability, a condition, or the send the user's button owns
+    "inability": r"\b(?:if|unless|whether|told|said|says|they|he|she)\b|\bsend (?:it|the|this|mail|email)",
 }
 
 REASONS = {"ledger": "ledger-status-without-read", "mail": "mail-status-without-read",
-           "negative": "negative-claim"}
+           "negative": "negative-claim", "inability": "inability-claim"}
 KINDS = tuple(TRIGGERS)
 
 _COMPILED = {k: tuple((n, re.compile(p, re.I)) for n, p in v) for k, v in TRIGGERS.items()}
@@ -208,7 +227,13 @@ def claims(reply: str, kind: str) -> list[tuple[str, list[str]]]:
     return out
 
 
-def check(reply: str, tool_calls) -> dict:
+def kinds_for(scope_kind: str) -> tuple[str, ...]:
+    """The trigger kinds a turn gets: every kind in a project room, the
+    inability kind alone anywhere else (the EA channel, a DM)."""
+    return KINDS if scope_kind == "project" else ("inability",)
+
+
+def check(reply: str, tool_calls, kinds: tuple[str, ...] = KINDS) -> dict:
     """What the reply asserts against what the turn read. `bounce` is True
     when a ledger-status claim has no ledger read behind it, a mail-status
     claim has no mail read behind it, or the reply carries a negative
@@ -218,31 +243,35 @@ def check(reply: str, tool_calls) -> dict:
         "ledger": claims(reply, "ledger") if reads["ledger"] == 0 else [],
         "mail": claims(reply, "mail") if reads["mail"] == 0 else [],
         "negative": claims(reply, "negative"),
+        "inability": claims(reply, "inability"),
     }
+    found = {k: (v if k in kinds else []) for k, v in found.items()}
     reasons = [REASONS[k] for k in KINDS if found[k]]
     pats = sorted({f"{k}:{n}" for k in KINDS for _, names in found[k] for n in names})
     return {"reads": reads, "ledger": [s for s, _ in found["ledger"]],
             "mail": [s for s, _ in found["mail"]], "negative": [s for s, _ in found["negative"]],
+            "inability": [s for s, _ in found["inability"]],
             "reasons": reasons, "patterns": pats, "bounce": bool(reasons)}
 
 
-# The harnesses whose turns get the second pass (reply_check_pass): Claude
-# resumes its session; Codex starts a new thread on the verify prompt.
-HARNESSES = ("claude", "codex")
+# Claude resumes its session. Codex and Antigravity start fresh
+# conversations on the verify prompt (reply_check_pass).
+HARNESSES = ("claude", "codex", "antigravity")
 
 
-def harness_of(*, claude: bool, codex: bool) -> str:
-    """The harness that answered a turn: "claude" for a Claude run,
-    "codex" for a turn the Codex arm answered, "local" for a turn the
-    on-prem model answered (the live scheduling agent, the pipeline)."""
-    return "claude" if claude else "codex" if codex else "local"
+def harness_of(*, claude: bool, hosted: str = "") -> str:
+    """Name the harness that answered, including Claude after a fallback."""
+    if claude:
+        return "claude"
+    return hosted if hosted in HARNESSES else "local"
 
 
 def applies(scope_kind: str, *, harness: str, enabled: bool) -> bool:
-    """Whether a turn gets the check: a project room's turn that a harness
-    in HARNESSES answered, with the check switched on (ea_config
-    room_reply_check)."""
-    return bool(enabled and harness in HARNESSES and scope_kind == "project")
+    """Whether a turn gets the check: a turn that a harness in HARNESSES
+    answered, with the check switched on (ea_config room_reply_check). A
+    project room's turn gets every kind, any other turn the inability kind
+    alone (kinds_for)."""
+    return bool(enabled and harness in HARNESSES and kinds_for(scope_kind))
 
 
 def token_units(usage: dict | None) -> float:

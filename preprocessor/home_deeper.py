@@ -1377,9 +1377,9 @@ def _batches(packets: list[dict], cap: int) -> list[list[dict]]:
 def hosted_pass(items: list[dict], *, briefing: dict | None = None, rows: list[dict] | None = None,
                 now: float | None = None, store: Store | None = None, call=None,
                 dry_run: bool = False, record: dict | None = None) -> dict:
-    """The hosted model rewrites the briefings of the items on Home's list
-    (the post's items after its review, `items` as remote_briefing.home_view
-    lists them, and the replies owed a day or more), at most HOSTED_ITEMS,
+    """The hosted model rewrites the stored briefings of the post's items
+    (its items after its review, `items` as remote_briefing.home_view lists
+    them) and of the replies owed a day or more, at most HOSTED_ITEMS,
     in as few tool-less calls as fit HOSTED_PROMPT_MAX. Kept items are left
     out: theirs stays the owner's own model's. Each answer is checked as
     every briefing is, against its own packet, and stored `by: hosted`;
@@ -1500,14 +1500,14 @@ def spawn_hosted_pass(agent: str, run_id: str, briefing_path: str, *, popen=None
 
 
 def hosted_pass_for_run(agent: str, run_id: str, briefing_path: str) -> dict:
-    """The CLI's hosted-pass: the list the run kept for Home
+    """The CLI's hosted-pass: the list the run kept beside it
     (remote_briefing.home_handoff) and the briefing's data, then
     hosted_pass, its record one line with the run id; then the cases on
     Home's list (case_briefing.hosted_pass)."""
     rb = _mod("remote_briefing")
     view = rb.home_handoff(agent, run_id)
     if not view:
-        return {"ok": False, "reason": "no list for Home from this run"}
+        return {"ok": False, "reason": "no list kept from this run"}
     try:
         briefing = rb._load(briefing_path)
     except Exception:
@@ -1545,10 +1545,13 @@ def _ask_hosted_batch(prompt: str) -> dict:
 HOSTED_BATCH: Callable[[str], dict] = _ask_hosted_batch
 
 
-def now_lines(row: dict | None, *, now: float, zone: ZoneInfo, briefing: dict | None = None) -> list[str]:
+def now_lines(row: dict | None, *, now: float, zone: ZoneInfo, briefing: dict | None = None,
+              head_day: date | None = None) -> list[str]:
     """The lines that depend on the moment, added in code when the card is
     read and never stored: how long the other side has waited for him, and
-    his next free time before the item is due (the briefing's free slots)."""
+    his next free time before the item is due (the briefing's free slots),
+    then the day it is due, unless the item's head names that day already
+    (`head_day`: the reason Today's row gives, "Due Friday")."""
     row = row or {}
     brief = _brief(row)
     out = []
@@ -1563,7 +1566,8 @@ def now_lines(row: dict | None, *, now: float, zone: ZoneInfo, briefing: dict | 
         free = _calendar(briefing or {}, now=now, zone=zone, until=due)["free_slots"]
         if free:
             out.append(f"Your next free time before it is due: {free[0]}.")
-        out.append(f"It is due {'today' if due == today else day_words(due)}.")
+        if due != head_day:
+            out.append(f"It is due {'today' if due == today else day_words(due)}.")
     return out
 
 
@@ -1780,13 +1784,15 @@ def _current(step: dict, today: date) -> bool:
 
 def stored_view(rec: dict, item: dict | None, row: dict | None, *, now: float | None = None) -> dict:
     """A stored briefing as the card shows it: the moment's lines first
-    (now_lines, code's, never stored), then the stored text; the steps the
-    item offers now whose dates still make sense, and Continue; who wrote
-    it (`by`: local or hosted) and when."""
+    (now_lines, code's, never stored, less the due day the item's head
+    names: its `why_day`), then the stored text; the steps the item offers
+    now whose dates still make sense, and Continue; who wrote it (`by`:
+    local or hosted) and when."""
     now = now if now is not None else time.time()
     zone = _zone()
     today = datetime.fromtimestamp(now, zone).date()
-    lines = now_lines(row, now=now, zone=zone, briefing=_briefing_now())
+    lines = now_lines(row, now=now, zone=zone, briefing=_briefing_now(),
+                      head_day=_date((item or {}).get("why_day")))
     text = rec.get("text") or ""
     if lines:
         text = "Now\n" + "\n".join(f"- {x}" for x in lines) + ("\n\n" + text if text else "")

@@ -1170,9 +1170,11 @@ the ones you want with `crontab -e`:
 # prints the lines for the plugins you installed (docs/plugins.md).
 ```
 
-A run of `scripts/install/setup.sh` that installs its lines first removes
-the ones it writes, and every line that runs `run-agent.sh`, from the
-crontab; add the admissions digest again after one.
+A run of `scripts/install/setup.sh` that installs its lines writes them
+between a begin and an end marker line and replaces that block whole on a
+re-run; every line outside the markers, the ones you added by hand
+included, stays. A crontab from before the markers loses its old block
+once, the admissions digest line excepted.
 
 On an install that keeps a `crontab.master`, add lines to the master and
 run `crontab <master>`: the sentinel's `crontab_drift` check compares the

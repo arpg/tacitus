@@ -1813,13 +1813,14 @@ def test_a_floored_row_is_refused_and_nothing_is_written(fe, routing_page, monke
         '"Checking its own work" always stays on Claude or Codex: these are judgment calls, so your own model never makes them.'
     said.append(json.loads(raw)["error"])
     status, _h, raw = owner(fe, "POST", "/api/settings/routing", {"tasks": {"chat": "fable"}})
-    assert status == 400 and json.loads(raw)["error"] == '"Talking with you" takes your own model, Claude or Codex, or Auto.'
+    assert status == 400 and json.loads(raw)["error"] == (
+        '"Talking with you" takes your own model, a supported hosted provider, or Auto.')
     said.append(json.loads(raw)["error"])
     # the chat floor: talking with you stays off the owner's own model, in one plain line
     status, _h, raw = owner(fe, "POST", "/api/settings/routing", {"tasks": {"chat": "local"}})
     assert status == 400 and json.loads(raw)["error"] == (
-        "Your own model does not hold up in conversation yet. Talking with you and finding meeting "
-        "times stay on Claude or Codex for now.")
+        "Your own model does not hold up in conversation yet. Chat and meeting scheduling "
+        "use the hosted provider you select.")
     said.append(json.loads(raw)["error"])
     status, _h, raw = owner(fe, "POST", "/api/settings/routing", {"other": 1})
     assert status == 400 and json.loads(raw)["error"] == \

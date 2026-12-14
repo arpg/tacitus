@@ -1224,12 +1224,12 @@
   "case:case-form-a143997b80": {
    "brief": {
     "asked": "Fill in and submit 1 form.",
-    "due": "Next due Wed Nov 25.",
+    "due": "",
     "next": "Tacitus waits for your answer: will you fill it in?",
     "standing": [
      "You have not answered yet."
     ],
-    "what": "Form: Travel approval."
+    "what": ""
    },
    "choices": [
     {
@@ -1266,17 +1266,19 @@
    "ref": "case:case-form-a143997b80",
    "row_version": "",
    "title": "Will you fill it in? Form: Travel approval.",
-   "version": "4bc850c32f4231d9"
+   "version": "4bc850c32f4231d9",
+   "why": "Due Wednesday",
+   "why_kind": "due"
   },
   "case:case-review-a70bab8ecd": {
    "brief": {
     "asked": "Review it and return 1 report.",
-    "due": "Due Mon Nov 30.",
+    "due": "",
     "next": "Tacitus can draft the report from your points.",
     "standing": [
      "0 of 1 reports returned."
     ],
-    "what": "Review: Manuscript 1234."
+    "what": ""
    },
    "choices": [
     {
@@ -1310,7 +1312,9 @@
    "ref": "case:case-review-a70bab8ecd",
    "row_version": "",
    "title": "Review: Manuscript 1234",
-   "version": "2d50ca4fbbc0d74c"
+   "version": "2d50ca4fbbc0d74c",
+   "why": "Due November 30",
+   "why_kind": "due"
   },
   "item:task-h1": {
    "brief": {
@@ -1441,9 +1445,7 @@
     "asked": "",
     "due": "",
     "next": "Draft a short reply for you to check. Nothing goes out without your Send.",
-    "standing": [
-     "It has waited 6 days for your reply."
-    ],
+    "standing": [],
     "what": "A reply you owe Sam."
    },
    "choices": [
@@ -1499,16 +1501,16 @@
    "ref": "reply:response-s1",
    "row_version": "83035a44fea60df4",
    "title": "Needs response: Seminar date",
-   "version": "053dc1df76819e89"
+   "version": "053dc1df76819e89",
+   "why": "Waiting 6 days",
+   "why_kind": "waiting"
   },
   "reply:response-x1": {
    "brief": {
     "asked": "",
     "due": "",
     "next": "Draft a short reply for you to check. Nothing goes out without your Send.",
-    "standing": [
-     "It has waited 8 days for your reply."
-    ],
+    "standing": [],
     "what": "A reply you owe Alex."
    },
    "choices": [
@@ -1564,7 +1566,9 @@
    "ref": "reply:response-x1",
    "row_version": "982e8e0867882729",
    "title": "Needs response: Data form",
-   "version": "1a9996481bdc6cc1"
+   "version": "1a9996481bdc6cc1",
+   "why": "Waiting 8 days",
+   "why_kind": "waiting"
   }
  },
  "open": [

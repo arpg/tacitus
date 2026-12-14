@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO / "botcore"))
 
 import briefing_review as BR  # noqa: E402
 import briefing_rooms as ROOMS  # noqa: E402
+import briefing_sections as S  # noqa: E402
 import home_screen as H  # noqa: E402
 import ledger  # noqa: E402
 import preferences as P  # noqa: E402
@@ -112,10 +113,10 @@ def test_the_ladder_setting_reaches_the_intakes_ranking(intake):
 
 # ── the sections ──────────────────────────────────────────────────────
 
-def test_home_names_the_posts_sections_in_its_own_words():
-    assert H.VIEW_SECTIONS == {"top": ("To do", False), "due": ("Due", False), "flex": ("Can wait", False),
-                               "needs": ("Answer needed", True), "since": ("New today", False),
-                               "pending": ("Waiting on you", True)}
+def test_today_names_no_section_of_the_post():
+    """Today lists the ranking and the ledger, never the post's sections."""
+    assert not hasattr(H, "VIEW_SECTIONS") and not hasattr(H, "views")
+    assert all("home" not in w for w in S.WORDS.values())
 
 
 def test_the_review_names_and_ranks_the_sections_in_its_words():

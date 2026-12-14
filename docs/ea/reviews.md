@@ -44,7 +44,8 @@ asks it. Elsewhere, ask once. Draft nothing before the answer.
 #### 3. Materials
 
 - Save the files to review in `~/.ea/docs/reviews/<case id>/`
-  (`mail_actions.py download-attachment`) and record each one:
+  (`graph_actions.py download-attachment`, Gmail: `gmail_client.py
+  download-attachment`) and record each one:
   `cases.py materials --case <id> --kind document --ref <path>`. The
   venue's review form or instructions: `--kind form` or `--kind
   instructions`.

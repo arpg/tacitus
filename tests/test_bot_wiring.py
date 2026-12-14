@@ -141,19 +141,18 @@ def test_allowed_tools_build_for_claude_with_and_without_mcp():
 
 
 def test_codex_fallback_notice_names_the_cause_without_showing_raw_details():
-    from preprocessor.chatbot.arms import _codex_fallback_notice
+    from preprocessor.chatbot.arms import _hosted_fallback_notice
 
-    notice = _codex_fallback_notice("Permission denied: /private/bot/file")
+    notice = _hosted_fallback_notice("Permission denied: /private/bot/file")
     assert "could not access a file" in notice
     assert "Claude" in notice
     assert "/private" not in notice
-    assert "usage limit" in _codex_fallback_notice("You have hit your usage limit")
-    # it names the hosted model the turn was for, from its registry entry, so
-    # a model added on the same harness is named with no branch on its name
-    assert _codex_fallback_notice("request timed out", "Nova").startswith(":warning: Nova timed out.")
+    assert "usage limit" in _hosted_fallback_notice("You have hit your usage limit")
+    assert "Antigravity account needs to sign in" in _hosted_fallback_notice("Authentication required", "Antigravity")
+    assert _hosted_fallback_notice("request timed out", "Nova").startswith(":warning: Nova timed out.")
     turn = _fn_body("handle_message_async")
-    assert "_codex_fallback_notice(harness_error, hosted.name if hosted else arm)" in turn
-    assert "hosted = _routing.for_model(arm)" in turn
+    assert "_hosted_fallback_notice(harness_error, provider.name if provider else arm)" in turn
+    assert "provider = _routing.for_model(arm)" in turn
 
 
 def test_mcp_grants_drop_stale_gmail_names():
@@ -957,14 +956,24 @@ def test_room_reply_check_verifies_before_it_posts():
     assert "ledger.py get --id <id>" in p and "two targeted searches" in p
     assert "due Sep 25" in p and "could not find any other address" in p
     assert "return ONLY the final reply" in p and "no new drafts" in p
-    # wiring: project rooms only, a turn Claude or Codex answered, behind
+    # wiring: every kind in project rooms, the inability kind elsewhere, a
+    # turn Claude or Codex answered, behind
     # the config knob; a Claude pass is one resume labelled mono-check, a
     # Codex pass a new thread (codex_turn.run_check); every examined turn
     # logged; the first pass's staged cards held through the pass and
     # posted at the claim, or at the end of the turn
     hm = _fn_body("handle_message_async")
-    assert "check_harness = _rc.harness_of(claude=live_cr is None, codex=codex_turn_rec is not None)" in hm
-    assert '_rc.applies(room_scope.get("kind", ""), harness=check_harness,' in hm
+    # the harness that answered: a hosted one only when its own turn ran, so
+    # a turn the local agent or the pipeline answered stays the local
+    # model's (no second pass), whatever the arm reads by then
+    assert ("check_harness = _rc.harness_of(\n"
+            '                claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")'
+            ) in hm
+    assert hm.count("hosted_turn_rec = None") == 1 and hm.count("live_cr, hosted_turn_rec = harness_turn(") == 1
+    import reply_check as rc
+    assert rc.harness_of(claude=False, hosted="") == "local"
+    assert '_rc.applies(scope_kind, harness=check_harness,' in hm
+    assert "kinds=_rc.kinds_for(scope_kind)" in hm
     assert "_ea_config.is_room_reply_check_enabled()" in hm
     assert "done = _rcp.examine(" in hm and "reply=response, tool_calls=cr.tool_calls" in hm
     assert 'label="mono-check"' in hm and '["--resume", session_id]' in hm

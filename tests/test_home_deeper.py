@@ -10,7 +10,7 @@ import json
 import sys
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -781,6 +781,27 @@ def test_now_lines_name_the_next_free_time_before_it_is_due():
     assert "Your next free time before it is due: Tuesday, November 24 9:00 to 10:00 (60 minutes)." in lines
     replied = make_row(brief={"user_replied_after_latest": True})
     assert not any("wait for your answer" in x for x in D.now_lines(replied, now=NOW, zone=ZONE))
+
+
+def test_the_moments_lines_leave_out_the_due_day_the_items_head_names(env):
+    """Today's row says "Due Friday" beside the title: the moment's lines
+    under it keep the wait and the next free time and leave out "It is due
+    ..."; a head that names no day, or another day, keeps it. No line of
+    the card repeats the head."""
+    briefing = {"availability_merged": [{"start": "2026-11-24T16:00:00+00:00", "end": "2026-11-24T17:00:00+00:00"}]}
+    due = date(2026, 12, 4)
+    lines = D.now_lines(make_row(), now=NOW, zone=ZONE, briefing=briefing, head_day=due)
+    assert lines == ["They wrote 4 days ago and wait for your answer.",
+                     "Your next free time before it is due: Tuesday, November 24 9:00 to 10:00 (60 minutes)."]
+    assert D.now_lines(make_row(), now=NOW, zone=ZONE, head_day=due + timedelta(days=1))[-1] == \
+        "It is due Friday, December 4."
+    assert D.now_lines(make_row(), now=NOW, zone=ZONE)[-1] == "It is due Friday, December 4."
+    fe = env["fe"]
+    D.start(fe, ITEM["ref"], ITEM, row=make_row())
+    head = dict(ITEM, why="Due December 4", why_kind="due", why_day=due.isoformat())
+    st = D.state(fe, ITEM["ref"], head, row=make_row())
+    assert st["text"].startswith("Now\n- They wrote 4 days ago and wait for your answer.\n\nWhat happened")
+    assert "It is due" not in st["text"]
 
 
 # ── the hosted rewrite at briefing time ──────────────────────────────
