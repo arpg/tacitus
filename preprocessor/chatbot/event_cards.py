@@ -459,7 +459,10 @@ def _post_event_confirmation(channel: str, thread_ts: str,
     if google:
         event_data["calendar"] = google
     if not hold:
-        from preprocessor import item_drafts as _item_drafts
+        try:
+            from preprocessor import item_drafts as _item_drafts
+        except ImportError:  # preprocessor/ alone on the path
+            import item_drafts as _item_drafts
         rows = _item_drafts.event_rows(channel, thread_ts, ledger_ids)
         if rows:
             event_data["item_rows"] = rows
