@@ -6489,7 +6489,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     raise _HttpError(400, "state is done, needs_you or waiting")
                 if state in _ts.WRITES_BACK:
                     self._refuse_relay_deny("act on a card")
-                self._json(200, fe.web_set_state(segs[1], segs[2], state))
+                row = fe.web_set_state(segs[1], segs[2], state)
+                if state == "done":
+                    # Done is read too: a done thread kept its unread count,
+                    # and the Chat badge grew to hundreds (2026-12-15).
+                    key = store.thread_of(segs[1], segs[2])
+                    if key:
+                        store.mark_thread_read(segs[1], key)
+                self._json(200, row)
                 return None
             if segs == ["diag"]:
                 # What a browser saw while it could not connect (app.js diagNote):

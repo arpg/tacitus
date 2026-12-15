@@ -2271,6 +2271,20 @@ def test_needs_is_a_reserved_channel_id(fe):
     assert {c["id"]: c for c in fe.store.channels()}["main"]["unread"] == 1
 
 
+def test_done_marks_the_thread_read_and_not_done_does_not(fe):
+    # A done thread kept its unread count, and the Chat badge reached 252
+    # on 2026-12-15: Done now reads the thread.
+    a = fe.post("main", "a")
+    b = fe.post("main", "b")
+    fe.post("main", "a2", thread_ts=a.thread_key)
+    unread = lambda: fe.store.channel("main")["unread_threads"]  # noqa: E731
+    assert a.thread_key in unread() and b.thread_key in unread()
+    assert owner(fe, "POST", f"/api/threads/main/{a.thread_key}/state", {"state": "done"})[0] == 200
+    assert a.thread_key not in unread() and b.thread_key in unread()
+    assert owner(fe, "POST", f"/api/threads/main/{b.thread_key}/state", {"state": "needs_you"})[0] == 200
+    assert b.thread_key in unread()
+
+
 def test_a_relayed_device_that_may_chat_may_set_a_state(fe):
     """The override sends nothing and changes no mail: a chat action, not a
     card button, so a relay-origin device kept off the cards may take it."""
