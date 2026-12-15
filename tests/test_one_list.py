@@ -467,6 +467,26 @@ def test_the_days_replies_post_no_block_and_push_home_once_and_off_posts_them_th
     assert T._tick(ns) == 2 and [c.kind for c in calls["cards"]] == ["replies", "replies"]
 
 
+def test_the_replies_push_counts_the_reply_items_today_lists():
+    """The push opens Today, so "N replies wait" is the number of reply
+    items on Today's list, not the number the queue holds: a reply Today
+    does not list (held, no reply owed) is not counted, one already shown
+    on Today is."""
+    import test_reply_card as T
+    queue = [T._q("pat", 5), T._q("lee", 4), T._q("kim", 6)]
+    ns, calls, _turns, _kept = _reply_ns(queue, _Pushes())
+    fe = _Web(calls)
+    ns["FRONTEND"] = fe
+    listed = [{"id": "reply:response-pat"}, {"id": "reply:response-lee"}, {"id": "reply:response-old"},
+              {"id": "request:r1"}]
+    fe.home = types.SimpleNamespace(payload=lambda: {"left": listed})
+    assert T._tick(ns) == 0
+    keys, line = calls["home_pushes"][0]
+    assert sorted(keys) == ["reply:response-lee", "reply:response-pat"]     # the new ones Today lists
+    assert line == "3 replies wait for you."                                # the three reply items on Today
+    assert line.split()[0] == str(sum(x["id"].startswith("reply:") for x in listed))
+
+
 def test_a_draft_from_home_runs_in_the_items_conversation_and_its_end_posts_no_card():
     import test_reply_card as T
     holder: dict = {}

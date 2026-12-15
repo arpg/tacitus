@@ -946,7 +946,7 @@ from preprocessor.chatbot.cases import (  # noqa: E402,F401
 # Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
 from preprocessor.chatbot import replies as _replies_part  # noqa: E402
 from preprocessor.chatbot.replies import (  # noqa: E402,F401
-    _REPLY_CARDS, _REPLY_CARDS_LOCK, REPLY_CARD_HOUR, REPLY_CARD_MAX, REPLY_SKIP_DAYS,
+    _home_reply_ids, _REPLY_CARDS, _REPLY_CARDS_LOCK, REPLY_CARD_HOUR, REPLY_CARD_MAX, REPLY_SKIP_DAYS,
     REPLY_CHOICE_CHARS, REPLY_CHOICE_KEYS, _LAST_REPLY_CHECK, REPLY_CARD_RETIRED, REPLY_ROW_GONE,
     REPLY_SUMMARY_SETTLED, REPLY_LATER, REPLY_NO_REPLY, REPLY_LATER_ASK, REPLY_ASK_SAY,
     REPLY_ASK_ANSWER, _REPLY_STATE_WORDS, _load_reply_cards, _save_reply_cards, _reply_clock,
