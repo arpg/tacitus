@@ -107,6 +107,58 @@ def test_active_now_holds_what_waits_and_what_the_order_buries(tmp_path):
     assert active == [("r1", hour["thread_key"]), ("r1", old["thread_key"])]  # what waits first, then what a reply woke
 
 
+def _keys(s):
+    return {(r["channel"], r["thread_key"]) for r in s.everything()["active"]}
+
+
+def _old(s, ch, text, reply, state=None, by="bot", kind="message", now=None):
+    """A thread begun two days ago with one reply an hour ago."""
+    now = now or time.time()
+    top = _say(s, ch, text, now - 2 * DAY)
+    got = s.add_message(ch, mid=None, thread_key=top["thread_key"], author=by, kind=kind, text=reply,
+                        posted_at=now - 3600)
+    if state:
+        s.set_thread_state(ch, top["thread_key"], state, "rule", "", judged_seq=got["seq"])
+    return (ch, top["thread_key"])
+
+
+def test_a_finished_thread_with_a_recent_message_is_not_active(tmp_path):
+    """The owner's own act or an answered card's line last, or a done state,
+    settles a thread: a recent message in it does not list it."""
+    s = _fe(tmp_path).store
+    done = _old(s, "r1", "Send the form.", ":white_check_mark: Sent.", state="done", kind="status")
+    answered = _old(s, "r1", "Approve the quote.", ":white_check_mark: Sent.", kind="status")
+    owner_last = _old(s, "r1", "Plan the trip.", "Thanks, that settles it.", by="owner")
+    closed = _old(s, "r1", "Order the part.", "The part is ordered.", state="done")
+    assert not _keys(s) & {done, answered, owner_last, closed}
+
+
+def test_a_needs_you_thread_an_open_one_the_assistant_answered_last_and_a_running_turn_are_active(tmp_path):
+    s = _fe(tmp_path).store
+    needs = _old(s, "r1", "Pick a date.", "Which date?", state="needs_you")
+    open_ = _old(s, "r1", "Collect the readings.", "One buoy is silent.")
+    running = _old(s, "r1", "Write the summary.", "Working on it.", state="working")
+    assert {needs, open_, running} <= _keys(s)
+
+
+def test_a_stale_needs_you_thread_that_is_settled_is_not_active(tmp_path):
+    s = _fe(tmp_path).store
+    top = _say(s, "r1", "Old question.", time.time() - 20 * DAY)
+    s.set_thread_state("r1", top["thread_key"], "needs_you", "model", "", judged_seq=top["seq"])
+    assert s.thread_state("r1", top["thread_key"])["stale"] == 1
+    assert ("r1", top["thread_key"]) not in _keys(s)
+
+
+def test_the_rule_is_the_one_in_activity_and_its_status_line_carries_the_outcome(tmp_path):
+    from botcore.chat import activity
+    s = _fe(tmp_path).store
+    ans = _old(s, "r1", "Approve it.", ":white_check_mark: Sent.", kind="status")
+    row = next(j for j in s.threads("r1", 50) if j["thread_key"] == ans[1])
+    assert row["last"]["outcome"] == "acted"
+    assert not activity.is_active(live_card=False, state="none", stale=False, replies=1, last_author="bot",
+                                  last_kind="status", last_outcome="acted", moved_at=1e9, began_at=1e9 - 2 * DAY, now=1e9 + 60)
+
+
 def test_the_route_answers_the_list_with_the_health_room_left_out_even_in_debug_mode(tmp_path):
     """The health room is the log of the system's own posts, no project:
     Everything leaves it out with debug mode on as well as off."""
