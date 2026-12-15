@@ -142,7 +142,7 @@ def test_the_report_push_opens_the_report_and_a_today_push_its_rows():
     bot = "".join(p.read_text() for p in [ROOT / "ea-chat-bot.py",
                                           *sorted((ROOT / "preprocessor" / "chatbot").glob("*.py"))])
     assert 'f"{FRONTEND.app_url()}#/today/{\',\'.join(names)}"' in bot
-    for call in ('refs=[r["id"] for r in rows]', 'refs=[r["id"] for r, _s in todo]', "refs=[cid]",
+    for call in ('refs=[r["id"] for r in rows]', 'refs=new)', "refs=[cid]",
                  'refs=[f"which:{q[\'id\']}"]'):
         assert call in bot, call
 
