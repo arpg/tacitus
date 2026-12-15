@@ -515,6 +515,21 @@ def _retire_reply_cards(store: dict) -> int:
     return retired
 
 
+def _home_reply_ids() -> "set[str] | None":
+    """The ledger ids of the reply items on Today's list now (the items a
+    "N replies wait" push opens), or None when Today cannot be read."""
+    home = getattr(FRONTEND, "home", None)
+    if home is None:
+        return None
+    try:
+        left = home.payload().get("left") or []
+    except Exception as e:
+        log.warning(f"Reply push: Today could not be read: {e}")
+        return None
+    return {str(x["id"])[len("reply:"):] for x in left
+            if isinstance(x, dict) and str(x.get("id") or "").startswith("reply:")}
+
+
 def _post_reply_queue(force: bool = False) -> int:
     """Router tick: once a local day, retire the Replies cards of the day
     before and post the day's card. No card when no thread waits, or when
@@ -547,11 +562,18 @@ def _post_reply_queue(force: bool = False) -> int:
         # One list: each reply that waits is a Home item with the card's
         # choices; one push for the day's new ones, as the blocks' own was.
         todo = [(r, s) for r, s in todo if not _reply_turn_of(r["id"])[0]]
-        n = len(todo)
-        if n:
-            _home_push([f"reply:{r['id']}" for r, _s in todo],
+        shown = _home_reply_ids()
+        if shown is not None:
+            # The push counts the reply items Today lists, the screen it opens.
+            n = len(shown)
+            new = [r["id"] for r, _s in todo if r["id"] in shown]
+        else:
+            new = [r["id"] for r, _s in todo]
+            n = len(new)
+        if new:
+            _home_push([f"reply:{rid}" for rid in new],
                        "A reply waits for you." if n == 1 else f"{n} replies wait for you.",
-                       refs=[r["id"] for r, _s in todo])
+                       refs=new)
         store["home_day"] = day
         _save_reply_cards(store)
         return 0

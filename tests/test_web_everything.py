@@ -74,6 +74,35 @@ def test_everything_holds_every_conversation_and_scheduling_only_where_it_waits(
     assert ("r4",) in [(r["channel"],) for r in s.everything()["threads"]]
 
 
+def test_scheduling_rows_and_the_needs_list_count_what_waits_on_the_owner(tmp_path):
+    """One rule (activity.waits_on_you): a needs_you thread on the stale
+    shelf is not a Scheduling row on Everything, and /api/needs lists the
+    same threads Active now lists as waiting on the owner by state."""
+    from botcore.chat import activity as act
+    fe = _fe(tmp_path)
+    s, now = fe.store, time.time()
+    fresh = _say(s, "sched", "Which time works?", now - 3600, author="bot")
+    old = _say(s, "sched", "An older question.", now - 9 * DAY, author="bot")
+    other = _say(s, "main", "A question for you.", now - 2 * 3600, author="bot")
+    stale_main = _say(s, "main", "A week-old question.", now - 9 * DAY, author="bot")
+    side = _say(s, "r1", "The other side picks.", now - 5000, author="bot")
+    for ch, m in (("sched", fresh), ("sched", old), ("main", other), ("main", stale_main)):
+        s.set_thread_state(ch, m["thread_key"], "needs_you", "rule", "A question waits.", judged_seq=m["seq"])
+    s.set_thread_state("r1", side["thread_key"], "waiting", "rule", "The other side picks.", judged_seq=side["seq"])
+    s.mark_stale(now - 7 * DAY)
+    assert {r["thread_key"]: r["stale"] for r in s.needs()} == {
+        fresh["thread_key"]: False, old["thread_key"]: True, other["thread_key"]: False,
+        stale_main["thread_key"]: True, side["thread_key"]: False}
+    out = s.everything()
+    sched_rows = {r["thread_key"] for r in out["threads"] if r["channel"] == "sched"}
+    assert sched_rows == {fresh["thread_key"]}                        # the stale one is off Everything
+    waits = {(r["channel"], r["thread_key"]) for r in out["threads"]
+             if act.waits_on_you(live_card=bool(r["waiting"]), state=r["state"], stale=bool(r["stale"]))}
+    listed = {(r["channel"], r["thread_key"]) for r in s.needs(waits_on_you=True)}
+    assert listed == waits and len(listed) == 2                       # the count equals the rows it points to
+    assert (("main", stale_main["thread_key"]) not in listed) and (("r1", side["thread_key"]) not in listed)
+
+
 def test_everything_pages_in_a_channel_s_order(tmp_path):
     fe = _fe(tmp_path)
     s, now = fe.store, time.time()

@@ -152,7 +152,7 @@ The state of a conversation (docs/webchat-state.md, thread_state.py):
 the `thread_state` table holds one state per thread (needs_you, working,
 waiting, done or none), set by a rule, the model or the owner, with an
 event `thread_state` on each change. The threads route carries it,
-`/api/needs` lists the threads that wait on the owner, and
+`/api/needs` lists the threads that wait on the owner (activity.waits_on_you), and
 `/api/threads/<channel>/<thread_key>/state` is the owner's override, a
 chat action that a relayed device which may chat may take too. A host
 that calls enable_thread_state() before start() gets the rules at once on
@@ -1616,8 +1616,8 @@ class WebStore:
         the owner has, each row as threads() gives it. It holds the EA
         channel and every room that is not archived (a muted one too: a
         mute quiets its counts, not its threads), and Scheduling's threads
-        only where they wait on the owner (needs_you, or a card that waits
-        for a tap); never the DM (its cards are Home's items), the digests
+        only where they wait on the owner (activity.waits_on_you: a needs_you
+        state off the stale shelf, or a card that waits for a tap); never the DM (its cards are Home's items), the digests
         (To read on Home) or a channel in `hidden`. `threads` is a page in a
         channel's order, newest first message first, `limit` of them before
         the first message `before`; `active` (on the first page) Active now
@@ -1647,7 +1647,7 @@ class WebStore:
                 "s.by AS st_by, s.reason AS st_reason, s.at AS st_at, s.stale AS st_stale "
                 "FROM messages m LEFT JOIN thread_state s ON s.channel = m.channel AND s.thread_key = m.thread_key "
                 f"WHERE (+m.channel IN ({marks(talks)}) OR (+m.channel IN ({marks(sched)}) AND "
-                f"(s.state = 'needs_you' OR m.thread_key IN ({marks(tapped)})))) AND m.seq < ? "
+                f"(s.state = 'needs_you' AND s.stale = 0 OR m.thread_key IN ({marks(tapped)})))) AND m.seq < ? "
                 "AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.channel = m.channel AND "
                 "o.thread_key = m.thread_key AND o.seq < m.seq) ORDER BY m.seq DESC LIMIT ?",
                 (*talks, *sched, *tapped, (1 << 62) if before is None else int(before), int(limit)))
@@ -1868,15 +1868,19 @@ class WebStore:
             out.append(j)
         return out
 
-    def needs(self, limit: int = 200) -> list[dict]:
+    def needs(self, limit: int = 200, *, waits_on_you: bool = False) -> list[dict]:
         """Every conversation whose state is needs_you or waiting, in channels
         that are not archived: the thread row as threads() gives it, with
         `channel_name`; needs_you first, then newest first. What waits on a
         tap belongs to Action requests and is left out: a thread there the
         owner did not open, a thread that opens with a card, and a conversation
-        whose only wait is its card. One statement; it moves no read mark."""
+        whose only wait is its card. `waits_on_you` keeps only what
+        activity.waits_on_you counts for a state: needs_you off the stale
+        shelf (the engine and Today's own list read the whole set). One
+        statement; it moves no read mark."""
+        states = "s.state = 'needs_you' AND s.stale = 0" if waits_on_you else "s.state IN ('needs_you', 'waiting')"
         rows = self._all(self._STATE_ROWS.format(
-            where="c.archived = 0 WHERE s.state IN ('needs_you', 'waiting') "
+            where=f"c.archived = 0 WHERE {states} "
                   "AND NOT (c.kind = 'dm' AND EXISTS (SELECT 1 FROM messages f WHERE "
                   "f.seq = (SELECT MIN(seq) FROM messages WHERE channel=s.channel AND "
                   "thread_key=s.thread_key) AND f.author != 'owner'))") +
@@ -6333,7 +6337,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if segs == ["needs"]:
                 # What the owner put aside with Not done waits outside Needs
                 # you (thread_state.put_aside); the engine still reads it.
-                self._json(200, {"threads": fe.named([r for r in store.needs(NEEDS_CAP)
+                self._json(200, {"threads": fe.named([r for r in store.needs(NEEDS_CAP, waits_on_you=True)
                                                       if not r.get("aside")])})
                 return None
             if segs == ["requests"]:

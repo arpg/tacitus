@@ -1261,8 +1261,8 @@ const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
 const everyPlace = (c) => Boolean(c) && !c.archived && !backstage(c) && ['main', 'room', 'sched'].includes(c.kind);
 const listKey = () => (!lensRoom() && (chan(S.channel) || {}).kind === 'main' ? EVERY : S.channel);
 const sameRow = (x, ch, tk) => (x.channel || ch) === ch && threadOf(x) === tk;
-// Scheduling's threads are Everything's while they wait on the owner: Needs you, or a card that waits for a tap.
-const schedWaits = (p) => (S.states.get(tkey(p.channel, threadOf(p))) || {}).state === 'needs_you' || (p.cards || []).some(liveCard);
+// Scheduling's threads are Everything's while they wait on the owner: the one rule of `activity()`.
+const schedWaits = (p) => waitsOn(p);
 const everyRow = (p) => { const c = chan(p.channel); return everyPlace(c) && (c.kind !== 'sched' || schedWaits(p)); };
 const listUnread = () => listKey() !== EVERY ? unreadFor(S.channel) : [...S.unread.keys()].reduce((n, key) => {
   const [ch, tk] = key.split('\n'), c = chan(ch);

@@ -1253,7 +1253,7 @@ class Stub:
     def everything(self, limit: int = 50, before: int | None = None) -> dict:
         """Everything's list, as the bot gives it (WebStore.everything): the
         threads of the EA channel and of each room that is not archived (nor
-        hidden), and Scheduling's that wait on the owner (needs you, or a
+        hidden), and Scheduling's that wait on the owner (needs you off the stale shelf, or a
         card that waits), newest first message first, a page before
         `before`; `active` (the first page only) the ones that wait on the
         owner, then the ones begun before the last day with a reply in it,
@@ -1264,7 +1264,7 @@ class Stub:
                 if c["archived"] or c["kind"] not in ("main", "room", "sched") or cid == HEALTH:  # in any mode
                     continue
                 for p in self.parents(cid, 10 ** 6, None):
-                    if c["kind"] != "sched" or p["state"] == "needs_you" or p["waiting"]:
+                    if c["kind"] != "sched" or (p["state"] == "needs_you" and not p["stale"]) or p["waiting"]:
                         rows.append((p, c["kind"]))
             page = sorted([p for p, _k in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
             outcome_of("")  # puts botcore on the path
@@ -1405,10 +1405,10 @@ class Stub:
         return out
 
     def needs(self) -> list[dict]:
-        """Every thread that needs the owner or waits, needs you first,
-        then newest first, each with its channel's name."""
+        """Every thread that waits on the owner (needs_you off the stale
+        shelf), newest first, each with its channel's name."""
         out = [{**p, "channel_name": self.channels[c]["name"]} for c in self.channels
-               for p in self.parents(c, 10 ** 6, None) if p["state"] in ("needs_you", "waiting")
+               for p in self.parents(c, 10 ** 6, None) if p["state"] == "needs_you" and not p["stale"]
                and not p["tap"] and p["kind"] not in ("card", "status")
                and (self.channels[c]["kind"] != "dm" or p["author"] == "owner")]
         out.sort(key=lambda p: (p["state"] != "needs_you", -p.get("last_at", p["posted_at"])))
