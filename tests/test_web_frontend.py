@@ -1968,13 +1968,15 @@ def test_needs_lists_what_waits_on_the_owner_needs_you_first(fe, monkeypatch):
     fe.post("main", "later", thread_ts=t["w1"])
     status, _h, body = owner(fe, "GET", "/api/needs")
     got = json.loads(body)["threads"]
-    # n2 and w2 wait in Action requests, which the bot opened: they are its, not Needs you's
-    assert status == 200 and [r["text"] for r in got] == ["n1", "w1"]
+    # n2 and w2 wait in Action requests, which the bot opened: they are its, not Needs you's;
+    # w1 waits on the other side, so the one rule (activity.waits_on_you) leaves it out
+    assert status == 200 and [r["text"] for r in got] == ["n1"]
     first = got[0]
     assert first["channel"] == "main" and first["channel_name"] == "ea" and first["state"] == "needs_you"
     assert {"seq", "id", "thread_key", "reply_count", "last_at", "state_by", "state_reason",
             "state_at", "tap"} <= set(first)
-    assert got[1]["reply_count"] == 1 and got[1]["channel_name"] == "ea"
+    # the store's own read keeps the whole set the state engine judges
+    assert [r["text"] for r in fe.store.needs() if r["channel"] == "main"] == ["n1", "w1"]
     monkeypatch.setattr(wf, "NEEDS_CAP", 1)
     assert len(json.loads(owner(fe, "GET", "/api/needs")[2])["threads"]) == 1
     assert call(fe, "GET", "/api/needs")[0] == 401
@@ -2166,7 +2168,7 @@ def test_recent_is_one_snapshot_the_same_on_every_device(fe):
 def test_the_owner_s_names_title_recent_threads_needs_and_search(fe):
     a = fe.post("main", "Budget question for the trip")
     _say(fe, "main", "And the hotel?", a.thread_key)
-    _state(fe, "main", a.thread_key, "needs_you")
+    _state(fe, "main", a.thread_key, "needs_you", by="owner")
     fe.conversation_names = lambda: {a.thread_key: "  Trip \n  budget  ", "t999": "Elsewhere"}
     assert _recent(fe)["threads"][0]["title"] == "Trip budget"
     assert json.loads(owner(fe, "GET", "/api/channels/main/threads")[2])[0]["title"] == "Trip budget"
@@ -2206,7 +2208,8 @@ def test_needs_and_threads_carry_stale_and_the_stream_says_so(fe):
     finally:
         s.close()
     needs = {r["thread_key"]: r for r in json.loads(owner(fe, "GET", "/api/needs")[2])["threads"]}
-    assert (needs[old.thread_key]["stale"], needs[new.thread_key]["stale"]) == (True, False)
+    assert list(needs) == [new.thread_key] and needs[new.thread_key]["stale"] is False  # the shelf is off the list
+    assert {r["thread_key"]: r["stale"] for r in fe.store.needs()}[old.thread_key] is True  # the engine still reads it
     rows = {r["thread_key"]: r for r in json.loads(owner(fe, "GET", "/api/channels/main/threads")[2])}
     assert (rows[old.thread_key]["stale"], rows[new.thread_key]["stale"]) == (True, False)
     # the owner's Mark done takes it off the shelf: the answer and the list say so
@@ -2287,8 +2290,9 @@ def test_a_relayed_device_that_may_chat_may_set_a_state(fe):
     assert not relay_client.access_allows("read", "POST", path)
     assert relay_client.path_allowed("/api/needs")
     assert relay_client.access_allows("read", "GET", "/api/needs")
+    _state(fe, "main", a.thread_key, "needs_you", by="owner")
     status, _h, body = owner(fe, "GET", "/api/needs", headers=relay)
-    assert status == 200 and [r["state"] for r in json.loads(body)["threads"]] == ["waiting"]
+    assert status == 200 and [r["state"] for r in json.loads(body)["threads"]] == ["needs_you"]
 
 
 def test_done_and_not_done_take_the_card_buttons_lock(fe):

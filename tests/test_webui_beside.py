@@ -257,6 +257,27 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     assert not errors, errors
 
 
+def test_a_scheduling_thread_joins_everything_only_while_it_waits_off_the_stale_shelf(app):
+    """Scheduling's thread is a row of Everything while it needs you and is not
+    on the stale shelf (the one rule of `activity()`); the stale shelf takes
+    it off the list at once, a fresh state puts it back."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    sched = next(m for m in stub.messages if m["channel"] == W.SCHED)
+    stub.set_state(W.SCHED, sched["thread_key"], "needs_you", reason="A question waits.")
+    page.reload()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    talk_open(page)
+    row = page.locator(f"#messages .trow[data-thread='{sched['thread_key']}']")
+    expect(row).to_have_count(1)
+    stub.set_state(W.SCHED, sched["thread_key"], "needs_you", reason="A question waits.", stale=True)
+    expect(row).to_have_count(0)
+    stub.set_state(W.SCHED, sched["thread_key"], "needs_you", reason="A question waits.")
+    expect(row).to_have_count(1)
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("width", [382, 1280])
 def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     """The conversation is a channel of threads, as Slack's: each thread
