@@ -1389,16 +1389,27 @@ function readRowsSoon() {
     }
   }, 400);
 }
-// Active now (Everything's list): the threads it holds that wait on the owner (Needs you, off the shelf, or a card), then
-// the ones begun before the last day with a reply in it, which the list's order leaves where they began (one begun since
-// is at its foot already); newest move first in each. As many as fit one line above the box, each a tap into its thread.
+// Active now (Everything's list): the threads it holds that wait on the owner or are in motion, then newest move first
+// in each. One meaning, mirrored from the server (activity.py): a thread waits on him (a card that acts, or Needs you off
+// the shelf), is in motion (a running turn, or the other side last and the thread not settled, begun before the last
+// day, which the list's order leaves where it began), or is settled (done, or his own act or an answered card's line
+// last), which Active now never lists. As many as fit one line above the box, each a tap into its thread.
 // The list never moves for them. Its first button counts them and narrows the list to them, and back.
 const ACTIVE_S = 86400;
 const movedAt = (p) => Math.max((p.last || {}).at || 0, p.last_at || 0, p.posted_at || 0);
-const waitsOn = (p) => { const st = S.states.get(tkey(p.channel, threadOf(p))) || {}; return (p.cards || []).some(liveCard) || (st.state === 'needs_you' && !st.stale); };
+const outcomeOf = (text) => { const t = String(text || '').trimStart(); return t.startsWith(':hourglass') ? 'busy' : /^:(x|warning|no_entry):/.test(t) ? 'failed' : /^:(zzz|sleeping):/.test(t) ? 'expired' : 'acted'; };
+function activity(p, st, now) {
+  const last = p.last || {}, since = now - ACTIVE_S, cards = [p, ...(p.cards || [])].some(liveCard);
+  if (cards || (st.state === 'needs_you' && !st.stale)) return 'waits';
+  if (st.state === 'working') return 'motion';
+  if (st.state === 'done' || last.author === 'owner' || (last.kind === 'status' && ['acted', 'expired'].includes(last.outcome))) return 'settled';
+  return p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since ? 'motion' : '';
+}
+const rowActivity = (p) => activity(p, S.states.get(tkey(p.channel, threadOf(p))) || {}, Date.now() / 1000);
+const waitsOn = (p) => rowActivity(p) === 'waits';
 function isActive(p) {
-  const c = chan(p.channel) || {}, since = Date.now() / 1000 - ACTIVE_S;
-  return everyPlace(c) && (waitsOn(p) || (c.kind !== 'sched' && p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since));
+  const c = chan(p.channel) || {}, how = rowActivity(p);
+  return everyPlace(c) && (how === 'waits' || (how === 'motion' && c.kind !== 'sched'));
 }
 function drawActive() {
   const box = $('active'), th = S.threads.get(EVERY), on = listKey() === EVERY && !inThread() && th && !th.loading;
@@ -2900,7 +2911,7 @@ function rowFor(p, mine) {
 // A message in a thread the list does not hold: read the thread so its
 // parent, not the newest reply, names it, and its newest reply is its
 // reply line. A read marks nothing read.
-const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
+const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, ...(m.kind === 'status' ? { outcome: outcomeOf(m.text) } : {}), text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
 // A read's row against the one the page holds: the read wins, but a reply the stream brought after the read was made
 // keeps its count, its line and its time, so an answer that lands late never moves a row back.
 const newerReplies = (r, held) => (held && (held.last_at || 0) > (r.last_at || 0)

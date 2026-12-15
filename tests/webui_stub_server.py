@@ -316,6 +316,15 @@ def details_at(text: str) -> int | None:
     return at(text)
 
 
+def outcome_of(text: str | None) -> str:
+    """A card's status line outcome, as the bot reads it (thread_state.outcome)."""
+    import sys
+    if str(WEBUI.parents[2]) not in sys.path:
+        sys.path.insert(0, str(WEBUI.parents[2]))
+    from botcore.chat.thread_state import outcome
+    return outcome(text)
+
+
 def _bot_path() -> None:
     """The bot's preprocessor/ and botcore/ on the import path."""
     import sys
@@ -1235,6 +1244,7 @@ class Stub:
                 "waiting": self.waiting(m["channel"]).get(m["thread_key"], 0),
                 **({"cards": cards} if cards else {}),
                 **({"last": {"author": last["author"], "kind": last["kind"], "at": last["posted_at"],
+                             **({"outcome": outcome_of(last.get("text"))} if last["kind"] == "status" else {}),
                              "text": "" if last["deleted"] else (last["text"] or ((last.get("card") or {}).get("title"))
                                                                   or ((last.get("file") or {}).get("name")) or "")[:160]}}
                    if last else {}),
@@ -1254,12 +1264,19 @@ class Stub:
                 if c["archived"] or c["kind"] not in ("main", "room", "sched") or cid == HEALTH:  # in any mode
                     continue
                 for p in self.parents(cid, 10 ** 6, None):
-                    waits = p["state"] == "needs_you" or p["waiting"]
-                    if c["kind"] != "sched" or waits:
-                        rows.append((p, c["kind"], waits and not (p["state"] == "needs_you" and p["stale"] and not p["waiting"])))
-            page = sorted([p for p, _k, _w in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
-            moved = [(not w, -p["last_at"], p) for p, k, w in rows if w or (
-                k != "sched" and p["reply_count"] and p["last_at"] > now - 86400 and p["posted_at"] < now - 86400)]
+                    if c["kind"] != "sched" or p["state"] == "needs_you" or p["waiting"]:
+                        rows.append((p, c["kind"]))
+            page = sorted([p for p, _k in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
+            outcome_of("")  # puts botcore on the path
+            from botcore.chat import activity as act  # the bot's own rule, one meaning of active
+            moved = []
+            for p, k in rows:
+                last = p.get("last") or {}
+                how = act.kind(live_card=bool(p["waiting"]), state=p["state"], stale=p["stale"], replies=p["reply_count"],
+                               last_author=last.get("author"), last_kind=last.get("kind"), last_outcome=last.get("outcome"),
+                               moved_at=p["last_at"], began_at=p["posted_at"], now=now)
+                if how == act.WAITS or (how == act.MOTION and k != "sched"):
+                    moved.append((how != act.WAITS, -p["last_at"], p))
             moved.sort(key=lambda x: x[:2])
             return {"threads": page, "active": [p for *_k, p in moved[:30]] if before is None else [], "as_of": self.eseq}
 

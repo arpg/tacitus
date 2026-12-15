@@ -153,3 +153,25 @@ def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     menu.get_by_role("button", name="Bring back").click()
     wait_for(lambda: stub.room_changes[-1], equals={"id": W.OLD, "archived": False})
     assert not errors, errors
+
+
+def test_the_waiting_counts_of_the_bar_the_explorer_and_the_handle_are_one_number(app):
+    """What waits on the owner is Home's list, counted one way: a project's
+    count and the count outside it add up to the list, the explorer row
+    shows the project's count, and the handle shows the whole list."""
+    import webui_stub_server as W
+    page, stub, errors = app(viewport={"width": 1187, "height": 857}, setup=_rooms(4), context={"timezone_id": F.ZONE_NAME},
+                             home=F.payload("normal", dm=W.DM, main=W.MAIN), home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+    page.wait_for_selector("html[data-placed]", state="attached")
+    first_drawn(page)
+    total = len(stub.home["left"])
+    sums = page.evaluate("rooms().map((c) => [waitingIn(c) + waitingOut(c), waitingIn(c)])")
+    assert sums and all(t == total for t, _ in sums)
+    page.evaluate("openExplorer()")
+    shown = page.evaluate("""() => EX.rows.map((c) => { const li = [...document.querySelectorAll('#ex-list .f-row')]
+      .find((x) => x.querySelector('.f-title').textContent === channelName(c)), m = /(\\d+) waiting/.exec((li.querySelector('.f-detail') || {}).textContent || '');
+      return [m ? Number(m[1]) : 0, waitingIn(c)]; })""")
+    assert shown and all(a == b for a, b in shown)
+    page.evaluate("$('explorer').close(); drawPeek()")
+    assert int(page.evaluate("$('today-peek-count').textContent || '0'")) == total
+    assert not errors, errors

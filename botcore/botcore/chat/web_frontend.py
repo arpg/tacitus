@@ -279,6 +279,7 @@ from .base import (
     NotSupported,
     RoomNameTaken,
 )
+from . import activity as _act
 from . import thread_state as _ts
 from . import card_text
 from . import action_requests as _requests
@@ -404,7 +405,7 @@ RECENT_CAP = 50
 # there.
 EVERYTHING_KINDS = ("main", "room")
 ACTIVE_CAP = 30
-ACTIVE_S = 86400
+ACTIVE_S = _act.ACTIVE_S
 # Seconds the push_sent table keeps a text check (ten seconds count).
 PUSH_SENT_KEEP_S = 7 * 86400
 # Seconds push_shown keeps each push delivered to a browser, after its
@@ -1657,35 +1658,45 @@ class WebStore:
 
     def _active(self, places: dict[str, str], live: list[sqlite3.Row]) -> list[dict]:
         """Everything's Active now (everything): the threads in `places`
-        that wait on the owner (a needs_you state not on the shelf, or a
-        card in `live`), and the ones begun before the last ACTIVE_S with a
-        reply in it, which a channel's order leaves where they began (one
-        begun since is at the list's foot); Scheduling's only for the
-        first. What waits first, then newest move first, ACTIVE_CAP at most,
-        each a thread row."""
+        that wait on the owner or are in motion, as activity.kind says (the
+        one meaning: a card in `live` or a needs_you state off the shelf;
+        a running turn, or the other side last and the thread not settled,
+        for a thread begun before the last ACTIVE_S, which a channel's
+        order leaves where it began). Scheduling's only where it waits.
+        What waits first, then newest move first, ACTIVE_CAP at most, each
+        a thread row."""
+        now = time.time()
         moved: dict[tuple[str, str], float] = {}
         for r in self._all("SELECT channel, thread_key, MAX(posted_at) AS t FROM messages "
-                           "WHERE posted_at > ? GROUP BY channel, thread_key", (time.time() - ACTIVE_S,)):
+                           "WHERE posted_at > ? GROUP BY channel, thread_key", (now - _act.ACTIVE_S,)):
             if places.get(r["channel"]) in EVERYTHING_KINDS:
                 moved[(r["channel"], r["thread_key"])] = r["t"] or 0.0
-        waits = {(r["channel"], r["thread_key"]) for r in live}
+        for r in live:
+            at = (r["channel"], r["thread_key"])
+            moved[at] = max(moved.get(at, 0.0), r["posted_at"] or 0.0)
         for r in self._all("SELECT s.channel, s.thread_key, (SELECT MAX(posted_at) FROM messages x WHERE "
                            "x.channel = s.channel AND x.thread_key = s.thread_key) AS t FROM thread_state s "
-                           "WHERE s.state = 'needs_you' AND s.stale = 0"):
+                           "WHERE (s.state = 'needs_you' AND s.stale = 0) OR s.state = 'working'"):
             if r["channel"] in places and r["t"] is not None:
-                waits.add((r["channel"], r["thread_key"]))
                 moved.setdefault((r["channel"], r["thread_key"]), r["t"])
-        for r in live:
-            moved[(r["channel"], r["thread_key"])] = max(moved.get((r["channel"], r["thread_key"]), 0.0), r["posted_at"] or 0.0)
-        out, since = [], time.time() - ACTIVE_S
-        for (ch, key), _t in sorted(moved.items(), key=lambda kv: (kv[0] not in waits, -kv[1])):
-            if len(out) >= ACTIVE_CAP:
-                break
+        rows = []
+        for ch, key in moved:
             got = self._all(self._THREAD_ROW, (ch, key))
-            # A thread begun in the last day is at the list's foot already, its reply line with it.
-            if got and ((ch, key) in waits or (int(got[0]["n"]) > 1 and (got[0]["posted_at"] or 0) < since)):
-                out.append(self._thread_json(got[0]))
-        return self._lined(out, live)
+            if got:
+                rows.append(self._thread_json(got[0]))
+        picked = []
+        for j in self._lined(rows, live):
+            last, place = j.get("last") or {}, places.get(j["channel"])
+            how = _act.kind(
+                live_card=bool(j.get("waiting")), state=j.get("state"), stale=bool(j.get("stale")),
+                replies=int(j.get("reply_count") or 0), last_author=last.get("author"),
+                last_kind=last.get("kind"), last_outcome=last.get("outcome"),
+                moved_at=float(j.get("last_at") or 0), began_at=float(j.get("posted_at") or 0), now=now)
+            if how == _act.WAITS or (how == _act.MOTION and place in EVERYTHING_KINDS):
+                picked.append((how != _act.WAITS, -max(float(last.get("at") or 0), float(j.get("last_at") or 0),
+                                                       float(j.get("posted_at") or 0)), j))
+        picked.sort(key=lambda x: x[:2])
+        return [j for *_k, j in picked[:ACTIVE_CAP]]
 
     def _last_replies(self, channel: str, keys: list[str]) -> dict[str, dict]:
         """{thread key: its newest message, as the reply line shows it}: who
@@ -1703,7 +1714,8 @@ class WebStore:
                 words = r["text"] or (card.get("title") if isinstance(card, dict) else "") or (
                     file.get("name") if isinstance(file, dict) else "") or ""
                 out[r["thread_key"]] = {"author": r["author"], "kind": r["kind"], "at": r["posted_at"],
-                                        "text": "" if r["deleted_at"] is not None else _ts.plain(words, 160)}
+                                        "text": "" if r["deleted_at"] is not None else _ts.plain(words, 160),
+                                        **({"outcome": _ts.outcome(r["text"])} if r["kind"] == "status" else {})}
         return out
 
     @staticmethod
