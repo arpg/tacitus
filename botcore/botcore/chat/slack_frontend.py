@@ -1117,8 +1117,14 @@ class SlackFrontend(ChatFrontend):
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         safe_name = ref.name.replace("/", "_").replace(" ", "_")
         local_path = upload_dir / f"{stamp}_{safe_name}"
+        url = ref.url
         try:
-            resp = req.get(ref.url, headers={"Authorization": f"Bearer {self._bot_token}"},
+            if ref.id and not url.startswith("https://files.slack.com/"):
+                # A file sent on the web chat comes with upload()'s permalink,
+                # a page the bot token cannot fetch (403): ask for url_private.
+                f = _resp_get(self.client.files_info(file=ref.id), "file") or {}
+                url = f.get("url_private_download") or f.get("url_private") or url
+            resp = req.get(url, headers={"Authorization": f"Bearer {self._bot_token}"},
                            timeout=30)
             resp.raise_for_status()
             if not (_files.make_dir(upload_dir, 0o2775)
@@ -1127,7 +1133,7 @@ class SlackFrontend(ChatFrontend):
             log.info(f"Downloaded Slack file to {local_path} ({len(resp.content)} bytes)")
             return str(local_path)
         except Exception as e:
-            log.error(f"Failed to download Slack file {ref.url}: {e}")
+            log.error(f"Failed to download Slack file {url}: {e}")
             return None
 
     # Slack-only surfaces

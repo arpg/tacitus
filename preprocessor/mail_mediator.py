@@ -734,7 +734,7 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
         home = resident.pw_dir
         cmd = ["sudo", "-n", "-u", M.RESIDENT_USER, "env", "-i",
                f"HOME={home}",
-               f"PATH={REPO}/.venv/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+               f"PATH={_resident_path(home)}",
                f"EA_DIR={M.EA_DIR.resolve()}", f"{RESIDENT_BROWSER_TOOLS[tool]}=1",
                f"{M.MEDIATED_VERB_ENV}={verb}", "python3",
                str(TOOLS[tool]), *child_argv]
