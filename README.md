@@ -74,6 +74,45 @@ either. New chat features land in the web chat; Slack keeps working as
 it is. [docs/INSTALL.md](docs/INSTALL.md#choosing-a-chat-platform)
 compares the two.
 
+### The web chat without Tailscale
+
+Tailscale is the short path to the web chat, not the only one. Three
+ways need none:
+
+- **On the machine that runs the bot.** Open
+  `http://127.0.0.1:8470/chat/` (the `port` and `base_path` of the `web`
+  block) and paste the pairing token from `webchat-pair.token` in your
+  private directory. Nothing leaves the machine.
+- **A phone, through a relay.** Create the relay key with
+  `python3 scripts/webchat-relay.py init --key-file ~/.ea-private/webchat-relay.json --relay-url https://<relay>`,
+  add the `relay` block it prints to the `web` block of
+  `~/.ea-private/chat.json`, and restart the bot. In the chat on the
+  bot's machine, open Settings, then Devices, then "Phone not on your
+  network", and scan the code with the phone. Tap Approve only when the
+  phone and the chat show the same six digits. Then add the app to the
+  phone's home screen.
+- **A computer you cannot install on.** This also needs the relay. On
+  a device that is already signed in, open Settings, then Devices, then "A computer". Open the
+  address it shows on the computer, type the code, and approve it from
+  the first device when the six digits match.
+
+What to know before you choose one:
+
+- The relay passes sealed frames and sees no text. A phone or computer
+  paired this way runs the app from the relay's or the hosted site's
+  copy, so you trust that copy when you pair and at each update of the
+  app.
+- Send and Create buttons are off on a device paired through the relay
+  until you allow them for that device.
+- Never send a pairing link or code through chat or mail: whoever opens
+  it first gets the pairing.
+- The hosted relay is not open yet. Until it is, run the relay
+  yourself on a hostname of its own (`relay/install.sh --with-app`).
+
+The steps in full, and what a relay can and cannot do, are in
+[docs/webchat-relay.md](docs/webchat-relay.md#owner-steps) and
+[docs/INSTALL.md](docs/INSTALL.md#use-tacitus-on-your-other-devices).
+
 ## Install
 
 1. Send [docs/it-request.md](docs/it-request.md) to your IT group for the Outlook app registration. This is usually the longest wait.
