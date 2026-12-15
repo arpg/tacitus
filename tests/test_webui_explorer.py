@@ -165,13 +165,13 @@ def test_the_waiting_counts_of_the_bar_the_explorer_and_the_handle_are_one_numbe
     page.wait_for_selector("html[data-placed]", state="attached")
     first_drawn(page)
     total = len(stub.home["left"])
-    sums = page.evaluate("rooms().map((c) => [waitingIn(c) + waitingOut(c), waitingIn(c)])")
-    assert sums and all(t == total for t, _ in sums)
+    assert total > 0
+    wait_for(lambda: page.evaluate("S.home && S.home.left.length"), equals=total)
+    wait_for(lambda: page.evaluate("rooms().length > 0 && rooms().every((c) => waitingIn(c) + waitingOut(c) === S.home.left.length)"))
     page.evaluate("openExplorer()")
-    shown = page.evaluate("""() => EX.rows.map((c) => { const li = [...document.querySelectorAll('#ex-list .f-row')]
-      .find((x) => x.querySelector('.f-title').textContent === channelName(c)), m = /(\\d+) waiting/.exec((li.querySelector('.f-detail') || {}).textContent || '');
-      return [m ? Number(m[1]) : 0, waitingIn(c)]; })""")
-    assert shown and all(a == b for a, b in shown)
+    wait_for(lambda: page.evaluate("""() => EX.rows.length > 0 && EX.rows.every((c) => { const li = [...document.querySelectorAll('#ex-list .f-row')]
+      .find((x) => x.querySelector('.f-title').textContent === channelName(c)), m = /(\\d+) waiting/.exec(((li || {}).querySelector('.f-detail') || {}).textContent || '');
+      return Boolean(li) && (m ? Number(m[1]) : 0) === waitingIn(c); })"""))
     page.evaluate("$('explorer').close(); drawPeek()")
-    assert int(page.evaluate("$('today-peek-count').textContent || '0'")) == total
+    wait_for(lambda: page.evaluate("Number($('today-peek-count').textContent || '0')"), equals=total)
     assert not errors, errors

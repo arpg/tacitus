@@ -177,20 +177,18 @@ def test_active_now_lists_what_waits_or_moves_never_what_is_settled_and_the_coun
     page, stub, errors = open_at(app, 1187, 857, setup=setup)
     talk(page)
     listed = lambda: page.locator("#active .act").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")  # noqa: E731
-    wait_for(lambda: len(listed()) >= 3)
-    hrefs = listed()
-    has = lambda t: any(h.endswith(f"/{t['thread_key']}") for h in hrefs)  # noqa: E731
-    assert has(kinds["running"]) and has(kinds["open"])
-    assert not (has(kinds["done"]) or has(kinds["answered"]) or has(kinds["owner"]))
-    count = int(page.locator("#act-all .n").inner_text())
-    assert count == len(hrefs)
+    has = lambda hrefs, t: any(h.endswith(f"/{t['thread_key']}") for h in hrefs)  # noqa: E731
+    # the strip holds the running and the open thread, never a settled one, and its count is its list
+    held = lambda: (lambda hrefs: has(hrefs, kinds["running"]) and has(hrefs, kinds["open"]) and not any(  # noqa: E731
+        has(hrefs, kinds[k]) for k in ("done", "answered", "owner")) and int(page.locator("#act-all .n").inner_text()) == len(hrefs))(listed())
+    wait_for(held, msg="Active now holds what moves and nothing settled, and counts its list")
+    count = len(listed())
     page.click("#act-all")
     expect(page.locator("#act-all")).to_have_attribute("aria-pressed", "true")
-    assert wait_for(lambda: page.locator("#messages .trow").count()) == count
+    wait_for(lambda: page.locator("#messages .trow").count(), equals=count)
     server = {(r["channel"], r["thread_key"]) for r in stub.everything()["active"]}
-    app_side = {tuple(x) for x in page.evaluate(
-        "S.threads.get(EVERY).list.filter(isActive).map((p) => [p.channel, threadOf(p)])")}
-    assert app_side == server
+    wait_for(lambda: {tuple(x) for x in page.evaluate(
+        "S.threads.get(EVERY).list.filter(isActive).map((p) => [p.channel, threadOf(p)])")} == server, msg="the app picks the bot's threads")
     assert not errors, errors
 
 
@@ -203,8 +201,8 @@ def test_the_app_reads_every_case_of_the_activity_table_as_the_bot_does(app):
         row = {"posted_at": c["began_at"], "last_at": c["moved_at"], "reply_count": c["replies"],
                "last": {"author": c["last_author"], "kind": c["last_kind"], "outcome": c["last_outcome"], "at": c["moved_at"]},
                "kind": "message", "cards": [{"kind": "card", "card": {"actions": [{"label": "Send"}]}}] if c["live_card"] else []}
-        got = page.evaluate("([p, st, now]) => activity(p, st, now)", [row, {"state": c["state"], "stale": c["stale"]}, A.NOW])
-        assert (got or None) == want, (name, got)
+        wait_for(lambda: (page.evaluate("([p, st, now]) => activity(p, st, now)",
+                                        [row, {"state": c["state"], "stale": c["stale"]}, A.NOW]) or None) == want, msg=name)
     assert not errors, errors
 
 
