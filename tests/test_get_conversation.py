@@ -53,6 +53,15 @@ def test_html_body_becomes_text_and_keeps_urls():
     assert "the RFP [https://x.edu/rfp]" in text
 
 
+def test_a_blank_line_in_the_html_stays_one_blank_line():
+    # The card's edit box loaded drafts with no blank lines and saved them
+    # so (2026-12-15).
+    for html in ('<div>Hi Kit,<br>\n<br>\nThanks!<br>\nMore<br>\n<br>\n<br>\nBye</div>',
+                 '<div>Hi Kit,</div><div><br></div><div>Thanks!</div><div>More</div>'
+                 '<div><span>&nbsp;</span></div><div>Bye</div>'):
+        assert ga._body_to_text(html, "html") == "Hi Kit,\n\nThanks!\nMore\n\nBye"
+
+
 def test_plain_body_is_returned_untouched():
     assert ga._body_to_text("Hi Kit,\n\nYes.", "text") == "Hi Kit,\n\nYes."
 

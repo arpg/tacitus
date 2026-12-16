@@ -901,6 +901,11 @@ def cmd_create_reply(args):
 # Raw HTML bodies run 30-60KB for a newsletter and buy the LLM nothing.
 # Both get-message and get-conversation strip them, so the logic lives here
 # rather than inline.
+_BLANK_LINE_RE = re.compile(
+    r"(?:<br\s*/?>\s*){2,}"
+    r"|<(div|p)\b[^>]*>\s*(?:<(?:span|font|o:p)\b[^>]*>\s*)*(?:&nbsp;|\xa0|<br\s*/?>)?\s*"
+    r"(?:</(?:span|font|o:p)>\s*)*</\1>",
+    re.IGNORECASE)
 _HTML_DROP_RE = re.compile(r"<(style|script)[^>]*>.*?</\1>",
                            re.DOTALL | re.IGNORECASE)
 # A link keeps its target beside its text, whether the href value is double
@@ -936,10 +941,19 @@ def _body_to_text(body: str, body_type: str) -> str:
         return body
     stripped = _HTML_DROP_RE.sub("", body)
     stripped = _HTML_LINK_RE.sub(_link_text, stripped)   # keep the URLs
+    # A blank line in the mail (two <br>, or Outlook's empty <div>/<p>)
+    # stays one: the card's edit box saved drafts with none (2026-12-15).
+    stripped = _BLANK_LINE_RE.sub("\n\x00\n", stripped)
     stripped = re.sub(r"<[^>]+>", "\n", stripped)
     stripped = html_mod.unescape(stripped)
-    lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
-    return "\n".join(lines)
+    lines = []
+    for ln in (x.strip() for x in stripped.splitlines()):
+        if ln == "\x00":
+            if lines and lines[-1]:
+                lines.append("")
+        elif ln:
+            lines.append(ln)
+    return "\n".join(lines).strip()
 
 
 def _own_text(text: str) -> str:
