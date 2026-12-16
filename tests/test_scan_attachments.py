@@ -339,6 +339,16 @@ def test_the_resident_scan_gives_the_owner_scans_hints_and_reads_nothing_owner_s
     assert _drop_files() == []
 
 
+def test_the_read_folder_lets_the_mediator_in_and_nobody_else(env):
+    # The mediator writes the file as the owner, a member of the group: at
+    # 0700 it could not see in and refused every read (2026-12-16).
+    import stat
+    with ar.drop_folder() as drop:
+        mode = stat.S_IMODE(drop.stat().st_mode)
+        assert mode & stat.S_IRWXG == stat.S_IRWXG and not mode & stat.S_IRWXO, oct(mode)
+    assert not drop.exists()
+
+
 def test_a_message_with_nothing_to_read_answers_as_before(env, monkeypatch):
     Mailbox(monkeypatch, NO_PDF)
     parser = Parser(monkeypatch)
