@@ -3725,6 +3725,11 @@ function ownerActions() {
     if (e.key !== 'Escape' || document.querySelector('dialog[open]') || POP.open) return;
     if (S.editing && document.activeElement === $('text')) endEdit();
     else if (S.item && !e.defaultPrevented) { e.preventDefault(); itemBack(); } // an item's thread: back to the list
+    else if (!e.defaultPrevented && !e.target.closest?.('input, textarea, select, [contenteditable]')) {
+      // Any other conversation or place: back to Chat. Never from a field, where Esc may mean "stop typing".
+      const m = mainChannel();
+      if (m && (S.channel !== m.id || S.thread)) { e.preventDefault(); location.hash = hashFor(m.id); }
+    }
   });
   // Cmd+K (Ctrl+K on Windows and Linux) opens Find or ask from anywhere, the reply box too;
   // / opens it outside a text field. Neither acts over another open dialog.

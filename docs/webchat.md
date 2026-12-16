@@ -4060,8 +4060,9 @@ something, use the conversation.", with a link).
 Keyboard shortcuts. Cmd+K, or Ctrl+K on Windows and Linux, opens Find or
 ask from anywhere, the composer too; `/` outside a text field opens it
 (the button carries `aria-keyshortcuts`), and in a field it types a
-slash. Neither acts over another open dialog. No key presses a card's
-button: Send and Create stay a click or a tap.
+slash. Neither acts over another open dialog. Esc outside a text field
+goes back to Chat from any other conversation or place. No key presses a
+card's button: Send and Create stay a click or a tap.
 
 Find or ask (Find or ask, above). "Find or ask" in the top bar (a
 magnifier below 900px) opens a dialog: a field, then one chip per kind with its count, then the

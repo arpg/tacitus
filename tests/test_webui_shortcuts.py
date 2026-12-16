@@ -68,3 +68,21 @@ def test_slash_opens_the_box_outside_a_field_and_types_in_one(app):
     expect(page.locator("#find-q")).to_be_focused()
     expect(page.locator("#find-q")).to_have_value("")
     assert not errors, errors
+
+
+def test_escape_goes_back_to_chat_but_not_from_a_field(app):
+    from urllib.parse import quote
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    main = "#/" + quote(W.MAIN, safe="")
+    page.goto(page.url.split("#")[0] + "#/" + W.ROOM)
+    expect(page).to_have_url(re.compile("#/" + W.ROOM + "$"))
+    page.locator("#text").click()
+    page.keyboard.press("Escape")  # in the reply box Esc stays there
+    expect(page).to_have_url(re.compile("#/" + W.ROOM + "$"))
+    page.locator("#text").blur()
+    page.keyboard.press("Escape")
+    expect(page).to_have_url(re.compile(re.escape(main) + "$"))
+    assert not errors, errors
