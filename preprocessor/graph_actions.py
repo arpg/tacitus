@@ -2743,6 +2743,11 @@ def cmd_schedule_send(args):
         print(result.stderr, file=sys.stderr)
 
 
+# House style (font and signature, house_style.py): every draft verb
+# below gets it, whatever --content-type the agent passed.
+from house_style import apply_house_style as _apply_house_style
+
+
 def _resolve_body(args):
     """Resolve --body from file or stdin to avoid shell escaping issues.
 
@@ -2769,6 +2774,9 @@ def _resolve_body(args):
                                "--body-file. Do NOT send --body x alone."}),
                   file=sys.stderr)
             sys.exit(1)
+
+        args.body, args.content_type = _apply_house_style(
+            args.body, getattr(args, "content_type", "Text"))
 
     return args
 

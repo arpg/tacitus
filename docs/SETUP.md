@@ -25,6 +25,7 @@ name.
 - [Cron schedule](#cron-schedule)
 - [Hardening](#hardening)
 - [Config files](#config-files)
+- [Email signature](#email-signature)
 - [Optional features](#optional-features)
 - [Advanced: your own model](#advanced-your-own-model)
 - [Docker](#docker)
@@ -1537,6 +1538,8 @@ inject the matching rules into each skill.
 the stale-thread threshold, the writing-style window.
 **`group-senders.json`**: group lists for noisy-thread detection.
 **`deadline-senders.json`**: sender domain to deadline category.
+**`signature.html`** (optional): the signature every draft ends with
+(see "Email signature" below).
 **`vip_senders.txt`**: one address per line; new mail from these people
 is a priority alert (`priority_alerts.mode` in `ea-config.json`).
 **`list-digests.json`**: the mailing lists the list-digest agent triages
@@ -1718,6 +1721,28 @@ again after any change to `user-profile.json`, `ea-config.json`,
 what the config renders now; the doctor's two `install overlay` lines
 check both copies.
 
+
+## Email signature
+
+A draft made through the mail API gets no signature from the mail app.
+With `~/.ea/config/signature.html` in place, every draft ends with it and
+goes out as HTML in the mail app's usual font (Aptos 12pt on Outlook, a
+plain sans-serif on Gmail); a sign-off the model also wrote is dropped,
+and the draft edit box shows only the words above the signature. Without
+the file, drafts stay plain text, as before.
+
+Setup asks for it after your identity; you can skip. To set or change it
+later, put the plain text in a file and run:
+
+```bash
+python3 preprocessor/house_style.py set-signature --file ~/.ea-private/signature.txt
+```
+
+It writes `signature.html` (escaped, one line per line); an empty file
+removes it. Delete the text file after. Two shapes work best: start with
+the closing and your first name alone on the next line ("Best," then
+"Kit"), so a body that signs off the same way is not signed twice; and
+put a `--` line before the contact lines.
 ## Optional features
 
 ### Claude Code connectors
