@@ -78,7 +78,9 @@ solver's `offer` holds them, as many as the kind of meeting calls for
 - `external_soon`, a 1:1 with someone outside the institution in the
   next three working days: every free window in those days.
 - `group`, a broad request to a large group (a committee, a list): up to
-  twelve. The reply goes to the sender only (`--sender-only`).
+  twelve. The reply goes to the sender only (`--sender-only`), and its
+  times are not held: `offer.hold` is false, so pass `--no-hold` to the
+  draft verb or the writer.
 The solver reads the kind from the attendees. Pass `--offer group` when
 one sender asks for times on behalf of many, and `--offer <kind>` when
 the user names one. Write every line in `offer.lines` as it stands, in

@@ -501,6 +501,19 @@ def test_pick_windows_by_kind():
     assert len(se._pick_windows(wins * 3, "group", origin, today)) == 12
 
 
+def test_a_group_offer_is_not_held_and_goes_to_the_sender():
+    info = _two_day_slots()
+    blocked = _blocked_except((36, 48))
+    now = info["origin"] - timedelta(days=1)
+    people = [{"email": f"p{i}@example.org", "type": "internal"} for i in range(3)]
+    group = se._build_offer(info, blocked, {}, people, requested="", earliest=date(2031, 3, 3),
+                            today=date(2031, 3, 2), now=now)
+    assert group["kind"] == "group" and group["hold"] is False and group["reply_to"] == "sender"
+    one = se._build_offer(info, blocked, {}, people[:1], requested="", earliest=date(2031, 3, 3),
+                          today=date(2031, 3, 2), now=now)
+    assert one["kind"] == "standard" and one["hold"] is True and "reply_to" not in one
+
+
 # --------------------------------------------------------------------------
 # Standalone runner (mirrors tests/test_graph_client.py footer style).
 # --------------------------------------------------------------------------
