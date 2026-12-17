@@ -413,6 +413,30 @@ def test_solve_one_pass_cost_breakdown_present_in_each_option():
     assert isinstance(results[0]["cost_breakdown"], dict)
 
 
+def test_later_in_week_counts_from_window_start_not_weekday():
+    """A Friday-to-Monday window prefers the Friday. The cost once came
+    from the calendar weekday (Mon 0, Fri full weight), so the Monday
+    after the weekend outranked the next day and no Friday was offered."""
+    fri, mon = date(2031, 3, 7), date(2031, 3, 10)
+    assert fri.weekday() == 4 and mon.weekday() == 0
+    assert se._later_in_window_cost(fri, fri, mon, 1.0) == 0.0
+    assert se._later_in_window_cost(mon, fri, mon, 1.0) > 0.0
+
+
+def test_later_in_week_full_weight_spans_a_week_or_the_window():
+    """A week of working days reaches the full weight; a two-week window
+    reaches it only at its last working day; weekends do not count."""
+    mon = date(2031, 3, 3)
+    fri = mon + timedelta(days=4)
+    assert se._later_in_window_cost(fri, mon, fri, 0.5) == 0.5
+    next_mon = mon + timedelta(days=7)
+    assert se._later_in_window_cost(next_mon, mon, next_mon, 0.5) == 0.5 * 5 / 5
+    last = mon + timedelta(days=11)
+    assert se._later_in_window_cost(last, mon, last, 0.5) == 0.5
+    assert se._later_in_window_cost(fri, mon, last, 0.5) == 0.5 * 4 / 9
+    assert se._later_in_window_cost(fri, mon, fri, 0.0) == 0.0
+
+
 # --------------------------------------------------------------------------
 # Standalone runner (mirrors tests/test_graph_client.py footer style).
 # --------------------------------------------------------------------------

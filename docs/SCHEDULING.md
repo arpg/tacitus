@@ -265,7 +265,7 @@ of 0 disables the penalty entirely.
 | `preferred_slot_miss` | 2.0 | Outside a stated preference from `--constraints` |
 | `preferred_window_miss` | 1.5 | Outside a preferred window constraint |
 | `clustering` | 1.0 | Far from other meetings (breaks focus blocks) |
-| `later_in_week` | 0.5 | Later days in the search window |
+| `later_in_week` | 0.5 | Later working days in the search window (counted from its first day, not by weekday) |
 | `all_day_hold_tentative` | 2.0 | Days with tentative/hold all-day events |
 | `all_day_unknown` | 1.0 | Days with unclassified all-day events |
 
