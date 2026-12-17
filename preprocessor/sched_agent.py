@@ -264,6 +264,7 @@ READ_TOOLS = {
         "earliest_date": ("--earliest-date", "str", False),
         "latest_date": ("--latest-date", "str", False),
         "num_options": ("--num-options", "int", False),
+        "offer": ("--offer", "str", False),
         "attendees": ("--attendees", "json", True),
         "constraints": ("--constraints", "json", False),
         "ignore_event": ("--ignore-event", "multi", False)}),
@@ -534,8 +535,11 @@ def _str_args(args: dict, keys: tuple[str, ...]) -> list[str]:
     return out
 
 
-def live_write(action: str, args: dict, job: dict, *, runner=None, writer=None) -> tuple[dict, str]:
+def live_write(action: str, args: dict, job: dict, *, runner=None, writer=None,
+               no_hold: bool = False) -> tuple[dict, str]:
     """Run one write tool for real. Returns (observation, command summary).
+    `no_hold` (code's choice, never a model's argument) adds --no-hold to a
+    create-reply: the times it offers are not held once sent.
     The resident runs the draft, hold and decision verbs under the turn's
     run id; a staged event is written to the resident's state directory
     with this thread's routing keys, for the bot's button; a poll fill is
@@ -570,6 +574,8 @@ def live_write(action: str, args: dict, job: dict, *, runner=None, writer=None) 
                     "--body", str(args["body"])]
             if args.get("sender_only"):
                 argv.append("--sender-only")
+            if no_hold:
+                argv.append("--no-hold")
         elif action == "create-draft":
             argv = ["--to", str(args["to"]), "--subject", str(args["subject"]),
                     "--body", str(args["body"])] + _str_args(args, ("cc",))
