@@ -1801,6 +1801,25 @@ def _classify_all_day_event(subject: str, show_as: str = "") -> str:
     return "unknown"
 
 
+def _later_in_window_cost(day: date, earliest: date, latest: date,
+                          weight: float) -> float:
+    """The `later_in_week` cost of a day: it grows with the working days
+    between the start of the search window and `day`, so the soonest
+    working day costs 0. A week of working days is the full weight; a
+    longer window spreads the full weight over its own length.
+
+    The count is from the window start, not the calendar weekday: a
+    window from a Friday to the next Monday prefers the Friday.
+    """
+    if weight <= 0 or day <= earliest:
+        return 0.0
+    offset = sum(1 for i in range((day - earliest).days)
+                 if (earliest + timedelta(days=i)).weekday() < 5)
+    span = sum(1 for i in range((latest - earliest).days + 1)
+               if (earliest + timedelta(days=i)).weekday() < 5)
+    return weight * offset / max(4, span - 1)
+
+
 def _time_to_slot_index(dt: datetime, origin: datetime) -> int:
     """Convert a datetime to a 15-minute slot index relative to origin."""
     delta = (dt - origin).total_seconds()
@@ -2265,13 +2284,14 @@ def _build_candidate_slots(
 
         slot_day_offset = s // 96
 
-        # Later-in-week penalty
+        # Later-in-window penalty: sooner working days cost less
         current_date = earliest_date + timedelta(days=slot_day_offset)
-        weekday = current_date.weekday()  # 0=Mon, 4=Fri
-        if weekday > 0:
+        later = _later_in_window_cost(
+            current_date, earliest_date, latest_date,
+            weights.get("later_in_week", 0.5))
+        if later > 0:
             soft_costs.setdefault(s, {})
-            soft_costs[s]["later_in_week"] = (
-                weights.get("later_in_week", 0.5) * weekday / 4.0)
+            soft_costs[s]["later_in_week"] = later
 
         # Earlier-in-day preference: linear cost from working_start (9 AM)
         # to working_end (5 PM). Default weight 0 = disabled (no time-of-day
