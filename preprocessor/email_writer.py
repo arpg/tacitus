@@ -1367,7 +1367,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the owner's own words allowing a time the draft gate refuses "
                         "(passed on to the draft verb)")
     p.add_argument("--no-hold", action="store_true", dest="no_hold",
-                   help="the owner said the times offered are not to be held once sent")
+                   help="the times offered are not to be held once sent: the owner said so, "
+                        "or the solver's offer says hold: false (a group offer)")
     p.add_argument("--provider", default="outlook", choices=["outlook", "gmail"],
                    help="the mailbox the draft goes in")
     return ap

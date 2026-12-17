@@ -2520,7 +2520,8 @@ OFFER_RULES = {
     "external_soon": "A 1:1 with someone outside, in the next three working "
                      "days: every free window in those days.",
     "group": "A broad request to a large group: up to twelve windows; the "
-             "reply goes to the sender only.",
+             "reply goes to the sender only, and its times are not held "
+             "(--no-hold).",
 }
 OFFER_STANDARD_COUNT = 3
 OFFER_GROUP_COUNT = 12
@@ -2651,8 +2652,11 @@ def _build_offer(slot_info: dict, hard_blocked: set, soft_costs: dict,
             "cost": w["cost"],
         })
     label_options(out, attendees, prefix="w", user_zone=USER_TZ.key)
+    # A group's windows are not held once sent: a dozen holds would close
+    # most of three days to every other offer (the owner's rule).
     offer = {"kind": kind, "rule": OFFER_RULES[kind], "count": len(out),
-             "windows": out, "lines": [w.get("line", "") for w in out]}
+             "windows": out, "lines": [w.get("line", "") for w in out],
+             "hold": kind != "group"}
     if kind == "group":
         offer["reply_to"] = "sender"
     return offer
