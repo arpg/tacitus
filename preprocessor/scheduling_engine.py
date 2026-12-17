@@ -2512,6 +2512,152 @@ def _solve_one_pass(
     return results
 
 
+# How many windows a reply offers, by the kind of meeting. A window is a
+# run of free starts on one day: 9:30 alone and 10:00-11:00 are two.
+OFFER_RULES = {
+    "standard": "A 1:1 with someone you work with: at least three windows, on "
+                "different days when the solver has them.",
+    "external_soon": "A 1:1 with someone outside, in the next three working "
+                     "days: every free window in those days.",
+    "group": "A broad request to a large group: up to twelve windows; the "
+             "reply goes to the sender only.",
+}
+OFFER_STANDARD_COUNT = 3
+OFFER_GROUP_COUNT = 12
+OFFER_SOON_WORKING_DAYS = 3
+OFFER_LEAD_MINUTES = 60
+
+
+def _soon_cutoff(today: date, working_days: int = OFFER_SOON_WORKING_DAYS) -> date:
+    """The last day of the next `working_days` working days after `today`."""
+    d, n = today, 0
+    while n < working_days:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n += 1
+    return d
+
+
+def _offer_kind(requested: str, attendees: list, earliest: date, today: date) -> str:
+    """The offer rule for this request: the one asked for, else read from
+    the attendees: three or more is a group, one person from outside
+    asked about the next three working days is external_soon, anything
+    else is standard."""
+    if requested in OFFER_RULES:
+        return requested
+    people = [a for a in attendees or [] if isinstance(a, dict)]
+    if len(people) >= 3:
+        return "group"
+    if (len(people) == 1 and people[0].get("type") == "external"
+            and earliest <= _soon_cutoff(today)):
+        return "external_soon"
+    return "standard"
+
+
+def _window_slot_ok(costs: dict) -> bool:
+    """A start a window may hold: not on a p1 meeting and not on time held
+    for another open offer (a p2 hold), so an offer of a whole window
+    never takes a 1:1 or a time someone else has."""
+    return not any(str(k).startswith("p1 ") or "Hold:" in str(k) for k in costs)
+
+
+def _free_windows(slot_info: dict, hard_blocked: set, soft_costs: dict,
+                  *, not_before: datetime | None = None) -> list[dict]:
+    """Every run of free starts on one day, as {start_slot, end_slot,
+    best_slot, cost}: end_slot is where the last start's meeting ends,
+    cost the lowest cost of a start in it, best_slot that start."""
+    origin = slot_info["origin"]
+    total = slot_info["total_slots"]
+    dur = slot_info["duration_slots"]
+    free = []
+    for s in range(total - dur + 1):
+        if any((s + d) in hard_blocked for d in range(dur)):
+            continue
+        # Token costs sit on the quarter hours a token covers: check each
+        # one the meeting covers, not only its start.
+        if not all(_window_slot_ok(soft_costs.get(s + d, {})) for d in range(dur)):
+            continue
+        if not_before is not None and _slot_index_to_time(s, origin) < not_before:
+            continue
+        free.append(s)
+    windows, run = [], []
+    for s in free:
+        if run and (s != run[-1] + 1 or s // 96 != run[0] // 96):
+            windows.append(run)
+            run = []
+        run.append(s)
+    if run:
+        windows.append(run)
+    out = []
+    for r in windows:
+        cost = {s: sum(soft_costs.get(s, {}).values()) for s in r}
+        best = min(r, key=lambda s: (cost[s], s))
+        out.append({"start_slot": r[0], "end_slot": r[-1] + dur,
+                    "best_slot": best, "cost": round(cost[best], 3)})
+    return out
+
+
+def _pick_windows(windows: list[dict], kind: str, origin: datetime,
+                  today: date) -> list[dict]:
+    """The windows the offer holds, earliest first."""
+    def day(w):
+        return _slot_index_to_time(w["start_slot"], origin).date()
+    ranked = sorted(windows, key=lambda w: (w["cost"], w["start_slot"]))
+    if kind == "group":
+        chosen = ranked[:OFFER_GROUP_COUNT]
+    elif kind == "external_soon":
+        cutoff = _soon_cutoff(today)
+        chosen = [w for w in windows if day(w) <= cutoff]
+        for w in ranked:
+            if len(chosen) >= OFFER_STANDARD_COUNT:
+                break
+            if w not in chosen:
+                chosen.append(w)
+    else:
+        chosen, days = [], set()
+        for w in ranked:
+            if day(w) not in days:
+                chosen.append(w)
+                days.add(day(w))
+            if len(chosen) >= OFFER_STANDARD_COUNT:
+                break
+        for w in ranked:
+            if len(chosen) >= OFFER_STANDARD_COUNT:
+                break
+            if w not in chosen:
+                chosen.append(w)
+    return sorted(chosen, key=lambda w: w["start_slot"])
+
+
+def _build_offer(slot_info: dict, hard_blocked: set, soft_costs: dict,
+                 attendees: list, *, requested: str, earliest: date,
+                 today: date, now: datetime) -> dict:
+    """The `offer` block of propose-meeting: the rule that applies and the
+    windows a reply offers, each with the line to write."""
+    kind = _offer_kind(requested, attendees, earliest, today)
+    origin = slot_info["origin"]
+    dur = slot_info["duration_slots"]
+    windows = _free_windows(slot_info, hard_blocked, soft_costs,
+                            not_before=now + timedelta(minutes=OFFER_LEAD_MINUTES))
+    picked = _pick_windows(windows, kind, origin, today)
+    out = []
+    for w in picked:
+        start = _slot_index_to_time(w["start_slot"], origin)
+        end = _slot_index_to_time(w["end_slot"], origin)
+        out.append({
+            "start": start.isoformat(), "end": end.isoformat(),
+            "any_part": w["end_slot"] - w["start_slot"] > dur,
+            "best_start": _slot_index_to_time(w["best_slot"], origin).isoformat(),
+            "cost": w["cost"],
+        })
+    label_options(out, attendees, prefix="w", user_zone=USER_TZ.key)
+    offer = {"kind": kind, "rule": OFFER_RULES[kind], "count": len(out),
+             "windows": out, "lines": [w.get("line", "") for w in out]}
+    if kind == "group":
+        offer["reply_to"] = "sender"
+    return offer
+
+
 def _format_solver_result(
     result: dict,
     slot_info: dict,
@@ -2797,6 +2943,14 @@ def cmd_propose_meeting(args):
             organizer_events=organizer_events,
         ))
 
+    # The windows a reply offers, read from the first pass (no movable
+    # meeting is given up for an offer).
+    offer = _build_offer(slot_info, hard_blocked, soft_costs,
+                         spec.get("attendees") or [],
+                         requested=getattr(args, "offer", "") or "",
+                         earliest=earliest, today=today,
+                         now=datetime.now(USER_TZ))
+
     # --- Second pass (relaxation) if the primary returned fewer options
     # than asked. Currently only `movable_1on1` is tried. ---
     conditional_options = []
@@ -2913,6 +3067,9 @@ def cmd_propose_meeting(args):
         "status": "ok" if options else "no_options",
         "options": options,
         "lines": [o["line"] for o in options],
+        # What a reply offers: windows, as many as the kind of meeting
+        # calls for (OFFER_RULES). Write offer.lines; do not trim them.
+        "offer": offer,
         "conditional_options": conditional_options,
         # Calendars that could not be READ this run, and the plain-language
         # consequence. Non-empty => the options are not authoritative.
@@ -3326,6 +3483,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Number of options to return. An open proposal gets separate windows; "
                         "offered times (attendee availability) and a poll reply "
                         f"(--num-options {ENUMERATE_FROM} or more) get every feasible quarter-hour start")
+    p.add_argument("--offer", choices=sorted(OFFER_RULES), default="",
+                   help="The offer rule (the `offer` block): standard (a 1:1, at least three "
+                        "windows), external_soon (a 1:1 from outside in the next three working "
+                        "days: every window), group (a broad request: up to twelve, sender only). "
+                        "Default: read from the attendees")
     p.add_argument("--attendees", required=True,
                    help='JSON array: [{"email":"x@y","name":"X","type":"internal",'
                         '"timezone":"Europe/London","hours":["09:00","17:00"],'

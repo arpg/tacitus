@@ -88,7 +88,7 @@ def test_send_an_invite_shows_where_the_record_carries_the_one_time_they_took():
         it = I.item(_src("confirmation", times), "reply:response-r1")
         assert _ids(it) == [], times                                             # no one time ahead: no invite
         assert it["brief"]["next"] != I.INVITE_NEXT
-        assert "two or three times" not in it["brief"]["next"]                   # a confirmation asks no times
+        assert "times from your calendar" not in it["brief"]["next"]                   # a confirmation asks no times
         assert not any(x.startswith(("They picked", "They offered")) for x in it["brief"]["standing"])
 
 

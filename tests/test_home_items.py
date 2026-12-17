@@ -227,7 +227,7 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
 def test_what_tacitus_would_do_next_is_chosen_from_the_record_never_made_up():
     src = F.sources()
     it = I.item(src, "reply:response-r1")  # they ask to meet, and offered no times
-    assert it["brief"]["next"] == "Draft a reply with two or three times from your calendar."
+    assert it["brief"]["next"] == "Draft a reply with times from your calendar."
     src.rows["response-r1"]["thread_brief"].update(scheduling="proposes-times",
                                                    offered_times=["Mon 10:00", "Tue 14:00"])
     it = I.item(src, "reply:response-r1")

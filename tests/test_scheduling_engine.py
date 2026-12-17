@@ -437,6 +437,70 @@ def test_later_in_week_full_weight_spans_a_week_or_the_window():
     assert se._later_in_window_cost(fri, mon, fri, 0.0) == 0.0
 
 
+def _two_day_slots(duration_slots=2):
+    """Two whole days of quarter-hour slots from a made-up Monday."""
+    origin = datetime(2031, 3, 3, 0, 0, tzinfo=se.USER_TZ)
+    return {"origin": origin, "total_slots": 2 * 96, "duration_slots": duration_slots}
+
+
+def _blocked_except(*free_runs):
+    """Every slot blocked but the [a, b) runs given."""
+    free = set()
+    for a, b in free_runs:
+        free.update(range(a, b))
+    return set(range(2 * 96)) - free
+
+
+def test_free_windows_joins_touching_starts_into_one_window():
+    """9:30 alone and 10:00-11:00 are two windows; a window is the run of
+    free starts, its end where the last start's meeting ends."""
+    info = _two_day_slots()
+    blocked = _blocked_except((38, 40), (40 + 1, 44))  # 9:30-10:00, 10:15-11:00
+    wins = se._free_windows(info, blocked, {})
+    assert [(w["start_slot"], w["end_slot"]) for w in wins] == [(38, 40), (41, 44)]
+
+
+def test_free_windows_skip_p1_and_held_time_and_the_past():
+    info = _two_day_slots()
+    blocked = _blocked_except((36, 48))  # 9:00-12:00
+    costs = {40: {"p1 [auto] A / B": 3.0}, 44: {"p2 [auto] Hold: offered to x@example.org": 0.5}}
+    wins = se._free_windows(info, blocked, costs)
+    # a 30-minute meeting may not cover quarter hour 40 or 44
+    assert [(w["start_slot"], w["end_slot"]) for w in wins] == [(36, 40), (41, 44), (45, 48)]
+    later = info["origin"] + timedelta(hours=10, minutes=15)
+    wins = se._free_windows(info, blocked, costs, not_before=later)
+    assert [(w["start_slot"], w["end_slot"]) for w in wins] == [(41, 44), (45, 48)]
+
+
+def test_offer_kind_reads_the_attendees():
+    today = date(2031, 3, 6)  # a Thursday
+    ext = [{"email": "x@example.org", "type": "external"}]
+    stu = [{"email": "s@example.edu", "type": "internal"}]
+    assert se._soon_cutoff(today) == date(2031, 3, 11)  # Fri, Mon, Tue
+    assert se._offer_kind("", ext, date(2031, 3, 7), today) == "external_soon"
+    assert se._offer_kind("", ext, date(2031, 3, 17), today) == "standard"
+    assert se._offer_kind("", stu, date(2031, 3, 7), today) == "standard"
+    assert se._offer_kind("", stu * 3, date(2031, 3, 7), today) == "group"
+    assert se._offer_kind("group", ext, date(2031, 3, 7), today) == "group"
+
+
+def test_pick_windows_by_kind():
+    """standard: three, one per day first; external_soon: every window in
+    the next three working days; group: up to twelve."""
+    origin = datetime(2031, 3, 3, 0, 0, tzinfo=se.USER_TZ)
+    wins = [{"start_slot": d * 96 + h * 4, "end_slot": d * 96 + h * 4 + 2,
+             "best_slot": d * 96 + h * 4, "cost": c}
+            for d, h, c in [(0, 9, 0.0), (0, 11, 0.0), (0, 14, 0.0), (1, 9, 0.5),
+                            (1, 13, 0.5), (8, 9, 0.0)]]
+    today = date(2031, 3, 2)  # the Sunday before
+    std = se._pick_windows(wins, "standard", origin, today)
+    assert len(std) == 3
+    assert len({w["start_slot"] // 96 for w in std}) == 3
+    soon = se._pick_windows(wins, "external_soon", origin, today)
+    assert len(soon) == 5 and all(w["start_slot"] < 8 * 96 for w in soon)
+    assert len(se._pick_windows(wins * 3, "group", origin, today)) == 12
+
+
 # --------------------------------------------------------------------------
 # Standalone runner (mirrors tests/test_graph_client.py footer style).
 # --------------------------------------------------------------------------
