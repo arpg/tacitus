@@ -2414,6 +2414,25 @@ def _timezone_availability(tz_name: str, earliest_date: date, latest_date: date,
             for day in sorted(by_day) for a, b in by_day[day]]
 
 
+def _covers_cost(label: str) -> bool:
+    """A cost that sits on the time something occupies (a p1 or p2 token,
+    an attendee's tentative event), not on a start's position: a meeting
+    pays it when it covers any quarter hour that carries it."""
+    return label == "attendee_tentative" or _is_token_event(label)
+
+
+def _start_costs(soft_costs: dict, s: int, duration_slots: int) -> dict:
+    """The costs of a meeting that starts at quarter hour `s`: the start's
+    own, and each occupancy cost of a later quarter hour it covers (per
+    label the highest, so an hour on one p2 band is charged once)."""
+    out = dict(soft_costs.get(s, {}))
+    for d in range(1, duration_slots):
+        for k, v in soft_costs.get(s + d, {}).items():
+            if _covers_cost(k) and v > out.get(k, 0.0):
+                out[k] = v
+    return out
+
+
 def _solve_one_pass(
     slot_info: dict,
     hard_blocked: set,
@@ -2475,7 +2494,7 @@ def _solve_one_pass(
         SCALE = 1000
         objective_terms = []
         for s in candidates:
-            costs = soft_costs.get(s, {})
+            costs = _start_costs(soft_costs, s, duration_slots)
             total_cost_scaled = int(sum(costs.values()) * SCALE)
             if total_cost_scaled > 0:
                 objective_terms.append(slot_vars[s] * total_cost_scaled)
@@ -2491,7 +2510,7 @@ def _solve_one_pass(
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             for s in candidates:
                 if solver.value(slot_vars[s]) == 1:
-                    cost_breakdown = soft_costs.get(s, {})
+                    cost_breakdown = _start_costs(soft_costs, s, duration_slots)
                     total_cost = sum(cost_breakdown.values())
                     results.append({
                         "slot_index": s,
@@ -2591,7 +2610,7 @@ def _free_windows(slot_info: dict, hard_blocked: set, soft_costs: dict,
         windows.append(run)
     out = []
     for r in windows:
-        cost = {s: sum(soft_costs.get(s, {}).values()) for s in r}
+        cost = {s: sum(_start_costs(soft_costs, s, dur).values()) for s in r}
         best = min(r, key=lambda s: (cost[s], s))
         out.append({"start_slot": r[0], "end_slot": r[-1] + dur,
                     "best_slot": best, "cost": round(cost[best], 3)})
@@ -2848,7 +2867,7 @@ def _build_excluded(slot_info: dict, hard_blocked: set, soft_costs: dict,
             continue
         if any((s + d) in hard_blocked for d in range(duration_slots)):
             continue
-        tok_costs = {k: v for k, v in soft_costs.get(s, {}).items()
+        tok_costs = {k: v for k, v in _start_costs(soft_costs, s, duration_slots).items()
                      if _is_token_event(k) and v > 0}
         if tok_costs:
             demoted.append((sum(tok_costs.values()), s, tok_costs))
