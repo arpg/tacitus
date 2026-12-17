@@ -270,7 +270,7 @@ NOTE_BUSY = f"{_brand.assistant()} is still working on your last note. Wait for 
 # row of the opened item, so no row holds more than three buttons.
 TIMES = {"id": "times", "label": "Reply with times", "style": "primary"}
 INVITE = {"id": "invite", "label": "Send an invite", "style": "primary"}
-TAPS = {"times": "Reply with two or three times.", "invite": "Send an invite for the time they picked."}
+TAPS = {"times": "Reply with times that work.", "invite": "Send an invite for the time they picked."}
 # The thread record's kinds of a meeting the other side asks for: a
 # request, times they offer, a move. "confirmation" with one dated time is
 # the time agreed (agreed_time).
@@ -949,7 +949,7 @@ def _next(f: Found, src=None) -> str:
             return INVITE_NEXT if src is not None and agreed_time(thread, src) else \
                 "Draft a short reply for you to check. Nothing goes out without your Send."
         if sched not in ("", "none"):
-            return "Draft a reply with two or three times from your calendar."
+            return "Draft a reply with times from your calendar."
         return "Draft a short reply for you to check. Nothing goes out without your Send."
     if kind == "proposal":
         return "Close it once you say it is done."
