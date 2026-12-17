@@ -514,6 +514,23 @@ def test_a_group_offer_is_not_held_and_goes_to_the_sender():
     assert one["kind"] == "standard" and one["hold"] is True and "reply_to" not in one
 
 
+def test_a_meeting_pays_the_token_cost_of_every_quarter_hour_it_covers():
+    """A 30-minute start 15 minutes before a p2 hold overlaps it, so it
+    carries the hold's cost; an hour on one p2 band is charged once; a
+    start-position cost on a later quarter hour is not added."""
+    slot_info = _slot_info(hours_span=2, duration_minutes=30)
+    soft = {41: {"p2 [auto] Hold: offered to x@example.org": 0.5}, 42: {"later_in_week": 9.0}}
+    assert se._start_costs(soft, 40, 2) == {"p2 [auto] Hold: offered to x@example.org": 0.5}
+    assert se._start_costs(soft, 39, 2) == {}
+    band = {s: {"p2 Prefer mornings": 0.5} for s in range(4)}
+    assert se._start_costs(band, 0, 4) == {"p2 Prefer mornings": 0.5}
+    soft = {1: {"p2 x": 0.5}}
+    results = se._solve_one_pass(slot_info=slot_info, hard_blocked=set(), soft_costs=soft,
+                                 excluded=set(), num_options=slot_info["total_slots"])
+    by_start = {r["slot_index"]: r["cost"] for r in results}
+    assert by_start[0] == 0.5 and by_start[1] == 0.5 and by_start[2] == 0.0
+
+
 # --------------------------------------------------------------------------
 # Standalone runner (mirrors tests/test_graph_client.py footer style).
 # --------------------------------------------------------------------------
