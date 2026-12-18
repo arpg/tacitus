@@ -192,6 +192,21 @@ def test_exchange_anchors_the_mirror_for_cross_calendar_duplicates():
 # Outlook rule + recurrence translation
 # ---------------------------------------------------------------------------
 
+def test_an_accepted_invite_from_someone_else_qualifies_though_it_shows_as_free():
+    """An organizer's calendar can send its invite as Free (Google's "Show
+    as: Available"), and Outlook keeps it on acceptance: the user's
+    acceptance commits the time. The user's own free events stay out."""
+    assert cr.qualifies_outlook(_view_item(show_as="free", my_response="accepted"))
+    assert not cr.qualifies_outlook(_view_item(show_as="free", my_response="organizer"))
+    assert not cr.qualifies_outlook(_view_item(show_as="free", my_response="notResponded"))
+    assert not cr.qualifies_outlook(_view_item(show_as="free", my_response="tentativelyAccepted"))
+    me = {"email": "jo.ambrose4@example.com", "self": True, "responseStatus": "accepted"}
+    invited = _instance(transparency="transparent", organizer={"email": "pat@example.org"}, attendees=[me])
+    assert cr.qualifies_as_protected(invited)
+    assert not cr.qualifies_as_protected(dict(invited, attendees=[dict(me, responseStatus="needsAction")]))
+    assert not cr.qualifies_as_protected(dict(invited, organizer={"email": me["email"], "self": True}))
+
+
 def test_qualifies_outlook():
     assert cr.qualifies_outlook(_view_item()) is True
     assert cr.qualifies_outlook(_view_item(att=9)), \
