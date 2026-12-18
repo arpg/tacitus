@@ -71,7 +71,7 @@ def test_reply_with_times_shows_where_the_thread_asks_to_meet():
     for sched in ("request", "proposes-times", "reschedule"):
         it = I.item(_src(sched, [_iso(2)] if sched == "proposes-times" else []), "reply:response-r1")
         assert _ids(it) == ["times"], sched
-        assert T.acts(it) == ["later", "not_needed"]                             # the row keeps no turn
+        assert T.acts(it) == ["done", "later", "not_needed"]                             # the row keeps no turn
         assert it["choices"][0] == {"id": "times", "label": "Reply with times", "style": "primary"}
     for sched in ("none", "poll", "cancellation", "booking-link"):
         assert _ids(I.item(_src(sched), "reply:response-r1")) == [], sched

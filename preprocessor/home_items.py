@@ -1411,16 +1411,18 @@ def _choices(f: Found, src) -> list[dict]:
         if kind == "item":
             waits = _ledger().is_waiting(f.row or {})
             return ([dict(DONE), later_choice(today)] + ([] if waits else [dict(WAITING)]) + taps) if acts else []
-        return ([later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else []) + taps) \
-            if acts else []
+        # Done: he answered it himself, where Tacitus did not see
+        return ([dict(DONE), later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else [])
+                + taps) if acts else []
     if kind == "reply":
-        return [dict(DRAFT), dict(SAY)] + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
+        return [dict(DRAFT), dict(SAY)] + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) \
+            + [dict(ASK)]
     if kind == "question":  # always the reply queue's decision
         picks = _picks(f)
         out = [{"id": f"answer:{i + 1}", "label": text} for i, text in enumerate(picks)]
         out.append({"id": "answer", "label": "Other answer" if picks else "Answer", "input": "text",
                     **({} if picks else {"style": "primary"})})
-        return out + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
+        return out + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
     out = [dict(START)]
     if acts:
         waits = _ledger().is_waiting(f.row or {})

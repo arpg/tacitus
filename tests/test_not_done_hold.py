@@ -357,7 +357,7 @@ def test_a_held_item_unfolds_in_place_with_its_choices_and_what_brings_it_back()
     # no mail thread and no date: only the owner brings it back
     assert it["brief"]["standing"][:2] == ["You set it aside yesterday.", "It comes back in a week."]
     reply = I.item(src, "reply:response-r1")
-    assert reply["kind"] == "reply" and [c["id"] for c in reply["acts"]] == ["later", "not_needed"]
+    assert reply["kind"] == "reply" and [c["id"] for c in reply["acts"]] == ["done", "later", "not_needed"]
     day = (datetime.fromtimestamp(src.now, F.ZONE).date() - timedelta(days=3)).strftime("%A")
     assert reply["brief"]["standing"][:2] == [f"You set it aside on {day}.", "It comes back in a week, or sooner if new mail arrives."]
     for line in it["brief"]["standing"] + reply["brief"]["standing"]:
