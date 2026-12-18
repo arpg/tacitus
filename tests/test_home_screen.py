@@ -169,6 +169,29 @@ def test_his_own_later_stays_off_the_list_until_its_hold_ends():
     assert [x["title"] for x in p["held"]] == ["Needs response: Data access form"]  # made from its row alone
 
 
+def test_a_row_snoozed_with_later_stays_off_today_until_its_date():
+    """Later writes status snoozed and a snooze date to the ledger; the
+    briefing's ranking was made before, so Today reads the live row. A
+    snoozed "Looks done" proposal waits too. On its date it is back."""
+    src = F.sources()
+    titles = [x["title"] for x in H.build(src)["left"]]
+    assert "Send the slides to the committee" in titles
+    later = (F.fixture_day() + timedelta(days=3)).isoformat()
+    src.rows["task-s2"] = dict(src.rows.get("task-s2") or {"id": "task-s2", "type": "task"},
+                               status="snoozed", snooze_until=later)
+    titles = [x["title"] for x in H.build(src)["left"]]
+    assert "Send the slides to the committee" not in titles
+    src.rows["deadline-w1"] = dict(src.rows.get("deadline-w1") or {"id": "deadline-w1", "type": "deadline"},
+                                   status="snoozed", snooze_until=later,
+                                   close_proposal={"at": "2026-01-01T00:00:00Z", "why": "sent"})
+    refs = [x["ref"] for x in H.build(src)["left"]]
+    assert "proposal:deadline-w1" not in refs and "item:deadline-w1" not in refs
+    # the date comes: the row is back
+    src.rows["task-s2"]["snooze_until"] = F.fixture_day().isoformat()
+    titles = [x["title"] for x in H.build(src)["left"]]
+    assert "Send the slides to the committee" in titles
+
+
 @pytest.mark.parametrize("state", ["evening", "travel", "vacation"])
 def test_nothing_is_held_back_by_the_hour_a_trip_or_a_vacation(state):
     """After work, on a trip and on a vacation the list is the day's one
