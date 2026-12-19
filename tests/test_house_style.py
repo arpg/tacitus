@@ -375,6 +375,10 @@ def test_the_signature_comes_only_from_the_owner_private_file():
         (config / name).unlink()
 
 
+def test_the_forward_header_is_gmails():
+    assert hs.FORWARD_MARKER == gm.FORWARD_MARKER
+
+
 def test_house_style_names_no_path_in_the_resident_tree():
     src = (ROOT / "preprocessor" / "house_style.py").read_text()
     code = re.sub(r'"""(?s:.*?)"""', "", src)
@@ -620,6 +624,8 @@ def test_outlook_signature_once_after_create_update_edit_and_a_second_edit():
                 text = fake.text()
                 assert text.count(MARK) == 1 and text.count("A line of the owner's own") == 1
                 assert ("Can you come?" in text) == reply
+                # the quote head the card kept in view is not saved again
+                assert text.count("From:") == (1 if reply else 0), text
                 # the dash backstop writes the HTML new part back as it read it
                 content = fake.msg["body"]["content"]
                 cut = gc._split_quoted_thread(content)
@@ -650,6 +656,7 @@ def test_gmail_signature_once_after_create_update_edit_and_a_second_edit():
             _save_gmail(hs.editable_text(_card_read("gmail")["body"]))
             plain = box.parts()[1]["text/plain"]
             assert plain.count(MARK) == 1 and plain.count("A line of the owner's own") == 1
+            assert plain.count("wrote:") == 1, plain
             assert plain.endswith(QUOTE)
 
 
