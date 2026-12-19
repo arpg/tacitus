@@ -1,0 +1,1 @@
++5  Esc outside a field goes back to Chat from any other conversation or place
