@@ -191,6 +191,21 @@ on his card; list it on the same line. A row that repeats another open
 row on its thread closes with `close --duplicate-of <id>`; a repeat on
 another thread is a proposal.
 
+**Repeats across the whole open ledger.** Once per run, also compare
+every open row with every other open row, not only today's new items.
+Two rows are one item when they ask the same thing of the user about the
+same person, document, event, award number or deadline: a task added in
+chat and the email row about it, a reminder and the original request,
+two threads about one registration. Keep the row he can act on: the one
+with an email thread (a reply closes it), else the one with a deadline,
+else the older one. Fold the other into it:
+`close --id <repeat> --duplicate-of <kept> --note "<why, a few words>"`.
+On a shared thread it closes at once; on another thread it waits on his
+card as a proposal. List each on the "Looks done?" line as "repeat of
+#<num>". Not repeats: one person's two requests to two places, two
+people's weekly updates, two meetings with one person. When unsure,
+leave both.
+
 When in doubt (truly ambiguous — could be ack, could be a follow-up
 ask), DO surface the item and let the user decide. The bar for a
 proposal is "I would be embarrassed to draft a reply asking about this
