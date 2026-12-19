@@ -1538,8 +1538,8 @@ inject the matching rules into each skill.
 the stale-thread threshold, the writing-style window.
 **`group-senders.json`**: group lists for noisy-thread detection.
 **`deadline-senders.json`**: sender domain to deadline category.
-**`signature.html`** (optional): the signature every draft ends with
-(see "Email signature" below).
+Your email signature is not here: it is owner-private, in
+`~/.ea-private/signature.txt` (see "Email signature" below).
 **`vip_senders.txt`**: one address per line; new mail from these people
 is a priority alert (`priority_alerts.mode` in `ea-config.json`).
 **`list-digests.json`**: the mailing lists the list-digest agent triages
@@ -1725,24 +1725,39 @@ check both copies.
 ## Email signature
 
 A draft made through the mail API gets no signature from the mail app.
-With `~/.ea/config/signature.html` in place, every draft ends with it and
-goes out as HTML in the mail app's usual font (Aptos 12pt on Outlook, a
-plain sans-serif on Gmail); a sign-off the model also wrote is dropped,
-and the draft edit box shows only the words above the signature. Without
-the file, drafts stay plain text, as before.
+With a signature set, every draft ends with it: under the draft's text and
+its closing, above the quoted thread or the forwarded messages, in the mail
+app's usual font (Aptos 12pt on Outlook, a plain sans-serif on Gmail).
+Without one, drafts stay exactly as they were.
 
 Setup asks for it after your identity; you can skip. To set or change it
-later, put the plain text in a file and run:
+later, put the plain text in a file and run, as yourself at a terminal:
 
 ```bash
-python3 preprocessor/house_style.py set-signature --file ~/.ea-private/signature.txt
+python3 preprocessor/house_style.py set-signature --file ~/signature-draft.txt
 ```
 
-It writes `signature.html` (escaped, one line per line); an empty file
-removes it. Delete the text file after. Two shapes work best: start with
-the closing and your first name alone on the next line ("Best," then
-"Kit"), so a body that signs off the same way is not signed twice; and
-put a `--` line before the contact lines.
+It checks the text and saves it as `~/.ea-private/signature.txt` (mode
+600), where only you can write; an empty file removes it. Delete your
+draft file after. `house_style.py show` prints the signature in use.
+
+- **Plain text only.** No HTML: every character shows as typed, so a
+  signature carries no link, image or formatting (your mail app may still
+  show an address in it as a link). At most 10 lines of 120 characters.
+- **No closing.** The writer picks your closing for each person ("Best,"
+  then your first name, or "Thanks,"), so the signature holds only the
+  lines under it: your full name, title, contact lines. If the text has a
+  line that is only `--`, the lines above it are taken as a closing and
+  left out.
+- **No dashes your writing rules forbid**: no em dash, no en dash, no
+  `--` inside a line (the pre-send check would stop every draft).
+- **The Edit box on a Send card** shows your text without the signature;
+  Save puts it back once.
+
+The assistant cannot change the signature: it is read only from your
+private folder, and only by the parts that run as you (docs/SECURITY.md,
+"Owner trust rules").
+
 ## Optional features
 
 ### Claude Code connectors
