@@ -32,6 +32,7 @@ def test_the_flag_is_written_from_the_root_directory(tmp_path):
     (fake / "sudo").chmod(0o755)
     config = tmp_path / "ea-config.json"
     config.write_text(json.dumps({"profile": "assistant"}))
+    config.chmod(0o640)
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     script = f'{_set_flag_source()}\ncd "{checkout}" && CONFIG="{config}" && set_flag true\n'
@@ -41,6 +42,7 @@ def test_the_flag_is_written_from_the_root_directory(tmp_path):
     assert log.read_text().strip() == "/"
     assert json.loads(config.read_text())["mail_mediation"] == {"enabled": True}
     assert json.loads(config.read_text())["profile"] == "assistant"
+    assert config.stat().st_mode & 0o777 == 0o640, "the rewrite keeps the file's mode"
 
 
 def test_a_flag_that_was_not_written_stops_the_enable_step():
