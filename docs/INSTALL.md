@@ -35,6 +35,8 @@ Start the IT request first. Everything else fits in one sitting.
 Python 3.10 to 3.14 must be on the machine. On macOS use Homebrew's
 Python; Apple's `/usr/bin/python3` is 3.9. `install.sh` checks this and
 names the command that installs what is missing.
+[install-macos.md](install-macos.md) is the Mac path one step at a time,
+with what each step shows and what to do when it shows something else.
 
 ## 2. Choose a mode
 

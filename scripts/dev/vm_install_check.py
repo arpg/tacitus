@@ -477,7 +477,10 @@ def _clean(text: str) -> str:
 
 
 def _tail(text: str, n: int = TAIL_LINES) -> str:
-    lines = [ln.rstrip() for ln in _clean(text).splitlines() if ln.strip()]
+    """The last lines worth reading: no escapes, no spinner frames, and a
+    sign-in link (one-time, of no use to a reader) shown as <sign-in link>."""
+    text = re.sub(r"https://\S*oauth\S*", "<sign-in link>", _clean(text))
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip() and len(ln.strip()) > 1]
     return "\n".join(lines[-n:])
 
 
@@ -561,7 +564,8 @@ def step_fetch(run: Run, step: Step):
     r = run.sh(cmd, step.timeout)
     if r.rc != 0:
         return "fail", note, r, cmd
-    run.data["commit"] = r.out.strip().splitlines()[-1][:80] if r.out.strip() else ""
+    last = r.out.strip().splitlines()[-1] if r.out.strip() else ""
+    run.data["commit"] = last if len(last) <= 72 else last[:72].rsplit(" ", 1)[0] + " ..."
     return "pass", note, r, cmd
 
 
