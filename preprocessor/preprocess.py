@@ -124,7 +124,9 @@ def _str_map(data, path: Path) -> dict:
 
 def load_seen_messages() -> set:
     data = _read_state_json(SEEN_MESSAGES_FILE)
-    if data is None:
+    # An empty object is the empty set: scripts/install/setup.sh seeded this
+    # file as {} on installs made before it wrote [].
+    if data is None or data == {}:
         return set()
     if not isinstance(data, list):
         raise ValueError(f"{SEEN_MESSAGES_FILE}: expected a JSON list")
