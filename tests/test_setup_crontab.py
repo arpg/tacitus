@@ -341,16 +341,17 @@ def test_a_rerun_keeps_the_seen_sets(tmp_path):
     """Step 6 wrote `{}` over state/seen-messages.json and
     seen-conversations.json on every run, so the re-run an upgrade asks
     for made the next intake read every recent message as new
-    (2026-11-09). The files start empty once; a re-run keeps them."""
+    (2026-11-09). The files start empty once, each in the shape its reader
+    takes (a list of ids, a map of conversations); a re-run keeps them."""
     live = _live_tree(tmp_path)
     _, home, _ = _run_setup(tmp_path, live)
     state = home / ".ea" / "state"
-    assert json.loads((state / "seen-messages.json").read_text()) == {}
+    assert json.loads((state / "seen-messages.json").read_text()) == []
     assert json.loads((state / "seen-conversations.json").read_text()) == {}
-    (state / "seen-messages.json").write_text('{"m1": 1}')
+    (state / "seen-messages.json").write_text('["m1"]')
     (state / "seen-conversations.json").write_text('{"c1": 1}')
     _run_setup(tmp_path, live)
-    assert json.loads((state / "seen-messages.json").read_text()) == {"m1": 1}
+    assert json.loads((state / "seen-messages.json").read_text()) == ["m1"]
     assert json.loads((state / "seen-conversations.json").read_text()) == {"c1": 1}
 
 

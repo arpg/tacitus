@@ -155,7 +155,7 @@ mm["enabled"] = val
 cfg["mail_mediation"] = mm
 tmp = path + ".tmp"
 open(tmp, "w").write(json.dumps(cfg, indent=2))
-try: os.chmod(tmp, os.stat(path).st_mode & 0o777)   # keep the file's mode (0640)
+try: os.chmod(tmp, os.stat(path).st_mode & 0o777)   # keep the config file's own mode
 except OSError: pass
 os.replace(tmp, path)
 print("  mail_mediation.enabled =", val)

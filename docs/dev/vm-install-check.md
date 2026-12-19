@@ -98,7 +98,8 @@ read a service, the files the root step owns and what `--reset` removes.
 A new system is a row in `TARGETS` (and a family when its tools differ).
 The Linux targets are covered only by `tests/test_vm_install_check.py`,
 which runs every step against a scripted Ubuntu machine. A run against a
-Linux virtual machine is still to do.
+Linux virtual machine is still to do (#779), and so is a scheduled run
+against the test Mac (#778).
 
 ## The reports
 
