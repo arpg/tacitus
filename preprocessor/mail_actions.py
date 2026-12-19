@@ -206,8 +206,9 @@ def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
 OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
                      "draft to name a time that is taken on his calendar (for someone outside "
                      "the institution, a p0 or p1 meeting or one he set up). Never your own words.")
-NO_HOLD_HELP = ("The owner said the times this draft offers are not to be held on his "
-                "calendar once it is sent.")
+NO_HOLD_HELP = ("The times this draft offers are not to be held on the owner's calendar "
+                "once it is sent: he said so, or the solver's offer says `hold: false` "
+                "(a group offer).")
 NO_BODY_HELP = ("A new message with no text, when the owner asks for a file sent that way. "
                 "Add the file with attach-file: the send refuses the draft while it has none.")
 
@@ -732,7 +733,8 @@ def cmd_read_attachment(args) -> int:
     drop = _attachment_reads.drop_base(doc_text.EA_DIR) / uuid.uuid4().hex
     path = drop / _drop_name(row.get("name") or "")
     try:
-        drop.mkdir(mode=0o700, parents=True)
+        drop.mkdir(parents=True)
+        os.chmod(drop, _attachment_reads.DROP_MODE)  # the mediator writes here (attachment_reads)
         rc, data = _tool_call(script, ["download-attachment", "--message-id", args.message_id,
                                        *pick, "--output", str(path)])
         if rc or (isinstance(data, dict) and data.get("error")) or not path.is_file():

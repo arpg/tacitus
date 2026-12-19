@@ -470,7 +470,7 @@ CATALOGUE: list[Tip] = [
     Tip("meeting-time",
         "I can find a meeting time that works for you.",
         "Find 30 minutes with Alex next week.",
-        "I check your calendar and write the email with two or three times for you to approve.",
+        "I check your calendar and write the email with the times that work, for you to approve.",
         uses=lambda u: u.said("meeting") or "event" in u.web()["card_kinds"]),
     Tip("poll",
         "I can fill in a scheduling poll from an email.",

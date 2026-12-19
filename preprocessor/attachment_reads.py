@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 READ_DROP = "attachment-reads"
+DROP_MODE = 0o2770
 CALL_TIMEOUT_S = 180
 # The verbs graph_actions.py runs here, in the caller's process, before
 # its mail client module loads (no forward to the mediator).
@@ -106,12 +107,15 @@ def drop_base(ea_dir: Path | None = None) -> Path:
 
 @contextmanager
 def drop_folder():
-    """A folder of this read's own under READ_DROP (0700), removed when
+    """A folder of this read's own under READ_DROP (2770), removed when
     the read ends, whatever the outcome."""
     import resident_io
     drop = drop_base() / uuid.uuid4().hex
     try:
-        if not resident_io.make_dir(drop, 0o700):
+        # The mediator writes the file here as the owner, a member of the
+        # group: at 0700 it could not see in and refused every read as
+        # "outside ea-bot dirs" (2026-12-16). Others still get nothing.
+        if not resident_io.make_dir(drop, DROP_MODE):
             raise OSError(f"could not make {drop.name} under {READ_DROP}")
         yield drop
     finally:

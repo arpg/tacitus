@@ -270,7 +270,7 @@ NOTE_BUSY = f"{_brand.assistant()} is still working on your last note. Wait for 
 # row of the opened item, so no row holds more than three buttons.
 TIMES = {"id": "times", "label": "Reply with times", "style": "primary"}
 INVITE = {"id": "invite", "label": "Send an invite", "style": "primary"}
-TAPS = {"times": "Reply with two or three times.", "invite": "Send an invite for the time they picked."}
+TAPS = {"times": "Reply with times that work.", "invite": "Send an invite for the time they picked."}
 # The thread record's kinds of a meeting the other side asks for: a
 # request, times they offer, a move. "confirmation" with one dated time is
 # the time agreed (agreed_time).
@@ -949,7 +949,7 @@ def _next(f: Found, src=None) -> str:
             return INVITE_NEXT if src is not None and agreed_time(thread, src) else \
                 "Draft a short reply for you to check. Nothing goes out without your Send."
         if sched not in ("", "none"):
-            return "Draft a reply with two or three times from your calendar."
+            return "Draft a reply with times from your calendar."
         return "Draft a short reply for you to check. Nothing goes out without your Send."
     if kind == "proposal":
         return "Close it once you say it is done."
@@ -1411,16 +1411,18 @@ def _choices(f: Found, src) -> list[dict]:
         if kind == "item":
             waits = _ledger().is_waiting(f.row or {})
             return ([dict(DONE), later_choice(today)] + ([] if waits else [dict(WAITING)]) + taps) if acts else []
-        return ([later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else []) + taps) \
-            if acts else []
+        # Done: he answered it himself, where Tacitus did not see
+        return ([dict(DONE), later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else [])
+                + taps) if acts else []
     if kind == "reply":
-        return [dict(DRAFT), dict(SAY)] + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
+        return [dict(DRAFT), dict(SAY)] + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) \
+            + [dict(ASK)]
     if kind == "question":  # always the reply queue's decision
         picks = _picks(f)
         out = [{"id": f"answer:{i + 1}", "label": text} for i, text in enumerate(picks)]
         out.append({"id": "answer", "label": "Other answer" if picks else "Answer", "input": "text",
                     **({} if picks else {"style": "primary"})})
-        return out + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
+        return out + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
     out = [dict(START)]
     if acts:
         waits = _ledger().is_waiting(f.row or {})

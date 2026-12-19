@@ -516,7 +516,7 @@ def test_build_prompt_carries_rules_tools_and_task(monkeypatch):
     msgs, tz = sa.build_prompt({"task_block": "Find time with Bo", "lane": "proactive"})
     system = msgs[0]["content"]
     assert "Scheduling Agent" in system and "SCHEDULING RULES" in system
-    assert "- propose-meeting (duration?, days_ahead?, earliest_date?, latest_date?, num_options?, attendees" in system
+    assert "- propose-meeting (duration?, days_ahead?, earliest_date?, latest_date?, num_options?, offer?, attendees" in system
     assert "## User rules (scopes: scheduling)" in system
     assert msgs[1]["content"].endswith("Find time with Bo") and "proactive" in msgs[1]["content"]
     assert str(tz) == "America/Denver"

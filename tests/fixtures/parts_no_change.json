@@ -1468,6 +1468,10 @@
      "label": "Draft with my words"
     },
     {
+     "id": "done",
+     "label": "Done"
+    },
+    {
      "id": "later",
      "input": "later",
      "label": "Later",
@@ -1535,6 +1539,10 @@
      "id": "say",
      "input": "text",
      "label": "Draft with my words"
+    },
+    {
+     "id": "done",
+     "label": "Done"
     },
     {
      "id": "later",

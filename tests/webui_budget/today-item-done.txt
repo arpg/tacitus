@@ -1,0 +1,1 @@
++9  the open item draws its row's buttons (Done, Later, ...) itself, so an item opened from Today on a phone, where the tray closes, still has Done

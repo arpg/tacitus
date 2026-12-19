@@ -152,7 +152,7 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
                                              "This needs a form filled in, not just a reply. Ask Tacitus to start it."])
     expect(brief.locator("li")).to_have_text(["You last wrote on it 5 days ago."])
     choices = block.locator(".h-choices button")
-    expect(choices).to_have_text(["Draft", "Draft with my words", "Later", "No reply needed", "Not mine", "Ask"])
+    expect(choices).to_have_text(["Draft", "Draft with my words", "Done", "Later", "No reply needed", "Not mine", "Ask"])
     expect(block.locator(".h-choices [role='group']")).to_have_attribute("aria-label", "Next step")
     expect(block.locator(".h-links button")).to_have_count(0)  # its Ask is the last choice, the card's one
     expect(block.locator(".h-deeper .req-busy")).to_have_text(BUSY)
@@ -270,7 +270,7 @@ def test_a_decision_is_answered_with_the_decision_control_of_action_requests(app
     picks, field, go = card.locator(".answer-pick"), card.locator(".answer-ctl input"), card.locator(".answer-ctl .btn.primary")
     expect(picks).to_have_text(["Yes, I can sign it", "No, ask the lab manager"])
     expect(go).to_be_hidden()  # with quick answers, the one filled button is for typed words
-    expect(card.locator(".answer-more .btn")).to_have_text(["Later", "No reply needed", "Not mine", "Ask"])  # as in Action requests, and Ask
+    expect(card.locator(".answer-more .btn")).to_have_text(["Done", "Later", "No reply needed", "Not mine", "Ask"])  # as in Action requests, and Ask
     expect(card.locator(".answer-q")).to_have_count(0)  # the quick briefing above says what it is
     card.get_by_role("button", name="Later").click()
     expect(q.locator(".h-in button").first).to_have_text("Tomorrow")
@@ -494,7 +494,7 @@ def test_a_failed_or_capped_deeper_briefing_says_so_and_leaves_the_rest(app):
     stub.deepers[capped] = {"state": "unavailable", "note": W.D().NOTE_CAP.format(n=40)}
     reply = opened(page, capped)
     expect(reply.locator(".h-deeper")).to_have_text("You reached today's limit of 40 deeper briefings. They start again tomorrow.")
-    expect(reply.locator(".h-choices button")).to_have_count(6)
+    expect(reply.locator(".h-choices button")).to_have_count(7)
     wait_for(lambda: stub.item_gets.count(capped) == 1)
     settled(page)
     wait_for(lambda: stub.deeper_posts, equals=[ref, ref])

@@ -216,7 +216,7 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
         "It has waited 4 days for your reply.", "You last wrote on it 5 days ago."]
     # signing a form is work, not only a reply (mail_completion, the form the ask names)
     assert it["brief"]["next"] == "This needs a form filled in, not just a reply. Ask Tacitus to start it."
-    assert ids(it) == ["draft", "say", "later", "not_needed", "not_mine", "start"]
+    assert ids(it) == ["draft", "say", "done", "later", "not_needed", "not_mine", "start"]
     assert next(c for c in it["choices"] if c["id"] == "say")["input"] == "text"
     assert "ask" not in it   # its Ask is a choice, the card's one
     assert it["deeper"] == {"state": "unavailable"}
@@ -227,7 +227,7 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
 def test_what_tacitus_would_do_next_is_chosen_from_the_record_never_made_up():
     src = F.sources()
     it = I.item(src, "reply:response-r1")  # they ask to meet, and offered no times
-    assert it["brief"]["next"] == "Draft a reply with two or three times from your calendar."
+    assert it["brief"]["next"] == "Draft a reply with times from your calendar."
     src.rows["response-r1"]["thread_brief"].update(scheduling="proposes-times",
                                                    offered_times=["Mon 10:00", "Tue 14:00"])
     it = I.item(src, "reply:response-r1")
@@ -278,12 +278,12 @@ def test_a_decision_shows_the_answers_the_replies_card_offers():
     src = decision_sources()
     it = I.item(src, "reply:response-r2")
     assert it["kind"] == "question" and it["title"] == "Do you sign it as the lab's lead?"
-    assert ids(it) == ["answer:1", "answer:2", "answer", "later", "not_needed", "not_mine", "start"]
+    assert ids(it) == ["answer:1", "answer:2", "answer", "done", "later", "not_needed", "not_mine", "start"]
     assert [c["label"] for c in it["choices"][:3]] == ["Yes, I can join", "No, not this term", "Other answer"]
     assert it["brief"]["what"] == 'Tacitus needs your answer before it writes to Alex Kim about "Data access form".'
     assert it["brief"]["next"] == "Once you answer, Tacitus writes the reply. You check it before it goes."
     src = decision_sources(choices=())  # a question with no answers to pick: Answer
-    assert ids(I.item(src, "reply:response-r2")) == ["answer", "later", "not_needed", "not_mine", "start"]
+    assert ids(I.item(src, "reply:response-r2")) == ["answer", "done", "later", "not_needed", "not_mine", "start"]
 
 
 def test_a_request_opens_with_its_card_in_place_and_carries_no_token():
@@ -519,6 +519,13 @@ def test_not_done_yet_reopens_a_row_closed_today(monkeypatch):
 
 # ── the choices that wait for an undo ───────────────────────────────
 
+def test_done_on_a_reply_closes_its_row_as_handled():
+    """A reply he answered himself, where Tacitus did not see: Done
+    closes the row, as a to-do's Done does."""
+    it = I.item(F.sources(), "reply:response-r2")
+    assert "done" in ids(it)
+
+
 def test_done_acts_at_once_waits_for_undo_then_closes_as_the_web_chats_mark_done(monkeypatch):
     led = Ledger(monkeypatch)
     fe, h, _bot, clock = home()
@@ -698,7 +705,7 @@ def test_a_refreshed_record_with_the_same_facts_keeps_the_version():
 def test_a_choice_the_item_no_longer_offers_and_a_gone_item_are_refused():
     src = F.sources()
     _fe, h, bot, _c = home(src=lambda tz: src)
-    out, _a = h.act("reply:response-r2", "done")  # a reply has no Done
+    out, _a = h.act("reply:response-r2", "waiting")  # a reply has no Waiting
     assert out["ok"] is False and out["said"] == I.NO_CHOICE and out["item"]["ref"] == "reply:response-r2"
     src.replies.pop()  # the reply went out elsewhere
     out, _a = h.act("reply:response-r2", "draft")
@@ -796,7 +803,7 @@ def test_a_deeper_step_that_drafts_with_words_is_tell_tacitus_what_to_say(monkey
     _fe, h, bot, _c = home()
     out, _a = h.act("reply:response-r2", "step:s1")
     assert out["ok"] and bot.drafts == [("response-r2", "Thank them and say Thursday works", "")]
-    deeper.step_answer = {"choice": "done"}  # a reply has no Done: refused
+    deeper.step_answer = {"choice": "waiting"}  # a reply has no Waiting: refused
     out, _a = h.act("reply:response-r2", "step:s1")
     assert out["ok"] is False and out["said"] == I.NO_CHOICE
     # Ask with the briefing ready opens the briefing's own conversation
