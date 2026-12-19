@@ -365,7 +365,7 @@ def pick_target(facts: dict, wanted: str = "") -> str:
 
 
 def _local_names() -> set:
-    names = {"localhost", "127.0.0.1", "::1", socket.gethostname().lower(), socket.getfqdn().lower()}
+    names = {"localhost", "127.0.0.1", "::1", socket.gethostname().lower()}
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None):
             names.add(info[4][0])

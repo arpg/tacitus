@@ -23,6 +23,13 @@ spec.loader.exec_module(vic)
 
 HOST = "tester@203.0.113.7"   # TEST-NET-3: never this machine
 
+
+@pytest.fixture(autouse=True)
+def _fixed_local_names(monkeypatch):
+    """This machine's names, fixed: a Mac resolves its own .local name over
+    mDNS, which took seconds per call and ran the file past the wall's limit."""
+    monkeypatch.setattr(vic, "_local_names", lambda: {"localhost", "127.0.0.1", "::1", "devbox"})
+
 LINUX_FACTS = """os=Linux
 arch=x86_64
 hostname=fake-ubuntu
