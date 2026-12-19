@@ -456,10 +456,32 @@ def _newest_message_in_thread(service, thread_id: str) -> str:
     return (msgs or thread.get("messages", []) or [{}])[-1].get("id", "")
 
 
+def _house_styled(body: str) -> tuple[str, str]:
+    """(body, MIME subtype) in the install's house style (house_style.py:
+    font and signature) when one is configured: the new text styled, the
+    quoted history below it kept as text in a gmail_quote block. With no
+    house style configured, the plain body as it is."""
+    try:
+        import house_style
+    except ImportError:
+        from preprocessor import house_style
+    import html as _html
+    cut = _mail_links.quote_start(body)
+    new, quoted = body[:cut], body[cut:]
+    styled, ctype = house_style.apply_house_style(new.rstrip(), "plain", provider="gmail")
+    if (ctype or "").lower() != "html":
+        return body, "plain"
+    if quoted.strip():
+        styled += ('<br><div class="gmail_quote">'
+                   + _html.escape(quoted.strip()).replace("\n", "<br>\n") + "</div>")
+    return styled, "html"
+
+
 def _build_raw(email: str, to: list[str], subject: str, body: str,
                cc: list[str] | None, bcc: list[str] | None,
                in_reply_to: str = "", references: str = "") -> str:
-    msg = MIMEText(body, "plain", "utf-8")
+    body, subtype = _house_styled(body)
+    msg = MIMEText(body, subtype, "utf-8")
     msg["To"] = ", ".join(to)
     if cc:
         msg["Cc"] = ", ".join(cc)

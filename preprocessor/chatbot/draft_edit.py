@@ -182,7 +182,9 @@ def handle_edit_draft(ev: "_chat.ActionEvent"):
         FRONTEND.post(channel=dm_channel, thread_ts=message_ts,
                       text=f":warning: Could not load the draft: {draft['error']}")
         return
-    body_text = draft.get("body", "") or ""
+    from preprocessor import house_style as _house_style
+    # Only the words above the signature: save adds the signature back.
+    body_text = _house_style.editable_text(draft.get("body", "") or "")
     if len(body_text) > 2900:
         FRONTEND.post(channel=dm_channel, thread_ts=message_ts,
                       text="This draft is too long to edit here. Reply in the conversation with the change.")
