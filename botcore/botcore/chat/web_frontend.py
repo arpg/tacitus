@@ -3464,7 +3464,7 @@ class WebFrontend(ChatFrontend):
         self.peer_connections = _peer_cap(cfg.get("peer_connections"))
         self.owner_id = OWNER
         self.bot_user_id = BOT
-        self.main_channel = MAIN_ID
+        self._main_channel = MAIN_ID
         self.main_channel_name = MAIN_NAME
         # The scheduling channel, on unless the block says `"sched": false`.
         self.sched_on = sched_enabled(cfg)
@@ -5600,8 +5600,7 @@ class WebFrontend(ChatFrontend):
         shadow mode the words go to the primary's EA channel as a new
         conversation. Anywhere else the words stay where they were posted."""
         ch = self.store.channel(channel)
-        main = self.main_channel if self.store.channel(self.main_channel) else next(
-            (c["id"] for c in self.store.channels() if c["kind"] == "main" and not c["archived"]), "")
+        main = self.main_channel if self.store.channel(self.main_channel) else ""
         if not ch or ch["kind"] != "dm" or not main:
             return channel, thread_key
         if self.inbound is not None:
@@ -5704,6 +5703,21 @@ class WebFrontend(ChatFrontend):
         self._nonce_keep(nonce, first)
         msg.msg_id, msg.thread_key, msg.posted_at = first["id"], first["thread_key"], first["posted_at"]
         return first, lambda: self._dispatch(msg)
+
+    @property
+    def main_channel(self) -> str:
+        """The EA channel's id: `main` standalone; in shadow mode the store
+        holds it under the primary's id, so the channel of kind main. Home's
+        Ask posted to `main` there, which the primary does not know
+        (2026-12-19)."""
+        if self.inbound is None or self.store.channel(self._main_channel):
+            return self._main_channel  # standalone: no store read
+        return next((c["id"] for c in self.store.channels()
+                     if c["kind"] == "main" and not c["archived"]), self._main_channel)
+
+    @main_channel.setter
+    def main_channel(self, value: str) -> None:
+        self._main_channel = value
 
     def web_intake(self, files: list[tuple[str, bytes, str]], text: str,
                    nonce: str | None = None) -> tuple[dict, Callable[[], None] | None]:
