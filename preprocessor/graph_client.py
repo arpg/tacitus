@@ -2591,6 +2591,22 @@ def conversation_web_link(conversation_id: str) -> Optional[dict]:
             .get("address", "").lower()}
 
 
+def conversation_newest_inbound_id(conversation_id: str, own: set) -> str:
+    """The id of the newest NON-DRAFT message in a conversation that the
+    user did not send (`own`: his lowercased addresses), or "". A reply goes
+    under it, so people added later in the thread are on it (2026-12-13)."""
+    data = graph_get("/me/messages", {
+        "$filter": f"conversationId eq '{_odata_quote(conversation_id)}'",
+        "$select": "id,isDraft,receivedDateTime,from",
+        "$top": 50,
+    })
+    msgs = [m for m in data.get("value", []) if not m.get("isDraft")
+            and ((m.get("from") or {}).get("emailAddress") or {}).get("address", "").lower()
+            not in own]
+    msgs.sort(key=lambda m: m.get("receivedDateTime", ""), reverse=True)
+    return (msgs[0].get("id") or "") if msgs else ""
+
+
 def conversation_latest_sender(conversation_id: str) -> Optional[str]:
     """Lowercased from-address of the most recent NON-DRAFT message in a
     conversation (or None). Lets a caller skip drafting a reply when the user

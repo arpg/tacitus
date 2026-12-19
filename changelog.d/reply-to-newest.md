@@ -1,0 +1,1 @@
+- **A reply answers the thread as it stands.** An Outlook reply goes under the newest message someone else sent, so people added later are on it and the quoted text is current.
