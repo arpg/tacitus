@@ -2829,6 +2829,7 @@ function apply(type, data, seq = 0) {
     takeCounts(data.id, data);
     passed(data.id, seq);
     renderChannels();
+    if ($('status').open) drawStatus(); // the health room's offer follows its room
     if ($('explorer') && $('explorer').open) exDraw();
     // A channel event can follow rows stored with no event of their own (the
     // history the bot copies in when it starts): the open channel reads its
