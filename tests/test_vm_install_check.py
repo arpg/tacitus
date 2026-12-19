@@ -281,3 +281,14 @@ def test_colored_root_output_is_read_without_its_escapes():
 def test_a_tail_drops_spinner_frames_and_sign_in_links():
     tail = vic._tail("✻\n✽\nhttps://claude.ai/oauth/authorize?abc123\nfailed: bot-login\n")
     assert tail == "<sign-in link>\nfailed: bot-login"
+
+
+def test_the_wall_runs_as_ci_runs_it_and_names_the_files_that_failed(tmp_path):
+    out = ("  ✅ test_a.py   3 passed  (1 s)\n  ❌ test_b.py   exit 1: 1 failed  (2 s)\n"
+           "  wall: 1/2 files clean in 9 s\n")
+    bad = [("run_wall.py", lambda: vic.Result(1, out))]
+    _, rep, runner = _run(tmp_path, args=("--wall",), overrides=bad)
+    row = next(s for s in rep["steps"] if s["id"] == "wall")
+    assert row["result"] == "fail" and row["note"] == "1/2 files clean in 9 s; failed: test_b.py"
+    cmd = next(c for c in runner.calls if "run_wall.py" in c)
+    assert "pytest pyyaml" in cmd and "EA_DIR=~/vmcheck/wallhome/ea" in cmd and "HOME=~/vmcheck/wallhome" in cmd

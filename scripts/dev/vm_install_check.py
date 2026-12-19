@@ -749,8 +749,28 @@ def step_briefing(run, step):
     return "fail", f"exit {r.rc}: stopped before any account was needed", r, cmd
 
 
+# The wall as CI runs it (.github/workflows/ci.yml, the wall job): its test
+# tools, then HOME and EA_DIR pointed at empty folders so no test reads the
+# install this run made. pip takes --break-system-packages only where the
+# interpreter refuses without it (Homebrew's Python).
+WALL_TOOLS = "-r requirements-slack.txt pytest pyyaml"
+
+
 def step_wall(run, step):
-    return _simple(lambda run: f"{ENV} && python3 tests/run_wall.py </dev/null")(run, step)
+    def cmd(run):
+        return (f"{ENV} && (python3 -m pip install -q {WALL_TOOLS} 2>/dev/null || "
+                f"python3 -m pip install -q --break-system-packages {WALL_TOOLS}) && "
+                f"rm -rf ~/{WORK}/wallhome && mkdir -p ~/{WORK}/wallhome/ea && "
+                f"HOME=~/{WORK}/wallhome EA_DIR=~/{WORK}/wallhome/ea python3 tests/run_wall.py </dev/null")
+    res, note, r, c = _simple(cmd)(run, step)
+    m = re.findall(r"wall: (\d+/\d+ files clean in \d+ s)", r.out)
+    if m:
+        note = m[-1]
+    if res == "fail":
+        bad = re.findall(r"^\s*\S+ (test_\S+\.py)\s+(?:exit|TIMEOUT|\d+ test)", _clean(r.out), re.M)
+        if bad:
+            note += "; failed: " + ", ".join(dict.fromkeys(bad))
+    return res, note, r, c
 
 
 RUNNERS = {

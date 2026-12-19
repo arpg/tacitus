@@ -74,7 +74,7 @@ failed.
 | `first-run-services` | The mediator, and in a chat mode the bot, are running | |
 | `first-run-webchat` | The web chat answers on `127.0.0.1:8470/chat/` (chat modes) | |
 | `first-run-briefing` | `./run-agent.sh morning-briefing --now` completes, or stops at the first account it needs | the Outlook sign-in |
-| `wall` | `python3 tests/run_wall.py` with the install's Python (`--wall` only) | |
+| `wall` | `python3 tests/run_wall.py` with the install's Python, as CI runs it: its test tools installed, `HOME` and `EA_DIR` pointed at empty folders (`--wall` only) | |
 
 On a machine with no accounts, a clean run ends with `root`, `root-again`
 and `first-run-briefing` as person steps and every other step passed.
