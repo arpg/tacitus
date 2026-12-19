@@ -770,6 +770,14 @@ def step_wall(run, step):
         bad = re.findall(r"^\s*\S+ (test_\S+\.py)\s+(?:exit|TIMEOUT|\d+ test)", _clean(r.out), re.M)
         if bad:
             note += "; failed: " + ", ".join(dict.fromkeys(bad))
+            # The report's tail: each failed file's line and the lines under
+            # it, not the passing files that came last.
+            keep, lines = [], _clean(r.out).splitlines()
+            for i, ln in enumerate(lines):
+                if "\u274c" in ln:
+                    keep.append(ln)
+                    keep += [x for x in lines[i + 1:i + 12] if x.startswith("      ")]
+            r = Result(r.rc, "\n".join(keep), r.seconds, r.timed_out)
     return res, note, r, c
 
 

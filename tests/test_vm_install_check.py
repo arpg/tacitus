@@ -290,5 +290,6 @@ def test_the_wall_runs_as_ci_runs_it_and_names_the_files_that_failed(tmp_path):
     _, rep, runner = _run(tmp_path, args=("--wall",), overrides=bad)
     row = next(s for s in rep["steps"] if s["id"] == "wall")
     assert row["result"] == "fail" and row["note"] == "1/2 files clean in 9 s; failed: test_b.py"
+    assert "test_b.py" in row["tail"] and "test_a.py" not in row["tail"]
     cmd = next(c for c in runner.calls if "run_wall.py" in c)
     assert "pytest pyyaml" in cmd and "EA_DIR=~/vmcheck/wallhome/ea" in cmd and "HOME=~/vmcheck/wallhome" in cmd

@@ -77,7 +77,9 @@ failed.
 | `wall` | `python3 tests/run_wall.py` with the install's Python, as CI runs it: its test tools installed, `HOME` and `EA_DIR` pointed at empty folders (`--wall` only) | |
 
 On a machine with no accounts, a clean run ends with `root`, `root-again`
-and `first-run-briefing` as person steps and every other step passed.
+and `first-run-briefing` as person steps and every other step passed. The
+first report's wall had one failure, a check of the installed Claude Code's
+wording that only a machine with Claude Code runs (#785).
 
 ## What differs between systems
 
