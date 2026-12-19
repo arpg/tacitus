@@ -1,0 +1,27 @@
+# Rendering & accessibility stress variants.
+# Run default alone for fast checks, or pass `--variant default --variant dark --variant large_text`.
+
+variants:
+  - name: default
+    label: "Light · 100% Text"
+    color_scheme: light
+    font_scale: 1.0
+    reduced_motion: no-preference
+
+  - name: dark
+    label: "Dark Mode · 100% Text"
+    color_scheme: dark
+    font_scale: 1.0
+    reduced_motion: no-preference
+
+  - name: large_text
+    label: "Light · 150% Dynamic Type"
+    color_scheme: light
+    font_scale: 1.5
+    reduced_motion: no-preference
+
+  - name: reduced_motion
+    label: "Light · Reduced Motion"
+    color_scheme: light
+    font_scale: 1.0
+    reduced_motion: reduce
