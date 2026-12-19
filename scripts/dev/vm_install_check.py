@@ -471,9 +471,13 @@ class Run:
         return self.runner.run(cmd, timeout, stdin)
 
 
+def _clean(text: str) -> str:
+    """The text without terminal escapes (colors, cursor moves, links)."""
+    return re.sub(r"\x1b\[[0-9;?<>]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[78=>]", "", text)
+
+
 def _tail(text: str, n: int = TAIL_LINES) -> str:
-    clean = re.sub(r"\x1b\[[0-9;?<>]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]", "", text)
-    lines = [ln.rstrip() for ln in clean.splitlines() if ln.strip()]
+    lines = [ln.rstrip() for ln in _clean(text).splitlines() if ln.strip()]
     return "\n".join(lines[-n:])
 
 
@@ -666,6 +670,7 @@ def _snapshot_cmd(run: Run) -> str:
 
 def _root_units(out: str) -> tuple[set, set]:
     """(the units the run had to do, the units that failed)."""
+    out = _clean(out)
     todo = set()
     m = re.search(r"steps to run = ([^\r\n]*)", out)
     if m:
@@ -925,13 +930,13 @@ def main(argv=None, runner_factory=SshRunner) -> int:
     if why:
         print(f"vm_install_check: refused: {why}. It runs only against another machine.", file=sys.stderr)
         return 2
+    if opts.reset and not opts.disposable:
+        print("vm_install_check: --reset removes the install and its data; pass --disposable with it.",
+              file=sys.stderr)
+        return 2
     runner = runner_factory(opts.host)
     started = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if opts.reset:
-        if not opts.disposable:
-            print("vm_install_check: --reset removes the install and its data; pass --disposable with it.",
-                  file=sys.stderr)
-            return 2
         run = run_reset(runner, opts)
     else:
         print(f"vm_install_check: {opts.host.rsplit('@', 1)[-1]}, mode {opts.mode}", flush=True)

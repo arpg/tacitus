@@ -1,0 +1,132 @@
+# The install check on a test machine
+
+`scripts/dev/vm_install_check.py` runs the clean install and setup on a
+disposable virtual machine over SSH, step by step, the way a new person
+takes them ([INSTALL.md](../INSTALL.md), the `/setup` skill), and writes a
+report of each run. Every operating system gets the same step ids, so the
+reports of several machines line up as one table: one column per machine,
+one row per step.
+
+It runs from your development machine. It never runs against the machine
+it runs on, and it needs a machine that may be changed and wiped.
+
+## What it needs
+
+- A test machine you can reach with `ssh user@address` and a key (no
+  password: the harness never types one), whose account has passwordless
+  `sudo`. A virtual machine with a snapshot is best.
+- Nothing of yours on it. The harness sends only the made-up answers file
+  (`tests/install/answers-assistant.json`; every address in it must be at
+  an example domain, or the harness stops), two small scripts of its own,
+  and, with `--local`, a git bundle of your committed work.
+- No account of any kind: no Microsoft, Google, Claude or chat sign-in.
+  The steps that need one end as **person** steps, by design.
+
+## Commands
+
+```bash
+python3 scripts/dev/vm_install_check.py --host admin@<address>                    # main, the assistant mode
+python3 scripts/dev/vm_install_check.py --host admin@<address> --ref <branch>      # a pushed branch or a tag
+python3 scripts/dev/vm_install_check.py --host admin@<address> --local .           # your committed, unpushed work
+python3 scripts/dev/vm_install_check.py --host admin@<address> --mode reviewer --wall
+python3 scripts/dev/vm_install_check.py --host admin@<address> --reset --disposable
+python3 scripts/dev/vm_install_check.py --list-steps --target ubuntu-24.04
+```
+
+| Option | Effect |
+|---|---|
+| `--host` | The test machine, `user@address`. Localhost, a loopback address and this machine's own names are refused before connecting; once connected, a machine with this machine's id or host name is refused too. |
+| `--ref` | The branch or tag the target clones (default `main`). |
+| `--local DIR` | Send the commits of the worktree `DIR` since `origin/main` as a git bundle, in place of `--ref`. Uncommitted changes are refused, so a report always names a commit. |
+| `--mode` | `assistant` (default), `reviewer` or `collaborator`. |
+| `--answers` | Another made-up answers file (the keys are in [install-testing.md](../install-testing.md)). |
+| `--target` | Force a target from the table below; by default the facts pick it. |
+| `--wall` | Also run `python3 tests/run_wall.py` on the target. |
+| `--only a,b` | Run only these steps (`facts` and `safety` always run). |
+| `--disposable` | The target may be changed and wiped even when it holds a Tacitus install or its data. Without it, such a target is refused, with what was found. |
+| `--reset` | Remove what a run installed (with `--disposable`), then check nothing is left. |
+| `--out DIR` | Where the reports go on this machine (default `vm-reports/`). |
+
+## The steps
+
+Each step has a stable id, the exact command (in the report), a time
+limit and one of four results: **pass**; **person**, where it stopped at a
+point only a person can pass, which the step declares in advance; **fail**,
+with the last lines of output in the report; **skip**, when it does not
+apply or a step it needs did not pass. The run exits 0 only when no step
+failed.
+
+| Id | What it checks | May stop at a person |
+|---|---|---|
+| `facts` | OS name and version, CPU, memory, free disk (at least 4 GB), the system Python, git | |
+| `safety` | The target is not this machine and has no Tacitus install or data (or `--disposable`) | |
+| `prereqs` | What `install.sh` asks for, installed the way its hint says (on a Mac, `brew install python@3.12`) | Homebrew, the Command Line Tools, sudo rights |
+| `fetch` | The code, cloned to `~/ea-system` | |
+| `install-check` | `./install.sh --check` | |
+| `install` | `./install.sh --no-launch`: Claude Code and the Python packages. Setup itself starts with `claude "/setup"`, which needs a Claude sign-in, so the harness runs setup's own commands next | |
+| `setup-mode` | `scripts/install/setup.sh --profile <mode> --acknowledged` (the skill's section 1) | |
+| `setup-questions` | Each setup phase from the made-up answers (`user_init.py --answers`, the skill's sections 2 to 6) | |
+| `doctor-setup` | The doctor after setup: its only FAILs are the ones the root step and the accounts fill | |
+| `root-plan` | `sudo bash deploy/apply-host.sh --plan` | |
+| `root` | The one root step, driven by `expect`: each value on its one screen typed back as shown, then yes | ea-bot's Claude sign-in (a browser and a Claude account) |
+| `root-again` | The root step a second time: it runs nothing but the person steps, and a listing of what the root step owns (the service files, the sudoers rules, the private settings, the account, the service process ids, the cron lines) is the same before and after | the same |
+| `doctor` | `scripts/ea-doctor.py --profile <mode>`: its only FAILs are the three no account can fill ([install-testing.md](../install-testing.md), "Expected misses") | |
+| `first-run-services` | The mediator, and in a chat mode the bot, are running | |
+| `first-run-webchat` | The web chat answers on `127.0.0.1:8470/chat/` (chat modes) | |
+| `first-run-briefing` | `./run-agent.sh morning-briefing --now` completes, or stops at the first account it needs | the Outlook sign-in |
+| `wall` | `python3 tests/run_wall.py` with the install's Python (`--wall` only) | |
+
+On a machine with no accounts, a clean run ends with `root`, `root-again`
+and `first-run-briefing` as person steps and every other step passed.
+
+## What differs between systems
+
+The steps are the same everywhere; the differences are data in the
+script. `TARGETS` names each system and version, how to recognise it from
+the facts, and its prerequisites, each with its check, the command the
+harness runs to install it, or a hint for a person. `FAMILIES` holds what
+every version of one system shares: the service account's home, how to
+read a service, the files the root step owns and what `--reset` removes.
+
+| Target | Family | Run against a real machine |
+|---|---|---|
+| `macos-26` | macos | yes: [the first report](vm-install-check-macos-26.md) |
+| `macos-15` | macos | not yet |
+| `ubuntu-22.04` | linux | not yet (the CI wall's Python floor) |
+| `ubuntu-24.04` | linux | not yet (the CI wall's `ubuntu-latest`) |
+
+A new system is a row in `TARGETS` (and a family when its tools differ).
+The Linux targets are covered only by `tests/test_vm_install_check.py`,
+which runs every step against a scripted Ubuntu machine. A run against a
+Linux virtual machine is still to do.
+
+## The reports
+
+Each run writes `<time>-<target>-<mode>.json` and `.md` under `--out`: the
+machine's facts at the top (no host name, no address, no machine id), then
+one row per step, then the command and the last lines of each step that
+stopped. The JSON has the same rows as data. The last line printed is the
+verdict, for example `PASS: 13 passed, 3 stop at a person, 0 failed, 1
+skipped`.
+
+## Reset
+
+`--reset --disposable` removes what a run installed, so a machine without
+snapshots can be used again: the Tacitus cron lines, the services and
+their launcher, the web chat's `tailscale serve` line, the sudoers rules,
+`/opt/ea-system`, the `ea-bot` account, group and home, `~/.ea`,
+`~/.ea-private`, the checkout, the Python shim and the Claude Code that
+`install.sh` installed. Then it checks that nothing of Tacitus is left.
+
+It does not remove: the Python the `prereqs` step installed and the
+packages pip put into it, Homebrew and the Command Line Tools (or the apt
+packages on Linux), the privacy permissions macOS recorded, and Claude
+Code's own settings (`~/.claude`, `~/.claude.json`), which may predate the
+run. A snapshot restore is the only full reset.
+
+## A machine on your private network
+
+When the test machine is on your tailnet, the root step publishes its web
+chat there (`tailscale serve`), as it does on a real install. The chat has
+a made-up login, so no one can sign in, and `--reset` turns the line off.
+Keep the machine off any network that reaches a live install.

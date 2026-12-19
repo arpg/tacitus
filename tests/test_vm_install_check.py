@@ -1,0 +1,271 @@
+"""scripts/dev/vm_install_check.py: the clean-install harness, with a fake runner.
+
+The harness takes its runner as a parameter, so the whole sequence runs here
+against a scripted machine: a Linux target it has never run on (the proof
+that the steps are general and the differences are data), the same step ids
+on every system, the results a step may end in, and the safety refusals.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("vm_install_check", ROOT / "scripts" / "dev" / "vm_install_check.py")
+vic = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = vic   # dataclasses look their module up
+spec.loader.exec_module(vic)
+
+HOST = "tester@203.0.113.7"   # TEST-NET-3: never this machine
+
+LINUX_FACTS = """os=Linux
+arch=x86_64
+hostname=fake-ubuntu
+name=Ubuntu
+id=ubuntu
+version=24.04
+cpu=Fake CPU
+memory_bytes=8589934592
+machine_id=0000fake0000
+free_kb=40000000
+system_python=Python 3.12.3
+git=git version 2.43.0
+bash=5.2.21(1)-release
+user=tester
+"""
+MAC_FACTS = LINUX_FACTS.replace("os=Linux", "os=Darwin").replace("name=Ubuntu", "name=macOS") \
+    .replace("id=ubuntu\n", "").replace("version=24.04", "version=26.6.2")
+
+FIRST_ROOT = ("Every value this run uses, on one screen\n    steps to run = service-account, overlay, bot-login, "
+              "web-serve, harden, cron\n  ea-bot's Claude login: failed (see above)\nfailed: bot-login\n")
+AGAIN_ROOT = "    steps to run = bot-login\nfailed: bot-login\n"
+
+
+class FakeRunner:
+    """A scripted machine: the first pattern a command contains decides its
+    answer. Every command and every file sent is recorded."""
+
+    def __init__(self, host, facts=LINUX_FACTS, overrides=None):
+        self.host = host
+        self.calls, self.sent = [], {}
+        self.root_runs = 0
+        self.snapshot = "same\n"
+        self.answers = [
+            ("os=$(uname -s)", lambda: vic.Result(0, facts)),
+            ('echo "found: $p"', lambda: vic.Result(0, "")),
+            ("git clone", lambda: vic.Result(0, "abc1234 A made-up commit\n")),
+            ("install.sh --check", lambda: vic.Result(0, "Everything setup needs is here.\n")),
+            ("install.sh --no-launch", lambda: vic.Result(0, "Ready.\n")),
+            ("setup.sh --profile", lambda: vic.Result(0, "Profile recorded\n")),
+            ("user_init.py", lambda: vic.Result(0, "".join(f"=== phase {p}\n" for p in vic.SETUP_PHASES))),
+            ("ea-doctor.py", lambda: vic.Result(0, "[ FAIL ] EA-Managed calendar  (no calendar_id)\n"
+                                                "66 ok, 17 warn, 3 FAIL  (/home/tester/.ea)\n")),
+            ("apply-host.sh --plan", lambda: vic.Result(0, "  to do  the service account: creates ea-bot\n")),
+            ("root-step.exp", self._root),
+            ("readlink /opt/ea-system", lambda: vic.Result(0, self.snapshot)),
+            ("curl -s", lambda: vic.Result(0, "HTTP 200\n")),
+            ("run-agent.sh morning-briefing", lambda: vic.Result(1, "RuntimeError: Graph token expired and no "
+                                                                     "refresh token available.\n")),
+        ]
+        self.answers = list(overrides or []) + self.answers
+
+    def _root(self):
+        self.root_runs += 1
+        return vic.Result(1, FIRST_ROOT if self.root_runs == 1 else AGAIN_ROOT)
+
+    def run(self, cmd, timeout, stdin=None):
+        self.calls.append(cmd)
+        for pat, fn in self.answers:
+            if pat in cmd:
+                return fn()
+        return vic.Result(0, "")
+
+    def put(self, data, remote_path, mode="600"):
+        self.sent[remote_path] = data
+        return vic.Result(0, "")
+
+
+def _run(tmp_path, facts=LINUX_FACTS, args=(), overrides=None):
+    made = []
+
+    def factory(host):
+        made.append(FakeRunner(host, facts, overrides))
+        return made[0]
+
+    rc = vic.main(["--host", HOST, "--out", str(tmp_path), *args], runner_factory=factory)
+    rep = json.loads(next(tmp_path.glob("*.json")).read_text())
+    return rc, rep, made[0]
+
+
+def test_a_linux_target_runs_every_step_and_ends_at_the_declared_person_steps(tmp_path):
+    rc, rep, runner = _run(tmp_path)
+    assert rep["target"] == "ubuntu-24.04"
+    results = {s["id"]: s["result"] for s in rep["steps"]}
+    assert rc == 0, rep["verdict"]
+    assert results["root"] == "person" and results["root-again"] == "person"
+    assert results["first-run-briefing"] == "person"
+    assert results["wall"] == "skip"
+    assert all(r in ("pass", "person", "skip") for r in results.values()), results
+    # The Linux forms come from FAMILIES, not from a branch in a step.
+    joined = "\n".join(runner.calls)
+    assert "systemctl is-active --quiet ea-chat-bot" in joined and "launchctl" not in joined
+    assert "stat -c" in joined and "stat -f" not in joined
+
+
+def test_every_system_has_the_same_rows(tmp_path):
+    _, linux, _ = _run(tmp_path / "linux")
+    _, mac, mac_runner = _run(tmp_path / "mac", facts=MAC_FACTS)
+    assert mac["target"] == "macos-26"
+    assert [s["id"] for s in linux["steps"]] == [s["id"] for s in mac["steps"]] == vic.STEP_IDS
+    assert "launchctl print system/org.ea-system.ea-chat-bot" in "\n".join(mac_runner.calls)
+
+
+def test_the_reports_carry_the_facts_and_one_row_per_step(tmp_path):
+    rc, rep, _ = _run(tmp_path)
+    md = next(tmp_path.glob("*.md")).read_text()
+    assert md.startswith("# Install check: ubuntu-24.04, assistant mode")
+    assert "Memory 8 GB" in md and "Python 3.12.3" in md
+    for sid in vic.STEP_IDS:
+        assert f"| `{sid}` |" in md, sid
+    assert "machine_id" not in rep["facts"] and "hostname" not in rep["facts"]
+    assert rep["verdict"].startswith("PASS:")
+
+
+def test_a_root_step_that_fails_anywhere_but_a_person_step_fails(tmp_path):
+    bad = [("root-step.exp", lambda: vic.Result(1, "steps to run = cron\nfailed: cron\n"))]
+    rc, rep, _ = _run(tmp_path, overrides=bad)
+    row = next(s for s in rep["steps"] if s["id"] == "root")
+    assert row["result"] == "fail" and "cron" in row["note"] and rc == 1
+    assert "failed: cron" in row["tail"]
+
+
+def test_the_audit_that_did_not_run_fails_the_root_step(tmp_path):
+    bad = [("root-step.exp", lambda: vic.Result(1, "the audit did not run: try ...\n"))]
+    _, rep, _ = _run(tmp_path, overrides=bad)
+    assert next(s for s in rep["steps"] if s["id"] == "root")["result"] == "fail"
+
+
+def test_a_second_root_run_that_changes_something_fails(tmp_path):
+    def factory(host):
+        r = FakeRunner(host)
+        snaps = iter(["a\n", "b\n"])
+        r.answers.insert(0, ("readlink /opt/ea-system", lambda: vic.Result(0, next(snaps, "b\n"))))
+        return r
+    rc = vic.main(["--host", HOST, "--out", str(tmp_path)], runner_factory=factory)
+    rep = json.loads(next(tmp_path.glob("*.json")).read_text())
+    again = next(s for s in rep["steps"] if s["id"] == "root-again")
+    assert again["result"] == "fail" and "changed" in again["note"] and rc == 1
+
+
+def test_a_second_root_run_that_runs_a_done_step_again_fails(tmp_path):
+    runs = iter([FIRST_ROOT, "    steps to run = bot-login, cron\nfailed: bot-login\n"])
+    bad = [("root-step.exp", lambda: vic.Result(1, next(runs)))]
+    _, rep, _ = _run(tmp_path, overrides=bad)
+    again = next(s for s in rep["steps"] if s["id"] == "root-again")
+    assert again["result"] == "fail" and "cron" in again["note"]
+
+
+def test_a_briefing_that_stops_before_any_account_fails(tmp_path):
+    bad = [("run-agent.sh morning-briefing",
+            lambda: vic.Result(1, "ValueError: seen-messages.json: expected a JSON list\n"))]
+    _, rep, _ = _run(tmp_path, overrides=bad)
+    row = next(s for s in rep["steps"] if s["id"] == "first-run-briefing")
+    assert row["result"] == "fail" and "expected a JSON list" in row["tail"]
+
+
+def test_a_failed_step_skips_the_steps_that_need_it(tmp_path):
+    bad = [("install.sh --no-launch", lambda: vic.Result(1, "pip could not install\n"))]
+    rc, rep, _ = _run(tmp_path, overrides=bad)
+    results = {s["id"]: s["result"] for s in rep["steps"]}
+    assert results["install"] == "fail" and results["setup-mode"] == "skip" and results["root"] == "skip"
+    assert rc == 1
+
+
+def test_a_stop_a_step_does_not_declare_is_a_failure(tmp_path, monkeypatch):
+    monkeypatch.setitem(vic.RUNNERS, "install-check",
+                        lambda run, step: ("person", "asks a question", vic.Result(1, ""), "x"))
+    _, rep, _ = _run(tmp_path)
+    row = next(s for s in rep["steps"] if s["id"] == "install-check")
+    assert row["result"] == "fail" and "does not declare" in row["note"]
+
+
+def test_a_machine_with_a_tacitus_install_is_refused_without_disposable(tmp_path):
+    found = [('echo "found: $p"', lambda: vic.Result(0, "found: /home/tester/.ea\nfound: the ea-bot account\n"))]
+    rc, rep, runner = _run(tmp_path, overrides=found)
+    safety = next(s for s in rep["steps"] if s["id"] == "safety")
+    assert safety["result"] == "fail" and "/home/tester/.ea" in safety["note"] and "--disposable" in safety["note"]
+    assert not any("git clone" in c for c in runner.calls), "nothing runs after the refusal"
+    rc, rep, _ = _run(tmp_path / "again", overrides=found, args=("--disposable",))
+    assert next(s for s in rep["steps"] if s["id"] == "safety")["result"] == "pass"
+
+
+@pytest.mark.parametrize("host", ["me@localhost", "me@127.0.0.1", "127.0.0.2", "me@[::1]"])
+def test_localhost_is_refused_before_connecting(host, tmp_path):
+    made = []
+    rc = vic.main(["--host", host, "--out", str(tmp_path)], runner_factory=lambda h: made.append(h))
+    assert rc == 2 and not made
+
+
+def test_this_machine_is_refused_by_name_and_by_machine_id():
+    assert vic.refuse_local("me@devbox", {"devbox"}) == "devbox is this machine"
+    assert vic.refuse_same_machine({"machine_id": "abc"}, "abc", "")
+    assert vic.refuse_same_machine({"hostname": "DevBox"}, "", "devbox")
+    assert not vic.refuse_same_machine({"machine_id": "x", "hostname": "vm"}, "abc", "devbox")
+
+
+def test_reset_needs_disposable(tmp_path):
+    made = []
+    rc = vic.main(["--host", HOST, "--reset", "--out", str(tmp_path)], runner_factory=lambda h: made.append(h))
+    assert rc == 2 and not made
+
+
+def test_reset_runs_the_family_list_and_checks_nothing_is_left(tmp_path):
+    rc, rep, runner = _run(tmp_path, args=("--reset", "--disposable"))
+    assert rc == 0 and rep["steps"][-1]["id"] == "reset-check"
+    joined = "\n".join(runner.calls)
+    assert "userdel -r ea-bot" in joined and "dscl" not in joined
+
+
+def test_only_made_up_answers_are_sent(tmp_path):
+    data = vic.check_answers(vic.DEFAULT_ANSWERS)
+    assert data["work-email"].endswith("@example.org")
+    real = tmp_path / "a.json"
+    real.write_text(json.dumps({"work-email": "someone@university.edu"}))
+    with pytest.raises(SystemExit):
+        vic.check_answers(real)
+    _, _, runner = _run(tmp_path / "run")
+    sent = {k: v for k, v in runner.sent.items() if k.endswith("answers.json")}
+    assert list(sent) == ["~/vmcheck/answers.json"]
+    assert json.loads(sent["~/vmcheck/answers.json"]) == data
+
+
+def test_every_target_is_data_with_a_family_and_four_field_prereqs():
+    for name, t in vic.TARGETS.items():
+        assert t["family"] in vic.FAMILIES, name
+        for p in t["prereqs"]:
+            assert len(p) == 4 and (p[2] or p[3]), (name, p)
+    for fam in vic.FAMILIES.values():
+        assert {"reset", "reset_keeps", "services", "service_state", "stat", "owned_files"} <= set(fam)
+
+
+def test_the_linux_targets_are_the_ones_the_ci_wall_runs_on():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    legs = set(re.findall(r'"(ubuntu-[0-9.]+|ubuntu-latest)"', ci))
+    assert "ubuntu-22.04" in legs and "ubuntu-22.04" in vic.TARGETS
+    assert "ubuntu-latest" in legs and "ubuntu-24.04" in vic.TARGETS
+
+
+def test_the_doc_lists_every_step_id():
+    doc = (ROOT / "docs" / "dev" / "vm-install-check.md").read_text()
+    for sid in vic.STEP_IDS:
+        assert f"`{sid}`" in doc, sid
+
+
+def test_colored_root_output_is_read_without_its_escapes():
+    todo, failed = vic._root_units("    steps to run = bot-login\r\n\x1b[31mfailed: bot-login\x1b[0m\r\n")
+    assert todo == {"bot-login"} and failed == {"bot-login"}
