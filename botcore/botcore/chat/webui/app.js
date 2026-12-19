@@ -1700,7 +1700,8 @@ const homeItem = (it) => {
         h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
   }
   const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it);
-  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row, open = menu && (sel || S.rowMenu === ref);
+  // The open item draws its own buttons (actsPart), so its row shows no menu while it is open.
+  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
   return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}`, 'data-ref': ref },
     h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null, title: row ? null : it.title,
       'data-key': `${ref}/head`, 'data-pane': 'head', onclick: (e) => { e.preventDefault(); openItem(ref); } },
@@ -2190,7 +2191,8 @@ function itemBody(it, o = {}) {
     (b.standing || []).length ? h('ul', {}, b.standing.map((t) => h('li', {}, t))) : null, b.next ? h('p', { class: 'h-then' }, b.next) : null,
     x.error ? h('p', { class: 'answer-failed', role: 'alert' }, x.error) : null] : h('p', { class: 'h-quiet' }, 'Loading...')),
   c !== x && !o.conv && !o.inConv ? reqPart(r) : null,
-  top && !o.left ? deep : null, c && !none && !held && !o.left ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
+  top && !o.left ? deep : null, x && (x.acts || []).length && !held && !o.left ? actsPart(it, x, x.acts) : null,
+  c && !none && !held && !o.left ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
   part('in', !step && m && [m.id, m.mode], !step && m && !o.left ? inputRow(it, m) : null), // an item off the list offers nothing more
   x && x.note && !o.conv && !held ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, saidLine(said),
   part('links', [none, c !== x], none && c === x && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
@@ -2205,7 +2207,14 @@ const part = (name, sig, ...kids) => h('div', { class: `h-${name}`, 'data-part':
 const onRow = (x, id) => (x.acts || []).some((c) => c.id === id);
 const saidLine = (said) => h('p', { class: 'card-note h-note', 'data-part': 'note', 'data-sig': JSON.stringify(said), 'aria-live': 'polite' },
   said.text || '', said.goto ? [' ', h('a', { class: 'req-from', href: said.goto }, 'Open the card')] : null);
-// One list: the row's buttons, Later's days under them, and the line a press gets, there whether the item is open or not.
+// One list: the row's buttons in the open item too (Done, Later, ...), with Later's days under them, so an item opened
+// from Today on a phone, where the tray is closed, still has them.
+function actsPart(it, x, acts) {
+  const ref = refOf(it), m = S.homeIn && S.homeIn.ref === ref && onRow({ acts }, S.homeIn.id) ? S.homeIn : null;
+  return part('acts', [acts, cardsOff(), m && [m.id, m.mode]], h('div', { class: 'card-actions', role: 'group', 'aria-label': 'Done or later' },
+    acts.filter(named).map((c) => choiceBtn(it, c, x))), m ? inputRow(it, m) : null);
+}
+// One list: the row's buttons, Later's days under them, and the line a press gets, from the row's menu.
 function actsRow(it, x, acts) {
   const ref = refOf(it), m = S.homeIn && S.homeIn.ref === ref && onRow({ acts }, S.homeIn.id) ? S.homeIn : null;
   return [part('row', [acts, cardsOff()], h('div', { class: 'card-actions', role: 'group', 'aria-label': 'Next step' },

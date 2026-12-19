@@ -742,9 +742,12 @@ def _left_all(src: Sources) -> list[dict]:
     named_convs: set = set()
     held = held_rows(src)
     held_convs = {str(r.get("conversation_id")) for r in held.values() if r.get("conversation_id")}
-    # a part of an item the owner put off (Later, Not done) stays away with it
+    # a row the owner put off (Later: a snooze or a follow-up date ahead;
+    # Not done) stays away until its date, and every part of its item with
+    # it. The briefing's ranking left such rows out when it was made; a
+    # Later tapped since is read here, from the live ledger.
     led = _ledger()
-    parted = {lid for lid, r in rows.items() if isinstance(r, dict) and r.get("parent_id")
+    parted = {lid for lid, r in rows.items() if isinstance(r, dict)
               and led.group_put_off(r, rows, today)}
 
     def holds(lid: str, conv: str) -> bool:
@@ -803,7 +806,7 @@ def _left_all(src: Sources) -> list[dict]:
                   "project": _plain(r.get("project"), 60)}
         (stand_ins if one else out).append(it)
     if src.one_list:
-        _proposals(out, src, taken, take)
+        _proposals(out, src, taken, take, put_off=parted)
     first, soon_at = _reply_min_days(), _u.waited_days("home_reply")
     for e in src.replies or []:
         if not isinstance(e, dict):
@@ -891,7 +894,7 @@ def _left_all(src: Sources) -> list[dict]:
     out = _cases_left(out, src)
     if src.one_list:
         _writing(out, src)
-        _conversations(out, src, set(held), held_convs)
+        _conversations(out, src, set(held) | parted, held_convs)
         _noted(out, src)
         _after(out, src)
     _rooms_left(out, src)
@@ -950,16 +953,18 @@ def _rooms_left(out: list[dict], src: Sources) -> None:
                     "_made": p["created"]})
 
 
-def _proposals(out: list[dict], src: Sources, taken, take) -> None:
+def _proposals(out: list[dict], src: Sources, taken, take, put_off: set = frozenset()) -> None:
     """One list: each open row Tacitus proposes to close (its
     `close_proposal`, as `ledger.py proposals` lists them) is an item of
     kind `proposal`, "Looks done", answered with Done or Not done in place
-    of the close card. It takes its row and thread from the other parts."""
+    of the close card. It takes its row and thread from the other parts.
+    A row the owner put off (`put_off`: his Later or Not done) waits for
+    its date like any other."""
     rows = src.rows or {}
     found = [(lid, row) for lid, row in rows.items()
              if isinstance(row, dict) and isinstance(row.get("close_proposal"), dict)
              and str(row.get("status") or "open") in ("open", "snoozed", "follow_up")
-             and not row.get("source")]
+             and not row.get("source") and lid not in put_off]
     found.sort(key=lambda kv: str(kv[1]["close_proposal"].get("first_at") or kv[1]["close_proposal"].get("at") or ""))
     for lid, row in found:
         conv = str(row.get("conversation_id") or "")

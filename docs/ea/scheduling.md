@@ -69,15 +69,28 @@ An open proposal returns separate windows; offered times (an attendee
 with `availability`) and a poll reply's `--num-options 999` list every
 feasible quarter-hour start inside the window.
 
-**How many times, and how to write them.** A reply that proposes times
-offers three distinct options, unless the user or the thread names
-another count. Solver options that touch or overlap on one day are one
-option: write the joined range ("Monday, Nov 30, 9:00 to 10:00 am MT")
-and say that any slot of the meeting's length in it works. Ask the solver for more options
-than you will offer (`--num-options 6`), so that three distinct ones
-remain after the join, on different days when the solver has them. When
-the user turns the offered times down, run the solver again on the new
-window and offer three again.
+**How many times, and how to write them.** A reply offers windows, not
+start times: 9:30 alone and 10:00 to 11:00 are two windows. The
+solver's `offer` holds them, as many as the kind of meeting calls for
+(`offer.rule`):
+- `standard`, a 1:1 with someone you work with: at least three, on
+  different days when it can.
+- `external_soon`, a 1:1 with someone outside the institution in the
+  next three working days: every free window in those days.
+- `group`, a broad request to a large group (a committee, a list): up to
+  twelve. The reply goes to the sender only (`--sender-only`), and its
+  times are not held: `offer.hold` is false, so pass `--no-hold` to the
+  draft verb or the writer.
+The solver reads the kind from the attendees. Pass `--offer group` when
+one sender asks for times on behalf of many, and `--offer <kind>` when
+the user names one. Write every line in `offer.lines` as it stands, in
+the brief too: never trim them to three and never turn a window into a
+start time. A window with `any_part: true` is longer than the meeting:
+write the range ("Monday, Dec 21, 1:15 to 2:00 pm MT") and say that any
+slot of the meeting's length in it works. When the user names a count
+or the thread does, that count wins. When the user turns the offered
+times down, run the solver again on the new window and offer its
+`offer` again.
 
 **A draft the user wrote.** `search` and `list-mail` rows carry
 `is_draft` and `own`. "Finish the draft I wrote" means read that row with

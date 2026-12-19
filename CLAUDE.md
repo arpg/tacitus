@@ -64,9 +64,9 @@ Rules for every lane and writer: run
 `python3 /home/ea-bot/ea-system/preprocessor/style_profiles.py get --contact <addr>`
 before you write to anyone yourself; never write an em-dash; state the
 fact and stop, with no closing clause about why it matters. A reply that
-says yes to a meeting, a call or catching up carries two or three times
-from `scheduling_engine.py propose-meeting`, unless the user said to
-leave them out or the other side is finding the time. A yes without
+says yes to a meeting, a call or catching up carries the windows in
+`propose-meeting`'s `offer`, unless the user said to leave them out or
+the other side is finding the time. A yes without
 times is unfinished.
 
 ## Your chat channel is your only communication channel

@@ -1639,8 +1639,10 @@ nothing showed on the right and the item did not leave the list.
   the right (`#/item/<ref>`; the row is marked): a header with Back, the
   item's title, its kind, how urgent, its project in its colour and its
   state; then its context (the email in its fold, what Tacitus has, the
-  deeper briefing, the choices that are not on the row, such as Reply with
-  times); then its conversation with the assistant (the item's one
+  deeper briefing, the row's own buttons (`acts`: Done, Later and the rest,
+  so an item opened from Today on a phone, where the tray closes, still has
+  them; its row shows no menu while it is open), then the choices that are
+  not on the row, such as Reply with times); then its conversation with the assistant (the item's one
   conversation, `item_threads`; GET /api/home/item carries it as `thread`:
   `{"channel", "thread_key"}`, else the one its last note went to; Tacitus's
   first line about the item is the context above and is not drawn twice);
@@ -2017,7 +2019,11 @@ buttons that need no model.
   (`home_items.ACT_IDS`, on the kinds in `ROW_KINDS`: a reply, a question,
   a to-do, a close proposal, a conversation that needs the owner). Home's
   list carries them (`acts` on each item of `/api/home`, `row_acts`); the
-  opened item carries its own (`acts`). No button on the row starts a
+  opened item carries its own (`acts`) and draws them above its other
+  choices, and the open item's row hides its menu. A reply and a question
+  take Done too: the owner answered it himself, where Tacitus did not see
+  (it closes the row and logs the missed closure, as a to-do's Done does).
+  No button on the row starts a
   model turn: Draft, Draft with my words, an answer and Ask are gone from
   it, and so are the deeper briefing's Ask (`continue`) and its steps
   that would start one. A press works as before (its Undo, its line under

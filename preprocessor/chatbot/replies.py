@@ -2076,8 +2076,8 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
 
 def _home_tap_direction(item: dict, tap: str) -> str:
     """What a meeting thread's fixed note asks of its turn, in code's
-    words. Reply with times: the reply that offers two or three times, each
-    one a time the solver returned (the draft gate refuses a time that is
+    words. Reply with times: the reply that offers the windows in the
+    solver's `offer` (the draft gate refuses a time that is
     not free). Send an invite: the event for the time they took, staged
     for the Create button (pending-event.json), never created; no email."""
     lid, conv = str(item.get("lid") or ""), str(item.get("conv") or "")
@@ -2094,7 +2094,7 @@ def _home_tap_direction(item: dict, tap: str) -> str:
                 + f"; its Send card goes to {_chat.prompt_strings_for_config()['card_place']}, and nothing goes out until he taps Send. "
                 "The times come from the solver alone: run "
                 f"`{engine} propose-meeting` for the length, the people and the window the thread asks "
-                "for, and offer two or three of the times it returns, as it returns them. When they "
+                "for, and offer every window in its `offer.lines`, as it writes them. When they "
                 f"offered times, check those first with `{engine} validate-draft` and take one that is "
                 "free. Never write a time that no solver call returned. When someone else on the thread "
                 "is finding the time, or the reply needs a decision only he can make, write no draft and "

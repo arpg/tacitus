@@ -140,7 +140,7 @@ def test_a_reply_being_written_says_so_and_offers_only_its_conversation():
     src = one_list(turns={"response-r1": {"state": "failed", "why": "The thread asks for a file Tacitus cannot find."}})
     card = I.item(src, "reply:response-r1")
     assert card["brief"]["standing"][0] == "The reply was not drafted: The thread asks for a file Tacitus cannot find."
-    assert acts(card) == ["later", "not_needed"] and card["note"]["open"]       # a note is Try again
+    assert acts(card) == ["done", "later", "not_needed"] and card["note"]["open"]       # a note is Try again
     off = one_list(one_list=False, turns={"response-r1": {"state": "writing"}})
     assert next(x for x in H.left(off) if x["id"] == "reply:response-r1")["detail"] != "Drafting the reply."
 
@@ -752,8 +752,8 @@ def test_the_folded_row_has_done_later_and_no_reply_needed_and_nothing_that_star
     src = one_list(cases=[])
     src.replies[1]["queued"] = {"outcome": "decision", "note": "Sign it?", "choices": ["Yes, I sign it", "No"]}
     left = {x["ref"]: x for x in H.build(src)["left"]}
-    assert acts(left["reply:response-r1"]) == ["later", "not_needed"]
-    assert acts(left["reply:response-r2"]) == ["later", "not_needed"]          # a question: its picks are chips
+    assert acts(left["reply:response-r1"]) == ["done", "later", "not_needed"]
+    assert acts(left["reply:response-r2"]) == ["done", "later", "not_needed"]  # a question: its picks are chips
     assert acts(left["item:deadline-w1"]) == ["done", "later", "waiting"]
     assert acts(left["proposal:task-s2"]) == ["done", "not_done"]
     assert acts(left["request:w41"]) == []                                       # Send stays in Action requests

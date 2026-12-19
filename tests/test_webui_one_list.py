@@ -141,6 +141,20 @@ def test_done_on_a_close_proposal_waits_for_its_undo(app):
     assert not errors, errors
 
 
+def test_done_in_an_item_opened_from_today_on_a_phone(app):
+    """On a phone the Today tray closes when an item opens, so the item
+    itself carries Done and the row's other buttons."""
+    from playwright.sync_api import expect
+    page, stub, errors, _state = one_list_app(app, **PHONE)
+    pane = opened(page, "proposal:task-s2")
+    done = pane.locator("[data-part='acts']").get_by_role("button", name="Done", exact=True)
+    expect(done).to_be_visible()
+    done.click()
+    expect(pane.get_by_role("button", name="Undo")).to_be_visible()
+    assert stub.home_presses == []                              # the close waits for the Undo window
+    assert not errors, errors
+
+
 def test_a_reply_being_written_turns_into_its_send_card_in_the_same_thread(app):
     from playwright.sync_api import expect
     state: dict = {}
@@ -244,7 +258,7 @@ def test_a_reply_opens_in_its_thread_with_its_mail_what_tacitus_has_and_one_box(
     page, stub, errors, _state = _unfold(app, **PHONE)
     row = row_of(page, "reply:response-r1")
     row.locator(".h-menu").click()
-    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # under its row's menu
+    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Done", "Later", "No reply needed"])   # under its row's menu
     expect(page.locator("#item")).to_be_hidden()
     wait_for(lambda: row.get_by_role("button", name="Draft").count(), equals=0)
     pane = opened(page, "reply:response-r1")
@@ -258,7 +272,9 @@ def test_a_reply_opens_in_its_thread_with_its_mail_what_tacitus_has_and_one_box(
     mail.locator("summary").click()
     expect(mail.locator("pre.card-body")).to_have_text("Could you give the seminar in March?\nAny Thursday works for us.")
     wait_for(lambda: stub.mail_reads == ["conv-r1"] and stub.note_presses == [] and stub.acts == [])   # opening starts no turn
-    expect(row.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # the row keeps them
+    # the open item has the row's buttons itself (the tray is closed on a phone); its row shows no menu meanwhile
+    expect(pane.locator("[data-part='acts'] .btn")).to_have_text(["Done", "Later", "No reply needed"])
+    expect(row.locator(".h-menu")).to_have_count(0)
     wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))    # the phone's width
     page.click("#item-back")
     expect(page.locator("#item")).to_be_hidden()

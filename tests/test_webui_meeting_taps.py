@@ -91,7 +91,7 @@ def test_reply_with_times_has_its_own_row_and_no_row_holds_more_than_three(app, 
     page, stub, errors = taps_app(app, width=width)
     block = page.locator(".h-block[data-ref='reply:response-r1']")
     block.locator(".h-menu").click()                                              # the row's menu
-    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])   # folded: no turn
+    expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Later", "No reply needed"])   # folded: no turn
     wait_for(lambda: block.get_by_role("button", name="Reply with times").count(), equals=0)
     row = block
     block = opened(page)
@@ -102,7 +102,7 @@ def test_reply_with_times_has_its_own_row_and_no_row_holds_more_than_three(app, 
         "(ns) => ns.filter((n) => n.childElementCount).map((n) => n.dataset.part)"))
         .index("brief") < parts.index("choices"))                               # under what Tacitus has
     expect(page.locator("#item-text")).to_be_visible()                           # the note: the thread's box, under it
-    expect(row.locator("[data-part='row'] .btn")).to_have_count(2)
+    expect(block.locator("[data-part='acts'] .btn")).to_have_text(["Done", "Later", "No reply needed"])   # the row's, in the item
     settled(page)
     wait_for(lambda: 0 < block.evaluate(MOST_IN_A_ROW) <= 3)
     wait_for(lambda: (box := times.bounding_box())["height"] >= 36 and box["width"] >= 44)   # a thumb's target

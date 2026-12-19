@@ -606,7 +606,7 @@ Write three short lists:
 Then choose 2 or 3 next steps. Each step has a `kind` from `steps_you_may_choose`, and fills only that kind's fields:
 - draft_reply: `say`, what the reply says, in one short line. Never answer a choice that is his to make (yes or no, accept or decline, join or not).
 - ask_sender: `question`, one short question to the sender.
-- propose_times: no fields; the assistant offers two or three times from his calendar.
+- propose_times: no fields; the assistant offers times from his calendar.
 - wait_until: `date` (YYYY-MM-DD), when to look at it again, after `written_on`.
 - mark_done: no fields; only when the records show it is finished or needs nothing from him.
 - work_on_it: `ask`, what the assistant should start on, in one short line.
@@ -879,7 +879,7 @@ def runs(kind: str, params: dict, choice: str) -> tuple[str, Any]:
     if kind == "ask_sender":
         return choice, f"Ask them: {params['question']}"
     if kind == "propose_times":
-        return choice, "Offer two or three times that work for me."
+        return choice, "Offer times that work for me."
     if kind == "wait_until":
         return choice, params["date"]
     return choice, None
