@@ -8,3 +8,6 @@
   the root step, and reads the boundary audit when a check fails instead
   of saying the audit did not run. The doctor's fix for ea-bot's Claude
   login on a Mac names the token login that lasts there.
+- **A Mac install has a page of its own.** docs/install-macos.md is the Mac
+  path one step at a time: what you type, what you should see, and what to
+  do when you see something else.
