@@ -56,9 +56,11 @@ first; the operating file is read on every turn of every install.
    `main`, and runs the test wall there.
 3. Match the code around your change. Comments state what the code does,
    in present tense.
-4. Add or update tests. Run the wall, every test file the way CI runs
-   it: `python3 tests/run_wall.py` (about two minutes). One file:
-   `python3 -m pytest -q tests/test_<name>.py`.
+4. Add or update tests. Run the test files your change can affect:
+   `python3 tests/run_wall.py --changed` (for a web change also
+   `python3 tests/webui_stress.py --changed`). One file:
+   `python3 -m pytest -q tests/test_<name>.py`. The full wall,
+   `python3 tests/run_wall.py`, is for CI (see "Tests").
 5. A change a person would notice adds its changelog entry as a file of
    its own, `changelog.d/<branch>.md`, in the form `CHANGELOG.md` holds
    ([changelog.d/README.md](changelog.d/README.md)). Do not edit
@@ -136,6 +138,7 @@ construction and approval gates; its File Index lists every module.
 ## Tests
 
 ```bash
+python3 tests/run_wall.py --changed       # the test files this change can affect (what to run before a pull request)
 python3 tests/run_wall.py                 # every test file, the way CI runs them
 python3 tests/run_wall.py --browser       # the web app's browser files alone
 python3 tests/run_wall.py --no-browser --shift 40d  # every other file, every clock 40 days on
@@ -145,6 +148,34 @@ python3 tests/evals/run_evals.py --verbose  # prompt evals: real prompt assembly
 ./tests/secrets_lint.sh                   # no credentials in the source
 python3 tests/validate_config.py          # config files are complete
 ```
+
+`--changed [<base>]` (default `origin/main`) chooses from data
+(`tests/wall_select.py`): a test file runs when it changed or when it
+imports a changed module, directly or through other repo modules (a
+function-level import is followed one hop), names a changed file in a
+string, or globs a folder the change is in. The lints, the boundary and
+budget checks, the bot split check and the prompt and pack fixtures always
+run (`CORE`), and so does each file that scans the whole tree. A change to
+a shared root (`tests/conftest.py`, `tests/run_wall.py`,
+`requirements*.txt`, `CLAUDE.md`, a file under `skills/` or `prompts/`) or
+to a file nothing places runs everything. The browser files run only when
+the web app, its server (`web_frontend.py` and what it imports), the stub
+server or the browser fixtures changed, or for the one browser file that
+changed. The run prints one line per rule and how many files it left out;
+`python3 tests/wall_select.py --sample 30` shows the share of the wall
+chosen for 30 past commits. The rule never chooses fewer files than it
+gives; when it cannot place a file, it chooses all.
+`python3 tests/run_wall.py --help` and `webui_stress.py --help` print
+their usage; an unknown argument is an error.
+
+The full runs stay for: the deploy hook (the post-commit wall on `main`),
+pushes to `main` in CI, a pull request with the `full-ci` label, and before
+you merge a pull request someone else wrote. One heavy run at a time per
+machine: the full wall, the browser lane and the stress run take the lock
+`tests/heavy_lock.py` (a file lock in the temp directory), so two sessions
+queue with a "waiting" line instead of loading each other until browser
+tests fail; `--no-wait` fails at once. The deploy hook's wall takes the
+same lock and waits at most 30 minutes.
 
 The wall runs the browser files (`tests/test_webui*.py`) a few at a
 time (half the CPUs the load leaves free, at most four, or
@@ -273,7 +304,9 @@ stopped moving:
   or a page that draws a late answer over a new one, fails.
   `python3 tests/webui_stress.py` runs every browser file 15 times that
   way, eight at once, and prints each test that ever failed;
-  `--runs 30 tests/test_webui_home.py` narrows it. One run under stress:
+  `--changed` stresses only the browser files the change can affect (a
+  change with no web effect stresses nothing and says so), and
+  `--runs 30 tests/test_webui_home.py` (or `--files a b`) narrows it. One run under stress:
   `WEBUI_STRESS=250:4:7 python3 -m pytest -q tests/test_webui_home.py`
   (the longest wait in ms, the CPU slowdown, the seed).
 

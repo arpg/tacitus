@@ -33,10 +33,24 @@ and its whole output is kept in LOG_DIR. A file slower than SOFT_LIMIT is
 named at the end: split it by area before it nears TIMEOUT.
 
   python3 tests/run_wall.py            every file
+  python3 tests/run_wall.py --changed [<base>]  only the files the change can
+                                       affect: what differs from <base>
+                                       (default origin/main), chosen from the
+                                       import graph (tests/wall_select.py),
+                                       with what it chose and why printed
   python3 tests/run_wall.py --browser  the browser files alone
   python3 tests/run_wall.py --no-browser  every file but the browser files
   python3 tests/run_wall.py --shift 7d    every file with the clock 7 days on
+  python3 tests/run_wall.py --no-wait  fail at once when another heavy run
+                                       holds the machine (default: wait)
+  python3 tests/run_wall.py --help     this text; nothing runs
   WALL_JOBS=1 python3 tests/run_wall.py  every other file one at a time
+
+One heavy run at a time per machine (tests/heavy_lock.py): the wall, the
+browser lane and the stress run queue on one lock, and the deploy hook's
+wall takes it too. The full wall stays what a bare `run_wall.py` means; CI
+runs it on main, on a pull request with the `full-ci` label and in the
+deploy hook.
 
 --shift (or WALL_CLOCK_SHIFT) moves the wall clock of every Python process
 a file starts (tests/live_paths/_wall_clock.py): 7d, -1d, 36h, 600s. A
@@ -460,8 +474,61 @@ def shift_arg(argv: list) -> str:
     return ""
 
 
+FLAGS = {"--browser", "--no-browser", "--no-wait", "-h", "--help"}
+
+
+def parse_args(argv: list) -> dict:
+    """The command line: {"browser", "no_browser", "no_wait", "help",
+    "shift", "changed"} (`changed` is None, or the base), or ValueError
+    naming the argument that is none. `--shift`'s value may start with a
+    dash (`--shift -1d`); `--changed`'s base is optional."""
+    out = {"browser": False, "no_browser": False, "no_wait": False, "help": False, "shift": "", "changed": None}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--shift":
+            if i + 1 >= len(argv):
+                raise ValueError("--shift needs a value: 7d, -1d, 36h, 600s")
+            out["shift"], i = argv[i + 1], i + 1
+        elif a.startswith("--shift="):
+            out["shift"] = a.split("=", 1)[1]
+        elif a == "--changed":
+            if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                out["changed"], i = argv[i + 1], i + 1
+            else:
+                out["changed"] = "origin/main"
+        elif a.startswith("--changed="):
+            out["changed"] = a.split("=", 1)[1] or "origin/main"
+        elif a in FLAGS:
+            out[{"--browser": "browser", "--no-browser": "no_browser", "--no-wait": "no_wait",
+                 "-h": "help", "--help": "help"}[a]] = True
+        else:
+            raise ValueError(f"unknown argument {a!r} (python3 tests/run_wall.py --help)")
+        i += 1
+    return out
+
+
 def main(argv: list | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    try:
+        opts = parse_args(argv)
+    except ValueError as e:
+        print(f"  {e}", file=sys.stderr)
+        return 2
+    if opts["help"]:
+        print(__doc__)
+        return 0
+    sys.path.insert(0, str(TESTS))
+    import heavy_lock
+    try:
+        with heavy_lock.hold("the wall", wait=not opts["no_wait"]):
+            return _run(argv, opts)
+    except heavy_lock.Busy as e:
+        print(f"  not run: {e}", file=sys.stderr)
+        return 75
+
+
+def _run(argv: list, opts: dict) -> int:
     sys.path.insert(0, str(TESTS))
     import _tmp_retention
     _tmp_retention.prune()
@@ -472,7 +539,7 @@ def main(argv: list | None = None) -> int:
         except OSError:
             pass
     env = _test_env()
-    shift = shift_arg(argv) or (env.get("WALL_CLOCK_SHIFT") or "").strip()
+    shift = opts["shift"] or (env.get("WALL_CLOCK_SHIFT") or "").strip()
     if shift:
         try:
             shift_env(env, shift)
@@ -482,8 +549,15 @@ def main(argv: list | None = None) -> int:
         print(f"  every Python process's clock runs {shift} on", flush=True)
     files = sorted(p for p in TESTS.glob("test_*.py")) + \
         sorted((TESTS.parent / "botcore" / "tests").glob("test_*.py"))
-    browser = [] if "--no-browser" in argv else [p for p in files if p.match(BROWSER)]
-    rest = [] if "--browser" in argv else [p for p in files if not p.match(BROWSER)]
+    if opts["changed"] is not None:
+        import wall_select
+        sel, _ = wall_select.choose(["--changed", opts["changed"]], TESTS.parent)
+        keep = {str(p) for p in sel.tests}
+        files = [p for p in files if str(p.relative_to(TESTS.parent)) in keep]
+        for line in sel.lines:
+            print(f"  {line}", flush=True)
+    browser = [] if opts["no_browser"] else [p for p in files if p.match(BROWSER)]
+    rest = [] if opts["browser"] else [p for p in files if not p.match(BROWSER)]
     jobs, rest_jobs = browser_jobs(), wall_jobs(browser_lane=bool(browser))
     alone = [p for p in rest if p.name in SERIAL]
     rest = [p for p in rest if p.name not in SERIAL]

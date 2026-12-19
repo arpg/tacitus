@@ -12,6 +12,14 @@ page that draws from a late answer.
 
     python3 tests/webui_stress.py                  every browser file, 15 runs
     python3 tests/webui_stress.py --runs 30 --jobs 10 tests/test_webui_home.py
+    python3 tests/webui_stress.py --files tests/test_webui_home.py tests/test_webui_status.py
+    python3 tests/webui_stress.py --changed [<base>]   the browser files the change can affect
+
+--changed takes the rule of `run_wall.py --changed` (tests/wall_select.py):
+a change to the web app, its server, the stub server or a browser file
+stresses the browser files it can affect, and a change with no web effect
+stresses nothing and says so. One heavy run at a time per machine
+(tests/heavy_lock.py): a run waits for the lock, or with --no-wait fails.
 
 Each file runs as the wall runs it (run_wall.check_file: a temporary tree
 of its own, the live-path check); a failing run's output is kept under
@@ -53,6 +61,10 @@ def failures(out: str) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("files", nargs="*", help="browser files (default: every tests/test_webui*.py)")
+    ap.add_argument("--files", dest="more_files", nargs="+", default=[], metavar="FILE", help="browser files, as the positional ones")
+    ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
+                    help="only the browser files the change from BASE (default origin/main) can affect")
+    ap.add_argument("--no-wait", action="store_true", help="fail at once when another heavy run holds the machine")
     ap.add_argument("--runs", type=int, default=15)
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--ms", type=int, default=250, help="the longest wait before a request, an answer or an event")
@@ -60,7 +72,30 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=1, help="the first run's seed; run i takes seed + i")
     ap.add_argument("--logs", default=os.path.join(tempfile.gettempdir(), f"tacitus-stress-{os.getuid()}"))
     args = ap.parse_args(argv)
-    files = browser_files(args.files)
+    names = args.files + args.more_files
+    if args.changed is not None and names:
+        ap.error("--changed and file names do not go together")
+    if args.changed is not None:
+        import wall_select
+        sel, _ = wall_select.choose(["--changed", args.changed], TESTS.parent)
+        for line in sel.lines:
+            print(f"  {line}", flush=True)
+        files = [TESTS.parent / t for t in sel.tests if Path(t).match(run_wall.BROWSER)]
+        if not files:
+            print("  no browser file is affected by this change: nothing to stress", flush=True)
+            return 0
+    else:
+        files = browser_files(names)
+    import heavy_lock
+    try:
+        with heavy_lock.hold("the stress run", wait=not args.no_wait):
+            return stress(args, files)
+    except heavy_lock.Busy as e:
+        print(f"  not run: {e}", file=sys.stderr)
+        return 75
+
+
+def stress(args, files: list) -> int:
     logs = Path(args.logs)
     logs.mkdir(parents=True, exist_ok=True)
     env = run_wall._test_env()
