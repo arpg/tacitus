@@ -374,9 +374,12 @@ fi
 # The seen sets start empty once. A re-run (an upgrade, a profile change)
 # keeps them: emptied, the next intake read every recent message as new
 # (2026-11-09).
-for seen in seen-messages.json seen-conversations.json; do
-    if [[ ! -f "$EA_DIR/state/$seen" ]]; then
-        echo '{}' > "$EA_DIR/state/$seen" 2>/dev/null || true
+# seen-messages.json is a list of ids and seen-conversations.json a map
+# (preprocess.py load_seen_messages, load_seen_conversations), the shapes
+# scripts/install/user_init.py write_state writes.
+for seen in "seen-messages.json:[]" "seen-conversations.json:{}"; do
+    if [[ ! -f "$EA_DIR/state/${seen%%:*}" ]]; then
+        echo "${seen#*:}" > "$EA_DIR/state/${seen%%:*}" 2>/dev/null || true
     fi
 done
 
@@ -398,7 +401,7 @@ if [[ -x "$LIVE_DIR/run-agent.sh" && -x "$LIVE_DIR/run-plugin.sh" ]]; then
 else
     CODE_DIR="$SCRIPT_DIR"
     echo "No deployed tree at $LIVE_DIR: the jobs run from this checkout."
-    echo "Run scripts/install/setup.sh again after deploy/harden-permissions.sh to point them at $LIVE_DIR."
+    echo "The one root step (sudo bash deploy/apply-host.sh) points them at $LIVE_DIR when it installs them."
     echo ""
 fi
 OWNER_PRIVATE_DIR="$HOME/.ea-private"

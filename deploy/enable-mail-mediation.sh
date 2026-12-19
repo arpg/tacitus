@@ -142,7 +142,9 @@ UNIT
 }
 
 set_flag(){  # $1 = true|false ; written as ea-bot so the config stays ea-bot:ea
-  sudo -u ea-bot /usr/bin/env python3 - "$CONFIG" "$1" <<'PY'
+  # From /: on macOS a process ea-bot starts in the owner's checkout cannot
+  # read its working directory, and python3 then stops at its first import.
+  ( cd / && sudo -u ea-bot /usr/bin/env python3 - "$CONFIG" "$1" ) <<'PY'
 import json, os, sys
 path, val = sys.argv[1], sys.argv[2] == "true"
 try: cfg = json.load(open(path))
@@ -153,6 +155,8 @@ mm["enabled"] = val
 cfg["mail_mediation"] = mm
 tmp = path + ".tmp"
 open(tmp, "w").write(json.dumps(cfg, indent=2))
+try: os.chmod(tmp, os.stat(path).st_mode & 0o777)   # keep the config file's own mode
+except OSError: pass
 os.replace(tmp, path)
 print("  mail_mediation.enabled =", val)
 PY
@@ -258,7 +262,7 @@ enable(){
   grn "  ea-mail-mediator is active"
 
   ylw "[2/3] enable the flag"
-  set_flag true
+  set_flag true || fail "could not turn mail_mediation.enabled on in $CONFIG as ea-bot (see above)"
   ( tc_enter "$AUTH_PHYS" && rm -f ./mediation-disabled )   # clear any rollback kill file
 
   if ! have_tokens; then

@@ -35,6 +35,8 @@ Start the IT request first. Everything else fits in one sitting.
 Python 3.10 to 3.14 must be on the machine. On macOS use Homebrew's
 Python; Apple's `/usr/bin/python3` is 3.9. `install.sh` checks this and
 names the command that installs what is missing.
+[install-macos.md](install-macos.md) is the Mac path one step at a time,
+with what each step shows and what to do when it shows something else.
 
 ## 2. Choose a mode
 
@@ -417,6 +419,7 @@ On macOS:
 crontab -e                                   # delete the "EA System" and "EA Plugin" lines
 sudo bash deploy/enable-mail-mediation.sh --rollback   # turn mail mediation off
 sudo bash deploy/macos/install-services.sh --remove   # the LaunchDaemons, the launcher, its sudoers file
+sudo tailscale serve --https=8444 --set-path /chat off   # stop publishing the web chat
 sudo rm -f /etc/sudoers.d/ea-bot             # the sudoers rule for ea-bot
 sudo rm -rf /opt/ea-system                   # the owner-owned code copy
 rm ~/.ea && sudo mv /Users/ea-bot/.ea ~/.ea && sudo chown -R "$(id -un)": ~/.ea   # keep your data

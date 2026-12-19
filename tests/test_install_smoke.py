@@ -136,6 +136,17 @@ def test_the_feedback_form_names_the_skill_sections():
     assert "doctor" in form.read_text() and "made-up values" in form.read_text()
 
 
+def test_on_macos_the_smoke_takes_a_python_the_requirements_support():
+    """Homebrew's unversioned python3 can be newer than the requirements
+    support (3.15 on the test Mac): the smoke checks the range install.sh
+    checks, and tries the interpreter install.sh recorded first."""
+    darwin = SMOKE.read_text().split("Darwin)", 1)[1].split(";;", 1)[0]
+    assert "(3, 10) <= sys.version_info[:2] <= (3, 14)" in darwin
+    candidates = darwin.split("for candidate in", 1)[1].split("; do", 1)[0]
+    assert candidates.split()[0] == '"$HOME/.local/share/ea-system/bin/python3"'
+    assert candidates.index("python@3.12") < candidates.index("/opt/homebrew/bin/python3")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0
@@ -150,3 +161,4 @@ if __name__ == "__main__":
             failed += 1
     print(f"\n  {passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
+

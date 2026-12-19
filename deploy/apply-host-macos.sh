@@ -255,7 +255,7 @@ mac_run(){
         red "  waits for the hardened services ($LIVE)"
         return 1
       fi
-      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron ;;
+      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron --non-interactive ;;
   esac
 }
 

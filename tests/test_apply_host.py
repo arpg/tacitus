@@ -68,7 +68,9 @@ def _run_plan(tmp_path, system, audit_results):
     fake.mkdir(parents=True)
     (fake / "id").write_text("#!/bin/sh\necho 0\n")
     (fake / "uname").write_text(f"#!/bin/sh\necho {system}\n")
-    (fake / "sudo").write_text("#!/bin/sh\ncat \"$AUDIT_JSON\"\n")
+    # The real audit exits 1 when a check fails (scripts/boundary-audit.py main).
+    (fake / "sudo").write_text("#!/bin/sh\ncat \"$AUDIT_JSON\"\n"
+                               "grep -q '\"status\": \"FAIL\"' \"$AUDIT_JSON\" && exit 1\nexit 0\n")
     for f in fake.iterdir():
         f.chmod(0o755)
     audit = tmp_path / "audit.json"
@@ -192,6 +194,28 @@ def test_on_macos_a_hardening_line_about_the_services_is_by_hand_with_its_mac_fi
     # On Linux the same line is the hardening step.
     r = _run_plan(tmp_path / "linux", "Linux", [tree])
     assert "because: code: /opt above it is not root's alone" in r.stdout.split("Steps to run", 1)[1]
+
+
+def test_a_failing_check_is_read_and_not_taken_for_an_audit_that_did_not_run(tmp_path):
+    """The audit exits 1 when a check fails. Under pipefail that status read
+    as "the audit did not run" and the plan stopped with exit 1, so a fresh
+    Mac (mail mediation still off, a FAIL) never saw its steps."""
+    med = {"status": "FAIL", "name": "mediation: the mail tokens stay with the owner's mediator",
+           "detail": "the flag is off", "fix": "sudo bash deploy/enable-mail-mediation.sh"}
+    for system in ("Darwin", "Linux"):
+        r = _run_plan(tmp_path / system, system, [med])
+        assert "the audit did not run" not in r.stdout, r.stdout
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "because: mediation: the flag is off" in r.stdout.split("Steps to run", 1)[1]
+
+
+def test_an_audit_that_prints_nothing_is_still_said_to_have_not_run(tmp_path):
+    r = _run_plan(tmp_path, "Darwin", [])
+    (tmp_path / "audit.json").write_text("")
+    r = subprocess.run(["bash", str(SCRIPT), "--plan"], capture_output=True, text=True,
+                       env=dict(__import__("os").environ, PATH=f"{tmp_path / 'bin'}:{__import__('os').environ['PATH']}",
+                                SUDO_USER="owner", AUDIT_JSON=str(tmp_path / "audit.json")))
+    assert "the audit did not run" in r.stdout and r.returncode == 1
 
 
 def test_on_linux_every_script_is_still_a_step(tmp_path):
@@ -361,7 +385,8 @@ def test_a_new_install_is_one_command_with_one_screen(tmp_path):
     assert steps == ["setup-ea-user", "overlay", "overlay", "ea-bot-token", "tailscale", "harden",
                      "setup.sh"], _logged(log)
     assert "tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat" in _logged(log)
-    assert "setup.sh --install-cron" in _logged(log)
+    # Non-interactive: the cron step installs the lines and starts no sign-in.
+    assert "setup.sh --install-cron --non-interactive" in _logged(log)
     seen = json.loads((state / "confirmed-seen.json").read_text())
     assert seen["given"] == {"frontend": "web", "web.public_url": WEB_URL, "web.port": "8470",
                              "web.tailscale_login": WEB_LOGIN, "name": "Robin Vale"}

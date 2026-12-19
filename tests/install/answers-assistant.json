@@ -1,0 +1,24 @@
+{
+  "_doc": "Answers for scripts/install/user_init.py --answers: a clean assistant install with the web chat, for scripts/dev/vm_install_check.py. Every value is made up; the harness refuses an address outside an example domain.",
+
+  "full-name": "Robin Sample",
+  "work-email": "robin.sample@example.org",
+  "work-kind": "general",
+  "timezone": "America/Denver",
+
+  "chat-platform": "web",
+  "web-chat-host": "testmac.example-tailnet.ts.net",
+  "web-chat-login": "robin.sample@example.org",
+
+  "graph-auth-method": "device_code",
+  "graph-client-id": "00000000-1111-2222-3333-444444444444",
+  "graph-tenant-id": "",
+  "graph-sign-in-now": false,
+  "google-calendar-now": false,
+  "google-drive-now": false,
+
+  "groups-configure": false,
+  "deadlines-configure": false,
+  "reimbursement-configure": false,
+  "push-configure": false
+}

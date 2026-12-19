@@ -247,7 +247,7 @@ unit_run(){
         red "  waits for the hardened services ($LIVE)"
         return 1
       fi
-      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron ;;
+      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron --non-interactive ;;
   esac
 }
 
@@ -335,8 +335,12 @@ install_steps || exit 1
 
 # ── The boundary audit and the root scripts it names ─────────────────
 
+# The audit exits 1 when a check fails, which is when its findings matter
+# most; under pipefail that status read as "the audit did not run". Whether
+# it ran is for findings to say: no JSON on stdout, no findings.
 audit_json(){
-  sudo -u "$REAL_USER" -H python3 "$CODE/scripts/boundary-audit.py" --dry-run --json 2>/dev/null
+  sudo -u "$REAL_USER" -H "$OWNER_PY" "$CODE/scripts/boundary-audit.py" --dry-run --json 2>/dev/null
+  return 0
 }
 
 # Each non-passing check: its status, which root script fixes it ("-" when

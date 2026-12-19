@@ -524,3 +524,16 @@ def test_the_driver_runs_only_osascript_sdef_and_sw_vers_and_writes_only_out():
 def test_no_em_dash_in_the_scripts_or_the_doc():
     for path in (JXA / "mail.js", JXA / "calendar.js", FAKE, ROOT / "docs" / "dev" / "mac-accounts-probe.md"):
         assert chr(0x2014) not in path.read_text(), path
+
+
+def test_the_automation_check_binds_its_own_signature():
+    """On the test Mac (macOS 26) CoreServices's own binding of
+    AEDeterminePermissionToAutomateTarget refused the descriptor ("Ref has
+    incompatible type"), so [M2] could never answer. The script binds the
+    function with a pointer argument every time, which returned -600 there
+    (Mail not running), the answer the design table expects."""
+    src = (Path(__file__).resolve().parent.parent / "scripts" / "dev" / "mac_accounts_probe_jxa"
+           / "mail.js").read_text()
+    body = src[src.index("function automationState()"):src.index("function statusStep()")]
+    assert "typeof $.AEDeterminePermissionToAutomateTarget" not in body
+    assert "ObjC.bindFunction('AEDeterminePermissionToAutomateTarget'" in body

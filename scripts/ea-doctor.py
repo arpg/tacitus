@@ -227,6 +227,11 @@ def check_ea_bot_claude(home: Path):
              "print('yes' if (d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') else 'no')")
     login_fix = (f"cd / && sudo -u ea-bot env HOME={home} {own}, then /login, then Ctrl+C "
                  "(docs/SETUP.md 'Common failures')")
+    if sys.platform == "darwin":
+        # ea-bot has no keychain on a Mac, so a /login there does not last:
+        # the Mac login is the year-long token.
+        login_fix = (f"bash {REPO}/scripts/install/ea-bot-token.sh in a terminal: a link to approve, "
+                     "then the code and the token (docs/macos-claude-binary.md)")
     # The CLI's own answer first: a credentials file can exist with its
     # tokens wiped, which the file test below would still pass.
     if r is not None and r.returncode == 0:

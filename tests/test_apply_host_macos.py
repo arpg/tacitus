@@ -155,7 +155,7 @@ def test_a_new_mac_is_one_command_with_one_screen(tmp_path):
     assert "setup-ea-user-macos  apply=1" in _logged(log)
     assert "overlay render" in _logged(log) and any(ln.startswith("overlay install --tree") for ln in _logged(log))
     assert any(ln.startswith("install-services --confirmed ") for ln in _logged(log))
-    assert "setup.sh --install-cron" in _logged(log)
+    assert "setup.sh --install-cron --non-interactive" in _logged(log)
     seen = json.loads((state / "confirmed-seen.json").read_text())
     assert seen["given"] == {"frontend": "web", "web.public_url": WEB_URL, "web.port": "8470",
                              "web.tailscale_login": WEB_LOGIN, "name": "Robin Vale"}
@@ -263,7 +263,7 @@ def test_a_failed_step_is_named_and_the_run_exits_1(tmp_path):
     rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
     assert rc == 1, out
     assert "mail mediation: failed (see above); the steps after it still run" in out
-    assert "failed: mediation" in out and _logged(log)[-1] == "setup.sh --install-cron"
+    assert "failed: mediation" in out and _logged(log)[-1] == "setup.sh --install-cron --non-interactive"
 
 
 def test_the_macos_order_uses_macos_tools_and_bash_3_2(tmp_path):
