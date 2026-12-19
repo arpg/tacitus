@@ -553,6 +553,59 @@ def test_a_scheduled_send_with_a_changed_draft_is_dropped():
         assert out["sent"] == 1 and len(fake.sent) == 1, (out, posts)
 
 
+@contextmanager
+def _owner_signature(text):
+    """The owner's signature (house_style.py) set to `text` in a scratch
+    owner-private directory, this process taken as the owner's."""
+    import house_style as HS
+    with tempfile.TemporaryDirectory() as d:
+        priv = Path(d) / "private"
+        priv.mkdir(mode=0o700)
+        with patch.dict(os.environ, {"EA_PRIVATE_DIR": str(priv)}), \
+             patch.object(HS, "_owner", lambda: True):
+            HS.set_signature(text)
+            yield
+
+
+def test_the_signature_is_reviewed_and_fingerprinted_and_send_adds_nothing():
+    """With the owner's signature set, the draft verb puts it in the draft
+    itself: the card's read shows it, the content fingerprint covers it,
+    and the send sends that content and nothing more, on both systems."""
+    sig_line = "Professor of Things"
+    with _owner_signature("Kit Doe\n" + sig_line):
+        with sandbox() as (tmp, _posts), outlook() as fake:
+            body = tmp / "reply.txt"
+            body.write_text("Numbers by Monday.\n")
+            _run_verb("mail_actions", ["update-draft", "--provider", "outlook",
+                                       "--draft-id", DRAFT, "--body-file", str(body)])
+            assert sig_line in fake.msg["body"]["content"]
+            snap = _out(ga.cmd_draft_snapshot, argparse.Namespace(message_id=DRAFT))
+            assert sig_line in snap["body_own"] and snap["fingerprint"] == gc.draft_fingerprint(DRAFT)
+            reviewed = copy.deepcopy(fake.msg)
+            fake.msg["body"]["content"] = reviewed["body"]["content"].replace(sig_line, "Professor")
+            assert gc.draft_fingerprint(DRAFT) != snap["fingerprint"], "the fingerprint skips the signature"
+            fake.msg = reviewed
+            assert _cli_send(DRAFT, snap["fingerprint"]).get("status") == "sent"
+            assert len(fake.sent) == 1 and fake.sent[0]["body"] == reviewed["body"]
+        with sandbox() as (tmp, _posts), gmail() as fake:
+            body = tmp / "reply.txt"
+            body.write_text("Numbers by Monday.\n")
+            _run_verb("mail_actions", ["update-draft", "--provider", "gmail", "--account", GMAIL,
+                                       "--draft-id", GDRAFT, "--body-file", str(body)])
+            d = gm.get_draft(GMAIL, GDRAFT, with_fingerprint=True)
+            assert sig_line in d["body"] and d["text_parts"] == []
+            reviewed = fake.raw
+            parsed = message_from_bytes(reviewed)
+            plain = next(p for p in parsed.walk() if p.get_content_type() == "text/plain")
+            plain.set_payload(plain.get_payload(decode=True).decode().replace(sig_line, "Professor"))
+            fake.raw, fake.version = parsed.as_bytes(), fake.version + 1
+            assert gm.get_draft(GMAIL, GDRAFT, with_fingerprint=True)["fingerprint"] != d["fingerprint"]
+            fake.raw, fake.version = reviewed, fake.version + 1
+            assert _cli_send_gmail(d["fingerprint"]).get("status") == "sent"
+            sent = base64.urlsafe_b64decode(fake.sent[0]["raw"] + "==")
+            assert sent == reviewed, "the send changed the reviewed message"
+
+
 # ---------------------------------------------------------------------------
 # 3. The click (ea-chat-bot.py)
 # ---------------------------------------------------------------------------

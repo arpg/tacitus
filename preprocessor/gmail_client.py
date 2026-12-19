@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 from typing import Optional
@@ -52,6 +53,7 @@ from googleapiclient.errors import HttpError
 try:
     import draft_fingerprint as _dfp
     import draft_lock as _draft_lock
+    import house_style as _house_style
     import mail_images as _mail_images
     import mail_links as _mail_links
     import owner_trust as _owner_trust
@@ -59,6 +61,7 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import draft_fingerprint as _dfp
     from preprocessor import draft_lock as _draft_lock
+    from preprocessor import house_style as _house_style
     from preprocessor import mail_images as _mail_images
     from preprocessor import mail_links as _mail_links
     from preprocessor import owner_trust as _owner_trust
@@ -456,32 +459,19 @@ def _newest_message_in_thread(service, thread_id: str) -> str:
     return (msgs or thread.get("messages", []) or [{}])[-1].get("id", "")
 
 
-def _house_styled(body: str) -> tuple[str, str]:
-    """(body, MIME subtype) in the install's house style (house_style.py:
-    font and signature) when one is configured: the new text styled, the
-    quoted history below it kept as text in a gmail_quote block. With no
-    house style configured, the plain body as it is."""
-    try:
-        import house_style
-    except ImportError:
-        from preprocessor import house_style
-    import html as _html
-    cut = _mail_links.quote_start(body)
-    new, quoted = body[:cut], body[cut:]
-    styled, ctype = house_style.apply_house_style(new.rstrip(), "plain", provider="gmail")
-    if (ctype or "").lower() != "html":
-        return body, "plain"
-    if quoted.strip():
-        styled += ('<br><div class="gmail_quote">'
-                   + _html.escape(quoted.strip()).replace("\n", "<br>\n") + "</div>")
-    return styled, "html"
-
-
 def _build_raw(email: str, to: list[str], subject: str, body: str,
                cc: list[str] | None, bcc: list[str] | None,
                in_reply_to: str = "", references: str = "") -> str:
-    body, subtype = _house_styled(body)
-    msg = MIMEText(body, subtype, "utf-8")
+    # With the owner's signature set (house_style.py), the plain text and
+    # an HTML twin, both with the signature under the new text; without
+    # it, the one plain part as always.
+    styled = _house_style.gmail_parts(body)
+    if styled is None:
+        msg = MIMEText(body, "plain", "utf-8")
+    else:
+        msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(styled[0], "plain", "utf-8"))
+        msg.attach(MIMEText(styled[1], "html", "utf-8"))
     msg["To"] = ", ".join(to)
     if cc:
         msg["Cc"] = ", ".join(cc)
@@ -1344,10 +1334,12 @@ def _existing_attachments(service, draft_id: str) -> list:
 
 
 def _with_attachments(raw_b64: str, parts: list) -> str:
-    """The plain-text message `raw_b64` (base64url) as multipart/mixed with
-    `parts` after its text; `raw_b64` unchanged when there are none."""
+    """The message `raw_b64` (base64url, as _build_raw makes it) as
+    multipart/mixed with `parts` after its text; `raw_b64` unchanged when
+    there are none. A plain part stays plain, and a plain text with its
+    HTML twin (house_style.py) stays that pair, so markup never becomes
+    text."""
     import email as _email
-    from email.mime.multipart import MIMEMultipart
     if not parts:
         return raw_b64
     old = _email.message_from_bytes(base64.urlsafe_b64decode(raw_b64))
@@ -1355,8 +1347,14 @@ def _with_attachments(raw_b64: str, parts: list) -> str:
     for h in ("From", "To", "Cc", "Bcc", "Subject", "In-Reply-To", "References"):
         if old.get(h):
             new[h] = old[h]
-    text = old.get_payload(decode=True).decode(old.get_content_charset() or "utf-8")
-    new.attach(MIMEText(text, "plain", "utf-8"))
+    if old.is_multipart():
+        body = MIMEMultipart(old.get_content_subtype())
+        for part in old.get_payload():
+            body.attach(part)
+        new.attach(body)
+    else:
+        text = old.get_payload(decode=True).decode(old.get_content_charset() or "utf-8")
+        new.attach(MIMEText(text, old.get_content_subtype() or "plain", "utf-8"))
     for part in parts:
         new.attach(part)
     return base64.urlsafe_b64encode(new.as_bytes()).decode("ascii")
