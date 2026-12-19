@@ -53,6 +53,28 @@ def test_html_body_becomes_text_and_keeps_urls():
     assert "the RFP [https://x.edu/rfp]" in text
 
 
+def test_a_blank_line_in_the_html_stays_one_blank_line():
+    # The card's edit box loads a draft from this text and saves it back,
+    # so a blank line the HTML holds must come through.
+    for html in ('<div>Hi Kit,<br>\n<br>\nThanks!<br>\nMore<br>\n<br>\n<br>\nBye</div>',
+                 '<div>Hi Kit,</div><div><br></div><div>Thanks!</div><div>More</div>'
+                 '<div><span>&nbsp;</span></div><div>Bye</div>',
+                 '<p>Hi Kit,</p><p class=MsoNormal><span><o:p>\xa0</o:p></span></p>'
+                 '<p>Thanks!</p><p>More</p><p><o:p>&nbsp;</o:p></p><p>Bye</p>'):
+        assert ga._body_to_text(html, "html") == "Hi Kit,\n\nThanks!\nMore\n\nBye"
+
+
+def test_a_long_run_of_white_space_reads_in_linear_time():
+    # Mail HTML comes from anyone: a run of white space after a <div> or
+    # a <p> must not make the blank-line pattern backtrack over it.
+    import time
+    for html in ("<div>" + " " * 200_000 + "x", "<p>" + "\xa0" * 200_000 + "x</div>",
+                 "<div><span>" + "\n" * 100_000 + "&nbsp;" + "\n" * 100_000 + "x"):
+        start = time.monotonic()
+        assert ga._body_to_text(html, "html") == "x"
+        assert time.monotonic() - start < 2.0
+
+
 def test_plain_body_is_returned_untouched():
     assert ga._body_to_text("Hi Kit,\n\nYes.", "text") == "Hi Kit,\n\nYes."
 
