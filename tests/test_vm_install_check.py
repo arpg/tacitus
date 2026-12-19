@@ -261,7 +261,10 @@ def test_every_target_is_data_with_a_family_and_four_field_prereqs():
 
 
 def test_the_linux_targets_are_the_ones_the_ci_wall_runs_on():
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if not workflow.exists():  # an installed tree and the container's copy carry no workflows
+        pytest.skip("this copy of the repository has no CI workflow file")
+    ci = workflow.read_text()
     legs = set(re.findall(r'"(ubuntu-[0-9.]+|ubuntu-latest)"', ci))
     assert "ubuntu-22.04" in legs and "ubuntu-22.04" in vic.TARGETS
     assert "ubuntu-latest" in legs and "ubuntu-24.04" in vic.TARGETS
