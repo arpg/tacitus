@@ -1,0 +1,1 @@
++13  the list holds the row at the top of the view when a row below it changes height, and the status sheet redraws when the health room hides
