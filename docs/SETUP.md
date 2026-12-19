@@ -25,6 +25,7 @@ name.
 - [Cron schedule](#cron-schedule)
 - [Hardening](#hardening)
 - [Config files](#config-files)
+- [Email signature](#email-signature)
 - [Optional features](#optional-features)
 - [Advanced: your own model](#advanced-your-own-model)
 - [Docker](#docker)
@@ -1537,6 +1538,8 @@ inject the matching rules into each skill.
 the stale-thread threshold, the writing-style window.
 **`group-senders.json`**: group lists for noisy-thread detection.
 **`deadline-senders.json`**: sender domain to deadline category.
+Your email signature is not here: it is owner-private, in
+`~/.ea-private/signature.txt` (see "Email signature" below).
 **`vip_senders.txt`**: one address per line; new mail from these people
 is a priority alert (`priority_alerts.mode` in `ea-config.json`).
 **`list-digests.json`**: the mailing lists the list-digest agent triages
@@ -1717,6 +1720,43 @@ again after any change to `user-profile.json`, `ea-config.json`,
 `github.json` or `list-digests.json`. `install_overlay.py show` prints
 what the config renders now; the doctor's two `install overlay` lines
 check both copies.
+
+
+## Email signature
+
+A draft made through the mail API gets no signature from the mail app.
+With a signature set, every draft ends with it: under the draft's text and
+its closing, above the quoted thread or the forwarded messages, in the mail
+app's usual font (Aptos 12pt on Outlook, a plain sans-serif on Gmail).
+Without one, drafts stay exactly as they were.
+
+Setup asks for it after your identity; you can skip. To set or change it
+later, put the plain text in a file and run, as yourself at a terminal:
+
+```bash
+python3 preprocessor/house_style.py set-signature --file ~/signature-draft.txt
+```
+
+It checks the text and saves it as `~/.ea-private/signature.txt` (mode
+600), where only you can write; an empty file removes it. Delete your
+draft file after. `house_style.py show` prints the signature in use.
+
+- **Plain text only.** No HTML: every character shows as typed, so a
+  signature carries no link, image or formatting (your mail app may still
+  show an address in it as a link). At most 10 lines of 120 characters.
+- **No closing.** The writer picks your closing for each person ("Best,"
+  then your first name, or "Thanks,"), so the signature holds only the
+  lines under it: your full name, title, contact lines. If the text has a
+  line that is only `--`, the lines above it are taken as a closing and
+  left out.
+- **No dashes your writing rules forbid**: no em dash, no en dash, no
+  `--` inside a line (the pre-send check would stop every draft).
+- **The Edit box on a Send card** shows your text without the signature;
+  Save puts it back once.
+
+The assistant cannot change the signature: it is read only from your
+private folder, and only by the parts that run as you (docs/SECURITY.md,
+"Owner trust rules").
 
 ## Optional features
 

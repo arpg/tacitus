@@ -98,6 +98,35 @@ def test_extract_body_html_only_strips_tags():
     assert "Guests: 4" in out
 
 
+def test_extract_body_reads_a_message_that_is_one_html_part():
+    """A whole message that is one text/html part (no parts list) reads as
+    its text, converted as the multipart branch converts its HTML part."""
+    payload = {"mimeType": "text/html",
+               "body": {"data": _b64("<html><head><style>p{x:1}</style></head><body>"
+                                     "<p>Hello<br>there &amp; you</p><!-- t --></body></html>")}}
+    out = gmail_client._extract_body(payload)
+    assert out == "Hello\nthere & you", repr(out)
+    # the HTML reader is unchanged
+    assert gmail_client._extract_html(payload).startswith("<html>")
+    # a plain part still wins in a multipart message
+    both = {"mimeType": "multipart/alternative", "parts": [
+        {"mimeType": "text/plain", "body": {"data": _b64("plain words")}},
+        {"mimeType": "text/html", "body": {"data": _b64("<p>html words</p>")}}]}
+    assert gmail_client._extract_body(both) == "plain words"
+
+
+def test_get_message_of_a_one_html_part_message_has_its_body():
+    message = {"id": "mh1", "threadId": "th1", "labelIds": ["INBOX"], "payload": {
+        "mimeType": "text/html",
+        "headers": [{"name": "From", "value": "Notices <notices@example.org>"},
+                    {"name": "Subject", "value": "Your order"}],
+        "body": {"data": _b64("<div>Your order ships <b>today</b>.</div>")}}}
+    got = _with_fake_service(_FakeService(message),
+                             lambda: gmail_client.get_message("me@example.org", "mh1"))
+    assert "error" not in got, got
+    assert got["body"] == "Your order ships today.", got["body"]
+
+
 def test_extract_body_nested_multipart():
     """Airbnb notices are often multipart/mixed wrapping
     multipart/alternative. The plain part must still surface."""

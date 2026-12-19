@@ -1503,6 +1503,14 @@ rules, and where each is enforced:
   academic reads the academic set the repository ships, so the profile
   can only choose between two shipped sets (docs/SETUP.md, Role
   vocabulary).
+- **The email signature comes from the owner.** It rides on every draft,
+  the owner's own card edits included, so it is read only from
+  `~/.ea-private/signature.txt`, after the owner checks, and only by an
+  owner process; there is no copy in ea-bot's tree, since every draft
+  verb runs owner-side and no resident lane shows it. It is plain text,
+  escaped before it enters an HTML body, so it carries no markup, and it
+  holds none of the dashes the writing rules forbid
+  (`preprocessor/house_style.py`; docs/SETUP.md, Email signature).
 - **The pack is the owner's choice.** The pack picks prompt text, the
   roles that make a reply a decision and, under the role vocabulary, the
   senders whose mail closes rows, so owner processes read the choice only

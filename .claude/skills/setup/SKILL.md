@@ -177,7 +177,7 @@ Working hours are asked once, in section 4. Write the first three to
 `answers-identity.json` and run the `identity` phase, then `timezone` to
 `answers-scheduling.json` and the `scheduling` phase. Check: `python3
 tests/validate_config.py` names no placeholder in `user-profile.json`. The keys of every config file are in docs/SETUP.md
-"Config files".
+"Config files". Last, their email signature (paste it, or skip): docs/SETUP.md "Email signature".
 
 ## 2b. Institution (all modes)
 
