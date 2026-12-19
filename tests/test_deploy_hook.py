@@ -297,6 +297,31 @@ def test_the_hook_keeps_the_wall_output_in_one_log_and_reports_its_exit_code():
     assert "WALL_OUT" not in hook
 
 
+def test_the_hooks_wall_takes_the_heavy_run_lock_and_says_when_it_could_not():
+    hook = HOOK.read_text()
+    run = hook.index('tests/heavy_lock.py" exec --max-wait 1800 -- timeout 900 python3 "$REPO_ROOT/tests/run_wall.py"')
+    assert hook.index("WALL_RC=$?") > run
+    assert 'elif [ "$WALL_RC" -eq 75 ]' in hook
+    # the lock exits 75 when it waited out its limit, and runs the wall under it otherwise
+    lock = ["python3", str(ROOT / "tests" / "heavy_lock.py"), "exec"]
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "HEAVY_LOCK_FILE": os.path.join(d, "l")}
+        env.pop("HEAVY_LOCK_HELD", None)  # a wall running this file holds the real lock
+        ok = subprocess.run(lock + ["--max-wait", "1", "--", sys.executable, "-c", "print('ran')"],
+                            env=env, capture_output=True, text=True)
+        assert ok.returncode == 0 and "ran" in ok.stdout, ok
+        holder = subprocess.Popen(lock + ["--", sys.executable, "-c", "import time; time.sleep(8)"], env=env)
+        try:
+            import time
+            time.sleep(1.5)
+            late = subprocess.run(lock + ["--max-wait", "1", "--", sys.executable, "-c", "print('ran')"],
+                                  env=env, capture_output=True, text=True)
+            assert late.returncode == 75 and "ran" not in late.stdout, late
+        finally:
+            holder.kill()
+            holder.wait()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

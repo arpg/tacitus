@@ -19,8 +19,14 @@ never reads it.
   merge commit raises that part of the version. Branch protection requires the one `ci` check; a pull
   request need not be current with `main`, and auto-merge works. Add the `full-ci` label to a pull request only for a change
   to `install.sh`, setup, the CI workflows, Docker or macOS paths. For
-  any other change, run `python3 tests/run_wall.py` locally and say in
-  the pull request that it passed.
+  any other change, run `python3 tests/run_wall.py --changed` locally (the
+  test files the change can affect; CONTRIBUTING.md, Tests) and,
+  for a web change, `python3 tests/webui_stress.py --changed`, and say in
+  the pull request that they passed. Never start the full wall or the full
+  stress run for a normal change: they run in the deploy hook, on pushes to
+  `main`, on a pull request with `full-ci`, and before you merge a pull
+  request someone else wrote. Heavy runs take one lock per machine
+  (`tests/heavy_lock.py`), so a second one waits; `--no-wait` fails at once.
 - **The changelog entry is a file.** Put it in `changelog.d/<branch>.md`
   (the form is in `changelog.d/README.md`) and never edit `CHANGELOG.md`
   under `## Unreleased`: the lint job fails that, since every such edit
