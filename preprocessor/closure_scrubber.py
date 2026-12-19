@@ -2897,6 +2897,53 @@ def read_graph(graph, open_entries: list[dict], *,
     return out
 
 
+def read_backend(client, open_entries: list[dict], *,
+                 clock=time.monotonic,
+                 deadline_s: float = READ_DEADLINE_S) -> dict:
+    """The mail evidence of one live check on a client with no Graph calls
+    (a Gmail backend): the same keys and window as read_graph, read through
+    the mail contract (get_sent, get_messages) so a shared listing serves
+    them. One read each for sent mail, the inbox and the archive; a failed
+    read lands in "failed", and a read the deadline stops is never made.
+    The calendar is not read here ([]), so no calendar signal fires."""
+    deadline = clock() + deadline_s
+    out: dict = {"sent": [], "inbox": [], "archive": [], "calendar": []}
+    failed: list[str] = []
+    calls = 0
+    stopped = ""
+    plan = [("sent", lambda: client.get_sent(days_back=MAIL_DAYS_BACK)),
+            ("inbox", lambda: client.get_messages("inbox", days_back=MAIL_DAYS_BACK)),
+            ("archive", lambda: client.get_messages("archive", days_back=MAIL_DAYS_BACK))]
+    for name, read in plan:
+        if stopped:
+            failed.append(name)
+            continue
+        if clock() >= deadline:
+            stopped = f"the {deadline_s:g}-second limit passed before the {name} read"
+            failed.append(name)
+            continue
+        calls += 1
+        try:
+            out[name] = list(read() or [])[:MAIL_CAP]
+        except Exception as e:
+            print(f"  WARNING: {name} read failed: {e}", file=sys.stderr)
+            failed.append(name)
+    if stopped:
+        print(f"  closure_scrubber: mail reads ended early, {stopped}; the next "
+              "run reads again", file=sys.stderr)
+    out["calls"] = calls
+    out["stopped"] = stopped
+    out["failed"] = sorted(set(failed))
+    return out
+
+
+def read_mail(client, open_entries: list[dict]) -> dict:
+    """read_graph for a Graph client, read_backend for any other."""
+    if hasattr(client, "graph_get"):
+        return read_graph(client, open_entries)
+    return read_backend(client, open_entries)
+
+
 # ── CLI ────────────────────────────────────────────────────────────────
 
 THREAD_FIELDS = "from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isDraft"
@@ -2993,7 +3040,7 @@ def cmd_check(args) -> int:
         graph = None  # type: ignore
 
     open_entries = ledger_mod.get_open_entries()
-    reads: dict = read_graph(graph, open_entries) if graph is not None else {}
+    reads: dict = read_mail(graph, open_entries) if graph is not None else {}
 
     gmail_accounts = _load_user_gmail_accounts() if not args.no_gmail else []
 
