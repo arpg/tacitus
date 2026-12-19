@@ -882,3 +882,14 @@ def test_a_relay_notice_reaches_the_primary_dm_and_the_shadow(tmp_path):
     rows = web.store.thread_list(dm, limit=5) if hasattr(web.store, "thread_list") else None
     mirrored = web.store.message(dm, primary.posts[-1]["id"]) if primary.posts[-1].get("id") else None
     assert mirrored is not None and "123456" in mirrored["text"]
+
+
+def test_in_shadow_mode_the_web_main_channel_is_the_primarys(tmp_path):
+    # Home's Ask posted to the web's own "main", which the primary does not
+    # know (channel_not_found, 2026-12-19); standalone it stays "main".
+    alone = _web(tmp_path / "alone")
+    assert alone.main_channel == "main"
+    fe, primary, web, _now = _setup(tmp_path)
+    assert web.main_channel == fe.main_channel == "C_MAIN"
+    import home_items
+    assert home_items.place(web) == "C_MAIN"
