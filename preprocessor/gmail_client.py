@@ -1601,13 +1601,28 @@ def _drop_invisible(html_body: str) -> str:
     return _INVISIBLE_RE.sub("", html_body or "")
 
 
+def _html_body_text(html_body: str) -> str:
+    """The text of an HTML body: what a reader never sees dropped, a <br>
+    made a line break, the tags removed, the entities read."""
+    import html
+    text = re.sub(r'<br\s*/?>', '\n', _drop_invisible(html_body), flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', '', text)
+    return html.unescape(text).strip()
+
+
 def _extract_body(payload: dict) -> str:
-    """Extract plain text body from Gmail message payload."""
+    """Extract plain text body from Gmail message payload: the plain part
+    first, else the text of the HTML one, also when that is the message's
+    only part."""
     mime_type = payload.get("mimeType", "")
     if mime_type == "text/plain":
         data = payload.get("body", {}).get("data", "")
         if data:
             return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
+    if mime_type == "text/html":
+        data = payload.get("body", {}).get("data", "")
+        if data:
+            return _html_body_text(base64.urlsafe_b64decode(data).decode("utf-8", errors="replace"))
 
     # Multipart: look for text/plain first, then text/html
     parts = payload.get("parts", [])
@@ -1630,10 +1645,7 @@ def _extract_body(payload: dict) -> str:
     if plain_body:
         return plain_body
     if html_body:
-        text = re.sub(r'<br\s*/?>', '\n', _drop_invisible(html_body), flags=re.IGNORECASE)
-        text = re.sub(r'<[^>]+>', '', text)
-        import html
-        return html.unescape(text).strip()
+        return _html_body_text(html_body)
 
     return ""
 
