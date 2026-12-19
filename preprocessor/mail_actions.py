@@ -733,7 +733,8 @@ def cmd_read_attachment(args) -> int:
     drop = _attachment_reads.drop_base(doc_text.EA_DIR) / uuid.uuid4().hex
     path = drop / _drop_name(row.get("name") or "")
     try:
-        drop.mkdir(mode=0o700, parents=True)
+        drop.mkdir(parents=True)
+        os.chmod(drop, _attachment_reads.DROP_MODE)  # the mediator writes here (attachment_reads)
         rc, data = _tool_call(script, ["download-attachment", "--message-id", args.message_id,
                                        *pick, "--output", str(path)])
         if rc or (isinstance(data, dict) and data.get("error")) or not path.is_file():

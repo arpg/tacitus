@@ -335,6 +335,68 @@ def test_an_acknowledgment_in_the_body_alone_reaches_the_inbox_read(tmp_path):
     assert _evidence(run([_only(message, cs.INBOX_FIELDS)])) == _evidence(run([message]))
 
 
+# ── a client with no Graph calls (Gmail) ───────────────────────────────
+
+def _gmail(raw=None):
+    sys.path.insert(0, str(HERE))
+    import gmail_backend
+    from gmail_stub import FakeGmail
+    svc = FakeGmail(dict(raw or {}))
+    return gmail_backend.GmailBackend("owner@example.edu", service=svc), svc
+
+
+def test_read_mail_gives_a_graph_client_exactly_the_read_graph_calls():
+    rows = [row("a", iso(NOW - timedelta(days=2)))]
+    one = FakeGraph([page(100)] * 40)
+    two = FakeGraph([page(100)] * 40)
+    want = cs.read_graph(one, rows)
+    got = cs.read_mail(two, rows)
+    def shape(g):
+        return [(c["endpoint"], sorted((c["params"] or {}).items() if c["params"] is None
+                else [(k, v) for k, v in c["params"].items() if k[0] == "$" and k != "$filter"]))
+                for c in g.calls]
+    assert shape(two) == shape(one)
+    assert two.endpoints() == one.endpoints()
+    assert got["calls"] == want["calls"] and got["failed"] == want["failed"]
+
+
+def test_a_gmail_client_is_read_through_the_contract_three_reads_a_run():
+    sys.path.insert(0, str(HERE))
+    from gmail_stub import from_graph
+    now = datetime.now(timezone.utc)
+    sent = {"id": "s1", "conversationId": "t1", "subject": "Re: form", "isRead": True,
+            "sentDateTime": iso(now - timedelta(days=1)),
+            "receivedDateTime": iso(now - timedelta(days=1)), "bodyPreview": "Done.",
+            "from": {"emailAddress": {"address": "owner@example.edu"}},
+            "toRecipients": [{"emailAddress": {"address": "office@example.edu"}}]}
+    inbox = dict(sent, id="i1", subject="Form", isRead=False,
+                 **{"from": {"emailAddress": {"address": "office@example.edu"}}})
+    backend, svc = _gmail({"s1": from_graph(sent, folder="SENT"),
+                           "i1": from_graph(inbox)})
+    out = cs.read_mail(backend, [row("a", iso(now))])
+    assert [m["id"] for m in out["sent"]] == ["s1"]
+    assert [m["id"] for m in out["inbox"]] == ["i1"]
+    assert out["archive"] == [] and out["calendar"] == []
+    assert out["failed"] == [] and out["stopped"] == "" and out["calls"] == 3
+    lists = [c for c in svc.calls if c["call"] == "messages.list"]
+    assert len(lists) == 3
+
+
+def test_a_failed_gmail_read_lands_in_failed_and_keeps_the_others():
+    backend, svc = _gmail()
+    svc.fail["messages.list"] = [RuntimeError("boom")]
+    out = cs.read_mail(backend, [])
+    assert out["failed"] == ["sent"] and out["calls"] == 3
+
+
+def test_the_deadline_stops_gmail_reads_not_yet_made():
+    backend, svc = _gmail()
+    times = iter([0, 0, 100, 100, 100])  # start, before sent, before inbox...
+    out = cs.read_backend(backend, [], clock=lambda: next(times), deadline_s=10)
+    assert out["calls"] == 1 and out["failed"] == ["archive", "inbox"]
+    assert "limit" in out["stopped"]
+
+
 if __name__ == "__main__":
     import inspect
     import io
