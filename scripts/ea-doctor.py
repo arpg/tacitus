@@ -2260,11 +2260,25 @@ def check_reports(ea_dir: Path) -> None:
                   "a briefing now: ./run-agent.sh morning-briefing --now")
 
 
+CRON_BLOCK_BEGIN = "# >>> EA System setup.sh"
+
+
 def check_cron():
     # The owner's copy in the home directory, the file the sentinel compares
     # against (sentinel.CRONTAB_MASTER), not one in the repo.
     master = Path.home() / "crontab.master"
     if not master.exists():
+        # A new install has no master yet: the schedule is the block
+        # setup.sh writes. A container has no crontab by design.
+        if not _in_container():
+            r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+            if r.returncode != 0 or CRON_BLOCK_BEGIN not in r.stdout:
+                what = "no crontab installed" if r.returncode != 0 else \
+                    "the crontab has no EA System block"
+                fail("crontab", f"{what}: no briefings or ledger upkeep will run",
+                     "sudo bash deploy/apply-host.sh (it installs the lines), or "
+                     "./scripts/install/setup.sh --install-cron")
+                return
         warn("crontab.master", f"{master} missing (the cron schedule the sentinel compares against)",
              f"crontab -l > {master}")
         return
