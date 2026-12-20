@@ -366,22 +366,6 @@ def test_the_login_check_reads_the_cli_s_own_answer():
     assert mod._login_state('{"loggedIn": "yes"}') is None
 
 
-if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
-
-
 def _doctor_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location("ea_doctor_gmail_owner", DOCTOR)
@@ -406,3 +390,19 @@ def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
         mod.RESULTS.clear()
         mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
         assert [r["status"] for r in mod.RESULTS] == ["PASS"]
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    passed = failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f"  ✅ {t.__name__}")
+            passed += 1
+        except Exception as e:
+            print(f"  ❌ {t.__name__}: {e}")
+            traceback.print_exc()
+            failed += 1
+    print(f"\n  {passed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
