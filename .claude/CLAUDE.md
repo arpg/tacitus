@@ -35,6 +35,13 @@ never reads it.
   Each GitHub Release lists the entries it shipped; a `#minor` or
   `#major` pull request runs `fold --version vX.Y.0` to move them into
   `CHANGELOG.md` (docs/updates.md, "The changelog").
+- **`tests/wall_map.json` is generated.** It records which test files
+  execute which functions, and `run_wall.py --changed` uses it to select
+  fewer files. Never edit it by hand. Re-make it with `python3
+  tests/run_wall.py --record-map` (needs `pip install coverage`; one full
+  wall under the heavy-run lock) in a pull request of its own, when
+  `--changed` warns that it is far behind; it is stale-safe, so an old map
+  only selects more. CI and the deploy do not make it.
 - **Several pull requests at once: the merge train.** When the owner asks
   to land a list, `scripts/merge-train.sh 101 102 103` prints the plan
   (merges clean, will conflict in which files, not green yet) and changes
