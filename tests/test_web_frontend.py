@@ -2273,8 +2273,8 @@ def test_needs_is_a_reserved_channel_id(fe):
 
 
 def test_done_marks_the_thread_read_and_not_done_does_not(fe):
-    # A done thread kept its unread count, and the Chat badge reached 252
-    # on 2026-12-15: Done now reads the thread.
+    # Done reads the thread too, so the Chat badge counts only open
+    # conversations; a thread set to any other state keeps its unread count.
     a = fe.post("main", "a")
     b = fe.post("main", "b")
     fe.post("main", "a2", thread_ts=a.thread_key)

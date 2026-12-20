@@ -697,7 +697,8 @@ def test_download(tmp_path, monkeypatch):
 
 def test_a_file_sent_on_the_web_downloads_from_its_private_url(tmp_path, monkeypatch):
     # The web chat hands the core upload()'s FileRef, whose url is the
-    # file's permalink page; the bot token gets a 403 there (2026-12-15).
+    # file's permalink page, which refuses the bot token; the download
+    # uses the file's private url.
     import requests
     monkeypatch.setenv("EA_DIR", str(tmp_path))
     got = {}

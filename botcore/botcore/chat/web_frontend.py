@@ -6510,8 +6510,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     self._refuse_relay_deny("act on a card")
                 row = fe.web_set_state(segs[1], segs[2], state)
                 if state == "done":
-                    # Done is read too: a done thread kept its unread count,
-                    # and the Chat badge grew to hundreds (2026-12-15).
+                    # Done reads the thread too, so the Chat badge counts
+                    # only open conversations.
                     key = store.thread_of(segs[1], segs[2])
                     if key:
                         store.mark_thread_read(segs[1], key)
