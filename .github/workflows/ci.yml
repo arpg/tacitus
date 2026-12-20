@@ -384,6 +384,13 @@ jobs:
         run: |
           for f in vm-reports/*.md; do [ -e "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true
 
+      - name: Where the boundary stands, after a failure
+        if: failure() && runner.os == 'Linux'
+        run: |
+          ls -ld /opt /opt/ea-system /home/ea-bot /home/ea-bot/ea-system 2>&1 || true
+          getfacl -p /opt /home/ea-bot /home/ea-bot/ea-system 2>&1 | head -40 || true
+          id ea-bot 2>&1 || true
+
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v7.0.2
