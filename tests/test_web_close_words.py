@@ -242,3 +242,32 @@ def test_a_web_message_whose_note_is_gone_gives_no_words(owner):
     # gone, no longer backs a close either.
     _trim_notes(owner, {asked.id})
     assert words("C_MAIN", "T1") == [SLACK]
+
+
+def test_a_message_that_counts_only_by_its_note(owner):
+    """typed_of's noted_only: such a message gives its note's words, or
+    none; any other message with no note gives what its text shows."""
+    owner_staged.note_typed("w2", "the larger room")
+    pairs = [("w1", "The poster is printed."), ("w2", "Close the poster item"),
+             ("w3", "shown text, never typed")]
+    assert owner_staged.typed_of(pairs) == ["The poster is printed.", "the larger room",
+                                            "shown text, never typed"]
+    assert owner_staged.typed_of(pairs, noted_only={"w2", "w3"}) == ["The poster is printed.",
+                                                                    "the larger room"]
+
+
+def test_the_trim_keeps_the_newest_notes_in_count_and_size(owner, monkeypatch):
+    monkeypatch.setattr(owner_staged, "TYPED_KEEP", 5)
+    monkeypatch.setattr(owner_staged, "TYPED_MAX_BYTES", 600)
+    for i in range(40):
+        owner_staged.note_typed(f"w{i}", f"words {i}")
+    p = owner / "private" / owner_staged.TYPED_FILE
+    ids = [json.loads(ln)["id"] for ln in p.read_text().splitlines()]
+    assert ids[-1] == "w39" and ids == sorted(ids, key=lambda i: int(i[1:]))
+    assert p.stat().st_size <= 600 + 100
+    # Long notes: the size bound holds where the count would not.
+    for i in range(40, 46):
+        owner_staged.note_typed(f"w{i}", "x" * 200)
+    lines = p.read_text().splitlines()
+    assert json.loads(lines[-1])["id"] == "w45"
+    assert sum(len(ln) + 1 for ln in lines) <= 600 + 260
