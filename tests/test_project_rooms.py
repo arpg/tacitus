@@ -246,16 +246,6 @@ def test_room_context_posts_at_the_channel_top():
 
 
 if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"  ok  {name}")
-            except Exception as e:  # noqa: BLE001
-                failed += 1
-                import traceback
-                traceback.print_exc()
-                print(f"FAIL  {name}: {e!r}")
-    print(f"{'OVERALL: [FAIL]' if failed else 'OVERALL: [PASS]'} ({failed} failed)")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

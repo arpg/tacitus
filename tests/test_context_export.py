@@ -390,30 +390,8 @@ def test_dump_this_not_confused_with_other_skills():
 # Runner
 # ---------------------------------------------------------------------------
 
+
 if __name__ == "__main__":
-    # Simple runner without pytest
-    import traceback
+    import pytest
 
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = 0
-    failed = 0
-    skipped = 0
-
-    for test in tests:
-        name = test.__name__
-        # Skip monkeypatch tests when running without pytest
-        if "monkeypatch" in test.__code__.co_varnames:
-            print(f"  SKIP {name} (needs pytest)")
-            skipped += 1
-            continue
-        try:
-            test()
-            print(f"  \u2705 {name}")
-            passed += 1
-        except Exception as e:
-            print(f"  \u274c {name}: {e}")
-            traceback.print_exc()
-            failed += 1
-
-    print(f"\n  {passed} passed, {failed} failed, {skipped} skipped")
-    sys.exit(1 if failed else 0)
+    sys.exit(pytest.main([__file__, "-q"]))

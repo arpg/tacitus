@@ -603,16 +603,6 @@ def test_check_keeps_an_entry_the_send_did_not_send():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  PASS {t.__name__}")
-            passed += 1
-        except Exception as e:
-            traceback.print_exc()
-            print(f"  FAIL {t.__name__}: {e}")
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

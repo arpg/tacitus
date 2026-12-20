@@ -46,7 +46,6 @@ def test_the_rules_read_the_traits():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    for t in tests:
-        t()
-    print(f"  {len(tests)} passed, 0 failed")
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

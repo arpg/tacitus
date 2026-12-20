@@ -67,15 +67,6 @@ def test_no_setup_text_offers_the_replaced_names():
 
 
 if __name__ == "__main__":
-    import traceback
-    failed = 0
-    for k, v in sorted(globals().items()):
-        if k.startswith("test_"):
-            try:
-                v()
-                print(f"PASS {k}")
-            except Exception:
-                failed += 1
-                traceback.print_exc()
-                print(f"FAIL {k}")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))
