@@ -448,6 +448,32 @@ def test_the_mac_user_step_closes_the_home_and_verifies_its_mode():
     assert "ea-bot home mode (750 expected)" in text
 
 
+def _doctor_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_gmail_owner", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
+    mod = _doctor_module()
+    with tempfile.TemporaryDirectory() as d:
+        ea = Path(d)
+        (ea / "config").mkdir()
+        prof = ea / "config" / "user-profile.json"
+        prof.write_text(json.dumps({"email": "pat@example.edu"}))
+        mod.RESULTS.clear()
+        mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
+        assert [r["status"] for r in mod.RESULTS] == ["WARN"]
+        assert "gmail_accounts" in mod.RESULTS[0]["fix"]
+        prof.write_text(json.dumps({"email": "pat@example.edu",
+                                    "gmail_accounts": ["Pat.Example@gmail.com"]}))
+        mod.RESULTS.clear()
+        mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
+        assert [r["status"] for r in mod.RESULTS] == ["PASS"]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

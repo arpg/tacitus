@@ -1154,6 +1154,28 @@ def check_google_backends(ea_dir: Path, auth: Path, b: dict) -> None:
         (ok if good else fail)(label, f"{acct}: {why or 'signed in'}", fix.format(a=acct))
         if kind == "mail" and good:
             check_gmail_labels(ea_dir, tok, acct)
+    if b.get("mail") == "gmail" and b.get("mail_account"):
+        check_gmail_is_owner(ea_dir, b["mail_account"])
+
+
+def check_gmail_is_owner(ea_dir: Path, acct: str) -> None:
+    """The Gmail account mail comes from is one of the user's own
+    addresses (institution.owner_addresses): else the closure scrubber, the
+    tagger and calendar people read the user's own mail as a stranger's."""
+    try:
+        prof = json.loads((ea_dir / "config" / "user-profile.json").read_text())
+    except (OSError, ValueError):
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+    import institution
+    if acct.strip().lower() in institution.owner_addresses(prof if isinstance(prof, dict) else {}):
+        ok("auth: gmail account is yours", acct)
+        return
+    warn("auth: gmail account is yours",
+         f"{acct} is in none of the address keys of user-profile.json, so your own mail from it "
+         "reads as a stranger's",
+         f"add it to gmail_accounts in {ea_dir}/config/user-profile.json, or run "
+         "python3 scripts/install/user_init.py --phase auth again")
 
 
 GMAIL_LABEL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
