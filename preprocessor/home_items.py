@@ -249,7 +249,7 @@ COMMUTE_SAID = "On your next commute."
 # of an open row's matter shows that row in its opened item, with these two
 # answers. Same matter makes them one item (it joins the other row, which
 # Home shows for both); Not the same keeps them apart for good. Each waits
-# for its Undo, then same_matter.py answer writes it.
+# for its Undo, then `project_store.py same-matter` writes it.
 SAME_MATTER = {"id": "same_matter", "label": "Same matter"}
 NOT_SAME = {"id": "not_same", "label": "Not the same"}
 SAME_KINDS = ("reply", "question", "item")
@@ -2571,7 +2571,7 @@ class Acts:
                 res = wts.RUN("item_feedback.py", "--id", lid, "--kind", "not_mine", "--source", "home")
                 ok = bool(res.get("ok")) and bool(res.get("close"))
             elif op in ("same_matter", "not_same"):
-                res = wts.RUN("same_matter.py", "answer", "--id", lid,
+                res = wts.RUN("project_store.py", "same-matter", "--ledger-id", lid,
                               "same" if op == "same_matter" else "apart", *OWNER_ON_HOME)
                 ok = bool(res.get("ok"))
             elif op == "later":

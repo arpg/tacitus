@@ -245,12 +245,12 @@
   },
   "project": {
    "guides_only": {
-    "chars": 9501,
-    "sha256": "20fa27cbf7546ea325d0e3ab6216d51461a167cb01ad1b3219d683b7f60aeb7a"
+    "chars": 10072,
+    "sha256": "be35f93e3bf6c44ac48f18a980487ebc38b783eb6f3059e74e28e48335ba2ce8"
    },
    "instructions": {
-    "chars": 34468,
-    "sha256": "7d6353bcc380db6efc1e02c79aa3ff0fd0e6505883e86d4a428421d2eb61c121"
+    "chars": 35039,
+    "sha256": "1efdfc50df6340fbc1a9c698fb694ca64d93d56da80a7c938658f07fc6231b3a"
    },
    "modules": [
     "projects"
@@ -290,12 +290,12 @@
   },
   "review": {
    "guides_only": {
-    "chars": 15046,
-    "sha256": "970a56a03c8c377a8e229e218bb01ba10be8bac7b61ca9acb48b68d72a0cdc0a"
+    "chars": 15617,
+    "sha256": "b297f3027b743c786345dbf4f084a32de20b833831a87898a6b1d6058300cf88"
    },
    "instructions": {
-    "chars": 40013,
-    "sha256": "d66f3fe50663734939cbc6eb962a62bcc4ff78f4d525196a455f6d8bd24eb831"
+    "chars": 40584,
+    "sha256": "8f1e8eafef591b0cc33f8622e17fda9b17b7106cea35c4a14bb01989a4f48e4a"
    },
    "modules": [
     "projects",
@@ -368,12 +368,12 @@
   },
   "triage": {
    "guides_only": {
-    "chars": 20373,
-    "sha256": "c9e06cc90a5682ae7767f91b83abb430f6ad2501aefd95906ea530dc136ac728"
+    "chars": 20567,
+    "sha256": "5b6005cb04d954c684b53fa443a51da949529db2d56b62df4593ec6e3f241835"
    },
    "instructions": {
-    "chars": 45340,
-    "sha256": "9e896640b7e22d75ebb90825063bc9986d992e7df883f55c7e614d450f55f048"
+    "chars": 45534,
+    "sha256": "f4c845d4f9543a5936ee80e780bf2359e7e8a8d60f9894715263a897cd435fa1"
    },
    "modules": [
     "triage"

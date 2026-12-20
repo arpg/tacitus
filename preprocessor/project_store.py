@@ -26,6 +26,7 @@ Usage:
     python3 project_store.py move-ledger --ledger-id <id> --project <id|none> [--quote "<owner's words>"]
     python3 project_store.py merge --ledger-id <newer row> --into <open row> [--quote "<owner's words>"]
     python3 project_store.py merges | unmerge --ledger-id <id>   # every merge; undo one
+    python3 project_store.py same-matter --ledger-id <row> same|apart   # answer a may-belong-with offer
     python3 project_store.py placement --ledger-id <id>   # which rooms a row goes to, and why
     python3 project_store.py file-message --project survey-paper --conversation-id <id> --subject "..." [--gist "..."]
     python3 project_store.py journal --project state-grant --text "Report submitted" [--kind milestone] [--file-id N]
@@ -1761,6 +1762,22 @@ def cmd_merge(args) -> int:
     return _out(out)
 
 
+def cmd_same_matter(args) -> int:
+    """The answer to a row's "may belong with" offer (same_matter.answer):
+    same, the row joins the offer's row; apart, they stay two."""
+    try:
+        import same_matter
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import same_matter
+    conn = _get_db()
+    out = same_matter.answer(conn, args.ledger_id, args.said, actor=args.actor or "cli",
+                             surface=args.surface or "")
+    if not out.get("ok"):
+        return _err(out.get("error") or "not answered")
+    conn.commit()
+    return _out(out)
+
+
 def cmd_unmerge(args) -> int:
     conn = _get_db()
     out = unmerge_item(conn, args.ledger_id, actor=getattr(args, "actor", "") or "cli")
@@ -1977,6 +1994,14 @@ def main() -> int:
     p.add_argument("--quote", help="the owner's words, when he asked for it")
     p.add_argument("--actor")
     p.set_defaults(func=cmd_merge)
+
+    p = sub.add_parser("same-matter", allow_abbrev=False,
+                       help="answer a row's may-belong-with offer: same or apart")
+    p.add_argument("--ledger-id", dest="ledger_id", required=True)
+    p.add_argument("said", choices=("same", "apart"))
+    p.add_argument("--actor")
+    p.add_argument("--surface")
+    p.set_defaults(func=cmd_same_matter)
 
     p = sub.add_parser("unmerge", allow_abbrev=False)
     p.add_argument("--ledger-id", dest="ledger_id", required=True)

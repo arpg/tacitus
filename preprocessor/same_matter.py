@@ -32,7 +32,8 @@ by ledger.patch (actor ACTOR, verb `belongs`: one update event, which is no
 work on the row). An offer holds while X and Y are open, unmerged and the
 owner has not answered (live()).
 
-The answers (answer(), from Home or from the assistant on his word):
+The answers (answer(); `project_store.py same-matter`, from Home or from
+the assistant on his word):
 
   same   X joins Y as one item (project_store.merge_items, `by` the owner
          or the assistant): the readers of open work show Y for both, and

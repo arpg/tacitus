@@ -349,7 +349,8 @@ def test_each_answer_waits_for_its_undo_then_writes_the_owners_answer(monkeypatc
     assert out["said"] == (I.SAME_SAID if choice == "same_matter" else I.NOT_SAME_SAID)
     clock[0] += I.UNDO_S + 1
     h.acts.commit_due()
-    assert run.calls == [("same_matter.py", "answer", "--id", "response-r2", said, *I.OWNER_ON_HOME)]
+    assert run.calls == [("project_store.py", "same-matter", "--ledger-id", "response-r2", said,
+                          *I.OWNER_ON_HOME)]
 
 
 def test_an_undone_answer_writes_nothing(monkeypatch):
@@ -382,3 +383,16 @@ def test_homes_ledger_read_marks_a_row_merged_into_an_open_row(db, monkeypatch):
     _, rows, _ = H._ledger_reads(F.ZONE, NOW.timestamp())
     assert rows["response-newer"]["merged_into"] == "response-older"
     assert "merged_into" not in rows["response-older"]
+
+
+def test_the_project_store_verb_answers_the_offer(db, capsys):
+    import argparse
+    _add(db, "response-older", made=NOW - timedelta(days=2))
+    _add(db, "response-newer", made=NOW - timedelta(hours=1))
+    sm.run(db, now=NOW, own=OWN)
+    args = argparse.Namespace(ledger_id="response-newer", said="same", actor="owner", surface="home")
+    assert project_store.cmd_same_matter(args) == 0
+    assert json.loads(capsys.readouterr().out)["answer"] == "same"
+    assert project_store.merged_into(db) == {"response-newer": "response-older"}
+    args = argparse.Namespace(ledger_id="response-older", said="apart", actor="owner", surface="home")
+    assert project_store.cmd_same_matter(args) == 1                 # no offer on it
