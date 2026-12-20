@@ -754,7 +754,8 @@ def _root(again: bool):
             after = run.sh(_snapshot_cmd(run), 120).out
             if before != after:
                 changed = [ln for ln in after.splitlines() if ln not in before.splitlines()]
-                return "fail", "the second run changed: " + "; ".join(changed[:4]), r, cmd
+                return ("fail", "the second run changed: " + "; ".join(changed[:4])
+                        + "; it ran: " + (", ".join(sorted(todo)) or "nothing"), r, cmd)
             extra = todo - set(PERSON_UNITS)
             if extra:
                 return "fail", "the second run ran again: " + ", ".join(sorted(extra)), r, cmd
