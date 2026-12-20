@@ -14,9 +14,8 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _files() -> list[str]:
-    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "*.py"], capture_output=True, text=True)
-    files = [f for f in out.stdout.splitlines() if f]
-    return files or [str(p.relative_to(REPO)) for p in REPO.rglob("*.py") if ".git" not in p.parts]
+    import repo_files
+    return [str(p.relative_to(REPO)) for p in repo_files.files("*.py", root=REPO)]
 
 
 def test_every_file_compiles_on_python_3_10():

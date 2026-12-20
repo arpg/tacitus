@@ -244,8 +244,9 @@ def test_the_gate_log_is_a_record_measured_by_size_alone(logs, tmp_path, monkeyp
 
 # ── every log a writer names has a kind ──────────────────────────────
 
-CODE = [p for p in REPO.rglob("*.py")
-        if not any(part in ("tests", "node_modules") or part.startswith(".") for part in p.relative_to(REPO).parts)]
+import repo_files  # noqa: E402
+
+CODE = repo_files.product_python(REPO)
 
 
 def _constants(text: str) -> dict[str, str]:

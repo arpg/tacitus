@@ -19,7 +19,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import traceback
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -41,6 +40,7 @@ DB = EA_DIR / "state" / "obligations-ledger.db"
 
 
 def _fresh():
+    fb.FEEDBACK_LOG.unlink(missing_ok=True)
     for suffix in ("", "-wal", "-shm", "-journal"):
         Path(str(DB) + suffix).unlink(missing_ok=True)
     conn = sqlite3.connect(str(DB))
@@ -98,7 +98,9 @@ def _as_owner():
 
 
 def _feedback_log():
-    p = EA_DIR / "logs" / "item-feedback.jsonl"
+    # the folder the product writes to: a script run through pytest.main
+    # imports the file twice, so the module's own path is the one that counts
+    p = fb.FEEDBACK_LOG
     return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
 
 
@@ -210,16 +212,5 @@ def test_page_offers_the_four_dispositions_without_a_new_html_sink():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))

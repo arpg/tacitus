@@ -233,10 +233,9 @@ def test_no_module_imports_a_slack_package_by_name():
     through _slack_module: no import statement anywhere in the code names
     one, so no start-up path loads them."""
     hits = []
-    for path in ROOT.rglob("*.py"):
+    import repo_files
+    for path in repo_files.product_python(ROOT):
         rel = path.relative_to(ROOT)
-        if rel.parts[0] in ("tests", "venv", "node_modules") or rel.parts[0].startswith(".") or "tests" in rel.parts:
-            continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):

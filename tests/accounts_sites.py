@@ -38,7 +38,8 @@ def _tracked(root: Path) -> list[Path] | None:
 
 def source_files(root: Path = REPO) -> list[Path]:
     tracked = _tracked(root)
-    candidates = sorted(tracked) if tracked is not None else sorted(root.rglob("*.py"))
+    import repo_files
+    candidates = sorted(tracked) if tracked is not None else repo_files.files("*.py", root=root)
     out = []
     for p in candidates:
         rel = p.relative_to(root)
