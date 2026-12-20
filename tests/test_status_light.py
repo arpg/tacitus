@@ -1159,6 +1159,57 @@ def test_no_working_hours_shows_as_its_own_warning_and_a_read_that_finds_them_cl
     assert L.src_calendars(ctx) == []
 
 
+def _mode(ctx, mode):
+    (ctx.ea / "config").mkdir(parents=True, exist_ok=True)
+    (ctx.ea / "config" / "ea-config.json").write_text(json.dumps({"profile": mode, "note": "x"}))
+
+
+@pytest.mark.parametrize("mode,shown", [("assistant", True), ("collaborator", True), ("reviewer", False)])
+def test_no_ea_managed_calendar_warns_only_on_a_mode_that_needs_it(ctx, mode, shown):
+    """No EA-Managed calendar in the scheduling preferences: the solver has
+    no hours and every answer lacks times. The light says so on assistant
+    and collaborator, with what to do, and stays silent on reviewer, where
+    the calendar is optional; setting it up clears it."""
+    import calendar_reads as CR
+    _mode(ctx, mode)
+    assert CR.note("google", [], no_ea_calendar=True, now=NOW - 3600)
+    got = L.src_calendars(ctx)
+    if not shown:
+        assert got == []
+        return
+    [c] = got
+    assert (c.id, c.level, c.push, c.since) == ("ea-calendar", "warn", False, NOW - 3600)
+    assert "docs/SETUP.md" in c.todo and "EA-Managed" in c.line
+    for words in (c.title, c.line, c.todo, c.detail):
+        assert not JARGON.search(words) and "\u2014" not in words, words
+    CR.note("google", [], no_ea_calendar=None, now=NOW)  # not known: kept
+    assert [c.id for c in L.src_calendars(ctx)] == ["ea-calendar"]
+    CR.note("google", [], no_ea_calendar=False, now=NOW + 600)
+    assert L.src_calendars(ctx) == []
+
+
+def test_the_calendar_note_reads_only_the_mode_and_an_unreadable_config_is_silent(ctx):
+    import calendar_reads as CR
+    CR.note("google", [], no_ea_calendar=True, now=NOW)
+    assert [c.id for c in L.src_calendars(ctx)] == ["ea-calendar"]  # no config: the default mode
+    (ctx.ea / "config").mkdir(parents=True)
+    (ctx.ea / "config" / "ea-config.json").write_text("{not json")
+    assert L.src_calendars(ctx) == []
+
+
+def test_no_ea_managed_calendar_never_pushes_or_posts(ctx, store):
+    import calendar_reads as CR
+    _mode(ctx, "assistant")
+    clock = Clock()
+    fe = FakeFE(store)
+    ctx.store = store
+    light = L.Light(fe, ctx=lambda: ctx, clock=clock, sources=[("calendars", L.src_calendars)])
+    CR.note("google", [], no_ea_calendar=True, now=NOW)
+    clock.t = NOW + 60
+    s = light.tick()
+    assert s["level"] == "warn" and fe.pushes == []
+
+
 def test_a_calendar_that_cannot_be_read_and_no_working_hours_are_two_conditions(ctx):
     import calendar_reads as CR
     CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 503 Service Unavailable"}],

@@ -2314,7 +2314,8 @@ def compute_merged_availability(
     # own condition, kept as it was when that calendar's read failed.
     import calendar_reads
     calendar_reads.note("google", sched_engine.calendar_fetch_errors(),
-                        no_working_hours=no_working_hours(result))
+                        no_working_hours=no_working_hours(result),
+                        no_ea_calendar=result.get("ea_managed_read", True) is None)
 
     return result.get("slots", [])
 
