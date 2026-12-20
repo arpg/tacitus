@@ -399,6 +399,9 @@ jobs:
           ls -ld /opt /opt/ea-system /home/ea-bot /home/ea-bot/ea-system 2>&1 || true
           getfacl -p /opt /home/ea-bot /home/ea-bot/ea-system 2>&1 | head -40 || true
           id ea-bot 2>&1 || true
+          ls -la /opt/ea-system.releases/ /opt/ea-system.releases/*/ 2>&1 | head -30 || true
+          getfacl -p /opt/ea-system.releases /opt/ea-system.releases/* 2>&1 | head -40 || true
+          sudo -n -u ea-bot find /opt/ea-system/ -maxdepth 0 -writable 2>&1 | head || true
 
       - name: Keep the report
         if: always()
