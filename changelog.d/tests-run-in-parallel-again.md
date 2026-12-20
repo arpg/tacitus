@@ -3,3 +3,6 @@
   `HEAVY_LOCK_SLOTS` overrides); the rest of the wall takes none. The deploy
   hook's wall has a slot reserved for it. A waiting run names the holders each
   minute and exits 75 after `--max-wait` seconds (default 1200).
+- **A pull request now runs the wall and the stress run on GitHub.** The
+  `ci` check is green only when the Linux wall and the stress run passed, so
+  a contributor runs only the tests of the files they touch.
