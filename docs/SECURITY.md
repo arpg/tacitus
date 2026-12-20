@@ -1595,7 +1595,8 @@ rules, and where each is enforced:
   the sweep as one isolated child (`sudo -n -u ea-bot /usr/bin/python3 -I`),
   the sweep refuses to run in an owner process, and the owner takes back
   only its counts, as bounded numbers. It takes only the file classes it
-  names, never through a link. Whether it removes anything is the owner's
+  names, never through a link; the one class that goes below its folder is
+  the assistant's own scratch folder (`state/scratch`). Whether it removes anything is the owner's
   switch (`~/.ea-private/state-tidy.json`, read through the owner checks);
   without it the tidy only reports. The closure check's near-miss log,
   which only owner processes write, lives in the owner-private log folder.

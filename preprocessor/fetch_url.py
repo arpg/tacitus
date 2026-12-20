@@ -440,6 +440,23 @@ def _save_roots() -> list[Path]:
     return roots
 
 
+def _make_scratch_folder(folder: Path) -> None:
+    """Make the assistant's scratch folder (`state/scratch`, CLAUDE.md "File
+    locations") when it is the folder named; any other missing folder stays
+    missing."""
+    try:
+        if folder.name != "scratch" or \
+                folder.parent.resolve(strict=True) != (EA_DIR / "state").resolve(strict=True):
+            return
+    except (OSError, RuntimeError):
+        return
+    try:
+        import resident_io
+    except ModuleNotFoundError:  # imported as preprocessor.fetch_url
+        from preprocessor import resident_io
+    resident_io.make_dir(EA_DIR / "state" / "scratch", 0o2770)
+
+
 def save_image(url: str, dest: str) -> dict:
     """Fetch one image under the address policy and write it to a new
     file at `dest` (the suffix follows the image's real type)."""
@@ -449,6 +466,8 @@ def save_image(url: str, dest: str) -> dict:
         result["error"] = "the file name may use letters, digits, '.', '_' and '-' only"
         return result
     try:
+        if not target.parent.exists():
+            _make_scratch_folder(target.parent)
         folder = target.parent.resolve(strict=True)
     except (OSError, RuntimeError):
         result["error"] = f"no such folder: {target.parent}"

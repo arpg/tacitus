@@ -1,0 +1,8 @@
+# turn: draining_post_fails
+# Parked while draining, and the restart line cannot be posted.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_register_dispatch('deferred-1700000000.000100', 'C-MAIN', '1700000000.000100', lane='deferred', msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', user_id='U-OWNER', is_thread_reply=False, session_key='') -> None
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=':recycle: Restarting for an update; I will pick this up in a minute.') -> raise <RuntimeError: chat is down>
+returned None
+files: none changed

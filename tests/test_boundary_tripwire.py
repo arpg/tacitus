@@ -316,6 +316,9 @@ UNLISTED = {
     "preprocessor/attachment_reads.py": "runs only as the resident (it refuses an owner process): "
                                         "its one write is a read's own folder, in its own state",
     "preprocessor/resident_io.py": "the mechanism itself (tests/test_resident_io.py)",
+    "preprocessor/fetch_url.py": "its one resident_io write makes the scratch folder (state/scratch) "
+                                 "for --save-image, which runs in the resident's fetch_url CLI; the "
+                                 "owner's review imports only the address checks",
     "preprocessor/sentinel.py": "its one atomic write is its own results file, in the owner's home",
     "scripts/boundary-audit.py": "its one write is its own state file, in the owner's home",
     "scripts/update.py": "its one write in resident space is the EA's copy of the update "
