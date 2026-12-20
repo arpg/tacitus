@@ -2186,12 +2186,14 @@ def _home_note(item: dict, words: str, tap: str = "") -> dict:
     # His note is his typed words: kept as he typed them, the turn it
     # starts is one he started (owner_staged.holds, item_context.owner_turn
     # and the registry's owner_typed), so the chat-reads rule applies. A
-    # tap's words are code's, never his.
-    if not tap:
-        try:
+    # tap's words are code's, never his. Its own dispatch never runs, so the
+    # note of what he typed, which a later close check reads, is made here.
+    try:
+        if not tap:
             _owner_staged.remember(ts, words)
-        except Exception as e:
-            log.warning(f"home note: his words not kept for {ts}: {e}")
+        _owner_staged.note_typed(ts, "" if tap else words)
+    except Exception as e:
+        log.warning(f"home note: his words not kept for {ts}: {e}")
     parts: list = []
     prompt = _home_note_prompt(item, words, ts, parts=parts, tap=tap)
 
