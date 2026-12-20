@@ -1741,7 +1741,7 @@ const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift:
 // What makes the place (LANDMARK: in columns 200 to 440 of every scenery) is in the middle copy alone, as past about 2,000 px
 // it would show backwards or twice: the others keep those layers' outer columns (OUTER) and hide a window that lies on it.
 const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
-const LANDMARK = /#(house|gold|door|smoke)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
+const LANDMARK = /#(house|gold|door|smoke|(far|mid|cap)-mark)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
 const skyMasks = (land, r = (x, width) => svgEl('rect', { x, width, height: 40, fill: '#fff' })) => svgEl('defs', {}, svgEl('mask', { id: 'sky-edge' }, r(0, 200), r(440, 200)),
   svgEl('mask', { id: 'sky-pane' }, r(200, 240), ...land.filter((x) => LANDMARK.test(x)).map((href) => svgEl('use', { href })), r(0, 200), r(440, 200)));
 function skyScene(head, s) {
