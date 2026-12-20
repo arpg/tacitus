@@ -2025,6 +2025,9 @@ PATCH_STEPS = {
 QUIET = {
     "thread_brief": "the mail sync rewrites the thread's brief whenever its mail moves",
     "kept_received": "the kept-mail sync stamps the newest record of the thread it has read",
+    "elsewhere": "the answered-elsewhere record's newest time, count and per-thread times move "
+                 "with each further send in a thread it names; its start, its end and a new "
+                 "conversation are events",
 }
 QUIET_META = frozenset(QUIET)
 # The transitions patch records in place of an `update` for its caller

@@ -278,6 +278,24 @@ def test_the_relay_down_and_connected(ctx):
     assert L.src_relay(ctx) == []
 
 
+def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, tmp_path):
+    home = tmp_path / "bothome"
+    venv = home / "ea-system" / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").write_text("")
+    site = venv / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    ctx.live.mkdir()
+    (ctx.live / "requirements.txt").write_text("alpha>=1\n")
+    assert L.src_resident_packages(ctx) == []          # no home given: not checked
+    ctx.resident_home = home
+    [c] = L.src_resident_packages(ctx)
+    assert (c.level, c.title) == ("warn", "The assistant needs a package")
+    assert "alpha" in c.detail and f"sudo -u ea-bot {venv}/bin/python3 -m pip install -r" in c.detail
+    (site / "alpha-1.0.dist-info").mkdir()
+    assert L.src_resident_packages(ctx) == []
+
+
 def test_an_update_that_failed_warns_and_a_hook_install_says_nothing(ctx, monkeypatch):
     import update_status as us
     monkeypatch.setattr(us, "tree_kind", lambda live: "layout")

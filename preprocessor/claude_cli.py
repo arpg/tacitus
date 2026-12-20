@@ -309,6 +309,13 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
     return [n for n in wanted if _dist_name(n) not in have]
 
 
+def resident_install_command(venv, requirements) -> str:
+    """The one command that gives ea-bot's venv every package of
+    `requirements`: the owner runs it, as ea-bot. Named in the doctor and the
+    status light; no process here runs it."""
+    return f"sudo -u ea-bot {Path(venv) / 'bin' / 'python3'} -m pip install -r {requirements}"
+
+
 def resident_path_dirs(venv, local_bin, requirements) -> list[str]:
     """The directories that lead the PATH of ea-bot's tool calls: its
     venv's bin and its ~/.local/bin, when that venv holds every package

@@ -751,12 +751,28 @@ def _elsewhere_change(entry: dict, sent: list, owner: set[str]) -> tuple[bool, d
     return (old != new), new
 
 
-def _store_elsewhere(entry_id: str, rec: dict | None, db_path: Path | None = None) -> bool:
-    """Keep the record on the row, or take it off (None)."""
+def _elsewhere_quiet(entry: dict, rec: dict | None) -> bool:
+    """Whether the change from the row's record to `rec` writes no event: a
+    record that goes on with the same message answered and the same
+    conversations named, whose newest time, count or per-thread times moved
+    (a further send in a thread already named). The facts a reader acts on
+    are when the record starts or ends, the message it is about (`asof`) and
+    the conversations it names (`conversation_ids`)."""
+    old = entry.get(ledger_mod.ELSEWHERE)
+    if not isinstance(old, dict) or not isinstance(rec, dict):
+        return False
+    return (old.get("asof") == rec.get("asof")
+            and set(old.get("conversation_ids") or ()) == set(rec.get("conversation_ids") or ()))
+
+
+def _store_elsewhere(entry_id: str, rec: dict | None, db_path: Path | None = None,
+                     quiet: bool = False) -> bool:
+    """Keep the record on the row, or take it off (None). `quiet` writes it
+    as a refresh with no ledger event (ledger.QUIET, `elsewhere`)."""
     try:
         ledger_mod.patch(entry_id, meta={ledger_mod.ELSEWHERE: rec if rec else ledger_mod.DROP},
                          actor="code:closure_scrubber", verb="elsewhere", touch=False,
-                         db_path=db_path)
+                         quiet=ledger_mod.ELSEWHERE if quiet else "", db_path=db_path)
         return True
     except Exception:
         return False
@@ -2657,7 +2673,8 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
             if changed:
                 elsewhere_n += 1
                 if not dry_run:
-                    _store_elsewhere(entry_id, rec, db_path)
+                    _store_elsewhere(entry_id, rec, db_path,
+                                     quiet=_elsewhere_quiet(entry, rec))
             continue
 
         # The policy decides what the signal may do to this row: close on

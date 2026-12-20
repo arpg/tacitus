@@ -1354,7 +1354,7 @@ bounds them (`preprocessor/log_rotate.py`), each kind by its own rule:
 | append log | `~/.ea-private/logs/<name>.log`: the cron lines above, `slack-bot.log`, `sentinel.log`, `graph-client.log`, `mail-tagger.log`, `ledger-sync.log`, `update.log`, `boundary-audit.log`, `*.launchd.log` and the rest | past 10 MB it is copied to `<name>.log.1.gz` and truncated in place; four copies are kept |
 | per-run log | `<agent>-YYYYMMDD-HHMMSS.log`, `<agent>-failed-attempt-*.txt`; a plugin's `plugins/<name>/YYYY-MM-DD.log` and `<name>-failed-*.txt` | a week after its run it goes into its month's archive; twelve months of archives are kept |
 | dump folder | `~/.ea-private/logs/scheduler/<YYYY-MM-DD>/`, the bot's scheduling dumps (docs/SCHEDULING.md) | a day's folder 30 days old goes into `scheduler/<YYYYMM>.tar.gz`; twelve months are kept |
-| record | `~/.ea-private/logs`: `mail-mediator.log` (the mediator's audit), `claude-cost.log`, `outbound-owner.jsonl`, `web-tools.jsonl`, `reply-check.jsonl`, `mcp.jsonl`, `state-tidy.jsonl` and every other `.jsonl`; `~/.ea/logs`: `missed-closures.log`, `closure-scrubber.log`, `open-claims-audit.jsonl`, `item-feedback.jsonl`, `fetch-url.log` | never rotated or removed |
+| record | `~/.ea-private/logs`: `mail-mediator.log` (the mediator's audit), `claude-cost.log`, `outbound-owner.jsonl`, `web-tools.jsonl`, `reply-check.jsonl`, `mcp.jsonl`, `state-tidy.jsonl` and every other `.jsonl`; `~/.ea/logs`: `missed-closures.log`, `closure-scrubber.log`, `open-claims-audit.jsonl`, `item-feedback.jsonl`, `fetch-url.log`; the Graph gate's `/var/log/ea-gate/gate.log` (the gate's audit, one line per verdict, read whole by the boundary audit) | never rotated or removed |
 
 A record is a log that a measurement, a backtest or an audit reads
 whole: the closure measurements and the closure corpus read the
@@ -1363,7 +1363,7 @@ log and the two owner-side request logs from a byte cursor that reports a
 shrink, and the reply check's report reads its record. Rotating one would
 lose that history or raise a false alarm, so its bound is a warning: past
 50 MB the daily tick names it in `persistence-digest.log` and the doctor's
-`logs: records` row warns. Nothing writes in `~/.ea/logs` to bound it:
+`logs: records` row warns. Nothing writes in `~/.ea/logs` or `/var/log/ea-gate` to bound it:
 your tick reads only the size of each record there, and the two old
 near-miss files are the state tidy's ("Old scratch files", below).
 

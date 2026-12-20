@@ -2215,21 +2215,46 @@ def check_persistence_digest(now: float | None = None):
 
 
 def check_logs(ea_dir: Path) -> None:
-    """The records in the two log folders (preprocessor/log_rotate.py):
+    """The records in the log folders, the Graph gate's included
+    (preprocessor/log_rotate.py):
     a log that a measurement, a backtest or an audit reads whole is never
     rotated, so its bound is this row. WARN past RECORD_NOTE_BYTES, naming
     each; the size is all it reads (the shared folder is ea-bot's)."""
     import log_rotate
-    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs"})
+    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs",
+                                   "gate": log_rotate.GATE_DIR})
     limit = log_rotate.RECORD_NOTE_BYTES // (1024 * 1024)
     if not big:
         ok("logs: records", f"every record under {limit} MB")
         return
-    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs"}
+    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs", "gate": str(log_rotate.GATE_DIR)}
     warn("logs: records",
          "; ".join(f"{where[r['folder']]}/{r['name']} {r['bytes'] / 1e6:,.0f} MB" for r in big),
          "nothing rotates a record, since its readers read it whole (docs/SETUP.md, \"Logs\"); "
          "move the old part aside by hand and check its readers, or keep it")
+
+
+def check_resident_packages() -> None:
+    """ea-bot's own venv against requirements.txt (the assistant's lanes run
+    on it when it holds every line). Reads the names of the venv's
+    dist-info folders and nothing else, as the lanes do; never runs that
+    interpreter or pip. WARN names the missing packages and the one command
+    to run as ea-bot. No row when there is no venv or no account."""
+    import claude_cli
+    try:
+        venv = _resident_home() / "ea-system" / ".venv"
+    except KeyError:
+        return
+    req = REPO / "requirements.txt"
+    gone = claude_cli.resident_venv_missing(venv, req)
+    if gone is None:
+        return
+    if not gone:
+        ok("ea-bot: packages", "its Python environment holds every package in requirements.txt")
+        return
+    warn("ea-bot: packages",
+         f"its Python environment lacks {', '.join(gone)}; its lanes run on the system python3 until then",
+         f"run: {claude_cli.resident_install_command(venv, req)}")
 
 
 def check_updates(ea_dir: Path) -> None:
@@ -2475,6 +2500,7 @@ def main() -> int:
         check_persistence_digest()
         check_logs(ea_dir)
         check_updates(ea_dir)
+        check_resident_packages()
         if a.probe_claude:
             check_claude_probe()
         if a.probe_codex:

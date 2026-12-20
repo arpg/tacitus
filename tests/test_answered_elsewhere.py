@@ -188,6 +188,36 @@ def test_a_dry_run_writes_no_record(tmp_path):
     assert "elsewhere" not in ledger.get_entry("response-budget", db_path=db)
 
 
+def _elsewhere_events(db, entry_id="response-budget") -> int:
+    conn = sqlite3.connect(str(db))
+    try:
+        return conn.execute("SELECT count(*) FROM ledger_events WHERE entry_id = ? "
+                            "AND evidence LIKE '%\"verb\": \"elsewhere\"%'", (entry_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_a_further_send_in_a_named_thread_refreshes_the_record_with_no_event(tmp_path):
+    db = _db(tmp_path)
+
+    def scrub(*sent):
+        return cs.scrub_closures(open_entries=ledger.get_open_entries(db_path=db),
+                                 outlook_sent=list(sent), outlook_inbox=[], db_path=db)
+
+    first = _sent("conv-plan", "2026-03-11T04:04:00Z")
+    assert scrub(first)["elsewhere"] == 1 and _elsewhere_events(db) == 1
+    second = _sent("conv-plan", "2026-03-11T09:30:00Z")
+    assert scrub(first, second)["elsewhere"] == 1
+    rec = ledger.get_entry("response-budget", db_path=db)["elsewhere"]
+    assert rec["count"] == 2 and rec["at"] == "2026-03-11T09:30:00Z"
+    assert _elsewhere_events(db) == 1
+    third = _sent("conv-other", "2026-03-11T11:00:00Z")
+    assert scrub(first, second, third)["elsewhere"] == 1
+    rec = ledger.get_entry("response-budget", db_path=db)["elsewhere"]
+    assert rec["count"] == 3 and set(rec["conversation_ids"]) == {"conv-plan", "conv-other"}
+    assert _elsewhere_events(db) == 2
+
+
 # ── where the row shows ───────────────────────────────────────────────
 
 def test_the_ranking_does_not_call_it_a_plain_reply_owed(monkeypatch):

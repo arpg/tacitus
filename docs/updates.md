@@ -343,6 +343,14 @@ it does not wait for a newer release. On macOS the command writes into
 Homebrew's Python, where `brew upgrade` can replace the packages; the
 next release's check then names them again.
 
+The assistant's account has its own environment
+(`<its home>/ea-system/.venv`), which the hold does not check. The
+doctor's `ea-bot: packages` row and a status light notice read the names
+of that environment's installed packages (never running its Python or
+pip) and, for a package of `requirements.txt` it lacks, name
+`sudo -u ea-bot <venv>/bin/python3 -m pip install -r requirements.txt`.
+It never holds an update: a resident could fake that listing.
+
 Whether the updater should run that command itself is open: issue #665
 has the options (unattended pip from the package index as the owner, a
 hash-pinned lock in the signed release, an opt-in setting).

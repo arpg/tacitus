@@ -1,0 +1,1 @@
+- **The Graph gate's audit log is named a record, and the doctor reports its size.** `/var/log/ea-gate/gate.log` is read whole by the boundary audit, so nothing rotates it. The `logs: records` row now names it past 50 MB, by reading only its size.
