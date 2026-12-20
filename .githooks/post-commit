@@ -435,16 +435,16 @@ if [ "$POSTCOMMIT_ENABLED" != "False" ]; then
         WALL_DIR="${TMPDIR:-/tmp}/tacitus-postcommit-$(id -u)"
         mkdir -p "$WALL_DIR" 2>/dev/null && chmod 700 "$WALL_DIR" 2>/dev/null
         WALL_LOG="$WALL_DIR/wall.log"
-        # One heavy run at a time per machine (tests/heavy_lock.py): the wall waits
-        # (at most 30 minutes) for another session's wall or stress run, and the
-        # 900 s limit counts from the moment it has the lock.
-        without_git_env python3 "$REPO_ROOT/tests/heavy_lock.py" exec --max-wait 1800 -- timeout 900 python3 "$REPO_ROOT/tests/run_wall.py" >"$WALL_LOG" 2>&1
+        # The wall's browser lane takes a slot of the machine's pool (tests/heavy_lock.py);
+        # --priority gives this wall a slot reserved for it, so it rarely waits (at
+        # most 30 minutes), and the 900 s limit counts from the moment it has the slot.
+        without_git_env python3 "$REPO_ROOT/tests/heavy_lock.py" exec --priority --max-wait 1800 -- timeout 900 python3 "$REPO_ROOT/tests/run_wall.py" >"$WALL_LOG" 2>&1
         WALL_RC=$?
         if [ "$WALL_RC" -eq 0 ]; then
             WALL_LINE=$(grep -aoP 'wall: \d+/\d+ files clean' "$WALL_LOG" | tail -1)
             echo -e "[tests] \033[32m✅ Wall clean ($WALL_LINE).\033[0m"
         elif [ "$WALL_RC" -eq 75 ]; then
-            echo -e "[tests] \033[33m⚠  The wall did not run: another heavy test run held the machine for 30 minutes. Run python3 tests/run_wall.py when it ends.\033[0m"
+            echo -e "[tests] \033[33m⚠  The wall did not run: another hook wall held the reserved slot for 30 minutes. Run python3 tests/run_wall.py when it ends.\033[0m"
         else
             echo ""
             echo -e "\033[31m⚠  TEST WALL FAILURES!\033[0m"
