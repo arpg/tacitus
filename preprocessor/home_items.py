@@ -51,6 +51,13 @@ What each choice runs is the machinery that already does it:
       owner's word ("marked done in the web chat") and is logged with
       log_missed_closure.py, since a closure the owner had to state is a
       closure the pipeline missed
+  Same matter, Not the same
+      on a reply, a question or a to-do whose row may belong with another
+      open row (same_matter.py: the same sender within a week, or the same
+      project and a shared person): after the Undo window,
+      `project_store.py same-matter` makes them one item (a merge the
+      owner made) or keeps them apart for good. Its quick briefing says
+      which row, and why
   Later      ledger.py update --status snoozed --snooze-until <day>, as
              the Replies card's Later: the row comes back on that day, or
              sooner when new mail comes on its thread (ledger.PARKED)

@@ -545,6 +545,7 @@ when a new poster under the `health` key or a digest is not in it):
 | The invite eval | `invite_eval.py --post` | diagnostic |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | diagnostic |
 | A closure signal that now closes or proposes | `closure_policy.py` | diagnostic |
+| A watched closure signal (a reply given in another thread) that now closes without a card, or asks again | `closure_policy.py update` | alert, in the EA channel |
 | Full-mode and remote briefing evals that failed or could not run (three full runs in a row with a failed case also show on the status light) | `tests/evals/run_full_if_changed.sh` | diagnostic |
 | Release tests that are not green | `tests/release/run_release.py --alert` | diagnostic |
 | The outbound web review: its all-clear, and a first run's missing cursor alone | `scripts/outbound-review.py` | diagnostic |
@@ -3478,8 +3479,8 @@ bullet below about one list off holds only in shadow mode.
 Every button the owner presses, on a card, on Home or in a thread's
 header, is one of six verbs, or Edit for a draft that exists, or Tell
 Tacitus for the note on a Home item, or one of a meeting thread's two
-fixed notes (Reply with times, Send an invite), or Not mine or For my
-commute on an opened Home item, and the
+fixed notes (Reply with times, Send an invite), or Not mine, For my
+commute, Same matter or Not the same on an opened Home item, and the
 line after the press says what happened in the same verb, then the one
 fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
 until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
@@ -3493,6 +3494,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
 | Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences, and Send an invite on a sent reply's card that agrees a time; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
 | Not mine, For my commute (exceptions: the owner's own words on an opened item; Not mine closes it with no archive and the briefing learns from it, For my commute puts it on the next commute and Not for my commute takes it off) | Not mine, For my commute, Not for my commute | |
+| Same matter, Not the same (an exception: the owner's answer on an opened item that may belong with another open item, same_matter.py; Same matter makes the two one item, Not the same keeps them apart for good) | Same matter, Not the same | Merge, Not a duplicate |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |

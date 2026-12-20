@@ -950,15 +950,23 @@ def _health_line(ch: dict) -> str:
 def _post(lines: list[str]) -> bool:
     """The night's signal changes: a diagnostic, posted only in debug mode
     (chat_notify, Debug mode); a change counts as posted either way."""
+    return _send(lines, told=False)
+
+
+def _send(lines: list[str], *, told: bool) -> bool:
+    """One post: the health channel's diagnostic, or with `told` a watched
+    signal's move for the owner himself, in his EA channel whatever the
+    debug mode (_tell)."""
     try:
         try:
             import chat_notify
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import chat_notify
-        return bool(chat_notify.post(chat_notify.health_channel_key(), "\n".join(lines),
-                                     diagnostic=True, light="closure-signals"))
+        key = "ea-assistant" if told else chat_notify.health_channel_key()
+        return bool(chat_notify.post(key, "\n".join(lines), diagnostic=not told,
+                                     **({} if told else {"light": "closure-signals"})))
     except Exception as e:
-        print(f"closure_policy: the health post failed: {e}", file=sys.stderr)
+        print(f"closure_policy: the {'owner' if told else 'health'} post failed: {e}", file=sys.stderr)
         return False
 
 
@@ -1125,15 +1133,7 @@ def _tell_line(c: dict) -> str:
 
 def _tell(lines: list[str]) -> bool:
     """The owner's own channel, not a diagnostic: a watched signal's move."""
-    try:
-        try:
-            import chat_notify
-        except ModuleNotFoundError:  # imported as preprocessor.<mod>
-            from preprocessor import chat_notify
-        return bool(chat_notify.post("ea-assistant", "\n".join(lines)))
-    except Exception as e:
-        print(f"closure_policy: the owner's line was not posted: {e}", file=sys.stderr)
-        return False
+    return _send(lines, told=True)
 
 
 _PAD = Decision("", "proposal", True, "", "", "", "")
