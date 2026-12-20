@@ -5357,13 +5357,13 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 /* -- The project explorer: every project, found, picked, pinned ---------- */
 
 // Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
-// with the focus, filters by the project's status (Active by default, Dormant, Closed for closed and completed ones,
+// with the focus, filters by the project's status (Open by default, Dormant, Closed for closed and completed ones,
 // Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
 // its unread count, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
 // most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
 // the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
 const EX = { by: 'active', at: 0, rows: [] };
-const EX_BY = [['active', 'Active'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
+const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
 function exDraw() {
   const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom);

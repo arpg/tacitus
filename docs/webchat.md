@@ -2508,7 +2508,7 @@ popover on a computer (Find's shape, under the top bar), the whole screen
 on a phone. Its search field has the focus and narrows the rows by
 either name of a project. Filters by the store's status
 (`project_store`'s `active`, `dormant`, `closed`, `completed`, on the
-room's `project` as `status`): Active (the default), Dormant, Closed
+room's `project` as `status`): Open (the default: not put away; the word Active belongs to Everything's Active now strip, a thread in motion), Dormant, Closed
 (closed and completed) and Archived (the rooms put away), each with its
 count, a filter with none left out. A row per project: its colour, its
 name, what waits on the owner there, its unread count, when it last
