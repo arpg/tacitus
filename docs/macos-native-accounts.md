@@ -472,7 +472,12 @@ Cloud project with its consent screen and test users per Google account.
    backend meets); this step wires `macos` there, behind the owner-private
    choice, as `gmail` and `google` are. `tests/test_accounts.py` prints what the native clients still
    lack.
-5. **Setup:** a `/setup` screen for the Mac path and the scope file.
+5. **Setup:** setup's accounts list already reads this Mac's Mail and
+   Calendar accounts (`scripts/install/setup_accounts.py`, with
+   `setup_accounts_mac.js`) and shows each account only they read as "This
+   Mac's Mail and Calendar", not yet pickable. Once step 4 adds `macos` to
+   `accounts.WIRED` the row can be picked with no change to the screen;
+   what is left is writing the scope file from the picks.
 
 ## First tests on a Mac
 
