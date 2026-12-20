@@ -1495,136 +1495,18 @@ from preprocessor.chatbot.turn_state import (  # noqa: E402,F401
 )
 
 
-def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply, session_key,
-               draining):
-    """1. The gate, before any model turn (handle_message_async): the
-    hand-off's side session, the message parked while the bot drains for a
-    restart, the ack reaction, `stop`, `usage`, the bot's own commands, the
-    tier tag, the EA switch and the quick answers. None when one of them
-    answered the message; else what the rest of the turn runs on. `draining`
-    is the bot's _DRAINING as the message reached the turn: the SIGTERM
-    handler sets it again, so the gate takes it from the bot."""
-    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
-    if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
-        from preprocessor import session_registry as _hs
-        session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
-    skey = session_key or thread_ts
-    # When the message reached this turn, and the message the turn runs: a
-    # typed "try again" puts the failed message in its place (quick answers).
-    t_started, turn_msg = time.monotonic(), user_msg
-    if draining:
-        # A restart is seconds away. Park the message for the next instance
-        # instead of starting a run the restart would kill.
-        _register_dispatch(f"deferred-{msg_ts}", channel, thread_ts, lane="deferred",
-                           msg_ts=msg_ts, user_msg=user_msg, user_id=user_id,
-                           is_thread_reply=is_thread_reply, session_key=session_key)
-        try:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                          text=":recycle: Restarting for an update; I will pick this up in a minute.")
-        except Exception:
-            pass
-        return
-    _purge_stale_bodies()
-
-    ack = ("hourglass_flowing_sand" if not session_key and _thread_busy(channel, thread_ts)
-           else "eyes")
-    # Eyes: the session is reading this now. Hourglass: it is still on
-    # the message before, and this one waits its turn. A side session does
-    # not wait for its thread; a busy one swaps to the hourglass below.
-    if not FRONTEND.react(channel, msg_ts, ack):
-        log.warning(f"Failed to add reaction: {ack}")
-
-    # A `stop` or `cancel` while this thread's turn runs ends that turn
-    # instead of queueing behind it. With nothing running the message is
-    # an ordinary one and Claude reads it.
-    if _turn_cancel.is_cancel(user_msg):
-        stopped = _cancel_thread_runs(channel, thread_ts)
-        if stopped:
-            names = "; ".join(f"\"{m}\"" for m in stopped)
-            try:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                              text=f":octagonal_sign: Stopped: {names}. A draft it made before the stop "
-                                   "keeps its card; cancel it there.")
-                _swap_reaction(channel, msg_ts, ack, "white_check_mark")
-            except Exception as e:
-                log.warning(f"cancel post failed: {e}")
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-            return
-
-    # Handle "usage" / "quota" command without invoking Claude
-    if user_msg.strip().lower() in ("usage", "quota", "limits"):
-        try:
-            # The saved reading, else a one-word refresh run, else the
-            # usage endpoint (claude_usage.report_usage); under it, the
-            # plan of each other harness some task runs on (Codex's).
-            usage_data = report_usage(refresh=_usage_refresh_run)
-            response = format_usage_report(usage_data)
-            for part in _turn_usage.more_reports():
-                response += "\n\n" + part
-            FRONTEND.post(
-                channel=channel, thread_ts=thread_ts, text=response,
-            )
-            _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
-        except Exception as e:
-            log.error(f"Usage command failed: {e}")
-            _swap_reaction(channel, msg_ts, "eyes", "x")
-        finally:
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-        return
-
-    # Bot-answered commands (adopt session, conversations, name this
-    # conversation, open a channel): no Claude call, and before the EA
-    # switch so they work while the EA is paused.
-    if _handle_bot_command(channel, thread_ts, msg_ts, user_msg):
-        return
-    # A tier tag on the message (`@fable ...`, `ask fable: ...`) names the
-    # model for this one turn and comes off before anything reads the text.
-    turn_tag, user_msg = _tiers.split_tag(user_msg)
-
-    # Check master EA switch
-    try:
-        from preprocessor.ea_config import is_ea_enabled as _is_ea_enabled
-        if not _is_ea_enabled():
-            FRONTEND.post(
-                channel=channel, thread_ts=thread_ts,
-                text=f":double_vertical_bar: {_brand.assistant()} is paused (`ea_enabled: false` "
-                     "in ea-config.json). Background maintenance continues. "
-                     "Set `ea_enabled: true` to resume.",
-            )
-            _swap_reaction(channel, msg_ts, "eyes", "double_vertical_bar")
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-            return
-    except Exception:
-        pass  # config read failure = fail open, continue normally
-
-    # Quick answers (preprocessor/quick_answers.py): "done", "cancel", "send
-    # it" or "try again" as the whole message, in a conversation that gives
-    # it one meaning, is answered in code with no model. Read on the
-    # message as he typed it (turn_msg); a tier tag makes it no phrase.
-    quick = None
-    try:
-        quick = _quick_answer(channel, thread_ts, msg_ts, turn_msg,
-                              is_thread_reply=is_thread_reply, side=session_key)
-    except Exception as e:
-        log.warning(f"quick answer failed, the model turn runs: {e}")
-    if quick is not None:
-        _quick_record(quick, " ".join(_turn_cancel.own_words(turn_msg).split()), channel,
-                      thread_ts, t_started)
-    if quick is not None and quick.outcome in ("answered", "repeat"):
-        if quick.note:
-            from preprocessor import session_registry as _qs
-            _quick.remember_note(_qs, thread_ts, quick.note)
-        _swap_reaction(channel, msg_ts, ack, "white_check_mark")
-        with _active_lock:
-            _active_threads.discard(msg_ts)
-        return
-    if quick is not None and quick.outcome == "retry" and quick.user_msg:
-        turn_msg = quick.user_msg
-        turn_tag, user_msg = _tiers.split_tag(turn_msg)
-    return asked, session_key, skey, ack, turn_tag, user_msg, turn_msg, quick
+# ── Moved to preprocessor/chatbot/turn_gate.py ────────────────────────────
+# The turn's gate.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_gate as _turn_gate_part  # noqa: E402
+_chatbot.bind(
+    _turn_gate_part,
+    FRONTEND=FRONTEND, _swap_reaction=_swap_reaction, _thread_busy=_thread_busy,
+    _usage_refresh_run=_usage_refresh_run,
+)
+from preprocessor.chatbot.turn_gate import (  # noqa: E402,F401
+    _turn_gate,
+)
 
 
 def _turn_session(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, is_thread_reply,
