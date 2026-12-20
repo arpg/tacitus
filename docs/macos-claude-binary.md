@@ -91,6 +91,13 @@ and `scripts/ea-bot-shell.sh` all get it with no code change.
   yearly)`; when it lapses, every EA turn fails with an authentication error.
 - ea-bot can read the token, as on Linux, where ea-bot owns its
   `.credentials.json`.
+- **Keep one copy of the token.** The bot also forwards a
+  `CLAUDE_CODE_OAUTH_TOKEN` it finds in the owner's `~/.ea-private/secrets.env`
+  or a legacy `~/.ea/.env.secrets` (`scripts/owner-io.sh`, where the later file
+  wins). With copies in more than one place, a new token in one can be hidden by
+  an old one in another, and the EA keeps the old account until that plan ends.
+  To change accounts, replace the value everywhere it is set (or remove the
+  extra copies), then restart the chat bot and the resident.
 - The token covers the model. The claude.ai connectors (Gmail, Google Calendar
   MCP) may not come with it; the EA reads Outlook and the Google calendars
   through its own clients and the mail mediator.
