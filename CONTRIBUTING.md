@@ -56,11 +56,12 @@ first; the operating file is read on every turn of every install.
    `main`, and runs the test wall there.
 3. Match the code around your change. Comments state what the code does,
    in present tense.
-4. Add or update tests. Run the test files your change can affect:
-   `python3 tests/run_wall.py --changed` (for a web change also
-   `python3 tests/webui_stress.py --changed`). One file:
-   `python3 -m pytest -q tests/test_<name>.py`. The full wall,
-   `python3 tests/run_wall.py`, is for CI (see "Tests").
+4. Add or update tests. Run the tests of the files you touch:
+   `python3 -m pytest -q tests/test_<name>.py`. CI runs the whole wall and
+   the stress run on every pull request, so you need not. Offline,
+   `python3 tests/run_wall.py --changed` runs the test files your change
+   can affect (for a web change also `python3 tests/webui_stress.py
+   --changed`; see "Tests").
 5. A change a person would notice adds its changelog entry as a file of
    its own, `changelog.d/<branch>.md`, in the form `CHANGELOG.md` holds
    ([changelog.d/README.md](changelog.d/README.md)). Do not edit
@@ -138,7 +139,7 @@ construction and approval gates; its File Index lists every module.
 ## Tests
 
 ```bash
-python3 tests/run_wall.py --changed       # the test files this change can affect (what to run before a pull request)
+python3 tests/run_wall.py --changed       # the test files this change can affect (what to use when working offline)
 python3 tests/run_wall.py                 # every test file, the way CI runs them
 python3 tests/run_wall.py --browser       # the web app's browser files alone
 python3 tests/run_wall.py --no-browser --shift 40d  # every other file, every clock 40 days on
@@ -168,14 +169,23 @@ gives; when it cannot place a file, it chooses all.
 `python3 tests/run_wall.py --help` and `webui_stress.py --help` print
 their usage; an unknown argument is an error.
 
-The full runs stay for: the deploy hook (the post-commit wall on `main`),
-pushes to `main` in CI, a pull request with the `full-ci` label, and before
-you merge a pull request someone else wrote. One heavy run at a time per
-machine: the full wall, the browser lane and the stress run take the lock
-`tests/heavy_lock.py` (a file lock in the temp directory), so two sessions
-queue with a "waiting" line instead of loading each other until browser
-tests fail; `--no-wait` fails at once. The deploy hook's wall takes the
-same lock and waits at most 30 minutes.
+On a pull request CI runs the lint, the browser tests, the wall (Linux,
+current Ubuntu) and the stress run, and the required `ci` check is green
+only when they pass. The other legs (Python 3.10 on Ubuntu 22.04, macOS,
+Docker, the shifted clock, bootstrap and the install smoke) run on pushes
+to `main`, on a pull request with the `full-ci` label and from Run
+workflow; add that label only for a change to install, setup, the CI
+workflows, Docker or macOS paths. The deploy hook's wall (the post-commit
+wall on `main`) runs the full wall too.
+
+Heavy runs share a small pool of slots per machine: only the browser lane
+(alone or inside the wall) and the stress run take one, from
+`tests/heavy_lock.py` (file locks in the temp directory; about one slot
+per 8 cores, 1 to 4, or `HEAVY_LOCK_SLOTS`). The other test files take no
+lock. A run that waits names who holds the slots each minute, gives up
+after `--max-wait` seconds (default 1200) with exit 75, and `--no-wait`
+fails at once. The deploy hook's wall has a slot reserved for it and
+waits at most 30 minutes.
 
 The wall runs the browser files (`tests/test_webui*.py`) a few at a
 time (half the CPUs the load leaves free, at most four, or

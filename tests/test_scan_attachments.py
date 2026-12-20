@@ -340,8 +340,8 @@ def test_the_resident_scan_gives_the_owner_scans_hints_and_reads_nothing_owner_s
 
 
 def test_the_read_folder_lets_the_mediator_in_and_nobody_else(env):
-    # The mediator writes the file as the owner, a member of the group: at
-    # 0700 it could not see in and refused every read (2026-12-16).
+    # The mediator writes the file as the owner, a member of the group, so
+    # the folder lets the group in; others get nothing.
     import stat
     with ar.drop_folder() as drop:
         mode = stat.S_IMODE(drop.stat().st_mode)

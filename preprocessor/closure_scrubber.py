@@ -2897,7 +2897,7 @@ def read_graph(graph, open_entries: list[dict], *,
     return out
 
 
-def read_backend(client, open_entries: list[dict], *,
+def read_backend(client, open_entries: list[dict], *, calendar=None,
                  clock=time.monotonic,
                  deadline_s: float = READ_DEADLINE_S) -> dict:
     """The mail evidence of one live check on a client with no Graph calls
@@ -2905,7 +2905,10 @@ def read_backend(client, open_entries: list[dict], *,
     the mail contract (get_sent, get_messages) so a shared listing serves
     them. One read each for sent mail, the inbox and the archive; a failed
     read lands in "failed", and a read the deadline stops is never made.
-    The calendar is not read here ([]), so no calendar signal fires."""
+    `calendar` is the accounts seam's calendar client: one
+    get_calendar_view read over the window read_graph uses, made only when
+    an open row can use it. With no calendar client the calendar stays []
+    and no calendar signal fires."""
     deadline = clock() + deadline_s
     out: dict = {"sent": [], "inbox": [], "archive": [], "calendar": []}
     failed: list[str] = []
@@ -2914,6 +2917,10 @@ def read_backend(client, open_entries: list[dict], *,
     plan = [("sent", lambda: client.get_sent(days_back=MAIL_DAYS_BACK)),
             ("inbox", lambda: client.get_messages("inbox", days_back=MAIL_DAYS_BACK)),
             ("archive", lambda: client.get_messages("archive", days_back=MAIL_DAYS_BACK))]
+    window = calendar_window(open_entries) if calendar is not None else None
+    if window is not None:
+        plan.append(("calendar", lambda: calendar.get_calendar_view(
+            start=window[0], end=window[1])))
     for name, read in plan:
         if stopped:
             failed.append(name)
@@ -2924,7 +2931,7 @@ def read_backend(client, open_entries: list[dict], *,
             continue
         calls += 1
         try:
-            out[name] = list(read() or [])[:MAIL_CAP]
+            out[name] = list(read() or [])[:CALENDAR_CAP if name == "calendar" else MAIL_CAP]
         except Exception as e:
             print(f"  WARNING: {name} read failed: {e}", file=sys.stderr)
             failed.append(name)
@@ -2937,11 +2944,12 @@ def read_backend(client, open_entries: list[dict], *,
     return out
 
 
-def read_mail(client, open_entries: list[dict]) -> dict:
-    """read_graph for a Graph client, read_backend for any other."""
+def read_mail(client, open_entries: list[dict], calendar=None) -> dict:
+    """read_graph for a Graph client, read_backend for any other, which
+    reads the calendar through `calendar` when one is given."""
     if hasattr(client, "graph_get"):
         return read_graph(client, open_entries)
-    return read_backend(client, open_entries)
+    return read_backend(client, open_entries, calendar=calendar)
 
 
 # ── CLI ────────────────────────────────────────────────────────────────
@@ -3028,6 +3036,20 @@ def cmd_new_ask_reply(args) -> int:
     return 0
 
 
+def _backend_calendar(mail_client):
+    """The calendar client for a mail client with no Graph calls (Gmail),
+    from the accounts seam; None for a Graph client (read_graph reads its
+    own calendar) and when the seam gives none."""
+    if hasattr(mail_client, "graph_get"):
+        return None
+    try:
+        import accounts
+        return accounts.calendar()
+    except Exception as e:
+        print(f"  WARNING: no calendar client: {type(e).__name__}", file=sys.stderr)
+        return None
+
+
 def cmd_check(args) -> int:
     """CLI entry point. Loads live state via Graph API + Gmail client and
     runs the scrubber.
@@ -3040,7 +3062,9 @@ def cmd_check(args) -> int:
         graph = None  # type: ignore
 
     open_entries = ledger_mod.get_open_entries()
-    reads: dict = read_mail(graph, open_entries) if graph is not None else {}
+    reads: dict = {}
+    if graph is not None:
+        reads = read_mail(graph, open_entries, calendar=_backend_calendar(graph))
 
     gmail_accounts = _load_user_gmail_accounts() if not args.no_gmail else []
 
