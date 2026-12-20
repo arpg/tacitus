@@ -1482,6 +1482,47 @@ _chatbot.bind(
 )
 
 
+class TurnState:
+    """What a message turn's phases share with the turn's exception handlers
+    and its `finally` (handle_message_async; docs/dev/bot-split.md, Part 5).
+    The turn sets each value here where it reaches it, so a handler reads
+    what the turn had done when it stopped."""
+
+    def __init__(self, channel: str, msg_ts: str, timeout_s: "int | None"):
+        self.channel, self.msg_ts = channel, msg_ts
+        self.run_id = ""          # set when the mono lane registers a model dispatch
+        self.turn_control_open = False
+        self.heartbeat_stop = None
+        self.stage_tok = ""       # the session's staging token, once the session is known
+        self.keep_inflight = False  # a run a restart cut short stays registered for the next instance
+        self.run_started = 0.0
+        self.run_timeout = timeout_s or TIMEOUT_SECONDS
+        self.journal_offset = None  # the draft journal's offset when the run began
+        # How the turn ended, once it has ("done", "stopped", "timeout",
+        # "error"; "" for a turn parked for the next instance or handed on),
+        # and the drafts it made or revised: a Replies row's card reads its
+        # outcome from them (_reply_turn_ended).
+        self.turn_end, self.run_drafts = "", []
+        # The staged cards the reply check claimed before its second pass; the
+        # turn's claim posts them, or the end of the turn if it never got there.
+        self.check_held: list = []
+        # A turn that wrote nothing: its line gets the Try again button once posted.
+        self.failed_ref = False
+        self.hosted_notice = ""
+        self.held_session_lock = None
+
+    def set_turn_control(self, active: bool) -> None:
+        """The web chat's stop button under the owner's message, shown while
+        the run can be stopped."""
+        if _turn_control_web is None or active == self.turn_control_open:
+            return
+        try:
+            _turn_control_web.set_turn_control(self.channel, self.msg_ts, self.run_id, active)
+            self.turn_control_open = active
+        except Exception:
+            log.warning("could not update the stop button for turn %s", self.run_id, exc_info=True)
+
+
 def handle_message_async(
     channel: str,
     thread_ts: str,
@@ -1505,36 +1546,8 @@ def handle_message_async(
         from preprocessor import session_registry as _hs
         session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
     skey = session_key or thread_ts
-    run_id = ""          # set when the mono lane registers a model dispatch
-    turn_control_open = False
-    heartbeat_stop = None
-
-    def set_turn_control(active: bool) -> None:
-        nonlocal turn_control_open
-        if _turn_control_web is None or active == turn_control_open:
-            return
-        try:
-            _turn_control_web.set_turn_control(channel, msg_ts, run_id, active)
-            turn_control_open = active
-        except Exception:
-            log.warning("could not update the stop button for turn %s", run_id, exc_info=True)
-
-    stage_tok = ""       # the session's staging token, once the session is known
-    keep_inflight = False  # a run a restart cut short stays registered for the next instance
-    run_started = 0.0
-    run_timeout = timeout_s or TIMEOUT_SECONDS
-    journal_offset = None  # the draft journal's offset when the run began
-    # How the turn ended, once it has ("done", "stopped", "timeout",
-    # "error"; "" for a turn parked for the next instance or handed on),
-    # and the drafts it made or revised: a Replies row's card reads its
-    # outcome from them (_reply_turn_ended).
-    turn_end, run_drafts = "", []
-    # The staged cards the reply check claimed before its second pass; the
-    # turn's claim posts them, or the end of the turn if it never got there.
-    check_held: list = []
-    # A turn that wrote nothing: its line gets the Try again button once posted.
-    failed_ref = False
-    hosted_notice = ""
+    # What the phases share with the handlers below (TurnState).
+    st = TurnState(channel, msg_ts, timeout_s)
     # When the message reached this turn, and the message the turn runs: a
     # typed "try again" puts the failed message in its place (quick answers).
     t_started, turn_msg = time.monotonic(), user_msg
@@ -1552,7 +1565,6 @@ def handle_message_async(
         return
     _purge_stale_bodies()
 
-    held_session_lock = None
     ack = ("hourglass_flowing_sand" if not session_key and _thread_busy(channel, thread_ts)
            else "eyes")
     # Eyes: the session is reading this now. Hourglass: it is still on
@@ -1786,7 +1798,7 @@ actually want.
                 return
             # the turn before may have minted or replaced the session
             session_id, resuming, session_meta = _sessions.lookup(skey)
-        held_session_lock = session_lock
+        st.held_session_lock = session_lock
         if _WITHDRAWN.has(msg_ts):
             log.info(f"message {msg_ts} was deleted while it waited; not starting it")
             return
@@ -1808,7 +1820,7 @@ actually want.
             task_block = task_block + "\n\n" + quick_note
         # One token for the whole turn: the prompt names it and the claims
         # below take it, even if a failed resume mints a new session.
-        stage_tok = _sessions.stage_token(session_id)
+        st.stage_tok = _sessions.stage_token(session_id)
         if resuming and not _sessions.session_exists(session_id):
             # a room's first message: the session is registered but has
             # no transcript yet, so it starts with the full prompt
@@ -2214,8 +2226,8 @@ blocked tools in your output — the user does not need to know.
         if side_drafts:
             prompt = prompt + "\n\n" + side_drafts
             size_parts.append(("side_drafts", side_drafts))
-        if stage_tok:
-            prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=stage_tok)
+        if st.stage_tok:
+            prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=st.stage_tok)
         if not resuming and session_meta.get("rotated_from"):
             prompt = prompt + "\n\n" + ROOM_ROTATION_NOTE
         if scan_block:
@@ -2281,8 +2293,8 @@ Reminders:
             if side_drafts:
                 prompt = prompt + "\n\n" + side_drafts
                 size_parts.append(("side_drafts", side_drafts))
-            if stage_tok:
-                prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=stage_tok)
+            if st.stage_tok:
+                prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=st.stage_tok)
             if conv_block:
                 prompt = prompt + "\n\n" + conv_block
                 size_parts.append(("indexes", conv_block))
@@ -2300,24 +2312,24 @@ Reminders:
         # Draft-events journal: snapshot the offset so we can read exactly
         # the mutations this run performs (replaces stdout regex scanning).
         from preprocessor import draft_events as _draft_events
-        journal_offset = _draft_events.offset()
+        st.journal_offset = _draft_events.offset()
         # Run identity: stamped into the Claude subprocess env, so every
         # draft record it produces names THIS dispatch and a concurrent
         # thread cannot claim it. Also registered so the out-of-band
         # sweepers know a turn is live in this thread.
-        run_id = _new_run_id(proactive=user_id == "proactive-scheduler")
-        run_started = time.time()
+        st.run_id = _new_run_id(proactive=user_id == "proactive-scheduler")
+        st.run_started = time.time()
         # A project or session room's turn gets the longer limit; a
         # project room's turn files the rows it adds under its project
         # (_room_env).
         turn_room = _channel_scope(channel) if channel != CHANNEL_ID else None
         if turn_room:
-            run_timeout = ROOM_TIMEOUT_SECONDS
+            st.run_timeout = ROOM_TIMEOUT_SECONDS
         room_project = ""
         if turn_room and turn_room.get("kind", "project") == "project":
             room_project = turn_room.get("project") or ""
         _begin_run_tally()
-        _register_dispatch(run_id, channel, thread_ts, msg_ts=msg_ts, user_msg=user_msg,
+        _register_dispatch(st.run_id, channel, thread_ts, msg_ts=msg_ts, user_msg=user_msg,
                            user_id=user_id, is_thread_reply=is_thread_reply,
                            session_key=session_key, room_project=room_project)
 
@@ -2330,7 +2342,7 @@ Reminders:
         live_cr = None
         if scheduling_only and (sched_lane or user_id == "proactive-scheduler"):
             live_cr = _remote_scheduling_live(
-                run_id=run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
+                run_id=st.run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
                 user_msg=user_msg, user_id=user_id, task_block=task_block)
         # The pipeline arm (model_arms, arm "pipeline"): a scheduling turn
         # in the scheduling channel runs on sched_pipeline behind the
@@ -2344,7 +2356,7 @@ Reminders:
             # has nothing of it to measure.
             if scheduling_only:
                 live_cr, pipeline_turn = _pipeline_scheduling_live(
-                    run_id=run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
+                    run_id=st.run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
                     user_msg=user_msg, user_id=user_id, task_block=task_block)
                 if live_cr is None:
                     arm_fallback = pipeline_turn["fallback"]
@@ -2357,23 +2369,23 @@ Reminders:
                 log.info(f"model arm: pipeline drawn, not a scheduling ask; Claude takes the turn on {run_model}")
             arm, arm_env = "claude", None
         if live_cr is None:
-            _LIVE_RUNS.begin(run_id)
-            set_turn_control(True)
+            _LIVE_RUNS.begin(st.run_id)
+            st.set_turn_control(True)
         # Heartbeat: every 3 minutes, what the turn is doing so far (the
         # tool calls as phrases), in one message edited in place; "Still
         # working" only before the first tool call. It covers the Codex
         # arm below and the Claude run. A long turn is not cut while it
         # works: past CANCEL_HINT_S the line says how to stop it.
         progress = _turn_progress.Progress()
-        heartbeat_stop = threading.Event()
+        st.heartbeat_stop = threading.Event()
         def _heartbeat():
             ref = None
-            while not heartbeat_stop.wait(180):
+            while not st.heartbeat_stop.wait(180):
                 text = progress.summary() or (
                     f":hourglass_flowing_sand: Still working... ({progress.minutes()}m)")
                 if time.monotonic() - progress.started >= CANCEL_HINT_S:
                     text += (" Tap Cancel under your request to stop."
-                             if turn_control_open and _turn_control_web is FRONTEND
+                             if st.turn_control_open and _turn_control_web is FRONTEND
                              else " Say `cancel` to stop.")
                 try:
                     if ref is not None and FRONTEND.update(ref, text):
@@ -2398,16 +2410,16 @@ Reminders:
             # by itself (codex_turn.context_block): the deployed tree, or
             # the lane directory of the scheduling and slim reply prompts.
             live_cr, hosted_turn_rec = harness_turn(
-                prompt=prompt, fresh_prompt=full_prompt, run_id=run_id, thread_ts=thread_ts,
+                prompt=prompt, fresh_prompt=full_prompt, run_id=st.run_id, thread_ts=thread_ts,
                 lane=_turn_lane(channel, user_id), progress=progress,
                 claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR), user_text=user_msg)
-            if _LIVE_RUNS.cancelled(run_id):
+            if _LIVE_RUNS.cancelled(st.run_id):
                 raise _TurnCancelled()
             if live_cr is None:
                 harness_error = str((hosted_turn_rec or {}).get("harness_error") or "no answer")
                 arm_fallback = (f"{arm}:" + harness_error)[:160]
                 provider = _routing.for_model(arm)
-                hosted_notice = _hosted_fallback_notice(harness_error, provider.name if provider else arm) + "\n\n"
+                st.hosted_notice = _hosted_fallback_notice(harness_error, provider.name if provider else arm) + "\n\n"
                 log.warning(f"model arm: {arm_fallback}; Claude takes the turn on {MODEL}")
                 run_model, run_effort = MODEL, ""
             arm, arm_env = "claude", None
@@ -2465,17 +2477,17 @@ Reminders:
         # prompt arrived inside 117k characters of tool schemas and
         # operating instructions written for Claude; bare, it is 4k.
         arm_args = list(REMOTE_ARM_ARGS) if arm == "remote" else []
-        full_timeout = run_timeout
+        full_timeout = st.run_timeout
         if arm == "remote":
-            run_timeout = min(run_timeout, REMOTE_ARM_TIMEOUT_S)
+            st.run_timeout = min(st.run_timeout, REMOTE_ARM_TIMEOUT_S)
         if live_cr is not None:
             cr = live_cr
         elif resuming:
             cr = _run_claude_streaming(
                 _claude_args_for(prompt, ["--resume", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
+                timeout=st.run_timeout, label="mono", run_id=st.run_id, **run_kw,
                 cwd=_sessions.session_cwd(session_id), progress=progress)
-            if cr.cancelled or _LIVE_RUNS.cancelled(run_id):
+            if cr.cancelled or _LIVE_RUNS.cancelled(st.run_id):
                 raise _TurnCancelled()
             # A timeout (rc -1) is not a failed resume: the session holds the
             # turn so far, and the thread's next message resumes it there.
@@ -2497,14 +2509,14 @@ Reminders:
                                                  thread=is_thread_reply)
                 cr = _run_claude_streaming(
                     _claude_args_for(prompt, ["--session-id", session_id]),
-                    timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
+                    timeout=st.run_timeout, label="mono", run_id=st.run_id, **run_kw,
                     cwd=prompt_cwd, progress=progress)
         else:
             cr = _run_claude_streaming(
                 _claude_args_for(prompt, ["--session-id", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
+                timeout=st.run_timeout, label="mono", run_id=st.run_id, **run_kw,
                 cwd=prompt_cwd, progress=progress)
-        heartbeat_stop.set()
+        st.heartbeat_stop.set()
         elapsed = time.monotonic() - t0
 
         def _rerun_on_claude(reason: str, withdrawn: int = 0) -> "ClaudeResult":
@@ -2515,13 +2527,13 @@ Reminders:
             The arm's own result, clock and model are kept for its row of
             the scorecard; `withdrawn` is the count of its drafts deleted."""
             nonlocal arm, arm_env, arm_fallback, run_model, run_effort, remote_turn
-            nonlocal session_id, resuming, session_meta, elapsed, run_kw, run_timeout, arm_args
+            nonlocal session_id, resuming, session_meta, elapsed, run_kw, arm_args
             arm_fallback = reason
             remote_turn = {"cr": cr, "elapsed_s": elapsed, "model": run_model,
                            "backstop": arm_backstop, "withdrawn": int(withdrawn)}
             arm, arm_env, arm_args = "claude", None, []
             run_kw = {"extra_env": None, "result_chars": 300, "record": turn_record}
-            run_timeout = full_timeout
+            st.run_timeout = full_timeout
             from preprocessor import ea_config as _ea_config
             run_model = (_ea_config.get_models().get("scheduler") or MODEL) if sched_lane else MODEL
             run_effort = (_ea_config.get_efforts().get("scheduler") or "") if sched_lane else ""
@@ -2530,7 +2542,7 @@ Reminders:
             session_id, resuming, session_meta = _sessions.lookup(skey)
             r = _run_claude_streaming(
                 _claude_args_for(claude_prompt, ["--session-id", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, cwd=prompt_cwd, progress=progress,
+                timeout=st.run_timeout, label="mono", run_id=st.run_id, cwd=prompt_cwd, progress=progress,
                 record=turn_record)
             elapsed = time.monotonic() - t0
             return r
@@ -2551,17 +2563,17 @@ Reminders:
             # takes the turn. A review that fails withholds too.
             try:
                 arm_backstop, staged = _backstop_remote_turn(
-                    cr, run_id=run_id, journal_offset=journal_offset, run_started=run_started,
+                    cr, run_id=st.run_id, journal_offset=st.journal_offset, run_started=st.run_started,
                     thread_ts=thread_ts, channel=channel, user_msg=user_msg, task_block=task_block,
-                    stage_token=stage_tok)
+                    stage_token=st.stage_tok)
             except Exception as e:
                 log.warning(f"remote backstop failed, withholding the turn: {e}")
                 arm_backstop, staged = {"verdict": "withhold", "note": "the review failed; fail closed",
                                         "issues": [{"kind": "other", "detail": f"review failed: {e}"[:200]}]}, []
             if arm_backstop is not None and arm_backstop.get("verdict") != "ok":
-                gone = _withdraw_remote_turn(run_id, journal_offset)
+                gone = _withdraw_remote_turn(st.run_id, st.journal_offset)
                 back, retired = _settle_withheld_revisions(
-                    _restore_remote_revisions(run_id, journal_offset), "remote backstop")
+                    _restore_remote_revisions(st.run_id, st.journal_offset), "remote backstop")
                 reasons = ([str(i.get("detail") or "").strip() for i in arm_backstop.get("issues") or []]
                            or [str(arm_backstop.get("note") or "").strip()])
                 reasons = [r for r in reasons if r]
@@ -2577,10 +2589,10 @@ Reminders:
                 # now; the claim below finds nothing more.
                 _post_claimed_actions(channel, thread_ts, staged, "mono")
 
-        if cr.cancelled or _LIVE_RUNS.cancelled(run_id):
+        if cr.cancelled or _LIVE_RUNS.cancelled(st.run_id):
             raise _TurnCancelled()
         if cr.timed_out:
-            raise subprocess.TimeoutExpired(["claude"], STALL_SECONDS if cr.stalled else run_timeout)
+            raise subprocess.TimeoutExpired(["claude"], STALL_SECONDS if cr.stalled else st.run_timeout)
         if cr.returncode == -1:
             raise RuntimeError(cr.output or "claude did not start")
 
@@ -2604,7 +2616,7 @@ Reminders:
             # No warning in the thread: the request is not lost.
             log.warning(f"restart cut this run short (rc={cr.returncode}, elapsed={elapsed:.0f}s); "
                         f"left in the inflight file for the next instance")
-            keep_inflight = True
+            st.keep_inflight = True
             _swap_reaction(channel, msg_ts, "eyes", "hourglass_flowing_sand")
             return
         if not response:
@@ -2624,7 +2636,7 @@ Reminders:
             )
             _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
                           side=session_key)
-            failed_ref = True
+            st.failed_ref = True
 
         # Verify before you assert (project rooms; a claim that a thing
         # cannot be done, everywhere): a reply that states a
@@ -2652,21 +2664,21 @@ Reminders:
                 def _resume_check(text: str):
                     return _run_claude_streaming(
                         _claude_args_for(text, ["--resume", session_id]), timeout=_rc.SECOND_PASS_TIMEOUT_S,
-                        label="mono-check", run_id=run_id, **run_kw, cwd=_sessions.session_cwd(session_id))
+                        label="mono-check", run_id=st.run_id, **run_kw, cwd=_sessions.session_cwd(session_id))
                 done = _rcp.examine(
                     harness=check_harness, reply=response, tool_calls=cr.tool_calls, room=room_scope.get("name", ""),
                     thread_ts=thread_ts, model=run_model, effort=run_effort, turn_s=elapsed,
                     session=session_id if live_cr is None else str((hosted_turn_rec or {}).get("thread_id") or ""),
                     turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
                     turn_usage=None if live_cr is None else (hosted_turn_rec or {}).get("usage") or {},
-                    runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id,
-                                           env=_room_env(run_id),
-                                           on_process=lambda proc: _LIVE_RUNS.register(run_id, proc)),
+                    runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=st.run_id,
+                                           env=_room_env(st.run_id),
+                                           on_process=lambda proc: _LIVE_RUNS.register(st.run_id, proc)),
                     code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
-                    hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
-                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id),
+                    hold_staged=lambda: _claim_event_actions(newer_than=st.run_started, token=st.stage_tok),
+                    drafts=lambda: _rcp.run_drafts(st.journal_offset, st.run_id),
                     kinds=_rc.kinds_for(scope_kind))
-                check_held = done["held"]
+                st.check_held = done["held"]
                 if done["bounced"]:
                     bounced = True
                     elapsed += done["second_s"]
@@ -2676,9 +2688,9 @@ Reminders:
         except Exception as e:
             log.warning(f"reply check skipped: {e}")
         finally:
-            _LIVE_RUNS.unregister(run_id)
-        was_cancelled = _LIVE_RUNS.finish(run_id)
-        set_turn_control(False)
+            _LIVE_RUNS.unregister(st.run_id)
+        was_cancelled = _LIVE_RUNS.finish(st.run_id)
+        st.set_turn_control(False)
         if was_cancelled:
             raise _TurnCancelled()
 
@@ -2702,7 +2714,7 @@ Reminders:
         # A privacy rule or a tier change the turn staged: applied here, as
         # the owner, only on the owner's own words (owner_staged.py).
         try:
-            staged_note = _owner_staged.after_turn(msg_ts, run_id)
+            staged_note = _owner_staged.after_turn(msg_ts, st.run_id)
             if staged_note:
                 response = response.rstrip() + "\n\n" + staged_note
         except Exception as e:
@@ -2735,7 +2747,7 @@ Reminders:
             label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
             provider=_routing.harness_of(tier_name))
         _note_answer(msg_ts, response)
-        response = hosted_notice + response + usage_footer
+        response = st.hosted_notice + response + usage_footer
         _tiers.note_turn(tier=tier_name, source=tier_pick.get("source", ""), lane=_turn_lane(channel, user_id),
                          model=run_model, channel=channel, thread_ts=thread_ts,
                          note=tier_pick.get("note", ""), elapsed_s=elapsed)
@@ -2759,7 +2771,7 @@ Reminders:
                     re.search(r"create-(?:draft|reply)", " ".join(t[2] for t in cr.tool_calls if len(t) > 2))
                 ),
                 produced_event=any(
-                    _staged_exists(f, stage_tok) for f in
+                    _staged_exists(f, st.stage_tok) for f in
                     ("pending-event.json", "pending-event-update.json", "pending-event-delete.json")),
                 produced_ledger_op=bool(
                     re.search(r"ledger\.py\s+(?:add|update|close)", " ".join(t[2] for t in cr.tool_calls if len(t) > 2))
@@ -2772,7 +2784,7 @@ Reminders:
         except Exception as e:
             log.debug(f"Dispatch log (claude) failed: {e}")
 
-        _ghost_note_turn(run_id=run_id, channel=channel, thread_ts=thread_ts, user_id=user_id,
+        _ghost_note_turn(run_id=st.run_id, channel=channel, thread_ts=thread_ts, user_id=user_id,
                          user_msg=user_msg, response=response, cr=cr,
                          model=run_model)
         # The model A/B's record of this turn, for a topic that has an arm.
@@ -2785,11 +2797,11 @@ Reminders:
                 if live_cr is not None and pipeline_turn is not None:
                     # The pipeline answered: one row, its own.
                     _arms.note_turn(
-                        run_id=run_id, channel=channel, thread_ts=thread_ts,
+                        run_id=st.run_id, channel=channel, thread_ts=thread_ts,
                         lane=_turn_lane(channel, user_id), arm="pipeline", model=pipeline_model,
                         rc=0, elapsed_s=pipeline_turn["seconds"], num_turns=pipeline_turn["steps"],
                         cost_usd=None, tools=pipeline_turn["steps"],
-                        drafts=_run_draft_bodies(journal_offset, run_id), events_staged=0,
+                        drafts=_run_draft_bodies(st.journal_offset, st.run_id), events_staged=0,
                         fallback="", backstop=pipeline_turn.get("backstop"), bounced=False,
                         error="; ".join(pipeline_turn.get("problems") or []))
                 elif _arms.arm_of(channel, thread_ts):
@@ -2799,7 +2811,7 @@ Reminders:
                         rcr = remote_turn["cr"]
                         claude_elapsed = max(0.0, elapsed - float(remote_turn["elapsed_s"] or 0))
                         _arms.note_turn(
-                            run_id=run_id, channel=channel, thread_ts=thread_ts,
+                            run_id=st.run_id, channel=channel, thread_ts=thread_ts,
                             lane=lane_name, arm=remote_turn.get("arm", "remote"), model=remote_turn["model"],
                             rc=rcr.returncode, elapsed_s=remote_turn["elapsed_s"],
                             num_turns=rcr.num_turns, cost_usd=None, tools=len(rcr.tool_calls),
@@ -2807,13 +2819,13 @@ Reminders:
                             backstop=remote_turn["backstop"], withdrawn=remote_turn["withdrawn"],
                             error="timed out" if rcr.timed_out else "")
                     _arms.note_turn(
-                        run_id=run_id, channel=channel, thread_ts=thread_ts,
+                        run_id=st.run_id, channel=channel, thread_ts=thread_ts,
                         lane=lane_name, arm=arm, model=run_model,
                         rc=cr.returncode, elapsed_s=claude_elapsed, num_turns=cr.num_turns,
                         cost_usd=(cr.cost_usd if _routing.is_base(arm) else None),
-                        tools=len(cr.tool_calls), drafts=_run_draft_bodies(journal_offset, run_id),
+                        tools=len(cr.tool_calls), drafts=_run_draft_bodies(st.journal_offset, st.run_id),
                         events_staged=sum(1 for _t, f in STAGED_ACTION_FILES
-                                          if _staged_exists(f, stage_tok)),
+                                          if _staged_exists(f, st.stage_tok)),
                         fallback="" if remote_turn is not None else arm_fallback,
                         backstop=None if remote_turn is not None else arm_backstop,
                         bounced=bounced, redo=arm_fallback if remote_turn is not None else "")
@@ -2857,7 +2869,7 @@ Reminders:
                 text=chunk,
             )
             log.info(f"Posted chunk {i+1}/{len(chunks)} to Slack thread {thread_ts}")
-        if failed_ref and chunks:
+        if st.failed_ref and chunks:
             # The turn wrote nothing: its line carries the Try again button.
             _retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])
 
@@ -2897,7 +2909,7 @@ Reminders:
         # message id quoted in prose, and a created-then-deleted draft (a
         # rewrite flow) nets out structurally.
         try:
-            run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id, "mono",
+            st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id, "mono",
                                              tool_calls=cr.tool_calls) or []
         except Exception as e:
             log.warning(f"Draft detection failed: {e}")
@@ -2913,7 +2925,7 @@ Reminders:
                 channel, thread_ts,
                 list(cr.gmail_draft_ids) + _draft_events.gmail_ids_in(cr.output + cr.stderr),
                 called_gmail_tool=_called_gmail_draft_tool(cr.tool_calls),
-                run_started=run_started, label="mono")
+                run_started=st.run_started, label="mono")
         except Exception as e:
             log.warning(f"Gmail draft detection failed: {e}")
 
@@ -2921,17 +2933,17 @@ Reminders:
         # staged (see the staged-action claim protocol), after the ones the
         # reply check held through its second pass.
         try:
-            held, check_held = check_held, []
+            held, st.check_held = st.check_held, []
             _post_claimed_actions(
                 channel, thread_ts,
-                held + _claim_event_actions(newer_than=run_started, token=stage_tok),
+                held + _claim_event_actions(newer_than=st.run_started, token=st.stage_tok),
                 "mono")
         except Exception as e:
             log.warning(f"Event action detection failed: {e}")
 
         # A project this turn created gets its room, and the thread its link.
         try:
-            _open_rooms_for_new_projects(channel, thread_ts, run_started, "mono")
+            _open_rooms_for_new_projects(channel, thread_ts, st.run_started, "mono")
         except Exception as e:
             log.warning(f"new-project rooms failed: {e}")
 
@@ -2942,7 +2954,7 @@ Reminders:
                 channel, thread_ts, response,
                 [str((t[4] or {}).get("command", "")) for t in cr.tool_calls
                  if len(t) > 4 and isinstance(t[4], dict)],
-                "mono", handoff=asked if asked.get("handoff") else None, run_id=run_id)
+                "mono", handoff=asked if asked.get("handoff") else None, run_id=st.run_id)
         except Exception as e:
             log.warning(f"reply files failed: {e}")
 
@@ -2962,7 +2974,7 @@ Reminders:
                 scheduling_only or "scheduling" in needed_modules
                 or _used_scheduling_tools(cr.tool_calls)):
             _remote_llm_shadow_scheduling(
-                run_id=run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
+                run_id=st.run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
                 user_msg=user_msg, user_id=user_id, task_block=task_block,
                 mixed=bool(needed_modules - {"scheduling", "drafting", "gmail"}),
                 cr=cr, elapsed=elapsed, response=response)
@@ -2970,112 +2982,112 @@ Reminders:
         # is replayed on Codex off to the side while a window is open.
         if live_cr is None and _routing.is_base(arm) and remote_turn is None:
             _codex_ghost_turn(
-                run_id=run_id, channel=channel, thread_ts=thread_ts, user_id=user_id,
+                run_id=st.run_id, channel=channel, thread_ts=thread_ts, user_id=user_id,
                 user_msg=user_msg, task_block=task_block, cr=cr, elapsed=elapsed,
                 response=response, model=run_model, prompt=prompt, fresh_prompt=full_prompt,
                 claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR))
 
-        turn_end = "error" if hosted_failed else "done"
+        st.turn_end = "error" if hosted_failed else "done"
     except _TurnCancelled:
         # The user stopped this turn: no reply. What it staged before the
         # stop gets its cards, so the user can cancel those too.
-        turn_end = "stopped"
+        st.turn_end = "stopped"
         if _turn_control_web is not None:
             try:
                 _turn_control_web.mark_turn_cancelled(channel, msg_ts)
             except Exception:
-                log.warning("could not mark turn %s as cancelled", run_id, exc_info=True)
-        set_turn_control(False)
+                log.warning("could not mark turn %s as cancelled", st.run_id, exc_info=True)
+        st.set_turn_control(False)
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        if run_id and journal_offset is not None:
+        if st.run_id and st.journal_offset is not None:
             try:
-                run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id,
+                st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,
                                                  "mono-stopped") or []
             except Exception as e:
                 log.warning(f"Draft detection after a stop failed: {e}")
             try:
                 _post_claimed_actions(channel, thread_ts,
-                                      _claim_event_actions(newer_than=run_started,
-                                                           token=stage_tok),
+                                      _claim_event_actions(newer_than=st.run_started,
+                                                           token=st.stage_tok),
                                       "mono-stopped")
             except Exception as e:
                 log.warning(f"Event action detection after a stop failed: {e}")
     except subprocess.TimeoutExpired as e:
         # The stall clock (quiet for STALL_SECONDS) or the turn's ceiling.
-        stalled = e.timeout is not None and e.timeout < run_timeout
-        turn_end = "timeout"
-        log.error(f"Claude {'stalled' if stalled else 'timed out'} after {int(e.timeout or run_timeout)}s "
+        stalled = e.timeout is not None and e.timeout < st.run_timeout
+        st.turn_end = "timeout"
+        log.error(f"Claude {'stalled' if stalled else 'timed out'} after {int(e.timeout or st.run_timeout)}s "
                   f"for message: {user_msg[:120]!r}")
         _swap_reaction(channel, msg_ts, "eyes", "x")
         # The work done before the cut stands: its drafts get their Send
         # blocks and its staged events their buttons, as after a full run.
-        if run_id and journal_offset is not None:
+        if st.run_id and st.journal_offset is not None:
             try:
-                run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id,
+                st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,
                                                  "mono-timeout") or []
             except Exception as e:
                 log.warning(f"Draft detection after timeout failed: {e}")
             try:
                 _post_claimed_actions(channel, thread_ts,
-                                      _claim_event_actions(newer_than=run_started,
-                                                           token=stage_tok),
+                                      _claim_event_actions(newer_than=st.run_started,
+                                                           token=st.stage_tok),
                                       "mono-timeout")
             except Exception as e:
                 log.warning(f"Event action detection after timeout failed: {e}")
         FRONTEND.post(
             channel=channel,
             thread_ts=thread_ts,
-            text=hosted_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
+            text=st.hosted_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
                    "before the reply. " if stalled else
-                   f"Stopped at the {run_timeout // 60} minute limit, before the reply. ")
+                   f"Stopped at the {st.run_timeout // 60} minute limit, before the reply. ")
                   + "The work done so far is kept, and any drafts it made have their Send "
                   "cards. Reply `continue` to pick up where it stopped."),
         )
     except Exception:
-        turn_end = "error"
+        st.turn_end = "error"
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", hosted_notice + TURN_FAILED_LINE,
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", st.hosted_notice + TURN_FAILED_LINE,
                      side=session_key)
     finally:
-        if heartbeat_stop is not None:
-            heartbeat_stop.set()
-        if run_id:
-            _LIVE_RUNS.forget(run_id)
-            set_turn_control(False)
-        if check_held:
+        if st.heartbeat_stop is not None:
+            st.heartbeat_stop.set()
+        if st.run_id:
+            _LIVE_RUNS.forget(st.run_id)
+            st.set_turn_control(False)
+        if st.check_held:
             try:
-                _post_claimed_actions(channel, thread_ts, check_held, "mono-held")
+                _post_claimed_actions(channel, thread_ts, st.check_held, "mono-held")
             except Exception as e:
                 log.warning(f"held staged cards not posted: {e}")
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
         with _active_lock:
             _active_threads.discard(msg_ts)
-        if run_id and not keep_inflight:
-            _unregister_dispatch(run_id)
-        if held_session_lock is not None:
-            held_session_lock.release()
-        if run_id:
+        if st.run_id and not st.keep_inflight:
+            _unregister_dispatch(st.run_id)
+        if st.held_session_lock is not None:
+            st.held_session_lock.release()
+        if st.run_id:
             # What the turn closed on the owner's word closes now if his
             # messages here hold the words (_settle_turn_claims).
-            _check_turn_claims(run_id, channel, thread_ts or msg_ts)
-        if turn_end:
+            _check_turn_claims(st.run_id, channel, thread_ts or msg_ts)
+        if st.turn_end:
             try:
-                _reply_turn_ended(msg_ts, turn_end, run_drafts)
+                _reply_turn_ended(msg_ts, st.turn_end, st.run_drafts)
             except Exception as e:
                 log.warning(f"Replies turn {msg_ts}: its outcome was not shown: {e}")
             try:
-                _handoff_turn_ended(msg_ts, run_drafts)
+                _handoff_turn_ended(msg_ts, st.run_drafts)
             except Exception as e:
                 log.warning(f"hand-off turn {msg_ts}: its draft was not recorded: {e}")
             try:
-                _note_turn_ended(msg_ts, turn_end, run_drafts)
+                _note_turn_ended(msg_ts, st.turn_end, st.run_drafts)
             except Exception as e:
                 log.warning(f"Home note turn {msg_ts}: its outcome was not recorded: {e}")
             try:
                 from preprocessor import commute_order as _co
-                _co.turn_ended(msg_ts, turn_end, run_drafts)
+                _co.turn_ended(msg_ts, st.turn_end, st.run_drafts)
             except Exception as e:
                 log.warning(f"commute turn {msg_ts}: its outcome was not recorded: {e}")
 
