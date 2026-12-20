@@ -660,6 +660,8 @@ UPDATE_WORDS = {
             f"Someone needs to confirm the new key on {_brand.product()}'s computer before it installs. " + ASK),
     "held": ("An update is on hold", "An update is on hold.",
              "Nothing to do. It installs with the next release."),
+    "packages": ("An update needs a package", "An update waits for a Python package that is not installed.",
+                 f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK),
     "stale": ("Updates are not checked", f"{_brand.product()} has not looked for updates for two days.",
               f"{_brand.product()}'s update timer needs a look on its computer. " + ASK),
 }
@@ -677,6 +679,7 @@ def src_update(ctx: Ctx) -> list[Condition]:
     code = ("failed" if (st.get("last_apply") or {}).get("result") == "failed"
             else "stopped" if (st.get("last_error") or {}).get("error")
             else "key" if (st.get("key_change") or {}).get("version")
+            else "packages" if (st.get("held_back") or {}).get("packages")
             else "held" if (st.get("held_back") or {}).get("version") else "stale")
     title, line, todo = UPDATE_WORDS[code]
     return [Condition("update", "warn", title, line, todo, "update",

@@ -278,12 +278,18 @@ def test_no_update_path_runs_pip():
     updater and the deploy hooks run no pip, so the Slack packages an
     install has stay, and the run of setup.sh an upgrade asks for
     (docs/INSTALL.md, Upgrade; the root step's cron step) is what adds
-    them (tests/test_setup_crontab.py)."""
+    them (tests/test_setup_crontab.py). A release whose lists name a
+    package the interpreter lacks is held, with the one command to run
+    (install_plan.install_words), which the updater only names
+    (tests/test_update.py)."""
     for path in (ROOT / "scripts" / "update.py", *sorted((ROOT / ".githooks").glob("*"))):
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"\bpip3?\b(?!e)", text.replace("PIPE", "")), path
+    text = (ROOT / "scripts" / "update.py").read_text(encoding="utf-8")
+    assert not re.search(r"\b(?:pip_run|pip_command|ensure|ensure_slack)\(", text)
+    assert "ip.install_words(specs)" in text and "shlex.join(" in text
 
 
 def test_the_bot_start_up_prints_the_one_line_when_the_front_end_cannot_be_built(capsys):

@@ -11,7 +11,11 @@ Slack install lacks. The chat platform is read where the bot reads it:
 the owner's chat.json once the seed step wrote it, else the chat block of
 ea-config.json, else (no ea-config.json yet) the template's, the web chat.
 No step removes a package, so an install that had the Slack packages
-keeps them.
+keeps them. The updater (scripts/update.py) runs no pip: before it stages
+a release it checks the release's lists against its own interpreter
+(`requirement_lines`, `unmet`: a package absent or below its `>=` floor;
+a line marked `# optional` never counts) and holds the release with the
+one command to run (`install_words`), the line setup.sh runs.
 
 scripts/install/setup.sh prints its fenced crontab block from `setup_block`,
 and deploy/docker/crontab.py writes the same jobs from `wanted_jobs` in its
@@ -416,6 +420,82 @@ def pip_command(files) -> list[str]:
 def pip_run(cmd: list[str]) -> int:
     """Run pip; its own output is what the person sees."""
     return subprocess.call(cmd, stdin=subprocess.DEVNULL)
+
+
+# A requirement line: the name, extras, and a `>=` floor when it has one.
+_REQ = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:>=\s*([0-9][^,;\s]*))?")
+# A line that ends in this comment names a package the code runs without
+# (pypdf: pdf_utils falls back to pdftotext); the updater never holds a
+# release for it.
+OPTIONAL = re.compile(r"#\s*optional\b", re.I)
+
+
+def requirement_lines(text: str) -> list[tuple[str, str, bool]]:
+    """(name, floor, optional) for each requirement in a requirement file's
+    text: `floor` is the version after `>=` ('' when there is none)."""
+    out = []
+    for line in text.splitlines():
+        body, hash_, comment = line.partition("#")
+        m = _REQ.match(body)
+        if m:
+            out.append((m.group(1), m.group(2) or "", bool(hash_ and OPTIONAL.match("#" + comment))))
+    return out
+
+
+def _vkey(version: str) -> tuple[int, ...]:
+    """The leading numbers of a version ('2.34.2' -> (2, 34, 2); '9.15rc1'
+    -> (9, 15)), for a `>=` floor only."""
+    parts = []
+    for piece in version.split("."):
+        m = re.match(r"\d+", piece)
+        if not m:
+            break
+        parts.append(int(m.group()))
+        if m.end() != len(piece):
+            break
+    return tuple(parts)
+
+
+def below(have: str, floor: str) -> bool:
+    """`have` is a lower version than `floor`."""
+    a, b = _vkey(have), _vkey(floor)
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) < b + (0,) * (n - len(b))
+
+
+def unmet(requirements, version=None) -> list[tuple[str, str, str]]:
+    """(name, floor, the installed version or '') for each requirement of
+    `requirements` (requirement_lines' rows) that this interpreter does not
+    meet: absent, or below its floor. Optional lines never count."""
+    version = version or importlib.metadata.version
+    out = []
+    for name, floor, optional in requirements:
+        if optional:
+            continue
+        try:
+            have = version(name)
+        except importlib.metadata.PackageNotFoundError:
+            out.append((name, floor, ""))
+            continue
+        if floor and below(have, floor):
+            out.append((name, floor, have))
+    return out
+
+
+def install_words(specs: list[str]) -> list[str]:
+    """The pip install of `specs` ('name>=floor') into this interpreter,
+    with the flags setup.sh passes: the one command a held update names."""
+    cmd = [sys.executable, "-m", "pip", "install"]
+    if externally_managed():
+        cmd.append("--break-system-packages")
+    return cmd + ["--no-warn-script-location", *specs]
+
+
+def owner_uses_slack(private_dir) -> bool:
+    """The owner-private chat.json names Slack: an owner-side fact only, for
+    the updater, which takes nothing from the resident's ea-config.json."""
+    own = _owner_chat(private_dir)
+    return own is not None and chat_frontend(own, "owner") == "slack"
 
 
 def ensure(files, out=print) -> bool:

@@ -261,6 +261,10 @@ EA user's copy alone ("deploy skipped: managed by the updater").
 4. **Verify** the tag as above, against the pinned `release_key`: the
    signature, the commit in `main`'s history, and a key list the pin
    covers. A tag that fails is skipped and the next older one is tried.
+   Then the **packages**: the release's requirement lists, read from the
+   verified cache, against the interpreter the updater runs on ("New
+   packages", below). A package missing holds the release before
+   anything is staged.
 5. **Stage.** `git archive` of the tag's commit into
    `/opt/ea-system.releases/.staging-<tag>`, with `.version` (the tag) and
    `.deployed-commit` (the short commit) beside the code.
@@ -309,6 +313,39 @@ EA user's copy alone ("deploy skipped: managed by the updater").
     `~/.ea/state/update-status.json` (the copy the EA reads, written as
     the EA user), with the new release's notes ("Release notes", above).
     Releases older than `previous` are deleted, except the three newest.
+
+### New packages
+
+The updater runs no pip. Before it stages a release it reads the
+release's `requirements.txt` from the verified cache, and
+`requirements-slack.txt` too when the owner-private `chat.json` names
+Slack, and checks each line against the interpreter it runs on (the
+timer runs it on the services' interpreter, on Linux and macOS): a
+package that is not installed, or older than the line's `>=` floor,
+holds the release. A line that ends in `# optional` (pypdf, which the
+code can do without) never holds one. Only owner-side facts decide what
+is checked, so nothing in the EA user's space can hold an update.
+
+The hold names each package and one command, the pip line
+`scripts/install/setup.sh` runs: that interpreter's own pip, with
+`--break-system-packages` only when the Python is externally managed
+(Debian, Ubuntu, Homebrew), for example
+
+```
+/usr/bin/python3 -m pip install --break-system-packages --no-warn-script-location 'made-up-client>=1.2'
+```
+
+The doctor's `updates` row, the status light ("An update needs a
+package"), `version` and the morning briefing (`Owner step: run ...`)
+show it. The check runs again on every hourly run, so once the command
+has run, the next run installs the release; unlike a failed health gate,
+it does not wait for a newer release. On macOS the command writes into
+Homebrew's Python, where `brew upgrade` can replace the packages; the
+next release's check then names them again.
+
+Whether the updater should run that command itself is open: issue #665
+has the options (unattended pip from the package index as the owner, a
+hash-pinned lock in the signed release, an opt-in setting).
 
 ### Where it does nothing
 
@@ -361,7 +398,8 @@ delay), output in `~/.ea-private/logs/update.log`.
   newest release on it, with `N changes behind` when it is newer than the
   installed one (counted in the cache's history at each check), the last
   apply and its result, and any version held back. It warns when a
-  version is held back, when the last apply failed or the last run
+  version is held back (one that waits for a Python package names the
+  command that installs it), when the last apply failed or the last run
   stopped on an error (no trust root yet, no network), when a release
   changes the release key, when the timer has not checked in two days, or
   when a channel is set on a tree that still needs the root step. It
@@ -371,7 +409,9 @@ delay), output in `~/.ea-private/logs/update.log`.
   first two subjects, `Updated to v0.1.7 (3 changes: <first>; <second>…).`,
   and `Owner step: <step>.` when a release names one (`Updated to v0.1.7
   (from v0.1.5).` when no notes were recorded); or a version was held
-  back, `Update v0.1.8 held back; running v0.1.7.`
+  back, `Update v0.1.8 held back; running v0.1.7.` (for a missing package,
+  `Update v0.1.8 waits for a Python package; running v0.1.7. Owner step:
+  run <the command>.`)
   `run-agent.sh` appends it after the model's text, from the owner-private
   status (`preprocessor/update_status.py briefing-line`), and records it
   as said only once the post went out.
