@@ -1993,9 +1993,11 @@ def on_message(msg: "_chat.InboundMessage"):
     is_thread_reply = msg.is_reply
     thread_ts = msg.thread_key if is_thread_reply else (msg.thread_key or ts)
 
-    # A pasted sign-in address (Google's or Outlook's) carries a one-time
-    # code: the log keeps the code out (signin_addresses.redact).
-    shown = _signin_addresses.redact(user_msg)[:80]
+    # A pasted sign-in address (Google's or Outlook's, with or without its
+    # scheme) carries a one-time code: the log keeps the address out. The
+    # same addresses signin_addresses.py finds, and a little more.
+    shown = re.sub(r"(?:https?://)?(?:localhost|127\.0\.0\.1)\S*[?&](?:code|state)=\S*",
+                   "[a sign-in address]", user_msg, flags=re.I)[:80]
     log.info(
         f"Message from {user_id} ({'thread' if is_thread_reply else 'new'}): "
         f"{shown}"
@@ -2013,7 +2015,7 @@ def on_message(msg: "_chat.InboundMessage"):
     # words; a file's name is never his words. Never a reason to drop the
     # message.
     try:
-        kept = _keep_owner_words(ts, _signin_addresses.redact(text), msg.raw, files=bool(msg.files))
+        kept = _keep_owner_words(ts, text, msg.raw, files=bool(msg.files))
         if kept.get("kind") == "order":
             user_msg = ORDER_NOTE + "\n\n" + user_msg
         elif kept.get("handoff"):

@@ -11,8 +11,10 @@ worth something to whoever holds that verifier. So no copy of a pasted
 address goes on: every place that hands chat text to a model or keeps it
 for one passes the text through `redact`. They are:
 
-  - the bot's message log (ea-chat-bot.py, the "Message from" line)
-  - the owner's typed words the bot keeps (owner_staged.py)
+  - the bot's message log (ea-chat-bot.py, the "Message from" line, with
+    a pattern of its own that masks the same addresses)
+  - the owner's typed words the bot keeps (chatbot/turns.py
+    _keep_owner_words, owner_staged.py)
   - the thread history a turn reads (ea-chat-bot.py fetch_thread_history)
   - the chat the briefing and a lane read (chat_read.py)
   - a conversation's export for a new session (chatbot/context_export.py)

@@ -917,9 +917,12 @@ def test_a_pasted_address_reaches_no_model_with_its_code(pasted):
     assert secret not in chat_read._sender_and_text(_Msg(pasted), "C", "U-BOT", lambda c, i: False)[1]
     assert secret not in session_registry.title_from_message(pasted)
     assert secret not in session_index._clean(f"[From the DM] {pasted}", 400)
+    import re
     src = bot_source.text()
-    assert "shown = _signin_addresses.redact(user_msg)[:80]" in src
-    assert "_keep_owner_words(ts, _signin_addresses.redact(text)" in src
+    log_mask = re.search(r're\.sub\(r"(\(\?:https\?://\)\?[^"]+)"', src).group(1)
+    assert secret not in re.sub(log_mask, "[a sign-in address]", f"here {pasted}", flags=re.I)
+    keep = bot_source.block("def _keep_owner_words", "kind, words = _ow.typed_words(text, raw)")
+    assert "text = _addresses.redact(text)" in keep
     export = (REPO / "preprocessor" / "chatbot" / "context_export.py").read_text()
     assert "text = _addresses.redact(msg.text.strip())" in export
 
