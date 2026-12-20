@@ -57,6 +57,49 @@ injection. The LLM has no mechanism to click Slack buttons.
 | Delete email | button-required | Permanent, irreversible |
 | Publish a site, push to Overleaf | button-required | Puts the EA's work in front of the public, partners or co-authors ("Public publishing" under Layer 3) |
 | Generic web form data entry, uploads and submission | button-required | Autosave and upload widgets can disclose data before Submit. `web_browser.py` first stages an exact plan for review; only the owner's click authorizes execution |
+| Sign in to Outlook again from the chat | button-required | A new mail sign-in is the owner's to make. See "Outlook sign-in from the chat" below |
+
+### Outlook sign-in from the chat
+
+`preprocessor/outlook_signin.py`, owner side only. Where the Graph gate
+holds the Microsoft sign-in (Layer 6), none of this applies: the chat and
+the status light name the gate's own step, `enable-graph-gate.sh
+--sign-in`, done at the computer.
+
+- **The trigger is a tap.** `connect Outlook` (the owner's own message,
+  or the status light's Sign in again, which says it) only posts a :lock:
+  card. The tap on its Sign in button is checked as every card's is (the
+  owner's id, a button and not a reaction or a typed code, the 48-hour
+  guard), claims the card once in an owner-private record (a second tap,
+  a redelivery or a tap after a restart finds it claimed), and mints a
+  one-time token at that moment (`graph_actions.py request-confirm
+  --action outlook_sign_in`, bound to the card's nonce). The `begin` step
+  consumes the token and the claimed card before anything reaches
+  Microsoft. No staged file asks for a card, the mediator runs no verb of
+  it, `request-confirm` is gated in the mediator and on the model lanes'
+  deny list, and so is `outlook_signin.py` itself. Each step refuses a
+  process that is not the owner's.
+- **The link and the code.** The link is Microsoft's authorization-code
+  flow with PKCE on the loopback redirect the app registers, with the
+  cache's account as the login hint. Its state, verifier and nonce wait
+  in the owner-private directory (0600) for 15 minutes; the link takes
+  the card's place and leaves it when the sign-in ends or expires. The
+  owner pastes the address the browser lands on; the bot answers it
+  itself, before any model, and runs `finish` with the text on stdin,
+  never on a command line. The code works once, and only with that
+  verifier.
+- **Only the same account.** `finish` trades the code into a copy of the
+  owner's MSAL cache and saves it, with graph_client's owner checks, only
+  when the account that signed in (its `uid.utid`) is the one the cache
+  held. A sign-in as anyone else, from a link someone else opened or an
+  address someone else made, saves nothing. A cache with no account
+  yet is refused: the first sign-in stays at the computer, where the
+  account is chosen.
+- **The record.** `outlook-signin.log` in the owner's log folder has the
+  time and step of each link, refusal and sign-in, and a hash of the
+  account's id; never a code, a link or a token. A sign-in also writes
+  its time owner-private, which the status light and the sentinel read
+  to clear "Mail sign-in needs you" before the next mail check.
 
 ### Ungated actions (safe to call directly)
 
@@ -2105,6 +2148,7 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
+| `preprocessor/outlook_signin.py` | Outlook signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the code traded owner side, the cache saved only for the account it held ("Outlook sign-in from the chat", above) |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
 | `deploy/pin-auth-dir.sh` | Linux: `~ea-bot/.ea` and `~ea-bot/.ea/auth` each bound onto itself, so the resident cannot rename either; `--status` / `--rollback` / `--print` |

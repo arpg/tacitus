@@ -237,7 +237,7 @@ def test_the_tap_makes_a_pkce_link_for_the_account_and_keeps_the_verifier_owner_
     assert verifier and verifier not in json.dumps(out)
     assert ms["fake"].token_posts() == []          # nothing traded yet
     for words in O.card_lines(OWNER) + [out["text"]]:
-        assert "—" not in words and not JARGON.search(words), words
+        assert "\u2014" not in words and not JARGON.search(words), words
 
 
 def test_the_link_goes_back_to_microsofts_own_login_host_only(ms):
@@ -489,7 +489,7 @@ def test_the_mail_sign_in_condition_offers_sign_in_again(ms, tmp_path):
     assert c.id == "sentinel:mail_sign_in" and c.action == {"label": "Sign in again", "say": "connect Outlook"}
     assert c.todo == L.OUTLOOK_CHAT_TODO and O.parse_command(c.action["say"])
     for words in (c.title, c.line, c.todo, c.action["label"]):
-        assert not JARGON.search(words) and "—" not in words, words
+        assert not JARGON.search(words) and "\u2014" not in words, words
 
 
 def test_where_the_gate_holds_the_sign_in_the_light_keeps_the_computer_step(ms, tmp_path, monkeypatch):

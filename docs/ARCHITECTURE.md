@@ -4452,7 +4452,17 @@ The Google sign-in is answered there too (`preprocessor/google_signin.py`):
 Gmail`) posts a sign-in link for that service, as a staged
 `pending-google-signin.json` does, and a pasted loopback address with a
 sign-in state finishes it owner side, so its one-time code never reaches
-a model and the message log keeps it out.
+a model and the message log keeps it out. Outlook's sign-in again is
+answered there first (`preprocessor/outlook_signin.py`): `connect Outlook`
+posts a :lock: card (kind `signin`) and starts nothing; only the owner's
+tap on its Sign in button starts one, with a token minted at the tap
+(`graph_actions.py request-confirm --action outlook_sign_in`, bound to the
+card's nonce) that the owner-side `begin` step consumes before it asks
+Microsoft for the link. A pasted address whose state is an Outlook link's
+finishes it owner side, and the MSAL cache is saved only for the account
+it already held. No staged file asks for it, and each step runs as a
+subprocess of the bot with its request on stdin. Where the Graph gate
+holds the sign-in, the command names the gate's own step.
 The web chat's Cancel button passes the message and run IDs directly to
 `_cancel_thread_runs`. A typed `stop` or `cancel` uses the same registry
 after stripping the room or DM header. The registry tracks the running
