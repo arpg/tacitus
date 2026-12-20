@@ -714,7 +714,7 @@ def _handle_google_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: s
 # Each step runs outlook_signin.py as this process, the owner, with its
 # request on stdin.
 
-_PREPROCESSOR = Path(__file__).resolve().parents[1]
+_SIGNIN_SCRIPTS = Path(__file__).resolve().parents[1]
 OUTLOOK_SIGNIN_FAILED = ":x: The Outlook sign-in failed on this machine. Try again in a minute."
 # The card's line once its sign-in ended (the reply to the pasted address
 # says the rest).
@@ -740,9 +740,9 @@ def _run_outlook_signin(verb: str, request: str = "") -> dict:
     output."""
     import subprocess as sp
     try:
-        p = sp.run([sys.executable, str(_PREPROCESSOR / "outlook_signin.py"), verb],
+        p = sp.run([sys.executable, str(_SIGNIN_SCRIPTS / "outlook_signin.py"), verb],
                    input=request, capture_output=True, text=True, timeout=90,
-                   cwd=str(_PREPROCESSOR.parent))
+                   cwd=str(_SIGNIN_SCRIPTS.parent))
     except Exception as e:
         log.error(f"outlook sign-in {verb}: {type(e).__name__}")
         return {"status": "error", "text": OUTLOOK_SIGNIN_FAILED}
@@ -763,10 +763,10 @@ def _mint_outlook_token(nonce: str) -> str:
     model's lanes cannot run request-confirm (mail_mediation.GATED,
     scripts/disallowed-tools.txt)."""
     import subprocess as sp
-    p = sp.run([sys.executable, str(_PREPROCESSOR / "graph_actions.py"), "request-confirm",
+    p = sp.run([sys.executable, str(_SIGNIN_SCRIPTS / "graph_actions.py"), "request-confirm",
                 "--action", "outlook_sign_in", f"--message-id={nonce}",
                 "--description", "The owner tapped Sign in on the Outlook sign-in card"],
-               capture_output=True, text=True, timeout=30, cwd=str(_PREPROCESSOR.parent))
+               capture_output=True, text=True, timeout=30, cwd=str(_SIGNIN_SCRIPTS.parent))
     return json.loads(p.stdout)["token"]
 
 
