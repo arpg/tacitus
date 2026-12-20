@@ -1,0 +1,190 @@
+"""The protections that hold on Linux hold on a Mac too, or say plainly
+that they do not (docs/dev/macos-parity.md).
+
+Each case was first seen on the test Mac (macOS 26, ea-bot made by the one
+root step): ssh's drop-in is read there (Include sshd_config.d/*, no .conf),
+so the Linux script runs; the auth pin has no Mac form, and the audit said
+PASS; the ledger's check that the database it opened is the one it checked
+read /proc and was skipped; the Graph client secret went on a sudo command
+line, which every local account sees there. Every case runs on Linux and on
+the macOS wall: the system is an argument, or the code under test is the
+host's own. Made-up values only.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "preprocessor"))
+
+_spec = importlib.util.spec_from_file_location("boundary_audit_parity", ROOT / "scripts" / "boundary-audit.py")
+audit = importlib.util.module_from_spec(_spec)
+sys.modules["boundary_audit_parity"] = audit
+_spec.loader.exec_module(audit)
+
+WHO = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
+
+
+def _ctx(tmp: Path, ea: Path) -> "audit.Ctx":
+    return audit.Ctx(ea_dir=ea, private=tmp / "priv", owner_home=tmp / "owner", owner_logs=tmp / "logs",
+                     live_tree=tmp / "live", lanes_tree=None, eabot_home=str(tmp / "ea-bot"), resident=WHO,
+                     repo=ROOT, fstab=tmp / "fstab", mountinfo=tmp / "mountinfo")
+
+
+# ── the auth pin ─────────────────────────────────────────────────────
+
+def test_on_macos_the_pin_line_says_it_is_not_available(tmp_path):
+    """On the test Mac ea-bot renamed auth/ and put it back: no bind mount
+    stops it there. The line was a PASS ("not Linux"), which hid that. It is
+    a WARN that says what the rename costs (mail, never a planted token),
+    and its fix names the Linux step, so apply-host.sh lists it as not
+    available on a Mac."""
+    ea = tmp_path / "ea"
+    ea.mkdir()
+    ctx = _ctx(tmp_path, ea)
+    assert audit.check_auth_pinned(ctx, system="Darwin")[0]["status"] == "PASS"   # no auth yet
+    (ea / "auth").mkdir()
+    (r,) = audit.check_auth_pinned(ctx, ismount=lambda p: True, system="Darwin")
+    assert r["status"] == "WARN" and r["detail"].startswith("macOS has no bind mount")
+    assert "no token is planted" in r["detail"]
+    assert r["fix"].startswith("none on macOS yet (deploy/pin-auth-dir.sh is the Linux step")
+    (r,) = audit.check_auth_pinned(ctx, ismount=lambda p: True, system="Linux")
+    assert r["status"] == "PASS"
+
+
+# ── ssh ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("include", ["Include /etc/ssh/sshd_config.d/*.conf",   # Linux
+                                     "Include /etc/ssh/sshd_config.d/*"])       # macOS
+def test_the_audit_reads_either_include_line(monkeypatch, tmp_path, include):
+    dropin = tmp_path / "01-ea-deny-resident.conf"
+    dropin.write_text("DenyUsers ea-bot\n")
+    main = tmp_path / "sshd_config"
+    main.write_text(f"{include}\nPort 22\n")
+    monkeypatch.setattr(audit, "SSH_DROPIN", dropin)
+    monkeypatch.setattr(audit, "SSHD_CONFIG", main)
+    assert audit.check_ssh(None)[0]["status"] == "PASS"
+    main.write_text("Include /etc/ssh/sshd_config.d/*.cfg\nPort 22\n")
+    assert audit.check_ssh(None)[0]["status"] == "FAIL"
+
+
+SSH_SCRIPT = ROOT / "deploy" / "ssh-deny-resident.sh"
+
+
+def _ssh_mac(tmp_path, *args):
+    """deploy/ssh-deny-resident.sh as root on a fake Mac: uname says Darwin,
+    id says 0 (and that ea-bot exists), sshd -t passes and sshd -T reports
+    what the drop-in says; systemctl, if called, fails the run."""
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    dropins = tmp_path / "sshd_config.d"
+    main = tmp_path / "sshd_config"
+    main.write_text("Include /etc/ssh/sshd_config.d/*\nUsePAM yes\n")
+    scripts = {
+        "uname": "echo Darwin",
+        "id": "echo 0",
+        "sshd": (f'[ "$1" = -T ] && sed -n "s/^DenyUsers /denyusers /p" {dropins}/*.conf 2>/dev/null; '
+                 "exit 0"),
+        "systemctl": f'echo "systemctl $*" >> {tmp_path}/systemctl.log; exit 1',
+    }
+    for name, body in scripts.items():
+        (fake / name).write_text(f"#!/bin/sh\n{body}\n")
+        (fake / name).chmod(0o755)
+    env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", EA_SSHD_CONFIG=str(main),
+               EA_SSHD_DROPIN_DIR=str(dropins))
+    return subprocess.run(["bash", str(SSH_SCRIPT), *args], capture_output=True, text=True, env=env)
+
+
+def test_the_ssh_drop_in_is_written_on_a_mac_with_nothing_to_reload(tmp_path):
+    """On the test Mac, with ea-bot given a real shell and the Remote Login
+    group for the test, it logged in with a key it planted and forwarded a
+    port to the web chat; with the drop-in, sshd refused it."""
+    r = _ssh_mac(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    dropin = tmp_path / "sshd_config.d" / "01-ea-deny-resident.conf"
+    assert "DenyUsers ea-bot" in dropin.read_text()
+    assert "launchd starts sshd for each connection" in r.stdout
+    assert "sshd applies 'denyusers ea-bot' to ea-bot" in r.stdout
+    assert not (tmp_path / "systemctl.log").exists()
+    r = _ssh_mac(tmp_path, "--rollback")
+    assert r.returncode == 0 and not dropin.exists(), r.stdout + r.stderr
+
+
+def test_the_ssh_script_finds_the_account_without_getent():
+    src = SSH_SCRIPT.read_text()
+    assert "getent" not in src and 'id -u "$RESIDENT"' in src
+
+
+# ── the ledger's open check ──────────────────────────────────────────
+
+def test_the_open_database_is_found_among_this_processs_descriptors(tmp_path):
+    """guarded_connect checks that the file SQLite opened is the one it
+    checked, from this process's descriptors: /proc/self/fd on Linux, and on
+    macOS /dev/fd with fcntl F_GETPATH. It read /proc only, so on a Mac it
+    always found None and the check did not run."""
+    import ledger
+    db = tmp_path / "ledger.db"
+    db.write_bytes(b"")
+    real = os.path.realpath(db)
+    with open(db, "rb") as f:
+        st = os.fstat(f.fileno())
+        held = ledger._held_inodes(real)
+        assert held is not None and (st.st_dev, st.st_ino) in held
+        # The file moved away is not held under the checked name.
+        os.rename(db, tmp_path / "moved.db")
+        db.write_bytes(b"")
+        assert (st.st_dev, st.st_ino) not in ledger._held_inodes(real)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS names a descriptor's file with F_GETPATH")
+def test_on_macos_the_names_compare_without_case(tmp_path):
+    import ledger
+    db = tmp_path / "Ledger.db"
+    db.write_bytes(b"")
+    with open(db, "rb") as f:
+        st = os.fstat(f.fileno())
+        held = ledger._held_inodes(os.path.realpath(tmp_path) + "/ledger.DB")
+        assert (st.st_dev, st.st_ino) in held
+
+
+# ── the Graph client secret off the command line ─────────────────────
+
+def test_no_cron_lane_puts_the_graph_secret_on_a_command_line():
+    """With mediation off, run-agent.sh passed GRAPH_CLIENT_SECRET=<value> to
+    `sudo -u ea-bot env`, whose arguments every local account reads for the
+    run's length (ps -axww on the test Mac showed every argument of the
+    owner's processes to ea-bot; their environment it did not show). It
+    passes the path of the resident's own copy, as the bot's turns do."""
+    src = (ROOT / "run-agent.sh").read_text()
+    assert not re.search(r'GRAPH_CLIENT_SECRET="\$GRAPH_CLIENT_SECRET"', src)
+    assert src.count('GRAPH_CLIENT_SECRET_FILE="$GRAPH_SECRET_FILE"') == 3
+    assert "tool_gateway.sync_graph_secret_copy" in src
+
+
+def test_the_secret_file_is_written_from_the_environment_never_an_argument(tmp_path):
+    """The run-agent.sh step that writes the copy, run as written: the
+    secret reaches Python in its environment, and only the copy's path
+    comes back."""
+    src = (ROOT / "run-agent.sh").read_text()
+    step = src[src.index('GRAPH_SECRET_FILE="$(EA_DIR'):]
+    py = step[step.index("-c '") + 4:step.index("' \"$SCRIPT_DIR/preprocessor\"")]
+    stub = tmp_path / "pre"
+    stub.mkdir()
+    (stub / "tool_gateway.py").write_text(
+        "import os\n"
+        "def sync_graph_secret_copy(ea_dir):\n"
+        "    p = os.path.join(ea_dir, 'copy')\n"
+        "    open(p, 'w').write(os.environ['GRAPH_CLIENT_SECRET'])\n"
+        "    return p\n")
+    env = dict(os.environ, EA_DIR=str(tmp_path), GRAPH_CLIENT_SECRET="made-up-secret")
+    r = subprocess.run([sys.executable, "-c", py, str(stub)], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(tmp_path / "copy")
+    assert (tmp_path / "copy").read_text() == "made-up-secret"

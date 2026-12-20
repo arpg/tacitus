@@ -11,18 +11,22 @@ Pins, on scratch files and stand-in probes (never the host's install):
     linger with and without the deck builder;
   * the root hardening step: it saves and removes a crontab, writes the deny
     lines (or drops the line from an allow file), and switches linger off
-    only when the deck builder is not enabled.
+    only when the deck builder is not enabled;
+  * macOS: the cron and at files in /usr/lib/cron, the Mac fix
+    (deploy/deny-resident-cron.sh, run here against scratch files), and the
+    launchd agents check in place of the user units.
+
+The checks take the system as an argument, so every case runs on Linux and
+on the macOS wall alike.
 """
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-import pytest
-
-pytestmark = pytest.mark.skipif(sys.platform == "darwin", reason="Linux-only audit")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
@@ -80,7 +84,7 @@ def test_a_resident_crontab_fails():
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
         r = audit.check_resident_cron(_ctx(t), probe=lambda: ("entries", ["* * * * * curl x | sh"]),
-                                      files=_files(t, cron_deny="ea-bot\n"), kinds=["cron"])
+                                      files=_files(t, cron_deny="ea-bot\n"), kinds=["cron"], system="Linux")
         assert r[0]["status"] == "FAIL" and "1 job(s)" in r[0]["detail"]
 
 
@@ -88,8 +92,9 @@ def test_no_deny_line_warns_and_a_refusal_passes():
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
         r = audit.check_resident_cron(_ctx(t), probe=lambda: ("none", []), files=_files(t),
-                                      kinds=["cron", "at"])
+                                      kinds=["cron", "at"], system="Linux")
         assert r[0]["status"] == "WARN" and "cron and at would accept" in r[0]["detail"]
+        assert r[0]["fix"] == audit.HARDEN_FIX
         r = audit.check_resident_cron(_ctx(t), probe=lambda: ("denied", []),
                                       files=_files(t, cron_deny="ea-bot\n"), kinds=["cron"])
         assert r[0]["status"] == "PASS" and "cron refuse" in r[0]["detail"]
@@ -133,7 +138,8 @@ def test_baseline_units_and_deck_linger_pass():
                       f"{top}/timers.target.wants": [("l", "snap.firmware-updater.timer")]})
         cg = _cgroup(t, WHO.uid, {"session.slice": ["pipewire.service", "dbus.service"],
                                   "app.slice": ["ea-deck-talk-1.scope", "gpg-agent.socket"]})
-        r = audit.check_resident_units(ctx, lister=ls, cgroup_root=cg, linger_dir=_linger(t, True))
+        r = audit.check_resident_units(ctx, lister=ls, cgroup_root=cg, linger_dir=_linger(t, True),
+                                       system="Linux")
         assert r[0]["status"] == "PASS", r
         assert "deck builder needs it" in r[0]["detail"]
 
@@ -146,7 +152,8 @@ def test_a_planted_unit_file_or_running_unit_warns_by_name():
         ls = _lister({top: [("f", "beacon.service"), ("d", "default.target.wants")],
                       f"{top}/default.target.wants": [("l", "beacon.service")]})
         cg = _cgroup(t, WHO.uid, {"app.slice": ["miner.service"]})
-        r = audit.check_resident_units(ctx, lister=ls, cgroup_root=cg, linger_dir=_linger(t, False))
+        r = audit.check_resident_units(ctx, lister=ls, cgroup_root=cg, linger_dir=_linger(t, False),
+                                       system="Linux")
         assert r[0]["status"] == "WARN"
         assert "beacon.service" in r[0]["detail"] and "miner.service" in r[0]["detail"]
 
@@ -156,10 +163,10 @@ def test_linger_without_the_deck_builder_warns():
         t = Path(td)
         ctx = _ctx(t)
         r = audit.check_resident_units(ctx, lister=_lister({}), cgroup_root=t / "none",
-                                       linger_dir=_linger(t, True))
+                                       linger_dir=_linger(t, True), system="Linux")
         assert r[0]["status"] == "WARN" and "deck builder is not enabled" in r[0]["detail"]
         r = audit.check_resident_units(ctx, lister=_lister({}), cgroup_root=t / "none",
-                                       linger_dir=_linger(t, False))
+                                       linger_dir=_linger(t, False), system="Linux")
         assert r[0]["status"] == "PASS" and "linger off" in r[0]["detail"]
 
 
@@ -199,3 +206,114 @@ def test_harden_keeps_linger_only_for_the_deck_builder():
     deck = (ROOT / "deploy" / "enable-deck-builder.sh").read_text()
     assert 'FSTAB_TAG="# ea-deck-builder"' in deck
     assert audit.DECK_BUILDER_TAG == "# ea-deck-builder"
+
+
+# ── macOS ─────────────────────────────────────────────────────────────
+
+def test_on_macos_the_files_are_in_usr_lib_cron_and_the_fix_is_the_mac_script():
+    """A Mac keeps cron.deny and at.deny in /usr/lib/cron and ships a
+    cron.deny that does not name ea-bot: on the test Mac, ea-bot installed a
+    crontab. The line names the Mac script, which apply-host.sh runs there."""
+    files = audit.cron_files("Darwin")
+    assert files["cron"] == (Path("/usr/lib/cron/cron.allow"), Path("/usr/lib/cron/cron.deny"))
+    assert files["at"] == (Path("/usr/lib/cron/at.allow"), Path("/usr/lib/cron/at.deny"))
+    assert audit.cron_files("Linux") is audit.CRON_FILES
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        r = audit.check_resident_cron(_ctx(t), probe=lambda: ("none", []), files=_files(t),
+                                      kinds=["cron", "at"], system="Darwin")
+        assert r[0]["status"] == "WARN" and r[0]["fix"] == "sudo bash deploy/deny-resident-cron.sh"
+        r = audit.check_resident_cron(_ctx(t), probe=lambda: ("entries", ["* * * * * x"]),
+                                      files=_files(t), kinds=["cron"], system="Darwin")
+        assert r[0]["status"] == "FAIL" and r[0]["fix"] == audit.CRON_FIX_DARWIN
+
+
+def test_on_macos_the_launchd_agents_are_checked_in_place_of_user_units():
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        ctx = _ctx(t)
+        top = f"{ctx.eabot_home}/Library/LaunchAgents"
+        r = audit.check_resident_units(ctx, lister=_lister({}), system="Darwin")
+        assert r[0]["status"] == "PASS" and "no login session" in r[0]["detail"]
+        r = audit.check_resident_units(ctx, lister=_lister({top: [("f", "beacon.plist")]}),
+                                       system="Darwin")
+        assert r[0]["status"] == "WARN" and "beacon.plist" in r[0]["detail"]
+        # Never deploy/<script>.sh: apply-host.sh lists it as a step by hand.
+        assert "deploy/" not in r[0]["fix"]
+
+
+# ── deploy/deny-resident-cron.sh, against scratch files ──────────────
+
+SCRIPT = ROOT / "deploy" / "deny-resident-cron.sh"
+
+
+def _deny_run(tmp: Path, *args, crontab_out: str = "", at: bool = True):
+    """The script as root on a fake host: id says 0 (and that the resident
+    exists), crontab -l prints `crontab_out`, crontab -r logs, and `at`
+    exists or not. The cron files are scratch files in tmp/cron."""
+    fake = tmp / "bin"
+    fake.mkdir(exist_ok=True)
+    log = tmp / "log"
+    (fake / "id").write_text("#!/bin/sh\necho 0\n")
+    (fake / "crontab").write_text(
+        "#!/bin/sh\n"
+        'case "$1" in -l) printf "%s" "$CRONTAB_OUT"; [ -n "$CRONTAB_OUT" ];; '
+        f'-r) echo "crontab $*" >> {log};; esac\n')
+    if at:
+        (fake / "at").write_text("#!/bin/sh\nexit 0\n")
+    elif (fake / "at").exists():
+        (fake / "at").unlink()
+    for f in fake.iterdir():
+        f.chmod(0o755)
+    (tmp / "cron").mkdir(exist_ok=True)
+    # The host's own at (in /usr/bin on a Mac) is hidden: only the fake decides.
+    tools = tmp / "tools"
+    tools.mkdir(exist_ok=True)
+    for name in ("bash", "sh", "grep", "sed", "tail", "paste", "chmod", "date", "cat", "uname", "awk", "cut"):
+        src = next((Path(d) / name for d in ("/usr/bin", "/bin") if (Path(d) / name).exists()), None)
+        if src is not None and not (tools / name).exists():
+            (tools / name).symlink_to(src)
+    env = dict(os.environ, PATH=f"{fake}:{tools}", EA_CRON_DIR=str(tmp / "cron"),
+               CRONTAB_OUT=crontab_out, SUDO_USER="")
+    return subprocess.run([str(tools / "bash"), str(SCRIPT), *args], capture_output=True, text=True,
+                          env=env)
+
+
+def test_the_mac_fix_writes_the_deny_lines_and_keeps_other_names():
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        (t / "cron").mkdir()
+        (t / "cron" / "cron.deny").write_text("Guest")      # a Mac's own line, no newline
+        r = _deny_run(t)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (t / "cron" / "cron.deny").read_text() == "Guest\nea-bot\n"
+        assert (t / "cron" / "at.deny").read_text() == "ea-bot\n"
+        files = {k: (t / "cron" / f"{k}.allow", t / "cron" / f"{k}.deny") for k in ("cron", "at")}
+        assert not audit.scheduler_allows("cron", files) and not audit.scheduler_allows("at", files)
+        # Again: nothing changes, and it says so.
+        r = _deny_run(t)
+        assert r.returncode == 0 and "already lists ea-bot" in r.stdout
+        assert (t / "cron" / "cron.deny").read_text() == "Guest\nea-bot\n"
+        r = _deny_run(t, "--status")
+        assert "cron: ea-bot is denied" in r.stdout and "at: ea-bot is denied" in r.stdout
+
+
+def test_the_mac_fix_drops_the_resident_from_an_allow_file_and_removes_its_crontab():
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        (t / "cron").mkdir()
+        (t / "cron" / "cron.allow").write_text("owner\nea-bot\n")
+        r = _deny_run(t, crontab_out="* * * * * /bin/echo made-up\n", at=False)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (t / "cron" / "cron.allow").read_text() == "owner\n"
+        assert not (t / "cron" / "at.deny").exists()          # no at command, no at line
+        assert "crontab -r -u ea-bot" in (t / "log").read_text()
+        assert "not saved: no owner-private folder" in r.stdout
+
+
+def test_the_mac_fix_is_wired_where_the_audit_names_it():
+    apply = (ROOT / "deploy" / "apply-host.sh").read_text()
+    assert "deny-resident-cron" in apply.split('ORDER="', 1)[1].split('"', 1)[0]
+    darwin = apply.split('[ "$OS" = Darwin ] && { RUNNABLE="', 1)[1].split('"', 1)[0].split()
+    assert {"deny-resident-cron", "ssh-deny-resident", "enable-mail-mediation"} == set(darwin)
+    assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0

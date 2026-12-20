@@ -1015,7 +1015,11 @@ files can be moved by the resident. Nothing moves and every path stays as it
 was, so no code, plugin or unit changes. The script checks the result by trying both
 renames as ea-bot, and the daily audit warns when either mount is missing
 (`check_auth_pinned`). macOS has no such mount here, and keeps the
-no-mail residual. Design and rollout:
+no-mail residual: on the test Mac ea-bot renamed `auth/` and put it back.
+The audit says so there as a WARN that apply-host.sh lists as not
+available on macOS. A deny-delete ACL on `auth/` stops its own rename on a
+Mac, but not one of `~/.ea` above it, whose ACL its owner, the resident,
+may change, so the install sets none. Design and rollout:
 [mail-mediation-spec.md](mail-mediation-spec.md).
 
 **Deck hosting rides the same boundary.** A deck plugin builds slide
@@ -1660,7 +1664,19 @@ the relay), from owner logs that hold no mail, bounded and masked
 sshd refuses logins for the resident, which controls its own
 `authorized_keys`: `deploy/ssh-deny-resident.sh` (root; --status,
 --rollback) adds a `DenyUsers` drop-in, validated with `sshd -t` before the
-reload, and the audit checks it.
+reload, and the audit checks it. On macOS the same drop-in is read (its
+`sshd_config` includes `sshd_config.d/*`) and launchd starts sshd per
+connection, so there is nothing to reload; there PAM also refuses an
+account whose shell is `/usr/bin/false`, ea-bot's, and Remote Login set
+to some users refuses the others, but the drop-in holds whatever those
+two settings are. The resident schedules nothing of its own: cron and `at`
+refuse it (the hardening's deny lines in `/etc` on Linux,
+`deploy/deny-resident-cron.sh` in `/usr/lib/cron` on macOS: the test
+Mac's `cron.deny` named only the guest account, and ea-bot installed a
+crontab there), and launchd keeps no job for it on a Mac, where
+a bootstrap, load or submit from ea-bot is refused. Every difference
+between the two systems, with its state, is in
+[dev/macos-parity.md](dev/macos-parity.md).
 
 **Known limits.** A Python state write by an owner process lands under
 its fixed name in whatever directory the state path resolves to; the

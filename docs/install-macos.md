@@ -120,10 +120,12 @@ act.
    the web chat on your tailnet, the hardened services, mail mediation and
    the cron lines. At ea-bot's Claude login it prints a link: open it,
    approve with the Claude account Tacitus should use, paste the code back,
-   then paste the token it shows. It ends with four lines under `Not
-   available on macOS yet` (the cron deny line, the network policy, ssh
+   then paste the token it shows. Then it checks the machine and runs two
+   steps a new Mac needs: the lines that deny cron and `at` to ea-bot, and
+   the ssh line that refuses a login as ea-bot. It ends with three lines
+   under `Not available on macOS yet` (the auth pin, the network policy
    and the process view); every Mac shows these, and they do not fail the
-   step.
+   step ([macos-parity.md](dev/macos-parity.md) says why).
 
    - `failed: bot-login`: the Claude login did not finish. Type
      `bash scripts/install/ea-bot-token.sh` in this terminal, then run

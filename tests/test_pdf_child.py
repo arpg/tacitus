@@ -271,3 +271,35 @@ def test_the_child_reads_and_writes_nothing_of_the_owner_and_opens_no_socket(tmp
     assert out["read_secret"] == "refused" and out["write"] == "refused", out
     assert out["unix_socket"] == "refused" and out["tcp"] == "refused", out
     assert not (tmp_path / "out.txt").exists()
+
+
+def test_the_mac_profile_keeps_homebrews_service_data_out():
+    """On the test Mac the profile read all of /opt/homebrew, var/ and etc/
+    included: the data and settings of the services Homebrew runs for the
+    owner (there, an agent's settings). Linux reads /etc only for the files
+    it names. Now var/ and etc/ are denied after the grants (but etc/fonts
+    and etc/poppler, as /etc/fonts and /etc/poppler on Linux)."""
+    prof = pdf_child._sbpl(["/made/up/python"])
+    deny = prof.index("(deny process-exec file-read*")
+    assert prof.index("(allow file-read*") < deny < prof.index('(subpath "/opt/homebrew/etc/fonts")')
+    for prefix in pdf_child.BREW_PREFIXES:
+        for d in ("var", "etc"):
+            assert f'(subpath "{prefix}/{d}")' in prof[deny:]
+    assert prof.rstrip().endswith("(deny network*)")
+
+
+@pytest.mark.skipif(not os.path.exists(pdf_child.SANDBOX_EXEC), reason="sandbox-exec is macOS's")
+def test_on_macos_the_child_reads_a_prefix_but_not_its_var_or_etc(tmp_path):
+    """The profile, built for a made-up Homebrew prefix, run by sandbox-exec."""
+    brew = tmp_path / "brew"
+    files = {"Cellar/tool/lib.txt": True, "var/db/data.txt": False, "etc/agent.cfg": False,
+             "etc/fonts/fonts.conf": True}
+    for rel in files:
+        (brew / rel).parent.mkdir(parents=True, exist_ok=True)
+        (brew / rel).write_text("made-up\n")
+    real = os.path.realpath(brew)
+    prof = pdf_child._sbpl(pdf_child._python_dirs(), brew_prefixes=(real,))
+    for rel, readable in files.items():
+        r = subprocess.run([pdf_child.SANDBOX_EXEC, "-p", prof, "/bin/cat", f"{real}/{rel}"],
+                           capture_output=True, text=True)
+        assert (r.returncode == 0) is readable, (rel, r.stderr)

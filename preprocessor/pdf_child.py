@@ -106,19 +106,36 @@ def _python_dirs(with_path: bool = False) -> list[str]:
     return out
 
 
-def _sbpl(paths: list[str]) -> str:
+# Homebrew's prefixes (Apple silicon, Intel). Each holds programs and
+# libraries, which the child reads, and, in var/ and etc/, the data and the
+# settings of the services Homebrew runs for the owner (a database, an
+# agent's token), which it never reads: on Linux /etc is read only for the
+# files _read_paths names. Its fonts and poppler settings stay readable, as
+# /etc/fonts and /etc/poppler are on Linux.
+BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+BREW_PRIVATE = ("var", "etc")
+BREW_ETC_READ = ("fonts", "poppler")
+
+
+def _sbpl(paths: list[str], brew_prefixes: tuple[str, ...] = BREW_PREFIXES) -> str:
     """The macOS sandbox profile: deny by default, read the system and the
-    Python folders, run programs from them, no network."""
+    Python folders, run programs from them, no network. Of a Homebrew
+    prefix, var/ and etc/ stay out (but etc/fonts and etc/poppler). A later
+    rule wins over an earlier one, so the denials follow the grants."""
     def q(p: str) -> str:
         return '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    system = ["/usr", "/bin", "/System", "/Library/Frameworks", "/opt/homebrew",
+    system = ["/usr", "/bin", "/System", "/Library/Frameworks", *brew_prefixes,
               "/private/etc", "/private/var/db/dyld", "/private/var/db/timezone"]
     subpaths = " ".join(f"(subpath {q(p)})" for p in system + paths)
+    private = " ".join(f"(subpath {q(f'{b}/{d}')})" for b in brew_prefixes for d in BREW_PRIVATE)
+    etc_read = " ".join(f"(subpath {q(f'{b}/etc/{d}')})" for b in brew_prefixes for d in BREW_ETC_READ)
     return ("(version 1)\n(deny default)\n"
             "(allow process-fork)\n"
             f"(allow process-exec {subpaths})\n"
             f"(allow file-read* {subpaths} (literal \"/dev/null\") (literal \"/dev/urandom\") "
             "(literal \"/dev/random\") (literal \"/\"))\n"
+            f"(deny process-exec file-read* {private})\n"
+            f"(allow file-read* {etc_read})\n"
             "(allow file-read-metadata)\n"
             "(allow file-write-data (literal \"/dev/null\"))\n"
             "(allow sysctl-read)\n"
