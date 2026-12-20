@@ -942,14 +942,39 @@ through that child's memory while the lane still gets text; the lane could
 download the same file (`download-attachment` is not sealed,
 docs/remote-llm.md "Not built"). With no child (no resident account, or
 a sudoers policy that refuses it) nothing is decoded owner-side: an image
-of a type the model takes goes as it is, and any other is not read. Still
-owner-side: the remote model's extraction reads the text of up to two
-PDFs of each message for its record (`mail_privacy.attachments_of`, which
-`mail_actions.py ask` and a sealed read's inline extraction run too), and
-the preprocessor's attachment hints (`preprocess.py`,
+of a type the model takes goes as it is, and any other is not read.
+
+The owner's own PDF reads run in a confined child (`pdf_child.py`). The
+remote model's extraction reads the text of up to two PDFs of each
+message for its record (`mail_privacy.attachments_of`, which `mail_actions.py
+ask` and a sealed read's inline extraction run too), and the
+preprocessor reads its attachment hints (`preprocess.py`,
 `pdf_utils.scan_message_pdf_attachments`). Kept mail is among what those
-read, so the resident may not do that parse; the choice of where it goes
-is open (issue #662).
+read, so the parse cannot go to the resident. `pdf_utils.extract_text_from_pdf`
+sends every read of an owner process to a child of that process, which
+the owner gives the bytes on stdin. Before it reads them the child has an
+empty environment and `/` as its folder, bounds its memory (1 GB), CPU
+time (60 s), open files and file size (none), and confines itself with
+what the platform gives any user, with no install step:
+
+| | Linux (Landlock and seccomp) | macOS (sandbox-exec) |
+|---|---|---|
+| Reads | the system's programs and libraries, the Python install and its packages, `preprocessor/` | the same |
+| Never reads | anything else: the owner's home outside those folders, the owner-private folder, the EA tree, the token files, `/tmp` | the same |
+| Writes | nothing | nothing |
+| Network | no socket at all (seccomp), so neither TCP nor the mail gate's Unix socket | none |
+| Other processes | no ptrace; no signal outside its domain (Landlock 6 and later) | signals to itself only |
+
+The owner takes back only a clean frame: the status, the text's length,
+how it was confined, then the text, which must be UTF-8, match that
+length and stay under 4 MB. Anything else is a failed read, never text.
+No owner process imports the PDF library. Where the platform gives no
+confinement (a kernel without Landlock, an architecture the filter does
+not know, a Mac without sandbox-exec), the child still runs bounded with
+an empty environment and says so, and the owner process logs one line;
+`python3 preprocessor/pdf_child.py --check` prints how a child is
+confined on this host. Whether such a host should read no PDF text, or
+read it under an account of its own, is the owner's choice (issue #662).
 
 Mail mediation is installed by the mandatory hardening (`scripts/install/setup-ea-user.sh`
 runs `deploy/enable-mail-mediation.sh`); that same enabler is the ops tool
