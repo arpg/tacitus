@@ -63,6 +63,7 @@ from preprocessor import owner_trust as _owner_trust
 # The rooms the bot created for the owner, kept owner-private: the room
 # registry (ea-channels.json) is ea-bot space and only asks.
 from preprocessor import owner_rooms as _owner_rooms
+from preprocessor import signin_addresses as _signin_addresses
 for _k, _v in _owner_trust.owner_secrets().items():
     os.environ.setdefault(_k, _v)
 
@@ -857,7 +858,9 @@ def fetch_thread_history(channel: str, thread_ts: str) -> str:
         lines = []
         for msg in messages:
             sender = "EA" if msg.is_self or msg.is_bot else "User"
-            text = msg.text.strip()
+            # A pasted sign-in address reaches no model with its code
+            # (signin_addresses.py).
+            text = _signin_addresses.redact(msg.text.strip())
             if text and text != "Working on it...":
                 lines.append(f"[{sender}]: {text}")
 
@@ -1388,6 +1391,7 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
     _google_signin_action, _handle_google_signin, _SIGNIN_SCRIPTS, OUTLOOK_SIGNIN_FAILED,
     OUTLOOK_SIGNED_IN, OUTLOOK_NOT_SIGNED_IN, _outlook_signin_mod, _run_outlook_signin,
     _mint_outlook_token, _post_outlook_signin_card, _handle_outlook_signin,
+    _handle_unmatched_signin, _leave_out_signin_address,
     on_outlook_signin_start, _begin_outlook_signin, _expire_outlook_link,
     on_outlook_signin_cancel, _open_channel_action, _rename_project,
     _project_renamed, _rename_project_action, _finish_project_renames,
@@ -1989,12 +1993,9 @@ def on_message(msg: "_chat.InboundMessage"):
     is_thread_reply = msg.is_reply
     thread_ts = msg.thread_key if is_thread_reply else (msg.thread_key or ts)
 
-    # A pasted Google sign-in address carries a one-time code: the log
-    # names it and keeps the code out (google_signin.find_redirect).
-    shown = ("[a Google sign-in address]"
-             if re.search(r"https?://(?:localhost|127\.0\.0\.1)\S*[?&](?:code|state)=",
-                          user_msg, re.I)
-             else user_msg[:80])
+    # A pasted sign-in address (Google's or Outlook's) carries a one-time
+    # code: the log keeps the code out (signin_addresses.redact).
+    shown = _signin_addresses.redact(user_msg)[:80]
     log.info(
         f"Message from {user_id} ({'thread' if is_thread_reply else 'new'}): "
         f"{shown}"
@@ -2012,7 +2013,7 @@ def on_message(msg: "_chat.InboundMessage"):
     # words; a file's name is never his words. Never a reason to drop the
     # message.
     try:
-        kept = _keep_owner_words(ts, text, msg.raw, files=bool(msg.files))
+        kept = _keep_owner_words(ts, _signin_addresses.redact(text), msg.raw, files=bool(msg.files))
         if kept.get("kind") == "order":
             user_msg = ORDER_NOTE + "\n\n" + user_msg
         elif kept.get("handoff"):

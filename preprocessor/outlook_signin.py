@@ -28,11 +28,13 @@ on the bot's own :lock: card, by the confirmation the Send buttons use:
                         asks Microsoft for the link (login_hint that
                         account); the flow, its verifier and its nonce wait
                         owner-private for LINK_TTL_S
-    the pasted address  `finish` trades the code into a copy of the cache
-                        and saves it, with graph_client's owner checks,
-                        only when the account that signed in is the one the
-                        cache held; then it records the time and an audit
-                        line
+    the pasted address  `finish` claims the link by renaming its record
+                        (one paste wins, a second finds it used), trades
+                        the code into a cache of its own, and merges that
+                        into the owner's cache under the cache lock, with
+                        graph_client's owner checks, only when the account
+                        that signed in is the one the cache held; then it
+                        records the time and an audit line
 
 So no text starts a sign-in: a message asks for a card, and an address
 completes only a link the owner's tap began, for a state whose verifier
@@ -41,7 +43,10 @@ resident's space never asks for one), the mail mediator has no verb of
 it, the model lanes' deny list names this file, and every step refuses a
 process that is not the owner's (owner_trust.is_owner_process). A code
 from a sign-in as another account, or for a link someone else opened, is
-refused and saves nothing.
+refused and saves nothing. An address whose state is no link this module
+made gets a warning not to go on with that link, and no reader that
+hands chat text to a model keeps a pasted address's code
+(signin_addresses.py).
 
 Where it does not apply, the reply says what does:
   - the Graph gate holds the sign-in (graph_gate_client.on()): the gate's
@@ -50,7 +55,7 @@ Where it does not apply, the reply says what does:
     the computer, so there is an account to bind the chat sign-in to.
 
 What never leaves the owner's side: the token and the cache (written by
-graph_client._write_cache_file with the owner checks), the PKCE verifier
+graph_client.merge_cache_file with the owner checks), the PKCE verifier
 and the nonce (owner-private, 0600), and the code (on stdin, never on a
 command line or in a log). The audit log (`outlook-signin.log` in the
 owner's log folder) has the time, the step and whether the account was
@@ -66,7 +71,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import html
 import json
 import os
 import re
@@ -76,14 +80,15 @@ import time
 import warnings
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 try:
     import brand as _brand
     import owner_trust as _owner_trust
+    import signin_addresses as _addresses
 except ModuleNotFoundError:  # imported as preprocessor.outlook_signin
     from preprocessor import brand as _brand
     from preprocessor import owner_trust as _owner_trust
+    from preprocessor import signin_addresses as _addresses
 
 # How long a link's flow waits for its pasted address. Microsoft's code
 # lives about ten minutes after the owner approves.
@@ -107,10 +112,6 @@ COMMAND_RE = re.compile(
     r"(?:\s+again)?\s*[.!]?\s*$", re.I)
 _NONCE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{15,63}")
 _STATE_RE = re.compile(re.escape(STATE_PREFIX) + r"[A-Za-z0-9_-]{20,64}")
-# A pasted loopback address: any port, either loopback spelling, the query
-# up to the first space or bracket (Slack wraps a link in <...|...>).
-_REDIRECT_RE = re.compile(r"https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:/[^\s?<>|\"']*)?\?"
-                          r"[^\s<>|\"']+", re.I)
 
 # The identity provider's HTTP client for MSAL: None is MSAL's own. Only
 # code in this process sets it (the tests' fake endpoint); nothing read
@@ -142,14 +143,11 @@ def parse_command(text: str) -> bool:
 
 
 def find_redirect(text: str) -> dict | None:
-    """The query of the first loopback address in `text` that carries an
-    Outlook state, as {name: first value}; None when there is none. Slack
-    sends `&` as `&amp;`, so the text is unescaped first."""
-    for m in _REDIRECT_RE.finditer(html.unescape(text or "")):
-        q = {k: v[0] for k, v in parse_qs(urlsplit(m.group(0)).query).items() if v}
-        if str(q.get("state") or "").startswith(STATE_PREFIX):
-            return q
-    return None
+    """The query of the first sign-in address in `text` (with or without
+    its scheme, signin_addresses.py) that carries an Outlook state, as
+    {name: first value}; None when there is none."""
+    return next((q for q in _addresses.queries(text)
+                 if str(q.get("state") or "").startswith(STATE_PREFIX)), None)
 
 
 def owns_redirect(text: str) -> bool:
@@ -440,38 +438,53 @@ def begin(request: dict) -> dict:
             "expires_at": now + LINK_TTL_S, "text": link_text(want["username"], flow["auth_uri"])}
 
 
-def _load(state: str) -> dict | None:
-    """The link's record, with `live` False once LINK_TTL_S has passed;
-    None when there is no such link."""
-    if not _STATE_RE.fullmatch(state or ""):
+def _take(state: str, mark: str) -> dict | None:
+    """Claim a link's record for one end, `mark` ("used" or "expired"):
+    its file is renamed to `<state>.<mark>` first, in the checked folder,
+    so of two pastes (or a paste and the expiry) one rename wins and the
+    other finds the file gone. The winner gets the record, read from its
+    new name, which then keeps only the end it came to (no flow, no
+    verifier). None when the link was not waiting."""
+    if not _STATE_RE.fullmatch(state or "") or mark not in ("used", "expired"):
         return None
-    rec = _read_json(_dir() / f"{state}.json")
-    if not rec or rec.get("state") != state or not isinstance(rec.get("flow"), dict):
-        return None
+    d = _dir()
     try:
-        age = time.time() - float(rec.get("created") or 0)
-    except (TypeError, ValueError):
-        age = LINK_TTL_S + 1
-    return {**rec, "live": 0 <= age <= LINK_TTL_S}
+        with _owner_trust.open_owner_dir(d) as dfd:
+            os.rename(f"{state}.json", f"{state}.{mark}", src_dir_fd=dfd, dst_dir_fd=dfd)
+    except (FileNotFoundError, _owner_trust.OwnerTrustError):
+        return None
+    rec = _read_json(d / f"{state}.{mark}")
+    _owner_trust.write_owner_file(d / f"{state}.{mark}", json.dumps({"state": state, mark: time.time()}))
+    if not rec or rec.get("state") != state or not isinstance(rec.get("flow"), dict):
+        return {}
+    return rec
+
+
+def _ended(state: str) -> str:
+    """How a link that no longer waits ended: "used", "expired", or ""
+    when this module never made it (or forgot it long ago)."""
+    if not _STATE_RE.fullmatch(state or ""):
+        return ""
+    for mark in ("used", "expired"):
+        if (_dir() / f"{state}.{mark}").exists():
+            return mark
+    return ""
 
 
 def drop_link(state: str) -> bool:
-    """Forget a link's flow; True when one still waited for its address."""
-    if not _STATE_RE.fullmatch(state or ""):
-        return False
-    try:
-        (_dir() / f"{state}.json").unlink()
-        return True
-    except OSError:
-        return False
+    """The bot's expiry: forget a link no address came back for. True when
+    it still waited (then the card loses the link); False when a paste
+    took it first."""
+    return _take(state, "expired") is not None
 
 
 def _prune() -> None:
     """Forget links long past their time (twice LINK_TTL_S, so the bot's
-    own expiry, at LINK_TTL_S, still finds each one it watches)."""
+    own expiry, at LINK_TTL_S, still finds each one it watches), and their
+    end marks."""
     cutoff = time.time() - 2 * LINK_TTL_S
     try:
-        for path in _dir().glob(STATE_PREFIX + "*.json"):
+        for path in _dir().glob(STATE_PREFIX + "*"):
             try:
                 if path.stat().st_mtime < cutoff:
                     path.unlink()
@@ -525,23 +538,38 @@ def _refusal(result: dict) -> str:
 def finish(text: str) -> dict:
     """Trade the code in a pasted address, then save the cache only for
     the account the link was made for. Returns {"status": "ok"|"error",
-    "text", "card"} with the card the link sits on."""
+    "text"}, and "card", the card the link sits on, only to the paste that
+    claimed the link: a second paste of it, or one after its expiry, never
+    changes the card. An address whose state is no link this module made
+    gets the warning (signin_addresses.unmatched_text)."""
     _require_owner()
     q = find_redirect(text)
     if not q:
         raise Refused(":x: That message holds no Outlook sign-in address.")
-    rec = _load(str(q.get("state") or ""))
-    if not rec:
-        audit("refused", step="finish", why="no such link")
-        raise Refused(":x: That sign-in address does not match an Outlook link I sent. " + _again())
-    drop_link(rec["state"])  # one use, whatever comes next
+    state = str(q.get("state") or "")
+    rec = _take(state, "used")  # one use, whatever comes next
+    if rec is None:
+        ended = _ended(state)
+        audit("refused", step="finish", why=f"link {ended}" if ended else "not a link I sent")
+        if ended == "used":
+            return {"status": "error", "text": ":information_source: That sign-in address was used "
+                                               "already, so nothing more changed."}
+        if ended == "expired":
+            return {"status": "error", "text": f":x: That sign-in link is more than {LINK_TTL_S // 60} "
+                                               "minutes old, so its address no longer works, and "
+                                               "nothing changed. " + _again()}
+        return {"status": "error", "text": _addresses.unmatched_text()}
     out = {"card": rec.get("card") or {}, "account": rec.get("username") or ""}
 
     def refused(line: str, why: str) -> dict:
         audit("refused", step="finish", why=why)
         return {**out, "status": "error", "text": ":x: " + line}
 
-    if not rec["live"]:
+    try:
+        age = time.time() - float(rec.get("created") or 0)
+    except (TypeError, ValueError):
+        age = -1
+    if not rec or not 0 <= age <= LINK_TTL_S:
         return refused(f"That sign-in link is more than {LINK_TTL_S // 60} minutes old, so its "
                        "address no longer works, and nothing changed. " + _again(), "expired")
 
@@ -555,11 +583,15 @@ def finish(text: str) -> dict:
     if gate_on():
         return refused(_gate_line(), "gate on")
     gc = _graph()
-    cache = gc._load_cache()
+    import msal
+    # The code is traded into a cache of its own, with no lock held while
+    # Microsoft answers; only the account the link was made for is then
+    # merged into the owner's cache, under the lock its writers take.
+    fresh = msal.SerializableTokenCache()
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            result = _app(gc, cache).acquire_token_by_auth_code_flow(rec["flow"], q)
+            result = _app(gc, fresh).acquire_token_by_auth_code_flow(rec["flow"], q)
     except Exception as e:  # noqa: BLE001 - a state MSAL refuses, the network
         return refused(f"The sign-in did not finish ({type(e).__name__}). " + _again(),
                        type(e).__name__)
@@ -573,7 +605,7 @@ def finish(text: str) -> dict:
                        f"{_product()} keeps the sign-in it had, and nothing changed. Say `connect "
                        f"Outlook` and sign in as {rec.get('username') or 'that account'}.",
                        "another account")
-    gc._write_cache_file(cache.serialize())
+    gc.merge_cache_file(fresh.serialize())
     now = time.time()
     _owner_trust.write_owner_file(_dir() / SIGNED_IN_FILE, json.dumps({"at": now}))
     audit("signed_in", account=hashlib.sha256(_home_id(result).encode()).hexdigest()[:12])

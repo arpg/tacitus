@@ -836,6 +836,40 @@ def _handle_outlook_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: 
     return True
 
 
+def _handle_unmatched_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
+    """A pasted sign-in address that neither sign-in answered (no state at
+    all, signin_addresses.py): the warning, with no model call. True when
+    the message held one."""
+    from preprocessor import signin_addresses as _addresses
+    if not _addresses.has_address(user_msg):
+        return False
+    try:
+        FRONTEND.post(channel=channel, thread_ts=thread_ts, text=_addresses.unmatched_text())
+        log.info("sign-in address: none of the bot's links made it; warned")
+        _swap_reaction(channel, msg_ts, "eyes", "x")
+    finally:
+        with _active_lock:
+            _active_threads.discard(msg_ts)
+    return True
+
+
+def _leave_out_signin_address(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> None:
+    """Once the bot answered a pasted sign-in address, the message itself
+    gives way to its text with the address left out, where the front end
+    lets the bot change the owner's message (the web chat). Slack lets a
+    bot change only its own posts; there every reader that hands chat text
+    on leaves the code out (signin_addresses.py)."""
+    from preprocessor import signin_addresses as _addresses
+    try:
+        changed = FRONTEND.update(_chat.MessageRef(channel, msg_ts, thread_ts or msg_ts),
+                                  _addresses.redact(user_msg))
+    except Exception as e:
+        changed = False
+        log.info(f"sign-in address: the pasted message stays as sent ({type(e).__name__})")
+    if changed:
+        log.info("sign-in address: the pasted message now leaves its code out")
+
+
 @app.action("outlook_signin_start")
 def on_outlook_signin_start(ev: "_chat.ActionEvent"):
     """The owner's tap on Sign in: the one way an Outlook sign-in starts.

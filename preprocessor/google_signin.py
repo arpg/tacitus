@@ -40,33 +40,30 @@ the sign-in.
 """
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 try:
     import brand as _brand
     import drive_client as _drive
     import owner_trust as _owner_trust
     import published_apps as _published
+    import signin_addresses as _addresses
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import brand as _brand
     from preprocessor import drive_client as _drive
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import published_apps as _published
+    from preprocessor import signin_addresses as _addresses
 
 REDIRECT_URI = "http://localhost:8400"
 PENDING_TTL_S = 2 * 24 * 3600
 _STATE_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
 _EMAIL_RE = re.compile(r"^[^@\s/\\<>]+@[^@\s/\\<>]+\.[^@\s/\\<>]+$")
-# A pasted loopback address: any port, either loopback spelling, the query
-# up to the first space or bracket (Slack wraps a link in <...|...>).
-_REDIRECT_RE = re.compile(r"https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?/?\?[^\s<>|\"']+", re.I)
 # The bot's own command: "connect Google Drive you@gmail.com", "connect
 # Google Calendar ...", "connect Gmail ...". A calendar needs the word
 # Google: "connect my calendar" may mean Outlook.
@@ -359,13 +356,11 @@ def link_text(started: dict) -> str:
 
 def find_redirect(text: str):
     """(state, code, error) from the first loopback address in `text` that
-    carries a state, else None. Slack sends `&` as `&amp;`, so the text is
-    unescaped first."""
-    for m in _REDIRECT_RE.finditer(html.unescape(text or "")):
-        q = parse_qs(urlsplit(m.group(0)).query)
-        state = (q.get("state") or [""])[0]
-        if state:
-            return state, (q.get("code") or [""])[0], (q.get("error") or [""])[0]
+    carries a state, with or without its scheme (signin_addresses.py),
+    else None."""
+    for q in _addresses.queries(text):
+        if q.get("state"):
+            return q["state"], q.get("code") or "", q.get("error") or ""
     return None
 
 
@@ -385,22 +380,33 @@ def _load(state: str) -> dict | None:
         return None
     if time.time() - float(record.get("created") or 0) > PENDING_TTL_S:
         _drop(state)
-        return None
+        return {"expired": True}
     return record
 
 
 def _drop(state: str) -> None:
+    """Forget a link's verifier, leaving a mark that the link was ours and
+    is done (`<state>.used`), so its address pasted again is told apart
+    from one no link of the bot's made."""
+    try:
+        _owner_trust.write_owner_file(_pending_dir() / f"{state}.used", "{}")
+    except (OSError, _owner_trust.OwnerTrustError):
+        pass
     try:
         (_pending_dir() / f"{state}.json").unlink()
     except OSError:
         pass
 
 
+def _was_ours(state: str) -> bool:
+    return bool(_STATE_RE.fullmatch(state or "")) and (_pending_dir() / f"{state}.used").exists()
+
+
 def _prune() -> None:
-    """Forget links older than PENDING_TTL_S."""
+    """Forget links older than PENDING_TTL_S, and their done marks."""
     cutoff = time.time() - PENDING_TTL_S
     try:
-        for path in _pending_dir().glob("*.json"):
+        for path in [*_pending_dir().glob("*.json"), *_pending_dir().glob("*.used")]:
             try:
                 if path.stat().st_mtime < cutoff:
                     path.unlink()
@@ -445,11 +451,19 @@ def finish(text: str) -> dict:
         return {"status": "error", "text": ":x: That message holds no sign-in address."}
     state, code, error = found
     record = _load(state)
-    if not record:
+    if record and record.get("expired"):
         return {"status": "error",
-                "text": ":x: That sign-in address does not match a link I sent, or the link is "
-                        "more than two days old. Say `connect Google Drive <account>` (or Google "
-                        "Calendar, or Gmail) for a new one."}
+                "text": ":x: That sign-in link is more than two days old, so its address no longer "
+                        "works. Say `connect Google Drive <account>` (or Google Calendar, or Gmail) "
+                        "for a new one."}
+    if not record and _was_ours(state):
+        return {"status": "error",
+                "text": ":information_source: That sign-in address was used already, so nothing "
+                        "more changed."}
+    if not record:
+        # No link this module made (or one long gone): a warning, never a
+        # way on with it (signin_addresses.unmatched_text).
+        return {"status": "error", "text": _addresses.unmatched_text()}
     service, requested = record["service"], record["account"]
     spec = SERVICES.get(service) or SERVICES["drive"]
     asked = _record_scopes(record, spec)

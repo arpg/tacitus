@@ -16,6 +16,7 @@ offers Sign in again, and clears once the chat sign-in saved.
 from __future__ import annotations
 
 import base64
+import fnmatch
 import hashlib
 import json
 import os
@@ -262,6 +263,8 @@ def test_a_pasted_address_signs_in_again_with_the_owner_checks(ms):
     assert ms["cache"].stat().st_mode & 0o077 == 0          # the owner's file, no group or other
     assert O.signed_in_at() and time.time() - O.signed_in_at() < 60
     assert not (ms["dir"] / f"{out['state']}.json").exists()   # one use
+    used = (ms["dir"] / f"{out['state']}.used").read_text()
+    assert "code_verifier" not in used and "flow" not in used    # the end mark keeps no verifier
     log = ms["log"].read_text()
     assert '"event": "signed_in"' in log
     code = _query(landed)["code"]
@@ -269,13 +272,109 @@ def test_a_pasted_address_signs_in_again_with_the_owner_checks(ms):
         assert secret not in log, secret
 
 
-def test_the_same_address_twice_is_refused_the_second_time(ms):
+def test_the_same_address_twice_is_refused_the_second_time_and_leaves_the_card(ms):
     out = _tap()
     landed = ms["fake"].authorize(_link(out["text"]))
     assert O.finish(landed)["status"] == "ok"
-    with pytest.raises(O.Refused) as e:
-        O.finish(landed)
-    assert "does not match" in e.value.text
+    again = O.finish(landed)
+    assert again["status"] == "error" and "used already" in again["text"]
+    assert "card" not in again                       # the card keeps the first paste's line
+    assert len(ms["fake"].token_posts()) == 1
+
+
+def test_two_pastes_at_once_trade_the_code_once(ms):
+    """The claim is a rename of the link's record: of pastes that race,
+    one wins the link and every other finds it gone, whatever the timing."""
+    out = _tap()
+    landed = ms["fake"].authorize(_link(out["text"]))
+    n = 6
+    gate = threading.Barrier(n)
+    results: list = []
+
+    def paste():
+        gate.wait()
+        results.append(O.finish(landed))
+
+    threads = [threading.Thread(target=paste) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert sorted(r["status"] for r in results) == ["error"] * (n - 1) + ["ok"]
+    assert [r for r in results if "card" in r] == [r for r in results if r["status"] == "ok"]
+    assert all("used already" in r["text"] for r in results if r["status"] == "error")
+    assert len(ms["fake"].token_posts()) == 1
+
+
+def test_a_paste_and_the_expiry_at_once_end_the_link_once(ms):
+    out = _tap()
+    landed = ms["fake"].authorize(_link(out["text"]))
+    assert O.drop_link(out["state"]) is True             # the bot's expiry came first
+    late = O.finish(landed)
+    assert late["status"] == "error" and "more than 15 minutes old" in late["text"]
+    assert "card" not in late and ms["fake"].token_posts() == []
+    out = _tap()
+    landed = ms["fake"].authorize(_link(out["text"]))
+    assert O.finish(landed)["status"] == "ok"            # the paste came first
+    assert O.drop_link(out["state"]) is False            # the expiry leaves the card as it is
+
+
+def test_an_address_from_a_link_the_bot_never_sent_gets_a_warning(ms):
+    """A lookalike link (an assistant steered to post its own, with its own
+    verifier and a state like the bot's): the bot trades nothing and warns."""
+    for state in ("outlook-" + "L" * 32, "outlook-../../x" + "y" * 20):
+        res = O.finish(f"http://localhost:8400/?code=made-up-lookalike&state={state}")
+        assert res["status"] == "error" and "card" not in res
+        assert "did not come from a link I sent" in res["text"] and "Do not go on" in res["text"]
+        assert "connect Outlook` for a new one" not in res["text"]
+    assert ms["fake"].calls == []
+    assert '"why": "not a link I sent"' in ms["log"].read_text()
+
+
+def test_an_address_pasted_without_its_scheme_signs_in(ms):
+    out = _tap()
+    landed = ms["fake"].authorize(_link(out["text"]))
+    bare = landed.split("://", 1)[1]
+    assert bare.startswith("localhost:8400/?code=") and O.owns_redirect(bare)
+    assert O.finish(f"here: {bare}")["status"] == "ok"
+
+
+def test_the_code_trade_keeps_a_refresh_another_process_wrote_meanwhile(ms, monkeypatch):
+    """The trade goes into a cache of its own; the merge into the owner's
+    cache reads it again under the cache lock, so a refresh the mediator
+    wrote while Microsoft answered stays."""
+    import fcntl
+    out = _tap()
+    landed = ms["fake"].authorize(_link(out["text"]))
+    real_post = ms["fake"].post
+
+    def post_while_the_mediator_writes(url, *a, **kw):
+        doc = json.loads(ms["cache"].read_text())
+        doc.setdefault("RefreshToken", {})["made-up-other-client-key"] = {
+            "secret": "made-up-mediator-refresh", "credential_type": "RefreshToken"}
+        gc._write_cache_file(json.dumps(doc))
+        return real_post(url, *a, **kw)
+
+    monkeypatch.setattr(ms["fake"], "post", post_while_the_mediator_writes)
+    held = []
+    real_write = gc._write_cache_locked
+
+    def write_and_see_the_lock(serialized):
+        fd = os.open(gc.CACHE_FILE.with_suffix(".lock"), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append(False)
+        except BlockingIOError:
+            held.append(True)
+        finally:
+            os.close(fd)
+        return real_write(serialized)
+
+    monkeypatch.setattr(gc, "_write_cache_locked", write_and_see_the_lock)
+    assert O.finish(landed)["status"] == "ok"
+    tokens = _refresh_tokens()
+    assert "made-up-mediator-refresh" in tokens and any(t.startswith("made-up-refresh-") for t in tokens)
+    assert held and all(held)                         # every write ran under the cache lock
 
 
 def test_a_sign_in_as_another_account_is_refused_and_saves_nothing(ms):
@@ -432,10 +531,17 @@ def test_a_model_turn_cannot_stage_mint_or_run_a_sign_in():
     assert "request-confirm" in M.GATED["graph_actions"]
     assert "outlook_signin" not in M.SAFE
     assert not any("outlook_sign_in" in verb for verbs in M.SAFE.values() for verb in verbs)
-    deny = (REPO / "scripts" / "disallowed-tools.txt").read_text()
-    for line in ("Bash(python3 *outlook_signin.py *)", "Bash(*outlook_signin.py *)",
-                 "Bash(python3 -c *outlook_signin*)", "Bash(*graph_actions.py request-confirm *)"):
-        assert line in deny, line
+    denied = [ln[5:-1] for ln in (REPO / "scripts" / "disallowed-tools.txt").read_text().splitlines()
+              if ln.startswith("Bash(") and ln.endswith(")")]
+    for command in ("python3 /home/x/ea-system/preprocessor/outlook_signin.py begin",
+                    "python3 preprocessor/outlook_signin.py",
+                    "python3 -m preprocessor.outlook_signin finish",
+                    "python -m outlook_signin check",
+                    "python3 -c 'import outlook_signin; outlook_signin.begin({})'",
+                    "/usr/bin/env python3 preprocessor/outlook_signin.py check",
+                    "python3 /home/x/ea-system/preprocessor/graph_actions.py request-confirm "
+                    "--action outlook_sign_in --message-id=n"):
+        assert any(fnmatch.fnmatchcase(command, pat) for pat in denied), command
 
 
 def test_the_gate_holds_the_sign_in_so_the_chat_names_its_step(ms, tmp_path, monkeypatch):
@@ -538,11 +644,31 @@ def test_the_sentinel_counts_a_chat_sign_in_until_the_next_mail_check(ms, tmp_pa
 # ── the bot: the card, the tap, the paste ────────────────────────────
 
 class _Front:
+    bot_user_id = "U-BOT"
+
     def __init__(self):
         self.posts: list[tuple] = []
+        self.updates: list[tuple] = []
 
     def post(self, channel=None, thread_ts=None, text="", **kw):
         self.posts.append((channel, thread_ts, text))
+
+    def message_posted_at(self, ref):
+        return None
+
+    def update(self, ref, text):
+        self.updates.append((ref, text))
+        return True
+
+
+class _Cards:
+    """The card registry's post times (send.py's stale-card guard reads them)."""
+
+    def __init__(self):
+        self.at = None
+
+    def posted_at(self, ref):
+        return self.at
 
 
 class _Registry:
@@ -586,25 +712,27 @@ def _in_process(verb: str, request: str = "") -> dict:
 
 @pytest.fixture
 def bot(ms):
-    front, app, threads = _Front(), _Registry(), _Threads()
+    """The bot's Outlook sign-in code as it stands in rooms.py, with the
+    real button checks of send.py (who may tap, the stale-card guard)."""
+    front, app, threads, registry = _Front(), _Registry(), _Threads(), _Cards()
     statuses, cards, reactions = [], [], []
     ns = {"__file__": str(REPO / "preprocessor" / "chatbot" / "rooms.py"), "Path": Path, "sys": sys,
-          "json": json, "threading": threads, "_chat": _chat, "app": app, "FRONTEND": front,
+          "json": json, "time": time, "threading": threads, "_chat": _chat, "app": app,
+          "FRONTEND": front, "OWNER_USER_ID": "U-OWNER", "_CARDS": registry,
           "_active_lock": threading.Lock(), "_active_threads": set(),
           "_swap_reaction": lambda ch, ts, old, new: reactions.append(new),
-          "_verify_button_user": lambda ev: ev.user_id == "U-OWNER",
-          "_reject_if_stale_confirmation": lambda ev, label: False,
-          "_card_value": lambda ev: ev.value if isinstance(ev.value, dict) else {},
           "_replace_buttons_with_status": lambda ch, ts, text: statuses.append((ch, ts, text)),
           "_deliver_confirmation": lambda ch, ts, card, what, kind: (cards.append((ch, ts, card, kind))
                                                                     or ("C-dm", "card-9")),
           "log": type("L", (), {k: staticmethod(lambda *a: None) for k in ("info", "warning", "error")})}
+    exec(bot_source.block("def _verify_button_user", '@app.action("approve_send")'), ns)
     exec(bot_source.block("# ── Outlook signs in again from the chat", "def _open_channel_action"), ns)
     ns["_outlook_signin_mod"] = lambda: O
     ns["_run_outlook_signin"] = _in_process
     ns["_mint_outlook_token"] = lambda nonce: _mint(nonce)
     return {"ns": ns, "app": app, "posts": front.posts, "statuses": statuses, "cards": cards,
-            "reactions": reactions, "timers": threads.timers, "fake": ms["fake"]}
+            "reactions": reactions, "timers": threads.timers, "fake": ms["fake"], "registry": registry,
+            "updates": front.updates}
 
 
 def _press(bot, card, user="U-OWNER", action="outlook_signin_start", source="button"):
@@ -643,6 +771,9 @@ def test_the_owners_tap_posts_the_link_and_the_pasted_address_signs_in(bot):
     assert "signed in again" in bot["posts"][-1][2] and bot["reactions"][-1] == "white_check_mark"
     expire(*args)                                       # finished: the expiry changes nothing
     assert bot["statuses"][-1][2] == bot["ns"]["OUTLOOK_SIGNED_IN"]
+    n = len(bot["statuses"])
+    assert bot["ns"]["_handle_outlook_signin"]("C-dm", None, "m4", landed)   # pasted again
+    assert len(bot["statuses"]) == n and "used already" in bot["posts"][-1][2]
 
 
 def test_a_tap_by_someone_else_or_a_reaction_starts_nothing(bot):
@@ -684,7 +815,12 @@ def test_where_the_gate_holds_the_sign_in_the_command_names_its_step(bot, tmp_pa
 
 def test_the_bot_answers_the_command_and_the_address_before_google_and_any_model():
     cmd = bot_source.block("def _handle_bot_command", "    # \"adopt session <uuid>")
-    assert cmd.index("_handle_outlook_signin(") < cmd.index("_handle_google_signin(")
+    assert (cmd.index("_handle_outlook_signin(") < cmd.index("_handle_google_signin(")
+            < cmd.index("_handle_unmatched_signin(") < cmd.index("_leave_out_signin_address("))
+    bot_source.bind_private_state()
+    from preprocessor.chatbot import room_scope
+    for text in ("connect Outlook", ADDRESS, "http://" + ADDRESS, "localhost:8400/?code=x"):
+        assert room_scope._is_bot_command(text), text
     assert "_is_outlook_signin_text(text)" in bot_source.block("def _is_bot_command", "# How long")
     src = bot_source.text()
     for verb in ("check", "begin", "finish"):
@@ -692,12 +828,107 @@ def test_the_bot_answers_the_command_and_the_address_before_google_and_any_model
     assert "input=request" in bot_source.block("def _run_outlook_signin", "def _mint_outlook_token")
 
 
-def test_the_bots_log_keeps_the_code_of_a_pasted_outlook_address_out():
-    import re
-    src = (REPO / "ea-chat-bot.py").read_text()
-    pattern = re.search(r're\.search\(r"(https\?://\(\?:localhost[^"]+)"', src).group(1)
-    address = "http://localhost:8400/?code=made-up&state=outlook-" + "A" * 32
-    assert O.owns_redirect(address) and re.search(pattern, address, re.I)
+def test_with_no_owner_id_every_tap_is_refused(bot):
+    bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+    card = bot["cards"][0][2]
+    bot["ns"]["OWNER_USER_ID"] = None
+    _press(bot, card)
+    assert bot["statuses"] == [] and bot["fake"].calls == []
+    assert "No owner id is set" in bot["posts"][-1][2]
+    assert O.claim_card(card.actions[0].value["nonce"]) == "ok"   # the card was never claimed
+
+
+def test_the_bots_own_id_cannot_tap(bot):
+    bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+    card = bot["cards"][0][2]
+    bot["ns"]["OWNER_USER_ID"] = _Front.bot_user_id     # even where the setting names the bot
+    _press(bot, card, user=_Front.bot_user_id)
+    assert bot["statuses"] == [] and bot["fake"].calls == []
+
+
+def test_a_stale_card_is_refused_and_starts_nothing(bot):
+    bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+    card = bot["cards"][0][2]
+    bot["registry"].at = time.time() - 49 * 3600
+    _press(bot, card)
+    [(_ch, _ts, line)] = bot["statuses"]
+    assert "stale" in line and bot["fake"].calls == []
+    assert O.claim_card(card.actions[0].value["nonce"]) == "ok"   # the card was never claimed
+
+
+def test_an_address_with_no_state_gets_the_warning_and_no_model(bot):
+    ns = bot["ns"]
+    assert not ns["_handle_unmatched_signin"]("C-main", "t1", "m1", "what is on my calendar?")
+    assert ns["_handle_unmatched_signin"]("C-main", "t1", "m2", "localhost:8400/?code=made-up-code")
+    assert "did not come from a link I sent" in bot["posts"][-1][2] and bot["reactions"][-1] == "x"
+
+
+def test_a_pasted_address_leaves_its_code_out_of_the_web_chats_copy(bot, tmp_path):
+    from chat.web_frontend import OWNER, WebFrontend
+    web = WebFrontend.from_config({"port": 0, "tailscale_login": "owner@example.test",
+                                   "public_url": "https://host.example.test/chat"},
+                                  store_path=tmp_path / "web" / "webchat.sqlite",
+                                  webui_dir=tmp_path / "webui", trusted_config=True)
+    text = "here: http://localhost:8400/?code=made-up-secret-code&state=outlook-" + "Q" * 32
+    row = web.store.add_message("main", mid=None, thread_key=None, author=OWNER, kind="message",
+                                text=text)
+    bot["ns"]["FRONTEND"] = web
+    bot["ns"]["_leave_out_signin_address"]("main", row["thread_key"], row["id"], text)
+    stored = web.store.message("main", row["id"])["text"]
+    assert "made-up-secret-code" not in stored and "here:" in stored
+
+    class _Slack(_Front):
+        def update(self, ref, text):
+            raise RuntimeError("cant_update_message")
+    bot["ns"]["FRONTEND"] = _Slack()
+    bot["ns"]["_leave_out_signin_address"]("C", "t", "m", text)   # Slack: no crash, readers redact
+
+
+ADDRESS = "localhost:8400/?code=made-up-secret-code&state=outlook-" + "R" * 32
+
+
+class _Msg:
+    def __init__(self, text, bot=False):
+        self.text, self.is_bot, self.is_self = text, bot, bot
+        self.channel, self.msg_id, self.user_id, self.raw, self.files = "C", "m", "U-OWNER", {}, []
+        self.posted_at, self.thread_key = time.time(), "t"
+
+
+@pytest.mark.parametrize("pasted", [ADDRESS, "http://" + ADDRESS,
+                                    "<http://" + ADDRESS.replace("&", "&amp;") + ">",
+                                    ADDRESS.replace("localhost", "127.0.0.1")])
+def test_a_pasted_address_reaches_no_model_with_its_code(pasted):
+    """Each place that hands chat text to a model or keeps it for one: the
+    thread history a turn reads, the chat the briefing reads, a default
+    conversation title, the conversation index; and the bot's log, its
+    kept words and a conversation's export pass the text through redact."""
+    import chat_read
+    import session_index
+    import session_registry
+    import signin_addresses as A
+    secret = "made-up-secret-code"
+    assert secret not in A.redact(f"see {pasted} please") and A.LEFT_OUT in A.redact(pasted)
+    ns = {"FRONTEND": type("F", (), {"thread_replies": staticmethod(
+        lambda ch, ts, n: [_Msg("connect Outlook"), _Msg("the link", bot=True), _Msg(pasted)])})(),
+        "_signin_addresses": A, "log": type("L", (), {"error": staticmethod(lambda *a: None)})}
+    exec(bot_source.block("def fetch_thread_history", "def _part_block"), ns)
+    history = ns["fetch_thread_history"]("C", "t")
+    assert "[User]: connect Outlook" in history and secret not in history and A.LEFT_OUT in history
+    assert secret not in chat_read._sender_and_text(_Msg(pasted), "C", "U-BOT", lambda c, i: False)[1]
+    assert secret not in session_registry.title_from_message(pasted)
+    assert secret not in session_index._clean(f"[From the DM] {pasted}", 400)
+    src = bot_source.text()
+    assert "shown = _signin_addresses.redact(user_msg)[:80]" in src
+    assert "_keep_owner_words(ts, _signin_addresses.redact(text)" in src
+    export = (REPO / "preprocessor" / "chatbot" / "context_export.py").read_text()
+    assert "text = _addresses.redact(msg.text.strip())" in export
+
+
+def test_ordinary_links_and_text_stay_as_they_are():
+    import signin_addresses as A
+    for text in ("see https://docs.example.test/x?code=1", "the dev server at localhost:3000?tab=2",
+                 "mylocalhost:8400/?code=1 is not an address", "no address here"):
+        assert A.redact(text) == text and not A.has_address(text), text
 
 
 def test_the_slack_card_and_the_action_requests_know_the_signin_kind():

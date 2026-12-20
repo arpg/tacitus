@@ -145,7 +145,7 @@ def test_finish_trades_the_code_with_the_stored_verifier_and_saves_the_token(sig
     assert "connected" in res["text"] and "read only" in res["text"]
     assert not (signin["dir"] / f"{out['state']}.json").exists(), "a link is used once"
     again = G.finish(_redirect(out["state"]))
-    assert again["status"] == "error" and "does not match" in again["text"]
+    assert again["status"] == "error" and "used already" in again["text"]
 
 
 def test_a_sign_in_as_another_account_is_filed_under_that_account(signin, monkeypatch):
@@ -189,7 +189,8 @@ def test_a_refusal_on_the_consent_screen(signin, monkeypatch):
 
 
 def test_an_unknown_or_old_link_is_refused(signin, monkeypatch):
-    assert "does not match" in G.finish(_redirect("Z" * 32))["text"]
+    unknown = G.finish(_redirect("Z" * 32))["text"]
+    assert "did not come from a link I sent" in unknown and "Do not go on" in unknown
     out = G.start("you@gmail.com")
     path = signin["dir"] / f"{out['state']}.json"
     record = json.loads(path.read_text())
@@ -276,17 +277,16 @@ def test_the_bot_wires_the_sign_in_before_the_ea_and_keeps_the_code_out_of_its_l
     assert "+ PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)" in src
     cmd = _block("def _handle_bot_command", "    # \"adopt session <uuid>")
     assert "_handle_google_signin(channel, thread_ts, msg_ts, user_msg)" in cmd
-    assert '"[a Google sign-in address]"' in src
+    assert "shown = _signin_addresses.redact(user_msg)[:80]" in src
     assert "_is_google_signin_text(text)" in _block("def _is_bot_command", "# How long")
 
 
 def test_the_log_redaction_matches_every_address_the_sign_in_accepts():
-    import re as _re
-    src = BOT.read_text()
-    pattern = _re.search(r're\.search\(r"(https\?://\(\?:localhost[^"]+)"', src).group(1)
-    for text in (_redirect("S" * 32), "<" + _redirect("S" * 32).replace("localhost", "127.0.0.1") + ">"):
-        assert G.is_redirect(text) and _re.search(pattern, text, _re.I)
-    assert not _re.search(pattern, "see https://docs.google.com/x?code=1", _re.I)
+    import signin_addresses as A
+    for text in (_redirect("S" * 32), "<" + _redirect("S" * 32).replace("localhost", "127.0.0.1") + ">",
+                 _redirect("S" * 32).split("://", 1)[1]):
+        assert G.is_redirect(text) and "4/0AbCdEf" not in A.redact(text) and A.LEFT_OUT in A.redact(text)
+    assert A.redact("see https://docs.google.com/x?code=1") == "see https://docs.google.com/x?code=1"
 
 
 # ---------------------------------------------------------------------------

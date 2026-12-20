@@ -7,6 +7,7 @@ in virtually all M365 tenants. See docs/AUTHENTICATION.md for why this is necess
 """
 
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -464,64 +465,100 @@ def _load_cache() -> msal.SerializableTokenCache:
     return cache
 
 
-def _write_cache_file(serialized: str) -> None:
-    """Atomic, serialized write: a temp file in the same directory, fsync,
-    rename over the old one, under an exclusive lock, so two processes
-    can never interleave bytes and a reader never sees a half-written
-    file. An owner process writes through owner_trust instead
-    (_write_cache_file_owner), which never creates the auth directory: it
-    is the owner's, provisioned at install, and a missing one is refused."""
+def _open_cache_lock() -> int:
+    """A descriptor for the cache's lock file, msal_token_cache.lock beside
+    it. An owner process opens it relative to the checked auth directory,
+    which it never creates: the directory is the owner's, provisioned at
+    install, and a missing one is refused, so a swapped directory can
+    neither receive the token nor redirect the lock. Any other process
+    makes the directory when it is missing."""
+    name = CACHE_FILE.with_suffix(".lock").name
+    if _checked_token_io():
+        with _owner_trust.open_owner_dir(CACHE_FILE.parent, allow_private_group=True) as dfd:
+            fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o660, dir_fd=dfd)
+        return fd
+    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    path = CACHE_FILE.with_suffix(".lock")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o660)
+    try:
+        os.chmod(path, 0o660)
+    except OSError:
+        pass
+    return fd
+
+
+@contextlib.contextmanager
+def _cache_lock():
+    """The exclusive lock every writer of the cache holds while it writes,
+    so two processes never interleave bytes."""
     import fcntl
+    fd = _open_cache_lock()
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def _write_cache_file(serialized: str) -> None:
+    """Atomic, serialized write: under the cache lock, a new file renamed
+    over the old one, so a reader never sees a half-written file."""
+    with _cache_lock():
+        _write_cache_locked(serialized)
+
+
+def _write_cache_locked(serialized: str) -> None:
+    """The write itself, with the cache lock held. An owner process writes
+    through owner_trust (the checked auth directory, an atomic rename);
+    any other process writes a temp file in the same directory, fsyncs it
+    and renames it over the old one."""
     import tempfile
     if _checked_token_io():
-        _write_cache_file_owner(serialized)
+        # Never group write: on macOS the file takes the auth dir's group
+        # (ea), so 0660 handed the token back to the resident.
+        mode, gid = _owner_trust.token_file_mode()
+        _owner_trust.write_owner_file(CACHE_FILE, serialized, mode=mode, gid=gid,
+                                      allow_private_group=True)
         return
-    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = CACHE_FILE.with_suffix(".lock")
-    with open(lock_path, "a+") as lock:
+    fd, tmp = tempfile.mkstemp(prefix=CACHE_FILE.name + ".", dir=CACHE_FILE.parent)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(serialized)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o660)  # group-writable, as before
+        os.replace(tmp, CACHE_FILE)
+    except BaseException:
         try:
-            os.chmod(lock_path, 0o660)
+            os.unlink(tmp)
         except OSError:
             pass
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        fd, tmp = tempfile.mkstemp(prefix=CACHE_FILE.name + ".", dir=CACHE_FILE.parent)
-        try:
-            with os.fdopen(fd, "w") as fh:
-                fh.write(serialized)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.chmod(tmp, 0o660)  # group-writable, as before
-            os.replace(tmp, CACHE_FILE)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        raise
 
 
-def _write_cache_file_owner(serialized: str) -> None:
-    """The owner's cache write: the lock and the new file are opened relative
-    to the checked auth directory, and the file lands there by an atomic
-    rename (owner_trust.write_owner_file), so a swapped directory can neither
-    receive the token nor redirect the lock."""
-    import fcntl
-    lock_name = CACHE_FILE.with_suffix(".lock").name
-    with _owner_trust.open_owner_dir(CACHE_FILE.parent, allow_private_group=True) as dfd:
-        lock = os.open(lock_name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
-                       0o660, dir_fd=dfd)
+def merge_cache_file(serialized: str) -> None:
+    """Merge another cache's entries (the chat sign-in's, outlook_signin.py,
+    traded into a cache of its own) over the cache as it is now: read,
+    merged and written under the cache lock, so a refresh another process
+    wrote a moment before stays. An entry of the same key (the account, its
+    refresh token for this client) is replaced, as MSAL replaces it."""
+    new = json.loads(serialized)
+    with _cache_lock():
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            # Never group write: on macOS the file takes the auth dir's group
-            # (ea), so 0660 handed the token back to the resident.
-            mode, gid = _owner_trust.token_file_mode()
-            _owner_trust.write_owner_file(CACHE_FILE, serialized, mode=mode, gid=gid,
-                                          allow_private_group=True)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            os.close(lock)
+            raw = _read_auth_text(CACHE_FILE)
+        except FileNotFoundError:
+            raw = "{}"
+        try:
+            current = json.loads(raw)
+        except json.JSONDecodeError:
+            current = json.loads(_first_json_object(raw)[0])
+        for section, entries in new.items():
+            if isinstance(entries, dict):
+                if not isinstance(current.get(section), dict):
+                    current[section] = {}
+                current[section].update(entries)
+        _write_cache_locked(json.dumps(current))
 
 
 def _save_cache(cache: msal.SerializableTokenCache):

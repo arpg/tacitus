@@ -71,7 +71,12 @@ def _iso_to_dt(s: str) -> datetime | None:
 
 
 def _clean(text: str, limit: int) -> str:
-    text = _ROUTING_PREFIX_RE.sub("", text or "", count=1)
+    try:
+        import signin_addresses as _addresses
+    except ImportError:
+        from preprocessor import signin_addresses as _addresses
+    # A sign-in address in a prompt goes on with its code left out.
+    text = _ROUTING_PREFIX_RE.sub("", _addresses.redact(text or ""), count=1)
     text = " ".join(text.split())
     if len(text) <= limit:
         return text

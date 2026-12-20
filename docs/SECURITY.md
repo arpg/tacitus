@@ -77,21 +77,41 @@ the status light name the gate's own step, `enable-graph-gate.sh
   consumes the token and the claimed card before anything reaches
   Microsoft. No staged file asks for a card, the mediator runs no verb of
   it, `request-confirm` is gated in the mediator and on the model lanes'
-  deny list, and so is `outlook_signin.py` itself. Each step refuses a
-  process that is not the owner's.
+  deny list, and so is any command that names `outlook_signin` (its path,
+  `-m`, `-c`). Each step refuses a process that is not the owner's.
 - **The link and the code.** The link is Microsoft's authorization-code
   flow with PKCE on the loopback redirect the app registers, with the
   cache's account as the login hint. Its state, verifier and nonce wait
   in the owner-private directory (0600) for 15 minutes; the link takes
   the card's place and leaves it when the sign-in ends or expires. The
-  owner pastes the address the browser lands on; the bot answers it
-  itself, before any model, and runs `finish` with the text on stdin,
-  never on a command line. The code works once, and only with that
-  verifier.
-- **Only the same account.** `finish` trades the code into a copy of the
-  owner's MSAL cache and saves it, with graph_client's owner checks, only
-  when the account that signed in (its `uid.utid`) is the one the cache
-  held. A sign-in as anyone else, from a link someone else opened or an
+  owner pastes the address the browser lands on (with or without its
+  `http://`); the bot answers it itself, before any model, and runs
+  `finish` with the text on stdin, never on a command line. `finish`
+  claims the link by renaming its record first, so of two pastes (or a
+  paste and the expiry) one wins and the other finds it gone; the record
+  then keeps no verifier, and a second paste never changes the card. The
+  code works once, and only with that verifier.
+- **No copy of a pasted address goes on.** A link the bot did not send
+  (one a steered assistant posted, with a verifier of its own) would make
+  the code in its address worth something to whoever holds that
+  verifier. So every place that hands chat text to a model or keeps it
+  for one leaves any sign-in address's code out
+  (`preprocessor/signin_addresses.py`): the bot's message log, the
+  owner's kept words, the thread history a turn reads, the chat the
+  briefing and the lanes read (`chat_read.py`), a conversation's export,
+  its default title and the conversation index. On the web chat the
+  pasted message itself is changed to leave the address out once the bot
+  answered it; Slack lets a bot change only its own posts, so there the
+  owner's message stays as sent and only those readers leave the code
+  out. An address whose state is no link the bot sent (Outlook's or
+  Google's), or that has no state at all, gets a warning not to go on
+  with that link, never a way on with it.
+- **Only the same account.** `finish` trades the code into a cache of
+  its own and merges it into the owner's MSAL cache, read again and
+  written under the cache lock every writer takes and with graph_client's
+  owner checks, only when the account that signed in (its `uid.utid`) is
+  the one the cache held; a refresh another process wrote meanwhile
+  stays. A sign-in as anyone else, from a link someone else opened or an
   address someone else made, saves nothing. A cache with no account
   yet is refused: the first sign-in stays at the computer, where the
   account is chosen.
@@ -110,7 +130,7 @@ the status light name the gate's own step, `enable-graph-gate.sh
 | Archive email | do-and-tell | Moves to archive (reversible, not deletion) |
 | Read/search email and calendar | ungated | Read-only |
 | Read Google Docs and Drive files | ungated | Read-only: `drive_client.py read`, `search` and `download`, SAFE verbs the mediator runs with a token that holds only the `drive.readonly` scope; no Drive write verb exists. A download lands in the resident's own space through the mediator's output staging, and the owner side never parses a file's bytes |
-| Ask for a Google sign-in link | ungated | The EA stages `pending-google-signin.json` (an account and a service: Drive, Calendar or Gmail) and the bot posts a sign-in link; `connect Google Drive <account>`, `connect Google Calendar <account>` and `connect Gmail <account>` do the same. Each asks for the scopes its client asks for in a terminal, and Gmail asks for label changes only when the account's sign-in allows them already or the user's own chat message says `with labels` for an account with no Gmail sign-in (never from the staged file, never widening a token). Nothing is granted until the user approves at Google and pastes the address the browser lands on. The bot answers that message itself and never hands it to a model; it trades the code with the PKCE verifier it kept in the owner-private directory (`preprocessor/google_signin.py`), so the code alone redeems nothing and works once. The log names the message and keeps the code out |
+| Ask for a Google sign-in link | ungated | The EA stages `pending-google-signin.json` (an account and a service: Drive, Calendar or Gmail) and the bot posts a sign-in link; `connect Google Drive <account>`, `connect Google Calendar <account>` and `connect Gmail <account>` do the same. Each asks for the scopes its client asks for in a terminal, and Gmail asks for label changes only when the account's sign-in allows them already or the user's own chat message says `with labels` for an account with no Gmail sign-in (never from the staged file, never widening a token). Nothing is granted until the user approves at Google and pastes the address the browser lands on. The bot answers that message itself and never hands it to a model, and no reader that hands chat text on keeps the code ("No copy of a pasted address goes on", above); an address no link of the bot's made gets a warning; it trades the code with the PKCE verifier it kept in the owner-private directory (`preprocessor/google_signin.py`), so the code alone redeems nothing and works once. The log names the message and keeps the code out |
 | Read Teams DMs | ungated | Read-only. Through Graph, the SAFE verb `graph_actions.py get-teams-chats` with a separate delegated Chat.Read token; or a SAFE verb of the teams-dms owner plugin (`get-teams-dms`, the Teams chat service), run by the mediator from the owner's lock. The plugin wins when installed |
 | Create/move/delete an attendee-less hold on the EA-Managed calendar | ungated | The assistant's own rule store. Nothing on it has attendees, so nothing there mails anyone, and `calendar_reconciler.py` rewrites it every 30 minutes anyway. Enforced on both sides of the mediation boundary; every other calendar write stays button-required. Which calendar that is comes from the owner-private `calendars.json` (`owner_trust.py seed --calendar`), never from the resident's own `scheduling-preferences.json`; with no such file, no calendar write is ungated and the reconciler writes nothing. Only a process known to be the resident (its user, or a test's scratch tree) reads the config's id, as a hint; every other process, including an owner process the owner checks misclassify, reads the private file only (`mail_mediation.owner_side`). A move or delete there also needs the event to have no attendees and EA-Managed as its organizer. |
 
@@ -2149,6 +2169,7 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/outlook_signin.py` | Outlook signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the code traded owner side, the cache saved only for the account it held ("Outlook sign-in from the chat", above) |
+| `preprocessor/signin_addresses.py` | A pasted sign-in address (Google's or Outlook's, with or without its scheme): found, its code left out of every reader that hands chat text on, and the warning for one no link of the bot's made |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
 | `deploy/pin-auth-dir.sh` | Linux: `~ea-bot/.ea` and `~ea-bot/.ea/auth` each bound onto itself, so the resident cannot rename either; `--status` / `--rollback` / `--print` |

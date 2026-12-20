@@ -4452,7 +4452,14 @@ The Google sign-in is answered there too (`preprocessor/google_signin.py`):
 Gmail`) posts a sign-in link for that service, as a staged
 `pending-google-signin.json` does, and a pasted loopback address with a
 sign-in state finishes it owner side, so its one-time code never reaches
-a model and the message log keeps it out. Outlook's sign-in again is
+a model and the message log keeps it out. Every reader that hands chat
+text to a model or keeps it for one (the thread history a turn reads,
+`chat_read.py`, a conversation's export, its default title, the
+conversation index, the kept words, the log) leaves a sign-in address's
+code out (`preprocessor/signin_addresses.py`), and on the web chat the
+pasted message itself is changed to leave it out once answered. An
+address no link of the bot's made, or one with no state, gets a warning
+and no model call. Outlook's sign-in again is
 answered there first (`preprocessor/outlook_signin.py`): `connect Outlook`
 posts a :lock: card (kind `signin`) and starts nothing; only the owner's
 tap on its Sign in button starts one, with a token minted at the tap

@@ -69,14 +69,15 @@ def _is_google_signin_text(text: str) -> bool:
 
 
 def _is_outlook_signin_text(text: str) -> bool:
-    """`connect Outlook`, or a pasted Outlook sign-in address
-    (outlook_signin.py): the bot's own to answer, like Google's."""
+    """`connect Outlook`, or any pasted sign-in address (outlook_signin.py,
+    signin_addresses.py): the bot's own to answer, like Google's, and never
+    a model's to read."""
     try:
-        from preprocessor import outlook_signin
+        from preprocessor import outlook_signin, signin_addresses
     except Exception as e:
         log.warning(f"outlook sign-in unavailable: {e}")
         return False
-    return outlook_signin.parse_command(text) or outlook_signin.owns_redirect(text)
+    return outlook_signin.parse_command(text) or signin_addresses.has_address(text)
 
 
 def _is_bot_command(text: str) -> bool:
