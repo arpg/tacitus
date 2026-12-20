@@ -369,8 +369,13 @@ python3 preprocessor/gmail_client.py --setup --email you@gmail.com --labels
 python3 preprocessor/google_calendar_client.py --setup
 ```
 
-A first Gmail sign-in from the chat asks for no label changes: allow
-them with the terminal command below. A sign-in again from the chat
+A Gmail sign-in from the chat asks for no label changes unless you say so:
+`connect Gmail you@gmail.com with labels` asks for them on the same Google
+screen. Why: the tagger, the admissions filter and the list digests need
+them, and a person with no terminal has no other way to allow them. It
+asks only where the Google client may ask for them and the account has no
+Gmail sign-in yet; an account signed in without them is never widened from
+the chat (use the terminal command below). A sign-in again from the chat
 asks for them only when the account's sign-in allows them already.
 
 `python3 preprocessor/accounts.py show` prints both copies and what an
@@ -472,7 +477,7 @@ install with no chat. Say one of these in the chat:
 | Say | Signs in | Asks Google for | The token |
 |---|---|---|---|
 | `connect Google Calendar <account>` | the account's Google calendars | `calendar` (`google_calendar_client.SCOPES`) | `~/.ea/auth/google_token_<account>.json` |
-| `connect Gmail <account>` | the account's Gmail | `gmail.send`, `gmail.readonly`, `gmail.compose` (`gmail_client.SCOPES`); `gmail.modify` too only when the account's sign-in allows label changes already | `~/.ea/auth/google_token_<account>_gmail.json` |
+| `connect Gmail <account>` | the account's Gmail | `gmail.send`, `gmail.readonly`, `gmail.compose` (`gmail_client.SCOPES`); `gmail.modify` too only when the account's sign-in allows label changes already, or when you say `connect Gmail <account> with labels` for an account with no Gmail sign-in yet | `~/.ea/auth/google_token_<account>_gmail.json` |
 | `connect Google Drive <account>` | the account's Drive, read only | `drive.readonly` | `~/.ea/auth/google_token_<account>_drive.json` |
 
 Why each step:

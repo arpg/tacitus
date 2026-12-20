@@ -626,7 +626,7 @@ def on_room_create_project(ev: "_chat.ActionEvent"):
 
 
 def _post_google_signin_link(channel: str, thread_ts: str | None, account: str,
-                             service: str = "drive") -> bool:
+                             service: str = "drive", labels: bool = False) -> bool:
     """Post a Google sign-in link (google_signin.start) where it was asked
     for. True when the link went out."""
     gs = _google_signin_mod()
@@ -635,7 +635,8 @@ def _post_google_signin_link(channel: str, thread_ts: str | None, account: str,
                       text=":x: The Google sign-in is not available on this install.")
         return False
     try:
-        started = gs.start(account, service, channel=channel, thread_ts=thread_ts or "")
+        started = gs.start(account, service, channel=channel, thread_ts=thread_ts or "",
+                           labels=labels)
     except gs.SigninError as e:
         FRONTEND.post(channel=channel, thread_ts=thread_ts or None, text=e.text)
         return False
@@ -686,7 +687,8 @@ def _handle_google_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: s
                                f"`connect {gs.SERVICES[service]['label']} you@gmail.com`.")
             _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
         else:
-            ok = _post_google_signin_link(channel, thread_ts, account, service)
+            ok = _post_google_signin_link(channel, thread_ts, account, service,
+                                          labels=gs.wants_labels(user_msg))
             _swap_reaction(channel, msg_ts, "eyes", "white_check_mark" if ok else "x")
     except Exception as e:
         log.error(f"google sign-in failed: {e}")
