@@ -27,16 +27,16 @@ request that closed the gap.
 | The services' code out of its reach | `/opt/ea-system` under root-owned `/opt` | the same | proven (audit) | |
 | The services run as the owner from owner-private settings | systemd units and drop-ins (`harden-permissions.sh`) | root-owned LaunchDaemons and launcher (`deploy/macos/install-services.sh`) | proven | |
 | Mail tokens only in the owner's mediator | `enable-mail-mediation.sh` | the same script, launchd branch | proven (audit; a decoy path refused); no real token, no account | |
-| No crontab or `at` job of its own | `/etc/cron.deny`, `/etc/at.deny` (the hardening) | `/usr/lib/cron/cron.deny`, `at.deny` (`deploy/deny-resident-cron.sh`); before it, ea-bot installed a crontab | proven | PR #867 |
-| No persistent job of its own | systemd user units, linger off | launchd refuses a bootstrap, load or submit from ea-bot, which has no login session; the audit lists its `~/Library/LaunchAgents` | proven | PR #867 |
-| No ssh login as it | `DenyUsers` drop-in (`ssh-deny-resident.sh`) | the same drop-in (macOS includes `sshd_config.d/*`); PAM also refuses its `/usr/bin/false` shell | proven: with a real shell and the Remote Login group, ea-bot logged in and forwarded a port; with the drop-in, refused | PR #867 |
+| No crontab or `at` job of its own | `/etc/cron.deny`, `/etc/at.deny` (the hardening) | `/usr/lib/cron/cron.deny`, `at.deny` (`deploy/deny-resident-cron.sh`); before it, ea-bot installed a crontab | proven | PR #868 |
+| No persistent job of its own | systemd user units, linger off | launchd refuses a bootstrap, load or submit from ea-bot, which has no login session; the audit lists its `~/Library/LaunchAgents` | proven | PR #868 |
+| No ssh login as it | `DenyUsers` drop-in (`ssh-deny-resident.sh`) | the same drop-in (macOS includes `sshd_config.d/*`); PAM also refuses its `/usr/bin/false` shell | proven: with a real shell and the Remote Login group, ea-bot logged in and forwarded a port; with the drop-in, refused | PR #868 |
 | Other users' processes hidden from it | `/proc` with `hidepid=invisible` | none: every account sees every process's arguments (not its environment) | missing (no Mac setting) | #848 |
 | No secret on a command line | the Claude token, the gateway token and the Graph secret go as files | the same; the cron lanes' Graph secret moved to a file; a plugin's secrets still go on the sudo line | degraded | #848 |
 | The token folder pinned | bind mounts (`pin-auth-dir.sh`) | none: ea-bot can rename `auth/` or `~/.ea` aside, which stops mail and plants nothing; the audit says so | missing | #852 |
 | No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | none; pf with `user ea-bot` in a `com.apple/*` anchor works (shown) | missing | #845 |
 | The mediator's writes confined | systemd sandbox (`mediator-sandbox.sh`) | none | missing | #846 |
 | A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); no memory bound (macOS refuses the limit) | degraded | #847, #662 |
-| The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #867 |
+| The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #868 |
 | A second name of a file kept out of `auth/` | `fs.protected_hardlinks` and the link count | the link count (`deploy/tree-custody.sh`) | test | |
 | The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`) | none | missing | #851 |
 | The boundary audit | every check | the same checks; the auth pin, the network policy and the process view say "not available on macOS" | proven | |
@@ -45,7 +45,7 @@ request that closed the gap.
 
 | Feature | Linux | macOS | State | Issue |
 |---|---|---|---|---|
-| The one root step | `deploy/apply-host.sh` | its macOS order (`apply-host-macos.sh`) plus three of the audit's scripts | proven | #781, #794, PR #867 |
+| The one root step | `deploy/apply-host.sh` | its macOS order (`apply-host-macos.sh`) plus three of the audit's scripts | proven | #781, #794, PR #868 |
 | The doctor | systemd checks | launchd checks | proven | |
 | Updates | systemd timer | LaunchDaemon, hourly | test: loaded on the test Mac, no release installed there yet | |
 | The web chat on the tailnet | `tailscale serve` | the same | proven (loopback HTTP 200, the serve line) | |
