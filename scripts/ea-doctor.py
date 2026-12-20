@@ -85,6 +85,17 @@ def rec(status: str, name: str, detail: str = "", fix: str = "") -> None:
     RESULTS.append({"status": status, "name": name, "detail": detail, "fix": fix})
 
 
+def _bot_log_shown() -> str:
+    """The bot's log as the owner types it: slack-bot.log on an install
+    that has it, else chat-bot.log (log_paths.bot_log_name)."""
+    try:
+        from log_paths import bot_log_name
+        from owner_trust import private_dir
+        return f"~/.ea-private/logs/{bot_log_name(private_dir() / 'logs')}"
+    except Exception:
+        return "~/.ea-private/logs/chat-bot.log"
+
+
 def ok(name, detail="", _fix=""):
     rec("PASS", name, detail)
 
@@ -1596,7 +1607,7 @@ def _check_web_store(store: Path, store_dir: Path, inside: Path | None, chat_jso
         facts = _web_store_facts(store)
     except Exception as e:
         warn("web chat: store", f"{store} did not open read-only: {e}",
-             "the bot's log says more (grep 'web chat' ~/.ea-private/logs/slack-bot.log); "
+             f"the bot's log says more (grep 'web chat' {_bot_log_shown()}); "
              "scripts/webchat-backup.sh --list shows the snapshots to put back")
         return None
     last = (f"the last {_age(facts['now'] - facts['last_at'])} ago" if facts["last_at"]
@@ -1712,7 +1723,7 @@ def check_web_push(facts: dict) -> None:
                                f"{WEB_PUSH_FAILING} or more in a row",
              "revoke that browser in the app's menu (Notifications), then turn Notifications "
              "on again in it; the bot's log names the push service (grep 'web push' "
-             "~/.ea-private/logs/slack-bot.log)")
+             f"{_bot_log_shown()})")
     else:
         ok("web chat: push", detail)
 
@@ -1786,7 +1797,7 @@ def check_web_relay(wcfg: dict, store_dir: Path, token_path: Path,
         return
     if not status.get("enabled"):
         warn("web chat: relay", f"{relay.get('url') or 'no url'}: the bot runs no relay client",
-             "its log says why: grep relay ~/.ea-private/logs/slack-bot.log")
+             f"its log says why: grep relay {_bot_log_shown()}")
         return
     now = now if now is not None else _time.time()
     last_ok = float(status.get("last_ok") or 0)
@@ -1799,7 +1810,7 @@ def check_web_relay(wcfg: dict, store_dir: Path, token_path: Path,
         warn("web chat: relay", detail + (f"; {status.get('last_error')}"
                                           if status.get("last_error") else ""),
              "check the relay's url and that it answers (curl -sI <url>); the bot's log says "
-             "why (grep relay ~/.ea-private/logs/slack-bot.log)")
+             f"why (grep relay {_bot_log_shown()})")
     elif pending:
         warn("web chat: relay", detail,
              "compare the pairing code with the one on the phone, then approve or remove it "

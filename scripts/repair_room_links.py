@@ -170,11 +170,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False)
     ap.add_argument("--apply", action="store_true", help="link the rows (default: report only)")
     ap.add_argument("--bot-log", type=Path, default=None,
-                    help="the chat bot's log (default: slack-bot.log in the owner's log dir)")
+                    help="the chat bot's log (default: the bot's log in the owner's log dir)")
     ap.add_argument("--json", action="store_true", help="print the rows as JSON")
     args = ap.parse_args()
 
-    log = args.bot_log or (log_paths.owner_log_dir() / "slack-bot.log")
+    log = args.bot_log or (log_paths.bot_log_path(log_paths.owner_log_dir()))
     rooms, threads, windows = room_projects(), thread_channels(), turn_windows(log)
     if args.apply:
         conn = project_store._get_db()

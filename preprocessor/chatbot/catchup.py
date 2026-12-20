@@ -100,7 +100,10 @@ def _catchup_walk(hist: list, cancelled: set[str] | None = None) -> None:
 # Main
 # ---------------------------------------------------------------------------
 def _validate_channel_privacy():
-    """Refuse to start if the EA channel is public (multi-user security risk)."""
+    """Refuse to start if the EA channel is public (multi-user security risk).
+    The web chat's rooms are all private, so it has nothing to check."""
+    if getattr(FRONTEND, "name", "") == "web":
+        return
     try:
         info = FRONTEND.channel_info(CHANNEL_ID)
         if not info.exists:

@@ -294,7 +294,7 @@ EA user's copy alone ("deploy skipped: managed by the updater").
     stopped unit is left alone, and a failed restart is one warning line
     in the update's status, never a rollback. macOS has neither unit.
 11. **Health gate, 60 seconds.** The service is active with the same main
-    process throughout, its log (`~/.ea-private/logs/slack-bot.log`, and
+    process throughout, its log (`~/.ea-private/logs/chat-bot.log`, or `slack-bot.log` on an install that has it, and
     the journal or the launchd log) shows the chat frontend connected and,
     when the instance before it served the web chat, `web chat serving
     on`, and no `Traceback` and no `refused to start`. The mediator passes

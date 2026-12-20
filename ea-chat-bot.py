@@ -43,7 +43,7 @@ from preprocessor import model_routing as _routing
 # The names a person meets (docs/brand.md): the assistant's and the product's.
 from preprocessor import brand as _brand
 from preprocessor import packs as _packs
-from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log
+from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log, bot_log_path as _bot_log_path
 
 # ---------------------------------------------------------------------------
 # Config
@@ -484,13 +484,13 @@ logging.basicConfig(
     level=logging.DEBUG if os.environ.get("EA_DEBUG") else _configured_level,
     format="%(asctime)s %(levelname)s %(message)s",
     handlers=[
-        logging.FileHandler(LOG_DIR / "slack-bot.log"),
+        logging.FileHandler(_bot_log_path(LOG_DIR, getattr(FRONTEND, "name", ""))),
         logging.StreamHandler(),
     ],
 )
 log = logging.getLogger("ea-chat-bot")
 
-# Mirror the isolation audit line into slack-bot.log; the stderr copy
+# Mirror the isolation audit line into the bot log; the stderr copy
 # above lands in journald.
 log.info(
     "isolation: ENFORCED user=%s home=%s script_dir=%s "

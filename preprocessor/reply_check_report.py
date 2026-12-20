@@ -61,7 +61,7 @@ EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
-from log_paths import owner_log as _owner_log  # noqa: E402
+from log_paths import owner_log as _owner_log, bot_log_path as _bot_log_path  # noqa: E402
 
 try:
     import reply_check as _rc
@@ -70,7 +70,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 
 # The bot writes these to the owner-private dir (docs/SECURITY.md).
 LOG = _owner_log("reply-check.jsonl")
-BOT_LOG = _owner_log("slack-bot.log")
+BOT_LOG = _bot_log_path()
 OUTCOMES = ("catch", "no read", "unchanged", "held in code", "failed")
 
 
