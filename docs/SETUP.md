@@ -361,8 +361,9 @@ see it). It reads, and changes nothing:
 
 On a Mac, macOS asks before a program reads Mail or Calendar. Setup reads
 them only where the permission is already given; "Look in this Mac's Mail
-and Calendar" on the page (`setup_accounts.py --ask-mac` at the terminal)
-lets macOS ask, on the Mac's screen, naming the app setup runs in, which
+and Calendar" on the page (`mac` typed at the terminal's question,
+`setup_accounts.py --ask-mac` alone) lets macOS ask, on the Mac's screen,
+naming the app setup runs in, which
 then keeps the permission (System Settings > Privacy & Security changes
 it). Mail is never opened by setup: open it first for its accounts.
 

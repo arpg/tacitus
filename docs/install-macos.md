@@ -65,8 +65,8 @@ act.
 
    - The accounts list offers the accounts this Mac's Mail and Calendar
      have. To list them, open Mail first, then press "Look in this Mac's
-     Mail and Calendar" (at the terminal: `python3
-     scripts/install/setup_accounts.py --ask-mac`). macOS asks once, on
+     Mail and Calendar" (in the terminal's questions, type `mac`; `/setup`
+     asks you first, then runs `setup_accounts.py --ask-mac`). macOS asks once, on
      this Mac's screen, whether the app setup runs in (Terminal) may read
      them; that app keeps the answer (System Settings > Privacy &
      Security). An iCloud account shows as "Not yet": the assistant does

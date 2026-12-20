@@ -689,26 +689,37 @@ def ask_accounts(q: dict, label: str, default: list, ctx: dict) -> list:
         if err:
             raise SystemExit(f"--answers: '{key}' ({label.strip()}): {err}")
         return Q.typed(q, got)
-    offer = Q.account_offer(ctx)
-    pickable = [o for o in offer["options"] if o["pickable"]]
-    print("  Accounts this computer knows:")
-    for n, o in enumerate(pickable, 1):
-        print(f"    {n}) {o['label']}" + (f" ({o['where']})" if o["where"] else ""))
-    for o in offer["options"]:
-        if not o["pickable"]:
-            print(f"    -  {o['label']} ({o['where']}). {o['note']}")
-    if not pickable:
-        print("    (none found)")
-    if offer.get("mac"):
-        print(f"  {offer['mac']['say']}")
-        if offer["mac"].get("can_ask"):
-            print("  To look in Mail and Calendar (macOS asks on this Mac's screen):")
-            print("    python3 scripts/install/setup_accounts.py --ask-mac")
-    print(f"  Something else? Ask in {Q.accounts_source().DISCUSSIONS}.")
+    def show() -> tuple[list, bool]:
+        offer = Q.account_offer(ctx)
+        pickable = [o for o in offer["options"] if o["pickable"]]
+        print("  Accounts this computer knows:")
+        for n, o in enumerate(pickable, 1):
+            print(f"    {n}) {o['label']}" + (f" ({o['where']})" if o["where"] else ""))
+        for o in offer["options"]:
+            if not o["pickable"]:
+                print(f"    -  {o['label']} ({o['where']}). {o['note']}")
+        if not pickable:
+            print("    (none found)")
+        can_ask = bool(offer.get("mac") and offer["mac"].get("can_ask"))
+        if offer.get("mac"):
+            print(f"  {offer['mac']['say']}")
+            if can_ask:
+                print("  Type mac to look in Mail and Calendar now: macOS asks on this Mac's "
+                      "screen, and the app you run setup in keeps your answer.")
+        print(f"  Something else? Ask in {Q.accounts_source().DISCUSSIONS}.")
+        return pickable, can_ask
+
+    pickable, can_ask = show()
     shown = ", ".join(default)
     while True:
         raw = _read(f"{label}: numbers, or kind:address such as outlook:you@example.edu "
                     f"or gmail:you@gmail.com [{shown}]: ").strip()
+        if can_ask and raw.lower() == "mac":
+            print("  Waiting for your answer on this Mac's screen...")
+            found = Q.accounts_source().found(EA_DIR, ask_mac=True)
+            ctx["found_accounts"] = found
+            pickable, can_ask = show()
+            continue
         items = []
         for item in Q.parse("accounts", raw):
             if item.isdigit() and 1 <= int(item) <= len(pickable):

@@ -1271,18 +1271,21 @@ def upgrade_answers(raw: dict, ctx: dict | None = None) -> dict:
     the accounts list (`mail-source`, and `gmail-account` for Gmail), with
     `accounts` made from it: the Gmail account (else, as before, the one
     recorded or the work address), or Outlook with no address (its sign-in
-    names the account). A mapping that gives `accounts`, or no
-    `mail-source`, is returned as it is."""
+    names the account); an empty one takes the default, as it did. A
+    mapping that gives `accounts`, or no `mail-source`, is returned as it
+    is."""
     if not isinstance(raw, dict) or "accounts" in raw or "mail-source" not in raw:
         return raw
     source = str(raw.get("mail-source") or "").strip().lower()
     out = {k: v for k, v in raw.items() if k not in ("mail-source", "gmail-account")}
+    if not source:
+        return out
     if source in ("gmail", "2"):
         ctx = ctx or {}
         acct = _first([["literal", str(raw.get("gmail-account") or "").strip()],
                        ["ctx", "recorded_gmail_account"], _ex(PROFILE_FILE, "email")], {}, ctx)
         out["accounts"] = [f"gmail:{acct}" if acct else "gmail"]
-    elif source in ("outlook", "1", ""):
+    elif source in ("outlook", "1"):
         out["accounts"] = ["outlook:"]
     else:
         out["accounts"] = [source]

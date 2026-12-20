@@ -494,6 +494,29 @@ def test_the_terminal_lists_the_accounts_and_takes_numbers(tmp_path, monkeypatch
     assert values["gmail-account"] == HOME_GMAIL and values["graph-auth-method"] == "skip"
 
 
+def test_on_a_mac_the_terminal_looks_again_when_told(tmp_path, monkeypatch, capsys):
+    ea = _ea(tmp_path, monkeypatch)
+    user_init.use_ea_dir(ea)
+    monkeypatch.setattr(user_init, "ANSWERS", None)
+    asked = []
+
+    def found(ea_dir, ask_mac=False, **kw):
+        asked.append(ask_mac)
+        rows = [{"address": WORK, "kinds": ["outlook"], "where": ["in this Mac's Mail"]}]
+        return {"rows": rows if ask_mac else [],
+                "mac": {"read": ask_mac, "say": "" if ask_mac else "Mail's accounts were not read: "
+                        "macOS asks you first.", "can_ask": not ask_mac}}
+    monkeypatch.setattr(A, "found", found)
+    ctx = {**user_init.context(load=False, tz="America/Denver"), "chat": "web"}
+    replies = iter(["mac", "1", "skip", "n"])
+    monkeypatch.setattr(builtins, "input", lambda p="": next(replies))
+    values = user_init.ask_phase("auth", ctx)
+    out = capsys.readouterr().out
+    assert "Type mac to look in Mail and Calendar now" in out and "(none found)" in out
+    assert f"1) Outlook or Microsoft 365: {WORK} (in this Mac's Mail)" in out
+    assert asked == [False, True] and values["accounts"] == [f"outlook:{WORK}"]
+
+
 def test_one_pick_asks_no_mail_question(tmp_path, monkeypatch):
     ea = _ea(tmp_path, monkeypatch)
     user_init.use_ea_dir(ea)
