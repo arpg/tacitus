@@ -376,7 +376,7 @@ message instead.
 ### Per-exchange dump files
 
 Each scheduling exchange also writes a forensic JSON dump to
-`~/.ea/logs/scheduler/<YYYY-MM-DD>/<msg_ts>.json`, but ONLY when ≥1
+`~/.ea-private/logs/scheduler/<YYYY-MM-DD>/<msg_ts>.json`, but ONLY when ≥1
 scheduler tool actually fired (keeps the directory small). The dump
 captures the user message, full tool-call args (un-truncated unlike
 `slack-bot.log`), elapsed times, result snippets, the Claude text
@@ -386,5 +386,9 @@ reproduce a "this reply was wrong" without re-running the pipeline.
 To open the most-recent dump on the host:
 
 ```
-ls -t ~/.ea/logs/scheduler/$(date +%F)/*.json | head -1 | xargs jq .
+ls -t ~/.ea-private/logs/scheduler/$(date +%F)/*.json | head -1 | xargs jq .
 ```
+
+A day's folder 30 days old goes into `scheduler/<YYYYMM>.tar.gz` beside it
+(members `<YYYY-MM-DD>/<msg_ts>.json`; the daily log rotation,
+`preprocessor/log_rotate.py`), and twelve months of archives are kept.

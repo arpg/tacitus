@@ -110,7 +110,7 @@ completed.
 > `~/.ea-private/logs` (owner-private, ea-bot cannot reach). Logs an
 > ea-bot process writes stay in `~/.ea/logs` (`fetch-url.log`,
 > `missed-closures.log`). See docs/SECURITY.md, "Owner services off the
-> ea-bot tree".
+> ea-bot tree"; docs/SETUP.md, "Logs", has each log's bound.
 
 ```bash
 cat ~/.ea/state/agent-post-success.json   # marker written only on real post

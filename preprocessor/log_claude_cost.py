@@ -4,7 +4,8 @@ Pass-through cost logger for `claude -p --output-format stream-json --verbose`.
 
 Reads stream-json events on stdin, writes the final assistant text on stdout
 (so the rest of the orchestrator keeps working unchanged), and appends a
-one-line cost record per invocation to ~/.ea/logs/claude-cost.log. A
+one-line cost record per invocation to ~/.ea-private/logs/claude-cost.log
+(a record: log_rotate never rotates it). A
 `rate_limit_event` in the stream is saved as the plan's latest usage reading
 (rate_limits.py), which the chat bot's reply footer and `usage` command read.
 With the work record on (item_work), the stream and the prompt the lane
@@ -19,7 +20,7 @@ Log line format (parseable; mirrors ea-chat-bot's `[mono] done` summary):
 
 One line per Claude invocation. Aggregate monthly cost with:
 
-  grep '^' ~/.ea/logs/claude-cost.log | awk -F'cost=\\$' '{print $2}' \\
+  grep '^' ~/.ea-private/logs/claude-cost.log | awk -F'cost=\\$' '{print $2}' \\
       | awk '{s+=$1} END {print s}'
 """
 
