@@ -75,6 +75,7 @@ _surface_run_drafts('C-MAIN', '1700000000.000100', 4096, 'run-0001', 'mono-timeo
 log WARNING 'Draft detection after timeout failed: journal'
 _claim_event_actions(newer_than=1800000001.0, token='tok-1') -> raise <OSError: claims>
 log WARNING 'Event action detection after timeout failed: claims'
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text 7661f60cec>) -> 'ref-1'
 <event 1>.set()
 _LIVE_RUNS.forget('run-0001') -> None
 _active_threads.discard('1700000123.000200') -> None
@@ -85,5 +86,5 @@ _reply_turn_ended('1700000123.000200', 'timeout', []) -> None
 _handoff_turn_ended('1700000123.000200', []) -> None
 _note_turn_ended('1700000123.000200', 'timeout', []) -> None
 commute_order.turn_ended('1700000123.000200', 'timeout', []) -> None
-raised <UnboundLocalError>
+returned None
 files: none changed

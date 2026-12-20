@@ -1698,15 +1698,15 @@ def handle_message_async(
             try:
                 st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,
                                                  "mono-timeout") or []
-            except Exception as e:
-                log.warning(f"Draft detection after timeout failed: {e}")
+            except Exception as err:
+                log.warning(f"Draft detection after timeout failed: {err}")
             try:
                 _post_claimed_actions(channel, thread_ts,
                                       _claim_event_actions(newer_than=st.run_started,
                                                            token=st.stage_tok),
                                       "mono-timeout")
-            except Exception as e:
-                log.warning(f"Event action detection after timeout failed: {e}")
+            except Exception as err:
+                log.warning(f"Event action detection after timeout failed: {err}")
         FRONTEND.post(
             channel=channel,
             thread_ts=thread_ts,

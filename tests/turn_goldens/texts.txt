@@ -2247,6 +2247,9 @@ The user posted this NEW message in #assistant:
 
 STAGE TOKEN tok-1
 --- end
+--- text 7661f60cec (188 chars)
+No output for 5 minutes, so the turn was stopped before the reply. The work done so far is kept, and any drafts it made have their Send cards. Reply `continue` to pick up where it stopped.
+--- end
 --- text 76b6ce55a3 (91 chars)
 Session resume failed (rc=0, output=empty, stderr tail: '') — falling back to fresh session
 --- end
