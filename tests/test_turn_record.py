@@ -43,7 +43,6 @@ def test_a_fake_stands_wherever_the_turn_reads_the_name():
     """The recorder replaces a name in the bot and in each part that holds
     the same object, so a phase moved to a part is recorded too."""
     bot = turn_harness.import_bot()
-    seen = []
     orig = bot._swap_reaction
     holders = [m for m in turn_harness._modules(bot) if m.__dict__.get("_swap_reaction") is orig]
     assert bot in holders
@@ -57,5 +56,6 @@ def test_a_fake_stands_wherever_the_turn_reads_the_name():
 def test_the_harness_reads_no_real_account():
     """The bot imports with a made-up `ea-bot` entry and a scratch home."""
     bot = turn_harness.import_bot()
-    assert str(bot.EA_BOT_HOME).startswith(str(turn_harness._SCRATCH))
-    assert str(bot.EA_DIR).startswith(str(turn_harness._SCRATCH)) or "EA_DIR" in __import__("os").environ
+    scratch = Path(turn_harness._SCRATCH).resolve()
+    assert Path(bot.EA_BOT_HOME).resolve().is_relative_to(scratch)
+    assert Path(bot.EA_DIR).resolve().is_relative_to(scratch)
