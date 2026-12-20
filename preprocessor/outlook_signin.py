@@ -304,11 +304,18 @@ def _require_owner() -> None:
                       "Nothing was started.")
 
 
+def _on_path() -> None:
+    """graph_client and graph_actions import their siblings by bare name."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+
+
 def _graph():
-    try:
-        import graph_client as gc
-    except ModuleNotFoundError:
-        from preprocessor import graph_client as gc
+    """graph_client, loaded only in a step that runs as the owner: it reads
+    the token cache as it loads."""
+    _on_path()
+    import graph_client as gc
     return gc
 
 
@@ -350,10 +357,10 @@ def check() -> dict:
 
 
 def _consume_token(token: str, nonce: str) -> bool:
-    try:
-        import graph_actions as ga
-    except ModuleNotFoundError:
-        from preprocessor import graph_actions as ga
+    """Take the tap's one-time token from the store the Send button's
+    tokens live in (graph_actions, owner-private); True once."""
+    _on_path()
+    import graph_actions as ga
     try:
         return ga._validate_and_consume_token(token, TOKEN_ACTION, nonce) is not None
     except Exception:  # noqa: BLE001 - a store that cannot be read confirms nothing
