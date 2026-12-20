@@ -4542,7 +4542,9 @@ chat and runs `ledger.py check-claims`: words found close the row on them
 for his tap, with a line in the thread and an `update` event that says
 why. His own messages are the words he typed: never a tap's fixed text,
 a pasted block or a file's name. In shadow mode a web message reaches the
-primary as the bot's post, so it counts only through the bot's
+primary as the bot's post, and with the web chat alone his message is a
+row of the web chat's own store whose text is what was sent (a tap's or
+a Home step's fixed text), so in both it counts only through the bot's
 owner-private note of what he typed (`owner_staged.typed_of`,
 `noted_only`); a message whose note is gone gives no words. A lane with
 no message of his (a cron lane, a plugin run, a shell)
