@@ -186,11 +186,16 @@ def _date(iso: str, tz=None) -> str:
 
 
 def note(decision: dict, tz=None) -> str:
-    """The one line create-reply prints for `decision` (choose's answer):
-    where the reply went and why, or '' when nothing newer counted."""
+    """The one line create-reply prints for `decision` (choose's answer,
+    or {"latest": True, "received"} for a --to reply that create-reply put
+    under the thread's newest message): where the reply went and why, or
+    '' when nothing newer counted."""
     if not decision:
         return ""
     at = _date(decision.get("received") or "", tz)
+    if decision.get("latest"):
+        return (f"The reply goes under the newest message in this thread, of {at}, not under "
+                "the message asked for. It goes to the people named with --to.")
     if decision.get("id"):
         added = decision.get("added") or 0
         reach_line = (f"It also reaches {_people(added)} added since." if added

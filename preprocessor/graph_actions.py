@@ -881,6 +881,7 @@ def cmd_create_reply(args):
                 "$select": "id,receivedDateTime"}).get("value", [])
             if latest and latest[0]["id"] != args.message_id:
                 args.message_id = latest[0]["id"]
+                anchor = {"latest": True, "received": latest[0].get("receivedDateTime") or ""}
         except Exception:
             pass  # keep the caller's anchor
 

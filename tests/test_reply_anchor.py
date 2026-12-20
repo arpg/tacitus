@@ -366,7 +366,13 @@ def test_create_reply_keeps_the_aside_out(reply, sender_only):
 def test_create_reply_with_to_keeps_its_own_anchoring(reply):
     out, made = reply(ASIDE, to=ASKER)
     # --to anchors on the thread's latest message, as before, and names
-    # the person; the anchor rule does not run.
+    # the person; the anchor rule does not run, and the answer says where
+    # the reply went.
+    assert made == [("ASIDE", True)]
+    assert out["anchor"] == ("The reply goes under the newest message in this thread, of "
+                             "Mar 2, 15:07 UTC, not under the message asked for. It goes to "
+                             "the people named with --to.")
+    out, made = reply(ASIDE, to=ASKER, message_id="ASIDE")
     assert made == [("ASIDE", True)] and "anchor" not in out
 
 
