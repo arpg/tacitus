@@ -91,13 +91,22 @@ and `scripts/ea-bot-shell.sh` all get it with no code change.
   yearly)`; when it lapses, every EA turn fails with an authentication error.
 - ea-bot can read the token, as on Linux, where ea-bot owns its
   `.credentials.json`.
-- **Keep one copy of the token.** The bot also forwards a
-  `CLAUDE_CODE_OAUTH_TOKEN` it finds in the owner's `~/.ea-private/secrets.env`
-  or a legacy `~/.ea/.env.secrets` (`scripts/owner-io.sh`, where the later file
-  wins). With copies in more than one place, a new token in one can be hidden by
-  an old one in another, and the EA keeps the old account until that plan ends.
-  To change accounts, replace the value everywhere it is set (or remove the
-  extra copies), then restart the chat bot and the resident.
+- **Keep one copy of the token, in this file.** Claude takes
+  `env.CLAUDE_CODE_OAUTH_TOKEN` from its settings over the same name in its
+  environment, and either one over a browser login. A `CLAUDE_CODE_OAUTH_TOKEN`
+  line in the owner's `~/.ea-private/bot.env` or `secrets.env` is a second
+  copy: the service loads every line of those files (systemd
+  `EnvironmentFile=`, or `ea-service-run.sh` on a Mac), and the bot passes it
+  to the Claude calls it makes outside a chat turn (`claude_cli.login_env`:
+  the hosted text calls, the judges, the tuning runs), where it counts only
+  when this file has no token. Chat turns and the cron lanes do not get it. The
+  legacy `~/.ea/.env.secrets` is not read for it (`scripts/owner-io.sh` and
+  `owner_trust.SECRET_KEYS` leave the name out), but a hardening run
+  (`owner_trust.py seed`) copies that whole file into `secrets.env` when
+  `secrets.env` is missing, so a token there can stay behind as an old copy.
+  To change accounts, run `scripts/install/ea-bot-token.sh` again, delete the
+  line from `bot.env`, `secrets.env` and `.env.secrets`, then restart the chat
+  bot and the resident.
 - The token covers the model. The claude.ai connectors (Gmail, Google Calendar
   MCP) may not come with it; the EA reads Outlook and the Google calendars
   through its own clients and the mail mediator.
