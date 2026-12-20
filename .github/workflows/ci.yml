@@ -9,13 +9,12 @@
 #                       wall legs have no browser and skip them, so without
 #                       this a browser failure showed first on main
 #   browser-stress      the same files once under stress (tests/webui_stress.py:
-#                       late, out-of-order answers and a slowed CPU), on a full
-#                       run: a test that reads the page too early, or a page
-#                       that draws a late answer over a new one, fails here
+#                       late, out-of-order answers and a slowed CPU), on every
+#                       pull request: a test that reads the page too early, or
+#                       a page that draws a late answer over a new one, fails here
 #   wall                tier 1: the unit wall with no accounts, on
-#                       ubuntu-22.04 (Python 3.10, the floor), ubuntu-latest
-#                       and macos-latest (a macOS minute costs ten Linux
-#                       minutes on a private repo)
+#                       ubuntu-latest (every pull request), ubuntu-22.04
+#                       (Python 3.10, the floor) and macos-latest (a full run)
 #   wall-shifted        the wall's files with every clock 40 days on
 #                       (run_wall.py --shift), on ubuntu-latest
 #   wall-docker         the wall in the image, with the two-user layout
@@ -36,14 +35,16 @@
 #                       request and Run workflow, never on a plain pull request
 #
 # Every push to main and every tag runs the full tiers (the repository is
-# public, so standard runners cost nothing). A pull request runs the lint
-# and the browser tests, and the tiers only on a full run:
+# public, so standard runners cost nothing). A pull request runs the lint,
+# the browser tests, the ubuntu-latest wall and the stress run, and the
+# other tiers only on a full run:
 #   - a pull request with the `full-ci` label (adding the label starts the
 #     run, through full-ci-label.yml);
 #   - Actions > CI > Run workflow on a branch.
-# Without a full run the wall legs start, skip every step and report, so
-# the checks branch protection requires still arrive; the other jobs
-# report skipped, which counts as passed. A draft runs nothing, and a new
+# Without a full run the ubuntu-22.04 and macOS legs start, skip every
+# step and report, so the checks branch protection requires still arrive;
+# the other jobs report skipped, which counts as passed. The wall and the
+# stress run need no secrets, so a fork's pull request runs them too. A draft runs nothing, and a new
 # push cancels the pull request's run in progress. A first pull request
 # from a fork waits for a maintainer to approve its workflow run.
 #
@@ -164,8 +165,8 @@ jobs:
 
   browser-stress:
     # One seeded pass of every browser file under stress, each run's seed
-    # its own (the run number), four at a time.
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    # its own (the run number), four at a time. Every non-draft pull request.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -197,15 +198,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every leg is in the matrix; a pull request without full-ci reports without testing.
+        # Every leg is in the matrix; on a pull request without full-ci only
+        # ubuntu-latest tests and the others report without testing.
         os: ${{ fromJSON('["ubuntu-22.04", "ubuntu-latest", "macos-latest"]') }}
-    # Without a full run every leg runs on a Linux runner and skips every
-    # step, so its required check still reports (a leg left out of the
-    # matrix would never report, and a skipped matrix job reports under
-    # an unexpanded name).
-    runs-on: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && matrix.os || 'ubuntu-latest' }}
+    # Without a full run every leg but ubuntu-latest runs on a Linux runner
+    # and skips every step, so its required check still reports (a leg left
+    # out of the matrix would never report, and a skipped matrix job reports
+    # under an unexpanded name).
+    runs-on: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest') && matrix.os || 'ubuntu-latest' }}
     env:
-      LEG_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' }}
+      LEG_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: env.LEG_TESTS == 'true'
