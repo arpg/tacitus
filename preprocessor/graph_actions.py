@@ -785,11 +785,27 @@ def cmd_create_reply(args):
                                  "with --force"),
                 }, indent=2))
                 return
+    # The conversation of the message answered, read once. A stale id with
+    # no conversation id (the message was archived or moved) is a plain
+    # refusal that says what to pass, never a traceback.
+    import requests
+    _conv_id = getattr(args, "conversation_id", None) or ""
+    if not _conv_id and args.message_id:
+        try:
+            _conv_id = (graph.get_message_full(args.message_id) or {}).get("conversationId") or ""
+        except requests.exceptions.HTTPError as e:
+            if getattr(getattr(e, "response", None), "status_code", None) != 404:
+                raise
+            _draft_events.record("skipped", "", verb="create-reply:stale-id")
+            print(json.dumps({
+                "status": "refused",
+                "reason": ("the message moved, so its id is stale; read get-conversation "
+                           "and pass --conversation-id, or the live --message-id"),
+            }, indent=2))
+            return
     # The times the reply names, checked against the calendars now for the
     # people it goes to (offer_check).
-    why = _time_refusal(args, lambda: _reply_recipients(args), lambda: getattr(
-        args, "conversation_id", None) or (graph.get_message_full(args.message_id) or {}).get(
-        "conversationId", ""))
+    why = _time_refusal(args, lambda: _reply_recipients(args), lambda: _conv_id)
     if why:
         _print_time_refusal(why, "create-reply")
         return
@@ -797,9 +813,7 @@ def cmd_create_reply(args):
     # failure, a double dispatch, or an orphaned pre-restart run must reuse
     # the existing draft, not mint a sibling. This is CLAUDE.md rule 5a
     # ("only create-reply once per thread") enforced in code.
-    _conv_for_dedupe = getattr(args, "conversation_id", None) or (
-        (graph.get_message_full(args.message_id) or {}).get("conversationId")
-        if args.message_id else None)
+    _conv_for_dedupe = _conv_id or None
     # Only ever REUSE a draft the EA wrote, and then the most recently
     # edited one. A conversation whose only draft is hand-written gets a
     # fresh reply draft instead; one extra draft is recoverable, an
