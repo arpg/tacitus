@@ -458,6 +458,7 @@ def _post_event_confirmation(channel: str, thread_ts: str,
         event_data["optional_attendees"] = optional_attendees
     if google:
         event_data["calendar"] = google
+    closing: list = []
     if not hold:
         try:
             from preprocessor import item_drafts as _item_drafts
@@ -465,10 +466,23 @@ def _post_event_confirmation(channel: str, thread_ts: str,
             import item_drafts as _item_drafts
         rows = _item_drafts.event_rows(channel, thread_ts, ledger_ids)
         if rows:
+            # The named rows whose declared deliverable is the event: the
+            # card shows each as a "Closes:" line, so the owner's press
+            # approves exactly those (_close_ledger_for_event).
+            closing = _item_drafts.closing_rows(rows.get("named") or [])
+            if closing:
+                rows = {**rows, "closes": [c["id"] for c in closing]}
             event_data["item_rows"] = rows
 
     btn_value = _staged_button_value(
         {"thread_ts": thread_ts, "ea_channel": channel}, event_data)
+    # The rows reach the press only through the stored payload; a button
+    # value that shed them closes none, so the card names none.
+    closing = [c for c in closing if "payload_ref" in btn_value] if closing else []
+    closing_text: list = []
+    if closing:  # each row's text cut and made inert like every card field
+        from preprocessor import chat as _c
+        closing_text = [_c.card_text.inert(c["description"], 120) for c in closing]
     card = _event_card(channel, thread_ts, subject, _event_time_text(start),
                        _event_time_text(end), attendees, location,
                        _repeat_summary(repeat) if repeat else "", bool(hold), btn_value,
@@ -477,7 +491,8 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                            taken["line"], _event_attendee_warning(
                                start, end, attendees, optional_attendees)) if w),
                        calendar=google,
-                       body=_invite_body_as_sent(body, online and not google))
+                       body=_invite_body_as_sent(body, online and not google),
+                       closing=closing_text)
     return _deliver_confirmation(channel, thread_ts, card,
                                  "The Create button for this event", "event")
 

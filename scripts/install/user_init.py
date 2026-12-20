@@ -1121,6 +1121,24 @@ def gmail_sign_in_commands(account: str, labels: bool = False) -> list[str]:
             "python3 preprocessor/google_calendar_client.py --setup"]
 
 
+def add_gmail_account_to_profile(account: str) -> None:
+    """The Gmail account into user-profile.json's gmail_accounts, an owner
+    address key (institution.OWNER_ADDRESS_KEYS), so the person's own mail
+    from it reads as theirs when it differs from the work email. Appended
+    once, after any account already listed (the first one is the account
+    drafts come from), and only to a profile that exists: no profile means
+    a fresh install, which the identity phase writes."""
+    if not (CONFIG_DIR / Q.PROFILE_FILE).exists():
+        return
+    prof = load_existing(Q.PROFILE_FILE)
+    listed = prof.get("gmail_accounts")
+    listed = [a for a in listed if isinstance(a, str)] if isinstance(listed, list) else []
+    if account.strip().lower() in {a.strip().lower() for a in listed}:
+        return
+    prof["gmail_accounts"] = listed + [account]
+    save_config(Q.PROFILE_FILE, prof)
+
+
 def write_gmail_choice(account: str, labels: bool | None = None) -> dict:
     """Mail from Gmail, the calendar from the same Google account, and no
     one else's free/busy read (there is no Microsoft account to ask): into
@@ -1147,6 +1165,7 @@ def write_gmail_choice(account: str, labels: bool | None = None) -> dict:
     import accounts
     owner = accounts.write_owner_choice(choice)
     print(f"  -> Saved {owner} (the copy {Q.assistant_name()}'s own jobs read)")
+    add_gmail_account_to_profile(account)
     prefs = load_existing(Q.SCHED_FILE)
     cals = prefs.get("calendars") if isinstance(prefs.get("calendars"), dict) else {}
     if not any(isinstance(c, dict) and str(c.get("email") or "").lower() == account

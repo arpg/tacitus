@@ -33,3 +33,12 @@ def test_the_count_is_the_sources():
 
 def test_install_md_points_to_it():
     assert "(install-macos.md)" in (REPO / "docs" / "INSTALL.md").read_text()
+
+
+def test_pip_runs_quiet_about_scripts_and_the_doc_says_where_packages_go():
+    root = Path(__file__).resolve().parent.parent
+    assert "--no-warn-script-location" in (root / "install.sh").read_text()
+    assert "--no-warn-script-location" in (root / "scripts/install/setup.sh").read_text()
+    setup = (root / "docs/SETUP.md").read_text()
+    assert "a Mac install has no venv" in setup
+    assert "venv is 3.14" not in setup

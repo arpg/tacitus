@@ -53,7 +53,7 @@ def test_both_scripts_parse_and_are_executable():
 def test_expected_misses_are_doctor_check_names_and_are_documented():
     doctor = DOCTOR.read_text()
     names = _smoke_expect_missing()
-    assert len(names) == 3, names
+    assert len(names) == 4, names
     for name in names:
         assert f'"{name}"' in doctor, f"{name!r} is not a check name in ea-doctor.py"
     assert _doc_expected_names() == names, "docs/install-testing.md lists the smoke's names, in order"

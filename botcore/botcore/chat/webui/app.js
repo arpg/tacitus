@@ -1343,6 +1343,18 @@ function threadRow(p) {
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
 // page holds yet) waits for its page, and meanwhile counts in Active now.
+// A place held from the foot moves the row being read when a row below it changes height (an unread badge clearing
+// folds its line): the row at the top of the view is put back where it was. Only a small drift is mended this way:
+// a list replaced or reloaded wholesale keeps the foot's place.
+const DRIFT = 48;
+function viewMark(box) {
+  const top = box.getBoundingClientRect().top, el = [...box.querySelectorAll('.trow')].find((r) => r.getBoundingClientRect().bottom > top);
+  return el ? { ch: el.dataset.channel, tk: el.dataset.thread, at: el.getBoundingClientRect().top - top } : null;
+}
+function markBack(box, m) {
+  const el = rowEl(m.ch, m.tk), d = el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top - m.at : 0;
+  if (Math.abs(d) <= DRIFT) box.scrollTop += d;
+}
 function drawRows() { if (S.halted) return; // the refusal took the page
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
@@ -1350,7 +1362,7 @@ function drawRows() { if (S.halted) return; // the refusal took the page
   const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
     .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
-  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box);
+  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
   const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
@@ -1360,6 +1372,7 @@ function drawRows() { if (S.halted) return; // the refusal took the page
   if (twin && twin !== held && (held.matches(':has([data-acting])') || twin.dataset.at === held.dataset.at)) { twin.replaceWith(held); S.nodes.set(held.dataset.id, held); }
   keepField(box, () => patch(box, kids));
   box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
+  if (mark) markBack(box, mark);
   talkHead();
   drawActive();
   readRowsSoon();
@@ -1728,7 +1741,7 @@ const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift:
 // What makes the place (LANDMARK: in columns 200 to 440 of every scenery) is in the middle copy alone, as past about 2,000 px
 // it would show backwards or twice: the others keep those layers' outer columns (OUTER) and hide a window that lies on it.
 const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
-const LANDMARK = /#(house|gold|door|smoke)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
+const LANDMARK = /#(house|gold|door|smoke|(far|mid|cap)-mark)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
 const skyMasks = (land, r = (x, width) => svgEl('rect', { x, width, height: 40, fill: '#fff' })) => svgEl('defs', {}, svgEl('mask', { id: 'sky-edge' }, r(0, 200), r(440, 200)),
   svgEl('mask', { id: 'sky-pane' }, r(200, 240), ...land.filter((x) => LANDMARK.test(x)).map((href) => svgEl('use', { href })), r(0, 200), r(440, 200)));
 function skyScene(head, s) {
@@ -2816,6 +2829,7 @@ function apply(type, data, seq = 0) {
     takeCounts(data.id, data);
     passed(data.id, seq);
     renderChannels();
+    if ($('status').open) drawStatus(); // the health room's offer follows its room
     if ($('explorer') && $('explorer').open) exDraw();
     // A channel event can follow rows stored with no event of their own (the
     // history the bot copies in when it starts): the open channel reads its
@@ -5343,13 +5357,13 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 /* -- The project explorer: every project, found, picked, pinned ---------- */
 
 // Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
-// with the focus, filters by the project's status (Active by default, Dormant, Closed for closed and completed ones,
+// with the focus, filters by the project's status (Open by default, Dormant, Closed for closed and completed ones,
 // Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
 // its unread count, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
 // most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
 // the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
 const EX = { by: 'active', at: 0, rows: [] };
-const EX_BY = [['active', 'Active'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
+const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
 function exDraw() {
   const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom);

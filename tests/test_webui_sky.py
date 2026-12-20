@@ -183,7 +183,7 @@ def test_the_scene_follows_the_chat_pane_as_the_window_resizes(classic, stub_fac
         ctx.close()
 
 
-LANDMARK = {"house", "gold", "door", "smoke"}  # the layers that make the place (app.js, LANDMARK)
+LANDMARK = {"house", "gold", "door", "smoke", "far-mark", "mid-mark", "cap-mark"}  # the layers that make the place (app.js, LANDMARK)
 # Each copy of the land: its layer, whether it is one of the side copies (it has a transform), and its mask.
 COPIES = """() => [...document.querySelectorAll('.sc-land svg > use')]
   .map((u) => [u.getAttribute('href'), u.hasAttribute('transform'), u.getAttribute('mask')])"""
@@ -231,6 +231,16 @@ def test_a_wide_window_shows_each_landmark_once(app):
     # Denver's dome is columns 287 to 300: in the middle copy alone, with both mirrored copies' in view.
     wait_for(lambda: (lambda b, g: b["mid"] > 1400 and b["width"] - b["mid"] > 1400 and g and -70 <= g[0] and g[-1] <= -30)(
         *gold_columns(page)))
+
+    # A landmark drawn in a land layer of its own (<layer>-mark: Seattle's volcano) stands in the middle copy alone too.
+    v = scene(12, "seattle", 3)
+    stub.set_home(home_with(v))
+    shown(page, v)
+    assert {h.rsplit("#", 1)[1] for h in v["land"]} >= {"mid-mark", "cap-mark"}
+    wait_for(lambda: page.evaluate(COPIES), equals=[[h, bool(i), outer(h) if i else None] for i in (0, -1, 1, -2, 2) for h in v["land"]])
+    s = scene(12, "denver", 3)
+    stub.set_home(home_with(s))
+    shown(page, s)
 
     plain = dict(s, land=[h for h in s["land"] if outer(h) is None])  # no landmark layer: every copy whole
     stub.set_home(home_with(plain))
@@ -634,6 +644,30 @@ def test_a_bot_without_the_sky_shows_no_sky_settings(app):
     expect(page.locator("#home-rows")).to_be_visible()
     expect(page.locator("#sky-rows")).to_be_hidden()
     assert [e for e in errors if "status of 404" not in e] == []  # an older bot answers 404
+
+
+LUMA = """() => { const px = (c) => { const g = document.createElement('canvas').getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 1, 1);
+    return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); };
+  const y = (c) => { const [r, g, b] = px(c); return .2126 * r + .7152 * g + .0722 * b; };
+  const root = document.querySelector('.h-hello.scene'), sky = getComputedStyle(root).getPropertyValue('--s3').trim();
+  const fill = (role) => { const u = document.querySelector(`.sc-land svg > use[href$="#${role}"]`); return u && getComputedStyle(u).fill; };
+  const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+  return Object.fromEntries(['door', 'house', 'cap-mark'].map((r) => [r, fill(r) && ratio(y(fill(r)), y(sky))])); }"""
+
+
+def test_a_landmark_stands_out_from_the_sky_in_the_dark_theme(app):
+    """In the dark theme (always evening) a city's dark landmark (the door
+    role: Chicago's towers), its pale one and a volcano's snow each have
+    a luminance ratio of at least 1.4 to the sky at the horizon."""
+    s = scene(21, "chicago")
+    page, stub, errors = app(home=home_with(s), viewport={"width": 951, "height": 700}, context={**CLOCK, "color_scheme": "dark"})
+    shown(page, s)
+    wait_for(lambda: (lambda r: r["door"] is not None and r["door"] >= 1.4 and r["house"] >= 1.4)(page.evaluate(LUMA)))
+    v = scene(21, "seattle")
+    stub.set_home(home_with(v))
+    shown(page, v)
+    wait_for(lambda: (lambda r: r["cap-mark"] is not None and r["cap-mark"] >= 1.4)(page.evaluate(LUMA)))
+    assert not errors, errors
 
 
 if __name__ == "__main__":

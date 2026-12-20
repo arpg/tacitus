@@ -649,10 +649,13 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
     # A message he typed in the web chat reaches the primary (Slack) as the
-    # bot's post; the web chat's own record of his input makes it his.
+    # bot's post; the web chat's own record of his input makes it his. That
+    # post's text is the bot's (a wordless upload shows its file names), so
+    # it counts only through the bot's note of what he typed, and gives no
+    # words once the note is gone (owner_staged.typed_of, noted_only).
     from preprocessor import chat_read as _chat_read
     web_own = _chat_read._owner_check(FRONTEND)
-    mine = []
+    mine, web_ids = [], set()
     for m in msgs:
         text = str(m.text or "")
         if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self:
@@ -660,11 +663,12 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
         elif (m.is_bot or m.is_self) and web_own(getattr(m, "channel", "") or channel, m.msg_id or ""):
             from preprocessor.chat.shadow_frontend import strip_web_prefix
             text = strip_web_prefix(text)
+            web_ids.add(str(m.msg_id or ""))
         else:
             continue
         if text.strip():
             mine.append((m.msg_id, text))
-    return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
+    return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine, noted_only=web_ids)]
 
 
 def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
@@ -1012,7 +1016,10 @@ def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
     closes a row whose declared deliverable is the event (closes_on event)
     and proposes any other for the owner to confirm (closure.tier). A row
     only the staged file names (`named`, the resident's word) is proposed,
-    never closed. A row no longer open is left alone. With `announced`, the
+    unless the Create card showed it on a "Closes:" line (`closes`, read by
+    the owner at card time; item_drafts.closing_rows), which the press
+    approved: then it goes to the policy like a bound row. A row no longer
+    open is left alone. With `announced`, the
     closed rows are listed there for the card's one status line
     (_with_closed)."""
     import subprocess as sp
@@ -1023,6 +1030,9 @@ def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
     try:
         bound = parse_ledger_ids((rows or {}).get("bound") or ())
         named = [lid for lid in parse_ledger_ids((rows or {}).get("named") or ()) if lid not in bound]
+        # Only a named row the card showed closes; the card's list is part of
+        # what the owner pressed, so a row added since is not in it.
+        shown = set(parse_ledger_ids((rows or {}).get("closes") or ())) & set(named)
         for lid in bound + named:
             got = sp.run(["python3", ledger_py, "get", "--id", lid],
                          capture_output=True, text=True, timeout=10, cwd=str(SCRIPT_DIR))
@@ -1034,7 +1044,7 @@ def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
             if entry.get("id") != lid or entry.get("status") not in _LEDGER_OPEN_STATUSES:
                 log.info(f"Invite created: ledger row {lid} is not open, left as it is")
                 continue
-            if lid in bound:
+            if lid in bound or lid in shown:
                 _close_ledger_row(channel, thread_ts, entry, why, skip_archive=False,
                                   signal="linked_event", sweep=False, announced=announced)
             else:

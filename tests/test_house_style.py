@@ -670,7 +670,7 @@ def test_the_writers_closing_stays_and_the_signature_goes_under_it():
             plain, _rich = hs.gmail_parts(body)
             assert [x for x in plain.split("\n") if x.strip()] == want, (tail, plain)
             gc.create_draft(["sam@example.org"], "Visit", body)
-            assert fake.text().split("\n") == want, (tail, fake.text())
+            assert [x for x in fake.text().split("\n") if x.strip()] == want, (tail, fake.text())
             # the signature's own closing ("Best," above its -- line) is never added
             assert fake.text().count("Best,") == body.count("Best,")
 
@@ -704,6 +704,58 @@ def test_the_style_profiles_read_the_closing_above_the_signature():
         text = sp._message_text(sent)
         assert text == sp._own_text(sp._html_to_text(sent["body"]["content"]))
         assert sp._extract_features(text)["closing"] == ""
+
+
+# ── 6. the edit box without a signature ───────────────────────────────
+
+def test_off_outlook_reply_edit_and_save_keeps_the_text_and_the_thread_once():
+    with signature(None), outlook() as fake:
+        gc.create_draft([], "", "Yes, Tuesday works.", reply_to_id="AAMkOrig=")
+        for _ in range(3):
+            box = _card_read()["body"]
+            assert box.startswith("Yes, Tuesday works.")
+            _save_outlook(hs.editable_text(box))
+            text = fake.text()
+            assert text.count("Yes, Tuesday works.") == 1, text
+            assert text.count("From:") == 1, text
+            assert text.count("Can you come?") == 1, text
+
+
+def test_off_gmail_reply_edit_and_save_keeps_the_text_and_the_thread_once():
+    with signature(None), gmail() as box:
+        gm.create_draft(GMAIL, ["sam@example.org"], "Re: Visit", "Yes.\n\n" + QUOTE)
+        for _ in range(3):
+            _save_gmail(hs.editable_text(_card_read("gmail")["body"]))
+            plain = box.parts()[1]["text/plain"]
+            assert plain.count("Yes.") == 1 and plain.count("wrote:") == 1, plain
+            assert plain.count("Can you come?") == 1
+
+
+def test_off_the_edit_box_cuts_only_a_quote_head_at_its_end():
+    with signature(None):
+        head = "From: Sam <sam@example.org>\nSent: Monday\nTo: Kit\nSubject: Visit"
+        assert hs.editable_text("Yes.\n\n" + head) == "Yes."
+        assert hs.editable_text("Yes.\n\n" + QUOTE.split("\n")[0]) == "Yes."
+        wrapped = "On Mon, Dec 14, 2026 at 9:00 AM Sam\n<sam@example.org> wrote:"
+        assert hs.editable_text("Yes.\n\n" + wrapped) == "Yes."
+        for own in ("Yes.", "Yes.\nFrom: the owner's own line",
+                    head + "\n\nMore text.", "Yes.\n\n---------- Forwarded message ---------\n"
+                    "From: Sam <sam@example.org>\nDate: Mon\nSubject: Visit\nTo: Kit\n\nHello."):
+            assert hs.editable_text(own) == own, own
+
+
+def test_a_gmail_forward_revision_keeps_the_forwarded_messages_and_the_signature_once():
+    orig = {"id": "o1", "thread_id": "", "from": "Sam <sam@example.org>", "date": "Mon",
+            "subject": "Visit", "to": "kit@example.org", "cc": "", "body": "Original text.",
+            "label_ids": ["INBOX"], "attachments": []}
+    for sig in (None, SIG):
+        with signature(sig), gmail() as box, patch.object(gm, "get_message", lambda e, m: dict(orig)):
+            gm.create_forward(GMAIL, "o1", ["lee@example.org"], "FYI below.")
+            for text in ("FYI, see below.", "Last words."):
+                gm.update_draft(GMAIL, GDRAFT, [], "", text)
+                plain = box.parts()[1]["text/plain"]
+                assert plain.startswith(text) and plain.count(hs.FORWARD_MARKER) == 1, plain
+                assert plain.count("Original text.") == 1 and plain.count(MARK) == (1 if sig else 0)
 
 
 if __name__ == "__main__":

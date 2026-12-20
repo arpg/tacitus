@@ -1240,11 +1240,46 @@ def test_no_source_token_and_no_terminal_raises_with_the_next_step():
         with patch.object(sys.stdin, "isatty", lambda: False):
             try:
                 gc.authenticate()
-            except RuntimeError as e:
-                assert "owner plugin" in str(e)
+            except gc.SignInNeeded as e:
+                assert str(e).startswith("No Outlook sign-in yet. Sign in with: python3 preprocessor/graph_client.py")
+                assert "expired" not in str(e) and "\n" not in str(e)
             else:
                 raise AssertionError("authenticate() returned without a token")
     _with_sources([], body)
+
+
+def test_a_cached_account_with_no_token_says_expired_with_the_right_command():
+    import plugin_registry
+    with patch.object(plugin_registry, "owner_auth_tokens", lambda kind="graph", lock=None: iter(())), \
+         patch.object(gc, "_SOURCE_TOKEN", {"token": None, "exp": 0.0}), \
+         patch.object(gc._app, "get_accounts", lambda: [{"username": "a"}]), \
+         patch.object(gc._app, "acquire_token_silent", lambda *a, **k: None), \
+         patch.object(sys.stdin, "isatty", lambda: False):
+        try:
+            gc.authenticate()
+        except RuntimeError as e:
+            assert not isinstance(e, gc.SignInNeeded)
+            assert "expired" in str(e) and "python3 preprocessor/graph_client.py" in str(e)
+        else:
+            raise AssertionError("authenticate() returned without a token")
+
+
+def test_a_sign_in_error_ends_a_process_with_one_line_and_no_traceback():
+    import subprocess
+    code = ("import sys; sys.path.insert(0, %r); import graph_client as g; "
+            "g.plain_sign_in_errors(); raise g.SignInNeeded('No Outlook sign-in yet. x')"
+            % str(Path(gc.__file__).parent))
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert r.stderr.strip() == "No Outlook sign-in yet. x"
+    other = subprocess.run([sys.executable, "-c", code.replace("g.SignInNeeded", "ValueError")],
+                           capture_output=True, text=True)
+    assert "Traceback" in other.stderr
+
+
+def test_a_refused_sign_in_error_is_one_line_with_the_setup_section():
+    e = gc.SignInRefused("Authentication failed: AADSTS50059: no tenant (%s)" % gc._SETUP_SECTION)
+    assert "\n" not in str(e) and "Microsoft Graph app registration" in str(e)
 
 
 def _assert_eq(a, b):
@@ -1302,6 +1337,10 @@ def test_create_forward_puts_the_comment_above_the_thread_and_sets_recipients():
     assert html.index("See below.") < html.index("divRplyFwdMsg")
     assert seen["body"]["toRecipients"] == [{"emailAddress": {"address": "x@example.edu"}}]
     assert seen["body"]["ccRecipients"] == [{"emailAddress": {"address": "y@example.edu"}}]
+
+def test_preprocess_installs_the_plain_error_hook_before_its_mail_client_is_built():
+    src = (Path(gc.__file__).parent / "preprocess.py").read_text()
+    assert src.index("plain_errors.install()") < src.index("\ngraph = accounts.mail()\n")
 
 
 if __name__ == "__main__":

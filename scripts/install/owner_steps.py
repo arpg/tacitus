@@ -369,8 +369,9 @@ def summary(mode: str | None = None, platform: str = "linux", harness: str = "cl
     which = f"{mode} mode" if chosen else f"{mode} mode (the default; setup asks first)"
     where = "macOS" if plat == "macos" else "Linux"
     text = (f"Setup runs every command it can. For {which} on {where}, "
-            f"{_plural(c['total'], 'more step needs', 'more steps need')} you: "
-            + ", ".join(asks[:-1]) + (" and " if len(asks) > 1 else "") + asks[-1] + ". "
+            f"{_plural(c['total'], 'more step needs', 'more steps need')} you. "
+            + "Some need more than one thing, so the counts below overlap and do not add up to "
+            f"{c['total']}: " + ", ".join(asks[:-1]) + (" and " if len(asks) > 1 else "") + asks[-1] + ". "
             "Setup gives you each one when it comes, with the exact line to type. "
             "Without Google there are fewer.")
     return "Yours to do\n" + textwrap.fill(text, width=72, initial_indent="  ",

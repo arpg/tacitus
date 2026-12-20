@@ -643,6 +643,7 @@ sign-in), the condition carries that button instead.
 | Weekly release tests failed (one red or amber run of `tests/release/run_weekly.sh`, with its first reason; a green run clears it; a harness failure or a skipped run records nothing) | the record of scheduled runs, job `release-tests` | warn (the maintainer's; it shows only where `release_tests_enabled` in the owner's `evals.json` lets the tests run) |
 | A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar, or the bot's lookup of meetings with an item's people did not read a calendar twice in a row, an Outlook one only where the calendar is Outlook; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess and by the bot's lookup (`preprocessor/calendar_people.py`) | warn; what to do follows the reason: sign in again on the computer for a sign-in that is gone, nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | Working hours are not set (the owner's last read of the EA-Managed calendar found no `wh` event in the days it reads ahead, so no scheduling answer has times; a read that finds one clears it, a read of that calendar that fails leaves it as it was, and an install with no EA-Managed calendar never shows it) | the same record (`no_working_hours`) | warn, no push; what to do: add a repeating `wh Working Hours` event to the EA-Managed calendar (docs/SCHEDULING.md, Change working hours). Each scheduling answer still says availability cannot be computed |
+| No calendar for working hours (the scheduling preferences name no EA-Managed calendar, so no scheduling answer has times; shown only on a mode that creates events, assistant and collaborator, whose mode is the only field read from `ea-config.json`; a reviewer install, where the calendar is optional, shows nothing; a read that finds the calendar set up clears it) | the same record (`no_ea_calendar`) | warn, no push, no chat post; what to do: create the EA-Managed calendar and record its id (docs/SETUP.md, The EA-Managed calendar). Each scheduling answer still says availability cannot be computed |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -1444,7 +1445,9 @@ On a window 1200 px and wider the land repeats, each nearer copy
 mirrored (The app's side). A city's landmarks stand in the middle of its
 art (columns 200 to 440) and its edges hold only what reads the same
 mirrored: the range, low buildings, trees, water. The landmark layers
-(`house`, `gold`, `door` and `smoke`) stand in the middle copy alone:
+(`house`, `gold`, `door` and `smoke`, and `far-mark`, `mid-mark` and
+`cap-mark`, a named shape in a land layer's own colours, such as a
+volcano) stand in the middle copy alone:
 the other copies keep those layers' outer columns only (the `sky-edge`
 mask in `app.js`) and hide a window that lies on a landmark (`sky-pane`),
 so past about 2,000 px of Home's width no landmark shows backwards or
@@ -1457,7 +1460,8 @@ or sleet as rain and of heavy snow as heavy rain (`sky.drawn_fall`, one
 step in `sky.tile`). The words stay the service's: "Snow all night" is
 still said. `webui/sky.css` colours
 each layer by its role (far, cap, sea, mid, near, tree, house, gold,
-door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint,
+door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint (a landmark's
+less in the dark theme, so it stands above the night sky),
 gray under a gray sky, lying snow when it snows. The light theme follows
 the hour; the dark theme is always evening, its day a dusk-toned sky with
 the sun low and dim, its night the night. The low clouds drift and snow
@@ -2508,7 +2512,7 @@ popover on a computer (Find's shape, under the top bar), the whole screen
 on a phone. Its search field has the focus and narrows the rows by
 either name of a project. Filters by the store's status
 (`project_store`'s `active`, `dormant`, `closed`, `completed`, on the
-room's `project` as `status`): Active (the default), Dormant, Closed
+room's `project` as `status`): Open (the default: not put away; the word Active belongs to Everything's Active now strip, a thread in motion), Dormant, Closed
 (closed and completed) and Archived (the rooms put away), each with its
 count, a filter with none left out. A row per project: its colour, its
 name, what waits on the owner there, its unread count, when it last

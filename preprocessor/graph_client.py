@@ -1019,6 +1019,31 @@ def _banner_wanted() -> bool:
 _SIGN_IN_REQUESTED = False
 
 
+_SETUP_SECTION = "docs/SETUP.md 'Microsoft Graph app registration'"
+
+
+class SignInNeeded(RuntimeError):
+    """No Outlook sign-in exists on this machine yet. The message is one
+    plain line for a person (plain_errors.py prints it with no traceback)."""
+    plain_line = True
+
+
+class SignInRefused(RuntimeError):
+    """Microsoft refused a sign-in. The message is Microsoft's own one-line
+    description and the setup section (plain_errors.py)."""
+    plain_line = True
+
+
+def plain_sign_in_errors() -> None:
+    """Make an uncaught SignInNeeded or SignInRefused end the process with its
+    one line and exit status 1; every other error keeps its traceback."""
+    try:
+        import plain_errors
+    except ModuleNotFoundError:
+        from preprocessor import plain_errors
+    plain_errors.install()
+
+
 def authenticate() -> str:
     """
     Get a valid access token. Tries in order:
@@ -1062,9 +1087,13 @@ def authenticate() -> str:
     # (e.g., subprocess launched by chat bot). Hanging here burns the
     # entire subprocess timeout (480s) and fails silently.
     if not sys.stdin.isatty() and not _SIGN_IN_REQUESTED:
+        if not accounts:
+            raise SignInNeeded(
+                "No Outlook sign-in yet. Sign in with: python3 "
+                f"preprocessor/graph_client.py ({_SETUP_SECTION})")
         raise RuntimeError(
             "Graph token expired and no refresh token available. "
-            "Run `python graph_client.py` interactively to re-authenticate, "
+            "Run `python3 preprocessor/graph_client.py` interactively to re-authenticate, "
             "or refresh the token an owner plugin's auth source supplies "
             "(docs/plugins.md)"
         )
@@ -1152,7 +1181,8 @@ def _interactive_seed(seed_scopes=None, clients=None,
             continue
         break
 
-    raise RuntimeError(f"Authentication failed: {last_error}")
+    reason = str(last_error).strip().splitlines()[0] if str(last_error).strip() else "no reason given"
+    raise SignInRefused(f"Authentication failed: {reason} ({_SETUP_SECTION})")
 
 
 # -------------------------------------------------------------------
@@ -3747,6 +3777,7 @@ def download_attachment(message_id: str, attachment_id: str) -> bytes:
 if __name__ == "__main__":
     import argparse
 
+    plain_sign_in_errors()
     parser = argparse.ArgumentParser(
         description="Graph API authentication and diagnostics.")
     parser.add_argument(

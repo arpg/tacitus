@@ -369,8 +369,13 @@ python3 preprocessor/gmail_client.py --setup --email you@gmail.com --labels
 python3 preprocessor/google_calendar_client.py --setup
 ```
 
-A first Gmail sign-in from the chat asks for no label changes: allow
-them with the terminal command below. A sign-in again from the chat
+A Gmail sign-in from the chat asks for no label changes unless you say so:
+`connect Gmail you@gmail.com with labels` asks for them on the same Google
+screen. Why: the tagger, the admissions filter and the list digests need
+them, and a person with no terminal has no other way to allow them. It
+asks only where the Google client may ask for them and the account has no
+Gmail sign-in yet; an account signed in without them is never widened from
+the chat (use the terminal command below). A sign-in again from the chat
 asks for them only when the account's sign-in allows them already.
 
 `python3 preprocessor/accounts.py show` prints both copies and what an
@@ -472,7 +477,7 @@ install with no chat. Say one of these in the chat:
 | Say | Signs in | Asks Google for | The token |
 |---|---|---|---|
 | `connect Google Calendar <account>` | the account's Google calendars | `calendar` (`google_calendar_client.SCOPES`) | `~/.ea/auth/google_token_<account>.json` |
-| `connect Gmail <account>` | the account's Gmail | `gmail.send`, `gmail.readonly`, `gmail.compose` (`gmail_client.SCOPES`); `gmail.modify` too only when the account's sign-in allows label changes already | `~/.ea/auth/google_token_<account>_gmail.json` |
+| `connect Gmail <account>` | the account's Gmail | `gmail.send`, `gmail.readonly`, `gmail.compose` (`gmail_client.SCOPES`); `gmail.modify` too only when the account's sign-in allows label changes already, or when you say `connect Gmail <account> with labels` for an account with no Gmail sign-in yet | `~/.ea/auth/google_token_<account>_gmail.json` |
 | `connect Google Drive <account>` | the account's Drive, read only | `drive.readonly` | `~/.ea/auth/google_token_<account>_drive.json` |
 
 Why each step:
@@ -1952,7 +1957,17 @@ The install is the same on a Mac; these are the differences.
   Homebrew interpreter (`/opt/homebrew/bin/python3`, or
   `/usr/local/bin/python3` on Intel) for every owner-side step and for
   the overlay render as ea-bot. `ortools` has no wheel for the newest
-  CPython yet, so the venv is 3.14 at most.
+  CPython yet, so the interpreter is 3.14 at most (install.sh installs
+  `python@3.12` when the Homebrew one is newer).
+- **Python packages**: a Mac install has no venv. `install.sh` and
+  `scripts/install/setup.sh` run `pip install --break-system-packages -r
+  requirements.txt` (Homebrew's Python is marked externally managed, so pip
+  needs that flag), and the packages go into Homebrew's own
+  `site-packages`, for example `/opt/homebrew/lib/python3.12/site-packages`.
+  A `brew upgrade` of that Python to a new minor version starts a new, empty
+  `site-packages`; run `./install.sh` again and it installs the packages
+  there. pip runs with `--no-warn-script-location`, so the "not on PATH"
+  warnings about its scripts do not show: nothing here runs them by name.
 - **ea-bot's Claude Code** is its own native install at
   `/Users/ea-bot/.local/bin/claude`; ea-bot has no keychain, so its login
   is a `CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`

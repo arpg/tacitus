@@ -46,16 +46,19 @@ named at the end: split it by area before it nears TIMEOUT.
   python3 tests/run_wall.py --browser  the browser files alone
   python3 tests/run_wall.py --no-browser  every file but the browser files
   python3 tests/run_wall.py --shift 7d    every file with the clock 7 days on
-  python3 tests/run_wall.py --no-wait  fail at once when another heavy run
-                                       holds the machine (default: wait)
+  python3 tests/run_wall.py --no-wait  fail at once when every browser slot is
+                                       taken (default: wait)
+  python3 tests/run_wall.py --max-wait S  give up waiting for a slot after S
+                                       seconds (default 1200; exit 75)
   python3 tests/run_wall.py --help     this text; nothing runs
   WALL_JOBS=1 python3 tests/run_wall.py  every other file one at a time
 
-One heavy run at a time per machine (tests/heavy_lock.py): the wall, the
-browser lane and the stress run queue on one lock, and the deploy hook's
-wall takes it too. The full wall stays what a bare `run_wall.py` means; CI
-runs it on main, on a pull request with the `full-ci` label and in the
-deploy hook.
+The browser lane (and the stress run) takes one slot of a small pool per
+machine (tests/heavy_lock.py); the other files take no lock. The deploy
+hook's wall has a slot reserved for it. A run that waits for a slot
+prints who holds them, and gives up after --max-wait seconds (default
+1200) with exit 75. The full wall stays what a bare `run_wall.py` means;
+CI runs it on every pull request, on main and in the deploy hook.
 
 --shift (or WALL_CLOCK_SHIFT) moves the wall clock of every Python process
 a file starts (tests/live_paths/_wall_clock.py): 7d, -1d, 36h, 600s. A
@@ -64,6 +67,7 @@ file runs in the suite's zone (SUITE_ZONE) whatever TZ the shell sets;
 WALL_TZ=<zone> runs them in another on purpose, where a file that states
 its clocks in the suite's zone fails by design.
 """
+import contextlib
 import os
 import re
 import shutil
@@ -142,6 +146,30 @@ def tool_guard_dir() -> str:
     atexit.register(shutil.rmtree, d, True)
     _GUARD_DIR[:] = [d]
     return d
+_PY_DIR: list = []
+
+
+def python_shim_dir() -> str:
+    """A directory whose `python3` runs this wall's own interpreter, put on
+    every file's PATH: the shell scripts a test runs call a bare `python3`,
+    which on a Mac is Apple's 3.9 unless something puts another first (CI's
+    setup-python does; a contributor's shell may not). A wrapper script, not
+    a link, so a virtual environment's interpreter keeps its packages. Made
+    once per process, removed when it exits."""
+    if _PY_DIR and os.path.isdir(_PY_DIR[0]):
+        return _PY_DIR[0]
+    import atexit
+    d = tempfile.mkdtemp(prefix="wall-python-")
+    _mark(d)
+    entry = os.path.join(d, "python3")
+    with open(entry, "w") as f:
+        f.write(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    os.chmod(entry, 0o755)
+    atexit.register(shutil.rmtree, d, True)
+    _PY_DIR[:] = [d]
+    return d
+
+
 # The one test file that reads live data on purpose, and the one file it
 # reads (its TERMS_FILE), in the real owner-private dir: the owner's own term
 # list, which lives only on his machine, read to check that no tracked file
@@ -287,8 +315,9 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     paths.insert(0, str(LIVE_HOOK))
     env["PYTHONPATH"] = os.pathsep.join(paths)
     guard = tool_guard_dir()
-    rest = [p for p in (env.get("PATH") or os.defpath).split(os.pathsep) if p and p != guard]
-    env.update(PATH=os.pathsep.join([guard] + rest), WALL_TOOL_GUARD=guard)
+    shim = python_shim_dir()
+    rest = [p for p in (env.get("PATH") or os.defpath).split(os.pathsep) if p and p not in (guard, shim)]
+    env.update(PATH=os.pathsep.join([guard, shim] + rest), WALL_TOOL_GUARD=guard)
     env.setdefault("WALL_LIVE_LOG", os.path.join(tmp, "live-paths"))
     env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_BOT_HOME=bot,
                EA_CLAUDE_PROBE="off")
@@ -513,7 +542,7 @@ def parse_args(argv: list) -> dict:
     naming the argument that is none. `--shift`'s value may start with a
     dash (`--shift -1d`); `--changed`'s base is optional."""
     out = {"browser": False, "no_browser": False, "no_wait": False, "help": False, "shift": "", "changed": None,
-           "record_map": False}
+           "record_map": False, "max_wait": 1200.0}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -523,6 +552,13 @@ def parse_args(argv: list) -> dict:
             out["shift"], i = argv[i + 1], i + 1
         elif a.startswith("--shift="):
             out["shift"] = a.split("=", 1)[1]
+        elif a == "--max-wait" or a.startswith("--max-wait="):
+            v = a.split("=", 1)[1] if "=" in a else (argv[i + 1] if i + 1 < len(argv) else "")
+            try:
+                out["max_wait"] = float(v)
+            except ValueError:
+                raise ValueError("--max-wait needs a number of seconds")
+            i += 0 if "=" in a else 1
         elif a == "--changed":
             if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
                 out["changed"], i = argv[i + 1], i + 1
@@ -552,8 +588,7 @@ def main(argv: list | None = None) -> int:
     sys.path.insert(0, str(TESTS))
     import heavy_lock
     try:
-        with heavy_lock.hold("the wall", wait=not opts["no_wait"]):
-            return _run(argv, opts)
+        return _run(argv, opts)
     except heavy_lock.Busy as e:
         print(f"  not run: {e}", file=sys.stderr)
         return 75
@@ -563,6 +598,7 @@ def _run(argv: list, opts: dict) -> int:
     sys.path.insert(0, str(TESTS))
     import _tmp_retention
     _tmp_retention.prune()
+    import heavy_lock
     for old in LOG_DIR.glob("*.log") if LOG_DIR.is_dir() else ():
         try:
             if time.time() - old.stat().st_mtime > LOG_KEEP_S:
@@ -583,6 +619,7 @@ def _run(argv: list, opts: dict) -> int:
         COVER_DIR = tempfile.mkdtemp(prefix="wall-cover-")
         _mark(COVER_DIR)
     env = _test_env()
+    print(f"  python3 on every file's PATH is this interpreter: {sys.executable}", flush=True)
     shift = opts["shift"] or (env.get("WALL_CLOCK_SHIFT") or "").strip()
     if shift:
         try:
@@ -624,9 +661,16 @@ def _run(argv: list, opts: dict) -> int:
     rest.sort(key=lambda p: -p.stat().st_size)
     with ThreadPoolExecutor(max_workers=jobs) as pool, \
             ThreadPoolExecutor(max_workers=rest_jobs) as rest_pool:
-        lane = [pool.submit(run, p) for p in browser]
-        for f in [rest_pool.submit(run, p) for p in rest] + lane:
-            f.result()
+        rest_futures = [rest_pool.submit(run, p) for p in rest]
+        # Only the browser lane takes a slot; the other files run meanwhile.
+        try:
+            with heavy_lock.hold("the browser lane", wait=not opts["no_wait"], max_wait=opts["max_wait"]) \
+                    if browser else contextlib.nullcontext():
+                for f in [pool.submit(run, p) for p in browser]:
+                    f.result()
+        finally:
+            for f in rest_futures:
+                f.result()
     for path in alone:
         run(path)
     n = len(browser) + len(rest) + len(alone)

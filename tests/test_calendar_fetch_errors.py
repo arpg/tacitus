@@ -272,6 +272,9 @@ def test_the_owners_read_notes_working_hours_only_from_a_calendar_it_read():
     def record():
         return calendar_reads.load().get("no_working_hours")
 
+    def no_calendar():
+        return calendar_reads.load().get("no_ea_calendar")
+
     gcal.get_all_events = lambda **kw: (gcal.LAST_FETCH_ERRORS.clear() or [])
     gcal._get_google_accounts = lambda: []
     sched_engine._fetch_ea_managed_events = fake_fetch
@@ -283,10 +286,18 @@ def test_the_owners_read_notes_working_hours_only_from_a_calendar_it_read():
         preprocess.compute_merged_availability([])
         assert record() == first  # nothing known of the hours: kept as it was
         assert "working-hours" in preprocess.LAST_CALENDAR_FETCH_ERRORS[-1]["error"]
+        assert no_calendar() is None  # the calendar exists, its read failed
         ea["fails"] = False
         ea["events"] = None
         preprocess.compute_merged_availability([])
         assert record() is None
+        noted = no_calendar()  # no EA-Managed calendar set up: noted for the light
+        assert noted and noted["since"] == noted["last"]
+        preprocess.compute_merged_availability([])
+        assert no_calendar()["since"] == noted["since"]
+        ea["events"] = []
+        preprocess.compute_merged_availability([])
+        assert no_calendar() is None  # set up: dropped
         ea["events"] = []
         preprocess.compute_merged_availability([])
         assert record()
