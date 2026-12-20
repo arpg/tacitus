@@ -12,6 +12,7 @@ same rows (docs/dev/vm-install-check.md).
     python3 scripts/dev/vm_install_check.py --host admin@<address> --local . --wall
     python3 scripts/dev/vm_install_check.py --host admin@<address> --reset
     python3 scripts/dev/vm_install_check.py --list-steps --target ubuntu-24.04
+    python3 scripts/dev/vm_install_check.py --ci          # on a GitHub-hosted runner only (CI)
 
 A step ends in one of four results:
 
@@ -52,8 +53,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import getpass
 import ipaddress
 import json
+import os
 import re
 import shlex
 import socket
@@ -186,6 +189,8 @@ TARGETS = {
                      "prereqs": _UBUNTU_PREREQS},
     "ubuntu-24.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "24.04"},
                      "prereqs": _UBUNTU_PREREQS},
+    "ubuntu-26.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "26.04"},
+                     "prereqs": _UBUNTU_PREREQS},
 }
 
 # The doctor's FAILs no account can fill (docs/install-testing.md,
@@ -196,7 +201,11 @@ EXPECTED_MISSING_BEFORE_ROOT = (EXPECTED_MISSING + ",owner trust: chat settings,
 # The root steps only a person can finish (deploy/apply-host*.sh unit names).
 PERSON_UNITS = {"bot-login": "ea-bot's Claude login: open the link the root step prints, approve with "
                              "a Claude account, paste the code back, then paste the token "
-                             "(scripts/install/ea-bot-token.sh)"}
+                             "(scripts/install/ea-bot-token.sh)",
+                # A machine with no Tailscale (a CI runner, a fresh VM) stops here; one on a tailnet passes.
+                "web-serve": "Tailscale installed and signed in on this machine, for the web chat on the tailnet "
+                             "(docs/SETUP.md, Web chat)"}
+ROOT_PERSON = "; ".join(PERSON_UNITS.values())
 OUTLOOK_SIGN_IN = ("the Outlook sign-in: python3 preprocessor/graph_client.py (a link and a code for a "
                    "browser; needs the app registration from docs/it-request.md)")
 
@@ -221,10 +230,13 @@ class SshRunner:
         self.base = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
                      "-o", "ServerAliveInterval=30", host]
 
+    def argv(self, cmd: str) -> list:
+        return self.base + ["bash -c " + shlex.quote(cmd)]
+
     def run(self, cmd: str, timeout: int, stdin: bytes | None = None) -> Result:
         t0 = time.monotonic()
         try:
-            p = subprocess.run(self.base + ["bash -c " + shlex.quote(cmd)], input=stdin,
+            p = subprocess.run(self.argv(cmd), input=stdin,
                                capture_output=True, timeout=timeout)
             out = (p.stdout + p.stderr).decode("utf-8", "replace")
             return Result(p.returncode, out, time.monotonic() - t0)
@@ -235,6 +247,35 @@ class SshRunner:
     def put(self, data: bytes, remote_path: str, mode: str = "600") -> Result:
         return self.run(f"umask 077 && mkdir -p \"$(dirname {remote_path})\" && cat > {remote_path} "
                         f"&& chmod {mode} {remote_path}", 120, stdin=data)
+
+
+class LocalRunner(SshRunner):
+    """The same commands on this machine, for CI: a GitHub-hosted runner is
+    a disposable machine, so the harness may install into it. `main` builds
+    it only after `ci_refusal` says the machine is one."""
+
+    def __init__(self, host: str = ""):
+        self.host = host
+        self.base = []
+
+    def argv(self, cmd: str) -> list:
+        # A new login each time, as ssh gives a person: this process's group
+        # list predates the `ea` group the root step adds the owner to, so
+        # each command runs through sudo as the same user to read the new
+        # list. The two GitHub variables the clone step reads go along.
+        keep = [f"{k}={os.environ[k]}" for k in ("GITHUB_WORKSPACE", "HOMEBREW_NO_AUTO_UPDATE") if k in os.environ]
+        return ["sudo", "-n", "-u", getpass.getuser(), "-H", "env", *keep, "bash", "-c", cmd]
+
+
+def ci_refusal(env=None) -> str:
+    """Why --ci must not run here, or ''. Only a GitHub-hosted runner is
+    disposable; a self-hosted runner or any other machine is refused."""
+    env = os.environ if env is None else env
+    if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        return "--ci runs only on a GitHub-hosted runner (GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted)"
+    if not env.get("GITHUB_WORKSPACE"):
+        return "GITHUB_WORKSPACE is not set"
+    return ""
 
 
 # ── Steps ───────────────────────────────────────────────────────────
@@ -269,9 +310,9 @@ STEPS = [
          needs=("setup-questions",)),
     Step("root-plan", "sudo bash deploy/apply-host.sh --plan", 300, needs=("setup-questions",)),
     Step("root", "sudo bash deploy/apply-host.sh (the one root step, values typed back)", 1800,
-         person=PERSON_UNITS["bot-login"], needs=("root-plan",)),
+         person=ROOT_PERSON, needs=("root-plan",)),
     Step("root-again", "The root step again: it runs only what is missing and changes nothing else", 900,
-         person=PERSON_UNITS["bot-login"], needs=("root",)),
+         person=ROOT_PERSON, needs=("root",)),
     Step("doctor", "The doctor: only the misses no account can fill", 300, needs=("root",)),
     Step("first-run-services", "The services the root step loaded are running", 120, needs=("root",)),
     Step("first-run-webchat", "The web chat answers on loopback", 60, needs=("first-run-services",),
@@ -505,7 +546,9 @@ def step_facts(run: Run, step: Step):
 
 
 def step_safety(run: Run, step: Step):
-    why = refuse_same_machine(run.facts, _local_machine_id(), socket.gethostname())
+    # In CI the machine is the runner itself, by design; ci_refusal has
+    # already checked that it is a disposable hosted one.
+    why = "" if run.opts.ci else refuse_same_machine(run.facts, _local_machine_id(), socket.gethostname())
     if why:
         return "fail", f"refused: {why}", Result(1, ""), "machine id and host name"
     r = run.sh(PRESENCE, step.timeout)
@@ -545,6 +588,17 @@ def step_prereqs(run: Run, step: Step):
 def step_fetch(run: Run, step: Step):
     o = run.opts
     pre = f"cd ~ && rm -rf ~/{CHECKOUT} && " if o.disposable else "cd ~ && "
+    if o.ci:
+        # The runner's own checkout, cloned as a new person's checkout, so
+        # the run reads the commit under test (a pull request's merge commit).
+        cmd = (pre + f"git clone -q \"$GITHUB_WORKSPACE\" {CHECKOUT} && cd {CHECKOUT} && "
+               f"git remote set-url origin {shlex.quote(o.repo_url)} && git log --oneline -1")
+        r = run.sh(cmd, step.timeout)
+        if r.rc != 0:
+            return "fail", "the runner's checkout", r, cmd
+        last = r.out.strip().splitlines()[-1] if r.out.strip() else ""
+        run.data["commit"] = last if len(last) <= 72 else last[:72].rsplit(" ", 1)[0] + " ..."
+        return "pass", "the runner's checkout of the commit under test", r, cmd
     if o.local:
         bundle, base, head = make_bundle(Path(o.local))
         if bundle:
@@ -700,7 +754,8 @@ def _root(again: bool):
             after = run.sh(_snapshot_cmd(run), 120).out
             if before != after:
                 changed = [ln for ln in after.splitlines() if ln not in before.splitlines()]
-                return "fail", "the second run changed: " + "; ".join(changed[:4]), r, cmd
+                return ("fail", "the second run changed: " + "; ".join(changed[:4])
+                        + "; it ran: " + (", ".join(sorted(todo)) or "nothing"), r, cmd)
             extra = todo - set(PERSON_UNITS)
             if extra:
                 return "fail", "the second run ran again: " + ", ".join(sorted(extra)), r, cmd
@@ -948,6 +1003,8 @@ def main(argv=None, runner_factory=SshRunner) -> int:
     ap.add_argument("--reset", action="store_true", help="remove what a run installed, then stop")
     ap.add_argument("--out", default="vm-reports", help="where the reports go, on this machine")
     ap.add_argument("--list-steps", action="store_true")
+    ap.add_argument("--ci", action="store_true",
+                    help="run on this machine, which must be a GitHub-hosted runner (the CI lane)")
     opts = ap.parse_args(argv)
     opts.only = [s for s in opts.only.split(",") if s]
     unknown = [s for s in opts.only if s not in STEP_IDS]
@@ -956,9 +1013,19 @@ def main(argv=None, runner_factory=SshRunner) -> int:
     if opts.list_steps:
         print(list_steps(opts.target))
         return 0
-    if not opts.host:
+    if opts.ci:
+        why = ci_refusal()
+        if why:
+            print(f"vm_install_check: refused: {why}", file=sys.stderr)
+            return 2
+        if opts.host or opts.local or opts.reset:
+            ap.error("--ci takes no --host, --local or --reset")
+        opts.disposable = True
+        opts.host = "this runner"
+        runner_factory = LocalRunner if runner_factory is SshRunner else runner_factory
+    elif not opts.host:
         ap.error("--host is required")
-    why = refuse_local(opts.host)
+    why = "" if opts.ci else refuse_local(opts.host)
     if why:
         print(f"vm_install_check: refused: {why}. It runs only against another machine.", file=sys.stderr)
         return 2
@@ -971,7 +1038,8 @@ def main(argv=None, runner_factory=SshRunner) -> int:
     if opts.reset:
         run = run_reset(runner, opts)
     else:
-        print(f"vm_install_check: {opts.host.rsplit('@', 1)[-1]}, mode {opts.mode}", flush=True)
+        print(f"vm_install_check: {'this runner' if opts.ci else opts.host.rsplit('@', 1)[-1]}, "
+              f"mode {opts.mode}", flush=True)
         run = run_steps(runner, opts)
     rep = report_json(run, started)
     jp, mp = write_reports(rep, Path(opts.out))
