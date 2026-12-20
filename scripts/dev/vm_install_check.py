@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import getpass
 import ipaddress
 import json
 import os
@@ -258,7 +259,12 @@ class LocalRunner(SshRunner):
         self.base = []
 
     def argv(self, cmd: str) -> list:
-        return ["bash", "-c", cmd]
+        # A new login each time, as ssh gives a person: this process's group
+        # list predates the `ea` group the root step adds the owner to, so
+        # each command runs through sudo as the same user to read the new
+        # list. The two GitHub variables the clone step reads go along.
+        keep = [f"{k}={os.environ[k]}" for k in ("GITHUB_WORKSPACE", "HOMEBREW_NO_AUTO_UPDATE") if k in os.environ]
+        return ["sudo", "-n", "-u", getpass.getuser(), "-H", "env", *keep, "bash", "-c", cmd]
 
 
 def ci_refusal(env=None) -> str:

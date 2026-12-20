@@ -22,6 +22,10 @@ vic = base.vic
 
 def test_the_local_runner_runs_plain_commands(tmp_path):
     r = vic.LocalRunner()
+    # The commands go through sudo as the same user; a machine with no
+    # passwordless sudo tests the command line only.
+    assert r.argv("true")[:5] == ["sudo", "-n", "-u", vic.getpass.getuser(), "-H"]
+    r.argv = lambda cmd: ["bash", "-c", cmd]
     out = r.run(f"cd {tmp_path} && echo hello && exit 3", 30)
     assert (out.rc, out.out.strip()) == (3, "hello")
     assert r.run("sleep 5", 1).timed_out
