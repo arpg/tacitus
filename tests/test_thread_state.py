@@ -2108,3 +2108,15 @@ def test_a_state_that_only_says_a_card_waits_is_a_tap():
     assert not ts.waits_on_tap("needs_you", "model", "A question waits for you.")
     assert ts.CARD_WAITS == "Its card waits for you on Home."
     assert ts.CARD_WAITS_LIST == "Its request in Action requests waits for you."
+
+
+def test_the_state_doc_says_what_the_app_does_about_needs():
+    """The app makes no read of /api/needs and draws no Older shelf, and the state doc says so."""
+    webui = Path(__file__).resolve().parent.parent / "botcore" / "botcore" / "chat" / "webui"
+    code = "".join(p.read_text() for p in webui.glob("*.js"))
+    assert "api/needs" not in code and "/needs" not in code
+    assert "Older (" not in code
+    doc = (Path(__file__).resolve().parent.parent / "docs" / "webchat-state.md").read_text()
+    assert "the app calls it on every stream connect" not in doc
+    assert "tapping it shows the `/api/needs` list" not in doc
+    assert "the app makes no read of `/api/needs`" in doc
