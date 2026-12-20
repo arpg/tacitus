@@ -1061,6 +1061,12 @@ def _reply_args(**over):
     return types.SimpleNamespace(**base)
 
 
+def _stays(conversation_id, message_id, own, **k):
+    """graph.reply_anchor for a thread with nothing newer: the reply stays
+    under the message asked for (tests/test_reply_anchor.py has the rule)."""
+    return {"id": ""}
+
+
 def test_s6_create_reply_skips_when_user_already_replied():
     # Regression: a stale briefing surfaces a thread, but the user already
     # replied (has the latest message) -> create-reply must NOT draft.
@@ -1072,6 +1078,7 @@ def test_s6_create_reply_skips_when_user_already_replied():
         ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: None)
         ga.graph = types.SimpleNamespace(
             conversation_latest_sender=lambda cid: "wren.fairbanks84@example.edu",
+            reply_anchor=_stays,
             get_message_full=lambda mid: {"conversationId": "CONV1"},
             create_draft=lambda **k: made.append("draft") or {"id": "AAMkNEW="})
         try:
@@ -1096,6 +1103,7 @@ def test_s6_create_reply_proceeds_when_other_is_latest():
         ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: None)
         ga.graph = types.SimpleNamespace(
             conversation_latest_sender=lambda cid: "site.host@example.com",
+            reply_anchor=_stays,
             get_message_full=lambda mid: {"conversationId": "CONV1"},
             create_draft=lambda **k: made.append("draft") or {"id": "AAMkNEW="})
         try:
@@ -1106,6 +1114,60 @@ def test_s6_create_reply_proceeds_when_other_is_latest():
             assert out.get("status") == "reply_draft_created", out
             assert made == ["draft"], "should draft when a new inbound is latest"
         finally:
+            ga.graph, ga._user_addresses, ga._draft_events = orig_graph, orig_ua, orig_de
+
+
+def test_s6_a_reply_goes_under_the_newest_message_someone_else_sent():
+    # Regression: the row's source was an older message, from before a
+    # colleague was added; the reply went under it and left her off. The
+    # correspondent's newer message adds her, so the reply moves there,
+    # through the real rule (its other cases: tests/test_reply_anchor.py).
+    import graph_client as gc
+
+    def m(mid, minute, cc=()):
+        return {"id": mid, "isDraft": False, "subject": "Re: the visit",
+                "receivedDateTime": f"2026-03-02T15:{minute:02d}:00Z",
+                "from": {"emailAddress": {"address": "site.host@example.com"}},
+                "toRecipients": [{"emailAddress": {"address": "wren.fairbanks84@example.edu"}}],
+                "ccRecipients": [{"emailAddress": {"address": a}} for a in cc],
+                "parentFolderId": "INBOX-ID"}
+    thread = [m("AAMkOLDER=", 0), m("AAMkNEWEST=", 30, cc=["ines.colleague@example.com"])]
+
+    def graph_get(endpoint, params=None, *a, **k):
+        if endpoint.startswith("/me/mailFolders/"):
+            return {"id": "INBOX-ID" if endpoint.endswith("/inbox") else "OTHER-ID"}
+        if endpoint == "/me/messages":
+            return {"value": thread}
+        mid = endpoint.rsplit("/", 1)[-1]
+        if "$expand" in (params or {}):
+            return {"id": mid, "singleValueExtendedProperties": [
+                {"id": "String 0x1a", "value": "IPM.Note"}]}
+        return next(x for x in thread if x["id"] == mid)
+
+    with tempfile.TemporaryDirectory() as td:
+        ga = _ga(Path(td))
+        made = []
+        orig_graph, orig_ua, orig_de = ga.graph, ga._user_addresses, ga._draft_events
+        orig_get = gc.graph_get
+        gc.graph_get = graph_get
+        ga._user_addresses = lambda: {"wren.fairbanks84@example.edu"}
+        ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: None)
+        ga.graph = types.SimpleNamespace(
+            conversation_latest_sender=lambda cid: "site.host@example.com",
+            reply_anchor=gc.reply_anchor,
+            get_message_full=lambda mid: {"conversationId": "CONV1"},
+            create_draft=lambda **k: made.append(k["reply_to_id"]) or {"id": "AAMkNEW="})
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                ga.cmd_create_reply(_reply_args(message_id="AAMkOLDER="))
+            out = json.loads(buf.getvalue())
+            assert out.get("status") == "reply_draft_created", out
+            assert made == ["AAMkNEWEST="], made
+            assert out["anchor"].startswith("The reply goes under the newer message"), out
+            assert "1 person added since" in out["anchor"], out
+        finally:
+            gc.graph_get = orig_get
             ga.graph, ga._user_addresses, ga._draft_events = orig_graph, orig_ua, orig_de
 
 
@@ -1121,6 +1183,7 @@ def _reply_with_latest(latest_recipients, target_sender="sawyer.lark@example.edu
         ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: None)
         ga.graph = types.SimpleNamespace(
             conversation_latest_sender=lambda cid: "wren.fairbanks84@example.edu",
+            reply_anchor=_stays,
             conversation_latest_message=lambda cid: {
                 "from": "wren.fairbanks84@example.edu", "recipients": latest_recipients},
             get_message_full=lambda mid: {"conversationId": "CONV1",
@@ -1160,6 +1223,7 @@ def test_s6_create_reply_journals_the_rows_it_names():
         ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: recs.append((a, k)))
         ga.graph = types.SimpleNamespace(
             conversation_latest_sender=lambda cid: "site.host@example.com",
+            reply_anchor=_stays,
             get_message_full=lambda mid: {"conversationId": "CONV1"},
             create_draft=lambda **k: {"id": "AAMkNEW="})
         try:
@@ -1181,6 +1245,7 @@ def test_s6_create_reply_force_overrides_guard():
         ga._draft_events = types.SimpleNamespace(record=lambda *a, **k: None)
         ga.graph = types.SimpleNamespace(
             conversation_latest_sender=lambda cid: "wren.fairbanks84@example.edu",
+            reply_anchor=_stays,
             get_message_full=lambda mid: {"conversationId": "CONV1"},
             create_draft=lambda **k: made.append("draft") or {"id": "AAMkNEW="})
         try:
@@ -1225,6 +1290,7 @@ def _dedupe_ga(tmp: Path, drafts: list, *, ea_ids=(), captured=()):
 
     ga.graph = types.SimpleNamespace(
         conversation_latest_sender=lambda cid: "oakley@example.com",
+        reply_anchor=_stays,
         get_message_full=lambda mid: {"conversationId": "CONV1"},
         graph_get=graph_get,
         update_draft=lambda eid, body, ct: seen["updated"].append((eid, body)),

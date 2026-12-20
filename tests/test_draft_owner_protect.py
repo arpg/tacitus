@@ -93,6 +93,9 @@ class FakeGraph:
     def conversation_latest_sender(self, conv):
         return PEER
 
+    def reply_anchor(self, conv, mid, own, sender_only=False):
+        return {"id": ""}                    # nothing newer: the reply stays
+
     def conversation_web_link(self, conv):
         return {"id": MSG_ID, "web_link": "https://mail.example.edu/x", "received": self.newest,
                 "from": PEER}
