@@ -592,16 +592,6 @@ def test_hook_runs_tests_and_evals_without_the_hooks_git_variables():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

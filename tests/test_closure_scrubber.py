@@ -2525,25 +2525,6 @@ def test_named_people_skips_the_user_and_non_names():
 
 
 if __name__ == "__main__":
-    import shutil
-    import tempfile
+    import pytest
 
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    base = Path(tempfile.mkdtemp(prefix="closure-scrubber-tests-"))
-    try:
-        passed = failed = 0
-        for t in tests:
-            sub = base / t.__name__
-            sub.mkdir(parents=True, exist_ok=True)
-            try:
-                _call_test(t, sub)
-                print(f"  ✅ {t.__name__}")
-                passed += 1
-            except Exception as e:
-                print(f"  ❌ {t.__name__}: {e}")
-                traceback.print_exc()
-                failed += 1
-        print(f"\n  {passed} passed, {failed} failed")
-        sys.exit(1 if failed else 0)
-    finally:
-        shutil.rmtree(base, ignore_errors=True)
+    sys.exit(pytest.main([__file__, "-q"]))

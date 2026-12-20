@@ -1,0 +1,1 @@
+- **The macOS and Docker walls run on a pull request that touches their paths.** A change to install, setup, deploy, the Docker files, `run-agent.sh`, a macOS module, the mediator, its gates, the sandbox or the CI workflow now runs both walls without the `full-ci` label, so a failure shows before the merge.

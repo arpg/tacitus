@@ -739,6 +739,14 @@ def _root_units(out: str) -> tuple[set, set]:
     return todo, failed
 
 
+def _root_ran(out: str) -> list:
+    """The titles of the units the run did for real: each `Step i of n: <title>`
+    that a later `<title>: done` line closes."""
+    out = _clean(out)
+    titles = re.findall(r"^Step \d+ of \d+: (.+?)\s*$", out, re.M)
+    return [t for t in titles if re.search(rf"^\s*{re.escape(t)}: done\s*$", out, re.M)]
+
+
 def _root(again: bool):
     def fn(run: Run, step: Step):
         r = run.runner.put(ROOT_DRIVER.encode(), f"~/{WORK}/root-step.exp", mode="700")
@@ -759,11 +767,13 @@ def _root(again: bool):
             extra = todo - set(PERSON_UNITS)
             if extra:
                 return "fail", "the second run ran again: " + ", ".join(sorted(extra)), r, cmd
+        ran = _root_ran(r.out)
+        ran_note = "; ran for real: " + (", ".join(ran) or "nothing")
         if r.rc == 0 and not failed:
-            return "pass", "every root step done" + ("; nothing changed" if again else ""), r, cmd
+            return "pass", "every root step done" + ("; nothing changed" if again else ran_note), r, cmd
         if failed and failed <= set(PERSON_UNITS):
             return "person", (f"stops only at {', '.join(sorted(failed))}"
-                              + ("; nothing else ran or changed" if again else "")), r, cmd
+                              + ("; nothing else ran or changed" if again else ran_note)), r, cmd
         return "fail", f"exit {r.rc}; failed: {', '.join(sorted(failed)) or '?'}", r, cmd
     return fn
 

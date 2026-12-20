@@ -197,14 +197,6 @@ def test_include_deleted_adds_deleted_items_once():
 
 
 if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"  ok   {name}")
-            except Exception:
-                failed += 1
-                print(f"  FAIL {name}")
-                traceback.print_exc()
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

@@ -281,6 +281,13 @@ def test_colored_root_output_is_read_without_its_escapes():
     assert todo == {"bot-login"} and failed == {"bot-login"}
 
 
+def test_the_root_step_names_the_units_that_ran_for_real():
+    out = ("Step 1 of 3: the service account\n  the service account: done\n"
+           "Step 2 of 3: ea-bot's Claude login\n  ea-bot's Claude login: failed (see above)\n"
+           "Step 3 of 3: the cron lines\n  stage-x: done\n  the cron lines: done\n")
+    assert vic._root_ran(out) == ["the service account", "the cron lines"]
+
+
 def test_a_tail_drops_spinner_frames_and_sign_in_links():
     tail = vic._tail("✻\n✽\nhttps://claude.ai/oauth/authorize?abc123\nfailed: bot-login\n")
     assert tail == "<sign-in link>\nfailed: bot-login"
