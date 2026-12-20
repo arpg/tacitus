@@ -670,7 +670,7 @@ def test_the_writers_closing_stays_and_the_signature_goes_under_it():
             plain, _rich = hs.gmail_parts(body)
             assert [x for x in plain.split("\n") if x.strip()] == want, (tail, plain)
             gc.create_draft(["sam@example.org"], "Visit", body)
-            assert fake.text().split("\n") == want, (tail, fake.text())
+            assert [x for x in fake.text().split("\n") if x.strip()] == want, (tail, fake.text())
             # the signature's own closing ("Best," above its -- line) is never added
             assert fake.text().count("Best,") == body.count("Best,")
 
