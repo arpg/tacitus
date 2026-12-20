@@ -60,7 +60,7 @@ def test_every_step_is_complete():
         if s["owner"]:
             assert s["where"], s["id"]
         assert set(s["when"]) <= {"platform", "chat", "chat_platform", "google", "codex",
-                                  "drive", "drafting", "mail"}, s["id"]
+                                  "drive", "drafting", "mail", "outlook"}, s["id"]
     for mode in O.MODES:
         for plat in O.PLATFORMS:
             for kw in OPTIONS:
