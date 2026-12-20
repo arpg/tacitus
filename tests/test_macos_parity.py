@@ -188,3 +188,48 @@ def test_the_secret_file_is_written_from_the_environment_never_an_argument(tmp_p
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == str(tmp_path / "copy")
     assert (tmp_path / "copy").read_text() == "made-up-secret"
+
+
+# ── the cron lines' python3 (#865) ───────────────────────────────────
+
+def _doctor():
+    spec = importlib.util.spec_from_file_location("ea_doctor_parity", ROOT / "scripts" / "ea-doctor.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+BLOCK = "# >>> EA System setup.sh (begin)\n"
+
+
+def test_the_doctor_reads_the_path_cron_gives_the_block():
+    doctor = _doctor()
+    assert doctor._cron_block_path("0 1 * * * mine\n" + BLOCK + "8 * * * 1-5 /opt/x/run-agent.sh m\n") \
+        == "/usr/bin:/bin"
+    text = "PATH=/early\n0 1 * * * mine\n" + BLOCK + "PATH=/made/up/bin:/usr/bin:/bin\n8 * * * * x\nPATH=/late\n"
+    assert doctor._cron_block_path(text) == "/made/up/bin:/usr/bin:/bin"
+
+
+def test_on_a_mac_the_doctor_fails_a_crontab_whose_python3_is_too_old(tmp_path):
+    """On the test Mac cron's PATH found Apple's 3.9 and every python3 line
+    failed; the doctor said nothing. It now resolves python3 on the PATH the
+    block's first job gets and fails below 3.10, with the fix."""
+    doctor = _doctor()
+    old, new = tmp_path / "old", tmp_path / "new"
+    for d in (old, new):
+        d.mkdir()
+        (d / "python3").write_text("#!/bin/sh\n")
+        (d / "python3").chmod(0o755)
+    versions = {str(old / "python3"): (3, 9), str(new / "python3"): (3, 12)}
+    doctor.RESULTS.clear()
+    doctor.check_cron_python(f"PATH={old}\n" + BLOCK + "8 * * * x\n", system="Darwin",
+                             version_of=versions.get)
+    (row,) = doctor.RESULTS
+    assert row["status"] == "FAIL" and "(3.9)" in row["detail"] and "--install-cron" in row["fix"]
+    doctor.RESULTS.clear()
+    doctor.check_cron_python(f"PATH={old}\n" + BLOCK + f"PATH={new}\n8 * * * x\n", system="Darwin",
+                             version_of=versions.get)
+    assert [r["status"] for r in doctor.RESULTS] == ["PASS"]
+    doctor.RESULTS.clear()
+    doctor.check_cron_python(BLOCK + "8 * * * x\n", system="Linux", version_of=versions.get)
+    assert doctor.RESULTS == []

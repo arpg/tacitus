@@ -452,7 +452,7 @@ alerts.post_to_chat(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'], notice=os
 fi
 "$OWNER_IO" rm "$EA_BOT_PLUGIN_STATE/.collect-failed-alerted" 2>/dev/null || true
 
-COLLECT_SIZE=$(stat -c%s "$EA_BOT_COLLECT_OUT" 2>/dev/null || echo 0)
+COLLECT_SIZE=$(stat -c%s "$EA_BOT_COLLECT_OUT" 2>/dev/null || stat -f%z "$EA_BOT_COLLECT_OUT" 2>/dev/null || echo 0)
 log "collect.py produced ${COLLECT_SIZE} bytes of JSON."
 
 # Deterministic short-circuit: if collect.py emitted `"should_post": false`,
@@ -743,7 +743,14 @@ fi
 # event, as when `timeout` cut it off. So the substitution prints both
 # stages' statuses on a last line of its own, which is split off below: the
 # run's status is the model's (124 for a timeout), else the logger's.
-CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
+# macOS ships no `timeout` (every plugin's model run ended 127 there), so
+# a stand-in with the same contract, 124 when the time runs out, bounds it.
+if command -v timeout >/dev/null 2>&1; then
+    BOUNDED=(timeout)
+else
+    BOUNDED=("$PYTHON3" "$SCRIPT_DIR/scripts/run-bounded.py")
+fi
+CLAUDE_OUTPUT=$("${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
     EA_RUN_ID="$PLUGIN_RUN_ID" \

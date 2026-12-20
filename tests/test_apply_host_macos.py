@@ -89,8 +89,11 @@ def _host(tmp_path, chat=None):
         f'python3 -c \'import json, sys; p = sys.argv[1]; d = json.load(open(p)); '
         f'd["mail_mediation"] = {{"enabled": True}}; open(p, "w").write(json.dumps(d))\' '
         f'{bot}/.ea/config/ea-config.json\n')
+    # The block as setup.sh writes it on a Mac: its PATH line first.
     _sh(code / "scripts" / "install" / "setup.sh",
-        f'echo "setup.sh $*" >> {log}\necho "8 * * * 1-5 {live}/run-agent.sh morning-briefing" > {state}/crontab\n')
+        f'echo "setup.sh $*" >> {log}\n'
+        f'printf "%s\\n" "# >>> EA System setup.sh (begin)" "PATH={owner}/.local/share/ea-system/bin:/usr/bin:/bin" '
+        f'"8 * * * 1-5 {live}/run-agent.sh morning-briefing" "# <<< EA System setup.sh (end)" > {state}/crontab\n')
     # The fakes on PATH: macOS's tools, answering for this fake Mac.
     _sh(fake / "uname", "echo Darwin\n")
     _sh(fake / "id", 'case "$1" in -u) echo 0 ;; *) echo 0 ;; esac\n')
@@ -248,6 +251,23 @@ def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):
     assert re.findall(r"^  done   (.+)$", section, re.M) == TITLES, section
     assert "to do" not in section and "  Every step is done." in section
     assert "(--plan: nothing changed)" in r.stdout and len(_logged(log)) == 8
+
+
+def test_a_mac_crontab_without_the_path_line_is_a_step_again(tmp_path):
+    """On the test Mac every python3 cron line failed: cron's PATH found
+    Apple's 3.9. setup.sh's block now starts with a PATH line, and the root
+    step counts a block without it as not done, so an existing Mac gets the
+    lines again from this one command."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    live = tmp_path / "live"
+    (state / "crontab").write_text("# >>> EA System setup.sh (begin)\n"
+                                   f"8 * * * 1-5 {live}/run-agent.sh morning-briefing\n"
+                                   "# <<< EA System setup.sh (end)\n")
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+    assert re.findall(r"^  to do  (the cron lines):", section, re.M) == ["the cron lines"], section
+    assert "  done   the hardened services" in section
 
 
 def test_a_value_not_typed_back_changes_nothing_on_a_mac(tmp_path):
