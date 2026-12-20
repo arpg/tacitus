@@ -374,6 +374,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      - name: Plain directories, as on a new machine
+        # The runner image makes /opt world-writable and gives /opt and /home
+        # a default ACL that names the runner user; every new directory
+        # there inherits it, so the boundary audit rightly finds the
+        # services' tree open. A new machine has neither.
+        run: |
+          sudo setfacl -b /opt && sudo chmod 755 /opt
+          sudo setfacl -k /home
+
       - name: Install check, assistant mode, no accounts
         # The runner is a disposable machine, so the harness runs its own
         # steps on it, the root step included. Its verdict is the job's.
