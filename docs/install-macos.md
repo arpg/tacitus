@@ -59,9 +59,18 @@ act.
 
 2. **Answer setup's questions.** Setup offers a page in your browser or
    asks here, one question at a time: the mode, your name and work
-   address, your time zone, the chat and its address, how Outlook signs
-   in. You should see each answer written to a file, and before each step
-   of yours, the exact line to type.
+   address, your time zone, the chat and its address, your accounts, how
+   Outlook signs in. You should see each answer written to a file, and
+   before each step of yours, the exact line to type.
+
+   - The accounts list offers the accounts this Mac's Mail and Calendar
+     have. To list them, open Mail first, then press "Look in this Mac's
+     Mail and Calendar" (at the terminal: `python3
+     scripts/install/setup_accounts.py --ask-mac`). macOS asks once, on
+     this Mac's screen, whether the app setup runs in (Terminal) may read
+     them; that app keeps the answer (System Settings > Privacy &
+     Security). An iCloud account shows as "Not yet": the assistant does
+     not read mail through the Mac's own Mail yet.
 
    - Keep a second Terminal window open in `~/ea-system` (File, New
      Window, then `cd ~/ea-system`). The steps that need your password go

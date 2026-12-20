@@ -343,10 +343,53 @@ python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1  # reads 
 The token cache is `~/.ea/auth/msal_token_cache.json`. A torn file is
 recovered on load (the client keeps its first JSON object).
 
+## Your accounts
+
+The mail step opens on a list of the accounts this computer already
+knows, and the person ticks theirs instead of saying where their mail is
+or typing an address. `scripts/install/setup_accounts.py` makes the list
+(the terminal, the setup page and `/setup` all read it; run it alone to
+see it). It reads, and changes nothing:
+
+- what an earlier setup recorded, the work address and the Gmail
+  accounts in `user-profile.json`;
+- the sign-ins: the Microsoft account in `auth/msal_token_cache.json`, and
+  each address with a Gmail or Google Calendar token;
+- on Linux, GNOME Online Accounts (Settings > Online Accounts) and
+  Thunderbird's identities; on a Mac, the accounts in Mail and the
+  calendar accounts in Calendar.
+
+On a Mac, macOS asks before a program reads Mail or Calendar. Setup reads
+them only where the permission is already given; "Look in this Mac's Mail
+and Calendar" on the page (`setup_accounts.py --ask-mac` at the terminal)
+lets macOS ask, on the Mac's screen, naming the app setup runs in, which
+then keeps the permission (System Settings > Privacy & Security changes
+it). Mail is never opened by setup: open it first for its accounts.
+
+An Exchange or Microsoft 365 account is Outlook; a Google one is Gmail; a
+work address the computer cannot place is offered both ways. An account
+only the Mac's own Mail and Calendar read (iCloud, another mail server) is
+listed as "This Mac's Mail and Calendar" and cannot be picked until the
+assistant reads mail through them
+([macos-native-accounts.md](macos-native-accounts.md)). Not listed? Add it
+as `kind:address`. A service that is neither: ask in Discussions.
+
+What the picks write:
+
+- **Outlook alone:** the Graph settings, as before the list.
+- **Gmail alone:** the Gmail choice below.
+- **Outlook and Gmail:** with two or more picked, setup asks whose mail
+  is read (`mail-account`). Both copies of the choice
+  (`preprocessor/accounts.py`) name it. The other Google accounts'
+  calendars count toward free time, and their addresses count as yours
+  (`gmail_accounts`). With Gmail's mail and an Outlook account, the
+  calendar view and colleagues' free/busy are Outlook's.
+
 ## Gmail, with no Microsoft account
 
-A person with no Microsoft account answers `gmail` to the first question
-of the mail step (`mail-source`, then `gmail-account`). Setup then asks no
+A person with no Microsoft account picks only a Gmail account in the
+accounts list (an answers file may still say `"mail-source": "gmail"` and
+`gmail-account`). Setup then asks no
 Microsoft question and writes the choice twice: `mail` and `calendar` in
 `~/.ea/config/ea-config.json` (the assistant's own copy) and
 `~/.ea-private/accounts.json` (the copy intake, the ledger sync and the

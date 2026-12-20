@@ -24,7 +24,9 @@ Each question is a dict:
     key        the answer key (docs/install-testing.md lists them)
     label      the terminal prompt; `{other-key}` takes an earlier answer
     web_label  the page's label, when the prompt does not read well there
-    kind       text | secret | yesno | list | int | time | choice
+    kind       text | secret | yesno | list | int | time | choice | accounts
+               (accounts: a list of picks, each "kind:address", offered
+               from the accounts this machine knows, setup_accounts.py)
     default    a list of sources, the first with a value wins:
                ["ex", file, "dotted.path"]  the existing config file
                ["answer", key]              an earlier answer
@@ -37,12 +39,20 @@ Each question is a dict:
     check      email | emails | domains | timezone | url | host | login
     min        the least an `int` takes
     choices    [[value, page text, alias, ...], ...]
+    choices_from  "accounts": the choices are the picks of that answer
+               (pick_choices), made when the question is asked
+    derive     a name in DERIVE: the question is never asked; its value
+               comes from the answers before it (mail-source from the
+               accounts picked), so the writers read it as before
     must       a yes/no that must be yes
     when       a condition, or a list of them that all hold:
                {"key": k, "is": v} | {"key": k, "in": [...]} |
                {"key": k, "not_in": [...]}, or "ctx" in place of "key"
                (a fact of the install, or an answer of an earlier phase
-               the front end has recorded, such as the pack)
+               the front end has recorded, such as the pack); on a list
+               of picks, {"key": k, "has": kind} (a pick of that kind),
+               {"key": k, "mail": kind} (the pick whose mail is read,
+               mail_pick, is of that kind) and {"key": k, "picks_over": n}
     quiet      True: while `when` fails the question is not asked and
                takes its default, so its writer still writes the key
                (the academic questions on another pack); without it a
@@ -212,6 +222,16 @@ def pack_of_address(addr) -> str | None:
         return "general"
 
 
+def accounts_source():
+    """scripts/install/setup_accounts.py, the one list of the accounts this
+    machine knows (the page, the terminal and the /setup skill read it)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.append(here)
+    import setup_accounts
+    return setup_accounts
+
+
 def published_graph_client_id() -> str:
     """The project's published Graph client id (preprocessor/published_apps.py,
     docs/published-oauth-apps.md), "" until the maintainer registers it."""
@@ -247,10 +267,13 @@ def _auth_phase(published: bool) -> dict:
     habit that names one by number still means it, and the registration
     questions follow only them. Without it, the phase offers the
     registration methods alone, as it always has."""
-    # Outlook's questions follow only for mail in Outlook; a person with
-    # no Microsoft account picks Gmail and answers one address instead.
-    outlook = {"key": "mail-source", "is": "outlook"}
-    gmail = {"key": "mail-source", "is": "gmail"}
+    # The accounts list comes first: Outlook's questions follow when an
+    # Outlook account is picked, Gmail's when the mail read is Gmail's. A
+    # person with no Microsoft account picks a Gmail account and is asked
+    # nothing about Microsoft.
+    outlook = {"key": "accounts", "has": "outlook"}
+    gmail = {"key": "accounts", "mail": "gmail"}
+    outlook_mail = {"key": "accounts", "mail": "outlook"}
     registration = [outlook, {"key": "graph-auth-method",
                               "not_in": ["skip", "published"] if published else ["skip"]}]
     secret = [outlook, {"key": "graph-auth-method", "in": ["confidential"]}]
@@ -298,33 +321,42 @@ def _auth_phase(published: bool) -> dict:
     methods = [[row[0], row[1], str(n)] for n, row in enumerate(rows, first)]
     return {
         "id": "auth", "web": True,
-        "header": "Phase 8: Authentication Setup",
-        "title": "Mail and chat",
-        "web_intro": ["  Where your mail is: Outlook (a work or school Microsoft account) or",
-                      "  Gmail, for a person with no Microsoft account.", *web_intro],
+        "header": "Phase 8: Your accounts",
+        "title": "Your accounts",
+        "web_intro": ["  Pick your mail and calendar accounts from the ones this computer",
+                      "  knows, or add one. With an Outlook account, the questions under the",
+                      "  list say how {assistant} signs in to Microsoft.", *web_intro],
         "intro": [
-            "  {assistant} needs access to your email and calendar. This phase",
-            "  walks you through authenticating with each service.\n",
-            "  --- Microsoft Graph API (Outlook) ---\n",
-            "  Choose how {assistant} signs in to Microsoft Graph:",
+            "  {assistant} needs access to your email and calendar. First pick your",
+            "  accounts from the ones this computer knows (or add one); then the",
+            "  questions for each kind of account follow.\n",
+            "  For an Outlook account, {assistant} signs in to Microsoft Graph:",
             *menu,
             "  See docs/AUTHENTICATION.md for how to pick. With no app registration,",
             "  the owner plugin outlook-web-auth can supply the token (skip here, then",
             "  see https://github.com/arpg/tacitus-plugin-outlook-web-auth).\n",
-            "  With no Microsoft account, answer gmail to the first question: the",
-            "  Microsoft questions are then skipped, and Gmail and the same Google",
-            "  account's calendar are read instead.\n",
+            "  With no Microsoft account, pick only a Gmail account: the Microsoft",
+            "  questions are then skipped, and Gmail and the same Google account's",
+            "  calendar are read instead.\n",
         ],
         "questions": [
+            _q("accounts", "Your accounts", "accounts", web_label="Your accounts",
+               note=["\n  Each account you pick is yours: its mail counts as yours, and its",
+                     "  calendar counts toward your free time. One of them holds the mail",
+                     "  {assistant} works on.\n"],
+               default=[["ctx", "account_picks"], _lit(["outlook:"])]),
+            _q("mail-account", "Which account's mail should {assistant} work on",
+               "choice", web_label="The account whose mail {assistant} works on",
+               choices=[], choices_from="accounts",
+               when={"key": "accounts", "picks_over": 1},
+               default=[["ctx", "recorded_mail_pick"]]),
+            # What the questions below and the writers read, from the picks:
+            # where the mail is, and the Gmail account when it is Gmail.
             _q("mail-source", "Where is your mail (outlook or gmail)", "choice",
-               web_label="Where your mail is",
-               choices=[["outlook", "outlook: Outlook or Microsoft 365, with a work or school "
-                                    "Microsoft account", "1"],
-                        ["gmail", "gmail: Gmail, for a person with no Microsoft account", "2"]],
-               default=[["ctx", "recorded_mail_source"], _lit("outlook")]),
-            _q("gmail-account", "Your Gmail address", required=True, check="email",
-               default=[["ctx", "recorded_gmail_account"], _ex(PROFILE_FILE, "email")],
-               when=gmail),
+               choices=[["outlook", "outlook: Outlook or Microsoft 365", "1"],
+                        ["gmail", "gmail: Gmail or Google Workspace", "2"]],
+               derive="mail-kind"),
+            _q("gmail-account", "Your Gmail address", check="email", derive="gmail-address"),
             # A new Gmail install only: one that has signed in keeps what it
             # has, and the published client asks once Google approves the
             # scope (published_apps.gmail_labels_offered).
@@ -347,7 +379,7 @@ def _auth_phase(published: bool) -> dict:
                default=[_lit(True)], when=sign_in, terminal_only=True),
             _q("google-calendar-now", "Set up Google Calendar now?", "yesno",
                note=["\n  --- Google Calendar ---\n"], default=[_lit(True)], terminal_only=True,
-               when=outlook),
+               when=outlook_mail),
             _q("slack-bot-token", "Slack Bot Token (xoxb-..., or 'skip')", "secret",
                web_label="Slack bot token (xoxb-...; empty skips it)",
                note=["\n  --- Slack ---\n",
@@ -920,6 +952,11 @@ WHY = {
                           "match the address in the app registration.",
     "graph-client-secret": "A confidential client proves it is your app with this secret. Setup "
                            "keeps it in a file only you can read.",
+    "accounts": "{assistant} reads mail and calendars only from the accounts you pick, so it must "
+                "know which ones are yours. Pick from the ones this computer knows, so you do not "
+                "type an address or say which service holds it.",
+    "mail-account": "{assistant} works on the mail of one account. The calendars of the others "
+                    "still count toward your free time.",
     "mail-source": "{assistant} reads your mail where it is. Gmail needs only your Google "
                    "sign-in, with no IT group to ask.",
     "gmail-account": "{assistant} reads the inbox and sent mail of this one Gmail account, and the "
@@ -1121,9 +1158,16 @@ def web_phases() -> list[str]:
 
 def questions(pid: str, front: str = "terminal") -> list[dict]:
     """The phase's questions for a front end: the page leaves out the ones
-    only the terminal can act on."""
+    only the terminal can act on. A question never asked (`derive`) is in
+    both lists, for the walk to give it its value; asked_on_page leaves it
+    out."""
     qs = phase(pid)["questions"]
     return [q for q in qs if front == "terminal" or not q.get("terminal_only")]
+
+
+def asked_on_page(pid: str) -> list[dict]:
+    """The questions the page shows and may post for a phase."""
+    return [q for q in questions(pid, "web") if not q.get("derive")]
 
 
 def notice_text(readme: Path = README) -> str:
@@ -1184,7 +1228,65 @@ def holds(cond, values: dict, ctx: dict) -> bool:
         return got in cond["in"]
     if "not_in" in cond:
         return got not in cond["not_in"]
+    if "has" in cond:
+        return any(k == cond["has"] for k, _a in accounts_source().picks_of(got))
+    if "mail" in cond:
+        pick = mail_pick(values)
+        return bool(pick) and pick[0] == cond["mail"]
+    if "picks_over" in cond:
+        return len(accounts_source().picks_of(got)) > cond["picks_over"]
     return True
+
+
+def mail_pick(values: dict):
+    """(kind, address) of the account whose mail is read: the mail-account
+    answer when it is one of the picks, else the first pick."""
+    return accounts_source().mail_pick(values.get("accounts"), values.get("mail-account"))
+
+
+def _derive_mail_kind(values: dict):
+    pick = mail_pick(values)
+    return pick[0] if pick else None
+
+
+def _derive_gmail_address(values: dict):
+    pick = mail_pick(values)
+    return pick[1] if pick and pick[0] == "gmail" else None
+
+
+# The values of the questions never asked, from the answers before them.
+DERIVE = {"mail-kind": _derive_mail_kind, "gmail-address": _derive_gmail_address}
+
+
+def pick_choices(values: dict) -> list[list[str]]:
+    """The picks of the accounts answer as a choice question's rows:
+    [value, page text, its number]."""
+    src = accounts_source()
+    return [[src.pick_text(k, a), f"{src.KINDS[k]['label']}: {a}" if a else src.KINDS[k]["label"],
+             str(n)] for n, (k, a) in enumerate(src.picks_of(values.get("accounts")), 1)]
+
+
+def upgrade_answers(raw: dict, ctx: dict | None = None) -> dict:
+    """An answers mapping that names the mail the way setup asked it before
+    the accounts list (`mail-source`, and `gmail-account` for Gmail), with
+    `accounts` made from it: the Gmail account (else, as before, the one
+    recorded or the work address), or Outlook with no address (its sign-in
+    names the account). A mapping that gives `accounts`, or no
+    `mail-source`, is returned as it is."""
+    if not isinstance(raw, dict) or "accounts" in raw or "mail-source" not in raw:
+        return raw
+    source = str(raw.get("mail-source") or "").strip().lower()
+    out = {k: v for k, v in raw.items() if k not in ("mail-source", "gmail-account")}
+    if source in ("gmail", "2"):
+        ctx = ctx or {}
+        acct = _first([["literal", str(raw.get("gmail-account") or "").strip()],
+                       ["ctx", "recorded_gmail_account"], _ex(PROFILE_FILE, "email")], {}, ctx)
+        out["accounts"] = [f"gmail:{acct}" if acct else "gmail"]
+    elif source in ("outlook", "1", ""):
+        out["accounts"] = ["outlook:"]
+    else:
+        out["accounts"] = [source]
+    return out
 
 
 def applies(q: dict, values: dict, ctx: dict) -> bool:
@@ -1193,7 +1295,10 @@ def applies(q: dict, values: dict, ctx: dict) -> bool:
 
 def shown_as(q: dict, values: dict, ctx: dict) -> dict:
     """The question as this install is asked it: the label of its first
-    variant whose condition holds, else its own."""
+    variant whose condition holds, else its own; a choice made from the
+    picks (`choices_from`) with them as its choices."""
+    if q.get("choices_from"):
+        q = {**q, "choices": pick_choices(values)}
     for v in q.get("variants") or []:
         if holds(v.get("when"), values, ctx):
             return {**q, "label": v["label"], "web_label": v.get("web_label") or v["label"]}
@@ -1246,7 +1351,12 @@ def default_of(q: dict, values: dict, ctx: dict):
     got = _first(q.get("default"), values, ctx)
     if q["kind"] == "yesno":
         return bool(got)
-    if q["kind"] == "list":
+    if q.get("choices_from"):
+        # A default that is not one of the picks gives way to the first pick.
+        rows = pick_choices(values)
+        if rows and (got is None or _choice({"choices": rows}, str(got)) is None):
+            got = rows[0][0]
+    if q["kind"] in ("list", "accounts"):
         if got is None:
             return []
         return [str(i) for i in got] if isinstance(got, list) else [str(got)]
@@ -1291,7 +1401,7 @@ def parse(kind: str, raw, default=None):
         if isinstance(raw, bool):
             return raw
         return str(raw).strip().lower().startswith("y")
-    if kind == "list":
+    if kind in ("list", "accounts"):
         if raw is None:
             return []
         if isinstance(raw, list):
@@ -1316,6 +1426,12 @@ def problem(q: dict, value) -> str | None:
     kind, check = q["kind"], q.get("check")
     if kind == "yesno":
         return MESSAGES["must"] if q.get("must") and value is not True else None
+    if kind == "accounts":
+        if len(value) > MAX_ITEMS:
+            return MESSAGES["items"]
+        if any(_CONTROL.search(item) or len(item) > MAX_TEXT for item in value):
+            return MESSAGES["line"]
+        return accounts_source().picks_problem(value)
     if kind == "list":
         if len(value) > MAX_ITEMS:
             return MESSAGES["items"]
@@ -1382,6 +1498,9 @@ def typed(q: dict, value):
         return int(value)
     if q["kind"] == "choice" and value != "":
         return _choice(q, str(value))
+    if q["kind"] == "accounts":
+        src = accounts_source()
+        return [src.pick_text(k, a) for k, a in src.picks_of(value)]
     return value
 
 
@@ -1402,6 +1521,11 @@ def walk(pid: str, ctx: dict, answer, front: str = "terminal", again=None) -> di
     entries: list[dict] = []
     for q in questions(pid, front):
         if q["key"] in rep:
+            continue
+        if q.get("derive"):
+            got = DERIVE[q["derive"]](values)
+            if got is not None:
+                values[q["key"]] = got
             continue
         if not applies(q, values, ctx):
             if q.get("quiet"):
@@ -1430,13 +1554,14 @@ def resolve(pid: str, raw: dict, ctx: dict, front: str = "web",
     answers file is read: every applicable question takes its key, an
     absent or empty one the default. Every error is kept, by key."""
     errors: dict = {}
+    raw = upgrade_answers(raw, ctx)
 
     def answer(q, default, values):
         key = q["key"]
         if used is not None:
             used.add(key)
         value = parse(q["kind"], raw.get(key), default)
-        if q["kind"] == "list" and not value:
+        if q["kind"] in ("list", "accounts") and not value:
             value = list(default)
         err = problem(q, value)
         if err:
@@ -1475,6 +1600,32 @@ def _web_variants(q: dict, ctx: dict, name: str) -> list[dict]:
     return out
 
 
+def found_accounts(ctx: dict) -> dict:
+    """The accounts this machine knows ({"rows", "mac"}, setup_accounts.found)
+    as the front end put them in ctx; none when it put none."""
+    got = ctx.get("found_accounts")
+    got = got() if callable(got) else got
+    return got if isinstance(got, dict) else {"rows": [], "mac": None}
+
+
+def account_offer(ctx: dict, name: str | None = None) -> dict:
+    """What the page shows with the accounts question: the options (one per
+    address and kind, each with where it was found and whether it can be
+    picked), the kinds an added account can be, and a line about this Mac's
+    Mail and Calendar when they were not read."""
+    src = accounts_source()
+    doc = found_accounts(ctx)
+    mac = doc.get("mac") or {}
+    return {
+        "options": [{**o, "note": named(o["note"], name)} for o in src.options(doc)],
+        "kinds": [{"value": k, "label": v["label"]} for k, v in src.KINDS.items()
+                  if src.pickable(k)],
+        "mac": {"say": mac.get("say", ""), "can_ask": bool(mac.get("can_ask"))}
+        if mac.get("say") else None,
+        "more": f"Not listed? Add it below. Something else? Ask in {src.DISCUSSIONS}.",
+    }
+
+
 def describe(ctx: dict) -> list[dict]:
     """The page's phases: each web phase with the questions this install
     asks (a question that depends on the profile or the chat platform is
@@ -1488,7 +1639,7 @@ def describe(ctx: dict) -> list[dict]:
         if not ph.get("web"):
             continue
         qs = []
-        for q in questions(ph["id"], "web"):
+        for q in asked_on_page(ph["id"]):
             conds = q.get("when") or []
             conds = conds if isinstance(conds, list) else [conds]
             if not all(holds(c, {}, ctx) for c in conds if "ctx" in c):
@@ -1509,6 +1660,10 @@ def describe(ctx: dict) -> list[dict]:
                 row["variants"] = variants
             if q["kind"] == "choice":
                 row["choices"] = [{"value": r[0], "label": named(r[1], name)} for r in q["choices"]]
+            if q.get("choices_from"):
+                row["choices_from"] = q["choices_from"]
+            if q["kind"] == "accounts":
+                row.update(account_offer(ctx, name))
             if q["kind"] == "int":
                 row["min"] = q.get("min", 0)
             if q.get("must"):
@@ -1535,7 +1690,7 @@ def current(ctx: dict) -> dict:
     default (the `--update` view). A secret is never sent back."""
     values: dict = {}
     for pid in web_phases():
-        for q in questions(pid, "web"):
+        for q in asked_on_page(pid):
             got = default_of(q, values, ctx)
             if q["kind"] == "secret":
                 got = ""
