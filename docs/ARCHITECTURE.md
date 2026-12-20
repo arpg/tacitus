@@ -4531,7 +4531,12 @@ process) reads the owner's own messages in that conversation from the
 chat and runs `ledger.py check-claims`: words found close the row on them
 (`user_stated`, its mail archived), words not found leave the proposal
 for his tap, with a line in the thread and an `update` event that says
-why. A lane with no message of his (a cron lane, a plugin run, a shell)
+why. His own messages are the words he typed: never a tap's fixed text,
+a pasted block or a file's name. In shadow mode a web message reaches the
+primary as the bot's post, so it counts only through the bot's
+owner-private note of what he typed (`owner_staged.typed_of`,
+`noted_only`); a message whose note is gone gives no words. A lane with
+no message of his (a cron lane, a plugin run, a shell)
 only proposes. `reject --user-said` from a lane is checked the same way;
 without his words a lane cannot reject, and `proposals --mark-carded`,
 `confirm` and `hold` are the owner's alone. `--user-rule` takes the id of
