@@ -106,16 +106,17 @@ def drop_base(ea_dir: Path | None = None) -> Path:
 
 
 @contextmanager
-def drop_folder():
+def drop_folder(ea_dir: Path | None = None):
     """A folder of this read's own under READ_DROP (2770), removed when
-    the read ends, whatever the outcome."""
+    the read ends, whatever the outcome. It gets its mode as it is made,
+    and a failure to make it raises OSError with no folder left."""
     import resident_io
-    drop = drop_base() / uuid.uuid4().hex
+    drop = drop_base(ea_dir) / uuid.uuid4().hex
     try:
         # The mediator writes the file here as the owner, a member of the
-        # group, and refuses a path it cannot look into on every Python
-        # (mail_mediation.path_place), so the group may enter. Others
-        # still get nothing.
+        # group, so the folder is group-readable and group-writable: the
+        # path check refuses a path it cannot look into, on every Python
+        # (mail_mediation.path_place). Others get nothing.
         if not resident_io.make_dir(drop, DROP_MODE):
             raise OSError(f"could not make {drop.name} under {READ_DROP}")
         yield drop

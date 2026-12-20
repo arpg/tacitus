@@ -245,6 +245,27 @@ def new_text_end(text: str) -> int:
     return cut
 
 
+def _without_trailing_head(text: str) -> str:
+    """`text` without a quoted-thread head that ends it (header lines, an
+    attribution line), which Save keeps from the draft. Only a head that
+    runs to the end of the text is cut: header lines are a short run with
+    no blank line in it, an attribution line is the last line; a line of
+    the owner's own that starts like one, with text after it, stays."""
+    rows = text.split("\n")
+    for i in range(1, len(rows)):
+        tail = "\n".join(rows[i:])
+        m = _QUOTE_HEAD_RE.match(tail)
+        if not m:
+            continue
+        if tail.lstrip()[:3].lower() == "on ":
+            ends = not tail[m.end():].strip()
+        else:
+            ends = len(rows) - i <= 12 and not any(not r.strip() for r in rows[i:])
+        if ends:
+            return "\n".join(rows[:i]).rstrip()
+    return text
+
+
 def editable_text(text: str) -> str:
     """A draft's text as the owner edits it in a Send card
     (chatbot/draft_edit.py): without the signature, which Save adds back.
@@ -253,13 +274,14 @@ def editable_text(text: str) -> str:
     attribution line), which Save keeps from the draft, that is left out
     too, so it is not saved a second time. Anything else under it (a
     forwarded message, a line the owner added in his mail app) stays. With
-    no signature, or none in the text, `text` exactly."""
+    no signature, or none in the text, only a quote head that ends the text
+    is cut; any other text stays exactly."""
     sig = lines()
     if not sig:
-        return text
+        return _without_trailing_head(text)
     at = _block_at(text, sig, last=False)
     if at is None:
-        return text
+        return _without_trailing_head(text)
     rows = text.split("\n")
     head = "\n".join(rows[:at[0]]).rstrip()
     tail = "\n".join(rows[at[1]:]).strip("\n")

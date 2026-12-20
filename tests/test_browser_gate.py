@@ -187,11 +187,10 @@ def test_a_tool_that_never_loads_says_nothing_was_entered_not_status_unknown(tmp
     assert got["submitted"] is None and "started" not in got
 
 
-
-
 def test_the_resident_browser_tools_run_on_the_residents_venv():
-    # poll_filler and web_browser ran on /usr/bin/python3 (3.9, no requests)
-    # where the deployed tree has no .venv of its own (2026-12-15).
+    # poll_filler and web_browser run on the resident's venv, since the
+    # system python3 lacks requests and the deployed tree has no .venv of
+    # its own.
     import inspect
     import mail_mediator as M
     src = inspect.getsource(M)
