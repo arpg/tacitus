@@ -964,7 +964,7 @@ def _send(lines: list[str], *, told: bool) -> bool:
             from preprocessor import chat_notify
         key = "ea-assistant" if told else chat_notify.health_channel_key()
         return bool(chat_notify.post(key, "\n".join(lines), diagnostic=not told,
-                                     **({} if told else {"light": "closure-signals"})))
+                                     light="" if told else "closure-signals"))
     except Exception as e:
         print(f"closure_policy: the {'owner' if told else 'health'} post failed: {e}", file=sys.stderr)
         return False
