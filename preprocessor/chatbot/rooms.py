@@ -1,8 +1,8 @@
 """Project rooms (docs/webchat.md, Rooms): opening a project's or a
 session's room, one at a time, with its intro and the pointer back; the
 picker when the project is not known and its three buttons; Google
-sign-in links; the staged room opens and project renames, and the rooms
-for new projects.
+sign-in links and the Outlook sign-in card; the staged room opens and
+project renames, and the rooms for new projects.
 
 Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
@@ -10,13 +10,16 @@ import dataclasses
 import json
 import logging
 import re
+import sys
 import threading
+from pathlib import Path
 from preprocessor import brand as _brand, chat as _chat, owner_rooms as _owner_rooms
 from preprocessor.chatbot import app
 from preprocessor.chatbot.turns import _active_lock, _active_threads
 from preprocessor.chatbot.cards import _post_card, _room_picker_card
 from preprocessor.chatbot.replies import _home_rooms_changed, _home_rooms_not_now
-from preprocessor.chatbot.send import _verify_button_user
+from preprocessor.chatbot.send import _card_value, _reject_if_stale_confirmation, _verify_button_user
+from preprocessor.chatbot.send_cards import _deliver_confirmation
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
 from preprocessor.chatbot.bot_commands import _dashboard_project_url
 from preprocessor.chatbot.home_desk import _journal_room_note, _publish_home
@@ -699,6 +702,211 @@ def _handle_google_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: s
         with _active_lock:
             _active_threads.discard(msg_ts)
     return True
+
+
+# ── Outlook signs in again from the chat (preprocessor/outlook_signin.py) ──
+# `connect Outlook` (the owner's message, or the status light's Sign in
+# again) posts a :lock: card and starts nothing. Only the owner's tap on
+# its Sign in button starts the sign-in, through a one-time token minted at
+# the tap (graph_actions.py request-confirm, as the Send button's is). The
+# link takes the card's place and leaves it when the sign-in ends or the
+# link expires; the pasted address finishes it here, with no model call.
+# Each step runs outlook_signin.py as this process, the owner, with its
+# request on stdin.
+
+_PREPROCESSOR = Path(__file__).resolve().parents[1]
+OUTLOOK_SIGNIN_FAILED = ":x: The Outlook sign-in failed on this machine. Try again in a minute."
+# The card's line once its sign-in ended (the reply to the pasted address
+# says the rest).
+OUTLOOK_SIGNED_IN = ":white_check_mark: Outlook is signed in again."
+OUTLOOK_NOT_SIGNED_IN = ":x: This sign-in link was used, and the sign-in did not finish."
+
+
+def _outlook_signin_mod():
+    """preprocessor/outlook_signin.py, or None when it cannot load (then the
+    command and a pasted address go on as text)."""
+    try:
+        from preprocessor import outlook_signin
+        return outlook_signin
+    except Exception as e:
+        log.warning(f"outlook sign-in unavailable: {e}")
+        return None
+
+
+def _run_outlook_signin(verb: str, request: str = "") -> dict:
+    """One step of outlook_signin.py (check, begin, finish), run as this
+    process, the owner, with its request on stdin and never on the command
+    line: its one JSON answer. The log keeps the exit status, never the
+    output."""
+    import subprocess as sp
+    try:
+        p = sp.run([sys.executable, str(_PREPROCESSOR / "outlook_signin.py"), verb],
+                   input=request, capture_output=True, text=True, timeout=90,
+                   cwd=str(_PREPROCESSOR.parent))
+    except Exception as e:
+        log.error(f"outlook sign-in {verb}: {type(e).__name__}")
+        return {"status": "error", "text": OUTLOOK_SIGNIN_FAILED}
+    for line in reversed((p.stdout or "").splitlines()):
+        try:
+            out = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(out, dict) and out.get("status"):
+            return out
+    log.error(f"outlook sign-in {verb}: no answer (exit {p.returncode})")
+    return {"status": "error", "text": OUTLOOK_SIGNIN_FAILED}
+
+
+def _mint_outlook_token(nonce: str) -> str:
+    """The tap's one-time token, bound to the card's nonce
+    (graph_actions.py request-confirm). Only this click path mints one: the
+    model's lanes cannot run request-confirm (mail_mediation.GATED,
+    scripts/disallowed-tools.txt)."""
+    import subprocess as sp
+    p = sp.run([sys.executable, str(_PREPROCESSOR / "graph_actions.py"), "request-confirm",
+                "--action", "outlook_sign_in", f"--message-id={nonce}",
+                "--description", "The owner tapped Sign in on the Outlook sign-in card"],
+               capture_output=True, text=True, timeout=30, cwd=str(_PREPROCESSOR.parent))
+    return json.loads(p.stdout)["token"]
+
+
+def _post_outlook_signin_card(channel: str, thread_ts: str | None) -> bool:
+    """The :lock: card for `connect Outlook`, where :lock: cards go
+    (_deliver_confirmation: the conversation on the web chat, the owner's
+    DM on Slack), or the line that says why there is none. True when the
+    card went out."""
+    osi = _outlook_signin_mod()
+    ok, why = osi.available()
+    checked = _run_outlook_signin("check") if ok else {"status": "error", "text": why}
+    if checked.get("status") != "ok":
+        FRONTEND.post(channel=channel, thread_ts=thread_ts or None,
+                      text=checked.get("text") or OUTLOOK_SIGNIN_FAILED)
+        return False
+    nonce = osi.new_card()
+    value = {"nonce": nonce, "thread_ts": thread_ts or "", "ea_channel": channel}
+    card = _chat.ConfirmationCard(
+        kind="signin", title=":lock: *Sign in to Outlook again*",
+        lines=osi.card_lines(str(checked.get("account") or "")),
+        actions=[_chat.CardAction("outlook_signin_start", "Sign in", value, "primary", "sign in"),
+                 _chat.CardAction("outlook_signin_cancel", "Cancel", value, "danger", "cancel")],
+        block_id=f"outlook_signin_{nonce}", fallback_text="Sign in to Outlook again",
+        thread_ts=thread_ts or "", ea_channel=channel, no_default=True)
+    where, _ts = _deliver_confirmation(channel, thread_ts, card, "The Outlook sign-in card", "signin")
+    log.info("outlook sign-in: card posted" if where else "outlook sign-in: no place for the card")
+    return bool(where)
+
+
+def _handle_outlook_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
+    """`connect Outlook` posts the sign-in card; a pasted Outlook sign-in
+    address finishes the sign-in its card's tap began (outlook_signin.py
+    finish), owner side, with no model call, so the code in the address
+    reaches no model. True when the message was one of the two."""
+    osi = _outlook_signin_mod()
+    if osi is None:
+        return False
+    pasted = osi.owns_redirect(user_msg)
+    if not pasted and not osi.parse_command(user_msg):
+        return False
+    try:
+        if pasted:
+            res = _run_outlook_signin("finish", user_msg)
+            card = res.get("card") or {}
+            if card.get("channel") and card.get("id"):
+                try:
+                    _replace_buttons_with_status(
+                        card["channel"], card["id"],
+                        OUTLOOK_SIGNED_IN if res.get("status") == "ok" else OUTLOOK_NOT_SIGNED_IN)
+                except Exception as e:
+                    log.warning(f"outlook sign-in: the card's line was not updated: {e}")
+            FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                          text=res.get("text") or OUTLOOK_SIGNIN_FAILED)
+            log.info(f"outlook sign-in: finished, {res.get('status')}")
+            _swap_reaction(channel, msg_ts, "eyes",
+                           "white_check_mark" if res.get("status") == "ok" else "x")
+        else:
+            ok = _post_outlook_signin_card(channel, thread_ts)
+            _swap_reaction(channel, msg_ts, "eyes", "white_check_mark" if ok else "x")
+    except Exception as e:
+        log.error(f"outlook sign-in failed: {type(e).__name__}")
+        FRONTEND.post(channel=channel, thread_ts=thread_ts, text=OUTLOOK_SIGNIN_FAILED)
+        _swap_reaction(channel, msg_ts, "eyes", "x")
+    finally:
+        with _active_lock:
+            _active_threads.discard(msg_ts)
+    return True
+
+
+@app.action("outlook_signin_start")
+def on_outlook_signin_start(ev: "_chat.ActionEvent"):
+    """The owner's tap on Sign in: the one way an Outlook sign-in starts.
+    Refused for anyone but the owner, for a reaction or a typed code (a
+    tap only), for a stale card, and for a card tapped already."""
+    if not _verify_button_user(ev):
+        log.warning(f"outlook sign-in: a tap by {ev.user_id} was refused: not the owner")
+        return
+    if ev.source != "button":
+        log.info(f"outlook sign-in: a {ev.source} on the card starts nothing; only a tap does")
+        return
+    if _reject_if_stale_confirmation(ev, "sign-in"):
+        return
+    osi = _outlook_signin_mod()
+    nonce = str(_card_value(ev).get("nonce") or "")
+    got = osi.claim_card(nonce) if osi is not None else "unknown"
+    if got == "used":
+        # The first tap's line (its link) stays on the card.
+        log.info("outlook sign-in: a second tap on one card; nothing more started")
+        return
+    if got != "ok":
+        _replace_buttons_with_status(ev.card.channel, ev.card.id, {
+            "cancelled": ":no_entry_sign: This card was cancelled. Say `connect Outlook` for a new one.",
+            "expired": ":hourglass: This card is too old. Say `connect Outlook` for a new one.",
+        }.get(got, ":x: I have no record of this card, so no sign-in started. Say "
+                   "`connect Outlook` for a new one."))
+        return
+    _replace_buttons_with_status(ev.card.channel, ev.card.id,
+                                 ":hourglass_flowing_sand: Asking Microsoft for your sign-in link...")
+    threading.Thread(target=_begin_outlook_signin, args=(ev.card.channel, ev.card.id, nonce),
+                     daemon=True).start()
+
+
+def _begin_outlook_signin(card_channel: str, card_id: str, nonce: str) -> None:
+    """Mint the tap's token and run `begin` with it: the link, or why not,
+    takes the card's place. A link nobody used leaves the card when it
+    expires (_expire_outlook_link)."""
+    osi = _outlook_signin_mod()
+    try:
+        token = _mint_outlook_token(nonce)
+    except Exception as e:
+        log.error(f"outlook sign-in: the tap's token was not minted: {type(e).__name__}")
+        _replace_buttons_with_status(card_channel, card_id, OUTLOOK_SIGNIN_FAILED)
+        return
+    res = _run_outlook_signin("begin", json.dumps(
+        {"token": token, "nonce": nonce, "card": {"channel": card_channel, "id": card_id}}))
+    _replace_buttons_with_status(card_channel, card_id, res.get("text") or OUTLOOK_SIGNIN_FAILED)
+    log.info(f"outlook sign-in: {res.get('status')}")
+    if res.get("status") == "link" and res.get("state") and osi is not None:
+        timer = threading.Timer(osi.LINK_TTL_S + 5, _expire_outlook_link,
+                                args=(card_channel, card_id, str(res["state"])))
+        timer.daemon = True
+        timer.start()
+
+
+def _expire_outlook_link(card_channel: str, card_id: str, state: str) -> None:
+    """The link's time is up: a link no address came back for is dropped
+    and leaves the card. One that finished already left it."""
+    osi = _outlook_signin_mod()
+    if osi is not None and osi.drop_link(state):
+        _replace_buttons_with_status(card_channel, card_id, osi.expired_text())
+
+
+@app.action("outlook_signin_cancel")
+def on_outlook_signin_cancel(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev):
+        return
+    osi = _outlook_signin_mod()
+    if osi is not None and osi.drop_card(str(_card_value(ev).get("nonce") or "")) == "ok":
+        _replace_buttons_with_status(ev.card.channel, ev.card.id,
+                                     ":no_entry_sign: No sign-in started. Outlook stays as it was.")
 
 
 def _open_channel_action(channel: str, thread_ts: str | None, act: dict) -> None:

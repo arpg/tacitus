@@ -1,0 +1,603 @@
+#!/usr/bin/env python3
+"""Outlook signs in again from the chat: a card the owner taps, a link the
+owner opens on a phone, and the address the browser lands on, pasted back.
+
+Why it exists. The person an install serves may have no terminal. When the
+Outlook sign-in can no longer renew, `python3 preprocessor/graph_client.py`
+at Tacitus's computer was the only way back. Google's sign-ins come from
+the chat already (google_signin.py); this is Outlook's, on the same
+pattern: Microsoft's authorization-code flow with PKCE on the loopback
+redirect the app registers. A phone cannot reach that address, so the
+browser shows a page that does not load, with the one-time code in its
+address. The owner pastes the address into the chat, and the bot trades
+the code with the PKCE verifier it kept owner-private.
+
+Who may start one (docs/SECURITY.md, Gated actions). Only the owner's tap
+on the bot's own :lock: card, by the confirmation the Send buttons use:
+
+    `connect Outlook`   the owner's own message (or the status light's
+                        "Sign in again", which says it) asks for the card;
+                        it starts nothing
+    the tap on Sign in  the bot checks the clicker is the owner, claims the
+                        card once (claim_card), mints a one-time token at
+                        that moment (graph_actions.py request-confirm,
+                        action `outlook_sign_in`, bound to the card's
+                        nonce) and runs `begin` with it on stdin
+    begin               consumes the token and the claimed card, reads the
+                        account the owner's MSAL cache already holds and
+                        asks Microsoft for the link (login_hint that
+                        account); the flow, its verifier and its nonce wait
+                        owner-private for LINK_TTL_S
+    the pasted address  `finish` trades the code into a copy of the cache
+                        and saves it, with graph_client's owner checks,
+                        only when the account that signed in is the one the
+                        cache held; then it records the time and an audit
+                        line
+
+So no text starts a sign-in: a message asks for a card, and an address
+completes only a link the owner's tap began, for a state whose verifier
+lies in the owner-private directory. There is no staged file for it (the
+resident's space never asks for one), the mail mediator has no verb of
+it, the model lanes' deny list names this file, and every step refuses a
+process that is not the owner's (owner_trust.is_owner_process). A code
+from a sign-in as another account, or for a link someone else opened, is
+refused and saves nothing.
+
+Where it does not apply, the reply says what does:
+  - the Graph gate holds the sign-in (graph_gate_client.on()): the gate's
+    own step on the computer (docs/SECURITY.md, The Graph gate);
+  - the owner's cache holds no account yet: the first sign-in is done at
+    the computer, so there is an account to bind the chat sign-in to.
+
+What never leaves the owner's side: the token and the cache (written by
+graph_client._write_cache_file with the owner checks), the PKCE verifier
+and the nonce (owner-private, 0600), and the code (on stdin, never on a
+command line or in a log). The audit log (`outlook-signin.log` in the
+owner's log folder) has the time, the step and whether the account was
+the expected one.
+
+Usage (the bot runs these as the owner; the request comes on stdin):
+    python3 preprocessor/outlook_signin.py check
+    python3 preprocessor/outlook_signin.py begin   < {"token": ..., "nonce": ..., "card": {...}}
+    python3 preprocessor/outlook_signin.py finish  < the pasted text
+Each prints one JSON object: {"status": ..., "text": <the chat line>, ...}.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import json
+import os
+import re
+import secrets
+import sys
+import time
+import warnings
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+try:
+    import brand as _brand
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.outlook_signin
+    from preprocessor import brand as _brand
+    from preprocessor import owner_trust as _owner_trust
+
+# How long a link's flow waits for its pasted address. Microsoft's code
+# lives about ten minutes after the owner approves.
+LINK_TTL_S = 15 * 60
+# How long a posted card takes its one tap.
+CARD_TTL_S = 24 * 3600
+# The one-time token's action (graph_actions.py request-confirm).
+TOKEN_ACTION = "outlook_sign_in"
+SUBDIR = "outlook-signin"
+CARDS_FILE = "cards.json"
+SIGNED_IN_FILE = "signed-in.json"
+AUDIT_LOG = "outlook-signin.log"
+STATE_PREFIX = "outlook-"
+GATE_STEP = "sudo bash deploy/enable-graph-gate.sh --sign-in"
+FIRST_STEP = "python3 preprocessor/graph_client.py"
+
+# The owner's command: "connect Outlook", "reconnect my Outlook", "sign in
+# to Outlook again".
+COMMAND_RE = re.compile(
+    r"^\s*(?:(?:re)?connect\s+(?:my\s+)?outlook|sign\s+in\s+(?:to\s+)?(?:my\s+)?outlook)"
+    r"(?:\s+again)?\s*[.!]?\s*$", re.I)
+_NONCE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{15,63}")
+_STATE_RE = re.compile(re.escape(STATE_PREFIX) + r"[A-Za-z0-9_-]{20,64}")
+# A pasted loopback address: any port, either loopback spelling, the query
+# up to the first space or bracket (Slack wraps a link in <...|...>).
+_REDIRECT_RE = re.compile(r"https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:/[^\s?<>|\"']*)?\?"
+                          r"[^\s<>|\"']+", re.I)
+
+# The identity provider's HTTP client for MSAL: None is MSAL's own. Only
+# code in this process sets it (the tests' fake endpoint); nothing read
+# from a file or the environment does.
+_HTTP_CLIENT = None
+
+
+def _product() -> str:
+    return _brand.product()
+
+
+def _again() -> str:
+    return "Say `connect Outlook` for a new one."
+
+
+class Refused(Exception):
+    """A step that cannot go on; `text` is the chat line."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.text = text
+
+
+# ── what a message is ────────────────────────────────────────────────
+
+def parse_command(text: str) -> bool:
+    """Whether `text` is the owner's `connect Outlook`."""
+    return bool(COMMAND_RE.match(text or ""))
+
+
+def find_redirect(text: str) -> dict | None:
+    """The query of the first loopback address in `text` that carries an
+    Outlook state, as {name: first value}; None when there is none. Slack
+    sends `&` as `&amp;`, so the text is unescaped first."""
+    for m in _REDIRECT_RE.finditer(html.unescape(text or "")):
+        q = {k: v[0] for k, v in parse_qs(urlsplit(m.group(0)).query).items() if v}
+        if str(q.get("state") or "").startswith(STATE_PREFIX):
+            return q
+    return None
+
+
+def owns_redirect(text: str) -> bool:
+    """A pasted address this module answers: its state is one of the
+    links it makes (live or not; finish says which)."""
+    return find_redirect(text) is not None
+
+
+# ── where it keeps things (all owner-private) ────────────────────────
+
+def _base(private: Path | None = None) -> Path:
+    return Path(private or _owner_trust.private_dir()) / SUBDIR
+
+
+def _dir() -> Path:
+    """The owner-private folder, made 0700 when missing (in the private
+    directory the install made); refused when it fails the owner checks."""
+    d = _base()
+    d.mkdir(mode=0o700, exist_ok=True)
+    _owner_trust.check_owner_dir(d)
+    return d
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(_owner_trust.read_owner_file(path))
+    except (FileNotFoundError, ValueError, OSError, _owner_trust.OwnerTrustError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def audit(event: str, **fields) -> None:
+    """One line in the owner's audit log: the time, the step and plain
+    facts. Never a code, a link or a token."""
+    try:
+        try:
+            from log_paths import owner_log
+        except ModuleNotFoundError:
+            from preprocessor.log_paths import owner_log
+        line = json.dumps({"at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                           "event": event, **fields}, sort_keys=True)
+        fd = os.open(owner_log(AUDIT_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW,
+                     0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception as e:  # noqa: BLE001 - the step's own answer stands
+        print(f"outlook_signin: audit line not written: {type(e).__name__}", file=sys.stderr)
+
+
+# ── the card's one tap ───────────────────────────────────────────────
+
+def _cards_update(fn) -> None:
+    def change(old: str) -> str:
+        try:
+            cards = json.loads(old or "{}")
+        except ValueError:
+            cards = {}
+        cards = cards if isinstance(cards, dict) else {}
+        now = time.time()
+        cards = {k: v for k, v in cards.items()
+                 if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
+                 and now - v["at"] < 2 * CARD_TTL_S}
+        fn(cards, now)
+        return json.dumps(cards, indent=1)
+    _owner_trust.update_owner_file(_dir() / CARDS_FILE, change)
+
+
+def new_card() -> str:
+    """A nonce for one new card, recorded live. Never starts with '-', so
+    no command line reads it as a flag."""
+    nonce = secrets.token_urlsafe(18)
+    while not _NONCE_RE.fullmatch(nonce):
+        nonce = secrets.token_urlsafe(18)
+    _cards_update(lambda cards, now: cards.__setitem__(nonce, {"state": "live", "at": now}))
+    return nonce
+
+
+def _move(nonce: str, want: str, to: str) -> str:
+    """Move the card from `want` to `to` under the lock. Returns "ok", or
+    why not: "used", "cancelled", "expired", "unknown"."""
+    out = ["unknown"]
+
+    def fn(cards, now):
+        row = cards.get(nonce) if _NONCE_RE.fullmatch(nonce or "") else None
+        if not row:
+            return
+        if now - row["at"] > CARD_TTL_S:
+            out[0] = "expired"
+        elif row.get("state") == want:
+            row.update(state=to, changed=now)
+            out[0] = "ok"
+        else:
+            out[0] = "cancelled" if row.get("state") == "cancelled" else "used"
+    _cards_update(fn)
+    return out[0]
+
+
+def claim_card(nonce: str) -> str:
+    """The tap's claim: "ok" once for a live card younger than CARD_TTL_S,
+    else why not. A second tap, a redelivered one or one after a restart
+    finds the card claimed."""
+    return _move(nonce, "live", "claimed")
+
+
+def drop_card(nonce: str) -> str:
+    """Cancel: "ok" when the card was still live."""
+    return _move(nonce, "live", "cancelled")
+
+
+# ── the light and the sentinel ───────────────────────────────────────
+
+def gate_on() -> bool:
+    try:
+        import graph_gate_client as gate
+    except ModuleNotFoundError:
+        from preprocessor import graph_gate_client as gate
+    return gate.on()
+
+
+def _gate_line() -> str:
+    return (f"On this computer the Graph gate holds the Outlook sign-in, so it is renewed on the "
+            f"computer: `{GATE_STEP}` (docs/SECURITY.md, The Graph gate). If someone set "
+            f"{_product()} up for you, ask them.")
+
+
+def available() -> tuple[bool, str]:
+    """(whether this install signs in to Outlook again from the chat, the
+    chat line when it does not). Cheap: no cache is read."""
+    if gate_on():
+        return False, ":information_source: " + _gate_line()
+    return True, ""
+
+
+def signed_in_at(private: Path | None = None) -> float | None:
+    """When the last chat sign-in saved its account, from the owner-private
+    record; None when there is none or it fails the owner checks."""
+    rec = _read_json(_base(private) / SIGNED_IN_FILE)
+    try:
+        at = float((rec or {}).get("at") or 0)
+    except (TypeError, ValueError):
+        return None
+    return at if at > 0 else None
+
+
+# ── the steps (owner processes only) ─────────────────────────────────
+
+def _require_owner() -> None:
+    if not _owner_trust.is_owner_process():
+        raise Refused(":x: Only the bot, as the owner, signs in to Outlook from the chat. "
+                      "Nothing was started.")
+
+
+def _graph():
+    try:
+        import graph_client as gc
+    except ModuleNotFoundError:
+        from preprocessor import graph_client as gc
+    return gc
+
+
+def _app(gc, cache):
+    extra = {"http_client": _HTTP_CLIENT} if _HTTP_CLIENT is not None else {}
+    return gc._build_app(gc.WELL_KNOWN_CLIENTS[0][1], cache=cache, **extra)
+
+
+def _redirect_uri(gc) -> str:
+    """The redirect the app registers: GRAPH_REDIRECT_URI (the Web
+    platform) for a confidential client, else http://localhost:<port>,
+    whose port Entra ignores for a public client."""
+    return gc.GRAPH_REDIRECT_URI if gc._use_confidential() else gc._published_redirect_uri()
+
+
+def _expected(cache) -> dict:
+    """The account the owner's cache holds, the first as graph_client's
+    silent sign-in takes it: the one a chat sign-in must be. Read from the
+    cache itself, with no call to Microsoft."""
+    import msal
+    lookup = getattr(cache, "search", None) or cache.find  # find: msal before search
+    accounts = [a for a in lookup(msal.TokenCache.CredentialType.ACCOUNT)
+                if isinstance(a, dict) and a.get("home_account_id")]
+    if not accounts:
+        raise Refused(f":information_source: {_product()} has no Outlook sign-in to renew yet. The "
+                      f"first one is done on its computer: `{FIRST_STEP}` (docs/AUTHENTICATION.md). "
+                      f"If someone set {_product()} up for you, ask them.")
+    a = accounts[0]
+    return {"home_account_id": str(a["home_account_id"]), "username": str(a.get("username") or "")}
+
+
+def check() -> dict:
+    """Whether a card can lead anywhere, and the account it signs in."""
+    _require_owner()
+    ok, why = available()
+    if not ok:
+        raise Refused(why)
+    return {"status": "ok", "account": _expected(_graph()._load_cache())["username"]}
+
+
+def _consume_token(token: str, nonce: str) -> bool:
+    try:
+        import graph_actions as ga
+    except ModuleNotFoundError:
+        from preprocessor import graph_actions as ga
+    try:
+        return ga._validate_and_consume_token(token, TOKEN_ACTION, nonce) is not None
+    except Exception:  # noqa: BLE001 - a store that cannot be read confirms nothing
+        return False
+
+
+def card_lines(account: str) -> list[str]:
+    """What the :lock: card says above Sign in and Cancel."""
+    return [f"This renews the Outlook sign-in that {_product()} uses to read your mail and "
+            "write drafts.",
+            f"Tap Sign in, and a Microsoft link takes this card's place. Sign in there as "
+            f"{account}; a sign-in as another account is refused.",
+            "Nothing starts until you tap Sign in."]
+
+
+def link_text(account: str, url: str) -> str:
+    """The card's line once the tap began the sign-in: the link and two
+    steps. The bot replaces it when the sign-in ends or the link expires."""
+    return "\n".join([
+        f":key: *Sign in to Outlook as {account}*",
+        f"1. Open this link and sign in as {account}: {url}",
+        "2. Your browser then opens a page that does not load. That is expected. Copy the whole "
+        "address from the address bar and paste it in this chat.",
+        f"The link works once, for {LINK_TTL_S // 60} minutes. A sign-in as another account is "
+        "refused.",
+    ])
+
+
+def expired_text() -> str:
+    return (f":hourglass: This Outlook sign-in link expired, and nothing changed. "
+            f"{_again()}")
+
+
+def begin(request: dict) -> dict:
+    """After the owner's tap: take the tap's token and the claimed card,
+    then ask Microsoft for the link. Nothing reaches Microsoft before both
+    checks pass."""
+    _require_owner()
+    ok, why = available()
+    if not ok:
+        raise Refused(why)
+    nonce = str(request.get("nonce") or "")
+    token = str(request.get("token") or "")
+    if not (_NONCE_RE.fullmatch(nonce) and token and _consume_token(token, nonce)):
+        audit("refused", step="begin", why="no confirmation")
+        raise Refused(":x: This tap could not be confirmed, so no sign-in started. " + _again())
+    if _move(nonce, "claimed", "begun") != "ok":
+        audit("refused", step="begin", why="card not claimed")
+        raise Refused(":x: This card was used already, so no second sign-in started. " + _again())
+    gc = _graph()
+    cache = gc._load_cache()
+    want = _expected(cache)
+    state = STATE_PREFIX + secrets.token_urlsafe(24)
+    try:
+        app = _app(gc, cache)
+        redirect = _redirect_uri(gc)
+        with warnings.catch_warnings():
+            # The code must come back in the address the owner pastes, so
+            # the response is a query, not the form post MSAL suggests.
+            warnings.simplefilter("ignore", UserWarning)
+            flow = app.initiate_auth_code_flow(gc._effective_scopes(), redirect_uri=redirect,
+                                               state=state, login_hint=want["username"] or None)
+    except Exception as e:  # noqa: BLE001 - MSAL's and the discovery's errors
+        audit("refused", step="begin", why=type(e).__name__)
+        raise Refused(f":x: Microsoft did not give a sign-in link ({type(e).__name__}). "
+                      "Try again in a minute.") from None
+    if "auth_uri" not in flow or flow.get("state") != state:
+        raise Refused(":x: Microsoft did not give a sign-in link. Try again in a minute.")
+    now = time.time()
+    card = request.get("card") if isinstance(request.get("card"), dict) else {}
+    record = {"state": state, "flow": flow, "created": now, "nonce": nonce, **want,
+              "card": {"channel": str(card.get("channel") or ""), "id": str(card.get("id") or "")}}
+    _owner_trust.write_owner_file(_dir() / f"{state}.json", json.dumps(record))
+    _prune()
+    audit("link", nonce=nonce[:6])
+    return {"status": "link", "state": state, "account": want["username"],
+            "expires_at": now + LINK_TTL_S, "text": link_text(want["username"], flow["auth_uri"])}
+
+
+def _load(state: str) -> dict | None:
+    """The link's record, with `live` False once LINK_TTL_S has passed;
+    None when there is no such link."""
+    if not _STATE_RE.fullmatch(state or ""):
+        return None
+    rec = _read_json(_dir() / f"{state}.json")
+    if not rec or rec.get("state") != state or not isinstance(rec.get("flow"), dict):
+        return None
+    try:
+        age = time.time() - float(rec.get("created") or 0)
+    except (TypeError, ValueError):
+        age = LINK_TTL_S + 1
+    return {**rec, "live": 0 <= age <= LINK_TTL_S}
+
+
+def drop_link(state: str) -> bool:
+    """Forget a link's flow; True when one still waited for its address."""
+    if not _STATE_RE.fullmatch(state or ""):
+        return False
+    try:
+        (_dir() / f"{state}.json").unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _prune() -> None:
+    """Forget links long past their time (twice LINK_TTL_S, so the bot's
+    own expiry, at LINK_TTL_S, still finds each one it watches)."""
+    cutoff = time.time() - 2 * LINK_TTL_S
+    try:
+        for path in _dir().glob(STATE_PREFIX + "*.json"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _home_id(result: dict) -> str:
+    """The account a token answer is for, as MSAL names it in the cache:
+    uid.utid from client_info, else oid.tid from the ID token."""
+    raw = str(result.get("client_info") or "")
+    try:
+        info = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+        if info.get("uid") and info.get("utid"):
+            return f"{info['uid']}.{info['utid']}"
+    except Exception:  # noqa: BLE001 - fall back to the ID token's claims
+        pass
+    claims = result.get("id_token_claims") or {}
+    return f"{claims['oid']}.{claims['tid']}" if claims.get("oid") and claims.get("tid") else ""
+
+
+def _same_account(rec: dict, result: dict) -> bool:
+    got, want = _home_id(result), str(rec.get("home_account_id") or "")
+    if got and want:
+        return got == want
+    name = str((result.get("id_token_claims") or {}).get("preferred_username") or "").lower()
+    return bool(name) and name == str(rec.get("username") or "").lower()
+
+
+def _refusal(result: dict) -> str:
+    """Microsoft's refusal in one plain line, with the next step where its
+    code names one (graph_client._PUBLISHED_ERRORS)."""
+    gc = _graph()
+    err = f"{result.get('error', '')}: {result.get('error_description', '')}"
+    if "invalid_grant" in err:
+        return ("Microsoft refused that sign-in address: it works only once, and only for about "
+                "ten minutes. " + _again())
+    for codes, fix in gc._PUBLISHED_ERRORS:
+        if any(code in err for code in codes):
+            return f"Microsoft refused the sign-in: {fix}."
+    line = " ".join(str(result.get("error_description") or result.get("error") or "").split())
+    return f"Microsoft refused the sign-in ({line[:160] or 'no reason given'}). " + _again()
+
+
+def finish(text: str) -> dict:
+    """Trade the code in a pasted address, then save the cache only for
+    the account the link was made for. Returns {"status": "ok"|"error",
+    "text", "card"} with the card the link sits on."""
+    _require_owner()
+    q = find_redirect(text)
+    if not q:
+        raise Refused(":x: That message holds no Outlook sign-in address.")
+    rec = _load(str(q.get("state") or ""))
+    if not rec:
+        audit("refused", step="finish", why="no such link")
+        raise Refused(":x: That sign-in address does not match an Outlook link I sent. " + _again())
+    drop_link(rec["state"])  # one use, whatever comes next
+    out = {"card": rec.get("card") or {}, "account": rec.get("username") or ""}
+
+    def refused(line: str, why: str) -> dict:
+        audit("refused", step="finish", why=why)
+        return {**out, "status": "error", "text": ":x: " + line}
+
+    if not rec["live"]:
+        return refused(f"That sign-in link is more than {LINK_TTL_S // 60} minutes old, so its "
+                       "address no longer works, and nothing changed. " + _again(), "expired")
+
+    if q.get("error") or not q.get("code"):
+        if q.get("error") == "access_denied":
+            return refused("The sign-in did not finish: you did not allow the access. " + _again(),
+                           "access_denied")
+        return refused(_refusal({"error": q.get("error") or "no code",
+                                 "error_description": q.get("error_description") or ""}),
+                       str(q.get("error") or "no code")[:40])
+    if gate_on():
+        return refused(_gate_line(), "gate on")
+    gc = _graph()
+    cache = gc._load_cache()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            result = _app(gc, cache).acquire_token_by_auth_code_flow(rec["flow"], q)
+    except Exception as e:  # noqa: BLE001 - a state MSAL refuses, the network
+        return refused(f"The sign-in did not finish ({type(e).__name__}). " + _again(),
+                       type(e).__name__)
+    if "access_token" not in result:
+        return refused(_refusal(result), str(result.get("error") or "no token")[:40])
+    if not _same_account(rec, result):
+        got = str((result.get("id_token_claims") or {}).get("preferred_username") or "another account")
+        return refused(f"You signed in as {got}, not {rec.get('username') or 'the account I use'}. "
+                       f"{_product()} keeps the sign-in it had, and nothing changed. Say `connect "
+                       f"Outlook` and sign in as {rec.get('username') or 'that account'}.",
+                       "another account")
+    gc._write_cache_file(cache.serialize())
+    now = time.time()
+    _owner_trust.write_owner_file(_dir() / SIGNED_IN_FILE, json.dumps({"at": now}))
+    audit("signed_in", account=hashlib.sha256(_home_id(result).encode()).hexdigest()[:12])
+    return {**out, "status": "ok",
+            "text": f":white_check_mark: Outlook is signed in again as {out['account']}. "
+                    f"{_product()} reads your mail and writes drafts again."}
+
+
+# ── command line (the bot's subprocess) ──────────────────────────────
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    verb = argv[0] if argv else ""
+    if verb not in ("check", "begin", "finish") or len(argv) != 1:
+        print(json.dumps({"status": "error", "text": "usage: outlook_signin.py check|begin|finish "
+                                                     "(the request on stdin)"}))
+        return 2
+    try:
+        if verb == "check":
+            out = check()
+        elif verb == "begin":
+            try:
+                request = json.loads(sys.stdin.read() or "{}")
+            except ValueError:
+                request = {}
+            out = begin(request if isinstance(request, dict) else {})
+        else:
+            out = finish(sys.stdin.read())
+    except Refused as e:
+        out = {"status": "error", "text": e.text}
+    except Exception as e:  # noqa: BLE001 - one plain line, never the request
+        out = {"status": "error",
+               "text": f":x: The Outlook sign-in failed on this machine ({type(e).__name__}). "
+                       "Try again in a minute."}
+    print(json.dumps(out))
+    return 1 if out.get("status") == "error" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

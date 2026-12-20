@@ -232,7 +232,7 @@ def bot(signin, monkeypatch):
                                 "info": staticmethod(lambda *a: None),
                                 "error": staticmethod(lambda *a: None)})}
     exec(_block("def _google_signin_mod", "def _is_bot_command"), ns)
-    exec(_block("def _post_google_signin_link", "def _open_channel_action"), ns)
+    exec(_block("def _post_google_signin_link", "# ── Outlook signs in again from the chat"), ns)
     ns["_google_signin_mod"] = lambda: G
     return {"ns": ns, "posts": front.posts, "reactions": reactions}
 

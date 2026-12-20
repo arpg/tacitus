@@ -164,6 +164,13 @@ Bash(git config *alias.*)
 Bash(*git config *alias.*)
 Bash(*git * config *alias.*)
 
+# --- outlook_signin.py: the owner's Outlook sign-in from the chat ----
+# Every step refuses a process that is not the owner's, and `begin` needs
+# the one-time token only the owner's tap mints; this keeps a model lane
+# from even trying.
+Bash(python3 *outlook_signin.py *)
+Bash(*outlook_signin.py *)
+
 # --- Plugin verbs ----------------------------------------------------
 # A plugin's own gated verbs are denied by its manifest
 # (capabilities.denied_tools, docs/plugins.md). Every lane adds the
@@ -183,6 +190,8 @@ Bash(python3 -c *google_calendar_client*)
 Bash(python -c *google_calendar_client*)
 Bash(python3 -c *drive_client*)
 Bash(python -c *drive_client*)
+Bash(python3 -c *outlook_signin*)
+Bash(python -c *outlook_signin*)
 
 # --- Tailscale: public exposure --------------------------------------
 # Deck hosting is tailnet-only. The route for a deck is made by

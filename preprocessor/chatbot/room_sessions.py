@@ -16,7 +16,7 @@ import uuid
 from preprocessor import model_tiers as _tiers
 from preprocessor.chatbot.turns import _active_lock, _active_threads, _session_lock
 from preprocessor.chatbot.cards import _post_card
-from preprocessor.chatbot.rooms import _handle_google_signin
+from preprocessor.chatbot.rooms import _handle_google_signin, _handle_outlook_signin
 from preprocessor.chatbot.bot_commands import _colleague_command
 from preprocessor.chatbot.room_scope import _CHANNEL_SCOPE_CACHE, _channel_scope
 
@@ -89,6 +89,12 @@ def _handle_bot_command(channel: str, thread_ts: str, msg_ts: str,
     handle_message_async so that function stays within the window the
     style-guard wiring test inspects."""
     if _handle_usage_tip_reply(channel, thread_ts, msg_ts, user_msg):
+        return True
+    # Outlook's sign-in again from the chat (outlook_signin.py): the
+    # command posts its :lock: card, and a pasted Outlook address finishes
+    # the sign-in the card's tap began. Before Google's, which answers any
+    # pasted loopback address.
+    if _handle_outlook_signin(channel, thread_ts, msg_ts, user_msg):
         return True
     # A Google sign-in from the chat: the connect command and the pasted
     # address the browser landed on (google_signin.py).

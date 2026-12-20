@@ -719,23 +719,27 @@ if CLIENT_PATH == "published":
         AUTHORITY = _published.PUBLISHED_GRAPH_AUTHORITY
 
 
-def _build_app(client_id: str):
+def _build_app(client_id: str, cache=None, **extra):
     """Construct the right MSAL app for the configured auth method.
 
     A confidential client (with secret) for the auth-code + secret flow;
     otherwise a public client for the device-code / interactive flows.
     Both share the same on-disk token cache, so silent refresh works
-    identically once a refresh token has been seeded.
+    identically once a refresh token has been seeded. `cache` is another
+    cache to hold the tokens (the chat sign-in's, outlook_signin.py, which
+    saves it only for the account it expects); `extra` goes to MSAL as is.
     """
+    cache = _cache if cache is None else cache
     if _use_confidential():
         return msal.ConfidentialClientApplication(
             client_id,
             authority=AUTHORITY,
             client_credential=GRAPH_CLIENT_SECRET,
-            token_cache=_cache,
+            token_cache=cache,
+            **extra,
         )
     return msal.PublicClientApplication(
-        client_id, authority=AUTHORITY, token_cache=_cache
+        client_id, authority=AUTHORITY, token_cache=cache, **extra
     )
 
 

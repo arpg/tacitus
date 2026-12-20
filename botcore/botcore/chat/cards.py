@@ -75,7 +75,8 @@ class CardField:
 @dataclass
 class ConfirmationCard:
     """A card the owner must act on. `kind` names the card type (send,
-    schedule, event, event_update, event_delete, plugin, publish, bulk, room).
+    schedule, event, event_update, event_delete, plugin, publish, signin,
+    bulk, room).
 
     `content_fingerprint` is, on a send or schedule card, the fingerprint of
     the draft content the card shows (draft_fingerprint.py). No frontend

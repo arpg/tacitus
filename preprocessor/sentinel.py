@@ -144,8 +144,10 @@ LOGIN_LOST_WINDOW_MIN = 60
 # graph_client.authenticate's words when a background run finds no token it
 # can renew; the ledger sync prints them in its one JSON line per run.
 GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
-GRAPH_SIGN_IN_FIX = ("sign in again as the owner in a terminal: python3 preprocessor/graph_client.py "
-                     "(docs/AUTHENTICATION.md), or refresh the token an owner plugin's auth source supplies")
+GRAPH_SIGN_IN_FIX = ("sign in again from the chat (say connect Outlook, then tap Sign in on its card; "
+                     "preprocessor/outlook_signin.py), or as the owner in a terminal: python3 "
+                     "preprocessor/graph_client.py (docs/AUTHENTICATION.md), or refresh the token an "
+                     "owner plugin's auth source supplies")
 # The words GmailBackend._svc raises when no Gmail token can be had; the
 # ledger sync prints them in its one JSON error line. The line carries the
 # account's address, so only the words are matched and no detail repeats it.
@@ -909,10 +911,29 @@ def check_mail_sign_in() -> tuple[bool, str]:
     nothing either way."""
     last = _last_line(LEDGER_SYNC_LOG)
     if GRAPH_SIGN_IN_MARKER in last:
+        signed_in = _chat_signed_in_at()
+        try:
+            ran = LEDGER_SYNC_LOG.stat().st_mtime
+        except OSError:
+            ran = None
+        if signed_in and ran and signed_in > ran:
+            return (True, "Outlook signed in again from the chat at "
+                          f"{datetime.fromtimestamp(signed_in, timezone.utc):%Y-%m-%d %H:%M} UTC, after "
+                          "the ledger sync's last run; its next run checks the new sign-in")
         return (False, "Outlook sign-in is GONE: the ledger sync's last run could not get a mail "
                        "token (graph_client: no refresh token it can use); mail reads, drafts and "
                        "sends fail until it is renewed; fix: " + GRAPH_SIGN_IN_FIX)
     return (True, "Outlook sign-in renews (the ledger sync's last run)")
+
+
+def _chat_signed_in_at() -> float | None:
+    """When the last chat sign-in saved the Outlook account (the
+    owner-private record outlook_signin.py writes); None without one."""
+    try:
+        import outlook_signin
+        return outlook_signin.signed_in_at()
+    except Exception:
+        return None
 
 
 def check_gmail_sign_in() -> tuple[bool, str]:

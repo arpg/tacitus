@@ -3006,7 +3006,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--action", required=True,
                    choices=["send", "create_event", "update_event", "delete_event",
                             "create_google_event", "update_google_event",
-                            "delete_google_event"])
+                            "delete_google_event",
+                            # A tap on the Outlook sign-in card (outlook_signin.py):
+                            # the id is the card's one-time nonce.
+                            "outlook_sign_in"])
     p.add_argument("--message-id", required=True, help="Draft or event ID")
     p.add_argument("--description", default="", help="Human label for the chat")
     p.add_argument("--fingerprint", default="",
