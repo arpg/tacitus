@@ -455,6 +455,45 @@ it is made, and the rewrite that takes an em-dash or en-dash out of a
 body the owner did not write that way, with the rules that mask what
 must keep its dash.""",
          spans=[("_EMDASH_ERROR_FRAGMENT", "_run_post_draft_hook")]),
+    # Part 5 (docs/dev/bot-split.md, #721): handle_message_async was cut into
+    # its five phases and the state they share, as edits proven by the turn's
+    # recordings (tests/turn_harness.py); each moves here unchanged.
+    dict(module="turn_state", title="The turn's state",
+         doc="""The turn's state (TurnState): what a message turn's phases share with
+its exception handlers and its `finally` in handle_message_async, which
+stays in the bot, and the web chat's stop button for the turn.""",
+         spans=[("TurnState", "TurnState")]),
+    dict(module="turn_gate", title="The turn's gate",
+         doc="""The turn's gate, its first phase: the hand-off's side session, the
+message parked while the bot drains for a restart, the ack reaction,
+`stop`, `usage`, the bot's own commands, the tier tag, the EA switch and
+the quick answers, before any model turn.""",
+         spans=[("_turn_gate", "_turn_gate")]),
+    dict(module="turn_session", title="The turn's session and lane",
+         doc="""The turn's session and lane, its second phase: the correction record,
+the thread's context, the skills, the context export, the resident pane,
+the session lookup under the room's rotation lock and the session lock,
+the stopped and quick notes, the staging token, the model and the effort.""",
+         spans=[("_turn_session", "_turn_session")]),
+    dict(module="turn_compose", title="The turn's prompt",
+         doc="""The turn's prompt, its third phase: the modules a message needs, the
+scheduling and slim reply lanes, the inbox scan, the model A/B draw and
+the tier, the scheduling, slim reply and main templates, the indexes,
+the continuation of a resumed session and the prompt's size record. What
+a prompt is made of is in turn_prompt.py.""",
+         spans=[("_turn_prompt", "_turn_prompt")]),
+    dict(module="turn_run", title="The turn's run",
+         doc="""The turn's run, its fourth phase: the run id and its dispatch, the live
+scheduling agent, the pipeline and hosted arms, the heartbeat, the
+Claude run with the remote arm's backstop and its redo on Claude, and
+the session's bookkeeping, to the reply.""",
+         spans=[("_turn_run", "_turn_run")]),
+    dict(module="turn_after", title="After the turn's run",
+         doc="""After the turn's run, its last phase: the reply check, the scan footer,
+the owner's staged changes, the style guard, the footer and the records,
+the post, the drafts and the staged cards, rooms, files, the button
+promise and the shadow runs.""",
+         spans=[("_turn_after", "_turn_after")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
