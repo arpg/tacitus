@@ -488,6 +488,21 @@ def test_save_image_writes_a_real_image_to_a_new_file(d):
         _restore(*real)
 
 
+def test_save_image_makes_the_scratch_folder_and_no_other(d):
+    real = _with_image(d, PNG)
+    try:
+        assert not (fu.EA_DIR / "state" / "scratch").exists()
+        out = fu.save_image("https://img.example/x", str(fu.EA_DIR / "state" / "scratch" / "x.png"))
+        assert out["error"] is None and Path(out["saved"]).parent.name == "scratch", out
+        assert (fu.EA_DIR / "state" / "scratch").is_dir()
+        other = fu.save_image("https://img.example/x", str(fu.EA_DIR / "state" / "work" / "x.png"))
+        assert "no such folder" in other["error"] and not (fu.EA_DIR / "state" / "work").exists()
+        deeper = fu.save_image("https://img.example/x", str(fu.EA_DIR / "docs" / "scratch" / "x.png"))
+        assert "no such folder" in deeper["error"] and not (fu.EA_DIR / "docs").exists()
+    finally:
+        _restore(*real)
+
+
 def test_save_image_refuses_what_is_not_a_raster_image(d):
     for body, ctype in ((b"<html><body>photo page</body></html>", "text/html"), (SVG, "image/svg+xml")):
         real = _with_image(d, body, ctype)

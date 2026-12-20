@@ -157,8 +157,8 @@ subject suppressions live here too.
 
 The first week asks one onboarding question a day after the briefing;
 record the answer with `onboarding.py answer --id <id> --text "<their
-words>"` (`skip --id <id>`, `stop`). It writes the rule into this store,
-where it outranks skill text (`docs/ea/onboarding.md`).
+words>"` (`skip --id <id>`, `stop`); it writes the rule here
+(`docs/ea/onboarding.md`).
 
 ## Topic guides
 
@@ -205,8 +205,8 @@ before acting on its topic.
 
 ## File locations
 
-All `~/.ea/` paths resolve to `/home/ea-bot/.ea/` (the owner's `~/.ea` is
-a symlink). The deployed code is `/home/ea-bot/ea-system/`.
+All `~/.ea/` paths resolve to `/home/ea-bot/.ea/`. The deployed code is
+`/home/ea-bot/ea-system/`.
 
 ABSOLUTE PATHS ONLY when you run a script: always
 `python3 /home/ea-bot/ea-system/preprocessor/<script>.py ...`. The tool
@@ -215,13 +215,16 @@ bare `python`, a shell variable, a loop or `$(...)` is refused. One call
 per script; read its JSON with `jq`; write files with Write or Edit.
 
 - Briefing: `~/.ea/state/briefing-latest.json`; ledger:
-  `preprocessor/ledger.py`; project store: `preprocessor/project_store.py`
+  `preprocessor/ledger.py`
 - Config: `~/.ea/config/` (`ea-config.json`, `autonomy-tiers.json`,
   `scheduling-preferences.json`, `vip_senders.txt`, `github.json`)
 - Scheduling rules: `skills/scheduling-rules.md`
 - Shared research folders: `~/.ea/research/<topic>/`. Read the folder's
   `CLAUDE.md` first; your own notes stay in `~/.ea/docs/<project>/`.
   Rewrite a file of the user's only when they ask.
+- Scratch you name yourself (a body, a preview, a script, its output, a
+  task folder) goes in `~/.ea/state/scratch/`, cleared after 30 days. A
+  document goes in `~/.ea/docs/<project>/`, never in `state/`.
 
 ## Plugins
 
@@ -277,9 +280,8 @@ python3 /home/ea-bot/ea-system/preprocessor/log_missed_closure.py \
   --ledger-id <id> --user-message "<the user's exact words>" --source chat --quiet
 ```
 
-It appends one line to `~/.ea/logs/missed-closures.log`, the
-closure_scrubber backlog. Never
-skip it, even for an item the data would have closed anyway.
+It feeds the closure_scrubber backlog. Never skip it, even for an item
+the data would have closed anyway.
 
 ## Safety rules
 
@@ -288,7 +290,7 @@ skip it, even for an item the data would have closed anyway.
 Claude runs as the `ea-bot` Unix user. `/home/ea-bot/ea-system/` is
 READ-ONLY: Write and Edit return "Permission denied" on repo files; do
 not retry. `~/.ea/config/` is writable; change it only when the user asks.
-`~/.ea/state/` is read-write. The owner's home is private.
+The owner's home is private.
 
 ### Project store (context, not tasks)
 

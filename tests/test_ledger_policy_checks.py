@@ -335,8 +335,8 @@ def test_the_bot_checks_against_the_owners_messages_only_and_says_what_stayed():
 
 
 def test_every_chat_turn_checks_its_claims_when_it_ends_on_either_harness():
-    finally_part = BOT_SRC[BOT_SRC.index("        if run_id and not keep_inflight:"):]
-    assert "_check_turn_claims(run_id, channel, thread_ts or msg_ts)" in finally_part[:800]
+    finally_part = BOT_SRC[BOT_SRC.index("        if st.run_id and not st.keep_inflight:"):]
+    assert "_check_turn_claims(st.run_id, channel, thread_ts or msg_ts)" in finally_part[:800]
     # The Codex arm runs with the same run id, so its claims carry it.
     codex = (REPO / "preprocessor" / "codex_turn.py").read_text()
     assert '"EA_RUN_ID": run_id' in codex
