@@ -388,7 +388,7 @@ def _turn_run(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, user_id, is
             ":warning: Claude returned no output — request not handled. "
             "Please re-send your message, ideally as a new top-level "
             "message rather than a thread reply if you were replying in "
-            "a thread. (See slack-bot.log for stderr.)"
+            "a thread. (See the bot's log for stderr.)"
         )
         _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
                       side=session_key)

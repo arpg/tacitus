@@ -473,6 +473,58 @@ def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
         assert [r["status"] for r in mod.RESULTS] == ["PASS"]
 
 
+def _token_rows(tmp_path, files: dict[str, str], settings_token: str | None):
+    """The rows check_claude_token_copies() records, with made-up env files
+    in a private dir and a made-up answer from the ea-bot probe."""
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_tokens", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    ea = tmp_path / "ea"
+    ea.mkdir(mode=0o700)
+    for name, text in files.items():
+        d = ea if name == ".env.secrets" else priv
+        (d / name).write_text(text)
+        (d / name).chmod(0o600)
+    answer = ("none" if settings_token is None
+              else hashlib.sha256(settings_token.encode()).hexdigest()[:12])
+    fake = subprocess.CompletedProcess(["probe"], 0, stdout=answer + "\n", stderr="")
+    from unittest.mock import patch
+    with patch.object(mod, "_private_dir", return_value=priv), \
+         patch.object(mod, "_as_ea_bot", return_value=fake):
+        mod.RESULTS.clear()
+        mod.check_claude_token_copies(tmp_path / "home", ea)
+    return mod.RESULTS
+
+
+def test_the_token_copy_check_says_nothing_without_a_copy(tmp_path):
+    assert _token_rows(tmp_path, {"secrets.env": "OTHER=1\n"}, "sk-made-up-a") == []
+
+
+def test_one_copy_warns_by_file_name_and_prints_no_token_or_hash(tmp_path):
+    import hashlib
+    rows = _token_rows(tmp_path, {"secrets.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-b\n"}, None)
+    assert [r["status"] for r in rows] == ["WARN"] and "secrets.env" in rows[0]["name"]
+    text = json.dumps(rows)
+    assert "sk-made-up-b" not in text
+    assert hashlib.sha256(b"sk-made-up-b").hexdigest()[:8] not in text
+    assert "remove the CLAUDE_CODE_OAUTH_TOKEN line" in text
+
+
+def test_two_equal_copies_say_same_and_two_different_say_differs(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    same = _token_rows(tmp_path / "a", {"bot.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-c\n"},
+                       "sk-made-up-c")
+    assert "the same token" in json.dumps(same)
+    diff = _token_rows(tmp_path / "b", {"secrets.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-d\n"},
+                       "sk-made-up-e")
+    assert "DIFFERS" in json.dumps(diff)
+
+
 def _bot_venv(tmp_path, present):
     """A made-up ea-bot home with a venv that lists `present` packages, and a requirements file."""
     home = tmp_path / "bothome"

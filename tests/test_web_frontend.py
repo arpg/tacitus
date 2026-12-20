@@ -3339,3 +3339,24 @@ def test_posts_made_inside_tagging_carry_the_tag_and_a_request_takes_its_own_lin
     assert [x["text"] for x in fe.lines_tagged("dm", parent.thread_key, "reply:b")] == ["Writing the reply to B."]
     out = json.loads(owner(fe, "GET", "/api/requests")[2])
     assert {j["id"]: len(j["lines"]) for j in out["waiting"]}[a.id] == 2
+
+
+def test_thread_replies_newest_keeps_the_parent_and_the_last_messages(tmp_path):
+    f = make(tmp_path)
+    f.start()
+    try:
+        ref = f.post("main", "line 0")
+        for i in range(1, 600):
+            f.post("main", "it's done" if i == 599 else f"line {i}", thread_ts=ref.thread_key)
+        oldest = f.thread_replies("main", ref.thread_key, 500)
+        assert len(oldest) == 500 and oldest[-1].text == "line 499"
+        newest = f.thread_replies("main", ref.thread_key, 500, newest=True)
+        assert len(newest) == 500
+        assert newest[0].text == "line 0" and not newest[0].is_reply
+        assert newest[0].reply_count == 599
+        assert newest[1].text == "line 101" and newest[1].is_reply
+        assert newest[-1].text == "it's done"
+        short = f.thread_replies("main", ref.thread_key, 1000, newest=True)
+        assert [m.text for m in short] == [m.text for m in f.thread_replies("main", ref.thread_key, 1000)]
+    finally:
+        f.stop()

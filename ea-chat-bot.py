@@ -43,7 +43,7 @@ from preprocessor import model_routing as _routing
 # The names a person meets (docs/brand.md): the assistant's and the product's.
 from preprocessor import brand as _brand
 from preprocessor import packs as _packs
-from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log
+from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log, bot_log_path as _bot_log_path
 
 # ---------------------------------------------------------------------------
 # Config
@@ -484,13 +484,13 @@ logging.basicConfig(
     level=logging.DEBUG if os.environ.get("EA_DEBUG") else _configured_level,
     format="%(asctime)s %(levelname)s %(message)s",
     handlers=[
-        logging.FileHandler(LOG_DIR / "slack-bot.log"),
+        logging.FileHandler(_bot_log_path(LOG_DIR, getattr(FRONTEND, "name", ""))),
         logging.StreamHandler(),
     ],
 )
 log = logging.getLogger("ea-chat-bot")
 
-# Mirror the isolation audit line into slack-bot.log; the stderr copy
+# Mirror the isolation audit line into the bot log; the stderr copy
 # above lands in journald.
 log.info(
     "isolation: ENFORCED user=%s home=%s script_dir=%s "
@@ -1698,15 +1698,15 @@ def handle_message_async(
             try:
                 st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,
                                                  "mono-timeout") or []
-            except Exception as e:
-                log.warning(f"Draft detection after timeout failed: {e}")
+            except Exception as err:
+                log.warning(f"Draft detection after timeout failed: {err}")
             try:
                 _post_claimed_actions(channel, thread_ts,
                                       _claim_event_actions(newer_than=st.run_started,
                                                            token=st.stage_tok),
                                       "mono-timeout")
-            except Exception as e:
-                log.warning(f"Event action detection after timeout failed: {e}")
+            except Exception as err:
+                log.warning(f"Event action detection after timeout failed: {err}")
         FRONTEND.post(
             channel=channel,
             thread_ts=thread_ts,

@@ -1090,8 +1090,9 @@ class Host:
         """The owner-private logs a service writes: the bot's own log for
         the bot, and on macOS the launchd log that holds each service's
         stderr (on Linux that is the journal, read below)."""
+        import log_paths  # a small tree copy (cut-tag) has no log_paths
         logs = self.private / "logs"
-        files = [logs / "slack-bot.log"] if role == "bot" else []
+        files = [log_paths.bot_log_path(logs)] if role == "bot" else []
         if self.darwin:
             files.append(logs / f"{name}.launchd.log")
         return files

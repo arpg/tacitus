@@ -120,6 +120,9 @@ def _ts_float(ts: Any) -> float | None:
     return val if val else None
 
 
+_NEWEST_PAGES = 20  # pages of a thread read to reach its newest messages
+
+
 def _resp_get(resp: Any, key: str, default: Any = None) -> Any:
     """resp.get for a dict or a SlackResponse, the bot's
     `resp.get(k) if isinstance(resp, dict) else resp.data.get(k)` idiom."""
@@ -978,9 +981,22 @@ class SlackFrontend(ChatFrontend):
         return _resp_get(resp, "permalink", "") or ""
 
     def thread_replies(self, channel: str, thread_ts: str,
-                       limit: int = 200) -> list[InboundMessage]:
+                       limit: int = 200, *, newest: bool = False) -> list[InboundMessage]:
         resp = self.client.conversations_replies(channel=channel, ts=thread_ts, limit=limit)
-        return [self._message(m, channel) for m in (_resp_get(resp, "messages") or [])]
+        raw = list(_resp_get(resp, "messages") or [])
+        if newest:
+            # Slack answers oldest first, a page at a time: follow the
+            # cursor (bounded) and keep the parent and the newest rest.
+            for _ in range(_NEWEST_PAGES - 1):
+                cursor = (_resp_get(resp, "response_metadata") or {}).get("next_cursor")
+                if not cursor:
+                    break
+                resp = self.client.conversations_replies(
+                    channel=channel, ts=thread_ts, limit=min(limit, 200), cursor=cursor)
+                raw.extend(_resp_get(resp, "messages") or [])
+            if len(raw) > limit:
+                raw = raw[:1] + raw[len(raw) - max(limit - 1, 1):]
+        return [self._message(m, channel) for m in raw]
 
     def recent_messages(self, channel: str, since_s: float,
                         limit: int = 200, *,

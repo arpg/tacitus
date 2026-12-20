@@ -85,6 +85,17 @@ def rec(status: str, name: str, detail: str = "", fix: str = "") -> None:
     RESULTS.append({"status": status, "name": name, "detail": detail, "fix": fix})
 
 
+def _bot_log_shown() -> str:
+    """The bot's log as the owner types it: slack-bot.log on an install
+    that has it, else chat-bot.log (log_paths.bot_log_name)."""
+    try:
+        from log_paths import bot_log_name
+        from owner_trust import private_dir
+        return f"~/.ea-private/logs/{bot_log_name(private_dir() / 'logs')}"
+    except Exception:
+        return "~/.ea-private/logs/chat-bot.log"
+
+
 def ok(name, detail="", _fix=""):
     rec("PASS", name, detail)
 
@@ -264,6 +275,70 @@ def check_ea_bot_claude(home: Path):
              "as ea-bot (docs/macos-claude-binary.md)")
 
 
+TOKEN_KEY = "CLAUDE_CODE_OAUTH_TOKEN"
+
+
+def _fingerprint(token: str) -> str:
+    """A short SHA-256 prefix of a token: enough to tell two copies apart,
+    never printed or logged."""
+    import hashlib
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def _owner_token_copies(ea_dir: Path) -> dict[str, str]:
+    """The fingerprint of each CLAUDE_CODE_OAUTH_TOKEN line in the owner's
+    own env files (bot.env, secrets.env, a readable legacy .env.secrets),
+    by file name. The owner reads only its own files; a value never leaves
+    this function."""
+    ot = _owner_trust()
+    out: dict[str, str] = {}
+    for name, path, check_dir in (
+            ("bot.env", _private_dir() / "bot.env", True),
+            (ot.SECRETS_FILE, _private_dir() / ot.SECRETS_FILE, True),
+            (ot.LEGACY_SECRETS_FILE, ea_dir / ot.LEGACY_SECRETS_FILE, False)):
+        try:
+            data = ot.read_owner_file(path, check_dir=check_dir)
+        except (OSError, ot.OwnerTrustError):
+            continue
+        tok = ot.parse_env(data.decode("utf-8", errors="replace"), keys=(TOKEN_KEY,)).get(TOKEN_KEY)
+        if tok:
+            out[name] = _fingerprint(tok)
+    return out
+
+
+def check_claude_token_copies(home: Path, ea_dir: Path):
+    """A copy of ea-bot's Claude token in the owner's env files is forwarded
+    to nothing: every call signs in from ea-bot's .claude/settings.json. The
+    doctor names each file that holds a leftover copy and says whether it
+    differs from ea-bot's, by fingerprint only: no token and no hash is printed.
+    ea-bot's answer comes from a probe run as ea-bot, so it is trusted
+    for this warning line and nothing else."""
+    try:
+        copies = _owner_token_copies(ea_dir)
+    except Exception:
+        return
+    if not copies:
+        return
+    probe = ("import hashlib,json,sys; d=json.load(open(sys.argv[1])); "
+             "t=(d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') or ''; "
+             "print(hashlib.sha256(t.encode()).hexdigest()[:12] if t else 'none')")
+    r = _as_ea_bot("/usr/bin/python3", "-c", probe, str(home / ".claude/settings.json"))
+    theirs = (r.stdout.strip() if r is not None and r.returncode == 0 else "") or None
+    if theirs and not re.fullmatch(r"[0-9a-f]{12}|none", theirs):
+        theirs = None
+    for name, fp in copies.items():
+        if theirs == "none" or theirs is None:
+            same = ("; ea-bot's .claude/settings.json holds no token" if theirs == "none" else "")
+        elif theirs == fp:
+            same = "; it is the same token as the one in ea-bot's .claude/settings.json"
+        else:
+            same = "; it DIFFERS from the one in ea-bot's .claude/settings.json"
+        warn(f"ea-bot: second Claude token copy ({name})",
+             f"{TOKEN_KEY} is set in {name}; it is unused (every call signs in from ea-bot's "
+             f".claude/settings.json){same}",
+             f"remove the {TOKEN_KEY} line from {name} (docs/macos-claude-binary.md)")
+
+
 _LOGIN_HINTS = ("login", "log in", "logged in", "api key", "api_key", "anthropic_api_key",
                 "authenticat", "credential")
 PROBE_PROMPT = "Reply with the word OK."
@@ -367,6 +442,7 @@ def check_users_and_dirs(ea_dir: Path):
             fail("ea-bot: ea-system", "missing (the deployed copy every lane runs)",
                  "run scripts/install/setup-ea-user.sh, then scripts/deploy.sh (or commit once: the post-commit hook deploys)")
         check_ea_bot_claude(home)
+        check_claude_token_copies(home, ea_dir)
     except KeyError:
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")
@@ -1596,7 +1672,7 @@ def _check_web_store(store: Path, store_dir: Path, inside: Path | None, chat_jso
         facts = _web_store_facts(store)
     except Exception as e:
         warn("web chat: store", f"{store} did not open read-only: {e}",
-             "the bot's log says more (grep 'web chat' ~/.ea-private/logs/slack-bot.log); "
+             f"the bot's log says more (grep 'web chat' {_bot_log_shown()}); "
              "scripts/webchat-backup.sh --list shows the snapshots to put back")
         return None
     last = (f"the last {_age(facts['now'] - facts['last_at'])} ago" if facts["last_at"]
@@ -1712,7 +1788,7 @@ def check_web_push(facts: dict) -> None:
                                f"{WEB_PUSH_FAILING} or more in a row",
              "revoke that browser in the app's menu (Notifications), then turn Notifications "
              "on again in it; the bot's log names the push service (grep 'web push' "
-             "~/.ea-private/logs/slack-bot.log)")
+             f"{_bot_log_shown()})")
     else:
         ok("web chat: push", detail)
 
@@ -1786,7 +1862,7 @@ def check_web_relay(wcfg: dict, store_dir: Path, token_path: Path,
         return
     if not status.get("enabled"):
         warn("web chat: relay", f"{relay.get('url') or 'no url'}: the bot runs no relay client",
-             "its log says why: grep relay ~/.ea-private/logs/slack-bot.log")
+             f"its log says why: grep relay {_bot_log_shown()}")
         return
     now = now if now is not None else _time.time()
     last_ok = float(status.get("last_ok") or 0)
@@ -1799,7 +1875,7 @@ def check_web_relay(wcfg: dict, store_dir: Path, token_path: Path,
         warn("web chat: relay", detail + (f"; {status.get('last_error')}"
                                           if status.get("last_error") else ""),
              "check the relay's url and that it answers (curl -sI <url>); the bot's log says "
-             "why (grep relay ~/.ea-private/logs/slack-bot.log)")
+             f"why (grep relay {_bot_log_shown()})")
     elif pending:
         warn("web chat: relay", detail,
              "compare the pairing code with the one on the phone, then approve or remove it "

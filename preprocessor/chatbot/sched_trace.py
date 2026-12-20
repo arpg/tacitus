@@ -164,7 +164,7 @@ def _write_scheduler_dump(msg_ts, user_msg, thread_ts, needed_modules,
                           prompt_mode, cr, claude_text, scheduler_trace,
                           draft_id=None, always=False):
     """Write a per-exchange forensic dump to
-    ~/.ea/logs/scheduler/<date>/<msg_ts>.json when a scheduling_engine.py
+    ~/.ea-private/logs/scheduler/<date>/<msg_ts>.json when a scheduling_engine.py
     call fired during the exchange, and for every scheduling round
     (`always`: a turn in the scheduling channel or from the proactive
     scheduler), which may confirm a time without calling the solver.

@@ -84,7 +84,7 @@ being sent.
 
 **Diagnosis:**
 ```bash
-tail -50 ~/.ea/logs/slack-bot.log      # look for reconnect loops / silence
+tail -50 ~/.ea-private/logs/chat-bot.log      # (slack-bot.log on an older install) look for reconnect loops / silence
 journalctl -u ea-chat-bot --since "1 hour ago" | tail -30
 ```
 

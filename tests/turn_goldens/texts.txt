@@ -369,6 +369,9 @@ _footer_
 • wrong day
 PUT BACK 1
 --- end
+--- text 0cddf2d38d (215 chars)
+:warning: Claude returned no output , request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See the bot's log for stderr.)
+--- end
 --- text 0f8914d59b (105 chars)
 The user posted this NEW message in #assistant:
 
@@ -1216,10 +1219,6 @@ STAGE TOKEN tok-1
 --- text 38ae3d2a58 (54 chars)
 Here is the receipt.
 [file: /ea/uploads/receipt-1.pdf]
---- end
---- text 398c100f84 (224 chars)
-:warning: Claude returned no output , request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See slack-bot.log for stderr.)
-_footer_
 --- end
 --- text 3bb9bf0397 (73 chars)
 :shield: The on-prem draft was withheld. Redoing it on Claude.
@@ -2071,9 +2070,6 @@ STAGE TOKEN tok-1
 
 CONVERSATION INDEX
 --- end
---- text 6b352637ae (215 chars)
-:warning: Claude returned no output , request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See slack-bot.log for stderr.)
---- end
 --- text 6d3ea068c5 (25 chars)
 Done: the reply.
 _footer_
@@ -2246,6 +2242,9 @@ The user posted this NEW message in #assistant:
 > Find an hour with the review panel next week
 
 STAGE TOKEN tok-1
+--- end
+--- text 7661f60cec (188 chars)
+No output for 5 minutes, so the turn was stopped before the reply. The work done so far is kept, and any drafts it made have their Send cards. Reply `continue` to pick up where it stopped.
 --- end
 --- text 76b6ce55a3 (91 chars)
 Session resume failed (rc=0, output=empty, stderr tail: '') — falling back to fresh session
@@ -2606,6 +2605,9 @@ The user posted this NEW message in #assistant:
 The checked reply.
 _footer_
 --- end
+--- text 85dcd2e486 (215 chars)
+:warning: Claude returned no output — request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See the bot's log for stderr.)
+--- end
 --- text 86263a642e (105 chars)
 remote backstop withheld the turn (wrong day); drafts withdrawn ['draft-w1'], put back 1, cards retired 0
 --- end
@@ -2866,6 +2868,10 @@ PS[format_rule_closing]
 CONVERSATION INDEX
 
 STAGE TOKEN tok-1
+--- end
+--- text 9bf9a5ceed (224 chars)
+:warning: Claude returned no output , request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See the bot's log for stderr.)
+_footer_
 --- end
 --- text 9cdad7a8ec (1118 chars)
 PS[continuation_header]
@@ -3953,9 +3959,6 @@ _footer_
 --- end
 --- text d1e8bc6562 (96 chars)
 restart cut this run short (rc=143, elapsed=2s); left in the inflight file for the next instance
---- end
---- text d31255a388 (215 chars)
-:warning: Claude returned no output — request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See slack-bot.log for stderr.)
 --- end
 --- text d457d6e113 (84 chars)
 The user posted this NEW message in #assistant:

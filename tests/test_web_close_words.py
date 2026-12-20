@@ -67,7 +67,7 @@ def owner(tmp_path, monkeypatch):
 
 
 class _Front:
-    def thread_replies(self, channel, thread_ts, limit):
+    def thread_replies(self, channel, thread_ts, limit, **kw):
         def m(i, text, user, bot=False):
             return SimpleNamespace(channel="C1", msg_id=i, text=text, user_id=user,
                                    is_bot=bot, is_self=False)
@@ -128,7 +128,7 @@ class _Thread:
         self.msgs.append(SimpleNamespace(channel="C_MAIN", msg_id=msg_id, text=text, user_id=user,
                                          is_bot=user == "U_BOT", is_self=user == "U_BOT"))
 
-    def thread_replies(self, channel, thread_ts, limit):
+    def thread_replies(self, channel, thread_ts, limit, **kw):
         return self.msgs[:limit]
 
     def owner_posted(self, channel, msg_id):
@@ -394,3 +394,34 @@ def test_the_trim_keeps_the_newest_notes_in_count_and_size(owner, monkeypatch):
     lines = p.read_text().splitlines()
     assert json.loads(lines[-1])["id"] == "w45"
     assert sum(len(ln) + 1 for ln in lines) <= 600 + 260
+
+
+# ── a long conversation: the newest messages are read ──
+
+def _long_thread(front, total):
+    """`total` messages in one thread: the owner's first, then the bot's
+    and the owner's in turn, the last one the owner's "it's done"."""
+    from chat import InboundMessage as _IM
+    for i in range(total):
+        last = i == total - 1
+        mine = i == 0 or last
+        front.history.append(_IM(channel="C1", msg_id=f"m{i}", thread_key="m0",
+                                 text="it's done" if last else f"line {i}",
+                                 user_id="UOWNER" if mine else "UBOT",
+                                 is_bot=not mine, is_self=not mine, posted_at=float(i)))
+
+
+def test_the_close_check_finds_his_newest_words_in_a_long_thread_memory(owner):
+    front = MemoryFrontend()
+    _long_thread(front, 600)
+    words = _owner_words(_claim_ns(front, "UOWNER"))("C1", "m0")
+    assert words[-1] == "it's done"
+    assert words[0] == "line 0"  # the parent stays the first row
+
+
+def test_the_memory_front_end_reads_the_parent_and_the_newest(owner):
+    front = MemoryFrontend()
+    _long_thread(front, 600)
+    out = front.thread_replies("C1", "m0", 500, newest=True)
+    assert len(out) == 500 and out[0].msg_id == "m0" and out[-1].msg_id == "m599"
+    assert front.thread_replies("C1", "m0", 500)[-1].msg_id == "m499"

@@ -297,7 +297,10 @@ def test_every_log_a_writer_puts_in_the_shared_folder_is_a_record_or_a_tidy_clas
 
 def test_every_owner_log_a_writer_names_has_a_kind():
     found = _owner_writers()
-    assert {"slack-bot.log", "mail-mediator.log", "reply-check.jsonl", "morning.log"} <= set(found)
+    assert {"mail-mediator.log", "reply-check.jsonl", "morning.log"} <= set(found)
+    # the bot's log is named by log_paths.bot_log_path: both names rotate as append logs
+    import log_paths
+    assert all(R._APPEND.match(n) for n in (log_paths.OLD_BOT_LOG, log_paths.BOT_LOG))
     odd = {n: f for n, f in found.items()
            if not (n.endswith(".log") or R.is_record(n) or n in R.DUMP_DIRS or n in R.BOUNDED_BY_WRITER)}
     assert not odd, ("a log whose name gives it no kind in log_rotate", odd)
