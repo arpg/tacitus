@@ -322,7 +322,9 @@ def _signed_in_since(ctx: Ctx, checked: float | None) -> bool:
     except Exception:
         return False
     return bool(at and checked and at > checked)
-GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
+
+
+GENERIC_CHECK =("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
 # turns do not run there), and the breakers (the breaker source reads them).
