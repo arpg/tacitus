@@ -99,8 +99,9 @@ def test_the_other_folders_hold_their_own_names_only():
 
 @pytest.mark.parametrize("name", NEVER)
 def test_a_record_a_staged_file_or_an_unknown_name_is_in_no_class(name):
-    # state/id-handles holds the tables id_handles.save writes and nothing else
-    for folder in {c.folder for c in T.CLASSES} - {"state/id-handles"}:
+    # state/id-handles holds the tables id_handles.save writes and nothing
+    # else; state/scratch holds the assistant's scratch and nothing else
+    for folder in {c.folder for c in T.CLASSES} - {"state/id-handles", "state/scratch"}:
         got = T.classify(folder, name)
         assert got is None or (folder, name) == ("logs", "closure-scrubber-suppressed.log"), (folder, name)
 
@@ -109,6 +110,9 @@ def test_no_class_reaches_the_owner_s_documents_or_settings():
     for c in T.CLASSES:
         assert c.folder.split("/")[0] in ("state", "logs"), c
         assert c.how in ("pack", "drop") and c.days >= 7 and c.label
+    # only the scratch folder's class holds any name, and goes below it
+    assert [(c.name, c.folder) for c in T.CLASSES if c.deep] == [("scratch", "state/scratch")]
+    assert T.classify("state", "scratch") is None and T.classify("state", "letter.pdf") is None
     # every class with mail or document text is packed before it goes
     assert {c.name for c in T.CLASSES if c.how == "drop"} == {"id-handles", "near-miss-seen"}
 
@@ -249,6 +253,149 @@ def test_one_run_takes_at_most_max_files(ea, monkeypatch):
         _file(ea / "state" / "id-handles" / f"run-{i}.json", "{}", 30)
     res = T.sweep(ea, apply=True, now=NOW)
     assert res["classes"]["id-handles"] == {"files": 2, "bytes": 4, "left": 2}
+
+
+# ── the scratch folder ───────────────────────────────────────────────
+
+def _plant_scratch(ea: Path) -> dict[str, Path]:
+    sc = ea / "state" / "scratch"
+    outside = _file(ea.parent / "outside" / "old.py", "not the tidy's", 90)
+    files = {
+        "old_body": _file(sc / "b-pat.txt", "Dear Pat", 40),
+        "young_body": _file(sc / "rb-lee.txt", "Dear Lee", 3),
+        "old_preview": _file(sc / "draft-preview-1.png", "PNG", 31),
+        "old_script": _file(sc / "slots" / "count.py", "print(1)", 50),
+        "old_out": _file(sc / "slots" / "run" / "count.out", "1", 50),
+        "young_in_folder": _file(sc / "deck" / "notes.md", "today", 1),
+        "doc": _file(ea / "docs" / "p" / "proposal.pdf", "a document", 200),
+        "unknown": _file(ea / "state" / "proposal-v2.pdf", "left where it is", 200),
+        "outside": outside,
+    }
+    old_empty = sc / "old-empty"
+    old_empty.mkdir()
+    young_empty = sc / "young-empty"
+    young_empty.mkdir()
+    for d, age in ((old_empty, 45), (young_empty, 2)):
+        os.utime(d, (NOW - age * DAY,) * 2)
+    link = sc / "linked"
+    link.symlink_to(outside.parent)
+    files.update(old_empty=old_empty, young_empty=young_empty, link=link)
+    return files
+
+
+def test_report_counts_the_scratch_folder_at_every_depth_and_changes_nothing(ea):
+    files = _plant_scratch(ea)
+    res = T.sweep(ea, now=NOW)
+    assert res["errors"] == []
+    assert res["classes"]["scratch"] == {"files": 4, "bytes": len("Dear Pat" "PNG" "print(1)" "1"),
+                                         "left": 3, "folders": 1}   # young body, young note, the link
+    assert all(p.exists() for p in files.values())
+    assert not (ea / "state" / T.ARCHIVE_DIR).exists()
+
+
+def test_apply_packs_scratch_by_age_alone_with_its_path_and_removes_an_old_empty_folder(ea):
+    files = _plant_scratch(ea)
+    res = T.sweep(ea, apply=True, now=NOW)
+    assert res["errors"] == []
+    for key in ("old_body", "old_preview", "old_script", "old_out", "old_empty"):
+        assert not files[key].exists(), key
+    for key in ("young_body", "young_in_folder", "young_empty", "doc", "unknown", "outside"):
+        assert files[key].exists(), key
+    assert files["link"].is_symlink() and files["outside"].read_text() == "not the tidy's"
+    got = {}
+    for name in sorted(p.name for p in (ea / "state" / T.ARCHIVE_DIR).iterdir()):
+        assert name.startswith("scratch-"), name
+        got.update(_archive(ea, name))
+    assert got == {f"{_stamp(40)}-b-pat.txt": b"Dear Pat", f"{_stamp(31)}-draft-preview-1.png": b"PNG",
+                   f"{_stamp(50)}-slots/count.py": b"print(1)", f"{_stamp(50)}-slots/run/count.out": b"1"}
+    assert res["classes"]["scratch"]["folders"] == 1
+    # a folder the run emptied changed then: it goes once that is 30 days old
+    run_dir = ea / "state" / "scratch" / "slots" / "run"
+    assert run_dir.is_dir()
+    os.utime(run_dir, (NOW, NOW))
+    later = T.sweep(ea, apply=True, now=NOW + 31 * DAY)
+    assert not run_dir.exists() and not files["young_empty"].exists()
+    assert later["classes"]["scratch"]["files"] == 2              # the body and the note, now old
+    assert files["doc"].read_text() == "a document" and files["unknown"].read_text() == "left where it is"
+
+
+def test_the_sweep_goes_no_deeper_than_scratch_depth(ea, monkeypatch):
+    monkeypatch.setattr(T, "SCRATCH_DEPTH", 2)
+    sc = ea / "state" / "scratch"
+    shallow = _file(sc / "a" / "b" / "x.txt", "two down", 40)
+    deep = _file(sc / "a" / "b" / "c" / "y.txt", "three down", 40)
+    res = T.sweep(ea, apply=True, now=NOW)
+    assert not shallow.exists() and deep.exists()
+    assert res["classes"]["scratch"]["left"] == 1                # the folder it does not enter
+
+
+def test_a_scratch_folder_that_is_a_link_or_another_user_s_is_left(ea, monkeypatch):
+    elsewhere = _file(ea.parent / "elsewhere" / "old.txt", "x", 90)
+    (ea / "state" / "scratch").symlink_to(elsewhere.parent)
+    res = T.sweep(ea, apply=True, now=NOW)
+    assert elsewhere.exists() and any(e.startswith("state/scratch") for e in res["errors"])
+    (ea / "state" / "scratch").unlink()
+    theirs = _file(ea / "state" / "scratch" / "theirs" / "old.txt", "x", 90)
+    real_open = T._open_dir
+
+    def another_user(name, parent=None):
+        if name == "theirs":
+            raise PermissionError(f"{name} is not a folder of this user")
+        return real_open(name, parent)
+    monkeypatch.setattr(T, "_open_dir", another_user)
+    res = T.sweep(ea, apply=True, now=NOW)
+    assert theirs.exists()
+    assert res["errors"] == ["scratch: a folder below state/scratch: PermissionError"]
+
+
+def test_a_scratch_folder_that_does_not_list_is_named_and_the_rest_goes_on(ea):
+    sc = ea / "state" / "scratch"
+    shut = sc / "shut"
+    _file(shut / "x.txt", "x", 40)
+    old = _file(sc / "b-pat.txt", "Dear Pat", 40)
+    shut.chmod(0o300)
+    try:
+        res = T.sweep(ea, apply=True, now=NOW)
+    finally:
+        shut.chmod(0o700)
+    if os.geteuid() == 0:
+        pytest.skip("root lists any folder")
+    assert res["errors"] == ["scratch: a folder below state/scratch: PermissionError"]
+    assert not old.exists() and (shut / "x.txt").exists()
+
+
+def test_what_no_class_holds_at_the_top_of_state_is_counted_by_kind_and_left(ea):
+    s = ea / "state"
+    kept = [_file(s / "proposal-v2.pdf", "p" * 10, 200), _file(s / "budget.XLSX", "b" * 5, 90),
+            _file(s / "preview-1.png", "i" * 3, 40), _file(s / "count_slots.py", "c", 40),
+            _file(s / "run.err", "e", 40), _file(s / "ledger.db", "d", 40), _file(s / "notes.txt", "n", 40),
+            _file(s / "browser" / "shot.png", "s", 40), _file(ea / "docs" / "p" / "proposal.pdf", "d", 200)]
+    (s / "link.pdf").symlink_to(kept[0])
+    res = T.sweep(ea, apply=True, now=NOW)
+    assert res["left_in_state"] == {"documents": {"files": 2, "bytes": 15},
+                                    "images": {"files": 1, "bytes": 3},
+                                    "scripts": {"files": 2, "bytes": 2}}
+    assert all(p.exists() for p in kept)
+    assert T.left_kind(".pdf") is None and T.left_kind("x.tar.gz") is None
+
+
+def test_the_line_and_the_tell_name_what_is_left_in_state(owner, monkeypatch, capsys):
+    def child(argv):
+        owner.argv.append(argv)
+        res = T.empty("report")
+        res["classes"]["scratch"] = {"files": 4, "bytes": 2_000_000, "left": 1, "folders": 2}
+        res["left_in_state"]["documents"] = {"files": 146, "bytes": 117_000_000}
+        res["left_in_state"]["scripts"] = {"files": 92, "bytes": 300_000}
+        return 0, json.dumps(res) + "\n", ""
+    monkeypatch.setattr(T, "RUN", child)
+    T.run(now=NOW)
+    line = capsys.readouterr().out
+    assert "scratch 4 (2.0 MB)" in line and "empty folders 2" in line
+    assert "left in state, never taken: 146 documents (117.0 MB), 92 scripts (0.3 MB)" in line
+    told = owner.told[-1]
+    assert "- Scratch files: 4 (2.0 MB)" in told
+    assert "never removes these files in my state folder: 146 documents (117.0 MB), 92 scripts" in told
+    assert "Move or delete the old files yourself." in told
 
 
 def test_the_sweep_refuses_to_run_in_an_owner_process(ea, monkeypatch, capsys):
