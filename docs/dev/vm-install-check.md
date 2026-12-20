@@ -183,7 +183,7 @@ Only `host` is required. With no `restore`, the harness's own
 reports and the status light carry the name and the step ids.
 
 It skips, with one line in its log and no record, when the machine does not
-answer a key sign-in or another heavy run holds the machine's lock
+answer a key sign-in or other heavy runs hold every slot of the machine's pool
 (`tests/heavy_lock.py`); a reset that fails, or a harness that refuses,
 records nothing either.
 

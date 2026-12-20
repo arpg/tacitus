@@ -118,14 +118,18 @@ def test_an_unreachable_machine_is_skipped_with_one_line_and_nothing_recorded(pr
 
 def test_a_held_heavy_run_lock_skips_the_run(private):
     _targets(private)
-    fd = heavy_lock.os.open(heavy_lock.lock_path(), heavy_lock.os.O_RDWR | heavy_lock.os.O_CREAT, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    fds = []
+    for slot in heavy_lock.slot_paths():
+        fd = heavy_lock.os.open(slot, heavy_lock.os.O_RDWR | heavy_lock.os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        fds.append(fd)
     try:
         machine = Machine()
         rc, lines = _go(private, machine)
     finally:
-        heavy_lock.os.close(fd)
-    assert rc == 0 and lines == ["test-mac: the heavy-run lock is held, skipped"]
+        for fd in fds:
+            heavy_lock.os.close(fd)
+    assert rc == 0 and lines == ["test-mac: every heavy-run slot is held, skipped"]
     assert not machine.runners and W.JOB not in R.load()
 
 

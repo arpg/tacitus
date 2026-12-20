@@ -21,7 +21,7 @@ own `--reset --disposable` runs. The address lives only in that file: the
 log, the reports and the status light carry the target's name and step ids.
 
 It skips quietly, with one line in its log, when the machine does not answer
-or another heavy run holds the machine's lock (tests/heavy_lock.py). A run
+or other heavy runs hold every slot of the machine's pool (tests/heavy_lock.py). A run
 that measured nothing (a refusal, a reset that failed) records nothing.
 Exit 0: ran green or skipped; 1: a step failed; 2: not run.
 """
@@ -131,7 +131,7 @@ def run_once(name: str, *, private: Path | None = None, keep: int = 8, ref: str 
             lock = heavy_lock.hold("the install check", wait=wait)
             lock.__enter__()
         except heavy_lock.Busy:
-            raise Skip(f"{name}: the heavy-run lock is held, skipped")
+            raise Skip(f"{name}: every heavy-run slot is held, skipped")
     except Skip as e:
         say(str(e))
         return 0
