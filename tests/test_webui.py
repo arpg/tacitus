@@ -149,19 +149,20 @@ def test_the_manifest_names_its_icons():
 
 
 def test_the_home_screen_icons_are_opaque_and_the_maskable_one_padded():
-    blue = (44, 100, 214)
+    black = (0, 0, 0)
+    gold = (207, 184, 124)
     w, h, ctype, chunks, rows = _png(WEBUI / "icon-180.png")
     assert (w, h) == (180, 180) and ctype == 2 and b"tRNS" not in chunks  # iOS shows no alpha
-    assert tuple(rows[0][:3]) == blue and tuple(rows[-1][-3:]) == blue
+    assert tuple(rows[0][:3]) == black and tuple(rows[-1][-3:]) == black
     w, h, ctype, chunks, rows = _png(WEBUI / "icon-maskable-512.png")
     assert (w, h) == (512, 512) and ctype == 2 and b"tRNS" not in chunks
     outside, glyph = [], 0
     for y, row in enumerate(rows):
         for x in range(w):
             px = tuple(row[3 * x:3 * x + 3])
-            if px == (255, 255, 255):
+            if px == gold:
                 glyph += 1
-            if (x + .5 - w / 2) ** 2 + (y + .5 - h / 2) ** 2 > (.4 * w) ** 2 and px != blue:
+            if (x + .5 - w / 2) ** 2 + (y + .5 - h / 2) ** 2 > (.4 * w) ** 2 and px != black:
                 outside.append((x, y))
     # The glyph sits inside the safe zone, the circle of radius 40% that every mask keeps.
     assert glyph > 10000 and not outside, outside[:5]
