@@ -1,0 +1,136 @@
+# turn: sched_pin_fails
+# The scheduling channel's model pin and the user rules raise: logged, the turn runs.
+args: channel='C-SCHED', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Move the panel', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-SCHED', '1700000000.000100') -> False
+FRONTEND.react('C-SCHED', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('Move the panel') -> False
+_handle_bot_command('C-SCHED', '1700000000.000100', '1700000000.000100', 'Move the panel') -> False
+_tiers.split_tag('Move the panel') -> ('', 'Move the panel')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-SCHED', '1700000000.000100', '1700000000.000100', 'Move the panel', is_thread_reply=False, side='') -> None
+_detect_skill('Move the panel', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-SCHED') -> <room lock>
+enter room lock
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> False
+_turn_cancel.take_stop_note(<module session_registry>, '1700000000.000100', {}) -> ''
+_quick.take_note(<module session_registry>, '1700000000.000100', {}) -> ''
+session_registry.stage_token('sess-new-0001') -> 'tok-1'
+log INFO 'Session: NEW sess-new… for thread 1700000000.000100'
+_channel_scope('C-SCHED') -> None
+ea_config.get_models() -> {'scheduler': 'model-sched'}
+ea_config.get_efforts() -> {'scheduler': 'low'}
+session_registry.remember('1700000000.000100', model='model-sched', effort='low') -> raise <OSError: locked>
+log WARNING 'scheduler model pin failed: locked'
+session_registry.title_from_message('Move the panel') -> 'Move the panel'
+session_registry.remember('1700000000.000100', channel='C-SCHED', title='Move the panel') -> raise <OSError: locked>
+log WARNING 'session title failed: locked'
+_detect_needed_modules('Move the panel', '') -> set()
+log INFO "Conditional modules for message: {'scheduling'}"
+_detect_skills_logic('Move the panel', False) -> []
+_resident_text(Path('/ea/config/user-profile.json')) -> 'PROFILE JSON'
+_body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
+_tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules={'scheduling'}) -> 'TOOLS BLOCK'
+_turn_lane('C-SCHED', 'U-OWNER') -> 'sched'
+model_arms.arm_for('C-SCHED', '1700000000.000100', 'sched') -> 'claude'
+_tiers.tier_of_model('model-sched', 'claude') -> 'opus'
+_turn_lane('C-SCHED', 'U-OWNER') -> 'sched'
+_tiers.resolve(lane='sched', user_msg='Move the panel', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
+log INFO 'Using the scheduling prompt (prompts/CLAUDE-scheduling.md)'
+_build_scheduling_context({'scheduling'}, named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_read_file_safe(Path('/repo/docs/ea/scheduling.md')) -> 'FILE scheduling.md'
+preferences.render(['scheduling']) -> raise <ValueError: rules>
+_read_file_safe(Path('/repo/prompts/CLAUDE-scheduling.md')) -> 'FILE CLAUDE-scheduling.md'
+session_registry.sides('1700000000.000100') -> []
+_lane_cwd('scheduling') -> '/lanes/scheduling'
+_turn_lane('C-SCHED', 'U-OWNER') -> 'sched'
+_prompt_size_record(<text 062380f407>, [('operating_file', 'FILE CLAUDE-scheduling.md'), ('profile', 'PROFILE JSON'), ('schedule', 'SCHEDULING CONTEXT'), ('guide:scheduling.md', 'FILE scheduling.md'), ('user_rules', ''), ('tools', 'TOOLS BLOCK'), ('message', 'Move the panel')], kind='scheduling', fresh=True, run_dir='/lanes/scheduling', arm='claude', room='sched', thread=False) -> {'kind': 'scheduling', 'bytes': 286}
+draft_events.offset() -> 4096
+_new_run_id(proactive=False) -> 'run-0001'
+_channel_scope('C-SCHED') -> None
+_begin_run_tally() -> None
+_register_dispatch('run-0001', 'C-SCHED', '1700000000.000100', msg_ts='1700000000.000100', user_msg='Move the panel', user_id='U-OWNER', is_thread_reply=False, session_key='', room_project='') -> None
+_remote_scheduling_live(run_id='run-0001', channel='C-SCHED', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Move the panel', user_id='U-OWNER', task_block=<text e10d06b3ea>) -> None
+_LIVE_RUNS.begin('run-0001') -> None
+_turn_progress.Progress() -> <progress 1>
+thread.start()
+_routing.harness_of('claude') -> 'claude'
+_HARNESS_TURNS.get('claude') -> None
+_needs_mcp('Move the panel', {'scheduling'}, False) -> False
+_build_allowed_tools(False) -> 'Bash,Read'
+log INFO 'MCP servers: SKIPPED'
+_turn_lane('C-SCHED', 'U-OWNER') -> 'sched'
+_TURN_ITEMS.pop('1700000000.000100', None) -> None
+_model_flags('model-sched', 'low') -> ['--model', 'model-sched', '--effort', 'low']
+_claude_cli.plugin_dir_flags() -> ['--plugin-dir', '/plugins/one']
+_run_claude_streaming(['--plugin-dir', '/plugins/one', '-p', <text 062380f407>, '--model', 'model-sched', '--effort', 'low', '--output-format', 'json', '--allowedTools', 'Bash,Read', '--session-id', 'sess-new-0001', '--disallowedTools', 'WebFetch', '--strict-mcp-config'], timeout=900, label='mono', run_id='run-0001', extra_env=None, record={'lane': 'chat', 'room': 'sched', 'side': False, 'channel': 'C-SCHED', 'thread': '1700000000.000100', 'prompt_size': {'kind': 'scheduling', 'bytes': 286}}, result_chars=300, cwd='/lanes/scheduling', progress=<progress 1>) -> <result 1> ClaudeResult(output='Done: the reply.', cost_usd=0.25, num_turns=3, tool_calls=[('Bash', 1.5, 'ledger.py list', None, {'command': 'ledger.py list'})])
+<event 1>.set()
+_LIVE_RUNS.cancelled('run-0001') -> False
+session_registry.mark_used('1700000000.000100') -> None
+session_registry.remember('1700000000.000100', use_mcp=False) -> raise <OSError: locked>
+log WARNING 'session registry update failed: locked'
+_channel_scope('C-SCHED') -> None
+reply_check.harness_of(claude=True, hosted='') -> 'claude'
+ea_config.is_room_reply_check_enabled() -> True
+reply_check.applies('main', harness='claude', enabled=True) -> False
+_LIVE_RUNS.unregister('run-0001') -> None
+_LIVE_RUNS.finish('run-0001') -> False
+_owner_staged.after_turn('1700000000.000100', 'run-0001') -> ''
+style_guard.strip_em_dashes('Done: the reply.') -> ('Done: the reply.', 0)
+_scrub_turn_reply('C-SCHED', 'Done: the reply.') -> 'Done: the reply.'
+_tiers.tier_of_model('model-sched', 'claude') -> 'opus'
+_brand.assistant() -> 'Tacitus'
+_tiers.label('opus', backstop=None, note='') -> 'opus'
+_routing.harness_of('opus') -> 'claude'
+_record_invocation('model-sched', 1.5, '', cost_usd=0.25, usage=<result 1>.usage, label='Tacitus · opus', provider='claude') -> <text 32a6dad9d6>
+_note_answer('1700000000.000100', 'Done: the reply.') -> None
+_turn_lane('C-SCHED', 'U-OWNER') -> 'sched'
+_tiers.note_turn(tier='opus', source='default', lane='sched', model='model-sched', channel='C-SCHED', thread_ts='1700000000.000100', note='', elapsed_s=1.5) -> None
+prompt_logic._extract_entities('Move the panel') -> {'entity-a'}
+_staged_exists('pending-event.json', 'tok-1') -> False
+_staged_exists('pending-event-update.json', 'tok-1') -> False
+_staged_exists('pending-event-delete.json', 'tok-1') -> False
+_routing.harness_of('opus') -> 'claude'
+dispatch_log.log_claude(msg='Move the panel', path='claude_single', tool_calls=[{'name': 'Bash', 'elapsed': 1.5, 'args_summary': 'ledger.py list'}], briefing_ids=[], entities=['entity-a'], duration_ms=1500, cost_usd=0.25, num_turns=3, produced_draft=False, produced_event=False, produced_ledger_op=False, prompt_size={'kind': 'scheduling', 'bytes': 286, 'harness': 'claude'}) -> None
+_ghost_note_turn(run_id='run-0001', channel='C-SCHED', thread_ts='1700000000.000100', user_id='U-OWNER', user_msg='Move the panel', response=<text 6d3ea068c5>, cr=<result 1>, model='model-sched') -> None
+model_arms.arm_of('C-SCHED', '1700000000.000100') -> ''
+_detect_skills_logic('Move the panel', False) -> []
+opik_trace.trace_slack(msg='Move the panel', is_thread=False, skills=[], modules={'scheduling'}, complexity='session-new', use_mcp=False, dispatch_path='claude_single', output=<text 6d3ea068c5>, duration_s=1.5, model='model-default') -> None
+_format_scheduler_trace(<result 1>.tool_calls) -> ''
+_smart_chunk(<text 6d3ea068c5>, 3000) -> [<text 6d3ea068c5>]
+FRONTEND.post(channel='C-SCHED', thread_ts='1700000000.000100', text=<text 6d3ea068c5>) -> 'ref-1'
+log INFO 'Posted chunk 1/1 to Slack thread 1700000000.000100'
+_swap_reaction('C-SCHED', '1700000000.000100', 'eyes', 'white_check_mark') -> None
+_write_scheduler_dump(msg_ts='1700000000.000100', user_msg='Move the panel', thread_ts='1700000000.000100', needed_modules={'scheduling'}, prompt_mode='scheduling-only-slim', cr=<result 1>, claude_text=<text 6d3ea068c5>, scheduler_trace='', draft_id=None, always=True) -> None
+_surface_run_drafts('C-SCHED', '1700000000.000100', 4096, 'run-0001', 'mono', tool_calls=<result 1>.tool_calls) -> []
+draft_events.gmail_ids_in('Done: the reply.') -> []
+_called_gmail_draft_tool(<result 1>.tool_calls) -> False
+_post_unjournalled_gmail_drafts('C-SCHED', '1700000000.000100', [], called_gmail_tool=False, run_started=1800000001.0, label='mono') -> None
+_claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
+_post_claimed_actions('C-SCHED', '1700000000.000100', [], 'mono') -> None
+_open_rooms_for_new_projects('C-SCHED', '1700000000.000100', 1800000001.0, 'mono') -> None
+_attach_reply_files('C-SCHED', '1700000000.000100', <text 6d3ea068c5>, ['ledger.py list'], 'mono', handoff=None, run_id='run-0001') -> None
+_warn_if_button_promised('C-SCHED', '1700000000.000100', 'Done: the reply.', 'mono') -> None
+_routing.is_base('claude') -> True
+_remote_llm_shadow_scheduling(run_id='run-0001', channel='C-SCHED', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Move the panel', user_id='U-OWNER', task_block=<text e10d06b3ea>, mixed=False, cr=<result 1>, elapsed=1.5, response=<text 6d3ea068c5>) -> None
+_routing.is_base('claude') -> True
+_codex_ghost_turn(run_id='run-0001', channel='C-SCHED', thread_ts='1700000000.000100', user_id='U-OWNER', user_msg='Move the panel', task_block=<text e10d06b3ea>, cr=<result 1>, elapsed=1.5, response=<text 6d3ea068c5>, model='model-sched', prompt=<text 062380f407>, fresh_prompt=<text 062380f407>, claude_cwd='/lanes/scheduling') -> None
+<event 1>.set()
+_LIVE_RUNS.forget('run-0001') -> None
+_active_threads.discard('1700000000.000100') -> None
+_unregister_dispatch('run-0001') -> None
+<lock 1>.release() -> None
+_check_turn_claims('run-0001', 'C-SCHED', '1700000000.000100') -> None
+_reply_turn_ended('1700000000.000100', 'done', []) -> None
+_handoff_turn_ended('1700000000.000100', []) -> None
+_note_turn_ended('1700000000.000100', 'done', []) -> None
+commute_order.turn_ended('1700000000.000100', 'done', []) -> None
+returned None
+files: none changed

@@ -86,7 +86,7 @@ refused: they wait for his tap on the letter's card.
   returns `ask`: post it and wait. A promotion: `autonomy_tiers.py
   promote --task draft_letter --tier do-and-tell --quote "<their words>"`.
 - The owner's dictation or notes: write them word for word to a file in
-  `~/.ea/state/` and pass `--notes-file`.
+  `~/.ea/state/scratch/` and pass `--notes-file`.
 - `letters_work.py brief --case <id> --owner-said "<their words>"
   [--notes-file <file>] [--dest <id>]` writes `brief.txt` in the case
   folder: the owner's points, the materials with excerpts, earlier

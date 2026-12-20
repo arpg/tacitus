@@ -9,7 +9,8 @@ lane (run-agent.sh) grant the file tools only on the paths below, the ones
 CLAUDE.md, docs/ea/*.md and the skills tell the EA to write:
 
   <ea>/state/**        reply bodies, writer briefs, staged cards and events
-                       (pending-*.json), reports, scratch copies
+                       (pending-*.json), reports, the scratch folder
+                       (state/scratch, which the state tidy empties)
   <ea>/docs/**         project notes, drafts for review, Overleaf clones
   <ea>/letters/**      letters and their PDFs (compose-letter)
   <ea>/research/**     the shared research folders

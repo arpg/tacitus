@@ -1,0 +1,97 @@
+# turn: timeout_hosted_notice
+# Antigravity fails, then Claude times out: the notice heads the timeout line.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='@gemini look at the draft', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('@gemini look at the draft') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', '@gemini look at the draft') -> False
+_tiers.split_tag('@gemini look at the draft') -> ('gemini', 'look at the draft')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000000.000100', '@gemini look at the draft', is_thread_reply=False, side='') -> None
+_detect_skill('look at the draft', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-MAIN') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('C-MAIN', '1700000000.000100', False) -> None
+_bind_room_session('C-MAIN', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> False
+_turn_cancel.take_stop_note(<module session_registry>, '1700000000.000100', {}) -> ''
+_quick.take_note(<module session_registry>, '1700000000.000100', {}) -> ''
+session_registry.stage_token('sess-new-0001') -> 'tok-1'
+log INFO 'Session: NEW sess-new… for thread 1700000000.000100'
+session_registry.title_from_message('look at the draft') -> 'look at the draft'
+session_registry.remember('1700000000.000100', channel='C-MAIN', title='look at the draft') -> None
+_detect_needed_modules('look at the draft', '') -> set()
+log INFO 'Conditional modules for message: {none}'
+_detect_skills_logic('look at the draft', False) -> []
+_resident_text(Path('/ea/config/user-profile.json')) -> 'PROFILE JSON'
+_body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
+_tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules=set()) -> 'TOOLS BLOCK'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+model_arms.arm_for('C-MAIN', '1700000000.000100', 'main') -> 'claude'
+_tiers.tier_of_model('model-default', 'claude') -> 'opus'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_tiers.resolve(lane='main', user_msg='look at the draft', tag='gemini', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'gemini', 'source': 'tag', 'explicit': True, 'note': ''}
+_routing.is_hosted('gemini') -> True
+_tiers.arm_of('gemini') -> 'antigravity'
+_tiers.model_for('gemini', default_model='model-default') -> ('model-gemini', '')
+_routing.is_base('antigravity') -> False
+log INFO 'tier: gemini (tag) -> model-gemini'
+_build_claude_md(set(), [], named=[]) -> 'CORE'
+_instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
+_build_scheduling_context(set(), named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_load_briefing_extract('look at the draft', '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
+_conversation_index_for('look at the draft', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
+session_registry.sides('1700000000.000100') -> []
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_prompt_size_record(<text 79f82cd578>, [('operating_file', 'CORE'), ('profile', 'PROFILE JSON'), ('briefing', 'BRIEFING EXTRACT'), ('style_rules', 'STYLE RULES'), ('skill:drafting.md', 'SKILL TEXT'), ('message', 'look at the draft'), ('tools', 'TOOLS BLOCK'), ('schedule', 'SCHEDULING CONTEXT'), ('indexes', 'CONVERSATION INDEX')], kind='main', fresh=True, run_dir=None, arm='antigravity', room='main', thread=False) -> {'kind': 'main', 'bytes': 3968}
+draft_events.offset() -> 4096
+_new_run_id(proactive=False) -> 'run-0001'
+_begin_run_tally() -> None
+_register_dispatch('run-0001', 'C-MAIN', '1700000000.000100', msg_ts='1700000000.000100', user_msg='look at the draft', user_id='U-OWNER', is_thread_reply=False, session_key='', room_project='') -> None
+_LIVE_RUNS.begin('run-0001') -> None
+_turn_progress.Progress() -> <progress 1>
+thread.start()
+_routing.harness_of('antigravity') -> 'antigravity'
+_HARNESS_TURNS.get('antigravity') -> <fn>
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+harness_turn[antigravity](prompt=<text 79f82cd578>, fresh_prompt=<text 79f82cd578>, run_id='run-0001', thread_ts='1700000000.000100', lane='main', progress=<progress 1>, claude_cwd='/resident/ea-system', user_text='look at the draft') -> (None, {'harness_error': 'quota reached'})
+_LIVE_RUNS.cancelled('run-0001') -> False
+_routing.for_model('antigravity') -> ns(name='Antigravity')
+_hosted_fallback_notice('quota reached', 'Antigravity') -> ':warning: Antigravity failed (quota reached).'
+log WARNING <text c8c58c48a0>
+_needs_mcp('look at the draft', set(), False) -> False
+_build_allowed_tools(False) -> 'Bash,Read'
+log INFO 'MCP servers: SKIPPED'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_TURN_ITEMS.pop('1700000000.000100', None) -> None
+_model_flags('model-default', '') -> ['--model', 'model-default']
+_claude_cli.plugin_dir_flags() -> ['--plugin-dir', '/plugins/one']
+_run_claude_streaming(['--plugin-dir', '/plugins/one', '-p', <text 79f82cd578>, '--model', 'model-default', '--output-format', 'json', '--allowedTools', 'Bash,Read', '--session-id', 'sess-new-0001', '--disallowedTools', 'WebFetch', '--strict-mcp-config'], timeout=900, label='mono', run_id='run-0001', extra_env=None, record={'lane': 'chat', 'room': 'main', 'side': False, 'channel': 'C-MAIN', 'thread': '1700000000.000100', 'prompt_size': {'kind': 'main', 'bytes': 3968}}, result_chars=300, cwd=None, progress=<progress 1>) -> <result 1> ClaudeResult(output='', returncode=-1, timed_out=True)
+<event 1>.set()
+_LIVE_RUNS.cancelled('run-0001') -> False
+log ERROR "Claude timed out after 900s for message: 'look at the draft'"
+_swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'x') -> None
+_surface_run_drafts('C-MAIN', '1700000000.000100', 4096, 'run-0001', 'mono-timeout') -> []
+_claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
+_post_claimed_actions('C-MAIN', '1700000000.000100', [], 'mono-timeout') -> None
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text a90557ba6b>) -> 'ref-1'
+<event 1>.set()
+_LIVE_RUNS.forget('run-0001') -> None
+_active_threads.discard('1700000000.000100') -> None
+_unregister_dispatch('run-0001') -> None
+<lock 1>.release() -> None
+_check_turn_claims('run-0001', 'C-MAIN', '1700000000.000100') -> None
+_reply_turn_ended('1700000000.000100', 'timeout', []) -> None
+_handoff_turn_ended('1700000000.000100', []) -> None
+_note_turn_ended('1700000000.000100', 'timeout', []) -> None
+commute_order.turn_ended('1700000000.000100', 'timeout', []) -> None
+returned None
+files: none changed

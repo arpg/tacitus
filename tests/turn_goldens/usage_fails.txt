@@ -1,0 +1,14 @@
+# turn: usage_fails
+# `quota` when the usage read fails: the x reaction.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Quota', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('Quota') -> False
+report_usage(refresh=<fn>) -> raise <OSError: no reading>
+log ERROR 'Usage command failed: no reading'
+_swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'x') -> None
+_active_threads.discard('1700000000.000100') -> None
+returned None
+files: none changed

@@ -1,0 +1,131 @@
+# turn: dm
+# The owner's direct message: its own lane, the per-thread path.
+args: channel='D-OWNER', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Quick one: when is the review due?', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('D-OWNER', '1700000000.000100') -> False
+FRONTEND.react('D-OWNER', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('Quick one: when is the review due?') -> False
+_handle_bot_command('D-OWNER', '1700000000.000100', '1700000000.000100', 'Quick one: when is the review due?') -> False
+_tiers.split_tag('Quick one: when is the review due?') -> ('', 'Quick one: when is the review due?')
+ea_config.is_ea_enabled() -> True
+_quick_answer('D-OWNER', '1700000000.000100', '1700000000.000100', 'Quick one: when is the review due?', is_thread_reply=False, side='') -> None
+_detect_skill('Quick one: when is the review due?', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('D-OWNER') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('D-OWNER', '1700000000.000100', False) -> None
+_bind_room_session('D-OWNER', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> False
+_turn_cancel.take_stop_note(<module session_registry>, '1700000000.000100', {}) -> ''
+_quick.take_note(<module session_registry>, '1700000000.000100', {}) -> ''
+session_registry.stage_token('sess-new-0001') -> 'tok-1'
+log INFO 'Session: NEW sess-new… for thread 1700000000.000100'
+_channel_scope('D-OWNER') -> None
+session_registry.title_from_message('Quick one: when is the review due?') -> 'Quick one: when is the r'
+session_registry.remember('1700000000.000100', channel='D-OWNER', title='Quick one: when is the r') -> None
+_detect_needed_modules('Quick one: when is the review due?', '') -> set()
+log INFO 'Conditional modules for message: {none}'
+_detect_skills_logic('Quick one: when is the review due?', False) -> []
+_resident_text(Path('/ea/config/user-profile.json')) -> 'PROFILE JSON'
+_body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
+_tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules=set()) -> 'TOOLS BLOCK'
+_turn_lane('D-OWNER', 'U-OWNER') -> 'dm'
+model_arms.arm_for('D-OWNER', '1700000000.000100', 'dm') -> 'claude'
+_tiers.tier_of_model('model-default', 'claude') -> 'opus'
+_turn_lane('D-OWNER', 'U-OWNER') -> 'dm'
+_tiers.resolve(lane='dm', user_msg='Quick one: when is the review due?', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
+_build_claude_md(set(), [], named=[]) -> 'CORE'
+_instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
+_build_scheduling_context(set(), named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_load_briefing_extract('Quick one: when is the review due?', '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
+_conversation_index_for('Quick one: when is the review due?', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
+session_registry.sides('1700000000.000100') -> []
+_turn_lane('D-OWNER', 'U-OWNER') -> 'dm'
+_prompt_size_record(<text ef19951e2e>, [('operating_file', 'CORE'), ('profile', 'PROFILE JSON'), ('briefing', 'BRIEFING EXTRACT'), ('style_rules', 'STYLE RULES'), ('skill:drafting.md', 'SKILL TEXT'), ('message', 'Quick one: when is the review due?'), ('tools', 'TOOLS BLOCK'), ('schedule', 'SCHEDULING CONTEXT'), ('indexes', 'CONVERSATION INDEX')], kind='main', fresh=True, run_dir=None, arm='claude', room='dm', thread=False) -> {'kind': 'main', 'bytes': 3985}
+draft_events.offset() -> 4096
+_new_run_id(proactive=False) -> 'run-0001'
+_channel_scope('D-OWNER') -> None
+_begin_run_tally() -> None
+_register_dispatch('run-0001', 'D-OWNER', '1700000000.000100', msg_ts='1700000000.000100', user_msg='Quick one: when is the review due?', user_id='U-OWNER', is_thread_reply=False, session_key='', room_project='') -> None
+_LIVE_RUNS.begin('run-0001') -> None
+_turn_progress.Progress() -> <progress 1>
+thread.start()
+_routing.harness_of('claude') -> 'claude'
+_HARNESS_TURNS.get('claude') -> None
+_needs_mcp('Quick one: when is the review due?', set(), False) -> False
+_build_allowed_tools(False) -> 'Bash,Read'
+log INFO 'MCP servers: SKIPPED'
+_turn_lane('D-OWNER', 'U-OWNER') -> 'dm'
+_TURN_ITEMS.pop('1700000000.000100', None) -> None
+_model_flags('model-default', '') -> ['--model', 'model-default']
+_claude_cli.plugin_dir_flags() -> ['--plugin-dir', '/plugins/one']
+_run_claude_streaming(['--plugin-dir', '/plugins/one', '-p', <text ef19951e2e>, '--model', 'model-default', '--output-format', 'json', '--allowedTools', 'Bash,Read', '--session-id', 'sess-new-0001', '--disallowedTools', 'WebFetch', '--strict-mcp-config'], timeout=900, label='mono', run_id='run-0001', extra_env=None, record={'lane': 'chat', 'room': 'dm', 'side': False, 'channel': 'D-OWNER', 'thread': '1700000000.000100', 'prompt_size': {'kind': 'main', 'bytes': 3985}}, result_chars=300, cwd=None, progress=<progress 1>) -> <result 1> ClaudeResult(output='Done: the reply.', cost_usd=0.25, num_turns=3, tool_calls=[('Bash', 1.5, 'ledger.py list', None, {'command': 'ledger.py list'})])
+<event 1>.set()
+_LIVE_RUNS.cancelled('run-0001') -> False
+session_registry.mark_used('1700000000.000100') -> None
+session_registry.remember('1700000000.000100', use_mcp=False) -> None
+session_registry.prune() -> None
+_channel_scope('D-OWNER') -> None
+reply_check.harness_of(claude=True, hosted='') -> 'claude'
+ea_config.is_room_reply_check_enabled() -> True
+reply_check.applies('main', harness='claude', enabled=True) -> False
+_LIVE_RUNS.unregister('run-0001') -> None
+_LIVE_RUNS.finish('run-0001') -> False
+_owner_staged.after_turn('1700000000.000100', 'run-0001') -> ''
+style_guard.strip_em_dashes('Done: the reply.') -> ('Done: the reply.', 0)
+_scrub_turn_reply('D-OWNER', 'Done: the reply.') -> 'Done: the reply.'
+_tiers.tier_of_model('model-default', 'claude') -> 'opus'
+_brand.assistant() -> 'Tacitus'
+_tiers.label('opus', backstop=None, note='') -> 'opus'
+_routing.harness_of('opus') -> 'claude'
+_record_invocation('model-default', 1.5, '', cost_usd=0.25, usage=<result 1>.usage, label='Tacitus · opus', provider='claude') -> <text 32a6dad9d6>
+_note_answer('1700000000.000100', 'Done: the reply.') -> None
+_turn_lane('D-OWNER', 'U-OWNER') -> 'dm'
+_tiers.note_turn(tier='opus', source='default', lane='dm', model='model-default', channel='D-OWNER', thread_ts='1700000000.000100', note='', elapsed_s=1.5) -> None
+prompt_logic._extract_entities('Quick one: when is the review due?') -> {'entity-a'}
+_staged_exists('pending-event.json', 'tok-1') -> False
+_staged_exists('pending-event-update.json', 'tok-1') -> False
+_staged_exists('pending-event-delete.json', 'tok-1') -> False
+_routing.harness_of('opus') -> 'claude'
+dispatch_log.log_claude(msg='Quick one: when is the review due?', path='claude_single', tool_calls=[{'name': 'Bash', 'elapsed': 1.5, 'args_summary': 'ledger.py list'}], briefing_ids=['item-1'], entities=['entity-a'], duration_ms=1500, cost_usd=0.25, num_turns=3, produced_draft=False, produced_event=False, produced_ledger_op=False, prompt_size={'kind': 'main', 'bytes': 3985, 'harness': 'claude'}) -> None
+_ghost_note_turn(run_id='run-0001', channel='D-OWNER', thread_ts='1700000000.000100', user_id='U-OWNER', user_msg='Quick one: when is the review due?', response=<text 6d3ea068c5>, cr=<result 1>, model='model-default') -> None
+model_arms.arm_of('D-OWNER', '1700000000.000100') -> ''
+_detect_skills_logic('Quick one: when is the review due?', False) -> []
+opik_trace.trace_slack(msg='Quick one: when is the review due?', is_thread=False, skills=[], modules=set(), complexity='session-new', use_mcp=False, dispatch_path='claude_single', output=<text 6d3ea068c5>, duration_s=1.5, model='model-default') -> None
+_format_scheduler_trace(<result 1>.tool_calls) -> ''
+_smart_chunk(<text 6d3ea068c5>, 3000) -> [<text 6d3ea068c5>]
+FRONTEND.post(channel='D-OWNER', thread_ts='1700000000.000100', text=<text 6d3ea068c5>) -> 'ref-1'
+log INFO 'Posted chunk 1/1 to Slack thread 1700000000.000100'
+_swap_reaction('D-OWNER', '1700000000.000100', 'eyes', 'white_check_mark') -> None
+_write_scheduler_dump(msg_ts='1700000000.000100', user_msg='Quick one: when is the review due?', thread_ts='1700000000.000100', needed_modules=set(), prompt_mode='mono', cr=<result 1>, claude_text=<text 6d3ea068c5>, scheduler_trace='', draft_id=None, always=False) -> None
+_surface_run_drafts('D-OWNER', '1700000000.000100', 4096, 'run-0001', 'mono', tool_calls=<result 1>.tool_calls) -> []
+draft_events.gmail_ids_in('Done: the reply.') -> []
+_called_gmail_draft_tool(<result 1>.tool_calls) -> False
+_post_unjournalled_gmail_drafts('D-OWNER', '1700000000.000100', [], called_gmail_tool=False, run_started=1800000001.0, label='mono') -> None
+_claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
+_post_claimed_actions('D-OWNER', '1700000000.000100', [], 'mono') -> None
+_open_rooms_for_new_projects('D-OWNER', '1700000000.000100', 1800000001.0, 'mono') -> None
+_attach_reply_files('D-OWNER', '1700000000.000100', <text 6d3ea068c5>, ['ledger.py list'], 'mono', handoff=None, run_id='run-0001') -> None
+_warn_if_button_promised('D-OWNER', '1700000000.000100', 'Done: the reply.', 'mono') -> None
+_routing.is_base('claude') -> True
+_used_scheduling_tools(<result 1>.tool_calls) -> False
+_routing.is_base('claude') -> True
+_codex_ghost_turn(run_id='run-0001', channel='D-OWNER', thread_ts='1700000000.000100', user_id='U-OWNER', user_msg='Quick one: when is the review due?', task_block=<text 1805868ffd>, cr=<result 1>, elapsed=1.5, response=<text 6d3ea068c5>, model='model-default', prompt=<text ef19951e2e>, fresh_prompt=<text ef19951e2e>, claude_cwd='/resident/ea-system') -> None
+<event 1>.set()
+_LIVE_RUNS.forget('run-0001') -> None
+_active_threads.discard('1700000000.000100') -> None
+_unregister_dispatch('run-0001') -> None
+<lock 1>.release() -> None
+_check_turn_claims('run-0001', 'D-OWNER', '1700000000.000100') -> None
+_reply_turn_ended('1700000000.000100', 'done', []) -> None
+_handoff_turn_ended('1700000000.000100', []) -> None
+_note_turn_ended('1700000000.000100', 'done', []) -> None
+commute_order.turn_ended('1700000000.000100', 'done', []) -> None
+returned None
+files: none changed

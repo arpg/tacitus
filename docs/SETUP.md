@@ -1343,15 +1343,25 @@ Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 ### Old scratch files
 
 Tacitus writes scratch files in `~/.ea/state` while it works: the brief
-for each email, the body file a draft is made from, a poll's answer list.
-Nothing reads them once the step that wrote them is done, and they pile
-up. The daily persistence digest tick, after the log rotation, runs the
-tidy (`preprocessor/state_tidy.py`): a file of a class below goes into a
+for each email, the body file a draft is made from, a poll's answer list,
+and in `~/.ea/state/scratch/` every other file it makes for one step under
+a name it picks (a body text, a preview image, a helper script and its
+output, a folder for one task; CLAUDE.md, "File locations"). Nothing
+reads them once the step that wrote them is done, and they pile up. The
+daily persistence digest tick, after the log rotation, runs the tidy
+(`preprocessor/state_tidy.py`): a file of a class below goes into a
 monthly archive in `~/.ea/state/tidy-archive/` once it has not changed for
 its time, and is then removed. An archive stays six months. A name no
 class holds is never touched: documents, letters, staged files, stores,
 registries and the ledger stay where they are, and so does any folder
-Tacitus made in `state` for one piece of work.
+Tacitus made at the top of `state`. Documents belong in
+`~/.ea/docs/<project>/`, which the tidy never reads.
+
+What the tidy leaves at the top of `~/.ea/state`, it counts by kind
+(documents, images, scripts) in its daily line and its weekly report:
+older installs hold documents and one-off files there from before the
+scratch folder. It moves and removes none of them; move the ones you keep
+to `~/.ea/docs/<project>/` and delete the rest yourself.
 
 It starts in report mode: each day it writes what it would remove in
 `~/.ea-private/logs/persistence-digest.log`, and once a week it tells you
@@ -1380,6 +1390,7 @@ with `sudo -n -u ea-bot` and reads back only its counts.
 | `id-handles` | `state/id-handles/<run>.json` | `id_handles.save`, one table per run | `id_handles.load`, within that run only | 7 days | remove |
 | `near-miss-log` | `logs/closure-scrubber-suppressed.log` | the closure check before this release; it now writes to `~/.ea-private/logs` | nothing | 7 days unchanged | pack |
 | `near-miss-seen` | `logs/closure-scrubber-suppressed-seen.json` | the same | nothing; its keys last 30 days | 31 days unchanged | remove |
+| `scratch` | every file in `state/scratch/` and the folders below it (six levels, never through a link) | the EA (CLAUDE.md, "File locations"; `docs/ea/gmail.md`, `letters.md`, `web-reading.md`); `fetch_url.py --save-image` | the step that wrote it, once | 30 days | pack; an empty folder there unchanged for 30 days is removed |
 
 The times are long against the one read each file gets: a brief or a body
 is read in the same minute it is written, and a revision writes a new one.

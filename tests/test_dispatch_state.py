@@ -170,7 +170,7 @@ def test_run_id_is_exported_to_the_claude_subprocess():
         "are unattributable")
     assert "_sudo_claude_cmd(args, run_id=run_id, extra_env=extra_env)" in BOT_SRC, (
         "_run_claude_streaming must forward the dispatch's run id")
-    assert BOT_SRC.count('label="mono", run_id=run_id') == 4, (
+    assert BOT_SRC.count('label="mono", run_id=st.run_id') == 4, (
         "all four mono spawn sites (fresh, resume, resume-fallback, the "
         "Claude rerun of a remote-arm turn) must pass the run id")
 
