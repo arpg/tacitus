@@ -543,7 +543,10 @@ def test_usage_comes_from_the_runs_with_no_api_call_per_reply():
     assert "_turn_usage.turn_footer(provider, elapsed_sec, label=label)" in _fn_body("_record_invocation")
     assert "footer_usage(" not in BOT_SRC
     assert "get_usage(" not in BOT_SRC
-    assert BOT_SRC.count("_usage_refresh_run") == 2
+    # defined once and handed to the usage report once; nothing else calls it
+    # (the turn's gate, in its part, is bound it)
+    assert BOT_SRC.count("_usage_refresh_run(") == 1 and "def _usage_refresh_run(" in BOT_SRC
+    assert BOT_SRC.count("refresh=_usage_refresh_run") == 1
     assert "report_usage(refresh=_usage_refresh_run)" in BOT_SRC
     refresh = _fn_body("_usage_refresh_run")
     for flag in ('"--tools", ""', '"--strict-mcp-config"', '"--no-session-persistence"'):
