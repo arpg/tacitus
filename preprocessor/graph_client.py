@@ -58,7 +58,24 @@ CUSTOM_CLIENT_ID = os.environ.get("GRAPH_CLIENT_ID", "")
 # confidential client instead of the public-client device-code/interactive
 # flows. This suits tenants that permit app registrations but disable
 # "Allow public client flows". See docs/AUTHENTICATION.md.
-GRAPH_CLIENT_SECRET = os.environ.get("GRAPH_CLIENT_SECRET", "")
+def _client_secret() -> str:
+    """The client secret: the environment's value, else (the resident only)
+    the copy the owner's bot keeps in the resident's own state and names in
+    GRAPH_CLIENT_SECRET_FILE. An owner process never reads a secret from
+    that file: it takes nothing from the resident's space on trust."""
+    value = os.environ.get("GRAPH_CLIENT_SECRET", "")
+    path = os.environ.get("GRAPH_CLIENT_SECRET_FILE", "")
+    if value or not path:
+        return value
+    try:
+        if _owner_trust.is_owner_process():
+            return ""
+        return Path(path).read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+GRAPH_CLIENT_SECRET = _client_secret()
 _DEFAULT_REDIRECT_URI = "http://localhost:8400/callback"
 _REDIRECT_URI_RE = re.compile(r"^http://(localhost|127\.0\.0\.1)(:\d{1,5})?(/[^\s]*)?$")
 

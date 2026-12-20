@@ -68,6 +68,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -276,6 +277,23 @@ def _is_mode_flag(arg: str) -> bool:
 def permission_flags() -> list[str]:
     """The flags that put a headless run in LANE_PERMISSION_MODE."""
     return ["--permission-mode", LANE_PERMISSION_MODE]
+
+
+# A gateway lane's environment names the file that holds its token with
+# this variable (a path, never the value); key_helper_args turns it into
+# the arguments that sign the lane in.
+KEY_FILE_ENV = "EA_GATEWAY_KEY_FILE"
+
+
+def key_helper_args(env: dict) -> list[str]:
+    """The claude arguments that sign a gateway lane in: an `apiKeyHelper`
+    that prints the file `env` names under KEY_FILE_ENV (--bare reads no
+    other source). The command line carries the path, never the token.
+    Empty for an environment that names no key file."""
+    path = (env or {}).get(KEY_FILE_ENV)
+    if not path:
+        return []
+    return ["--settings", json.dumps({"apiKeyHelper": f"cat {shlex.quote(str(path))}"})]
 
 
 def no_connector_env(args) -> dict[str, str]:

@@ -1830,8 +1830,8 @@ redo was sent. Four causes, four changes: (1) the request reaching the
 model was 117k characters, of which the compact prompt was 10k, the
 harness's 20 tool schemas 49k and the CLAUDE.md and memory it discovers
 55k, so the arm now runs `--tools Bash,Read,Write --bare`
-(`REMOTE_ARM_ARGS`; the token is also exported as `ANTHROPIC_API_KEY`,
-the only name `--bare` reads) and the same request is 4k; (2) five
+(`REMOTE_ARM_ARGS`; the lane signs in through an `apiKeyHelper` that prints the
+resident's copy of the token, the only source `--bare` reads, so no token is on a command line) and the same request is 4k; (2) five
 solver options were five quarter-hour starts of two windows on one
 Monday, so an open proposal's pick now excludes the starts it overlaps
 and N options are N windows (offered times and a poll reply's 999 keep
