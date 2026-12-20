@@ -380,3 +380,29 @@ if __name__ == "__main__":
             failed += 1
     print(f"\n  {passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
+
+
+def _doctor_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_gmail_owner", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
+    mod = _doctor_module()
+    with tempfile.TemporaryDirectory() as d:
+        ea = Path(d)
+        (ea / "config").mkdir()
+        prof = ea / "config" / "user-profile.json"
+        prof.write_text(json.dumps({"email": "pat@example.edu"}))
+        mod.RESULTS.clear()
+        mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
+        assert [r["status"] for r in mod.RESULTS] == ["WARN"]
+        assert "gmail_accounts" in mod.RESULTS[0]["fix"]
+        prof.write_text(json.dumps({"email": "pat@example.edu",
+                                    "gmail_accounts": ["Pat.Example@gmail.com"]}))
+        mod.RESULTS.clear()
+        mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
+        assert [r["status"] for r in mod.RESULTS] == ["PASS"]
