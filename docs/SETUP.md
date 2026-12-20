@@ -1176,9 +1176,11 @@ and the Docker image's schedule writes the same ones (docs/docker.md,
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
 # without a completed run. The same tick rotates the owner's logs
-# (preprocessor/log_rotate.py): an append log past 10 MB is copied to
-# <name>.log.1.gz and truncated in place (four copies kept), and per-run
-# logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
+# (preprocessor/log_rotate.py, "Logs" below): an append log past 10 MB is
+# copied to <name>.log.1.gz and truncated in place (four copies kept),
+# per-run logs a week old go into <agent>-<YYYYMM>.tar.gz and the
+# scheduling dumps a month old into scheduler/<YYYYMM>.tar.gz (twelve
+# months kept); a record is never rotated, and one past 50 MB is named.
 # Then it tidies old scratch files in ~/.ea/state (preprocessor/state_tidy.py,
 # "Old scratch files" below): a report until you turn it on.
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
@@ -1339,6 +1341,35 @@ flushed as one morning digest (`quiet_hours` and `travel_mode` in
 travelling: `python3 preprocessor/quiet_hours.py set-travel --timezone
 Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 `until`, and `clear-travel` ends it early.
+
+### Logs
+
+Two folders hold logs: `~/.ea-private/logs`, which only your processes
+write (the crons, the bot, the mediator), and `~/.ea/logs`, which the
+assistant's own processes write. The daily persistence digest tick
+bounds them (`preprocessor/log_rotate.py`), each kind by its own rule:
+
+| Kind | Files | Bound |
+|---|---|---|
+| append log | `~/.ea-private/logs/<name>.log`: the cron lines above, `slack-bot.log`, `sentinel.log`, `graph-client.log`, `mail-tagger.log`, `ledger-sync.log`, `update.log`, `boundary-audit.log`, `*.launchd.log` and the rest | past 10 MB it is copied to `<name>.log.1.gz` and truncated in place; four copies are kept |
+| per-run log | `<agent>-YYYYMMDD-HHMMSS.log`, `<agent>-failed-attempt-*.txt`; a plugin's `plugins/<name>/YYYY-MM-DD.log` and `<name>-failed-*.txt` | a week after its run it goes into its month's archive; twelve months of archives are kept |
+| dump folder | `~/.ea-private/logs/scheduler/<YYYY-MM-DD>/`, the bot's scheduling dumps (docs/SCHEDULING.md) | a day's folder 30 days old goes into `scheduler/<YYYYMM>.tar.gz`; twelve months are kept |
+| record | `~/.ea-private/logs`: `mail-mediator.log` (the mediator's audit), `claude-cost.log`, `outbound-owner.jsonl`, `web-tools.jsonl`, `reply-check.jsonl`, `mcp.jsonl`, `state-tidy.jsonl` and every other `.jsonl`; `~/.ea/logs`: `missed-closures.log`, `closure-scrubber.log`, `open-claims-audit.jsonl`, `item-feedback.jsonl`, `fetch-url.log` | never rotated or removed |
+
+A record is a log that a measurement, a backtest or an audit reads
+whole: the closure measurements and the closure corpus read the
+missed-closure and auto-close logs, the outbound review reads the fetch
+log and the two owner-side request logs from a byte cursor that reports a
+shrink, and the reply check's report reads its record. Rotating one would
+lose that history or raise a false alarm, so its bound is a warning: past
+50 MB the daily tick names it in `persistence-digest.log` and the doctor's
+`logs: records` row warns. Nothing writes in `~/.ea/logs` to bound it:
+your tick reads only the size of each record there, and the two old
+near-miss files are the state tidy's ("Old scratch files", below).
+
+`~/.ea-private/logs/pre-move/`, on an install from before the logs moved
+to the private folder, holds the old copies; nothing writes or reads it,
+so remove it when you no longer want it.
 
 ### Old scratch files
 

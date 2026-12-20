@@ -2214,6 +2214,24 @@ def check_persistence_digest(now: float | None = None):
         ok(name, f"last completed run {hours:.0f} h ago")
 
 
+def check_logs(ea_dir: Path) -> None:
+    """The records in the two log folders (preprocessor/log_rotate.py):
+    a log that a measurement, a backtest or an audit reads whole is never
+    rotated, so its bound is this row. WARN past RECORD_NOTE_BYTES, naming
+    each; the size is all it reads (the shared folder is ea-bot's)."""
+    import log_rotate
+    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs"})
+    limit = log_rotate.RECORD_NOTE_BYTES // (1024 * 1024)
+    if not big:
+        ok("logs: records", f"every record under {limit} MB")
+        return
+    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs"}
+    warn("logs: records",
+         "; ".join(f"{where[r['folder']]}/{r['name']} {r['bytes'] / 1e6:,.0f} MB" for r in big),
+         "nothing rotates a record, since its readers read it whole (docs/SETUP.md, \"Logs\"); "
+         "move the old part aside by hand and check its readers, or keep it")
+
+
 def check_updates(ea_dir: Path) -> None:
     """The updater (scripts/update.py, docs/updates.md): the installed
     version, the channel, the newest release on it, the last apply and any
@@ -2455,6 +2473,7 @@ def main() -> int:
             check_push()
         check_cron()
         check_persistence_digest()
+        check_logs(ea_dir)
         check_updates(ea_dir)
         if a.probe_claude:
             check_claude_probe()
