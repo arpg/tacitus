@@ -847,7 +847,7 @@ if [[ "$VALIDATION" != "ok" ]]; then
     log "Failed-attempt output written to: $DEBUG_DUMP"
     log "First 300 chars: $(printf '%s' "$CLAUDE_OUTPUT" | head -c 300 | tr '\n' ' ')"
     log "Skipping chat post of malformed output; posting :warning: instead."
-    WARN_TEXT=":warning: \`plugin:$PLUGIN_NAME\` produced output that failed validation: \`$VALIDATION\`. See \`~/.ea/logs/plugins/$PLUGIN_NAME/\` for details. No content posted."
+    WARN_TEXT=":warning: \`plugin:$PLUGIN_NAME\` produced output that failed validation: \`$VALIDATION\`. See \`~/.ea-private/logs/plugins/$PLUGIN_NAME/\` for details. No content posted."
     POST_KEY="$CHANNEL_KEY" POST_TEXT="$WARN_TEXT" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
