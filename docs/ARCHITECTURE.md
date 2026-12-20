@@ -906,7 +906,14 @@ people, the merge scan and This week read only the firm links
 nightly placement makes a guess firm only by making the same link it
 always made. Every link writes one `linked` ledger event with its actor
 and its source (owner, assistant, reconcile, intake); the owner's or the
-assistant's link replaces a guess. A work case (a
+assistant's link replaces a guess. A new mail row that may be a new
+chain of an open row's matter (the same sender within a week, or the
+same project and a person both rows share) carries an offer naming that
+row (`same_matter.py`); the owner answers it on Home (Same matter: one
+item, a merge he made, `project_store.merge_items`, with a `merged`
+event; Not the same: apart for good). An offer closes, merges and ranks
+nothing by itself, and Home lists no reply for a row merged into an open
+row. A work case (a
 letter in `letters.py`, a review, a form or a report in `cases.py`;
 `case_surface.py` builds what shows, `letter_surface.py` is the letters'
 layer over it) is one item in all of this: the preprocessor takes its
@@ -4242,6 +4249,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
 | `preprocessor/preprocess.py` | Zero-token briefing generation from mail/calendar/Slack; the sent-reply index (same thread, recipient+subject, and recipient alone: mail to the sender in another thread after theirs sets `wrote_to_since` on the open item, which the afternoon update holds out of "since this morning") |
 | `preprocessor/project_intake.py` | The project link at intake (docs/llm-lanes.md 2.19): after each preprocessor run and at the end of the nightly reconcile, the core rows of the last four days with no link and no loose mark get today's placement, else the tagger's call when it is the top project by word similarity (`Words`, cosine 0.1), else none; each link a guess (`project_store.guessed_links`) with its `linked` event; code only, no model call; `"project_link": "off"` in remote-llm.json turns it off |
+| `preprocessor/same_matter.py` | May belong with (docs/llm-lanes.md 2.19): after the project link at intake, a new open mail row names one open row on another thread from the same sender within a week, or of its project with a shared person (`offer_for`), kept on the row as `belongs` with one event; Home's opened item shows it with Same matter and Not the same (`answer`, through `project_store.py same-matter`: a merge the owner made, or apart for good); `report` counts offers and answers; code only, no model call; `"merge_offer": "off"` in remote-llm.json turns it off |
 | `preprocessor/letters_work.py` | The work on a letter case (`docs/ea/letters.md`) over the `letters.py` store: the owner's first decision (`decide`: yes, ask only for what the request did not include, or a decline with its reply brief; every answer needs the owner's words), the request's files saved as materials, the email-author brief (materials, earlier letters, the owner's points; unsupported facts and ratings become questions), one copy per destination checked for any other destination's name, the PDF on the letterhead or plain, approval, and the submission steps by method. `answer()` is the Action requests buttons' handler in the owner's process: store only, then at most one EA turn. No output carries a letter's text; a case kept from hosted models gets no content verb |
 | `preprocessor/autonomy_tiers.py` | A task's autonomy tier: `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. The tiers are the owner's (`<private_dir>/autonomy-tiers.json`, adopted from the copy on the first owner read); `~/.ea/config/autonomy-tiers.json` is the copy the resident reads, rewritten by the owner after each change and kept in step after chat turns. From any process but the owner's a promotion is staged (`owner_staged.py`) and applied after the turn on the user's own words |
 | `preprocessor/brand.py` | The names a person meets (docs/brand.md): product, assistant, engine, tagline, home page, each checked, a refused or missing one falling back to `config/brand.json` key by key. An owner process reads `<private_dir>/brand.json`; any other reads the copy `~/.ea/config/brand.json`, which the bot rewrites at start and after chat turns (`sync_view`); `EA_BRAND_FILE` names a file for install time and tests |
@@ -4647,7 +4655,15 @@ and a reset one (`unseeded`) start no signal quiet. A quiet close is listed like
 Not done, and Home keeps it listed a day longer than other closes. One
 reopen does not move a quiet signal; it proposes again when two of its
 last five decisions were wrong or its precision since it began falls
-under 0.80. The owner's word and
+under 0.80. The owner can set one signal by hand (`closure_policy.py
+hand <signal> quiet|ask|auto`, in his own file only): quiet closes it
+quietly before its record earns it, under the same fail rule; ask keeps
+it proposing. `progress` says what a signal still needs before it earns
+quiet and how long at its recent rate; the answered-elsewhere signal
+(`llm:reconcile-elsewhere`) is watched: `show` prints its progress, and
+its move to closing without a card, or back, is told in the EA channel,
+not only in debug mode. `ledger.py unasked` lists every close made
+without a card, with whether it still stands. The owner's word and
 clicks, a duplicate, a standing rule and a send that names the row stay
 decisive and out of the loop. The state steers owner processes, so it is
 the owner's: `~/.ea-private/closure-policy.json`, read and written only by

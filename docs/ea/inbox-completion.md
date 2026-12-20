@@ -57,7 +57,10 @@ says it is not done, reopen it: `python3
 /home/ea-bot/ea-system/preprocessor/ledger.py update --id <id> --status
 open --last-action "<date>: reopened, the user said <their words>"`. A
 reopen makes a promoted signal ask the user first again; a quiet one
-asks again after two reopens in five.
+asks again after two reopens in five. When the user asks what was
+closed without asking him, `ledger.py unasked [--days 30]` lists every
+such close with its signal and whether it still stands; it is the one
+list, so answer from it.
 
 A send through the card closes the rows it settles and archives their
 mail, so the user does not archive it by hand. A close proposal card
