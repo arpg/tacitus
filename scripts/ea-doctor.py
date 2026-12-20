@@ -2215,17 +2215,19 @@ def check_persistence_digest(now: float | None = None):
 
 
 def check_logs(ea_dir: Path) -> None:
-    """The records in the two log folders (preprocessor/log_rotate.py):
+    """The records in the log folders, the Graph gate's included
+    (preprocessor/log_rotate.py):
     a log that a measurement, a backtest or an audit reads whole is never
     rotated, so its bound is this row. WARN past RECORD_NOTE_BYTES, naming
     each; the size is all it reads (the shared folder is ea-bot's)."""
     import log_rotate
-    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs"})
+    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs",
+                                   "gate": log_rotate.GATE_DIR})
     limit = log_rotate.RECORD_NOTE_BYTES // (1024 * 1024)
     if not big:
         ok("logs: records", f"every record under {limit} MB")
         return
-    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs"}
+    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs", "gate": str(log_rotate.GATE_DIR)}
     warn("logs: records",
          "; ".join(f"{where[r['folder']]}/{r['name']} {r['bytes'] / 1e6:,.0f} MB" for r in big),
          "nothing rotates a record, since its readers read it whole (docs/SETUP.md, \"Logs\"); "
