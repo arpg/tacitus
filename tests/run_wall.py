@@ -399,7 +399,7 @@ def cover_command(path: Path, cmd: list) -> tuple:
     d.mkdir(parents=True, exist_ok=True)
     rc = d / "rc"
     rc.write_text(f"[run]\nparallel = True\ndata_file = {d}/cov\npatch = subprocess\n"
-                  f"include = {TESTS.parent}/*\nomit = */.venv/*, */site-packages/*\n")
+                  f"include = {TESTS.parent}/*\nomit = */.venv/*, */site-packages/*\nplugins = wall_cover_opens\n")
     return [sys.executable, "-m", "coverage", "run", f"--rcfile={rc}"] + cmd[1:], str(rc)
 
 
@@ -424,6 +424,9 @@ def _check_file(path: Path, env: dict) -> tuple:
     if COVER_DIR:
         cmd, rc = cover_command(path, cmd)
         run_env["COVERAGE_PROCESS_START"] = rc
+        run_env["PYTHONPATH"] = os.pathsep.join([run_env.get("PYTHONPATH", ""), str(TESTS / "cover_plugin")]).strip(os.pathsep)
+        run_env["WALL_OPEN_LOG"] = os.path.join(os.path.dirname(rc), "opens")
+        run_env["WALL_OPEN_ROOT"] = str(TESTS.parent) + os.sep
         limit = TIMEOUT * COVER_TIMEOUT_FACTOR
     priv = ""
     if not run_env.get("EA_PRIVATE_DIR"):

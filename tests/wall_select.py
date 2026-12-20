@@ -333,6 +333,14 @@ class Graph:
         web |= {f for f in self.files if f.startswith("botcore/botcore/chat/webui/")}
         return web
 
+    def readers(self, rel: str, names) -> set:
+        """The files that load `rel` (any depth) and spell one of `names`."""
+        if not names:
+            return set()
+        word = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(n) for n in names))
+        up = self.reaches({rel}) - {rel}
+        return {f for f in up if word.search(self.facts[f].text)}
+
     def mentions(self, rel: str) -> set:
         """The Python files whose text names `rel` by path, or by file name."""
         name = rel.rsplit("/", 1)[-1]
@@ -400,6 +408,7 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=N
             for m in g.mentions(rel):
                 if g._is_test(m):
                     seeds.add(m)
+                    text_seeds.add(m)
                 else:
                     direct |= g.reverse_strong.get(m, set()) | g.reverse_lazy.get(m, set())
         seeds |= g.walkers_of(rel)
@@ -407,12 +416,31 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=N
         if not placed and not _match(rel, INERT):
             return everything(f"{rel} is read by no test file and no import places it")
         reach = g.reaches(seeds) | direct | seeds
-        hit = cover.touched(rel) if cover is not None and rel.endswith(".py") and rel not in universe else None
-        if hit is not None:
+        if cover is not None and not rel.endswith(".py"):
+            read = cover.reads(rel)
+            if read is not None:
+                # the map saw which test files opened this one; a test file that names it,
+                # or one that walks its folder, still counts, and so does the import rule
+                # for a test file the map cannot vouch for
+                walk = g.walkers_of(rel)
+                tests = {t for t in read if t in universe} | (text_seeds & set(universe)) \
+                    | {t for t in g.reaches(walk) | walk if t in universe} \
+                    | {t for t in reach if t in universe and cover.untrusted(t)}
+                by_rule.setdefault(rel, set()).update(tests)
+                map_hits[rel] = (len(tests), len({t for t in reach if t in universe}))
+                if rel in g.web:
+                    web_changed.append(rel)
+                continue
+        got = cover.touched(rel) if cover is not None and rel.endswith(".py") and rel not in universe else None
+        if got is not None:
+            hit, names = got
+            for f2 in g.readers(rel, names):
+                # a file that reads a changed name: itself when a test, else what ran it
+                hit = hit | ({f2} if f2 in universe else cover.ran(f2))
             # the map says what ran the touched code; the import rule stays for the
             # test files the map does not describe and for the files that name this one
             walk = g.walkers_of(rel)
-            via_text = g.reaches(text_seeds | walk) | text_seeds | walk
+            via_text = g.reaches(walk) | walk | {t for t in text_seeds if t in universe} | (cover.reads(rel) or set())
             old_only = {t for t in reach if t in universe and cover.untrusted(t)}
             mapped = {t for t in hit if t in universe}
             tests = mapped | old_only | {t for t in via_text if t in universe}

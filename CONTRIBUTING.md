@@ -165,6 +165,26 @@ changed. The run prints one line per rule and how many files it left out;
 `python3 tests/wall_select.py --sample 30` shows the share of the wall
 chosen for 30 past commits. The rule never chooses fewer files than it
 gives; when it cannot place a file, it chooses all.
+
+Beside the import rule there is a coverage map, `tests/wall_map.json`: for
+each source file, which test files executed which functions, from one wall
+run under coverage (`python3 tests/run_wall.py --record-map`, which needs
+`pip install coverage`; it takes the heavy-run lock for about the length of
+a full wall and is not part of CI or the deploy). With it, a changed
+function selects the test files that ran that function, in place of every
+file that imports its module. The map goes stale, so `--changed` trusts it
+only where it still describes the checkout: a source file whose content at
+the base differs from the map's, a test file that changed since the map or
+ran such a source file, a file the map does not know, and the test files
+that start children with an environment that drops the coverage hook or
+copy the tree (the `opaque` ones, found by `wall_map.opaque_tests`) keep
+the import rule. A change outside every function (a constant, a signature,
+a class body) selects every file that ran the module, and a new method
+selects what ran a method of the same name. `--changed` prints how old the
+map is and warns past 100 commits behind; re-make it then, in its own pull
+request. `python3 tests/wall_select.py --sample 30` prints the import-only
+and the map share per commit, and `--assume-fresh` reads the map as if made
+just before each commit.
 `python3 tests/run_wall.py --help` and `webui_stress.py --help` print
 their usage; an unknown argument is an error.
 
