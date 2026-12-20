@@ -124,28 +124,6 @@ def _cancel_thread_runs(channel: str, thread_ts: str = "", *, msg_ts: str = "",
     return stopped
 
 
-GRAPH_SECRET_COPY = "graph-client-secret"
-
-
-def _graph_secret_file() -> str:
-    """The path of the resident's own copy of the Graph client secret
-    (state/, mode 0600), written here as the resident when it differs;
-    "" when this process holds no secret or the copy cannot be written.
-    The command line names the path, never the secret."""
-    secret = os.environ.get("GRAPH_CLIENT_SECRET", "")
-    if not secret:
-        return ""
-    try:
-        from preprocessor import resident_io as _rio
-        path = Path(EA_DIR) / "state" / GRAPH_SECRET_COPY
-        want = secret + "\n"
-        if _rio.read_text(path) == want or _rio.replace_text(path, want, 0o600):
-            return str(path)
-    except Exception as e:
-        log.warning("the resident's copy of the Graph secret was not written: %s", str(e)[:160])
-    return ""
-
-
 def _sudo_claude_cmd(claude_args: list[str], run_id: str = "",
                      extra_env: dict | None = None) -> list[str]:
     """Build an isolated claude invocation: sudo -u ea-bot env ... claude.
@@ -211,7 +189,8 @@ def _sudo_claude_cmd(claude_args: list[str], run_id: str = "",
         if val:
             env_vars.append(f"{var}={val}")
     if not _mediation_enabled():
-        secret_file = _graph_secret_file()
+        from preprocessor import tool_gateway as _gateway
+        secret_file = _gateway.sync_graph_secret_copy(EA_DIR)
         if secret_file:
             env_vars.append(f"GRAPH_CLIENT_SECRET_FILE={secret_file}")
     for k, v in (extra_env or {}).items():

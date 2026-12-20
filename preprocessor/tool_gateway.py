@@ -885,6 +885,32 @@ def status(port: int = PORT) -> dict:
         return {"up": False, "port": port, "error": str(e)[:120]}
 
 
+GRAPH_SECRET_COPY = "graph-client-secret"
+
+
+def sync_graph_secret_copy(ea_dir) -> str:
+    """The path of the resident's own copy of the Graph client secret
+    (state/, mode 0600), written as the resident when it differs; "" when
+    this process holds no secret or the copy cannot be written. A lane
+    names the path, never the secret, so no value reaches a command line.
+    Never raises."""
+    secret = os.environ.get("GRAPH_CLIENT_SECRET", "")
+    if not secret:
+        return ""
+    try:
+        try:
+            import resident_io as _rio
+        except ModuleNotFoundError:  # imported as preprocessor.tool_gateway
+            from preprocessor import resident_io as _rio
+        path = Path(ea_dir) / "state" / GRAPH_SECRET_COPY
+        want = secret + "\n"
+        if _rio.read_text(path) == want or _rio.replace_text(path, want, 0o600):
+            return str(path)
+    except Exception as e:
+        _log(f"the resident's copy of the Graph secret was not written: {str(e)[:160]}")
+    return ""
+
+
 def key_copy_path() -> Path:
     """Where the resident's copy of the token lives: the EA tree's state
     folder, a file only the resident reads (mode 0600)."""
