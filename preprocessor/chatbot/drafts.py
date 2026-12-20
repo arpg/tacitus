@@ -644,7 +644,7 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     if not channel or not thread_ts or not OWNER_USER_ID:
         return []
     try:
-        msgs = FRONTEND.thread_replies(channel, thread_ts, CLAIM_CHECK_MESSAGES)
+        msgs = FRONTEND.thread_replies(channel, thread_ts, CLAIM_CHECK_MESSAGES, newest=True)
     except Exception as e:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []

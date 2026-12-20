@@ -819,7 +819,9 @@ class ShadowFrontend(ChatFrontend):
         return self.primary.permalink(channel, msg_id)
 
     def thread_replies(self, channel: str, thread_ts: str,
-                       limit: int = 200) -> list[InboundMessage]:
+                       limit: int = 200, *, newest: bool = False) -> list[InboundMessage]:
+        if newest:
+            return self.primary.thread_replies(channel, thread_ts, limit, newest=True)
         return self.primary.thread_replies(channel, thread_ts, limit)
 
     def recent_messages(self, channel: str, since_s: float,

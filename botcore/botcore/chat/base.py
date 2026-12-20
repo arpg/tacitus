@@ -359,8 +359,10 @@ class ChatFrontend(ABC):
 
     @abstractmethod
     def thread_replies(self, channel: str, thread_ts: str,
-                       limit: int = 200) -> list[InboundMessage]:
-        """Messages in a thread, oldest first, the parent included."""
+                       limit: int = 200, *, newest: bool = False) -> list[InboundMessage]:
+        """Messages in a thread, oldest first, the parent included. A
+        thread longer than `limit` gives its first `limit` messages; with
+        `newest` it gives the parent and the newest `limit - 1`."""
 
     @abstractmethod
     def recent_messages(self, channel: str, since_s: float,

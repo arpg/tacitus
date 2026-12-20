@@ -1552,12 +1552,23 @@ class WebStore:
         return None
 
     def thread(self, channel: str, key: str, limit: int = 1000, *,
-               history: bool = False) -> list[dict]:
+               history: bool = False, newest: bool = False) -> list[dict]:
         """The thread's messages, oldest first: its first message, then the
         replies. With `history` each also says whether it is a history row
-        (copied from the primary's past, without its reactions)."""
-        rows = self._all("SELECT * FROM messages WHERE channel=? AND thread_key=? "
-                         "ORDER BY seq LIMIT ?", (channel, key, int(limit)))
+        (copied from the primary's past, without its reactions). With
+        `newest` a thread longer than `limit` gives its first message and
+        the newest `limit - 1`."""
+        if newest:
+            rows = self._all("SELECT * FROM (SELECT * FROM messages WHERE channel=? "
+                             "AND thread_key=? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
+                             (channel, key, max(int(limit) - 1, 1)))
+            first = self._all("SELECT * FROM messages WHERE channel=? AND thread_key=? "
+                              "ORDER BY seq LIMIT 1", (channel, key))
+            if first and rows and first[0]["seq"] != rows[0]["seq"]:
+                rows = first + rows
+        else:
+            rows = self._all("SELECT * FROM messages WHERE channel=? AND thread_key=? "
+                             "ORDER BY seq LIMIT ?", (channel, key, int(limit)))
         out = [self._msg_json(r) if i == 0 else self._msg_json(r, 0)
                for i, r in enumerate(rows)]
         if history:
@@ -5173,13 +5184,13 @@ class WebFrontend(ChatFrontend):
             reply_count=int(row.get("reply_count") or 0), raw=row)
 
     def thread_replies(self, channel: str, thread_ts: str,
-                       limit: int = 200) -> list[InboundMessage]:
+                       limit: int = 200, *, newest: bool = False) -> list[InboundMessage]:
         channel = self._canon(channel)
         key = self.store.thread_of(channel, thread_ts)
         if not key:
             return []
         dm = self.is_dm(channel)
-        rows = self.store.thread(channel, key, limit)
+        rows = self.store.thread(channel, key, limit, newest=newest)
         return [self._inbound_of(r, dm, i == 0) for i, r in enumerate(rows)]
 
     def _seq_of(self, channel: str, msg_id: str) -> int:
