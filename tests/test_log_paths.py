@@ -57,11 +57,6 @@ def test_the_missed_closure_log_is_under_the_tests_own_tree(tmp_path):
     assert tmp_path in lmc.LOG_PATH.parents
 
 
-if __name__ == "__main__":
-    import pytest
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 def test_the_bot_log_name_follows_the_install(tmp_path):
     logs = tmp_path / "logs"
     logs.mkdir()
@@ -98,3 +93,8 @@ def test_a_web_chat_start_logs_no_privacy_warning(caplog):
         ns["_validate_channel_privacy"]()
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
     assert caplog.records == []  # and it did not ask the front end for the channel
+
+
+if __name__ == "__main__":
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))

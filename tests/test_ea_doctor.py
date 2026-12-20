@@ -473,11 +473,6 @@ def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
         assert [r["status"] for r in mod.RESULTS] == ["PASS"]
 
 
-if __name__ == "__main__":
-    import pytest
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 def _token_rows(tmp_path, files: dict[str, str], settings_token: str | None):
     """The rows check_claude_token_copies() records, with made-up env files
     in a private dir and a made-up answer from the ea-bot probe."""
@@ -528,3 +523,8 @@ def test_two_equal_copies_say_same_and_two_different_say_differs(tmp_path):
     diff = _token_rows(tmp_path / "b", {"secrets.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-d\n"},
                        "sk-made-up-e")
     assert "DIFFERS" in json.dumps(diff)
+
+
+if __name__ == "__main__":
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))
