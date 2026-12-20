@@ -175,11 +175,14 @@ a full wall and is not part of CI or the deploy). With it, a changed
 function selects the test files that ran that function, in place of every
 file that imports its module. The map goes stale, so `--changed` trusts it
 only where it still describes the checkout: a source file whose content at
-the base differs from the map's, a test file that changed since the map or
-ran such a source file, a file the map does not know, and the test files
-that start children with an environment that drops the coverage hook or
-copy the tree (the `opaque` ones, found by `wall_map.opaque_tests`) keep
-the import rule. A change outside every function (a constant, a signature,
+the base differs from the map's, or a file the map does not know, keeps the
+import rule, and so does each test file that ran a function that differs
+between the map's version and the base's. A test file the map has no record
+of (new, or changed since) always runs, and so does each one that starts
+Python children with an environment that drops the coverage hook or copies
+the tree (the `opaque` ones, found by `wall_map.opaque_tests`): the import
+rule is blind to what such a process reaches, as a mutation check showed.
+A change outside every function (a constant, a signature,
 a class body) selects every file that ran the module, and a new method
 selects what ran a method of the same name. `--changed` prints how old the
 map is and warns past 100 commits behind; re-make it then, in its own pull

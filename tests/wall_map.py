@@ -722,4 +722,17 @@ class Cover:
 
     def untrusted(self, test: str) -> bool:
         """A test file the import rule must still govern."""
-        return test in self.tainted or test in self.opaque or test not in self.data["tests"]
+        return test in self.tainted or test in self.opaque or self.unknown(test)
+
+    def unknown(self, test: str) -> bool:
+        """A test file the map has never seen run, or saw run before it was
+        changed: what it executes is unknown, and the import rule is blind
+        to what a child process or a helper it starts reaches."""
+        mapped = self.data["tests"].get(test)
+        return mapped is None or (not self.assume_fresh and mapped != self.blobs.get(test))
+
+    def always(self, universe) -> set:
+        """The test files chosen whenever the map speaks: the ones with no
+        record (new, or changed since) and the ones whose children it cannot
+        see. Each is a place the import rule is blind, and there are few."""
+        return {t for t in universe if t in self.opaque or self.unknown(t)}

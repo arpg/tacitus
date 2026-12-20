@@ -19,10 +19,12 @@ The rule, from data and not from guesses:
   6. With the coverage map (tests/wall_map.json, made by `run_wall.py
      --record-map`), a changed Python file selects the test files that
      executed the functions the change touches, in place of every file that
-     imports it; the files that name it or read its folder still count. The
-     import rule stays for a file the map does not describe (new, or changed
-     since the map), for a test file that changed or ran such a file since,
-     and for a test file that starts children the map cannot see.
+     imports it; the files that name a changed file still count. The import
+     rule stays for a file the map does not describe (new, or changed since
+     the map) and for a test file that ran a function that changed since. A
+     test file the map has no record of (new, or changed since) and each that
+     starts children the map cannot see always runs: the import rule is blind
+     to what a child process or a helper reaches.
 
 Over-selecting is safe; under-selecting is a bug. When unsure, the answer
 is every file. tests/test_wall_select.py proves the rule on made-up
@@ -460,6 +462,10 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=N
         reach_all |= tests
     non_browser = {t for t in reach_all if not Graph._browser(t)}
     mapped_all = set().union(*(by_rule[r] for r in map_hits)) if map_hits else set()
+    if map_hits:
+        always = cover.always([t for t in universe if not Graph._browser(t)])
+        n = pick(sorted(always), "no map record, or children the map cannot see")
+        lines.append(f"test files the map cannot vouch for (new, changed since, or starting children): {n} files")
     n = pick(sorted(non_browser & mapped_all), "the coverage map: it ran code that changed")
     if n:
         lines.append(f"coverage map, {len(map_hits)} changed file(s): {n} files ran what changed "

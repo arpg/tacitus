@@ -179,6 +179,19 @@ def test_a_new_test_file_and_an_opaque_one_keep_the_import_rule(tmp_path):
     assert "test_kids.py" in _names(sel)
 
 
+def test_a_test_file_the_map_cannot_vouch_for_is_chosen_whatever_changed(tmp_path):
+    data = _repo(tmp_path)
+    (tmp_path / "tests/test_new.py").write_text("import loner_that_imports_nothing_here\n")
+    _git(tmp_path, "add", "-A")
+    (tmp_path / "preprocessor/hub.py").write_text(HUB.replace("return 2", "return 22"))
+    sel, _ = _pick(tmp_path, data, ["preprocessor/hub.py"])
+    assert "test_new.py" in _names(sel)
+    sel, _ = _pick(tmp_path, data, ["preprocessor/hub.py"], opaque=["tests/test_kids.py"])
+    assert "test_kids.py" in _names(sel)
+    sel, _ = _pick(tmp_path, data, ["preprocessor/hub.py"], assume_fresh=True)
+    assert "test_new.py" in _names(sel)  # a test file the map never saw is unknown even then
+
+
 def test_a_changed_test_file_is_always_chosen(tmp_path):
     data = _repo(tmp_path)
     (tmp_path / "tests/test_uses_a.py").write_text("import hub\n# edit\n")
