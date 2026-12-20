@@ -753,26 +753,30 @@ JOB_NAMES = {
     "admissions-digest": "admissions digest",
     "nightly-eval": "nightly test of its own answers",
     "release-tests": "weekly release tests",
+    "install-check": "install check on the test machine",
 }
 # The prefix of a job's run logs, where it is not the job's name.
 LOG_NAMES = {"nightly-eval": "eval-full"}
 # Where a job keeps each run's report, where it is not a run log.
-JOB_REPORTS = {"release-tests": "Each run's report: release-tests/runs/<run id>.json in the owner's "
+JOB_REPORTS = {"install-check": "Each run's report: install-check/reports/ in the owner's private folder "
+                                "(docs/dev/vm-install-check.md, Scheduled run).",
+               "release-tests": "Each run's report: release-tests/runs/<run id>.json in the owner's "
                                 "private folder (docs/EVAL.md, Release tests)."}
 # How a job's line ends, where "so it does not do its work" is not what
 # its failure means.
 JOB_AFTER = {
     "nightly-eval": "one of its answers is not the one the test expects",
     "release-tests": "some of its answers are worse than the tests allow",
+    "install-check": "a step of the clean install did not work",
 }
 # The light's few words, where "A scheduled job keeps failing" is not what
 # a job's record says (a weekly job shows after one failed run).
-JOB_TITLES = {"release-tests": "Weekly release tests failed"}
+JOB_TITLES = {"release-tests": "Weekly release tests failed", "install-check": "Install check failed"}
 # A job whose failure leaves the owner without his day's work is a problem;
 # a later update, a weekly review, a digest or the self-tests (a warning for
 # whoever maintains Tacitus) is a warning. A job not named is a problem.
 JOB_LEVEL = {"afternoon-catchup": "warn", "weekly-audit": "warn", "list-digest": "warn",
-             "admissions-digest": "warn", "nightly-eval": "warn", "release-tests": "warn"}
+             "admissions-digest": "warn", "nightly-eval": "warn", "release-tests": "warn", "install-check": "warn"}
 # The owner's switches for the self-tests (tests/evals/eval_gates.py): a
 # job switched off there never shows.
 EVALS_FILE = "evals.json"
@@ -812,7 +816,7 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
         # A service that does not answer (Outlook's outage, a limit) asks
         # nothing of the owner, as the breakers' own condition says. A
         # self-test's line is its verdict (a case's name), never an error.
-        service = job not in JOB_SWITCHES and _error_kind(e.get("error")) != "another error"
+        service = job not in JOB_AFTER and _error_kind(e.get("error")) != "another error"
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
             JOB_TITLES.get(job, "A scheduled job keeps failing"),

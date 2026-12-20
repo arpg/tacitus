@@ -35,7 +35,7 @@ LOCK_NAME = "scheduled-runs.lock"
 FAIL_RUNS = 3
 # A job that runs once a week shows after one failed run: three in a row
 # would take three weeks.
-JOB_FAIL_RUNS = {"release-tests": 1}
+JOB_FAIL_RUNS = {"release-tests": 1, "install-check": 1}
 ERROR_CHARS = 300
 TAIL_BYTES = 64 * 1024
 MAX_JOBS = 64

@@ -100,8 +100,9 @@ read a service, the files the root step owns and what `--reset` removes.
 A new system is a row in `TARGETS` (and a family when its tools differ).
 The Linux targets are covered only by `tests/test_vm_install_check.py`,
 which runs every step against a scripted Ubuntu machine. A run against a
-Linux virtual machine is still to do (#779), and so is a scheduled run
-against the test Mac (#778).
+Linux virtual machine is still to do (#779). The test Mac can run on a
+schedule ([Scheduled run](#scheduled-run)), and CI runs the same steps on
+fresh Linux and macOS runners ([In CI](#in-ci)).
 
 ## The reports
 
@@ -133,3 +134,60 @@ When the test machine is on your tailnet, the root step publishes its web
 chat there (`tailscale serve`), as it does on a real install. The chat has
 a made-up login, so no one can sign in, and `--reset` turns the line off.
 Keep the machine off any network that reaches a live install.
+
+## In CI
+
+`--ci` runs the same steps on the machine it is started on, through a
+local runner, and only when that machine is a GitHub-hosted runner
+(`GITHUB_ACTIONS=true`, `RUNNER_ENVIRONMENT=github-hosted`, a workspace);
+anywhere else it refuses with exit 2 before it changes anything. The
+runner is a disposable machine, so `--disposable` is implied, `--host`,
+`--local` and `--reset` are refused, and the code under test is the
+runner's own checkout (a pull request's merge commit), cloned as a new
+person's checkout.
+
+`.github/workflows/ci.yml` has two jobs, `install-check-linux` and
+`install-check-macos`. Both run on a push to main, on a pull request with
+the `full-ci` label and on Run workflow, and never on a plain pull request.
+Each job's summary holds the report table, and the report files are kept as
+the artifact `install-check-<system>`. On a runner with no accounts a clean
+run ends as the table above says: `root`, `root-again` and
+`first-run-briefing` stop at a person, every other step passes.
+
+The guard's refusal is unit tested from the real environment; its accept
+path is proven only by these two jobs.
+
+## Scheduled run
+
+`scripts/dev/install_check_scheduled.py --target <name>` is the call for a
+scheduler. One run resets the test machine, runs the check against it,
+keeps the last reports (`--keep`, default 8) in
+`~/.ea-private/install-check/reports/`, writes one line to
+`~/.ea-private/logs/install-check-<date>.log` and records the verdict in the
+record of scheduled runs, job `install-check`. The status light shows one
+yellow entry, "Install check failed", with the failing step ids, until a
+later run is green. It posts nothing to the chat and pushes nothing.
+
+The target is a name in `~/.ea-private/install-check-targets.json`, a file
+only its owner can write (the wrapper refuses another):
+
+```json
+{"targets": {"test-mac": {"host": "user@address", "mode": "assistant", "ref": "main",
+                          "restore": "optional command that restores the machine's snapshot"}}}
+```
+
+Only `host` is required. With no `restore`, the harness's own
+`--reset --disposable` runs. The address stays in that file: the log, the
+reports and the status light carry the name and the step ids.
+
+It skips, with one line in its log and no record, when the machine does not
+answer a key sign-in or another heavy run holds the machine's lock
+(`tests/heavy_lock.py`); a reset that fails, or a harness that refuses,
+records nothing either.
+
+Installing the schedule is an owner step. One line, weekly on Sunday at
+03:00, in the owner's crontab and in `crontab.master` beside it:
+
+```
+0 3 * * 0 python3 /home/crh/ea-system/scripts/dev/install_check_scheduled.py --target test-mac >/dev/null 2>&1
+```
