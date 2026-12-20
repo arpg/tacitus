@@ -2232,6 +2232,29 @@ def check_logs(ea_dir: Path) -> None:
          "move the old part aside by hand and check its readers, or keep it")
 
 
+def check_resident_packages() -> None:
+    """ea-bot's own venv against requirements.txt (the assistant's lanes run
+    on it when it holds every line). Reads the names of the venv's
+    dist-info folders and nothing else, as the lanes do; never runs that
+    interpreter or pip. WARN names the missing packages and the one command
+    to run as ea-bot. No row when there is no venv or no account."""
+    import claude_cli
+    try:
+        venv = _resident_home() / "ea-system" / ".venv"
+    except KeyError:
+        return
+    req = REPO / "requirements.txt"
+    gone = claude_cli.resident_venv_missing(venv, req)
+    if gone is None:
+        return
+    if not gone:
+        ok("ea-bot: packages", "its Python environment holds every package in requirements.txt")
+        return
+    warn("ea-bot: packages",
+         f"its Python environment lacks {', '.join(gone)}; its lanes run on the system python3 until then",
+         f"run: {claude_cli.resident_install_command(venv, req)}")
+
+
 def check_updates(ea_dir: Path) -> None:
     """The updater (scripts/update.py, docs/updates.md): the installed
     version, the channel, the newest release on it, the last apply and any
@@ -2475,6 +2498,7 @@ def main() -> int:
         check_persistence_digest()
         check_logs(ea_dir)
         check_updates(ea_dir)
+        check_resident_packages()
         if a.probe_claude:
             check_claude_probe()
         if a.probe_codex:

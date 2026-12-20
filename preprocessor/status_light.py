@@ -181,6 +181,8 @@ class Ctx:
     relay: Any = None
     # {plugin: [problem]} for the installed plugins that fail their check.
     plugins_checked: Callable[[], dict] | None = None
+    # ea-bot's home, for the check of its Python environment; None skips it.
+    resident_home: Path | None = None
 
     @classmethod
     def live_ctx(cls, store=None, relay=None) -> Ctx:
@@ -194,7 +196,8 @@ class Ctx:
                    boundary_file=home / ".local" / "state" / "ea-boundary-audit" / "state.json",
                    ea=owner_trust.ea_dir(),
                    live=Path(os.environ.get("EA_LIVE_DIR") or "/opt/ea-system"),
-                   store=store, relay=relay, plugins_checked=_plugins_checked)
+                   store=store, relay=relay, plugins_checked=_plugins_checked,
+                   resident_home=owner_trust.resident_home())
 
 
 # ── reading ──────────────────────────────────────────────────────────
@@ -687,6 +690,30 @@ def src_update(ctx: Ctx) -> list[Condition]:
                       action={"label": "Show version", "say": "version"})]
 
 
+# ── ea-bot's own Python environment ──────────────────────────────────
+
+def src_resident_packages(ctx: Ctx) -> list[Condition]:
+    """A package in requirements.txt that ea-bot's venv lacks (the names of
+    its dist-info folders, read only; nothing runs there). No condition
+    when there is no venv or it holds every package."""
+    if ctx.resident_home is None:
+        return []
+    try:
+        import claude_cli
+    except ModuleNotFoundError:
+        from preprocessor import claude_cli
+    venv, req = ctx.resident_home / "ea-system" / ".venv", ctx.live / "requirements.txt"
+    gone = claude_cli.resident_venv_missing(venv, req)
+    if not gone:
+        return []
+    cmd = claude_cli.resident_install_command(venv, req)
+    return [Condition("resident-packages", "warn", "The assistant needs a package",
+                      f"{_brand.product()}'s own Python environment lacks a package, so some of its work can fail.",
+                      f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK,
+                      "resident-packages", f"Missing in the assistant's environment: {', '.join(gone)}.\n"
+                      f"Fix: run {cmd}")]
+
+
 # ── Google Drive (user-profile.json is resident space: a count only) ─
 
 def src_drive(ctx: Ctx) -> list[Condition]:
@@ -975,7 +1002,8 @@ def _no_working_hours(wh: dict) -> Condition:
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
-    ("local", src_local), ("relay", src_relay), ("update", src_update), ("drive", src_drive),
+    ("local", src_local), ("relay", src_relay), ("update", src_update), ("resident-packages", src_resident_packages),
+    ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
 ]
 
