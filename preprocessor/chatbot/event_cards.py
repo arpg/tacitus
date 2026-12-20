@@ -479,7 +479,10 @@ def _post_event_confirmation(channel: str, thread_ts: str,
     # The rows reach the press only through the stored payload; a button
     # value that shed them closes none, so the card names none.
     closing = [c for c in closing if "payload_ref" in btn_value] if closing else []
-    inert = _chat.card_text.inert
+    closing_text: list = []
+    if closing:  # each row's text cut and made inert like every card field
+        from preprocessor import chat as _c
+        closing_text = [_c.card_text.inert(c["description"], 120) for c in closing]
     card = _event_card(channel, thread_ts, subject, _event_time_text(start),
                        _event_time_text(end), attendees, location,
                        _repeat_summary(repeat) if repeat else "", bool(hold), btn_value,
@@ -489,7 +492,7 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                                start, end, attendees, optional_attendees)) if w),
                        calendar=google,
                        body=_invite_body_as_sent(body, online and not google),
-                       closing=[inert(c["description"], 120) for c in closing])
+                       closing=closing_text)
     return _deliver_confirmation(channel, thread_ts, card,
                                  "The Create button for this event", "event")
 
