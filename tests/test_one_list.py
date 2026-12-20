@@ -932,8 +932,10 @@ def _note_ns():
     calls["owner"] = []
     fe = _NoteWeb(calls)
     notes: dict = {}
-    # The owner's typed words, as the bot keeps them (owner_staged.remember).
-    staged = types.SimpleNamespace(remember=lambda ts, words: calls.setdefault("remembered", []).append((ts, words)))
+    # The owner's typed words, as the bot keeps them for the turn
+    # (owner_staged.remember) and for a later close check (note_typed).
+    staged = types.SimpleNamespace(remember=lambda ts, words: calls.setdefault("remembered", []).append((ts, words)),
+                                   note_typed=lambda ts, words: calls.setdefault("noted", []).append((ts, words)))
     ns.update(FRONTEND=fe, _load_home_notes=lambda: json.loads(json.dumps(notes)),
               _save_home_notes=lambda d: (notes.clear(), notes.update(d)), _owner_staged=staged)
     return ns, calls, notes, kept, fe
@@ -960,6 +962,7 @@ def test_the_bot_posts_the_note_as_the_owners_message_and_runs_one_turn():
     # His note is his typed words: kept as he typed them before the turn
     # starts, so the turn is one he started (item_context.owner_turn).
     assert calls["remembered"] == [("n1", "Yes, but after Dec 21.")]
+    assert calls["noted"] == [("n1", "Yes, but after Dec 21.")]                 # for a later close check
     assert ns["_home_notes"]()[0]["state"] == "working"
     assert calls["told"] == ["home", "reply:response-ana"]                     # the open item reads it again
     again = ns["_home_note"](dict(ITEM), "And the room?")
