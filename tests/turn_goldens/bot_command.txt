@@ -1,0 +1,11 @@
+# turn: bot_command
+# One of the bot's own commands answers it, no model turn.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='conversations', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('conversations') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', 'conversations') -> True
+returned None
+files: none changed

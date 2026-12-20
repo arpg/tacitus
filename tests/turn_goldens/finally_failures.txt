@@ -1,0 +1,110 @@
+# turn: finally_failures
+# Every step at the turn's end raises: each is logged.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('What is on my calendar this week?') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', 'What is on my calendar this week?') -> False
+_tiers.split_tag('What is on my calendar this week?') -> ('', 'What is on my calendar this week?')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000000.000100', 'What is on my calendar this week?', is_thread_reply=False, side='') -> None
+_detect_skill('What is on my calendar this week?', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-MAIN') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('C-MAIN', '1700000000.000100', False) -> None
+_bind_room_session('C-MAIN', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> False
+_turn_cancel.take_stop_note(<module session_registry>, '1700000000.000100', {}) -> ''
+_quick.take_note(<module session_registry>, '1700000000.000100', {}) -> ''
+session_registry.stage_token('sess-new-0001') -> 'tok-1'
+log INFO 'Session: NEW sess-new… for thread 1700000000.000100'
+session_registry.title_from_message('What is on my calendar this week?') -> 'What is on my calendar t'
+session_registry.remember('1700000000.000100', channel='C-MAIN', title='What is on my calendar t') -> None
+_detect_needed_modules('What is on my calendar this week?', '') -> set()
+log INFO 'Conditional modules for message: {none}'
+_detect_skills_logic('What is on my calendar this week?', False) -> []
+_resident_text(Path('/ea/config/user-profile.json')) -> 'PROFILE JSON'
+_body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
+_tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules=set()) -> 'TOOLS BLOCK'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+model_arms.arm_for('C-MAIN', '1700000000.000100', 'main') -> 'claude'
+_tiers.tier_of_model('model-default', 'claude') -> 'opus'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_tiers.resolve(lane='main', user_msg='What is on my calendar this week?', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
+_build_claude_md(set(), [], named=[]) -> 'CORE'
+_instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
+_build_scheduling_context(set(), named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_load_briefing_extract('What is on my calendar this week?', '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
+_conversation_index_for('What is on my calendar this week?', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
+session_registry.sides('1700000000.000100') -> []
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_prompt_size_record(<text a4de24750e>, [('operating_file', 'CORE'), ('profile', 'PROFILE JSON'), ('briefing', 'BRIEFING EXTRACT'), ('style_rules', 'STYLE RULES'), ('skill:drafting.md', 'SKILL TEXT'), ('message', 'What is on my calendar this week?'), ('tools', 'TOOLS BLOCK'), ('schedule', 'SCHEDULING CONTEXT'), ('indexes', 'CONVERSATION INDEX')], kind='main', fresh=True, run_dir=None, arm='claude', room='main', thread=False) -> {'kind': 'main', 'bytes': 3984}
+draft_events.offset() -> 4096
+_new_run_id(proactive=False) -> 'run-0001'
+_begin_run_tally() -> None
+_register_dispatch('run-0001', 'C-MAIN', '1700000000.000100', msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', user_id='U-OWNER', is_thread_reply=False, session_key='', room_project='') -> None
+_LIVE_RUNS.begin('run-0001') -> None
+_turn_progress.Progress() -> <progress 1>
+thread.start()
+_routing.harness_of('claude') -> 'claude'
+_HARNESS_TURNS.get('claude') -> None
+_needs_mcp('What is on my calendar this week?', set(), False) -> False
+_build_allowed_tools(False) -> 'Bash,Read'
+log INFO 'MCP servers: SKIPPED'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_TURN_ITEMS.pop('1700000000.000100', None) -> None
+_model_flags('model-default', '') -> ['--model', 'model-default']
+_claude_cli.plugin_dir_flags() -> ['--plugin-dir', '/plugins/one']
+_run_claude_streaming(['--plugin-dir', '/plugins/one', '-p', <text a4de24750e>, '--model', 'model-default', '--output-format', 'json', '--allowedTools', 'Bash,Read', '--session-id', 'sess-new-0001', '--disallowedTools', 'WebFetch', '--strict-mcp-config'], timeout=900, label='mono', run_id='run-0001', extra_env=None, record={'lane': 'chat', 'room': 'main', 'side': False, 'channel': 'C-MAIN', 'thread': '1700000000.000100', 'prompt_size': {'kind': 'main', 'bytes': 3984}}, result_chars=300, cwd=None, progress=<progress 1>) -> <result 1> ClaudeResult(output='Done: the reply.', cost_usd=0.25, num_turns=3, tool_calls=[('Bash', 1.5, 'ledger.py list', None, {'command': 'ledger.py list'})])
+<event 1>.set()
+_LIVE_RUNS.cancelled('run-0001') -> False
+session_registry.mark_used('1700000000.000100') -> None
+session_registry.remember('1700000000.000100', use_mcp=False) -> None
+session_registry.prune() -> None
+reply_check.harness_of(claude=True, hosted='') -> 'claude'
+ea_config.is_room_reply_check_enabled() -> True
+reply_check.applies('main', harness='claude', enabled=True) -> True
+_room_env('run-0001') -> {'EA_ROOM_PROJECT': 'p'}
+reply_check_pass.runner_for('claude', resume=<fn>, run_id='run-0001', env={'EA_ROOM_PROJECT': 'p'}, on_process=<fn>) -> '<runner>'
+_LIVE_RUNS.register('run-0001', 'proc-1') -> None
+reply_check.kinds_for('main') -> ['inability']
+reply_check_pass.examine(harness='claude', reply='Done: the reply.', tool_calls=<result 1>.tool_calls, room='', thread_ts='1700000000.000100', model='model-default', effort='', turn_s=1.5, session='sess-new-0001', turn_cost_usd=0.25, user_msg='What is on my calendar this week?', script_dir=Path('/resident/ea-system'), turn_usage=None, runner='<runner>', code_read=<fn>, hold_staged=<fn>, drafts=<fn>, kinds=['inability']) -> {'held': [{'file': 'pending-event.json', 'token': 'tok-1'}], 'bounced': True, 'second_s': 12.0, 'record': {'kind': 'status', 'caught': True}}
+_claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
+reply_check_pass.run_drafts(4096, 'run-0001') -> {}
+_reply_check_code('check', 'Done: the reply.', <result 1>.tool_calls) -> 'code reading'
+reply_check_pass.merge(<result 1>, {'held': [{'file': 'pending-event.json', 'token': 'tok-1'}], 'bounced': True, 'second_s': 12.0, 'record': {'kind': 'status', 'caught': True}}) -> 'The checked reply.'
+_reply_check_log({'kind': 'status', 'caught': True}) -> None
+_LIVE_RUNS.unregister('run-0001') -> None
+_LIVE_RUNS.finish('run-0001') -> False
+_owner_staged.after_turn('1700000000.000100', 'run-0001') -> ''
+style_guard.strip_em_dashes('The checked reply.') -> ('The checked reply.', 0)
+_scrub_turn_reply('C-MAIN', 'The checked reply.') -> raise <RuntimeError: scrub>
+log ERROR 'Error handling message' exc=<RuntimeError: scrub>
+_swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'x') -> None
+_failed_line('C-MAIN', '1700000000.000100', '1700000000.000100', 'What is on my calendar this week?', 'error', ':x: The turn failed.', side='') -> None
+<event 1>.set()
+_LIVE_RUNS.forget('run-0001') -> None
+_post_claimed_actions('C-MAIN', '1700000000.000100', [{'file': 'pending-event.json', 'token': 'tok-1'}], 'mono-held') -> raise <OSError: cards>
+log WARNING 'held staged cards not posted: cards'
+_active_threads.discard('1700000000.000100') -> None
+_unregister_dispatch('run-0001') -> None
+<lock 1>.release() -> None
+_check_turn_claims('run-0001', 'C-MAIN', '1700000000.000100') -> None
+_reply_turn_ended('1700000000.000100', 'error', []) -> raise <OSError: replies>
+log WARNING 'Replies turn 1700000000.000100: its outcome was not shown: replies'
+_handoff_turn_ended('1700000000.000100', []) -> raise <OSError: handoff>
+log WARNING 'hand-off turn 1700000000.000100: its draft was not recorded: handoff'
+_note_turn_ended('1700000000.000100', 'error', []) -> raise <OSError: notes>
+log WARNING 'Home note turn 1700000000.000100: its outcome was not recorded: notes'
+commute_order.turn_ended('1700000000.000100', 'error', []) -> raise <OSError: commute>
+log WARNING 'commute turn 1700000000.000100: its outcome was not recorded: commute'
+returned None
+files: none changed

@@ -1,0 +1,29 @@
+# turn: withdrawn
+# The message was deleted while it waited: not started.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('What is on my calendar this week?') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', 'What is on my calendar this week?') -> False
+_tiers.split_tag('What is on my calendar this week?') -> ('', 'What is on my calendar this week?')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000000.000100', 'What is on my calendar this week?', is_thread_reply=False, side='') -> None
+_detect_skill('What is on my calendar this week?', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-MAIN') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('C-MAIN', '1700000000.000100', False) -> None
+_bind_room_session('C-MAIN', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> True
+log INFO 'message 1700000000.000100 was deleted while it waited; not starting it'
+_active_threads.discard('1700000000.000100') -> None
+<lock 1>.release() -> None
+returned None
+files: none changed

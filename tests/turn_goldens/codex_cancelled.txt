@@ -1,0 +1,85 @@
+# turn: codex_cancelled
+# The Codex turn is stopped while it runs.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='@codex draft the reply', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('@codex draft the reply') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', '@codex draft the reply') -> False
+_tiers.split_tag('@codex draft the reply') -> ('codex', 'draft the reply')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000000.000100', '@codex draft the reply', is_thread_reply=False, side='') -> None
+_detect_skill('draft the reply', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-MAIN') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('C-MAIN', '1700000000.000100', False) -> None
+_bind_room_session('C-MAIN', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> False
+_turn_cancel.take_stop_note(<module session_registry>, '1700000000.000100', {}) -> ''
+_quick.take_note(<module session_registry>, '1700000000.000100', {}) -> ''
+session_registry.stage_token('sess-new-0001') -> 'tok-1'
+log INFO 'Session: NEW sess-new… for thread 1700000000.000100'
+session_registry.title_from_message('draft the reply') -> 'draft the reply'
+session_registry.remember('1700000000.000100', channel='C-MAIN', title='draft the reply') -> None
+_detect_needed_modules('draft the reply', '') -> set()
+log INFO 'Conditional modules for message: {none}'
+_detect_skills_logic('draft the reply', False) -> []
+_resident_text(Path('/ea/config/user-profile.json')) -> 'PROFILE JSON'
+_body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
+_tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules=set()) -> 'TOOLS BLOCK'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+model_arms.arm_for('C-MAIN', '1700000000.000100', 'main') -> 'claude'
+_tiers.tier_of_model('model-default', 'claude') -> 'opus'
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_tiers.resolve(lane='main', user_msg='draft the reply', tag='codex', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'codex', 'source': 'tag', 'explicit': True, 'note': ''}
+_routing.is_hosted('codex') -> True
+_tiers.arm_of('codex') -> 'codex'
+_tiers.model_for('codex', default_model='model-default') -> ('model-codex', '')
+_routing.is_base('codex') -> False
+log INFO 'tier: codex (tag) -> model-codex'
+_build_claude_md(set(), [], named=[]) -> 'CORE'
+_instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
+_build_scheduling_context(set(), named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_load_briefing_extract('draft the reply', '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
+_conversation_index_for('draft the reply', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
+session_registry.sides('1700000000.000100') -> []
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+_prompt_size_record(<text 19aa462e91>, [('operating_file', 'CORE'), ('profile', 'PROFILE JSON'), ('briefing', 'BRIEFING EXTRACT'), ('style_rules', 'STYLE RULES'), ('skill:drafting.md', 'SKILL TEXT'), ('message', 'draft the reply'), ('tools', 'TOOLS BLOCK'), ('schedule', 'SCHEDULING CONTEXT'), ('indexes', 'CONVERSATION INDEX')], kind='main', fresh=True, run_dir=None, arm='codex', room='main', thread=False) -> {'kind': 'main', 'bytes': 3966}
+draft_events.offset() -> 4096
+_new_run_id(proactive=False) -> 'run-0001'
+_begin_run_tally() -> None
+_register_dispatch('run-0001', 'C-MAIN', '1700000000.000100', msg_ts='1700000000.000100', user_msg='draft the reply', user_id='U-OWNER', is_thread_reply=False, session_key='', room_project='') -> None
+_LIVE_RUNS.begin('run-0001') -> None
+FRONTEND.set_turn_control('C-MAIN', '1700000000.000100', 'run-0001', True) -> None
+_turn_progress.Progress() -> <progress 1>
+thread.start()
+_routing.harness_of('codex') -> 'codex'
+_HARNESS_TURNS.get('codex') -> <fn>
+_turn_lane('C-MAIN', 'U-OWNER') -> 'main'
+harness_turn[codex](prompt=<text 19aa462e91>, fresh_prompt=<text 19aa462e91>, run_id='run-0001', thread_ts='1700000000.000100', lane='main', progress=<progress 1>, claude_cwd='/resident/ea-system', user_text='draft the reply') -> (<result 1> ClaudeResult(output='partial'), {'thread_id': 'cx-2'})
+_LIVE_RUNS.cancelled('run-0001') -> True
+FRONTEND.mark_turn_cancelled('C-MAIN', '1700000000.000100') -> None
+FRONTEND.set_turn_control('C-MAIN', '1700000000.000100', 'run-0001', False) -> None
+_swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'x') -> None
+_surface_run_drafts('C-MAIN', '1700000000.000100', 4096, 'run-0001', 'mono-stopped') -> []
+_claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
+_post_claimed_actions('C-MAIN', '1700000000.000100', [], 'mono-stopped') -> None
+<event 1>.set()
+_LIVE_RUNS.forget('run-0001') -> None
+_active_threads.discard('1700000000.000100') -> None
+_unregister_dispatch('run-0001') -> None
+<lock 1>.release() -> None
+_check_turn_claims('run-0001', 'C-MAIN', '1700000000.000100') -> None
+_reply_turn_ended('1700000000.000100', 'stopped', []) -> None
+_handoff_turn_ended('1700000000.000100', []) -> None
+_note_turn_ended('1700000000.000100', 'stopped', []) -> None
+commute_order.turn_ended('1700000000.000100', 'stopped', []) -> None
+returned None
+files: none changed
