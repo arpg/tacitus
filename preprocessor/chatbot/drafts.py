@@ -649,10 +649,13 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
     # A message he typed in the web chat reaches the primary (Slack) as the
-    # bot's post; the web chat's own record of his input makes it his.
+    # bot's post; the web chat's own record of his input makes it his. That
+    # post's text is the bot's (a wordless upload shows its file names), so
+    # it counts only through the bot's note of what he typed, and gives no
+    # words once the note is gone (owner_staged.typed_of, noted_only).
     from preprocessor import chat_read as _chat_read
     web_own = _chat_read._owner_check(FRONTEND)
-    mine = []
+    mine, web_ids = [], set()
     for m in msgs:
         text = str(m.text or "")
         if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self:
@@ -660,11 +663,12 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
         elif (m.is_bot or m.is_self) and web_own(getattr(m, "channel", "") or channel, m.msg_id or ""):
             from preprocessor.chat.shadow_frontend import strip_web_prefix
             text = strip_web_prefix(text)
+            web_ids.add(str(m.msg_id or ""))
         else:
             continue
         if text.strip():
             mine.append((m.msg_id, text))
-    return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
+    return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine, noted_only=web_ids)]
 
 
 def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
