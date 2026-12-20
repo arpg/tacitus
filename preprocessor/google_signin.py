@@ -30,7 +30,11 @@ the token lands in the file that client reads, and a call that names the
 account. Gmail asks for label changes (gmail.modify) only when the
 account's Gmail token allows them already, the choice `gmail_client.py
 setup --labels` made: a sign-in here keeps that choice and never widens a
-token. A box the person unticks on Google's screen for such a scope is
+token. A person who has no Gmail token yet can ask for label changes in
+the same message, `connect Gmail <account> with labels`, where the client
+may ask for them (published_apps.gmail_labels_offered); never by default,
+never from a staged file (the resident's), and never for an account whose
+token exists without them (that stays the terminal's `--labels`). A box the person unticks on Google's screen for such a scope is
 left out of the saved token; a box for a scope the client needs fails
 the sign-in.
 """
@@ -68,7 +72,8 @@ _REDIRECT_RE = re.compile(r"https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?/?\?
 # Google: "connect my calendar" may mean Outlook.
 COMMAND_RE = re.compile(
     r"^\s*connect\s+(?:my\s+)?(?P<what>(?:google\s+)?drive|google\s+calendar|gmail|google\s+mail)\b"
-    r"(?:\s+(?:for|as|with)\b)?\s*(?P<account>\S+@\S+?)?\s*[.!]?\s*$",
+    r"(?:\s+(?:for|as|with)\b)?\s*(?P<account>\S+@\S+?)?"
+    r"(?P<labels>\s+(?:with|and)\s+(?:gmail\s+)?labels?(?:\s+changes?)?)?\s*[.!]?\s*$",
     re.I)
 # The service each command word names.
 _COMMAND_SERVICE = {"drive": "drive", "calendar": "calendar", "gmail": "gmail", "mail": "gmail"}
@@ -260,6 +265,15 @@ def parse_connect(text: str):
     return service, (m.group("account") or "").strip().strip("<>")
 
 
+def wants_labels(text: str) -> bool:
+    """Whether `text` is `connect Gmail <account> with labels`: the person's
+    own word that the Gmail sign-in may ask for label changes. A word of
+    another service's command never counts."""
+    m = COMMAND_RE.match(text or "")
+    return bool(m and m.group("labels")
+                and _COMMAND_SERVICE[m.group("what").split()[-1].lower()] == "gmail")
+
+
 def parse_command(text: str):
     """None when `text` is not the connect command, else the account it
     names ("" when it names none)."""
@@ -267,23 +281,48 @@ def parse_command(text: str):
     return None if found is None else found[1]
 
 
-def _asked(service: str, account: str) -> list[str]:
+def _asked(service: str, account: str, labels: bool = False) -> list[str]:
     """The scopes a sign-in of `account` asks for: the service's own, and
-    each optional one the account keeps."""
+    each optional one the account keeps; with `labels` (the person's own
+    word, Gmail only) the optional ones too, where `_check_labels` allows."""
     spec = SERVICES[service]
+    if labels:
+        _check_labels(service, account)
     return list(spec["scopes"]) + [scope for scope, keep, _why in spec.get("optional", ())
-                                   if keep(account)]
+                                   if (labels and service == "gmail") or keep(account)]
 
 
-def start(account: str, service: str = "drive", channel: str = "", thread_ts: str = "") -> dict:
+def _check_labels(service: str, account: str) -> None:
+    """Refuses (SigninError) a request for label changes that this sign-in
+    cannot ask for: another service, a Google client that may not ask for
+    them yet, or an account whose Gmail token exists without them (a token
+    is never widened from here)."""
+    terminal = f"python3 preprocessor/gmail_client.py setup --email {account} --labels"
+    if service != "gmail":
+        raise SigninError(":x: Only the Gmail sign-in has label changes to allow.")
+    if not _published.gmail_labels_offered(_drive.CLIENT_SECRET_FILE):
+        raise SigninError(":x: This install's Google sign-in may not ask for Gmail label changes yet. "
+                          f"Say `connect Gmail {account}` for the rest, or use your own Google client "
+                          f"(docs/SETUP.md, Google OAuth app) and run `{terminal}` in a terminal.")
+    try:
+        has = _gmail().has_label_scope(account)
+    except Exception:  # noqa: BLE001 - an unreadable token is not widened
+        has = False
+    if has is False:
+        raise SigninError(f":x: {account} is signed in to Gmail without label changes already. "
+                          f"This chat never widens a sign-in: run `{terminal}` in a terminal.")
+
+
+def start(account: str, service: str = "drive", channel: str = "", thread_ts: str = "",
+          labels: bool = False) -> dict:
     """The sign-in link for one account and service; its state, PKCE
     verifier and the scopes it asks for wait owner-private for
-    PENDING_TTL_S."""
+    PENDING_TTL_S. `labels` is the person's word `with labels`."""
     spec = SERVICES.get(service)
     if not spec:
         raise SigninError(f":x: There is no sign-in for {service!r}.")
     account = check_account(account, service)
-    scopes = _asked(service, account)
+    scopes = _asked(service, account, labels)
     state = secrets.token_urlsafe(24)
     flow = _flow(scopes, state=state)
     url, _ = flow.authorization_url(prompt="consent", access_type="offline", login_hint=account)
@@ -462,6 +501,10 @@ def finish(text: str) -> dict:
                         + other}
     left = (f" You left label changes off, so {_brand.assistant()} changes no Gmail label."
             if service == "gmail" and unticked else "")
+    if service == "gmail" and not any(s in granted for s, _k, _w in spec.get("optional", ())) \
+            and not unticked and _published.gmail_labels_offered(_drive.CLIENT_SECRET_FILE):
+        left = (f" To let {_brand.assistant()} sort your mail into Gmail labels, say "
+                f"`connect Gmail {account} with labels`; until then it changes no label.")
     return {**out, "status": "ok",
             "text": f":white_check_mark: {spec['label']} is connected for {account}{spec['access']}. "
                     f"{spec['done']}" + left + other}

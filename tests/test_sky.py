@@ -977,10 +977,20 @@ def test_where_it_never_snows_snow_is_drawn_as_rain_and_the_words_stay(city):
     st.update(scenery="paris")
     assert tile(NOON, st)["fall"] == "snow"  # a city where it snows draws snow
 
+def folded(cid):
+    """A city's layers with each landmark layer (<layer>-mark) folded back into its layer, and its roles without them."""
+    drawn, roles = C.layers(cid)
+    out = {r: dict(c) for r, c in drawn.items() if not r.endswith("-mark")}
+    for r, c in drawn.items():
+        if r.endswith("-mark"):
+            out[r[:-5]].update(c)
+    return out, tuple(dict.fromkeys(r.removesuffix("-mark") for r in roles))
+
+
 
 def test_each_city_stands_inside_the_land_and_its_landmarks_where_a_phone_shows_them():
     for cid in C.CITIES:
-        drawn, roles = C.layers(cid)
+        drawn, roles = folded(cid)
         for role in roles:
             cells = drawn[role]
             assert all(0 <= x < S.LW and 1 <= y < S.LH for x, y in cells), (cid, role)
@@ -997,7 +1007,7 @@ def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mi
     columns, which a wide window shows mirrored: what stands there is no
     taller than a row of houses (Boston's brick rows reach row 11)."""
     for cid in ("denver", "zurich"):
-        drawn, roles = C.layers(cid)
+        drawn, roles = folded(cid)
         assert roles[:3] == ("mid", "cap", "far"), cid  # the range at the back, its snow, the pale city in front
         tops = {}
         for x, y in drawn["mid"]:
@@ -1005,7 +1015,7 @@ def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mi
         assert sorted(tops) == list(range(S.LW)) and max(tops.values()) <= 12, cid
         assert len(drawn["cap"]) > 300, cid
     for cid in C.CITIES:
-        drawn, _roles = C.layers(cid)
+        drawn, _roles = folded(cid)
         edge = [x for r in ("house", "gold", "door") for x, y in drawn[r] if y < 11 and not 200 <= x < 440]
         assert not edge, (cid, sorted(set(edge))[:5])
 
@@ -1016,7 +1026,7 @@ def test_fuji_stands_clear_the_stepped_tower_narrows_and_the_sign_is_nine_letter
     tower narrows from its shaft through its crown and mast to the antenna
     (a tower, not a block), the river in front across the whole width; Los
     Angeles's sign is nine pale letters standing on its green hills."""
-    drawn, roles = C.layers("tokyo")
+    drawn, roles = folded("tokyo")
     assert roles[:3] == ("mid", "cap", "far")
     summit = min(y for _x, y in drawn["mid"])
     cone = {x for x, y in drawn["mid"] if y < 12}
@@ -1024,11 +1034,11 @@ def test_fuji_stands_clear_the_stepped_tower_narrows_and_the_sign_is_nine_letter
     assert not cone & {x for r in ("far", "house", "door") for x, y in drawn[r] if y < 12}
     snow_tops = [(x, y) for x, y in drawn["cap"] if (x, y - 1) not in drawn["cap"]]
     assert len(drawn["cap"]) > 60 and all((x, y - 1) in drawn["mid"] for x, y in snow_tops)  # under the outline
-    drawn, _roles = C.layers("new-york")
+    drawn, _roles = folded("new-york")
     widths = [len([x for x, y in drawn["door"] if y == row and 300 <= x <= 316]) for row in range(1, 17)]
     assert widths == sorted(widths) and widths[0] == 1 and max(widths) == 7, widths
     assert {x for x, y in drawn["sea"] if y == 17} == set(range(S.LW))
-    drawn, roles = C.layers("los-angeles")
+    drawn, roles = folded("los-angeles")
     assert roles[0] == "near" and roles.index("cap") < roles.index("far")
     row = sorted(x for x, y in drawn["cap"] if y == min(y for _x, y in drawn["cap"]))
     assert len([x for x in row if x - 1 not in row]) == 9  # nine letters, a gap between each
@@ -1047,14 +1057,14 @@ def test_the_obelisk_and_the_dome_the_shells_and_the_arch_and_the_two_black_towe
     turret above row 8; Chicago's tube tower steps in to its top and two
     antennas, and the tapering tower carries two masts, over a wall of
     towers. All of it stands in rows 1 to 16, where Home shows the land."""
-    drawn, _roles = C.layers("washington-dc")
+    drawn, _roles = folded("washington-dc")
     stone = {c for r in ("house", "door") for c in drawn[r]}
     assert (290, 1) in stone and all(0 < w <= 3 for w in _widths(stone, 286, 294, range(2, 17)))
     assert min(y for x, y in stone if not 286 <= x <= 294) > 1  # the obelisk is the tallest
     dark = sorted(x for x, y in drawn["door"] if y == 13 and 340 <= x <= 372 and drawn["door"][(x, y)] == "#")
     assert len(dark) >= 7 and all(b - a == 2 for a, b in zip(dark, dark[1:]))  # the columns, dark between them
     assert min(y for x, y in drawn["house"] if 346 <= x <= 366) <= 3 and min(y for _x, y in drawn["far"]) >= 13
-    drawn, _roles = C.layers("sydney")
+    drawn, _roles = folded("sydney")
     shells = {c for r in ("house", "door") for c in drawn[r] if 276 <= c[0] <= 320 and c[1] < 15}
     top = {x: min(y for xx, y in shells if xx == x) for x in {x for x, _y in shells}}
     points = [x for x in top if x + 1 in top and top[x + 1] - top[x] >= 3]
@@ -1062,7 +1072,7 @@ def test_the_obelisk_and_the_dome_the_shells_and_the_arch_and_the_two_black_towe
     chords = sorted(y for x, y in drawn["door"] if x == 374 and y < 12)
     assert chords[0] <= 4 and chords[-1] - chords[0] >= 2 and all((x, 12) in drawn["door"] for x in range(330, 422))
     assert drawn["gold"] and max(y for _x, y in drawn["gold"]) < 8
-    drawn, _roles = C.layers("chicago")
+    drawn, _roles = folded("chicago")
     widths = _widths(drawn["door"], 290, 310, range(4, 17))
     assert widths == sorted(widths) and len(set(widths)) >= 3 and _widths(drawn["door"], 290, 310, range(1, 4)) == [2, 2, 2]
     assert _widths(drawn["door"], 390, 406, range(2, 6)) == [2, 2, 2, 2]
@@ -1079,11 +1089,11 @@ def test_the_deck_is_pale_the_needle_stands_on_its_legs_and_the_bridges_and_row_
     volcano, whose top stands clear of the towers; Brisbane's bridge peaks
     over each pier and dips between them, its deck at row 13; Boston's
     brick row houses stand above row 16."""
-    drawn, _roles = C.layers("singapore")
+    drawn, _roles = folded("singapore")
     deck = sorted(x for x, y in drawn["house"] if y == 5)
     assert deck[0] < 332 and deck[-1] >= 376 and all(drawn["house"][(x, 5)] == "#" for x in deck)
     assert not [c for c, tone in drawn["house"].items() if tone == "+"]  # no roof red
-    drawn, roles = C.layers("seattle")
+    drawn, roles = folded("seattle")
     assert roles[:3] == ("mid", "cap", "far")
     needle = {c for r in ("house", "door") for c in drawn[r] if 280 <= c[0] <= 304}
     saucer, waist, legs = (_widths(needle, 280, 304, [row])[0] for row in (4, 9, 17))
@@ -1093,11 +1103,11 @@ def test_the_deck_is_pale_the_needle_stands_on_its_legs_and_the_bridges_and_row_
     summit = min(y for _x, y in drawn["mid"])
     peak = [x for x, y in drawn["mid"] if y == summit]
     assert summit <= 3 and not {x for r in ("far", "house", "door") for x, y in drawn[r] if y < 7} & set(peak)
-    drawn, _roles = C.layers("brisbane")
+    drawn, _roles = folded("brisbane")
     over = {px: min(y for x, y in drawn["door"] if x == px) for px in (288, 312, 336)}
     assert over[288] <= 3 and over[336] <= 3 and over[312] >= 8
     assert all((x, 13) in drawn["door"] for x in range(258, 367))
-    drawn, _roles = C.layers("boston")
+    drawn, _roles = folded("boston")
     assert len([x for (x, y), tone in drawn["house"].items() if x < 280 and y <= 15 and tone == "+"]) > 200
 
 
@@ -1105,11 +1115,11 @@ def test_a_landmarks_windows_and_gilding_show_and_sky_css_colours_every_layer():
     """A window drawn on a landmark lies over it (London's clock face), a
     landmark drawn over a skyline's window hides it, and every layer any
     scenery file names has its colour rule in sky.css."""
-    drawn, roles = C.layers("london")
+    drawn, roles = folded("london")
     assert roles.index("window") > roles.index("house") and (292, 8) in drawn["window"] and (292, 8) in drawn["house"]
-    drawn, _roles = C.layers("sydney")  # the turret and the bridge drawn over the city's lit windows
+    drawn, _roles = folded("sydney")  # the turret and the bridge drawn over the city's lit windows
     assert len(drawn["window"]) > 50 and not set(drawn["window"]) & {c for r in ("house", "gold", "door") for c in drawn[r]}
-    drawn, roles = C.layers("denver")
+    drawn, roles = folded("denver")
     assert "gold" in roles and all(280 <= x <= 300 for x, _y in drawn["gold"])
     css = (S.OUT.parent / "sky.css").read_text(encoding="utf-8")
     for k, v in K.sceneries().items():

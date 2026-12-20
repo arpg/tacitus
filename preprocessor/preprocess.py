@@ -29,6 +29,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 # The mail and calendar clients of the configured backend (accounts.py):
 # graph_client itself for the graph backend, imported here as before.
+if __name__ == "__main__":
+    # The mail client signs in as it is built, so an install with no Outlook
+    # sign-in yet stops at graph = accounts.mail(): one plain line, not a
+    # traceback.
+    import plain_errors
+    plain_errors.install()
 import accounts
 graph = accounts.mail()
 calendar_client = accounts.calendar()
@@ -2314,7 +2320,8 @@ def compute_merged_availability(
     # own condition, kept as it was when that calendar's read failed.
     import calendar_reads
     calendar_reads.note("google", sched_engine.calendar_fetch_errors(),
-                        no_working_hours=no_working_hours(result))
+                        no_working_hours=no_working_hours(result),
+                        no_ea_calendar=result.get("ea_managed_read", True) is None)
 
     return result.get("slots", [])
 

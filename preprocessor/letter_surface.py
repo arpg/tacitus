@@ -96,9 +96,10 @@ def load_cases(conn=None, *, open_only: bool = True, errors: list | None = None)
             got = mod.cases(conn, open_only=open_only)
         return [c for c in got or [] if isinstance(c, dict)]
     except Exception as e:
-        print(f"letter_surface: the letter cases could not be read: {str(e)[:160]}", file=sys.stderr)
-        if errors is not None:
-            errors.append(_cs.unread_line("the letter cases", e))
+        if not _cs.store_not_made_yet(e):
+            print(f"letter_surface: the letter cases could not be read: {str(e)[:160]}", file=sys.stderr)
+            if errors is not None:
+                errors.append(_cs.unread_line("the letter cases", e))
         return []
     finally:
         if own and conn is not None:

@@ -27,6 +27,11 @@ sys.path.insert(0, str(HERE.parent / "preprocessor"))
 
 import pdf_utils as P  # noqa: E402
 
+# The tests of the reader's own steps read in this process, as the
+# resident and the confined child do (pdf_utils.extract_here); an owner
+# process hands the read to the child (tests/test_pdf_child.py).
+HERE_READ = lambda: patch.object(P, "_owner_process", lambda: False)  # noqa: E731
+
 
 def _pdf_with_text(text: str) -> bytes:
     """A minimal one-page PDF carrying `text` in an uncompressed stream."""
@@ -66,7 +71,7 @@ def test_pdftotext_alone_is_enough():
     extract the text."""
     if not P.PDFTOTEXT:
         return                       # nothing to fall back to; nothing to pin
-    with patch.object(P, "_PDF_LIB", ""):
+    with HERE_READ(), patch.object(P, "_PDF_LIB", ""):
         text, status = P.extract_text_from_pdf(_pdf_with_text("Motel One"))
     assert status == P.OK and "Motel One" in text
 
@@ -82,7 +87,7 @@ def test_the_library_result_wins_when_it_finds_text():
         called.append("poppler")
         return "from poppler"
 
-    with patch.object(P, "_PDF_LIB", "pypdf"), \
+    with HERE_READ(), patch.object(P, "_PDF_LIB", "pypdf"), \
             patch.object(P, "_extract_with_library", fake_lib), \
             patch.object(P, "_extract_with_pdftotext", fake_poppler):
         text, status = P.extract_text_from_pdf(b"%PDF-1.4")
@@ -95,7 +100,7 @@ def test_library_returning_nothing_falls_through_to_pdftotext():
     (image-only page objects, a parser that gives up) must not end the run."""
     # PDFTOTEXT is patched too: the fallback is consulted only when a binary
     # is known, and a host without poppler would otherwise skip it.
-    with patch.object(P, "_PDF_LIB", "pypdf"), \
+    with HERE_READ(), patch.object(P, "_PDF_LIB", "pypdf"), \
             patch.object(P, "PDFTOTEXT", "/usr/bin/pdftotext"), \
             patch.object(P, "_extract_with_library", lambda b, n: ""), \
             patch.object(P, "_extract_with_pdftotext", lambda b, n: "poppler got it"):
@@ -104,7 +109,7 @@ def test_library_returning_nothing_falls_through_to_pdftotext():
 
 
 def test_an_image_only_pdf_reports_empty_not_failure():
-    with patch.object(P, "_PDF_LIB", "pypdf"), \
+    with HERE_READ(), patch.object(P, "_PDF_LIB", "pypdf"), \
             patch.object(P, "_extract_with_library", lambda b, n: "  \n "), \
             patch.object(P, "PDFTOTEXT", None):
         text, status = P.extract_text_from_pdf(b"%PDF-1.4")
@@ -115,7 +120,7 @@ def test_no_extractor_is_not_reported_as_an_empty_pdf():
     """With no extractor installed, the answer is NO_EXTRACTOR, never a
     quiet "this PDF has no text"."""
     err = io.StringIO()
-    with patch.object(P, "_PDF_LIB", ""), patch.object(P, "PDFTOTEXT", None), \
+    with HERE_READ(), patch.object(P, "_PDF_LIB", ""), patch.object(P, "PDFTOTEXT", None), \
             patch("sys.stderr", err):
         text, status = P.extract_text_from_pdf(b"%PDF-1.4")
     assert (text, status) == ("", P.NO_EXTRACTOR)
@@ -134,7 +139,7 @@ def test_a_broken_pdf_reports_failure_with_the_reason():
 def test_the_text_only_wrapper_still_returns_a_string():
     """Old callers keep working; they just cannot tell the empties apart."""
     assert P.extract_text_from_pdf_bytes(_pdf_with_text("hi there")).strip()
-    with patch.object(P, "_PDF_LIB", ""), patch.object(P, "PDFTOTEXT", None):
+    with HERE_READ(), patch.object(P, "_PDF_LIB", ""), patch.object(P, "PDFTOTEXT", None):
         assert P.extract_text_from_pdf_bytes(b"%PDF-1.4") == ""
 
 

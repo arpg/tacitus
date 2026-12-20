@@ -862,7 +862,9 @@ def src_calendars(ctx: Ctx) -> list[Condition]:
     warning for them all, since the oldest; the next good read of an
     account clears it. And, from the same record, an EA-Managed calendar
     that holds no working hours: its own warning, cleared by the next read
-    that finds them. Each scheduling answer still says so itself."""
+    that finds them. And, on a mode that needs the calendar, no EA-Managed
+    calendar set up at all: one warning, cleared once it is. Each
+    scheduling answer still says so itself."""
     try:
         import calendar_reads
     except ModuleNotFoundError:
@@ -872,7 +874,46 @@ def src_calendars(ctx: Ctx) -> list[Condition]:
     wh = calendar_reads.no_working_hours(doc)
     if wh:
         out.append(_no_working_hours(wh))
+    nc = calendar_reads.no_ea_calendar(doc)
+    if nc and _mode_needs_calendar(ctx):
+        out.append(_no_ea_calendar(nc))
     return out
+
+
+def _mode_needs_calendar(ctx: Ctx) -> bool:
+    """Whether the install's mode creates calendar events (the Create
+    button: assistant, collaborator). ea-config.json is resident space: the
+    mode is the only field read, and an unreadable file reads as no."""
+    try:
+        import resident_io
+        import ea_config
+    except ModuleNotFoundError:
+        from preprocessor import resident_io, ea_config
+    try:
+        stored = json.loads(resident_io.read_text(ctx.ea / "config" / "ea-config.json") or "{}")
+    except ValueError:
+        return False
+    if not isinstance(stored, dict):
+        return False
+    mode, _, _ = ea_config.resolve_profile({"profile": stored.get("profile"),
+                                            "profile_version": stored.get("profile_version")})
+    return bool(ea_config.PROFILE_FEATURES[mode]["buttons"])
+
+
+def _no_ea_calendar(nc: dict) -> Condition:
+    """No EA-Managed calendar is set up, so the solver has no working hours
+    and offers no meeting times. Fixed words, no push."""
+    return Condition(
+        "ea-calendar", "warn", "No calendar for working hours",
+        f"No EA-Managed calendar is set up, so {_brand.product()} offers no meeting times.",
+        "Create a calendar named \"EA-Managed\" in Google Calendar, add a repeating event named "
+        "\"wh Working Hours\" to it, and record its id. docs/SETUP.md, The EA-Managed calendar, "
+        "has the steps. This clears at the next calendar read.", "",
+        f"The last calendar read, at {_iso(nc['last'])}, found no EA-Managed calendar in the "
+        f"scheduling preferences, and no read since {_iso(nc['since'])} has found one "
+        "(calendar-reads.json, preprocessor/calendar_reads.py). Each scheduling answer says that "
+        "availability cannot be computed. The doctor reports it as the EA-Managed calendar check.",
+        since=nc["since"])
 
 
 def _unread_calendars(rows: list[dict]) -> list[Condition]:

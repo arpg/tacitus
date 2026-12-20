@@ -8,30 +8,50 @@ Extracts actionable information from PDF attachments on emails:
 - Portal URLs
 
 Runs at zero Claude tokens — text extraction + regex, no model call.
+
+No PDF reader runs in an owner process, where the mail tokens are:
+extract_text_from_pdf hands an owner process's read to a confined child
+(pdf_child.py), and the reader's library loads only there or in the
+resident's own process (extract_here).
 """
 
 import base64
+import importlib
+import importlib.util
 import io
+import os
 import re
 import shutil
 import subprocess
 import sys
 from typing import Optional
 
+
+def _found(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 # Extraction backends, in preference order: the maintained `pypdf`, the
 # legacy `PyPDF2` name, then poppler's pdftotext. A host with none of them
 # must never return an empty string that reads like "this PDF holds no
-# text"; extract_text_from_pdf keeps the two apart.
-try:
-    from pypdf import PdfReader
-    _PDF_LIB = "pypdf"
-except ImportError:
-    try:
-        from PyPDF2 import PdfReader
-        _PDF_LIB = "PyPDF2"
-    except ImportError:
-        PdfReader = None
-        _PDF_LIB = ""
+# text"; extract_text_from_pdf keeps the two apart. The library is found
+# here and imported only where a PDF is read (load_readers).
+_PDF_LIB = "pypdf" if _found("pypdf") else ("PyPDF2" if _found("PyPDF2") else "")
+PdfReader = None
+
+
+def load_readers() -> None:
+    """Import the PDF library, before the child confines itself."""
+    global PdfReader
+    if PdfReader is None and _PDF_LIB:
+        try:
+            PdfReader = importlib.import_module(_PDF_LIB).PdfReader
+        except Exception:
+            PdfReader = None
+
 
 PDFTOTEXT = shutil.which("pdftotext")
 # Kept for callers that only ask "can this host read a PDF at all?".
@@ -76,6 +96,9 @@ PORTAL_PATTERNS = [
 
 
 def _extract_with_library(pdf_bytes: bytes, max_pages: int) -> str:
+    load_readers()
+    if PdfReader is None:
+        raise ImportError(f"{_PDF_LIB} did not load")
     reader = PdfReader(io.BytesIO(pdf_bytes))
     pages = reader.pages[:max_pages]
     return "\n".join(page.extract_text() or "" for page in pages)
@@ -99,6 +122,20 @@ def _extract_with_pdftotext(pdf_bytes: bytes, max_pages: int) -> str:
     return proc.stdout.decode("utf-8", "replace")
 
 
+def _owner_process() -> bool:
+    """True in an owner process, where no PDF is parsed: the mediator's
+    child (it marks every child it starts as owner-side), or a process the
+    owner checks call the owner's. An unknown answer counts as owner."""
+    try:
+        import mail_mediation
+        if os.environ.get(mail_mediation.OWNER_SIDE_ENV) == "1":
+            return True
+        import owner_trust
+        return owner_trust.is_owner_process()
+    except Exception:
+        return True
+
+
 def extract_text_from_pdf(pdf_bytes: bytes,
                           max_pages: int = 10) -> tuple[str, str]:
     """Extract text from PDF bytes. Returns (text, status).
@@ -107,6 +144,22 @@ def extract_text_from_pdf(pdf_bytes: bytes,
     matters: a caller acting on "no text" must be able to tell a scanned
     image PDF (EMPTY, there really is nothing to read) from an extraction
     that never happened (NO_EXTRACTOR / failed).
+
+    In an owner process the read runs in the confined child
+    (pdf_child.extract); elsewhere here (extract_here).
+    """
+    if _owner_process():
+        try:
+            import pdf_child
+        except ModuleNotFoundError:
+            from preprocessor import pdf_child
+        return pdf_child.extract(pdf_bytes, max_pages)
+    return extract_here(pdf_bytes, max_pages)
+
+
+def extract_here(pdf_bytes: bytes, max_pages: int = 10) -> tuple[str, str]:
+    """extract_text_from_pdf in this process: the resident's, or the
+    confined child's.
 
     Every non-OK status is also reported on stderr, so an empty return is
     never silent.

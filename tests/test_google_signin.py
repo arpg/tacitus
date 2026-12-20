@@ -466,3 +466,66 @@ def test_the_status_light_connect_words_ask_the_bot_for_a_calendar_link(bot):
         "connect Google Calendar"
     assert bot["ns"]["_handle_google_signin"]("c", "t", "m", "connect Google Calendar")
     assert "Which Google account" in bot["posts"][-1][2]
+
+
+def _labels_offered(monkeypatch, offered=True):
+    """Labels may be asked for, and the account has no Gmail token yet."""
+    monkeypatch.setattr(G._published, "gmail_labels_offered", lambda secret_file: offered)
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: None)
+
+
+def test_the_connect_command_knows_with_labels_for_gmail_only():
+    assert G.parse_connect("connect Gmail you@gmail.com with labels") == ("gmail", "you@gmail.com")
+    assert G.wants_labels("connect Gmail you@gmail.com with labels")
+    assert G.wants_labels("connect gmail you@gmail.com and label changes.")
+    assert not G.wants_labels("connect Gmail you@gmail.com")
+    assert not G.wants_labels("connect Gmail with you@gmail.com")
+    assert not G.wants_labels("connect Google Drive you@gmail.com with labels")
+    assert G.parse_connect("connect Google Drive you@gmail.com with labels") == ("drive", "you@gmail.com")
+
+
+def test_a_first_gmail_link_with_labels_asks_for_them_on_the_persons_word(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    out = G.start("you@gmail.com", "gmail", labels=True)
+    assert _scope_of(out["url"]) == GM.SCOPES + [MODIFY]
+    assert GM.labels_why() in G.link_text(out)
+    assert _scope_of(G.start("you@gmail.com", "gmail")["url"]) == GM.SCOPES  # a plain one never asks
+
+
+def test_a_link_with_labels_is_refused_where_the_client_may_not_ask_for_them(signin, monkeypatch):
+    _labels_offered(monkeypatch, offered=False)
+    with pytest.raises(G.SigninError) as e:
+        G.start("you@gmail.com", "gmail", labels=True)
+    assert "gmail_client.py setup --email you@gmail.com --labels" in e.value.text
+    assert not list(signin["dir"].glob("*.json"))
+
+
+def test_a_link_with_labels_never_widens_an_existing_gmail_token(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: False)
+    with pytest.raises(G.SigninError) as e:
+        G.start("you@gmail.com", "gmail", labels=True)
+    assert "never widens" in e.value.text
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: True)
+    assert _scope_of(G.start("you@gmail.com", "gmail", labels=True)["url"]) == GM.SCOPES + [MODIFY]
+
+
+def test_labels_are_for_gmail_only(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    with pytest.raises(G.SigninError):
+        G.start("you@gmail.com", "drive", labels=True)
+
+
+def test_a_finished_gmail_sign_in_with_labels_keeps_the_scope_and_a_plain_one_says_how(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    monkeypatch.setitem(G.SERVICES["gmail"], "save", lambda acct, creds: None)
+    monkeypatch.setitem(G.SERVICES["gmail"], "check", lambda creds: ("you@gmail.com", ""))
+    out = G.start("you@gmail.com", "gmail", labels=True)
+    plain = G.start("you@gmail.com", "gmail")
+    asked = _flow_with(monkeypatch, GM.SCOPES + [MODIFY], GM.SCOPES + [MODIFY])
+    res = G.finish(_redirect(out["state"]))
+    assert res["status"] == "ok" and asked["scopes"] == GM.SCOPES + [MODIFY]
+    assert "with labels" not in res["text"]
+    _flow_with(monkeypatch, GM.SCOPES, GM.SCOPES)
+    res = G.finish(_redirect(plain["state"]))
+    assert "`connect Gmail you@gmail.com with labels`" in res["text"]

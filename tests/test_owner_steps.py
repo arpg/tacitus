@@ -186,6 +186,7 @@ def test_the_summary_counts_the_steps_after_the_installer():
             password = sum(s["password"] for s in steps)
             assert f"{password} {'asks' if password == 1 else 'ask'} for your password" in text
             assert f"For {mode} mode on" in text and "default" not in text
+            assert f"do not add up to {len(steps)}" in text
     assert "(the default; setup asks first)" in _norm(O.summary(None, "linux"))
     for line in O.summary(None, "linux").splitlines():
         assert len(line) <= 72

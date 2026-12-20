@@ -643,3 +643,36 @@ def test_a_gmail_answer_writes_both_copies_and_no_graph_settings(monkeypatch, tm
     values, errors = Q.resolve("auth", {}, ctx, front="terminal")
     assert not errors and values["mail-source"] == "gmail"
     assert "graph-auth-method" not in values and "graph-client-id" not in values
+
+
+def _gmail_profile_install(monkeypatch, tmp_path, work, gmail, listed=None):
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "scheduling-preferences.json").write_text(json.dumps({"calendars": {}}))
+    prof = {"name": "Pat Example", "email": work}
+    if listed is not None:
+        prof["gmail_accounts"] = listed
+    (cfg / "user-profile.json").write_text(json.dumps(prof))
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({"mail-source": "gmail", "gmail-account": gmail}))
+    _run_answers(monkeypatch, tmp_path, answers, "--phase", "auth")
+    return json.loads((cfg / "user-profile.json").read_text())
+
+
+def test_a_gmail_account_other_than_the_work_email_is_an_owner_address(monkeypatch, tmp_path):
+    import institution
+    prof = _gmail_profile_install(monkeypatch, tmp_path, "pat@example.edu", "pat.example@gmail.com")
+    assert prof["gmail_accounts"] == ["pat.example@gmail.com"]
+    assert institution.owner_addresses(prof) == {"pat@example.edu", "pat.example@gmail.com"}
+
+
+def test_the_gmail_account_joins_a_list_after_the_first_and_never_twice(monkeypatch, tmp_path):
+    prof = _gmail_profile_install(monkeypatch, tmp_path, "pat@example.edu", "Pat.Example@Gmail.com",
+                                  listed=["first@example.com"])
+    assert prof["gmail_accounts"] == ["first@example.com", "pat.example@gmail.com"]
+
+
+def test_a_listed_gmail_account_is_not_added_again(monkeypatch, tmp_path):
+    prof = _gmail_profile_install(monkeypatch, tmp_path, "pat@example.edu", "pat.example@gmail.com",
+                                  listed=["PAT.example@gmail.com"])
+    assert prof["gmail_accounts"] == ["PAT.example@gmail.com"]

@@ -1741,7 +1741,7 @@ const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift:
 // What makes the place (LANDMARK: in columns 200 to 440 of every scenery) is in the middle copy alone, as past about 2,000 px
 // it would show backwards or twice: the others keep those layers' outer columns (OUTER) and hide a window that lies on it.
 const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
-const LANDMARK = /#(house|gold|door|smoke)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
+const LANDMARK = /#(house|gold|door|smoke|(far|mid|cap)-mark)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
 const skyMasks = (land, r = (x, width) => svgEl('rect', { x, width, height: 40, fill: '#fff' })) => svgEl('defs', {}, svgEl('mask', { id: 'sky-edge' }, r(0, 200), r(440, 200)),
   svgEl('mask', { id: 'sky-pane' }, r(200, 240), ...land.filter((x) => LANDMARK.test(x)).map((href) => svgEl('use', { href })), r(0, 200), r(440, 200)));
 function skyScene(head, s) {
@@ -5357,13 +5357,13 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 /* -- The project explorer: every project, found, picked, pinned ---------- */
 
 // Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
-// with the focus, filters by the project's status (Active by default, Dormant, Closed for closed and completed ones,
+// with the focus, filters by the project's status (Open by default, Dormant, Closed for closed and completed ones,
 // Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
 // its unread count, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
 // most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
 // the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
 const EX = { by: 'active', at: 0, rows: [] };
-const EX_BY = [['active', 'Active'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
+const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
 function exDraw() {
   const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom);

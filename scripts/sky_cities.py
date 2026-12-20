@@ -23,8 +23,9 @@ On a wide window the art repeats, each nearer copy mirrored, so the outer
 columns (below about 200 and above about 440) hold only what reads the
 same mirrored: a range, low buildings, trees, water. The copies show the
 landmark roles (house, gold, door) only outside columns 200 to 440, and
-none of the windows on them there (app.js, LANDMARK), so a landmark
-drawn in another role repeats with the skyline. Home shows the land
+none of the windows on them there (app.js, LANDMARK), so a named shape in
+a land layer (a volcano, a slanted tower) goes in that layer's landmark role
+(far-mark, mid-mark, cap-mark: the layer's colours, in the middle copy alone). Home shows the land
 down to about row 21 and fades it from about row 12, so what makes a city
 stands in rows 1 to 16. A white landmark (a dome, an obelisk, a shell) is
 white stone (house) with its shaded side and its dark details in the door
@@ -48,7 +49,15 @@ from sky_sprites import LH, LW, Cells, rnd
 
 # Back to front. The windows lie over the landmarks (house, gold, door), so a window drawn on one shows; a
 # landmark drawn over a window takes it away (put), as a building in front hides one behind it.
-ROLES = ("far", "cap", "sea", "mid", "house", "gold", "door", "window", "near", "tree")
+MARKED = ("far", "cap", "mid")
+
+
+def with_marks(roles):
+    """The roles with a landmark role (<layer>-mark) right after each marked layer."""
+    return tuple(x for r in roles for x in ((r, f"{r}-mark") if r in MARKED else (r,)))
+
+
+ROLES = with_marks(("far", "cap", "sea", "mid", "house", "gold", "door", "window", "near", "tree"))
 COVER = ("house", "gold", "door")
 
 
@@ -308,16 +317,18 @@ def seattle():
         half = 6 + 1.9 * d + .1 * d * d
         for x in range(round(fx - half), round(fx + half) + 1):
             top.setdefault(x, y)
-            put(L, "mid", x, y, "+" if x < fx - 4 - d * 1.1 else "#")
+            put(L, "mid-mark", x, y, "+" if x < fx - 4 - d * 1.1 else "#")
     for x, t in top.items():  # the snow, under the outline, deep on the top and down the glaciers
         if t > peak + 7:
             continue
         low = peak + 4 + (3 if rnd(x // 2, 22) > .55 else 0) + (2 if rnd(x // 3, 23) > .7 else 0) - (t - peak) // 3
         for y in range(t + 1, low + 1):
-            put(L, "cap", x, y)
-    for x in range(LW):  # the low hills round the city
+            put(L, "cap-mark", x, y)
+    for x in range(LW):  # the low hills round the city, over the cone's foot
         t = round(14.5 + .8 * math.sin(x / 19 + 1.0) + .5 * math.sin(x / 7.3))
         box(L, "mid", x, t, 1, 18 - t)
+        for y in range(t, 18):
+            L["mid-mark"].pop((x, y), None)
     towers(L, 304, 368, 12, 7, 31, bottom=18)  # downtown, close together; lower blocks on to both sides
     skyline(L, 0, 304, 16, 12, 33, gap=0, role="far", bottom=18)
     skyline(L, 368, LW, 16, 13, 32, gap=0, role="far", bottom=18)
@@ -404,10 +415,10 @@ def new_york():
     cx = 284  # the glass tower: tapered, its lit face a tall triangle, the spire
     for y in range(5, shore):
         half = 1 + (y - 5) * 4 // 11
-        box(L, "mid", cx - half, y, 2 * half + 1, 1)
+        box(L, "mid-mark", cx - half, y, 2 * half + 1, 1)
         face = (y - 5) * (half + 1) // 12
-        box(L, "mid", cx - face, y, 2 * face + 1, 1, "+")
-    box(L, "mid", cx, 1, 1, 4)
+        box(L, "mid-mark", cx - face, y, 2 * face + 1, 1, "+")
+    box(L, "mid-mark", cx, 1, 1, 4)
     cx = 308  # the stepped tower: the antenna, the mast, the crown stepping out, the shaft with its piers
     box(L, "door", cx, 1, 1, 3)
     box(L, "door", cx - 1, 4, 3, 3)
@@ -479,7 +490,7 @@ def los_angeles():
     box(L, "door", 286, 1, 1, 3, "+")  # the mast on the peak
     x = 279  # the sign: nine white letters in a row on the peak's face
     for w in (1, 1, 1, 1, 1, 2, 1, 1, 1):
-        box(L, "cap", x, 7, w, 2)
+        box(L, "cap-mark", x, 7, w, 2)
         x += w + 1
     cx = 322  # the observatory: a long white front, the big dome in the middle, a small dome at each end
     box(L, "house", cx - 7, 8, 15, 2)
@@ -584,7 +595,7 @@ def london():
         put(L, "house", round(352 + 12 * math.cos(math.radians(a))), round(13 + 12 * math.sin(math.radians(a))))
     line(L, "door", 352, 13, 344, 26)
     line(L, "door", 352, 13, 360, 26)
-    taper(L, "mid", 402, 2, 25, 1, 11, "+")  # the glass spike
+    taper(L, "mid-mark", 402, 2, 25, 1, 11, "+")  # the glass spike
     return L
 
 
@@ -675,18 +686,18 @@ def tokyo():
         half = 3 + 1.55 * d + .08 * d * d
         for x in range(round(fx - half), round(fx + half) + 1):
             top.setdefault(x, y)
-            put(L, "mid", x, y, "+" if x < fx - 2 - d * .6 else "#")
+            put(L, "mid-mark", x, y, "+" if x < fx - 2 - d * .6 else "#")
     for x, t in top.items():  # the snow, under the outline, deep near the top and down the gullies
         if t > peak + 6:
             continue
         low = peak + 5 + (2 if rnd(x // 2, 113) > .5 else 0) + (2 if rnd(x // 3, 114) > .65 else 0) - (t - peak) // 2
         for y in range(t + 1, low + 1):
-            put(L, "cap", x, y)
+            put(L, "cap-mark", x, y)
     tops = crest([(0, 14), (60, 13), (120, 14), (180, 12.5), (240, 13.5), (270, 14), (360, 14), (400, 12.5),
                   (460, 13.5), (520, 12.5), (580, 14), (640, 13)], 115)
     for x, t in enumerate(tops):  # the low ranges at its feet
         for y in range(t, 18):
-            if (x, y) not in L["mid"]:
+            if (x, y) not in L["mid-mark"]:
                 put(L, "mid", x, y, "#")
     skyline(L, 0, 290, 16, 11, 112, gap=0, role="far")  # the city in front, low under the mountain
     skyline(L, 290, 352, 17, 15, 116, gap=0, role="far")
@@ -971,7 +982,7 @@ def denver():
             put(L, "window", wx, wy, "#" if rnd(wx * 5 + wy, 167) > .6 else "+")
     for x in range(346, 354):  # the glass tower with the slanted top
         top = 7 - (x - 346) * 3 // 8
-        box(L, "far", x, top, 1, LH - top, "+" if x % 2 else "#")
+        box(L, "far-mark", x, top, 1, LH - top, "+" if x % 2 else "#")
     box(L, "house", 371, 12, 3, 13)  # the slim clock tower and its point
     taper(L, "house", 372, 9, 11, 1, 3)
     put(L, "door", 372, 13)
@@ -1053,9 +1064,9 @@ CITIES = {
 # which then take the city in front of them: its layers back to front, the snow over the mountains. Los
 # Angeles draws its hills in the near layer (green, as its hills are in the rainy months) at the very back,
 # the sign's letters on them in the snow's white.
-ORDER = {c: ("mid", "cap", "far", "sea", "house", "gold", "door", "window", "near", "tree")
+ORDER = {c: with_marks(("mid", "cap", "far", "sea", "house", "gold", "door", "window", "near", "tree"))
          for c in ("denver", "zurich", "tokyo", "seattle")}
-ORDER["los-angeles"] = ("near", "cap", "mid", "far", "sea", "house", "gold", "door", "window", "tree")
+ORDER["los-angeles"] = with_marks(("near", "cap", "mid", "far", "sea", "house", "gold", "door", "window", "tree"))
 
 
 def layers(cid: str) -> tuple[dict[str, Cells], tuple[str, ...]]:

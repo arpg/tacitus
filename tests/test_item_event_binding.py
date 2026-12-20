@@ -285,12 +285,34 @@ def test_a_bound_row_goes_to_the_policy_and_a_named_one_is_only_proposed():
     assert announced == ["Set up the planning call"]
 
 
-def test_a_named_row_with_the_event_as_its_deliverable_is_still_only_proposed():
+def test_a_named_row_the_card_did_not_show_is_only_proposed():
     calls: list = []
     ns = _settle_ns()
     with patch("subprocess.run", _ledger(calls)):
         ns["_close_ledger_for_event"]("main", "t40", {"bound": [], "named": ["sched-q1"]}, announced=[])
     assert _verb(calls, "close") == [] and _verb(calls, "propose") == [("sched-q1", "linked_event")]
+
+
+def test_a_named_row_the_card_showed_closes_on_the_press_and_the_rest_are_proposed():
+    calls: list = []
+    ns = _settle_ns()
+    announced: list = []
+    rows = {"bound": [], "named": ["sched-q1", "task-q2"], "closes": ["sched-q1"]}
+    with patch("subprocess.run", _ledger(calls)):
+        ns["_close_ledger_for_event"]("main", "t40", rows, announced=announced)
+    assert _verb(calls, "close") == [("sched-q1", "linked_event")]
+    assert _verb(calls, "propose") == [("task-q2", "linked_event")]
+    assert announced == ["Set up the planning call"]
+
+
+def test_the_press_never_closes_a_row_the_card_did_not_name_as_named():
+    """`closes` only counts for a row of `named`: a row added to it alone rides on nothing."""
+    calls: list = []
+    ns = _settle_ns()
+    with patch("subprocess.run", _ledger(calls)):
+        ns["_close_ledger_for_event"]("main", "t40", {"bound": [], "named": ["task-q2"],
+                                                      "closes": ["sched-q1"]}, announced=[])
+    assert _verb(calls, "close") == [] and _verb(calls, "propose") == [("task-q2", "linked_event")]
 
 
 def test_a_closed_or_missing_row_is_left_alone():
@@ -300,6 +322,71 @@ def test_a_closed_or_missing_row_is_left_alone():
         ns["_close_ledger_for_event"]("main", "t40", {"bound": ["task-q9", "gone-q0"], "named": []},
                                       announced=[])
     assert _verb(calls, "close") == [] and _verb(calls, "propose") == []
+
+
+# ── 5. the card names the rows it will close ──────────────────────────
+
+def _closing_card(monkeypatch, named, rows=ROWS):
+    from preprocessor import item_drafts
+    monkeypatch.setattr(item_drafts, "_read_row", lambda lid: dict(rows.get(lid, {})))
+    with tempfile.TemporaryDirectory() as td:
+        ns, posted, _ = SP._ns(Path(td))
+        _post(ns, ledger_ids=named)
+        card = posted.cards[-1]["card"]
+        values = SP._buttons(posted)
+        stored = ns["_staged_button_payload"](json.loads(values["approve_event"]), consume=False)
+        return card, values, stored
+
+
+def test_a_named_row_with_the_event_as_its_deliverable_is_on_the_card_and_in_the_payload(threads, monkeypatch):
+    card, values, stored = _closing_card(monkeypatch, ["sched-q1", "task-q2", "task-q9", "gone-q0"])
+    import chat as _chat
+    lines = [ln for ln in card.lines if ln.startswith("*Closes:*")]
+    assert [_chat.card_text.strip_inert(ln) for ln in lines] == ["*Closes:* Set up the planning call"]
+    assert stored["item_rows"]["closes"] == ["sched-q1"]
+    assert stored["item_rows"]["named"] == ["sched-q1", "task-q2", "task-q9", "gone-q0"]
+    for v in values.values():
+        assert "sched-q1" not in v and "task-q2" not in v and "closes" not in v
+
+
+def test_a_row_text_on_the_card_is_inert_and_cut(threads, monkeypatch):
+    rows = {"sched-q1": {**ROWS["sched-q1"], "description": "<!channel> " + "x" * 400}}
+    card, _v, _s = _closing_card(monkeypatch, ["sched-q1"], rows)
+    [line] = [ln for ln in card.lines if ln.startswith("*Closes:*")]
+    import chat as _chat
+    assert line != _chat.card_text.strip_inert(line), "the row text is wrapped as inert"
+    assert "cut" in line and len(line) < 220
+
+
+def test_no_named_row_to_close_adds_no_line_and_no_closes(threads, monkeypatch):
+    card, _v, stored = _closing_card(monkeypatch, ["task-q2"])
+    assert not any(ln.startswith("*Closes:*") for ln in card.lines)
+    assert "closes" not in stored["item_rows"] and stored["item_rows"]["named"] == ["task-q2"]
+
+
+def test_a_store_that_cannot_hold_the_rows_names_none_on_the_card(threads, monkeypatch):
+    from preprocessor import item_drafts
+    monkeypatch.setattr(item_drafts, "_read_row", lambda lid: dict(ROWS.get(lid, {})))
+    with tempfile.TemporaryDirectory() as td:
+        ns, posted, _ = SP._ns(Path(td))
+        ns["_stash_button_payload"] = lambda payload: ""
+        _post(ns, ledger_ids=["sched-q1"])
+        assert not any(ln.startswith("*Closes:*") for ln in posted.cards[-1]["card"].lines)
+
+
+def test_the_policy_decides_which_named_rows_the_card_shows(monkeypatch):
+    from preprocessor import item_drafts
+    rows = {"w-1": {"id": "w-1", "type": "waiting", "status": "open", "closes_on": "event",
+                    "description": "Waiting on them"},
+            "sched-q1": ROWS["sched-q1"]}
+    monkeypatch.setattr(item_drafts, "_read_row", lambda lid: dict(rows.get(lid, {})))
+    assert [r["id"] for r in item_drafts.closing_rows(["w-1", "sched-q1"])] == ["sched-q1"]
+    many = {f"task-m{i}": {"id": f"task-m{i}", "type": "task", "status": "open",
+                           "closes_on": "event", "description": "d"} for i in range(6)}
+    monkeypatch.setattr(item_drafts, "_read_row", lambda lid: dict(many[lid]))
+    assert len(item_drafts.closing_rows(list(many))) == item_drafts.CLOSING_SHOWN
+    monkeypatch.setattr(item_drafts, "_read_row", lambda lid: 1 / 0)
+    assert item_drafts.closing_rows(["sched-q1"]) == []
 
 
 def test_the_create_press_reads_its_rows_where_the_card_kept_them():

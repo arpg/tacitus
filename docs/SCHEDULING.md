@@ -212,7 +212,11 @@ period, so a standing `wh` series should always exist. While the
 calendar read before each briefing and scheduling check finds no `wh`
 event in the days it reads ahead, the web chat's status light shows
 "Working hours are not set" (a warning, no push); the next read that
-finds one clears it.
+finds one clears it. With no EA-Managed calendar set up at all, an
+`assistant` or `collaborator` install shows "No calendar for working
+hours" the same way (a `reviewer` install shows nothing, since the
+calendar is optional there); docs/SETUP.md, The EA-Managed calendar,
+has the steps.
 
 ### Change preferred hours
 
