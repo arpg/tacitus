@@ -30,6 +30,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 # The mail and calendar clients of the configured backend (accounts.py):
 # graph_client itself for the graph backend, imported here as before.
 import accounts
+if __name__ == "__main__":
+    # The mail client signs in as it is built, so an install with no Outlook
+    # sign-in yet stops on the next line: one plain line, not a traceback.
+    try:
+        import graph_client as _graph_client
+        _graph_client.plain_sign_in_errors()
+    except Exception:  # a backend with no Graph client has no such error
+        pass
 graph = accounts.mail()
 calendar_client = accounts.calendar()
 import institution as _institution
@@ -3678,8 +3686,6 @@ if __name__ == "__main__":
     # set one (retry_policy.graph_lane).
     import retry_policy
     retry_policy.set_graph_lane(retry_policy.BACKGROUND, only_if_unset=True)
-    import graph_client as _graph_client
-    _graph_client.plain_sign_in_errors()
     parser = argparse.ArgumentParser(description="EA Preprocessor")
     parser.add_argument(
         "--mode",
