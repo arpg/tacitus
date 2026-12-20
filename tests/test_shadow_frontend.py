@@ -885,11 +885,24 @@ def test_a_relay_notice_reaches_the_primary_dm_and_the_shadow(tmp_path):
 
 
 def test_in_shadow_mode_the_web_main_channel_is_the_primarys(tmp_path):
-    # Home's Ask posted to the web's own "main", which the primary does not
-    # know (channel_not_found, 2026-12-19); standalone it stays "main".
+    # Home's Ask and the intake post to the primary's channel: the primary
+    # does not know the web's own "main". Standalone it stays "main".
     alone = _web(tmp_path / "alone")
     assert alone.main_channel == "main"
     fe, primary, web, _now = _setup(tmp_path)
     assert web.main_channel == fe.main_channel == "C_MAIN"
     import home_items
     assert home_items.place(web) == "C_MAIN"
+
+
+def test_the_web_main_channel_ignores_leftover_and_second_main_rows(tmp_path):
+    # A store that ran standalone keeps its "main" row, and one whose
+    # primary's EA channel changed holds two rows of kind main; the
+    # primary's id wins either way and no row is retired.
+    fe, primary, web, _now = _setup(tmp_path)
+    web.store.upsert_channel("main", "ea", "main")
+    web.store.upsert_channel("C_OLD_MAIN", "old ea", "main")
+    assert web.main_channel == "C_MAIN"
+    import home_items
+    assert home_items.place(web) == "C_MAIN"
+    assert web.store.channel("main") and web.store.channel("C_OLD_MAIN")
