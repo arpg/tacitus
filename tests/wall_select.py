@@ -20,8 +20,9 @@ The rule, from data and not from guesses:
      --record-map`), a changed Python file selects the test files that
      executed the functions the change touches, in place of every file that
      imports it; the files that name a changed file still count. The import
-     rule stays for a file the map does not describe (new, or changed since
-     the map) and for a test file that ran a function that changed since. A
+     rule stays for a file the map does not know (new), beside the map's names
+     for a file that changed since the map, and for a test file that ran a
+     function that changed since. A
      test file the map has no record of (new, or changed since) and each that
      starts children the map cannot see always runs: the import rule is blind
      to what a child process or a helper reaches.
@@ -434,7 +435,7 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=N
                 continue
         got = cover.touched(rel) if cover is not None and rel.endswith(".py") and rel not in universe else None
         if got is not None:
-            hit, names = got
+            hit, names, stale = got
             for f2 in g.readers(rel, names):
                 # a file that reads a changed name: itself when a test, else what ran it
                 hit = hit | ({f2} if f2 in universe else cover.ran(f2))
@@ -445,6 +446,10 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=N
             old_only = {t for t in reach if t in universe and cover.untrusted(t)}
             mapped = {t for t in hit if t in universe}
             tests = mapped | old_only | {t for t in via_text if t in universe}
+            if stale:
+                # the file changed since the map: its names still say what ran, but the
+                # import rule stays beside them
+                tests |= {t for t in reach if t in universe}
             by_rule.setdefault(rel, set()).update(tests)
             map_hits[rel] = (len(mapped), len({t for t in reach if t in universe}))
             if rel in g.web:

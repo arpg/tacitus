@@ -175,8 +175,9 @@ a full wall and is not part of CI or the deploy). With it, a changed
 function selects the test files that ran that function, in place of every
 file that imports its module. The map goes stale, so `--changed` trusts it
 only where it still describes the checkout: a source file whose content at
-the base differs from the map's, or a file the map does not know, keeps the
-import rule, and so does each test file that ran a function that differs
+the base differs from the map's selects what the import rule selects and what
+the map's names say, a file the map does not know keeps the import rule, and
+so does each test file that ran a function that differs
 between the map's version and the base's. A test file the map has no record
 of (new, or changed since) always runs, and so does each one that starts
 Python children with an environment that drops the coverage hook or copies

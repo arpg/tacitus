@@ -612,15 +612,17 @@ class Cover:
 
     def touched(self, rel: str):
         """(the test files that executed what this change touches in `rel`,
-        the top-level names whose readers in other files must be found), or
-        None when the map cannot say (the import rule then decides)."""
+        the top-level names whose readers in other files must be found,
+        whether the file differs from the map's version, in which case the
+        names are matched against an older file and the import rule still
+        counts), or None when the map cannot say."""
         if rel.endswith(".py") and rel not in self.files:
             # a Python file no test file ran, as the map saw it
             known = self.data.get("others", {}).get(rel)
             if known is not None and (self.assume_fresh or self.blobs.get(rel, "")[:12] == known):
-                return set(), set()
+                return set(), set(), False
             return None
-        if not self.usable(rel):
+        if rel not in self.files:
             return None
         chunks = self.files[rel]["chunks"]
         everything = set().union(*chunks.values()) if chunks else set()
@@ -633,7 +635,7 @@ class Cover:
         else:
             new = self._show(self.new, rel)
         if new is None:
-            return {self.tests[i] for i in everything}, set()  # the file is gone
+            return {self.tests[i] for i in everything}, set(), False  # the file is gone
         args = ["diff", "-U0", "--no-renames", "--no-ext-diff", self.base] + ([self.new] if self.new else []) + ["--", rel]
         diff = _git(self.root, *args)
         if diff.returncode != 0:
@@ -642,7 +644,7 @@ class Cover:
         if got is None:
             return None
         hit, refs = got
-        return {self.tests[i] for i in hit}, refs
+        return {self.tests[i] for i in hit}, refs, not self.usable(rel)
 
     def _hit(self, rel: str, old: str, new: str, diff: str):
         """(indexes of the test files that executed what a diff from `old` to
