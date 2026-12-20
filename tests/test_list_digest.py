@@ -17,7 +17,6 @@ import os
 import re
 import sys
 import tempfile
-import traceback
 from pathlib import Path
 
 # Sandbox before import: list_digest derives its state/config paths from
@@ -405,7 +404,9 @@ def test_archive_logs_history_and_reports_failures():
     assert rows[0]["archived"] is True and rows[0]["items_kept"] == 1 and rows[0]["items_dropped"] == 7
     assert rows[1]["archived"] is False and "ErrorItemNotFound" in rows[1]["error"]
     assert all(r["disposition"] == "posted" for r in rows)
-    assert str(ld.HISTORY_FILE).startswith(os.environ["EA_DIR"])  # sandboxed
+    # sandboxed: under the tree the module was imported with, never the live one
+    assert str(ld.HISTORY_FILE).startswith(str(ld.EA_DIR))
+    assert (Path.home() / ".ea").resolve() not in ld.HISTORY_FILE.resolve().parents
 
 
 # ── newsletters (RIO Bulletin) ───────────────────────────────────────
@@ -776,16 +777,5 @@ def test_template_example_is_generic_and_the_cu_example_names_its_lists():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))
