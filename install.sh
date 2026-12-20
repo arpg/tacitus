@@ -612,9 +612,10 @@ for path in sys.argv[1:]:
     say "  This takes a few minutes and needs no password."
     # PEP 668: the flag goes only to an externally managed interpreter, and
     # pip runs once, so a failure shows its own error, not the refusal.
-    pip_flags=""
+    # The scripts pip warns are "not on PATH" are never run by name.
+    pip_flags="--no-warn-script-location"
     if "$PY" -c 'import os, sys, sysconfig; sys.exit(0 if os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)' 2>/dev/null; then
-        pip_flags="--break-system-packages"
+        pip_flags="$pip_flags --break-system-packages"
     fi
     local pip_reqs=() f
     for f in "${req_files[@]}"; do

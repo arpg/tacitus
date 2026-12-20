@@ -140,9 +140,10 @@ echo "Installing Python dependencies (why: Tacitus's scripts import them)..."
 # An externally managed interpreter (PEP 668: Debian, Ubuntu, Homebrew)
 # refuses a plain install; the flag is passed only to one that is, and the
 # install runs once, so its own error is the one the user sees.
-PIP_FLAGS=""
+# --no-warn-script-location: the scripts pip would warn about are never run by name.
+PIP_FLAGS="--no-warn-script-location"
 if python3 -c 'import os, sys, sysconfig; sys.exit(0 if os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)'; then
-    PIP_FLAGS="--break-system-packages"
+    PIP_FLAGS="$PIP_FLAGS --break-system-packages"
 fi
 # requirements.txt, and requirements-slack.txt for a chat mode whose chat
 # runs on Slack (scripts/install/install_plan.py: the owner's chat.json,
