@@ -200,6 +200,10 @@ def test_rfc8291_example_encrypts_to_the_rfcs_body():
     assert decrypt(body, ua_key, B["auth_secret"]) == b"When I grow up, I want to be a watermelon"
 
 
+# (1, 1) satisfies no P-256 point equation, so the key is never valid.
+OFF_CURVE = b"\x04" + (1).to_bytes(32, "big") * 2
+
+
 def test_encryption_round_trips_with_fresh_keys():
     key, auth, keys = browser()
     ua_public = wp.unb64u(keys["p256dh"])
@@ -212,7 +216,7 @@ def test_encryption_round_trips_with_fresh_keys():
     with pytest.raises(ValueError):
         wp.encrypt(b"x" * 4080, ua_public, auth)                 # more than one record holds
     with pytest.raises(ValueError):
-        wp.encrypt(b"x", ua_public[:-1] + b"\x00", auth)        # not a point on the curve
+        wp.encrypt(b"x", OFF_CURVE, auth)                       # not a point on the curve
     with pytest.raises(ValueError):
         wp.encrypt(b"x", ua_public, auth[:8])
 
