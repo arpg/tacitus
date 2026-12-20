@@ -348,6 +348,22 @@ def test_a_scratch_folder_that_is_a_link_or_another_user_s_is_left(ea, monkeypat
     assert res["errors"] == ["scratch: a folder below state/scratch: PermissionError"]
 
 
+def test_a_scratch_folder_that_does_not_list_is_named_and_the_rest_goes_on(ea):
+    sc = ea / "state" / "scratch"
+    shut = sc / "shut"
+    _file(shut / "x.txt", "x", 40)
+    old = _file(sc / "b-pat.txt", "Dear Pat", 40)
+    shut.chmod(0o300)
+    try:
+        res = T.sweep(ea, apply=True, now=NOW)
+    finally:
+        shut.chmod(0o700)
+    if os.geteuid() == 0:
+        pytest.skip("root lists any folder")
+    assert res["errors"] == ["scratch: a folder below state/scratch: PermissionError"]
+    assert not old.exists() and (shut / "x.txt").exists()
+
+
 def test_what_no_class_holds_at_the_top_of_state_is_counted_by_kind_and_left(ea):
     s = ea / "state"
     kept = [_file(s / "proposal-v2.pdf", "p" * 10, 200), _file(s / "budget.XLSX", "b" * 5, 90),

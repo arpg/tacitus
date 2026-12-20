@@ -484,6 +484,9 @@ class _Sweep:
             self.folder(sub, folder, deep=c, prefix=f"{prefix}{name}/", depth=depth + 1)
             is_empty = not os.listdir(sub)
             st = os.fstat(sub)
+        except OSError as e:
+            self.out["errors"].append(f"{c.name}: a folder below {folder}: {type(e).__name__}")
+            return
         finally:
             os.close(sub)
         if not is_empty or self.now - st.st_mtime < c.days * DAY:
