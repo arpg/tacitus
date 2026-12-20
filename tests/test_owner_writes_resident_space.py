@@ -595,19 +595,6 @@ def test_the_bot_keeps_owner_state_private_and_reads_prompt_files_as_the_residen
 
 
 if __name__ == "__main__":
-    if not resident_child_available():
-        print(f"skipped: {NEEDS_RESIDENT}")
-        raise SystemExit(0)
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ok {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  FAIL {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

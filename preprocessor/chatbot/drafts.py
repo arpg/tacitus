@@ -652,14 +652,19 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     # bot's post; the web chat's own record of his input makes it his. That
     # post's text is the bot's (a wordless upload shows its file names), so
     # it counts only through the bot's note of what he typed, and gives no
-    # words once the note is gone (owner_staged.typed_of, noted_only).
+    # words once the note is gone (owner_staged.typed_of, noted_only). With
+    # the web chat alone each of his messages is a row of its own store,
+    # whose text is what was sent (a tap's or a Home step's fixed text): the
+    # same rule.
     from preprocessor import chat_read as _chat_read
     web_own = _chat_read._owner_check(FRONTEND)
+    web_alone = getattr(FRONTEND, "name", "") == "web"
     mine, web_ids = [], set()
     for m in msgs:
         text = str(m.text or "")
         if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self:
-            pass
+            if web_alone:
+                web_ids.add(str(m.msg_id or ""))
         elif (m.is_bot or m.is_self) and web_own(getattr(m, "channel", "") or channel, m.msg_id or ""):
             from preprocessor.chat.shadow_frontend import strip_web_prefix
             text = strip_web_prefix(text)

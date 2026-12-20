@@ -1,0 +1,1 @@
+- **The answered-elsewhere note adds one history line per change of state, not one per message.** When you write to the same people again in a thread the note already names, the row's record updates its count and time without a new line in its history. The line is written when the note starts, ends or names another conversation.

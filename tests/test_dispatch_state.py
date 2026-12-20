@@ -176,16 +176,8 @@ def test_run_id_is_exported_to_the_claude_subprocess():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    raise SystemExit(1 if failed else 0)
+    import sys
+
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

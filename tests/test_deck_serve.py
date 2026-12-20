@@ -287,14 +287,6 @@ def test_deck_code_names_no_institution_theme():
 
 
 if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"  ok  {name}")
-            except Exception as e:  # noqa: BLE001
-                failed += 1
-                print(f"FAIL  {name}: {e!r}")
-    print(f"{'OVERALL: [FAIL]' if failed else 'OVERALL: [PASS]'} ({failed} failed)")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

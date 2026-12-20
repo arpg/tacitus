@@ -174,16 +174,6 @@ def test_chat_sessions_default_to_one_session_per_topic():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for test in tests:
-        try:
-            test()
-            print(f"  \u2705 {test.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  \u274c {test.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

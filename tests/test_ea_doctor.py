@@ -511,7 +511,7 @@ def test_one_copy_warns_by_file_name_and_prints_no_token_or_hash(tmp_path):
     text = json.dumps(rows)
     assert "sk-made-up-b" not in text
     assert hashlib.sha256(b"sk-made-up-b").hexdigest()[:8] not in text
-    assert "delete the CLAUDE_CODE_OAUTH_TOKEN line" in text
+    assert "remove the CLAUDE_CODE_OAUTH_TOKEN line" in text
 
 
 def test_two_equal_copies_say_same_and_two_different_say_differs(tmp_path):
@@ -523,6 +523,45 @@ def test_two_equal_copies_say_same_and_two_different_say_differs(tmp_path):
     diff = _token_rows(tmp_path / "b", {"secrets.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-d\n"},
                        "sk-made-up-e")
     assert "DIFFERS" in json.dumps(diff)
+
+
+def _bot_venv(tmp_path, present):
+    """A made-up ea-bot home with a venv that lists `present` packages, and a requirements file."""
+    home = tmp_path / "bothome"
+    venv = home / "ea-system" / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").write_text("")
+    site = venv / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    for name in present:
+        (site / f"{name}-1.0.dist-info").mkdir()
+    req = tmp_path / "requirements.txt"
+    req.write_text("alpha>=1\nbeta==2\n")
+    return home, venv, req
+
+
+def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_pk", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    home, venv, req = _bot_venv(tmp_path, ["alpha", "beta"])
+    monkeypatch.setattr(mod, "_resident_home", lambda: home)
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    mod.RESULTS.clear()
+    mod.check_resident_packages()
+    assert [(r["name"], r["status"]) for r in mod.RESULTS] == [("ea-bot: packages", "PASS")]
+    (venv / "lib" / "python3.12" / "site-packages" / "beta-1.0.dist-info").rmdir()
+    mod.RESULTS.clear()
+    mod.check_resident_packages()
+    [r] = mod.RESULTS
+    assert r["status"] == "WARN" and "beta" in r["detail"] and "alpha" not in r["detail"]
+    assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r {req}"
+    # no venv: no row
+    monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path / "nowhere")
+    mod.RESULTS.clear()
+    mod.check_resident_packages()
+    assert mod.RESULTS == []
 
 
 if __name__ == "__main__":

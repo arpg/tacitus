@@ -220,10 +220,32 @@ def test_the_doctor_warns_on_a_record_past_its_size(logs, tmp_path, monkeypatch)
     assert "~/.ea-private/logs/reply-check.jsonl" in row["detail"] and "readers" in row["fix"]
 
 
+def test_the_gate_log_is_a_record_measured_by_size_alone(logs, tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "RECORD_NOTE_BYTES", 5000)
+    gate = tmp_path / "gate"
+    big = _file(gate / "gate.log", "g" * 6000, 1)
+    _file(gate / "other.log", "o" * 9000, 1)
+    before = (big.lstat().st_size, big.lstat().st_mtime_ns)
+    res = R.run(logs, now=NOW, gate_dir=gate)
+    assert res["records_over"] == [{"folder": "gate", "name": "gate.log", "bytes": 6000}]
+    assert (big.lstat().st_size, big.lstat().st_mtime_ns) == before and not list(gate.glob("*.gz"))
+    assert R.records_over({"gate": tmp_path / "no-such-folder"}) == []
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_gate", REPO / "scripts" / "ea-doctor.py")
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    monkeypatch.setattr(R, "GATE_DIR", gate)
+    monkeypatch.setattr(doctor, "_private_dir", lambda: tmp_path / "private")
+    doctor.RESULTS.clear()
+    doctor.check_logs(tmp_path / "ea")
+    (row,) = doctor.RESULTS
+    assert row["status"] == "WARN" and f"{gate}/gate.log" in row["detail"] and "other.log" not in row["detail"]
+
+
 # ── every log a writer names has a kind ──────────────────────────────
 
 CODE = [p for p in REPO.rglob("*.py")
-        if not any(part in ("tests", ".git", "node_modules", ".venv") for part in p.relative_to(REPO).parts)]
+        if not any(part in ("tests", "node_modules") or part.startswith(".") for part in p.relative_to(REPO).parts)]
 
 
 def _constants(text: str) -> dict[str, str]:

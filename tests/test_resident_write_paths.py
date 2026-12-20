@@ -168,14 +168,6 @@ def test_git_files_inside_the_write_paths_are_denied():
 
 
 if __name__ == "__main__":
-    fails = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"ok   {name}")
-            except AssertionError as e:
-                fails += 1
-                print(f"FAIL {name}: {e}")
-    print(f"{fails} failed")
-    sys.exit(1 if fails else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

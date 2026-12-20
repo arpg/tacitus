@@ -25,5 +25,6 @@ def test_dispatch_shown_without_its_marker():
 
 
 if __name__ == "__main__":
-    test_dispatch_shown_without_its_marker()
-    print("OVERALL: [PASS]")
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

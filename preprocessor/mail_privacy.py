@@ -2732,10 +2732,12 @@ def _run_claude(prompt: str, model: str, tools: str, *,
     else:
         args += ["--tools", ""]
     # No MCP server and no claude.ai connector; claude_cli.apply adds the
-    # lane permission mode, so a tool outside `tools` is refused.
+    # lane permission mode, so a tool outside `tools` is refused. ea-bot's
+    # claude signs in from its own settings: no login goes on this command
+    # line, which every local account can read in the process list.
     cmd = (["sudo", "-n", "-u", "ea-bot", "env", f"HOME={EA_BOT_HOME}", f"EA_DIR={EA_DIR}",
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
-           + [f"{k}={v}" for k, v in {**claude_cli.no_connector_env(args), **claude_cli.login_env()}.items()]
+           + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()]
            + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
     started = time.time()

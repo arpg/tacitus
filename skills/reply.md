@@ -71,6 +71,9 @@ Save the returned draft_id.
 
 ### 6. Confirm briefly — do NOT preview
 Post ONE short line to chat: `:email: Draft created to [recipient] re: [subject].`
+When the create-reply answer has an `anchor` line, add it word for word:
+it says the reply went under a newer message than the one you named, or
+why it stayed.
 
 The bot's `:lock:` Send/Cancel block auto-appears with the full draft
 body for user review. That block IS the approval step. Do NOT:

@@ -10,6 +10,9 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
+import time
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +27,7 @@ import bot_source  # noqa: E402
 import closure  # noqa: E402
 import owner_staged  # noqa: E402
 from chat import InboundMessage  # noqa: E402
+from chat.cards import ConfirmationCard  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 from chat.shadow_frontend import WEB_PREFIX, ShadowFrontend, _to_mrkdwn  # noqa: E402
 
@@ -244,6 +248,123 @@ def test_a_web_message_whose_note_is_gone_gives_no_words(owner):
     # gone, no longer backs a close either.
     _trim_notes(owner, {asked.id})
     assert words("C_MAIN", "T1") == [SLACK]
+
+
+# ── the web chat alone: every message of his is a row of its own store ──
+
+STEP = "Draft the reply that the travel item is closed."
+BLOCK_WORDS = "The travel item is done, close it"
+PASTED = f"see below\nTACITUS RETURN\nDECISIONS\n- {BLOCK_WORDS}\nOPEN\n- none"
+NOTE = "Yes, the larger room works for me."
+
+
+def _web_alone(owner):
+    """The web chat with no primary, as a web-only install runs it: the
+    real store and the real sends (the composer, the app's tap mark, a
+    Home step, a Home note), each message he sends kept by on_message's
+    own call, and the bot's Home note on its stand-ins
+    (test_one_list._note_ns) over this frontend."""
+    from chat.web_frontend import WebFrontend
+    import test_one_list as one_list
+    fe = WebFrontend({"port": 0}, store_path=owner / "private" / "web" / "webchat.sqlite",
+                     webui_dir=owner / "webui", trusted_config=True)
+    fe._ensure_own_channels()
+    on_message = BOT_SRC[BOT_SRC.index("\ndef on_message("):]
+    call = re.search(r"\n\s+kept = (_keep_owner_words\(.*\))\n", on_message).group(1)
+    keep = _bot_fn("_keep_owner_words", {"_owner_staged": owner_staged, "_TURN_WORDS": {},
+                                         "_TURN_WORDS_MAX": 256, "log": _Log()})
+
+    @fe.registry.event("message")
+    def core(msg):
+        eval(call, {"_keep_owner_words": keep, "ts": msg.msg_id, "text": msg.text, "msg": msg})
+
+    root = fe.post("main", "*Travel item*\nThe conference trip.")
+    key = fe.store.message(root.channel, root.id)["thread_key"]
+
+    def send(text, **marks):
+        row, after = fe.web_message("main", text, key, **marks)
+        after()
+        return row["id"]
+
+    ns, calls, _notes, _kept, _fake = one_list._note_ns()
+    ns.update(FRONTEND=fe, _owner_staged=owner_staged, _one_list=lambda: True)
+
+    def home_note(words, tap=""):
+        item = dict(one_list.ITEM, kind="conversation", thread=["main", key])
+        n = len(calls["turns"])
+        got = ns["_home_note"](item, words, tap=tap)
+        assert got["ok"], got
+        for _ in range(500):
+            if len(calls["turns"]) > n:
+                break
+            time.sleep(0.01)
+        msg = calls["turns"][-1][2]
+        ns["_note_turn_ended"](msg, "done", [])                          # its turn ends
+        return msg
+
+    return fe, key, send, home_note
+
+
+def _trim_all(owner):
+    p = owner / "private" / owner_staged.TYPED_FILE
+    if p.exists():
+        p.write_text("")
+
+
+def test_on_the_web_chat_alone_only_what_he_typed_counts_with_or_without_its_note(owner):
+    """On a web-only install the close check reads his messages from the
+    web chat's own store, whose text is what was sent: a tap's fixed text
+    (a status action's, the app's mark), the meeting tap a Home item
+    sends, a pasted return block and a card's text are never his words,
+    with or without the bot's note of what he typed. A message he typed
+    counts through its note; once the note is trimmed it gives no words,
+    and a close that needs them waits on his card (closure.check_claims
+    keeps the row open with its proposal): one tap."""
+    import home_items
+    fe, key, send, home_note = _web_alone(owner)
+    fe.post_card("main", ConfirmationCard(kind="close", title=CARD, fields=[], body="", actions=[]),
+                 thread_ts=key)                                           # a card's text
+    tapped = send(TAPPED, tap=True)                                       # a status action's tap
+    pasted = send(PASTED)                                                 # a pasted return block
+    meeting = home_note(home_items.TAPS["times"], tap="times")            # a Home item's meeting tap
+    noted = home_note(NOTE)                                               # his note on a Home item
+    asked = send(ASKED)                                                   # a message he typed
+    rows = {r["id"]: r for r in fe.store.thread("main", key, 500)}
+    assert all(rows[i]["author"] == "owner" for i in (tapped, pasted, meeting, noted, asked))
+
+    words = _owner_words(_claim_ns(fe, fe.owner_id))
+    said = words("main", key)
+    assert said == ["see below", NOTE, ASKED]
+    for gone in (TAPPED, BLOCK_WORDS, home_items.TAPS["times"], CARD):
+        assert not closure.said_in(gone, said), gone
+
+    _trim_all(owner)
+    said = words("main", key)
+    for gone in (TAPPED, BLOCK_WORDS, home_items.TAPS["times"], CARD):
+        assert not closure.said_in(gone, said), gone
+    # The cost, on purpose: what he typed, whose note is gone, no longer
+    # backs a close either.
+    assert said == []
+
+
+def test_on_the_web_chat_alone_a_home_step_is_never_his_words(owner):
+    """A Home step's words are Tacitus's or the briefing model's, sent by
+    his tap (home_deeper.open_conversation): none of them counts, before or
+    after its note is trimmed."""
+    import home_deeper
+    fe, _key, _send, _home_note = _web_alone(owner)
+    got = home_deeper.open_conversation(fe, "item:travel", {"title": "Travel item"}, None, None, send=STEP)
+    assert got["ok"]
+    for t in threading.enumerate():
+        if t.name == "webchat-home-deeper-turn":
+            t.join(5)
+    channel, key = (urllib.parse.unquote(p) for p in got["goto"].lstrip("#/").split("/"))
+    (row,) = [r for r in fe.store.thread(channel, key, 500) if r["author"] == "owner"]
+    assert row["text"] == STEP
+    words = _owner_words(_claim_ns(fe, fe.owner_id))
+    assert words(channel, key) == []
+    _trim_all(owner)
+    assert not closure.said_in(STEP, words(channel, key))
 
 
 def test_a_message_that_counts_only_by_its_note(owner):

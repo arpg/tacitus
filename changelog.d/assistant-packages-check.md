@@ -1,0 +1,1 @@
+- **The doctor and the status light say when the assistant's own Python environment lacks a package.** After a release adds a package, a new row `ea-bot: packages` and a notice name the missing packages and the one command to run as the assistant's account. Nothing runs it for you and no update waits on it.

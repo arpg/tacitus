@@ -285,17 +285,6 @@ def no_connector_env(args) -> dict[str, str]:
     return dict(NO_CONNECTORS_ENV) if "--strict-mcp-config" in list(args or ()) else {}
 
 
-def login_env() -> dict[str, str]:
-    """The Claude login the bot hands the ea-bot runs it makes outside a
-    chat turn (its passthrough of CLAUDE_CODE_OAUTH_TOKEN), for the sudo env
-    builders that start ea-bot's claude with a clean environment. Chat turns
-    (chatbot/claude_run.py, _sudo_claude_cmd) and cron lanes (run-agent.sh)
-    never get it: they sign in from ea-bot's own settings. {} when this
-    process has none."""
-    tok = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
-    return {"CLAUDE_CODE_OAUTH_TOKEN": tok} if tok else {}
-
-
 def _dist_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
@@ -318,6 +307,13 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
     except OSError:
         return None
     return [n for n in wanted if _dist_name(n) not in have]
+
+
+def resident_install_command(venv, requirements) -> str:
+    """The one command that gives ea-bot's venv every package of
+    `requirements`: the owner runs it, as ea-bot. Named in the doctor and the
+    status light; no process here runs it."""
+    return f"sudo -u ea-bot {Path(venv) / 'bin' / 'python3'} -m pip install -r {requirements}"
 
 
 def resident_path_dirs(venv, local_bin, requirements) -> list[str]:

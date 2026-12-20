@@ -462,11 +462,10 @@ def test_the_cron_skills_use_absolute_paths():
     for name in ("morning-briefing.md", "afternoon-catchup.md", "weekly-audit.md"):
         assert "`python3 preprocessor/" not in (ROOT / "skills" / name).read_text(), name
 
-def test_the_judge_and_tuning_runs_carry_the_bots_claude_login(monkeypatch):
-    """ea-bot's claude signs in with the token the bot holds, for the calls
-    the bot makes outside a chat turn (a chat turn and a cron lane sign in
-    from ea-bot's settings); a clean sudo env without it answers "Not
-    logged in"."""
+def test_the_judge_and_tuning_runs_sign_in_as_ea_bot_with_no_login_passed(monkeypatch):
+    """ea-bot's claude signs in from its own settings, as chat turns and
+    the cron lanes do: a token in the bot's environment is never passed on
+    (#816; tests/test_no_token_on_argv.py scans every hosted call)."""
     import mail_privacy
     import mail_tuning
     monkeypatch.setattr(mail_privacy, "_claude_bin", lambda: "/x/claude")
@@ -476,9 +475,9 @@ def test_the_judge_and_tuning_runs_carry_the_bots_claude_login(monkeypatch):
         seen = _capture(monkeypatch, module)
         call()
         cmd = seen["cmd"]
-        assert "CLAUDE_CODE_OAUTH_TOKEN=tok-test" in cmd[:cmd.index("/x/claude")], module
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
-    assert claude_cli.login_env() == {}
+        assert cmd[:4] == ["sudo", "-n", "-u", "ea-bot"], module
+        assert not any("CLAUDE_CODE_OAUTH_TOKEN" in a or "tok-test" in a for a in cmd), module
+    assert not hasattr(claude_cli, "login_env")
 
 
 if __name__ == "__main__":

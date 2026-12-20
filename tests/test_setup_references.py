@@ -238,13 +238,7 @@ def test_the_skill_runs_nothing_that_reads_the_terminal():
 
 if __name__ == "__main__":
     import sys
-    failed = 0
-    for k, v in sorted(globals().items()):
-        if k.startswith("test_"):
-            try:
-                v()
-                print(f"PASS {k}")
-            except AssertionError as e:
-                failed += 1
-                print(f"FAIL {k}: {e}")
-    sys.exit(1 if failed else 0)
+
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

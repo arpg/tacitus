@@ -307,11 +307,10 @@ def _owner_token_copies(ea_dir: Path) -> dict[str, str]:
 
 
 def check_claude_token_copies(home: Path, ea_dir: Path):
-    """A second copy of ea-bot's Claude token in the owner's env files
-    reaches only the calls the bot makes outside a chat turn; chat turns
-    and cron lanes use the one in ea-bot's .claude/settings.json. The
-    doctor names each file that holds a copy and says whether it differs
-    from ea-bot's, by fingerprint only: no token and no hash is printed.
+    """A copy of ea-bot's Claude token in the owner's env files is forwarded
+    to nothing: every call signs in from ea-bot's .claude/settings.json. The
+    doctor names each file that holds a leftover copy and says whether it
+    differs from ea-bot's, by fingerprint only: no token and no hash is printed.
     ea-bot's answer comes from a probe run as ea-bot, so it is trusted
     for this warning line and nothing else."""
     try:
@@ -329,16 +328,15 @@ def check_claude_token_copies(home: Path, ea_dir: Path):
         theirs = None
     for name, fp in copies.items():
         if theirs == "none" or theirs is None:
-            same = ("; ea-bot's .claude/settings.json holds none, so this one is the only login "
-                    "outside a chat turn" if theirs == "none" else "")
+            same = ("; ea-bot's .claude/settings.json holds no token" if theirs == "none" else "")
         elif theirs == fp:
             same = "; it is the same token as the one in ea-bot's .claude/settings.json"
         else:
             same = "; it DIFFERS from the one in ea-bot's .claude/settings.json"
         warn(f"ea-bot: second Claude token copy ({name})",
-             f"{TOKEN_KEY} is set in {name}; the one in ea-bot's .claude/settings.json wins for "
-             f"chat turns{same}",
-             f"delete the {TOKEN_KEY} line from {name} (docs/macos-claude-binary.md)")
+             f"{TOKEN_KEY} is set in {name}; it is unused (every call signs in from ea-bot's "
+             f".claude/settings.json){same}",
+             f"remove the {TOKEN_KEY} line from {name} (docs/macos-claude-binary.md)")
 
 
 _LOGIN_HINTS = ("login", "log in", "logged in", "api key", "api_key", "anthropic_api_key",
@@ -2293,21 +2291,46 @@ def check_persistence_digest(now: float | None = None):
 
 
 def check_logs(ea_dir: Path) -> None:
-    """The records in the two log folders (preprocessor/log_rotate.py):
+    """The records in the log folders, the Graph gate's included
+    (preprocessor/log_rotate.py):
     a log that a measurement, a backtest or an audit reads whole is never
     rotated, so its bound is this row. WARN past RECORD_NOTE_BYTES, naming
     each; the size is all it reads (the shared folder is ea-bot's)."""
     import log_rotate
-    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs"})
+    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs",
+                                   "gate": log_rotate.GATE_DIR})
     limit = log_rotate.RECORD_NOTE_BYTES // (1024 * 1024)
     if not big:
         ok("logs: records", f"every record under {limit} MB")
         return
-    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs"}
+    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs", "gate": str(log_rotate.GATE_DIR)}
     warn("logs: records",
          "; ".join(f"{where[r['folder']]}/{r['name']} {r['bytes'] / 1e6:,.0f} MB" for r in big),
          "nothing rotates a record, since its readers read it whole (docs/SETUP.md, \"Logs\"); "
          "move the old part aside by hand and check its readers, or keep it")
+
+
+def check_resident_packages() -> None:
+    """ea-bot's own venv against requirements.txt (the assistant's lanes run
+    on it when it holds every line). Reads the names of the venv's
+    dist-info folders and nothing else, as the lanes do; never runs that
+    interpreter or pip. WARN names the missing packages and the one command
+    to run as ea-bot. No row when there is no venv or no account."""
+    import claude_cli
+    try:
+        venv = _resident_home() / "ea-system" / ".venv"
+    except KeyError:
+        return
+    req = REPO / "requirements.txt"
+    gone = claude_cli.resident_venv_missing(venv, req)
+    if gone is None:
+        return
+    if not gone:
+        ok("ea-bot: packages", "its Python environment holds every package in requirements.txt")
+        return
+    warn("ea-bot: packages",
+         f"its Python environment lacks {', '.join(gone)}; its lanes run on the system python3 until then",
+         f"run: {claude_cli.resident_install_command(venv, req)}")
 
 
 def check_updates(ea_dir: Path) -> None:
@@ -2553,6 +2576,7 @@ def main() -> int:
         check_persistence_digest()
         check_logs(ea_dir)
         check_updates(ea_dir)
+        check_resident_packages()
         if a.probe_claude:
             check_claude_probe()
         if a.probe_codex:

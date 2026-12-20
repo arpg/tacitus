@@ -38,7 +38,8 @@ with its writer and reader):
                   or from a byte cursor would lose its history or report a
                   shrink. Its bound is a report: each record past
                   RECORD_NOTE_BYTES is named in the step's output and in
-                  the doctor's `logs` row (records_over).
+                  the doctor's `logs` row (records_over). The Graph
+                  gate's `gate.log` (GATE) is one, measured by size only.
 
 The shared `~/.ea/logs` belongs to the resident, and every file a writer
 puts there is a record (SHARED) or one of the state tidy's near-miss
@@ -84,6 +85,15 @@ SHARED = {
     "open-claims-audit.jsonl": "the pre-send audit's record of each run (docs/ea/inbox-completion.md)",
     "item-feedback.jsonl": "closure_labels",
     "fetch-url.log": "outbound_review, from a byte cursor that reports a shrink",
+}
+# The Graph gate's audit log, in the gate's own folder (the gate service, the
+# `ea-keys` user, writes it; the owner's group reads the folder). One line per
+# write verdict, read whole by the boundary audit and `enable-graph-gate.sh
+# --status`, so it is a record: never rotated, its size reported. Only its
+# size is read here (lstat).
+GATE_DIR = Path("/var/log/ea-gate")
+GATE = {
+    "gate.log": "the boundary audit's refusal count and `enable-graph-gate.sh --status`, read whole",
 }
 # The records in the owner-private log folder that are not `.jsonl`, each
 # with its reader. Every `.jsonl` there is a record too.
@@ -312,16 +322,19 @@ def records_over(folders: dict[str, Path], limit: int | None = None) -> list[dic
     """Each record past `limit` bytes (RECORD_NOTE_BYTES):
     {"folder": label, "name", "bytes"}. `folders` maps a label to a log
     folder; the one labelled `shared` is the resident's, where only the
-    SHARED names count and only their size is read (lstat, never the file)."""
+    SHARED names count, and the one labelled `gate` is the Graph gate's, where
+    only the GATE names count; in both only the size is read (lstat, never
+    the file)."""
     limit = RECORD_NOTE_BYTES if limit is None else limit
     out = []
     for label, d in folders.items():
         try:
-            names = sorted(SHARED) if label == "shared" else sorted(p.name for p in d.iterdir())
+            names = (sorted(SHARED) if label == "shared" else sorted(GATE) if label == "gate"
+                     else sorted(p.name for p in d.iterdir()))
         except OSError:
             continue
         for name in names:
-            if label != "shared" and not is_record(name):
+            if label not in ("shared", "gate") and not is_record(name):
                 continue
             try:
                 st = os.lstat(d / name)
@@ -340,10 +353,11 @@ def _shared_dir() -> Path:
 # ── the step ─────────────────────────────────────────────────────────
 
 def run(log_dir: Path | None = None, *, now: float | None = None, dry_run: bool = False,
-        shared_dir: Path | None = None) -> dict:
+        shared_dir: Path | None = None, gate_dir: Path | None = None) -> dict:
     """One pass over the log directory, its plugin logs and its dump
     folders, then the size of the records there and in `shared_dir` (the
-    shared ~/.ea/logs; by default only when `log_dir` is the default too).
+    shared ~/.ea/logs and `gate_dir`, the Graph gate's folder; both by default
+    only when `log_dir` is the default too).
     Never raises: a file that fails is named in `errors` and the rest go on."""
     if log_dir is None:
         from log_paths import owner_log_dir
@@ -353,6 +367,8 @@ def run(log_dir: Path | None = None, *, now: float | None = None, dry_run: bool 
                 shared_dir = _shared_dir()
             except Exception:
                 shared_dir = None
+        if gate_dir is None:
+            gate_dir = GATE_DIR
     now = time.time() if now is None else now
     out = {"rotated": [], "packed": 0, "archives_dropped": 0, "records_over": [], "errors": []}
     if not _plain_dir(log_dir):
@@ -390,7 +406,8 @@ def run(log_dir: Path | None = None, *, now: float | None = None, dry_run: bool 
             out["archives_dropped"] += got["archives_dropped"]
         except (OSError, tarfile.TarError) as e:
             out["errors"].append(f"{name}: {type(e).__name__}")
-    folders = {"owner": log_dir, **({"shared": shared_dir} if shared_dir is not None else {})}
+    folders = {"owner": log_dir, **({"shared": shared_dir} if shared_dir is not None else {}),
+               **({"gate": gate_dir} if gate_dir is not None else {})}
     out["records_over"] = records_over(folders)
     return out
 

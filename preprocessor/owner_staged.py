@@ -183,11 +183,12 @@ def recall(msg_id: str) -> str | None:
 # kept owner-private, so a later turn's check of a quote against his
 # messages in a conversation (the bot's _owner_words) reads each one as he
 # typed it. In shadow mode a web message reaches the conversation as the
-# bot's post, so its note is the only record of what he typed: one with no
-# note gives no words (typed_of's noted_only). Once the file passes
-# TYPED_MAX_BYTES the newest notes stay, at most TYPED_KEEP of them in half
-# that size: months of web messages at a busy owner's rate, longer than a
-# conversation stays in use.
+# bot's post, and with the web chat alone the store keeps what was sent
+# (a tap's fixed text) as his row, so its note is the only record of what
+# he typed: one with no note gives no words (typed_of's noted_only). Once
+# the file passes TYPED_MAX_BYTES the newest notes stay, at most TYPED_KEEP
+# of them in half that size: months of web messages at a busy owner's
+# rate, longer than a conversation stays in use.
 TYPED_FILE = "owner-typed-words.jsonl"
 TYPED_KEEP = 10000
 TYPED_MAX_BYTES = 4 * 1024 * 1024

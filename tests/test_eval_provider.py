@@ -91,17 +91,8 @@ def test_a_local_time_takes_the_zone_s_offset_for_its_moved_date():
     summer, _ = provider.rebase_fixture(fx, dt.date(2026, 6, 10))
     assert summer["briefing"]["availability_merged"][0]["start"].endswith("T09:00:00-06:00")
 
+
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

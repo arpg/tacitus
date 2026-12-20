@@ -549,6 +549,7 @@ def _create_reply(monkeypatch, body, *, sender=OUTSIDE, owner_allows=""):
     monkeypatch.setattr(ga, "_ea_authored_draft_ids", lambda conv: [])
     monkeypatch.setattr(ga, "graph", types.SimpleNamespace(
         conversation_latest_sender=lambda cid: sender,
+        reply_anchor=lambda conv, mid, own, **k: {"id": ""},
         get_message_full=lambda mid: {
             "conversationId": "conv-pat", "from": {"emailAddress": {"address": sender}},
             "toRecipients": [{"emailAddress": {"address": OWNER}}], "ccRecipients": []},

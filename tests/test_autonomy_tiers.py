@@ -349,14 +349,6 @@ def test_the_verb_is_granted_where_preferences_is_and_the_core_names_it():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-        except Exception as e:  # noqa: BLE001
-            failed += 1
-            print(f"  ❌ {t.__name__}: {e}")
-    print(f"\n  {len(tests) - failed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

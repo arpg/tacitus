@@ -436,6 +436,7 @@ def _create_reply(monkeypatch, run_id, *, people, args=None, decisions=()):
                         lambda things, **k: [list(decisions) if t == CONV else [] for t in things])
     monkeypatch.setattr(ga, "graph", types.SimpleNamespace(
         conversation_latest_sender=lambda cid: SENDER,
+        reply_anchor=lambda conv, mid, own, **k: {"id": ""},
         get_message_full=lambda mid: {
             "conversationId": CONV, "from": {"emailAddress": {"address": SENDER}},
             "toRecipients": [{"emailAddress": {"address": a}} for a in [OWNER] + people],

@@ -356,17 +356,6 @@ def test_delivered_reads_the_copies_in_graph_shape(d):
 
 
 if __name__ == "__main__":
-    import tempfile
-    import traceback
-    PMAIL._rio._owner_check = lambda: False
-    failed = 0
-    for name, fn in sorted((k, v) for k, v in globals().items() if k.startswith("test_")):
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                fn(tmp)
-                print(f"ok   {name}")
-            except Exception:
-                failed += 1
-                print(f"FAIL {name}")
-                traceback.print_exc()
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

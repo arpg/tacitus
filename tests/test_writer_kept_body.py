@@ -119,6 +119,9 @@ class FakeGraph:
     def conversation_latest_sender(self, conv):
         return PEER if conv == CONV else OTHER
 
+    def reply_anchor(self, conv, mid, own, sender_only=False):
+        return {"id": ""}                    # nothing newer: the reply stays
+
     def conversation_web_link(self, conv):
         return {}
 
