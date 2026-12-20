@@ -91,7 +91,7 @@ def test_the_bar_fits_any_number_of_projects_at_every_size(app, count, touch):
 
 
 def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
-    """Projects opens the explorer with its field focused: Active projects
+    """Projects opens the explorer with its field focused: Open projects
     by default, the ones that wait on the owner first; Dormant, Closed and
     Archived filter by the store's status; the words narrow it; groups by
     domain when the projects use more than one. A pin keeps a project on
@@ -114,14 +114,14 @@ def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     expect(ex).to_be_visible()
     expect(page.locator("#ex-q")).to_be_focused()
     by = ex.locator("#ex-by .chip-f")
-    expect(by).to_have_text(["Active11", "Dormant1", "Closed2", "Archived1"])
+    expect(by).to_have_text(["Open11", "Dormant1", "Closed2", "Archived1"])
     expect(ex.locator(".f-head").first).to_have_text("Research")  # grouped: the projects use more than one domain
     page.fill("#ex-q", "lab")
     expect(ex.locator(".ex-row .f-title")).to_have_text(["Lab onboarding"])
     page.fill("#ex-q", "")
     by.filter(has_text="Closed").click()
     expect(ex.locator(".ex-row .f-title")).to_have_text(["Old survey", "Hiring round"])  # by domain: research, then service
-    by.filter(has_text="Active").click()
+    by.filter(has_text="Open").click()
     grant = ex.locator(".ex-row", has_text="Grant renewal")
     grant.get_by_role("button", name="Pin Grant renewal to the top bar").click()
     wait_for(lambda: stub.room_changes[-1]["pinned"], equals=True)
