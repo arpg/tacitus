@@ -264,7 +264,11 @@ def weak_point(who: Who, path, _depth: int = 0) -> str | None:
 def changeable_entries(who: Who, root: Path) -> list[str]:
     """Entries under `root` (links not followed) the user can change: its
     own, a directory it may write and search, or a file it may write."""
-    if not reaches(who, os.path.realpath(root)):
+    # A link as the root is resolved first: lstat of the link itself says
+    # nothing about what is inside (a link is always mode 0777). The link and
+    # the way to it are judged by link_problems.
+    root = os.path.realpath(root)
+    if not reaches(who, root):
         return []
     out = []
     for dirpath, dirs, files in os.walk(root):
@@ -280,6 +284,28 @@ def changeable_entries(who: Who, root: Path) -> list[str]:
             if st.st_uid == who.uid or (stat.S_ISREG(st.st_mode) and who.can(p, st, W)):
                 out.append(p)
     return sorted(set(out))
+
+
+def link_problems(who: Who | None, live) -> list[str]:
+    """What is wrong with a link at `live` (the updater's release layout),
+    judged on the link itself: it must resolve (a dangling or looping link
+    cannot be checked, so it is a finding, never clean), belong to root or
+    the owner, and the resident must not be able to replace it (a resident
+    that can write the directory the link is in owns the tree). Nothing for
+    a plain directory."""
+    st = _lstat(str(live))
+    if st is None or not stat.S_ISLNK(st.st_mode):
+        return []
+    try:
+        os.path.realpath(live, strict=True)
+    except (OSError, RuntimeError):
+        return [f"{live} is a link that does not resolve (dangling or a loop): cannot check the tree"]
+    out = []
+    if st.st_uid not in (0, os.geteuid()):
+        out.append(f"{live} is a link that belongs to neither root nor the owner")
+    if who is not None and (st.st_uid == who.uid or can_replace(who, str(live))):
+        out.append(f"the resident can replace the link {live}")
+    return out
 
 
 def _named(paths: list[str], root=None) -> str:
@@ -549,7 +575,10 @@ def check_code_trees(ctx: Ctx) -> list[dict]:
     who = ctx.resident
     live_name, lanes_name = "code: the services' tree", "code: the lanes' tree"
     live = ctx.live_tree
-    if not live.is_dir():
+    if os.path.islink(live) and not live.is_dir():
+        out.append(res("FAIL", live_name, "; ".join(link_problems(who, live)),
+                       "sudo bash deploy/harden-permissions.sh"))
+    elif not live.is_dir():
         out.append(res("WARN", live_name, f"{live} is not installed; the services run from "
                        "elsewhere", "sudo bash deploy/harden-permissions.sh"))
     else:
@@ -561,7 +590,11 @@ def check_code_trees(ctx: Ctx) -> list[dict]:
         # directory; everything above it is still root's alone.
         layout = os.path.islink(live)
         releases = os.path.realpath(str(live) + ".releases") if layout else None
-        for d in _prefixes(os.path.dirname(real)):
+        above = _prefixes(os.path.dirname(real))
+        if layout:
+            above += [d for d in _prefixes(os.path.dirname(os.path.abspath(live))) if d not in above]
+            problems += link_problems(who, live)
+        for d in above:
             st = _lstat(d)
             owners = (0, os.geteuid()) if d == releases else (0,)
             if st is None or st.st_uid not in owners or st.st_mode & 0o022:
@@ -573,7 +606,7 @@ def check_code_trees(ctx: Ctx) -> list[dict]:
             changeable = changeable_entries(who, live)
             if changeable:
                 problems.append(f"{len(changeable)} entr(ies) the resident can change: "
-                                f"{_named(changeable, live)}")
+                                f"{_named(changeable, real)}" + (f" (in {real})" if layout else ""))
             outward = []
             for dirpath, dirs, files in os.walk(live):
                 for n in dirs + files:
