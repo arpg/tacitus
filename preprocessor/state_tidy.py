@@ -4,8 +4,8 @@ folders go into a monthly archive and are then removed, by a fixed list of
 names (CLASSES). A name the list does not hold is never touched.
 
 Each class names one folder below the EA tree, a pattern for a file name in
-that folder (never deeper), how long a file stays after its last change,
-and what happens then:
+that folder (never deeper, except the scratch folder), how long a file
+stays after its last change, and what happens then:
 
   pack  the file goes into `state/tidy-archive/<class>-<YYYYMM>.tar.gz` (the
         month of its last change; the member is `<YYYYMMDDTHHMMSS>-<name>`,
@@ -23,10 +23,23 @@ and what happens then:
   id-handles      state/id-handles  <run>.json                              7 days  drop
   near-miss-log   logs              closure-scrubber-suppressed.log         7 days  pack
   near-miss-seen  logs              closure-scrubber-suppressed-seen.json  31 days  drop
+  scratch         state/scratch     any name, in any folder below it       30 days  pack
 
 A part is the text between two of `-`, `_` and `.`; a name matches the first
 class of its folder that it fits. Who writes and who reads each class, and
 why its time is enough: docs/SETUP.md, "Old scratch files".
+
+The scratch folder is the assistant's own for every file it makes for one
+step under a name it picks (CLAUDE.md, "File locations"), so its class goes
+by age alone. It is the one class that walks the folders below its own
+(never through a link, SCRATCH_DEPTH levels at most): each file by its own
+age, the member named with its path below the folder, and a folder there
+that is empty and has not changed for the class's time is removed.
+
+What the tidy leaves at the top of `state/`, it counts by kind (documents,
+images, scripts: `left_in_state`, numbers only), so the owner sees what the
+assistant wrote there under names no class can tell from a document. It
+moves and removes none of them.
 
 Only a regular file with one link, owned by the user that runs the sweep,
 is taken. A link, a directory, a file with more links and a file of another
@@ -92,6 +105,14 @@ CHILD_TIMEOUT_S = 600
 CHILD_ENV = {"PATH": "/usr/bin:/bin"}
 OUT_MAX = 64 * 1024
 RESIDENT_SCRIPT = ("ea-system", "preprocessor", "state_tidy.py")
+SCRATCH_DEPTH = 6                       # folders below state/scratch the sweep enters
+# The kinds of file the sweep counts at the top of state/ when no class
+# holds them (left_in_state), by the name's last suffix.
+LEFT_KINDS = {
+    "documents": ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf"),
+    "images": ("png", "jpg", "jpeg", "gif", "webp", "svg", "heic"),
+    "scripts": ("py", "sh", "out", "err"),
+}
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | _CLOEXEC
 
@@ -111,6 +132,7 @@ class Cls:
     how: str             # pack | drop
     label: str           # what the owner reads
     any_owner: bool = False
+    deep: bool = False   # the folders below its folder too
 
 
 CLASSES = (
@@ -127,6 +149,7 @@ CLASSES = (
         "The old log of near closes", any_owner=True),
     Cls("near-miss-seen", "logs", r"^closure-scrubber-suppressed-seen\.json$", 31, "drop",
         "The old index of near closes", any_owner=True),
+    Cls("scratch", "state/scratch", r"(?s)^.+\Z", 30, "pack", "Scratch files", deep=True),
 )
 BY_NAME = {c.name: c for c in CLASSES}
 _COMPILED = {c.name: re.compile(c.pattern) for c in CLASSES}
@@ -272,12 +295,14 @@ def _write_archive(arch: int, name: str, have: dict, src: int, todo: list) -> No
         raise
 
 
-def _pack(src: int, arch: int, c: Cls, items: list) -> list[int]:
+def _pack(src: int, arch: int, c: Cls, items: list, prefix: str = "") -> list[int]:
     """Each of `items` ((name, stat)) into its month's archive, then removed
-    once that archive holds it whole. The sizes of those removed."""
+    once that archive holds it whole. `prefix` is the path of `src` below
+    the class's folder, which the member's name carries. The sizes of
+    those removed."""
     groups: dict[str, list] = {}
     for fname, st in items:
-        groups.setdefault(_archive_name(c, st), []).append((fname, st, _member(fname, st)))
+        groups.setdefault(_archive_name(c, st), []).append((fname, st, _member(prefix + fname, st)))
     gone = []
     for aname, group in sorted(groups.items()):
         have = _members(arch, aname)
@@ -357,9 +382,122 @@ def _archive_dir(root: int) -> int:
         os.close(state)
 
 
+def _row(c: Cls) -> dict:
+    """A class's counts; a deep class also counts the folders that went."""
+    return {"files": 0, "bytes": 0, "left": 0, **({"folders": 0} if c.deep else {})}
+
+
 def empty(mode: str) -> dict:
-    return {"mode": mode, "classes": {c.name: {"files": 0, "bytes": 0, "left": 0} for c in CLASSES},
+    return {"mode": mode,
+            "classes": {c.name: _row(c) for c in CLASSES},
+            "left_in_state": {k: {"files": 0, "bytes": 0} for k in LEFT_KINDS},
             "archives_dropped": 0, "errors": []}
+
+
+def left_kind(name: str) -> str | None:
+    """The kind (LEFT_KINDS) a name at the top of state/ that no class
+    holds is counted as, by its last suffix; None for any other name."""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name.lstrip(".") else ""
+    return next((k for k, exts in LEFT_KINDS.items() if ext in exts), None)
+
+
+class _Sweep:
+    """One pass: the counts, the budget and the archive folder it shares
+    between the folders it visits."""
+
+    def __init__(self, root: int, *, apply: bool, now: float):
+        self.root, self.apply, self.now = root, apply, now
+        self.out = empty("apply" if apply else "report")
+        self.budget = MAX_FILES
+        self.arch: int | None = None
+
+    def folder(self, dfd: int, folder: str, *, deep: Cls | None = None, prefix: str = "",
+               depth: int = 0) -> None:
+        """The names of one folder: each past its class's time packed or
+        dropped (counted only, in report). `deep` is the class of a folder
+        below a deep class's own, which holds every name; its folders are
+        entered in turn."""
+        picked: dict[str, list] = {}
+        below: list[tuple[str, Cls]] = []
+        for fname in sorted(os.listdir(dfd)):
+            c = deep or classify(folder, fname)
+            if c is None and folder != "state":
+                continue
+            try:
+                st = os.stat(fname, dir_fd=dfd, follow_symlinks=False)
+            except OSError:
+                continue
+            if c is None:
+                kind = left_kind(fname) if folder == "state" and stat.S_ISREG(st.st_mode) else None
+                if kind:
+                    self.out["left_in_state"][kind]["files"] += 1
+                    self.out["left_in_state"][kind]["bytes"] += st.st_size
+                continue
+            row = self.out["classes"][c.name]
+            if c.deep and stat.S_ISDIR(st.st_mode) and depth < SCRATCH_DEPTH:
+                below.append((fname, c))
+                continue
+            if not _takes(st, c) or self.now - st.st_mtime < c.days * DAY or self.budget <= 0:
+                row["left"] += 1
+                continue
+            self.budget -= 1
+            picked.setdefault(c.name, []).append((fname, st))
+        for cname, items in picked.items():
+            self._take(dfd, BY_NAME[cname], items, prefix)
+        for name, c in below:
+            self._below(dfd, name, c, folder, prefix, depth)
+
+    def _take(self, dfd: int, c: Cls, items: list, prefix: str) -> None:
+        row = self.out["classes"][c.name]
+        if not self.apply:
+            row["files"] += len(items)
+            row["bytes"] += sum(st.st_size for _, st in items)
+            return
+        try:
+            if c.how == "drop":
+                gone = _drop(dfd, c, items)
+            else:
+                if self.arch is None:
+                    self.arch = _archive_dir(self.root)
+                gone = _pack(dfd, self.arch, c, items, prefix)
+        except (OSError, tarfile.TarError, EOFError) as e:
+            self.out["errors"].append(f"{c.name}: {type(e).__name__}")
+            return
+        row["files"] += len(gone)
+        row["bytes"] += sum(gone)
+        row["left"] += len(items) - len(gone)
+
+    def _below(self, dfd: int, name: str, c: Cls, folder: str, prefix: str, depth: int) -> None:
+        """A folder below a deep class's own: its names, then the folder
+        itself when it is empty and has not changed for the class's time.
+        An error names the class, never the folder (a name the assistant
+        chose)."""
+        row = self.out["classes"][c.name]
+        try:
+            sub = _open_dir(name, dfd)
+        except OSError as e:
+            self.out["errors"].append(f"{c.name}: a folder below {folder}: {type(e).__name__}")
+            return
+        if sub is None:
+            return
+        try:
+            self.folder(sub, folder, deep=c, prefix=f"{prefix}{name}/", depth=depth + 1)
+            is_empty = not os.listdir(sub)
+            st = os.fstat(sub)
+        finally:
+            os.close(sub)
+        if not is_empty or self.now - st.st_mtime < c.days * DAY:
+            return
+        if not self.apply:
+            row["folders"] += 1
+            return
+        try:
+            now = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if (now.st_dev, now.st_ino) == (st.st_dev, st.st_ino):
+                os.rmdir(name, dir_fd=dfd)
+                row["folders"] += 1
+        except OSError:
+            pass
 
 
 def sweep(ea_dir, *, apply: bool = False, now: float | None = None) -> dict:
@@ -367,24 +505,24 @@ def sweep(ea_dir, *, apply: bool = False, now: float | None = None) -> dict:
     would go and changes nothing; in apply it packs and removes. Never
     raises for a file or a class: what failed is named in `errors`.
 
-    classes: {class: {files, bytes, left}}: files and bytes are what went
-    (in report: what would go); left counts the names of the class that
-    stay (too new, not a plain file, another user's, over MAX_FILES)."""
+    classes: {class: {files, bytes, left, folders}}: files and bytes are
+    what went (in report: what would go); left counts the names of the
+    class that stay (too new, not a plain file, another user's, over
+    MAX_FILES); folders counts the empty folders below the scratch folder
+    that went. left_in_state: {kind: {files, bytes}} of the names at the
+    top of state/ that no class holds, by kind (LEFT_KINDS); never taken."""
     _refuse_owner()
     now = time.time() if now is None else now
-    out = empty("apply" if apply else "report")
     try:
         root = os.open(os.path.realpath(ea_dir), os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
     except OSError as e:
+        out = empty("apply" if apply else "report")
         out["errors"].append(f"the EA folder does not open: {type(e).__name__}")
         return out
-    budget = MAX_FILES
-    arch: int | None = None
+    run = _Sweep(root, apply=apply, now=now)
+    out = run.out
     try:
-        folders: dict[str, list[Cls]] = {}
-        for c in CLASSES:
-            folders.setdefault(c.folder, []).append(c)
-        for folder in folders:
+        for folder in dict.fromkeys(c.folder for c in CLASSES):
             try:
                 dfd = _open_path(root, folder)
             except OSError as e:
@@ -393,40 +531,7 @@ def sweep(ea_dir, *, apply: bool = False, now: float | None = None) -> dict:
             if dfd is None:
                 continue
             try:
-                picked: dict[str, list] = {}
-                for fname in sorted(os.listdir(dfd)):
-                    c = classify(folder, fname)
-                    if c is None:
-                        continue
-                    row = out["classes"][c.name]
-                    try:
-                        st = os.stat(fname, dir_fd=dfd, follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if not _takes(st, c) or now - st.st_mtime < c.days * DAY or budget <= 0:
-                        row["left"] += 1
-                        continue
-                    budget -= 1
-                    picked.setdefault(c.name, []).append((fname, st))
-                for cname, items in picked.items():
-                    c, row = BY_NAME[cname], out["classes"][cname]
-                    if not apply:
-                        row["files"] += len(items)
-                        row["bytes"] += sum(st.st_size for _, st in items)
-                        continue
-                    try:
-                        if c.how == "drop":
-                            gone = _drop(dfd, c, items)
-                        else:
-                            if arch is None:
-                                arch = _archive_dir(root)
-                            gone = _pack(dfd, arch, c, items)
-                    except (OSError, tarfile.TarError, EOFError) as e:
-                        out["errors"].append(f"{cname}: {type(e).__name__}")
-                        continue
-                    row["files"] += len(gone)
-                    row["bytes"] += sum(gone)
-                    row["left"] += len(items) - len(gone)
+                run.folder(dfd, folder)
             finally:
                 os.close(dfd)
         try:
@@ -434,8 +539,8 @@ def sweep(ea_dir, *, apply: bool = False, now: float | None = None) -> dict:
         except OSError as e:
             out["errors"].append(f"{ARCHIVE_DIR}: {type(e).__name__}")
     finally:
-        if arch is not None:
-            os.close(arch)
+        if run.arch is not None:
+            os.close(run.arch)
         os.close(root)
     return out
 
@@ -551,7 +656,12 @@ def clean(text: str, want: str) -> dict | None:
     for c in CLASSES:
         row = data["classes"].get(c.name)
         if isinstance(row, dict):
-            out["classes"][c.name] = {k: _count(row.get(k)) for k in ("files", "bytes", "left")}
+            out["classes"][c.name] = {k: _count(row.get(k)) for k in _row(c)}
+    left = data.get("left_in_state") if isinstance(data.get("left_in_state"), dict) else {}
+    for kind in LEFT_KINDS:
+        row = left.get(kind)
+        if isinstance(row, dict):
+            out["left_in_state"][kind] = {k: _count(row.get(k)) for k in ("files", "bytes")}
     out["archives_dropped"] = _count(data.get("archives_dropped"))
     errors = data.get("errors") if isinstance(data.get("errors"), list) else []
     out["errors"] = [" ".join(e.split())[:200] for e in errors[:20] if isinstance(e, str)]
@@ -573,10 +683,22 @@ def report_line(rec: dict) -> str:
     verb = "removed" if rec["mode"] == "apply" else "would remove"
     head = f"state tidy ({'apply' if rec['mode'] == 'apply' else 'report only'}): {verb} {n:,} files, {_mb(b)}"
     parts = [f"{name} {r['files']} ({_mb(r['bytes'])})" for name, r in rec["classes"].items() if r["files"]]
-    tail = f"; archives dropped {rec.get('archives_dropped', 0)}" if rec.get("archives_dropped") else ""
+    folders = sum(r.get("folders", 0) for r in rec["classes"].values())
+    tail = f"; empty folders {folders}" if folders else ""
+    tail += f"; archives dropped {rec.get('archives_dropped', 0)}" if rec.get("archives_dropped") else ""
+    left = left_text(rec)
+    tail += f"; left in state, never taken: {left}" if left else ""
     err = f"; errors: {'; '.join(rec['errors'])}" if rec.get("errors") else ""
     on = "" if rec["mode"] == "apply" else "; turn it on in Settings, Home, or with: state_tidy.py set apply"
     return head + (": " + ", ".join(parts) if parts else "") + tail + err + on
+
+
+def left_text(rec: dict) -> str:
+    """The files the sweep left at the top of state/ by kind, in words
+    ('3 documents (1.2 MB), 2 images (0.4 MB)'); '' when there are none."""
+    rows = rec.get("left_in_state") or {}
+    return ", ".join(f"{r['files']:,} {kind} ({_mb(r['bytes'])})" for kind in LEFT_KINDS
+                     if (r := rows.get(kind) or {}).get("files"))
 
 
 def _runs_path() -> Path:
@@ -646,6 +768,11 @@ def tell_text(rec: dict, past: list[dict]) -> str:
     lines += [f"- {BY_NAME[name].label}: {v[0]:,} ({_mb(v[1])})" for name, v in rows.items() if v[0]]
     lines.append(f"Each email and document file goes into a monthly archive first "
                  f"(state/{ARCHIVE_DIR}), and the archive stays {KEEP_MONTHS} months.")
+    left = left_text(rec)
+    if left:
+        lines.append(f"The tidy never removes these files in my state folder: {left}. "
+                     "I now put new documents in my docs folder and new scratch files in "
+                     "state/scratch. Move or delete the old files yourself.")
     if rec["mode"] != "apply":
         lines.append("To turn it on, open Settings, Home, and set Tidy old scratch files to On.")
     return "\n".join(lines)
