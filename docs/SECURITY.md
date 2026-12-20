@@ -848,7 +848,15 @@ tokens.
 `--path`, `--file`, `--screenshot`, `--attachment`, `--out`, `--dest`,
 `--input`) must resolve inside `~/.ea/uploads`, `~/.ea/receipts`,
 `~/.ea/state` or `/tmp`, and a symlink whose real target leaves those
-roots is rejected. `_file_args()` parses BOTH argv spellings argparse
+roots is rejected. The process that checks must also be able to prove
+it: a path with a part it may not look at (a folder it may not search,
+a link loop, a link that leads nowhere) is refused as "cannot be
+checked", on every supported Python (`mail_mediation.path_place`, which
+reads only `os.lstat` and `os.path.realpath(strict=True)`; issue #762:
+`Path.is_symlink()` raised on 3.12 and returns False on 3.13 and later,
+so the check used to refuse such a folder on one and pass it on the
+other). The attachment read folder is 2770 so that the mediator, a
+member of the group, can look in. `_file_args()` parses BOTH argv spellings argparse
 accepts — `--body-file /path` and `--body-file=/path`. Matching only the
 bare token (the behaviour before 2026-08-22) let the `=` form skip
 confinement completely on BOTH sides of the boundary, since the owner-side
