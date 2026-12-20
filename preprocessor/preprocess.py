@@ -3678,6 +3678,8 @@ if __name__ == "__main__":
     # set one (retry_policy.graph_lane).
     import retry_policy
     retry_policy.set_graph_lane(retry_policy.BACKGROUND, only_if_unset=True)
+    import graph_client as _graph_client
+    _graph_client.plain_sign_in_errors()
     parser = argparse.ArgumentParser(description="EA Preprocessor")
     parser.add_argument(
         "--mode",

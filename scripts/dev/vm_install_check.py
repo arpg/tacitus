@@ -733,7 +733,7 @@ def step_webchat(run, step):
 
 # Where a briefing on an install with no accounts stops, by what it prints.
 BRIEFING_STOPS = [
-    (re.compile(r"no refresh token available|No Graph sign-in|msal_token_cache"), OUTLOOK_SIGN_IN),
+    (re.compile(r"no refresh token available|No Outlook sign-in yet|No Graph sign-in|msal_token_cache"), OUTLOOK_SIGN_IN),
     (re.compile(r"Not logged in|not logged in", re.I), PERSON_UNITS["bot-login"]),
 ]
 
