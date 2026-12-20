@@ -16,6 +16,13 @@ The rule, from data and not from guesses:
   5. Browser files (test_webui*.py) are selected only when the web app,
      its server (web_frontend.py and what it imports), the stub server or a
      browser test changed; the import graph does not select them.
+  6. With the coverage map (tests/wall_map.json, made by `run_wall.py
+     --record-map`), a changed Python file selects the test files that
+     executed the functions the change touches, in place of every file that
+     imports it; the files that name it or read its folder still count. The
+     import rule stays for a file the map does not describe (new, or changed
+     since the map), for a test file that changed or ran such a file since,
+     and for a test file that starts children the map cannot see.
 
 Over-selecting is safe; under-selecting is a bug. When unsure, the answer
 is every file. tests/test_wall_select.py proves the rule on made-up
@@ -351,7 +358,7 @@ def _match(rel: str, patterns) -> bool:
     return any(fnmatch.fnmatch(rel, pat) for pat in patterns)
 
 
-def select(changed: list, graph: Graph | None = None, root: Path = ROOT) -> Selection:
+def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=None) -> Selection:
     g = graph or Graph(root)
     universe = g.test_files
     total = len(universe)
@@ -373,17 +380,20 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT) -> Sele
         return n
 
     web_changed = []
+    map_hits: dict = {}
     by_rule: dict = {}
     for rel in changed:
         if _match(rel, EVERYTHING):
             return everything(f"{rel} is a root every test stands on")
         seeds: set = set()
         direct: set = set()
+        text_seeds: set = set()
         if rel.endswith(".py"):
             seeds |= {rel}
             for name in module_names(rel, g.roots):
                 seeds |= g.by_module.get(name, set())
-            seeds |= g.mentions(rel)
+            text_seeds = g.mentions(rel) - {rel}
+            seeds |= text_seeds
         else:
             # a file that is not Python reaches a test only through a test that names it, a
             # folder a test reads, or a module that names it (that module's direct importers)
@@ -397,6 +407,20 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT) -> Sele
         if not placed and not _match(rel, INERT):
             return everything(f"{rel} is read by no test file and no import places it")
         reach = g.reaches(seeds) | direct | seeds
+        hit = cover.touched(rel) if cover is not None and rel.endswith(".py") and rel not in universe else None
+        if hit is not None:
+            # the map says what ran the touched code; the import rule stays for the
+            # test files the map does not describe and for the files that name this one
+            walk = g.walkers_of(rel)
+            via_text = g.reaches(text_seeds | walk) | text_seeds | walk
+            old_only = {t for t in reach if t in universe and cover.untrusted(t)}
+            mapped = {t for t in hit if t in universe}
+            tests = mapped | old_only | {t for t in via_text if t in universe}
+            by_rule.setdefault(rel, set()).update(tests)
+            map_hits[rel] = (len(mapped), len({t for t in reach if t in universe}))
+            if rel in g.web:
+                web_changed.append(rel)
+            continue
         by_rule.setdefault(rel, set()).update(t for t in reach if t in universe)
         if rel in g.web:
             web_changed.append(rel)
@@ -408,6 +432,11 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT) -> Sele
     for rel, tests in by_rule.items():
         reach_all |= tests
     non_browser = {t for t in reach_all if not Graph._browser(t)}
+    mapped_all = set().union(*(by_rule[r] for r in map_hits)) if map_hits else set()
+    n = pick(sorted(non_browser & mapped_all), "the coverage map: it ran code that changed")
+    if n:
+        lines.append(f"coverage map, {len(map_hits)} changed file(s): {n} files ran what changed "
+                     f"(the import rule alone would take {sum(v[1] for v in map_hits.values())} file-reaches)")
     n = pick(sorted(non_browser), "imports or reads a file that changed")
     if n:
         lines.append(f"imports or reads a changed file: {n} files")
@@ -437,20 +466,37 @@ def _is_browser(rel: str) -> bool:
 Graph._browser = staticmethod(_is_browser)
 
 
+def merge_base(base: str = "origin/main", root: Path = ROOT) -> str | None:
+    got = subprocess.run(["git", "-C", str(root), "merge-base", base, "HEAD"], capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL, timeout=120)
+    return got.stdout.strip() if got.returncode == 0 and got.stdout.strip() else None
+
+
 def changed_files(base: str = "origin/main", root: Path = ROOT) -> list | None:
     """The files that differ from `base` at the point this branch left it,
     in the working tree too, and the new ones; None when git cannot say."""
     def git(*args):
         return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=120)
-    mb = git("merge-base", base, "HEAD")
-    if mb.returncode != 0 or not mb.stdout.strip():
+    mb = merge_base(base, root)
+    if mb is None:
         return None
-    diff = git("diff", "--name-only", "--no-renames", mb.stdout.strip())
+    diff = git("diff", "--name-only", "--no-renames", mb)
     new = git("ls-files", "--others", "--exclude-standard")
     if diff.returncode != 0 or new.returncode != 0:
         return None
     return sorted({n for n in (diff.stdout + new.stdout).splitlines() if n})
+
+
+def make_cover(g: "Graph", base_commit: str, new: str | None = None, assume_fresh: bool = False, root: Path = ROOT):
+    """The coverage map read for a change that starts at `base_commit`, or
+    None when there is no map."""
+    import wall_map
+    data = wall_map.load(root)
+    if data is None:
+        return None
+    return wall_map.Cover(data, root, base_commit, new=new, assume_fresh=assume_fresh,
+                          opaque=wall_map.opaque_tests(g))
 
 
 def commit_files(commit: str, root: Path = ROOT) -> list:
@@ -473,7 +519,15 @@ def choose(argv: list, root: Path = ROOT) -> tuple:
     if files is None:
         return Selection(list(g.test_files), len(g.test_files),
                          [f"everything: git cannot tell what changed from {base}"], True), None
-    sel = select(files, g)
+    cover = None if "--no-map" in argv else make_cover(g, merge_base(base, root), root=root)
+    sel = select(files, g, cover=cover)
+    if cover is not None:
+        sel.lines.insert(0, cover.note())
+        warn = cover.warning()
+        if warn:
+            sel.lines.insert(0, warn)
+    else:
+        sel.lines.insert(0, "no coverage map: the import rule alone (python3 tests/run_wall.py --record-map)")
     sel.lines.insert(0, f"changed from {base}: {len(files)} files")
     return sel, None
 
@@ -490,22 +544,37 @@ def sample_commits(n: int = 30, root: Path = ROOT, depth: int = 600) -> list:
 
 
 def main(argv: list) -> int:
-    """`python3 tests/wall_select.py [--sample N] [<base>]`: what `--changed`
-    would choose now, or for N past commits the share of the wall chosen."""
+    """`python3 tests/wall_select.py [--sample N [--assume-fresh]] [<base>]`:
+    what `--changed` would choose now, or for N past commits the share of
+    the wall chosen by the import rule alone and by the coverage map, and
+    whether every test file the commit changed is chosen. The map is of
+    this checkout's HEAD, so a past commit meets it stale for each file
+    changed since; `--assume-fresh` reads it as if made just before each
+    commit (the case of a change on a fresh map)."""
     import statistics
     g = Graph(ROOT)
     if "--sample" in argv:
         n = int(argv[argv.index("--sample") + 1])
-        shares = []
+        fresh = "--assume-fresh" in argv
+        imp_shares, map_shares, missed = [], [], 0
         for c in sample_commits(n):
             files = commit_files(c)
-            sel = select(files, g)
-            shares.append(sel.share)
-            print(f"  {c}  {len(files):3d} files changed -> {len(sel.tests):3d} of {sel.total} test files "
-                  f"({sel.share:.0%})  {sel.lines[-2] if len(sel.lines) > 1 else sel.lines[0]}")
-        if shares:
-            print(f"  {len(shares)} commits: median {statistics.median(shares):.0%}, worst {max(shares):.0%}")
-        return 0
+            imp = select(files, g)
+            cover = make_cover(g, c + "^", new=c, assume_fresh=fresh)
+            sel = select(files, g, cover=cover) if cover is not None else imp
+            imp_shares.append(imp.share)
+            map_shares.append(sel.share)
+            tests_in = [f for f in files if f in set(g.test_files)]
+            lost = [t for t in tests_in if t not in set(sel.tests)]
+            missed += len(lost)
+            print(f"  {c}  {len(files):3d} files changed -> imports {len(imp.tests):3d} map {len(sel.tests):3d} "
+                  f"of {sel.total} test files ({imp.share:.0%} -> {sel.share:.0%}); "
+                  f"{len(tests_in)} changed test files, {len(tests_in) - len(lost)} chosen")
+        if map_shares:
+            print(f"  {len(map_shares)} commits: imports only median {statistics.median(imp_shares):.0%}, "
+                  f"worst {max(imp_shares):.0%}; with the map median {statistics.median(map_shares):.0%}, "
+                  f"worst {max(map_shares):.0%}; changed test files left out: {missed}")
+        return 1 if missed else 0
     sel, _ = choose(["--changed"] + [a for a in argv if not a.startswith("-")], ROOT)
     for line in sel.lines:
         print(f"  {line}")

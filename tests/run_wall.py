@@ -38,6 +38,11 @@ named at the end: split it by area before it nears TIMEOUT.
                                        (default origin/main), chosen from the
                                        import graph (tests/wall_select.py),
                                        with what it chose and why printed
+  python3 tests/run_wall.py --record-map  run every file but the browser files
+                                       under coverage and write tests/wall_map.json
+                                       (what each test file executes, which
+                                       --changed uses to choose fewer files;
+                                       needs the `coverage` package)
   python3 tests/run_wall.py --browser  the browser files alone
   python3 tests/run_wall.py --no-browser  every file but the browser files
   python3 tests/run_wall.py --shift 7d    every file with the clock 7 days on
@@ -72,6 +77,10 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 TIMEOUT = 240
+# While a map is recorded (--record-map): the folder that takes one data
+# folder per test file, and the slower limit coverage needs.
+COVER_DIR = ""
+COVER_TIMEOUT_FACTOR = 4
 # The zone the suite states its clocks in (tests/conftest.py SUITE_TZ).
 SUITE_ZONE = "America/Denver"
 # A file past this many seconds is named at the end of the run, long before
@@ -381,6 +390,19 @@ def unrun_tests(src: str) -> list:
     return [t for t in tests if not re.search(rf"\b{t}\b", runner)]
 
 
+def cover_command(path: Path, cmd: list) -> tuple:
+    """(the command under coverage, its rcfile) for one file: a data
+    folder of its own under COVER_DIR, children measured through the
+    rcfile (COVERAGE_PROCESS_START), only files under the repo."""
+    rel = str(path.relative_to(TESTS.parent)).replace("/", "@")
+    d = Path(COVER_DIR) / rel
+    d.mkdir(parents=True, exist_ok=True)
+    rc = d / "rc"
+    rc.write_text(f"[run]\nparallel = True\ndata_file = {d}/cov\npatch = subprocess\n"
+                  f"include = {TESTS.parent}/*\nomit = */.venv/*, */site-packages/*\n")
+    return [sys.executable, "-m", "coverage", "run", f"--rcfile={rc}"] + cmd[1:], str(rc)
+
+
 def _check_file(path: Path, env: dict) -> tuple:
     src = path.read_text()
     lines = src.splitlines()
@@ -398,6 +420,11 @@ def _check_file(path: Path, env: dict) -> tuple:
     else:
         cmd = [sys.executable, "-m", "pytest", str(path), "-q"]
     run_env = dict(env or _test_env())
+    limit = TIMEOUT
+    if COVER_DIR:
+        cmd, rc = cover_command(path, cmd)
+        run_env["COVERAGE_PROCESS_START"] = rc
+        limit = TIMEOUT * COVER_TIMEOUT_FACTOR
     priv = ""
     if not run_env.get("EA_PRIVATE_DIR"):
         # As tests/conftest.py does under pytest: no file reads or writes the
@@ -409,10 +436,10 @@ def _check_file(path: Path, env: dict) -> tuple:
         # No terminal: code that would prompt (a Graph sign-in started from a
         # terminal waits for a browser) fails fast instead of hanging the wall.
         r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                           timeout=TIMEOUT, cwd=str(TESTS.parent), env=run_env)
+                           timeout=limit, cwd=str(TESTS.parent), env=run_env)
     except subprocess.TimeoutExpired as e:
         out = e.stdout or b""  # bytes, whatever `text` says
-        return False, f"TIMEOUT after {TIMEOUT}s", out.decode(errors="replace") if isinstance(out, bytes) else out
+        return False, f"TIMEOUT after {limit}s", out.decode(errors="replace") if isinstance(out, bytes) else out
     finally:
         if priv:
             shutil.rmtree(priv, ignore_errors=True)
@@ -474,7 +501,7 @@ def shift_arg(argv: list) -> str:
     return ""
 
 
-FLAGS = {"--browser", "--no-browser", "--no-wait", "-h", "--help"}
+FLAGS = {"--browser", "--no-browser", "--no-wait", "--record-map", "-h", "--help"}
 
 
 def parse_args(argv: list) -> dict:
@@ -482,7 +509,8 @@ def parse_args(argv: list) -> dict:
     "shift", "changed"} (`changed` is None, or the base), or ValueError
     naming the argument that is none. `--shift`'s value may start with a
     dash (`--shift -1d`); `--changed`'s base is optional."""
-    out = {"browser": False, "no_browser": False, "no_wait": False, "help": False, "shift": "", "changed": None}
+    out = {"browser": False, "no_browser": False, "no_wait": False, "help": False, "shift": "", "changed": None,
+           "record_map": False}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -501,7 +529,7 @@ def parse_args(argv: list) -> dict:
             out["changed"] = a.split("=", 1)[1] or "origin/main"
         elif a in FLAGS:
             out[{"--browser": "browser", "--no-browser": "no_browser", "--no-wait": "no_wait",
-                 "-h": "help", "--help": "help"}[a]] = True
+                 "--record-map": "record_map", "-h": "help", "--help": "help"}[a]] = True
         else:
             raise ValueError(f"unknown argument {a!r} (python3 tests/run_wall.py --help)")
         i += 1
@@ -538,6 +566,19 @@ def _run(argv: list, opts: dict) -> int:
                 old.unlink()
         except OSError:
             pass
+    global COVER_DIR
+    if opts["record_map"]:
+        if opts["changed"] is not None or opts["browser"] or opts["shift"]:
+            print("  --record-map runs the whole wall alone: no --changed, --browser or --shift", file=sys.stderr)
+            return 2
+        try:
+            import coverage  # noqa: F401
+        except ImportError:
+            print("  --record-map needs the coverage package (pip install coverage)", file=sys.stderr)
+            return 2
+        opts["no_browser"] = True
+        COVER_DIR = tempfile.mkdtemp(prefix="wall-cover-")
+        _mark(COVER_DIR)
     env = _test_env()
     shift = opts["shift"] or (env.get("WALL_CLOCK_SHIFT") or "").strip()
     if shift:
@@ -591,6 +632,12 @@ def _run(argv: list, opts: dict) -> int:
             print(f"  ⚠  {path.name} took {took[path]:.0f} s, past the soft limit of {SOFT_LIMIT} s: "
                   "split it by area (CONTRIBUTING.md, Tests)")
     print(f"\n  wall: {n - len(failures)}/{n} files clean in {time.monotonic() - t0:.0f} s")
+    if COVER_DIR:
+        import wall_map
+        data = wall_map.build(Path(COVER_DIR), TESTS.parent)
+        out = wall_map.write(data, TESTS.parent)
+        shutil.rmtree(COVER_DIR, ignore_errors=True)
+        print(f"  map: {len(data['tests'])} test files, {len(data['files'])} source files -> {out}")
     return 1 if failures else 0
 
 
