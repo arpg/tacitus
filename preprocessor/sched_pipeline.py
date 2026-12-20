@@ -21,8 +21,11 @@ One scheduling-channel request runs as fixed steps:
               proposes instead and the reply says so (a counter-offer).
               A window that yields nothing is retried without the CC'd
               attendees, then widened past a single day; the record says
-              which. A request for "availability" lists up to eight
-              options, two per day.
+              which. A proposal offers the solver's `offer` windows
+              whole (its rule sets how many); the pick model writes only
+              the opening and the closing. A request for "availability"
+              asks for a group offer: up to twelve windows, to the sender
+              only, not held.
   invite      when the time is already agreed in the thread and the
               request asks for the invite: code builds the event (title,
               start, end, attendees, the institution's video link) and
@@ -584,7 +587,7 @@ def widened(intent: dict, days: int = WIDEN_DAYS) -> dict:
     return dict(intent, window_end=end.isoformat())
 
 
-def solver_args(intent: dict, *, today: date, user_email: str) -> tuple[str, dict]:
+def solver_args(intent: dict, *, today: date, user_email: str, offer: str = "") -> tuple[str, dict]:
     """The solver call code builds from the intent: ('propose-meeting',
     args) or ('validate-draft', args). The attendee carries the zone and
     the days the sender ruled out (`excluded_days`, which the solver
@@ -606,8 +609,11 @@ def solver_args(intent: dict, *, today: date, user_email: str) -> tuple[str, dic
     excluded = sorted(d for d in set(intent.get("excluded_days") or []) if start <= d <= end)
     if excluded:
         att["excluded_days"] = excluded
-    return "propose-meeting", {"duration": duration, "earliest_date": start, "latest_date": end,
-                               "num_options": OPTIONS_TO_SHOW, "attendees": attendees}
+    args = {"duration": duration, "earliest_date": start, "latest_date": end,
+            "num_options": OPTIONS_TO_SHOW, "attendees": attendees}
+    if offer:
+        args["offer"] = offer
+    return "propose-meeting", args
 
 
 # validate-draft issue types: a conflict makes a time unavailable; these
@@ -918,6 +924,9 @@ def run(request: str, *, conversation_id: str = "", run_id: str = "", today: dat
     # single day; the record and the user's line carry what was done.
     options, counter, dropped, widened_from = [], 0, [], ""
     wide = wants_listing(request)
+    # A proposal offers the solver's `offer` windows whole (its rule sets
+    # how many); the pick model writes only the opening and the closing.
+    offer = {}
     if intent.get("offered_times"):
         args = {"times": list(intent["offered_times"]), "duration": int(intent.get("duration_minutes") or 30)}
         rec["solver_call"] = {"tool": "validate-draft", "args": args}
@@ -944,14 +953,22 @@ def run(request: str, *, conversation_id: str = "", run_id: str = "", today: dat
     if not options:
         solve = dict(intent, mode="propose", offered_times=[])
         for _attempt in range(3):
-            tool, args = solver_args(solve, today=today, user_email=user["email"])
+            tool, args = solver_args(solve, today=today, user_email=user["email"],
+                                     offer="group" if wide else "")
             rec["solver_call"] = {"tool": tool, "args": args}
             out, err = read_tool(tool, args, run_id, runner)
             if not isinstance(out, dict):
                 rec["status"], rec["error"] = "solver-failed", err[:300]
                 return _finish(rec, t0, record)
             options = [o for o in out.get("options") or [] if o.get("id")]
+            offer = out.get("offer") if isinstance(out.get("offer"), dict) else {}
+            windows = [w for w in offer.get("windows") or [] if w.get("id") and w.get("line")]
+            if windows:
+                options = windows
+            else:
+                offer = {}
             step("solve", tool=tool, options=len(options), warnings=(out.get("warnings") or [])[:3],
+                 **({"offer": offer.get("kind")} if offer else {}),
                  **({"dropped": dropped} if dropped else {}),
                  **({"widened_from": widened_from} if widened_from else {}))
             if options:
@@ -970,8 +987,13 @@ def run(request: str, *, conversation_id: str = "", run_id: str = "", today: dat
         return _finish(rec, t0, record)
 
     # 4. pick
-    context = pick_context(intent, options, counter=counter, wide=wide, widened_from=widened_from, dropped=dropped)
+    context = pick_context(intent, options, counter=counter, wide=wide and not offer,
+                           widened_from=widened_from, dropped=dropped)
     max_picks, per_day = (WIDE_PICKS, 2) if wide else (MAX_PICKS, 1)
+    if offer:
+        context += (" Every option below is a window that goes in the reply: picks lists all their ids,"
+                    " and the opening may say that any time inside a window works.")
+        max_picks = per_day = len(options)
     try:
         pick, meta = pick_options(intent, options, request, today=today, user=user, prompts=prompts, llm=llm,
                                   context=context, max_picks=max_picks)
@@ -983,16 +1005,22 @@ def run(request: str, *, conversation_id: str = "", run_id: str = "", today: dat
 
     # 5. check, 6. render
     problems, ids = check_pick(pick, intent, options, max_picks=max_picks, per_day=per_day)
+    if offer:
+        # the offer's rule chose the windows; the model chose none of them
+        ids = [o["id"] for o in options]
+        rec["offer"] = {"kind": offer.get("kind"), "count": len(ids), "hold": offer.get("hold", True)}
     rec["problems"], rec["picked"] = problems, ids
     rec["body"] = render_reply(pick, ids, options, intent, user)
     rec["reply"] = _user_line(rec, intent, pick, ids, options)
 
     if live and rec["target"].get("message_id"):
         args = {"message_id": rec["target"]["message_id"], "conversation_id": conversation_id, "body": rec["body"]}
-        if dropped:
-            # the times fit the sender alone, so the reply goes to them alone
+        if dropped or offer.get("reply_to") == "sender":
+            # the times fit the sender alone, or a group offer: the reply
+            # goes to the sender alone
             args["sender_only"] = True
-        obs, _cmd = _sa.live_write("create-reply", args, job or {"run_id": run_id})
+        obs, _cmd = _sa.live_write("create-reply", args, job or {"run_id": run_id},
+                                   no_hold=offer.get("hold") is False)
         rec["write"] = obs
     return _finish(rec, t0, record)
 

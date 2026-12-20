@@ -271,10 +271,18 @@ SENTINEL_WORDS = {
     "mail_sign_in": ("problem", "Mail sign-in needs you",
                      f"{_brand.product()} is signed out of Outlook, so it cannot read or send mail.",
                      f"{_brand.product()} needs you to sign in to Outlook again on its computer. " + ASK, True),
+    "gmail_sign_in": ("problem", "Mail sign-in needs you",
+                      f"{_brand.product()} is signed out of Gmail, so it cannot read or send mail.",
+                      f"Tap Connect, and {_brand.product()} sends you a link to sign in to Gmail again.", True),
+    "tagger_heartbeat": ("warn", "Mail sorting stopped",
+                         f"{_brand.product()} stopped sorting new mail into categories.",
+                         f"{_brand.product()}'s schedule needs a look on its computer. " + ASK, False),
     "mail_mediator": ("problem", "Mail helper stopped",
                       "The helper that reaches your mail stopped, so mail reads and drafts fail.",
                       f"The mail helper needs to be started again on {_brand.product()}'s computer. " + ASK, True),
 }
+# A sentinel condition a tap can fix: the button's label and the words it sends.
+SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}
 GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
@@ -320,7 +328,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         level, title, line, todo, push = _sentinel_words(check, detail)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",
-                             since=_ts(since.get(check)), push=push))
+                             since=_ts(since.get(check)), push=push,
+                             action=dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None))
     return out
 
 
@@ -651,6 +660,8 @@ UPDATE_WORDS = {
             f"Someone needs to confirm the new key on {_brand.product()}'s computer before it installs. " + ASK),
     "held": ("An update is on hold", "An update is on hold.",
              "Nothing to do. It installs with the next release."),
+    "packages": ("An update needs a package", "An update waits for a Python package that is not installed.",
+                 f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK),
     "stale": ("Updates are not checked", f"{_brand.product()} has not looked for updates for two days.",
               f"{_brand.product()}'s update timer needs a look on its computer. " + ASK),
 }
@@ -668,6 +679,7 @@ def src_update(ctx: Ctx) -> list[Condition]:
     code = ("failed" if (st.get("last_apply") or {}).get("result") == "failed"
             else "stopped" if (st.get("last_error") or {}).get("error")
             else "key" if (st.get("key_change") or {}).get("version")
+            else "packages" if (st.get("held_back") or {}).get("packages")
             else "held" if (st.get("held_back") or {}).get("version") else "stale")
     title, line, todo = UPDATE_WORDS[code]
     return [Condition("update", "warn", title, line, todo, "update",
@@ -744,26 +756,30 @@ JOB_NAMES = {
     "admissions-digest": "admissions digest",
     "nightly-eval": "nightly test of its own answers",
     "release-tests": "weekly release tests",
+    "install-check": "install check on the test machine",
 }
 # The prefix of a job's run logs, where it is not the job's name.
 LOG_NAMES = {"nightly-eval": "eval-full"}
 # Where a job keeps each run's report, where it is not a run log.
-JOB_REPORTS = {"release-tests": "Each run's report: release-tests/runs/<run id>.json in the owner's "
+JOB_REPORTS = {"install-check": "Each run's report: install-check/reports/ in the owner's private folder "
+                                "(docs/dev/vm-install-check.md, Scheduled run).",
+               "release-tests": "Each run's report: release-tests/runs/<run id>.json in the owner's "
                                 "private folder (docs/EVAL.md, Release tests)."}
 # How a job's line ends, where "so it does not do its work" is not what
 # its failure means.
 JOB_AFTER = {
     "nightly-eval": "one of its answers is not the one the test expects",
     "release-tests": "some of its answers are worse than the tests allow",
+    "install-check": "a step of the clean install did not work",
 }
 # The light's few words, where "A scheduled job keeps failing" is not what
 # a job's record says (a weekly job shows after one failed run).
-JOB_TITLES = {"release-tests": "Weekly release tests failed"}
+JOB_TITLES = {"release-tests": "Weekly release tests failed", "install-check": "Install check failed"}
 # A job whose failure leaves the owner without his day's work is a problem;
 # a later update, a weekly review, a digest or the self-tests (a warning for
 # whoever maintains Tacitus) is a warning. A job not named is a problem.
 JOB_LEVEL = {"afternoon-catchup": "warn", "weekly-audit": "warn", "list-digest": "warn",
-             "admissions-digest": "warn", "nightly-eval": "warn", "release-tests": "warn"}
+             "admissions-digest": "warn", "nightly-eval": "warn", "release-tests": "warn", "install-check": "warn"}
 # The owner's switches for the self-tests (tests/evals/eval_gates.py): a
 # job switched off there never shows.
 EVALS_FILE = "evals.json"
@@ -803,7 +819,7 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
         # A service that does not answer (Outlook's outage, a limit) asks
         # nothing of the owner, as the breakers' own condition says. A
         # self-test's line is its verdict (a case's name), never an error.
-        service = job not in JOB_SWITCHES and _error_kind(e.get("error")) != "another error"
+        service = job not in JOB_AFTER and _error_kind(e.get("error")) != "another error"
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
             JOB_TITLES.get(job, "A scheduled job keeps failing"),
@@ -833,8 +849,9 @@ CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
 CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
                     "other": "the read failed"}
 CALENDAR_FIX = {
-    "google": "Sign in again: python3 preprocessor/google_calendar_client.py --setup, then --test "
-              "(docs/SETUP.md, Google Calendar).",
+    "google": "Sign in again from the chat: connect Google Calendar <account> (google_signin.py), or in a "
+              "terminal: python3 preprocessor/google_calendar_client.py --setup, then --test "
+              "(docs/SETUP.md, Google OAuth app).",
     "outlook": "Sign in again: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
 }
 
@@ -848,7 +865,9 @@ def src_calendars(ctx: Ctx) -> list[Condition]:
     warning for them all, since the oldest; the next good read of an
     account clears it. And, from the same record, an EA-Managed calendar
     that holds no working hours: its own warning, cleared by the next read
-    that finds them. Each scheduling answer still says so itself."""
+    that finds them. And, on a mode that needs the calendar, no EA-Managed
+    calendar set up at all: one warning, cleared once it is. Each
+    scheduling answer still says so itself."""
     try:
         import calendar_reads
     except ModuleNotFoundError:
@@ -858,7 +877,46 @@ def src_calendars(ctx: Ctx) -> list[Condition]:
     wh = calendar_reads.no_working_hours(doc)
     if wh:
         out.append(_no_working_hours(wh))
+    nc = calendar_reads.no_ea_calendar(doc)
+    if nc and _mode_needs_calendar(ctx):
+        out.append(_no_ea_calendar(nc))
     return out
+
+
+def _mode_needs_calendar(ctx: Ctx) -> bool:
+    """Whether the install's mode creates calendar events (the Create
+    button: assistant, collaborator). ea-config.json is resident space: the
+    mode is the only field read, and an unreadable file reads as no."""
+    try:
+        import resident_io
+        import ea_config
+    except ModuleNotFoundError:
+        from preprocessor import resident_io, ea_config
+    try:
+        stored = json.loads(resident_io.read_text(ctx.ea / "config" / "ea-config.json") or "{}")
+    except ValueError:
+        return False
+    if not isinstance(stored, dict):
+        return False
+    mode, _, _ = ea_config.resolve_profile({"profile": stored.get("profile"),
+                                            "profile_version": stored.get("profile_version")})
+    return bool(ea_config.PROFILE_FEATURES[mode]["buttons"])
+
+
+def _no_ea_calendar(nc: dict) -> Condition:
+    """No EA-Managed calendar is set up, so the solver has no working hours
+    and offers no meeting times. Fixed words, no push."""
+    return Condition(
+        "ea-calendar", "warn", "No calendar for working hours",
+        f"No EA-Managed calendar is set up, so {_brand.product()} offers no meeting times.",
+        "Create a calendar named \"EA-Managed\" in Google Calendar, add a repeating event named "
+        "\"wh Working Hours\" to it, and record its id. docs/SETUP.md, The EA-Managed calendar, "
+        "has the steps. This clears at the next calendar read.", "",
+        f"The last calendar read, at {_iso(nc['last'])}, found no EA-Managed calendar in the "
+        f"scheduling preferences, and no read since {_iso(nc['since'])} has found one "
+        "(calendar-reads.json, preprocessor/calendar_reads.py). Each scheduling answer says that "
+        "availability cannot be computed. The doctor reports it as the EA-Managed calendar check.",
+        since=nc["since"])
 
 
 def _unread_calendars(rows: list[dict]) -> list[Condition]:
@@ -870,7 +928,18 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
             f"{_brand.product()} cannot read {n} of your {kinds} calendars, so the times it offers may "
             "clash with meetings on them.")
     signed_out = [r for r in rows if r["reason"] == "sign-in"]
-    if signed_out:
+    # A Google calendar signs in again from the chat (google_signin.py):
+    # Connect sends the words that ask for the link. Outlook still needs
+    # the computer.
+    google_out = any(r["kind"] == "google" for r in signed_out)
+    outlook_out = [r for r in signed_out if r["kind"] == "outlook"]
+    action = {"label": "Connect", "say": "connect Google Calendar"} if google_out else None
+    if google_out:
+        todo = f"Tap Connect, and {_brand.product()} sends you a link to sign in to Google again."
+        if outlook_out:
+            todo += (f" {_brand.product()} also needs you to sign in to Outlook again on its "
+                     "computer. " + ASK)
+    elif signed_out:
         todo = f"{_brand.product()} needs you to sign in to {_kinds(signed_out)} again on its computer. " + ASK
     elif all(r["reason"] == "service" for r in rows):
         todo = f"Nothing to do. {_brand.product()} tries again on its next calendar read, and this clears then."
@@ -883,7 +952,7 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
            f"{CALENDAR_REASONS[r['reason']]}." for r in rows]
         + [CALENDAR_FIX[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in signed_out)])
     return [Condition("calendars", "warn", "A calendar cannot be read", line, todo, "", detail,
-                      since=rows[0]["since"])]
+                      since=rows[0]["since"], action=action)]
 
 
 def _no_working_hours(wh: dict) -> Condition:

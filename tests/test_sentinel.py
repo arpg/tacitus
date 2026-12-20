@@ -321,6 +321,87 @@ def test_cron_heartbeat_missing_fails():
         assert not ok
 
 
+def _gmail_backend(backend):
+    import types
+    real = sys.modules.get("accounts")
+    fake = types.SimpleNamespace(configured=lambda kind: backend)
+    sys.modules["accounts"] = fake
+    return real
+
+
+def _restore_accounts(real):
+    if real is None:
+        sys.modules.pop("accounts", None)
+    else:
+        sys.modules["accounts"] = real
+
+
+def test_gmail_sign_in_ok_gone_nothing_to_read_and_outlook():
+    with tempfile.TemporaryDirectory() as td:
+        _setup(Path(td))
+        real = _gmail_backend("gmail")
+        try:
+            sentinel.LEDGER_SYNC_LOG.write_text('{"checked": 3, "closed": 0}\n')
+            assert sentinel.check_gmail_sign_in()[0]
+            sentinel.LEDGER_SYNC_LOG.write_text(
+                '{"error": "Could not get inbox folder: no Gmail sign-in for pat@example.test; run: x"}\n')
+            ok, detail = sentinel.check_gmail_sign_in()
+            assert not ok and "GONE" in detail and "example.test" not in detail
+            sentinel.LEDGER_SYNC_LOG.write_text('{"checked": 0, "closed": 0}\n')
+            assert sentinel.check_gmail_sign_in()[0]
+            sentinel.LEDGER_SYNC_LOG.unlink()
+            assert sentinel.check_gmail_sign_in()[0]
+        finally:
+            _restore_accounts(real)
+        real = _gmail_backend("graph")
+        try:
+            sentinel.LEDGER_SYNC_LOG.write_text('{"error": "no Gmail sign-in for pat@example.test"}\n')
+            ok, detail = sentinel.check_gmail_sign_in()
+            assert ok and "does not apply" in detail
+        finally:
+            _restore_accounts(real)
+
+
+def _tagger(tmp, cron, log=None, age_min=1):
+    sentinel.TAGGER_LOG = tmp / "logs" / "mail-tagger.log"
+    sentinel.subprocess.run = _fake_systemctl({"crontab -l": cron})
+    if log is not None:
+        sentinel.TAGGER_LOG.write_text(log)
+        t = time.time() - age_min * 60
+        os.utime(sentinel.TAGGER_LOG, (t, t))
+
+
+TAGGER_CRON = "*/2 * * * * python3 /x/preprocessor/mail_tagger.py tick >> ~/log 2>&1\n"
+RUN = "2026-01-02T03:04:05Z tagged=2 failed=0 skipped=0 flipped=0\n  needs-reply :: Secret subject\n"
+
+
+def test_tagger_heartbeat_fresh_stale_failed_missing_and_absent():
+    real_run = sentinel.subprocess.run
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            _setup(tmp)
+            _tagger(tmp, TAGGER_CRON, RUN)
+            ok, detail = sentinel.check_tagger_heartbeat()
+            assert ok and "Secret" not in detail
+            _tagger(tmp, TAGGER_CRON, RUN, age_min=40)
+            ok, detail = sentinel.check_tagger_heartbeat()
+            assert not ok and "STALE" in detail
+            _tagger(tmp, TAGGER_CRON, RUN + "Traceback (most recent call last):\n  File \"x\"\nValueError: Secret subject\n")
+            ok, detail = sentinel.check_tagger_heartbeat()
+            assert not ok and "failed" in detail and "Secret" not in detail
+            _tagger(tmp, TAGGER_CRON, "2026-01-02T03:04:05Z mail_tagger: skipped; Graph throttled a recent tick (1 more to skip)\n")
+            assert sentinel.check_tagger_heartbeat()[0]
+            sentinel.TAGGER_LOG.unlink()
+            ok, detail = sentinel.check_tagger_heartbeat()
+            assert not ok and "never run" in detail
+            _tagger(tmp, "0 * * * * python3 /x/ledger_sync.py check\n")
+            ok, detail = sentinel.check_tagger_heartbeat()
+            assert ok and "no mail tagger" in detail
+    finally:
+        sentinel.subprocess.run = real_run
+
+
 def test_deferred_queue_stuck_fails():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))

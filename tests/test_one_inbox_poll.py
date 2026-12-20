@@ -762,11 +762,11 @@ def _sent_copy(mid: str, sent_at: datetime, filed_after_s: int = 4) -> dict:
 
 class Folders(Box):
     """Box with four sent copies: one hour, thirty hours, sixty hours and
-    five and a half days old."""
+    five and a half days old, from `now` (default: the clock)."""
 
-    def __init__(self):
+    def __init__(self, now: datetime | None = None):
         super().__init__()
-        now = datetime.now(timezone.utc)
+        now = now or datetime.now(timezone.utc)
         self.sent = [_sent_copy(f"S{i}", now - timedelta(hours=h))
                      for i, h in enumerate((1, 30, 60, 130))]
 
@@ -999,8 +999,10 @@ def test_the_scheduled_readers_turn_sharing_on_in_their_entry_points():
 
 
 def test_one_sent_listing_answers_every_window_and_the_taggers_read(store):
-    box = Folders()
-    since = _iso(datetime.now(timezone.utc) - timedelta(hours=2))
+    # One clock for both boxes: built a second apart, their copies differ.
+    now = datetime.now(timezone.utc)
+    box = Folders(now)
+    since = _iso(now - timedelta(hours=2))
     rows, more = _shared(box, store, max_age=mail_snapshot.MAX_AGE_TICK).list_folder_messages(
         "sentitems", top=50, order_by="sentDateTime", since=since)
     check = _shared(box, store)
@@ -1009,7 +1011,7 @@ def test_one_sent_listing_answers_every_window_and_the_taggers_read(store):
     assert _ids_of(rows) == ["S0"] and more is False
     assert _ids_of(two) == ["S0", "S1"] and _ids_of(three) == ["S0", "S1", "S2"]
     assert _ids_of(seven) == ["S0", "S1", "S2", "S3"]
-    assert (rows, more) == Folders().list_folder_messages("sentitems", top=50,
+    assert (rows, more) == Folders(now).list_folder_messages("sentitems", top=50,
                                                           order_by="sentDateTime", since=since)
 
 

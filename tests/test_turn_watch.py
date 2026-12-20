@@ -87,17 +87,17 @@ def test_the_bot_runs_every_turn_on_the_two_clocks():
     assert "raise subprocess.TimeoutExpired(cmd, watchdog.limit)" in runner
     assert "stalled=stalled," in runner and "threading.Timer" not in runner
     assert "stalled: bool = False" in BOT
-    handler = BOT[BOT.index("\ndef handle_message_async("):BOT.index("\ndef ", BOT.index("\ndef handle_message_async(") + 1)]
-    assert "raise subprocess.TimeoutExpired([\"claude\"], STALL_SECONDS if cr.stalled else run_timeout)" in handler
+    handler = bot_source.turn()
+    assert "raise subprocess.TimeoutExpired([\"claude\"], STALL_SECONDS if cr.stalled else st.run_timeout)" in handler
     assert "except subprocess.TimeoutExpired as e:" in handler
-    assert "stalled = e.timeout is not None and e.timeout < run_timeout" in handler
+    assert "stalled = e.timeout is not None and e.timeout < st.run_timeout" in handler
     assert "No output for {int(e.timeout) // 60} minutes" in handler
-    assert "Stopped at the {run_timeout // 60} minute limit" in handler
+    assert "Stopped at the {st.run_timeout // 60} minute limit" in handler
     assert "Reply `continue` to pick up where it stopped." in handler
     heartbeat = handler[handler.index("def _heartbeat():"):handler.index("hb_thread = ")]
     assert "if time.monotonic() - progress.started >= CANCEL_HINT_S:" in heartbeat
     assert 'text += (" Tap Cancel under your request to stop."' in heartbeat
-    assert "if turn_control_open and _turn_control_web is FRONTEND" in heartbeat
+    assert "if st.turn_control_open and _turn_control_web is FRONTEND" in heartbeat
     assert 'else " Say `cancel` to stop."' in heartbeat
     tick = BOT[BOT.index("\ndef _remote_escalation_tick("):BOT.index("\ndef ", BOT.index("\ndef _remote_escalation_tick(") + 1)]
     assert "timeout_s" not in tick and "REMOTE_ESCALATION_TIMEOUT_MAX_S" not in BOT

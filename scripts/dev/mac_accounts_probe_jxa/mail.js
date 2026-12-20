@@ -123,10 +123,11 @@ function automationState() {
   try {
     ObjC.import('CoreServices');
     const target = $.NSAppleEventDescriptor.descriptorWithBundleIdentifier('com.apple.mail');
-    if (typeof $.AEDeterminePermissionToAutomateTarget !== 'function') {
-      ObjC.bindFunction('AEDeterminePermissionToAutomateTarget',
-                        ['int', ['void *', 'unsigned int', 'unsigned int', 'bool']]);
-    }
+    // Bound every time: CoreServices's own binding types the first argument
+    // as an AEAddressDesc, and the bridge refuses target.aeDesc there with
+    // "Ref has incompatible type" (the test Mac, macOS 26).
+    ObjC.bindFunction('AEDeterminePermissionToAutomateTarget',
+                      ['int', ['void *', 'unsigned int', 'unsigned int', 'bool']]);
     const typeWildCard = 0x2A2A2A2A;   // '****': any event class and id
     const code = Number($.AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard,
                                                                  typeWildCard, false));

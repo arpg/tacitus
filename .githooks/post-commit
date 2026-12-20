@@ -388,6 +388,34 @@ _fail_detail() {
     fi
 }
 
+# What a failed wall run says under the banner, whatever way it ended: each
+# failed or timed-out file with its failing tests (run_wall.py prints at most
+# 20 a file), the run's summary line, and the one log that holds the whole
+# output. With no summary line (the timeout cut the run off, or the runner
+# died) it says so, and with no failed file named it shows the tail of the
+# output instead.
+# Arguments: the output file, the exit code, the timeout in seconds.
+wall_failure_summary() {
+    local out="$1" rc="$2" limit="$3" files summary l
+    files=$(grep -a -E '^ +❌' "$out" | head -80)
+    summary=$(grep -a 'wall: [0-9]*/[0-9]* files' "$out" | tail -1)
+    if [ -n "$files" ]; then
+        while IFS= read -r l; do echo "[tests]   $l"; done <<< "$files"
+    fi
+    if [ -n "$summary" ]; then
+        echo "[tests]   $summary"
+    elif [ "$rc" -eq 124 ]; then
+        echo "[tests]   the wall was cut off after $limit s, before its summary: files still running are not named."
+    else
+        echo "[tests]   the wall runner stopped (exit $rc) before it printed a summary."
+    fi
+    if [ -z "$files" ]; then
+        echo "[tests]   no failed file is named; the last lines of the output:"
+        while IFS= read -r l; do echo "[tests]     $l"; done < <(tail -n 15 "$out")
+    fi
+    echo "[tests]   full output: $out"
+}
+
 # Are the post-commit tests on? The owner's switch only: EA_POSTCOMMIT_TESTS
 # in this environment, else eval_postcommit_enabled in the owner-private
 # evals.json (tests/evals/eval_gates.py). ~/.ea/config is ea-bot's to write,
@@ -404,14 +432,23 @@ if [ "$POSTCOMMIT_ENABLED" != "False" ]; then
         # classes that let ~140 tests sit unexecuted while this hook
         # maintained a hand-curated block list (and one block pointed
         # at a file that no longer exists).
-        WALL_OUT=$(without_git_env timeout 900 python3 "$REPO_ROOT/tests/run_wall.py" 2>&1)
-        if [ $? -eq 0 ]; then
-            WALL_LINE=$(echo "$WALL_OUT" | grep -oP 'wall: \d+/\d+ files clean' | tail -1)
+        WALL_DIR="${TMPDIR:-/tmp}/tacitus-postcommit-$(id -u)"
+        mkdir -p "$WALL_DIR" 2>/dev/null && chmod 700 "$WALL_DIR" 2>/dev/null
+        WALL_LOG="$WALL_DIR/wall.log"
+        # The wall's browser lane takes a slot of the machine's pool (tests/heavy_lock.py);
+        # --priority gives this wall a slot reserved for it, so it rarely waits (at
+        # most 30 minutes), and the 900 s limit counts from the moment it has the slot.
+        without_git_env python3 "$REPO_ROOT/tests/heavy_lock.py" exec --priority --max-wait 1800 -- timeout 900 python3 "$REPO_ROOT/tests/run_wall.py" >"$WALL_LOG" 2>&1
+        WALL_RC=$?
+        if [ "$WALL_RC" -eq 0 ]; then
+            WALL_LINE=$(grep -aoP 'wall: \d+/\d+ files clean' "$WALL_LOG" | tail -1)
             echo -e "[tests] \033[32m✅ Wall clean ($WALL_LINE).\033[0m"
+        elif [ "$WALL_RC" -eq 75 ]; then
+            echo -e "[tests] \033[33m⚠  The wall did not run: another hook wall held the reserved slot for 30 minutes. Run python3 tests/run_wall.py when it ends.\033[0m"
         else
             echo ""
             echo -e "\033[31m⚠  TEST WALL FAILURES!\033[0m"
-            echo "$WALL_OUT" | grep -E "❌|wall:" | while IFS= read -r l; do echo "[tests]   $l"; done
+            wall_failure_summary "$WALL_LOG" "$WALL_RC" 900
             echo ""
         fi
 fi

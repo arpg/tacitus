@@ -227,6 +227,11 @@ def check_ea_bot_claude(home: Path):
              "print('yes' if (d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') else 'no')")
     login_fix = (f"cd / && sudo -u ea-bot env HOME={home} {own}, then /login, then Ctrl+C "
                  "(docs/SETUP.md 'Common failures')")
+    if sys.platform == "darwin":
+        # ea-bot has no keychain on a Mac, so a /login there does not last:
+        # the Mac login is the year-long token.
+        login_fix = (f"bash {REPO}/scripts/install/ea-bot-token.sh in a terminal: a link to approve, "
+                     "then the code and the token (docs/macos-claude-binary.md)")
     # The CLI's own answer first: a credentials file can exist with its
     # tokens wiped, which the file test below would still pass.
     if r is not None and r.returncode == 0:
@@ -346,7 +351,16 @@ def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
         home = _resident_home()
-        ok("ea-bot user", f"uid {pw.pw_uid}, home {home}")
+        try:
+            open_bits = home.stat().st_mode & 0o007
+        except OSError:
+            open_bits = 0
+        if open_bits:
+            warn("ea-bot user", f"uid {pw.pw_uid}, home {home} is open to other local users "
+                                f"(mode {home.stat().st_mode & 0o777:o})",
+                 f"sudo chmod 750 {home} (owner ea-bot, group ea)")
+        else:
+            ok("ea-bot user", f"uid {pw.pw_uid}, home {home}")
         if (home / "ea-system").exists():
             ok("ea-bot: ea-system")
         else:
@@ -1140,6 +1154,28 @@ def check_google_backends(ea_dir: Path, auth: Path, b: dict) -> None:
         (ok if good else fail)(label, f"{acct}: {why or 'signed in'}", fix.format(a=acct))
         if kind == "mail" and good:
             check_gmail_labels(ea_dir, tok, acct)
+    if b.get("mail") == "gmail" and b.get("mail_account"):
+        check_gmail_is_owner(ea_dir, b["mail_account"])
+
+
+def check_gmail_is_owner(ea_dir: Path, acct: str) -> None:
+    """The Gmail account mail comes from is one of the user's own
+    addresses (institution.owner_addresses): else the closure scrubber, the
+    tagger and calendar people read the user's own mail as a stranger's."""
+    try:
+        prof = json.loads((ea_dir / "config" / "user-profile.json").read_text())
+    except (OSError, ValueError):
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+    import institution
+    if acct.strip().lower() in institution.owner_addresses(prof if isinstance(prof, dict) else {}):
+        ok("auth: gmail account is yours", acct)
+        return
+    warn("auth: gmail account is yours",
+         f"{acct} is in none of the address keys of user-profile.json, so your own mail from it "
+         "reads as a stranger's",
+         f"add it to gmail_accounts in {ea_dir}/config/user-profile.json, or run "
+         "python3 scripts/install/user_init.py --phase auth again")
 
 
 GMAIL_LABEL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
@@ -2178,6 +2214,24 @@ def check_persistence_digest(now: float | None = None):
         ok(name, f"last completed run {hours:.0f} h ago")
 
 
+def check_logs(ea_dir: Path) -> None:
+    """The records in the two log folders (preprocessor/log_rotate.py):
+    a log that a measurement, a backtest or an audit reads whole is never
+    rotated, so its bound is this row. WARN past RECORD_NOTE_BYTES, naming
+    each; the size is all it reads (the shared folder is ea-bot's)."""
+    import log_rotate
+    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs"})
+    limit = log_rotate.RECORD_NOTE_BYTES // (1024 * 1024)
+    if not big:
+        ok("logs: records", f"every record under {limit} MB")
+        return
+    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs"}
+    warn("logs: records",
+         "; ".join(f"{where[r['folder']]}/{r['name']} {r['bytes'] / 1e6:,.0f} MB" for r in big),
+         "nothing rotates a record, since its readers read it whole (docs/SETUP.md, \"Logs\"); "
+         "move the old part aside by hand and check its readers, or keep it")
+
+
 def check_updates(ea_dir: Path) -> None:
     """The updater (scripts/update.py, docs/updates.md): the installed
     version, the channel, the newest release on it, the last apply and any
@@ -2255,11 +2309,28 @@ def check_reports(ea_dir: Path) -> None:
                   "a briefing now: ./run-agent.sh morning-briefing --now")
 
 
+CRON_BLOCK_BEGIN = "# >>> EA System setup.sh"
+
+
 def check_cron():
     # The owner's copy in the home directory, the file the sentinel compares
     # against (sentinel.CRONTAB_MASTER), not one in the repo.
     master = Path.home() / "crontab.master"
     if not master.exists():
+        # A new install has no master yet: the schedule is the block
+        # setup.sh writes. A container has no crontab by design.
+        if not _in_container():
+            try:
+                r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+            except OSError:  # no crontab program: nothing here reads a schedule
+                r = subprocess.CompletedProcess([], 0, stdout=CRON_BLOCK_BEGIN)
+            if r.returncode != 0 or CRON_BLOCK_BEGIN not in r.stdout:
+                what = "no crontab installed" if r.returncode != 0 else \
+                    "the crontab has no EA System block"
+                fail("crontab", f"{what}: no briefings or ledger upkeep will run",
+                     "sudo bash deploy/apply-host.sh (it installs the lines), or "
+                     "./scripts/install/setup.sh --install-cron")
+                return
         warn("crontab.master", f"{master} missing (the cron schedule the sentinel compares against)",
              f"crontab -l > {master}")
         return
@@ -2402,6 +2473,7 @@ def main() -> int:
             check_push()
         check_cron()
         check_persistence_digest()
+        check_logs(ea_dir)
         check_updates(ea_dir)
         if a.probe_claude:
             check_claude_probe()

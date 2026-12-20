@@ -40,8 +40,14 @@ def red(msg):
     FAIL += 1
 
 
-def check_json(path, required_keys, placeholder_ok=False):
-    """Check a JSON file exists, parses, and has required keys."""
+def check_json(path, required_keys, placeholder_ok=False, later=(), off_when_all_placeholders=False):
+    """Check a JSON file exists, parses, and has required keys.
+
+    A key in `later` may be empty: setup asks it after the first run
+    (setup_questions.LATER), so an empty value is not yet a fault; a
+    placeholder text still fails. With `off_when_all_placeholders` a file
+    whose required keys all hold placeholders is a feature setup left off,
+    and passes; one real value among them makes the rest required."""
     if not path.exists():
         red(f"{path.name} not found at {path}")
         return None
@@ -51,6 +57,18 @@ def check_json(path, required_keys, placeholder_ok=False):
         red(f"{path.name} invalid JSON: {e}")
         return None
     green(f"{path.name} valid JSON")
+
+    def lookup(key):
+        val = data
+        for p in key.split("."):
+            val = val.get(p) if isinstance(val, dict) else None
+        return val
+
+    if off_when_all_placeholders and not placeholder_ok and all(
+            isinstance(lookup(k), str) and lookup(k) in PLACEHOLDER_VALUES
+            for k in required_keys):
+        green(f"{path.name}: not configured (setup left this feature off)")
+        return data
 
     for key in required_keys:
         # Support nested keys like "submitter.email"
@@ -65,6 +83,8 @@ def check_json(path, required_keys, placeholder_ok=False):
 
         if val is None:
             red(f"{path.name}: missing key '{key}'")
+        elif val == "" and key in later and not placeholder_ok:
+            green(f"{path.name}: '{key}' is empty (setup asks it later)")
         elif not placeholder_ok and isinstance(val, str) and val in PLACEHOLDER_VALUES:
             red(f"{path.name}: '{key}' is still a placeholder ({val!r})")
         else:
@@ -79,6 +99,7 @@ check_json(
     CONFIG_DIR / "user-profile.json",
     ["name", "email", "role_description", "department", "slack_channel_name"],
     placeholder_ok=CI_MODE,
+    later=("role_description", "department", "slack_channel_name"),
 )
 
 # ---- scheduling-preferences.json ----
@@ -107,6 +128,7 @@ check_json(
     CONFIG_DIR / "reimbursement-config.json",
     ["form_url", "submitter.first_name", "submitter.email"],
     placeholder_ok=CI_MODE,
+    off_when_all_placeholders=True,
 )
 
 # ---- ea-config.json (the template only) ----

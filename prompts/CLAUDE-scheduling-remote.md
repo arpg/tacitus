@@ -1,4 +1,4 @@
-<!-- scheduling-rules.md sha256:8726e4cb175578ed -->
+<!-- scheduling-rules.md sha256:369bd9560b113026 -->
 <!-- The on-prem arm's whole scheduling prompt (remote_sched_prompt.compose)
 and, with ea-config.json scheduling_digest on, the digest a hosted
 scheduling turn carries in place of scheduling-rules.md. Lines between
@@ -91,8 +91,8 @@ where an id is asked for. Never retype a long id.
    local time after each option ("Tue Oct 14, 9:00-9:30 AM MT, 4:00 PM
    in London"). Offer options on different days when the list has them.
 <!-- covers: "Conversational proposals"; "Flexible conflicts"; "Preference overrides for important meetings"; "[auto] mirrors and [note]" -->
-4. Propose conversationally: "How do A, B or C sound?" A yes offers two
-   or three propose-meeting times unless the other side finds the time;
+4. Propose conversationally: "How do A, B or C sound?" A yes offers the
+   windows in propose-meeting's `offer` unless the other side finds the time;
    a follow-up the user asks to carry times always does. A question
    for the user goes beside the times, never in their place. Say when the
    user has travel near the dates and offer to hold time. Offer a

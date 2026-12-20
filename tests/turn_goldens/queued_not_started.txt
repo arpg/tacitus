@@ -1,0 +1,31 @@
+# turn: queued_not_started
+# The turn before still runs after the wait: the message is not started.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000123.000200', user_msg='Also add the agenda', user_id='U-OWNER', is_thread_reply=True, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000123.000200') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> True
+FRONTEND.react('C-MAIN', '1700000123.000200', 'hourglass_flowing_sand') -> True
+_turn_cancel.is_cancel('Also add the agenda') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000123.000200', 'Also add the agenda') -> False
+_tiers.split_tag('Also add the agenda') -> ('', 'Also add the agenda')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000123.000200', 'Also add the agenda', is_thread_reply=True, side='') -> None
+fetch_thread_history('C-MAIN', '1700000000.000100') -> <text 216f26def7>
+_detect_skill('Also add the agenda', True, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-MAIN') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('C-MAIN', '1700000000.000100', True) -> None
+_bind_room_session('C-MAIN', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> False
+exit room lock
+log INFO 'session sess-new… is mid-turn; message 1700000123.000200 waits'
+<lock 1>.acquire(timeout=1200) -> False
+_swap_reaction('C-MAIN', '1700000123.000200', 'hourglass_flowing_sand', 'x') -> None
+_failed_line('C-MAIN', '1700000000.000100', '1700000123.000200', 'Also add the agenda', 'not_started', <text f38570dfa5>, side='') -> None
+_active_threads.discard('1700000123.000200') -> None
+returned None
+files: none changed

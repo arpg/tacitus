@@ -128,6 +128,8 @@ class Ledger:
             entry = {"id": got.get("--id"), "status": "open" if status == "waiting" else status,
                      "type": "waiting" if status == "waiting" else "task"}
             return {"ok": True, "action": "updated", "entry": entry, "_exit": 0}
+        if script == "item_feedback.py":
+            return {"ok": True, "close": "closed", "_exit": 0}
         return {"ok": True, "_exit": 0}
 
     def verbs(self):
@@ -214,7 +216,7 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
         "It has waited 4 days for your reply.", "You last wrote on it 5 days ago."]
     # signing a form is work, not only a reply (mail_completion, the form the ask names)
     assert it["brief"]["next"] == "This needs a form filled in, not just a reply. Ask Tacitus to start it."
-    assert ids(it) == ["draft", "say", "later", "not_needed", "start"]
+    assert ids(it) == ["draft", "say", "done", "later", "not_needed", "not_mine", "start"]
     assert next(c for c in it["choices"] if c["id"] == "say")["input"] == "text"
     assert "ask" not in it   # its Ask is a choice, the card's one
     assert it["deeper"] == {"state": "unavailable"}
@@ -225,7 +227,7 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
 def test_what_tacitus_would_do_next_is_chosen_from_the_record_never_made_up():
     src = F.sources()
     it = I.item(src, "reply:response-r1")  # they ask to meet, and offered no times
-    assert it["brief"]["next"] == "Draft a reply with two or three times from your calendar."
+    assert it["brief"]["next"] == "Draft a reply with times from your calendar."
     src.rows["response-r1"]["thread_brief"].update(scheduling="proposes-times",
                                                    offered_times=["Mon 10:00", "Tue 14:00"])
     it = I.item(src, "reply:response-r1")
@@ -246,14 +248,14 @@ def test_a_to_do_says_its_date_and_last_step_and_offers_start_done_waiting_later
     assert it["brief"]["asked"] == "Send your review of the four workshop papers."
     assert it["why"] == "Due tomorrow" and it["brief"]["due"] == ""  # the head names the day
     assert whole(F.sources(), "item:deadline-w1")["due"] == "Due tomorrow."
-    assert ids(it) == ["start", "done", "waiting", "later"]
+    assert ids(it) == ["start", "done", "waiting", "later", "not_mine"]
     task = I.item(F.sources(), "item:task-s2")
     assert task["brief"]["standing"] == ["Last step today: asked the committee for its slide template."]
     assert task["brief"]["asked"] == "You said you would send them this week."
     src = F.sources()
     # already waits on someone, and its date passed (else it is off the list): no Later: waiting on them
     src.rows["task-s2"].update(type="waiting", deadline=(TODAY - timedelta(days=2)).isoformat())
-    assert ids(I.item(src, "item:task-s2")) == ["start", "done", "later"]
+    assert ids(I.item(src, "item:task-s2")) == ["start", "done", "later", "not_mine"]
     src.rows["task-s2"]["close_proposal"] = {"why": "The slides went out on Friday"}
     it = I.item(src, "item:task-s2")
     assert "Tacitus thinks it is done: The slides went out on Friday" in it["brief"]["standing"]
@@ -276,12 +278,12 @@ def test_a_decision_shows_the_answers_the_replies_card_offers():
     src = decision_sources()
     it = I.item(src, "reply:response-r2")
     assert it["kind"] == "question" and it["title"] == "Do you sign it as the lab's lead?"
-    assert ids(it) == ["answer:1", "answer:2", "answer", "later", "not_needed", "start"]
+    assert ids(it) == ["answer:1", "answer:2", "answer", "done", "later", "not_needed", "not_mine", "start"]
     assert [c["label"] for c in it["choices"][:3]] == ["Yes, I can join", "No, not this term", "Other answer"]
     assert it["brief"]["what"] == 'Tacitus needs your answer before it writes to Alex Kim about "Data access form".'
     assert it["brief"]["next"] == "Once you answer, Tacitus writes the reply. You check it before it goes."
     src = decision_sources(choices=())  # a question with no answers to pick: Answer
-    assert ids(I.item(src, "reply:response-r2")) == ["answer", "later", "not_needed", "start"]
+    assert ids(I.item(src, "reply:response-r2")) == ["answer", "done", "later", "not_needed", "not_mine", "start"]
 
 
 def test_a_request_opens_with_its_card_in_place_and_carries_no_token():
@@ -517,6 +519,13 @@ def test_not_done_yet_reopens_a_row_closed_today(monkeypatch):
 
 # ── the choices that wait for an undo ───────────────────────────────
 
+def test_done_on_a_reply_closes_its_row_as_handled():
+    """A reply he answered himself, where Tacitus did not see: Done
+    closes the row, as a to-do's Done does."""
+    it = I.item(F.sources(), "reply:response-r2")
+    assert "done" in ids(it)
+
+
 def test_done_acts_at_once_waits_for_undo_then_closes_as_the_web_chats_mark_done(monkeypatch):
     led = Ledger(monkeypatch)
     fe, h, _bot, clock = home()
@@ -696,7 +705,7 @@ def test_a_refreshed_record_with_the_same_facts_keeps_the_version():
 def test_a_choice_the_item_no_longer_offers_and_a_gone_item_are_refused():
     src = F.sources()
     _fe, h, bot, _c = home(src=lambda tz: src)
-    out, _a = h.act("reply:response-r2", "done")  # a reply has no Done
+    out, _a = h.act("reply:response-r2", "waiting")  # a reply has no Waiting
     assert out["ok"] is False and out["said"] == I.NO_CHOICE and out["item"]["ref"] == "reply:response-r2"
     src.replies.pop()  # the reply went out elsewhere
     out, _a = h.act("reply:response-r2", "draft")
@@ -773,7 +782,7 @@ def test_the_deeper_steps_stay_after_the_code_built_choices_and_a_step_may_run_o
     monkeypatch.setattr(I, "_deeper_mod", lambda: deeper)
     _fe, h, _bot, clock = home()
     it = h.item("item:deadline-w1")
-    assert ids(it) == ["start", "done", "waiting", "later"]  # the code-built ones, in their order
+    assert ids(it) == ["start", "done", "waiting", "later", "not_mine"]  # the code-built ones, in their order
     # the briefing's own Ask is the item's Ask choice: one per card
     assert [s["id"] for s in it["deeper"]["steps"]] == ["s1"]
     assert deeper.calls[-1] == ("state", "item:deadline-w1", it["version"], "deadline-w1")
@@ -794,7 +803,7 @@ def test_a_deeper_step_that_drafts_with_words_is_tell_tacitus_what_to_say(monkey
     _fe, h, bot, _c = home()
     out, _a = h.act("reply:response-r2", "step:s1")
     assert out["ok"] and bot.drafts == [("response-r2", "Thank them and say Thursday works", "")]
-    deeper.step_answer = {"choice": "done"}  # a reply has no Done: refused
+    deeper.step_answer = {"choice": "waiting"}  # a reply has no Waiting: refused
     out, _a = h.act("reply:response-r2", "step:s1")
     assert out["ok"] is False and out["said"] == I.NO_CHOICE
     # Ask with the briefing ready opens the briefing's own conversation
@@ -1136,3 +1145,152 @@ def test_a_ledger_write_loads_no_hook_module_that_has_no_hook(monkeypatch):
     src = (REPO / "preprocessor" / "home_deeper.py").read_text()
     ledger._row_written("task-z9", created=True)
     assert ("home_deeper" in sys.modules) == ("def row_written(" in src)
+
+
+# ── For my commute ──────────────────────────────────────────────────
+
+class FakeCommute:
+    def __init__(self):
+        self.marks: dict = {}
+
+    def mark(self, key, by="owner"):
+        self.marks[key] = by
+
+    def unmark(self, key):
+        return self.marks.pop(key, None) is not None
+
+    def is_marked(self, key):
+        return key in self.marks
+
+
+@pytest.fixture
+def commute(monkeypatch):
+    fake = FakeCommute()
+    monkeypatch.setattr(I, "_commute_mod", lambda: fake)
+    return fake
+
+
+def commute_home(on=True):
+    def make(tz):
+        src = F.sources()
+        src.commute_on = on
+        return src
+    return home(src=make)
+
+
+def test_for_my_commute_shows_on_the_opened_item_only_with_the_switch_on(commute):
+    for on in (True, False):
+        src = F.sources()
+        src.commute_on = on
+        for ref in ("reply:response-r2", "item:task-s2"):
+            it = I.item(src, ref)
+            assert (I.COMMUTE in it["choices"]) is on
+            assert I.COMMUTE not in (it.get("acts") or [])      # never on the folded row
+    src = F.sources()
+    assert I.COMMUTE not in I.item(src, "reply:response-r2")["choices"]  # the default is off
+
+
+def test_the_other_choices_are_the_same_with_the_commute_on_or_off(commute):
+    off, on = F.sources(), F.sources()
+    on.commute_on = True
+    for ref in ("reply:response-r2", "reply:response-r1", "item:task-s2"):
+        a, b = I.item(off, ref), I.item(on, ref)
+        assert [c for c in b["choices"] if c["id"] != "commute"] == a["choices"]
+        assert b.get("acts") == a.get("acts") and b["version"] == a["version"]
+
+
+def test_the_choice_waits_out_the_undo_then_marks_the_item_by_its_registry_key(commute):
+    _fe, h, _bot, clock = commute_home()
+    out, _a = h.act("item:task-s2", "commute")
+    assert out["ok"] and out["said"] == I.COMMUTE_SAID and out["undo"]
+    assert commute.marks == {}                                  # nothing yet
+    clock[0] += I.UNDO_S
+    (got,) = h.acts.commit_due()
+    assert got["ok"] and list(commute.marks.values()) == ["owner"]
+    (key,) = commute.marks
+    assert key.split(":")[0] in ("row", "conv", "case")
+
+
+def test_undo_inside_the_window_marks_nothing(commute):
+    _fe, h, _bot, clock = commute_home()
+    out, _a = h.act("item:task-s2", "commute")
+    assert h.undo(out["undo"])["ok"]
+    clock[0] += I.UNDO_S * 2
+    assert h.acts.commit_due() == [] and commute.marks == {}
+
+
+def test_a_marked_item_offers_the_way_off_and_that_clears_the_mark(commute):
+    _fe, h, _bot, clock = commute_home()
+    h.act("item:task-s2", "commute")
+    clock[0] += I.UNDO_S
+    h.acts.commit_due()
+    src = h.sources()
+    it = I.item(src, "item:task-s2")
+    assert I.UNCOMMUTE in it["choices"] and I.COMMUTE not in it["choices"]
+    out, _a = h.act("item:task-s2", "uncommute")
+    assert out["said"] == I.UNCOMMUTE_SAID
+    clock[0] += I.UNDO_S
+    h.acts.commit_due()
+    assert commute.marks == {}
+
+
+def test_the_choice_is_refused_with_the_switch_off(commute):
+    _fe, h, _bot, _clock = commute_home(on=False)
+    out, _a = h.act("item:task-s2", "commute")
+    assert out["ok"] is False and commute.marks == {}
+
+
+# ── Not mine ────────────────────────────────────────────────────────
+
+def not_mine_ids(src, ref):
+    return [c["id"] for c in I.item(src, ref)["choices"] if c["id"] == "not_mine"]
+
+
+def test_not_mine_is_on_the_opened_item_of_a_reply_question_or_to_do_only():
+    src = F.sources()
+    for ref in ("reply:response-r1", "reply:response-r2", "item:task-s2"):
+        assert not_mine_ids(src, ref) == ["not_mine"], ref
+        assert I.NOT_MINE not in (I.item(src, ref).get("acts") or [])      # never on the folded row
+    assert not_mine_ids(decision_sources(), "reply:response-r2") == ["not_mine"]
+    for x in F.payload()["left"]:
+        if x["kind"] not in I.NOT_MINE_KINDS:
+            assert not_mine_ids(src, x["ref"]) == [], x["ref"]
+
+
+def test_not_mine_waits_out_the_undo_then_runs_the_feedback_close_once(monkeypatch):
+    led = Ledger(monkeypatch)
+    _fe, h, _bot, clock = home()
+    out, _a = h.act("item:task-s2", "not_mine")
+    assert out["ok"] and out["said"] == I.NOT_MINE_SAID
+    assert led.calls == []                                     # nothing before the window ends
+    clock[0] += I.UNDO_S
+    assert h.acts.commit_due() == [{"op": "not_mine", "id": "task-s2", "ok": True}]
+    assert led.calls == [("item_feedback.py", "--id", "task-s2", "--kind", "not_mine", "--source", "home")]
+    clock[0] += I.UNDO_S
+    assert h.acts.commit_due() == [] and len(led.calls) == 1   # once
+
+
+def test_undo_inside_the_window_writes_nothing_for_not_mine(monkeypatch):
+    led = Ledger(monkeypatch)
+    _fe, h, _bot, clock = home()
+    out, _a = h.act("reply:response-r1", "not_mine")
+    assert h.undo(out["undo"])["ok"]
+    clock[0] += I.UNDO_S * 2
+    assert h.acts.commit_due() == [] and led.calls == []
+
+
+def test_not_mine_that_the_feedback_refuses_is_reported_not_closed(monkeypatch):
+    led = Ledger(monkeypatch)
+    monkeypatch.setattr(wts, "RUN", lambda *a: {"ok": False, "error": "x", "_exit": 1})
+    _fe, h, _bot, clock = home()
+    h.act("item:task-s2", "not_mine")
+    clock[0] += I.UNDO_S
+    assert h.acts.commit_due() == [{"op": "not_mine", "id": "task-s2", "ok": False}]
+    assert led.calls == []
+
+
+def test_a_kept_item_has_no_not_mine():
+    src = F.sources()
+    f = I.find(src, "item:task-s2")
+    f.keep = "facts"
+    assert I.NOT_MINE not in I.choices(f, src)

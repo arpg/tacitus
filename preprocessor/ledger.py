@@ -13,6 +13,7 @@ Usage:
     python3 ledger.py note-reply --id <id> --outcome drafted|decision|left|blocked [--draft-id <id>] [--note "<line>"]
     python3 ledger.py reply-queue [--min-age <days>]
     python3 ledger.py proposals | reject --id <id> [--user-said "<words>"] | closure-report [--days 30]
+    python3 ledger.py unasked [--days 30] [--signal <signal>]   (every close made without a card)
     python3 ledger.py claims [--run <id>] | check-claims --run <id> --said-file <path|->
     python3 ledger.py hold --id <id> | unhold --id <id>   (the owner's Not done: still open, not now)
     python3 ledger.py get --id <id>
@@ -740,7 +741,8 @@ ON_USER_TYPES = types_with("on_user")
 #               email: "send Zion the doc", "confirm the date")
 #   submission  an acknowledgement of the submission in its own thread
 #   event       the meeting it asks for is on the calendar or answered
-#   manual      only the user's word, or a draft or event that names it
+#   manual      only the user's word, or a draft that names it (an invite
+#               that names it proposes: closure.LINKED_EVENT)
 #   lapse       its date passing: a chance that closes (a vote, an RSVP,
 #               a registration, a call for nominations, an event), not
 #               work still owed after the date (lapses())
@@ -761,11 +763,11 @@ CLOSES_ON = ("reply", "submission", "event", "manual", "lapse")
 #   a detector row (response-, priority-,           reply   the row for mail that asks a reply
 #     sched-, thread-)
 #   by type, below                                  the rest
-# "manual" is: his word, or a draft, event or send that names the row;
-# other evidence proposes. A dated row intake made from mail still lapses
-# when its thread asks nothing (lapses() reads the thread, not this word),
-# and a row whose mail asks for work done elsewhere (a submission, a form)
-# is declared by intake.
+# "manual" is: his word, or a draft or send that names the row; other
+# evidence (an invite that names it among them) proposes. A dated row
+# intake made from mail still lapses when its thread asks nothing
+# (lapses() reads the thread, not this word), and a row whose mail asks
+# for work done elsewhere (a submission, a form) is declared by intake.
 DERIVED_CLOSES_ON = "closes_on_derived"
 DERIVED_BY_TYPE = {
     "response_needed": "reply",
@@ -824,7 +826,7 @@ def closes_on_reply(entry: dict) -> bool:
 def send_finishes(entry: dict) -> bool:
     """A send of a draft written for this row finishes it: a row a reply
     finishes (closes_on_reply), or one that closes by hand ("manual": his
-    word, or a draft, event or send that names it). Never a row waiting on
+    word, or a draft or send that names it). Never a row waiting on
     someone else, work beyond an email (a submission, a form), a work case's
     row, a plugin's row (the plugin ends its own), or one declared to close
     on a submission, an event or its date: the send only moves those on."""
@@ -1348,7 +1350,7 @@ def _project_store():
 
 
 def _place(db, entry_id: str, *, created: bool, project: str | None = None,
-           commit: bool = True) -> dict:
+           commit: bool = True, by: str = "") -> dict:
     """The project a row this command added or changed goes under:
     `project` (add --project, an id or "none") when given; else, in a
     chat turn in a project room, the room's project
@@ -1359,7 +1361,9 @@ def _place(db, entry_id: str, *, created: bool, project: str | None = None,
     `commit` False places the row in the caller's open transaction (a
     work case's): under a savepoint, so a failure undoes the placement
     alone, and with no commit and no schema script (which would commit).
-    A store with no project tables then has no project to place it in."""
+    A store with no project tables then has no project to place it in.
+    `by` is the writer the add event names; the link's event takes it as
+    its actor (project_store.link_ledger)."""
     ps = _project_store()
     room = ps.room_project()
     if not project and not room:
@@ -1373,7 +1377,8 @@ def _place(db, entry_id: str, *, created: bool, project: str | None = None,
             db.execute("SAVEPOINT lodge_place")
             saved = True
         if project:
-            out = ps.place_new_row(db, entry_id, project)
+            out = ps.place_new_row(db, entry_id, project, actor=by or "cli",
+                                   source=ps.link_source(by))
             out["by"] = "--project"
         else:
             row = _sql_row(db, entry_id)
@@ -1944,7 +1949,7 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
         if own:
             db.commit()
         placed = {} if "placement" in skip else \
-            _place(db, entry_id, created=True, project=project or None, commit=own)
+            _place(db, entry_id, created=True, project=project or None, commit=own, by=by)
         if "owner_decisions" not in skip:
             # A row on a thread the owner already decided carries his word.
             _carry_owner_decisions(db, entry_id)
@@ -3718,6 +3723,44 @@ def cmd_promoted(args) -> int:
     return 0
 
 
+# What undoes a close made without a card, as the close note's Not done does.
+UNASKED_UNDO = ("Not done on Home or on its note; or ledger.py update --id <id> --status open "
+                "--last-action \"<date>: reopened, the owner says it is not done\"")
+
+
+def cmd_unasked(args) -> int:
+    """Every close Tacitus made without a card (the hill climb's promoted
+    and quiet tiers) in the last `--days`, newest first, with its signal in
+    words and whether it still stands: the one list of them, and how to undo
+    one."""
+    import closure
+    import closure_policy
+    db = _get_db()
+    since = (datetime.now(timezone.utc) - timedelta(days=max(args.days, 0))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        found = closure.unasked_closes(db, since=since)
+        if args.signal:
+            want = {closure_policy.base_signal(s) for s in args.signal}
+            found = [r for r in found if closure_policy.base_signal(r["signal"]) in want]
+        ids = sorted({r["id"] for r in found})
+        rows = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows += [_row_to_dict(r) for r in db.execute(
+                f"SELECT * FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk)]
+    finally:
+        db.close()
+    by_id = {r["id"]: r for r in rows}
+    entries = [{"id": r["id"], "description": (by_id.get(r["id"]) or {}).get("description") or "",
+                "signal": r["signal"], "kind": closure_policy.label(r["signal"]), "tier": r["tier"],
+                "closed_at": r["at"], "why": r["why"], "now": r["now"]} for r in found]
+    _output({"days": args.days, "count": len(entries),
+             "standing": sum(1 for e in entries if e["now"] == "closed"),
+             "undone": sum(1 for e in entries if e["now"] == "reopened"),
+             "undo": UNASKED_UNDO, "entries": shown_kept(entries, rows)})
+    return 0
+
+
 def cmd_confirm(args) -> int:
     """The user agreed a proposed row is done: close it. The bot's card
     click runs this as the owner; a model lane that heard the user say so
@@ -5002,6 +5045,116 @@ def reply_rung(age: int | None, ladder: dict | None = None) -> str:
     return "ask" if age >= rungs["ask"] else "name" if age >= rungs["name"] else "draft"
 
 
+# The owner's later mail to a reply row's people in another conversation:
+# the row may be answered there. One person often writes about one matter
+# on two chains, and the owner answers on one of them. The closure scrubber
+# works it out on each run from the Sent Items it reads already and keeps
+# it on the row (`elsewhere`). It is code's fact, never a close: whether
+# that mail answered the row is a reading of both chains (the nightly
+# reconcile), so every place that shows the row says the fact, scheduled
+# lanes do not draft the row blind (draft_gate) and a drafting turn reads
+# those conversations first (item_context.block).
+ELSEWHERE = "elsewhere"
+ELSEWHERE_CONVS = 3
+
+
+def _addr(value) -> str:
+    if isinstance(value, dict):
+        value = (value.get("emailAddress") or {}).get("address") if "emailAddress" in value \
+            else value.get("address")
+    return str(value or "").strip().lower()
+
+
+def reply_people(entry: dict) -> set[str]:
+    """The addresses of the people a reply row answers: its sender and
+    everyone who wrote in its thread (the thread record's senders)."""
+    out = {_addr(entry.get("from_email"))}
+    for m in _thread(entry).get("messages") or []:
+        if isinstance(m, dict) and not m.get("own"):
+            out.add(_addr(m.get("from")))
+    return {a for a in out if "@" in a}
+
+
+def _iso_time(value) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def row_thread_id(entry: dict) -> str:
+    """The row's thread: its `conversation_id`, else its
+    `gmail_thread_id`, else ''."""
+    return str(entry.get("conversation_id") or entry.get("gmail_thread_id") or "").strip()
+
+
+def wrote_elsewhere(entry: dict, sent, owner=()) -> dict | None:
+    """The owner's messages in `sent` (one shape for both mailboxes,
+    Graph's fields: conversationId, sentDateTime, toRecipients,
+    ccRecipients, bccRecipients; a Gmail message carries its thread id as
+    conversationId) that went to one of the row's people (reply_people)
+    after the message the reply answers (reply_target), in a thread other
+    than the row's own (row_thread_id): {"asof" (that message's time),
+    "first", "at" (the newest), "count", "conversation_ids" (newest
+    first, ELSEWHERE_CONVS at most), "last" (each of those
+    conversations: his newest message there)}. None when the row owes no
+    reply, has no thread or no such message went. The caller gives the
+    sent mail of the row's own mailbox."""
+    conv = row_thread_id(entry)
+    if not conv or not reply_owed(entry):
+        return None
+    since = reply_target(entry)["since"]
+    after = _iso_time(since)
+    people = reply_people(entry) - {_addr(a) for a in owner or ()}
+    if after is None or not people:
+        return None
+    hits = []
+    for m in sent or ():
+        if not isinstance(m, dict) or m.get("isDraft"):
+            continue
+        other = str(m.get("conversationId") or "")
+        at = _iso_time(m.get("sentDateTime") or m.get("receivedDateTime"))
+        if not other or other == conv or at is None or at <= after:
+            continue
+        to = {_addr(r) for f in ("toRecipients", "ccRecipients", "bccRecipients")
+              for r in m.get(f) or [] if isinstance(r, dict)}
+        if to & people:
+            hits.append((at, other))
+    if not hits:
+        return None
+    hits.sort(reverse=True)
+    convs = list(dict.fromkeys(c for _at, c in hits))[:ELSEWHERE_CONVS]
+
+    def z(dt):
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    last = {c: z(next(at for at, c2 in hits if c2 == c)) for c in convs}
+    return {"asof": since, "first": z(hits[-1][0]), "at": z(hits[0][0]), "count": len(hits),
+            "conversation_ids": convs, "last": last}
+
+
+def elsewhere(entry: dict) -> dict | None:
+    """The row's `elsewhere` record while it still holds: about the message
+    the reply answers now (a newer one from them clears it) on a row that
+    still owes a reply; else None."""
+    rec = entry.get(ELSEWHERE) if isinstance(entry, dict) else None
+    if not isinstance(rec, dict) or not rec.get("conversation_ids") or not reply_owed(entry):
+        return None
+    return rec if str(rec.get("asof") or "") == reply_target(entry)["since"] else None
+
+
+def elsewhere_note(rec: dict | None, zone=None) -> str:
+    """'you wrote to them on Dec 11, in another thread' (the newest of his
+    messages, on his clock), or '' with no record."""
+    when = _iso_time((rec or {}).get("at"))
+    if when is None:
+        return ""
+    day = when.astimezone(zone) if zone else when.astimezone()
+    n = len((rec or {}).get("conversation_ids") or [])
+    where = "in another thread" if n <= 1 else f"in {n} other threads"
+    return f"you wrote to them on {day:%b} {day.day}, {where}"
+
+
 # The Scheduling channel's mark on a row of a thread it holds: {"channel",
 # "thread", "at"}, and "ended" once that thread is done. The bot sets it
 # (ea-chat-bot.py, _sched_mark_held) on the open scheduling rows of each
@@ -5038,7 +5191,8 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
     the ladder's first step has no `rung`.
 
     Pure. A row is out while it is parked, snoozed, in follow-up, waiting
-    on the other side or proposed for closing, while the owner holds it
+    on the other side or proposed for closing, while it is merged into
+    another open row (`merged_into`, when the caller marks it), while the owner holds it
     (is_held) or the item it is a part of (group_put_off), and while the
     Scheduling channel holds its thread
     (sched_held). `draft_convs` are the conversations with a draft in
@@ -5065,7 +5219,7 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
         if o.get("status", "open") != "open" or o.get("source") or not reply_owed(o):
             continue
         if group_put_off(o, by_id, today) or isinstance(o.get("close_proposal"), dict) \
-                or waiting_on_reply(o, today):
+                or waiting_on_reply(o, today) or o.get("merged_into"):
             continue
         age = reply_age(o, today, zone)
         if age is None or age < max(min_days, 0):
@@ -5097,6 +5251,10 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
             "last_action": str(o.get("last_action") or "")[:200],
             "has_draft": None if drafts is None else bool(conv) and conv in drafts,
             "queued": queued, "kept": kept,
+            # The owner wrote to these people in another thread since
+            # (elsewhere): the reply may be done there.
+            **({"elsewhere": {k: elsewhere(o)[k] for k in ("at", "count", "conversation_ids")}}
+               if elsewhere(o) else {}),
             # The local model's reading of whose move it is (whose_move.py),
             # when the row has one of the thread as it stands.
             **({"move": {k: str(o["move"].get(k) or "") for k in
@@ -6363,6 +6521,13 @@ def main():
     p_promo.add_argument("--actor", help=ACTOR_HELP)
     p_promo.add_argument("--surface", help=SURFACE_HELP)
 
+    p_unasked = sub.add_parser("unasked",
+                               help="Every close made without a card in the last days, and "
+                                    "whether it still stands", allow_abbrev=False)
+    p_unasked.add_argument("--days", type=int, default=30)
+    p_unasked.add_argument("--signal", action="append",
+                           help="only this signal's closes (repeatable)")
+
     # get
     p_get = sub.add_parser("get", help="Get a single entry", allow_abbrev=False)
     p_get.add_argument("--id", required=True)
@@ -6457,6 +6622,7 @@ def main():
         "proposals": cmd_proposals,
         "closure-report": cmd_closure_report,
         "promoted": cmd_promoted,
+        "unasked": cmd_unasked,
         "get": cmd_get,
         "list": cmd_list,
         "search": cmd_search,

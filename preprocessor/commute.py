@@ -927,6 +927,20 @@ def mark(key: str, *, by: str = "owner", now: float | None = None) -> dict:
     return update_record(fn)
 
 
+def unmark(key: str) -> bool:
+    """Take an item off the next commute (his Undo of the mark). True when
+    a mark was there."""
+    key = str(key or "").strip()
+
+    def fn(rec: dict):
+        return (rec.get("marks") or {}).pop(key, None) is not None
+    return bool(update_record(fn))
+
+
+def is_marked(key: str) -> bool:
+    return str(key or "") in (load_record().get("marks") or {})
+
+
 def settle_marks(cands: list[dict], snap: Snap) -> list[str]:
     """A mark is for his next commute: one whose item closed or is no
     longer commute work (no candidate this morning: done, now a tap, his

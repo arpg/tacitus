@@ -11,8 +11,33 @@ default) and matches.
 Owner-side and read-only on the calendars: the reads need the owner's
 tokens (Outlook through graph_client, each Google account through the
 calendar client), so a resident process gets them through the mediated
-verbs `graph_actions.py events-with` and `check-tie`. One read of the
-calendars serves every lookup for CACHE_S (every item of a pack).
+verbs `graph_actions.py events-with` and `check-tie`.
+
+How the calendars are read (window). The span is read in two parts: the
+days back (PAST_DAYS back to the time of that read, only for the last
+meeting) and the days ahead (from the end of the days back to the
+horizon). A good read of a part (every calendar read) is kept: the days
+ahead serve every lookup for CACHE_S (every item of a pack), the days
+back for BACK_S, and an older read of the days back still serves while
+the next one is read in the background. One read of a part runs at a
+time; a caller that needs it waits on that read. A turn waits
+READ_TIMEOUT_S for the days ahead. When they do not come in that time
+(slow) or their read raises (failed), the turn gets the last good read
+up to STALE_S old with its age (Window.age_s, Window.why), else a window
+that says which of the two; a date never goes without its age. The slow
+read goes on and fills the cache. The bot reads both parts at its start
+and every WARM_S after (start_warm), so a turn after a restart or a
+quiet spell finds them read.
+
+What is logged (the logger `calendar_people`: the bot's log and its
+journal): a read slower than a turn waits, with its seconds; a turn that
+stopped waiting, and what it got; a calendar not read, by kind (Outlook,
+Google) and the error's type, never an address; a read that failed as a
+whole; a calendar read again. A calendar not read on FAIL_REPEAT reads of
+the days ahead in a row goes to the status light's calendar condition
+(calendar_reads.mark): an Outlook calendar only where the calendar
+backend is Outlook, cleared by the next good read; a Google one, cleared
+by the preprocess's next good read, as the light's other notes are.
 
 Identity. An event is with a person for certain when one of its
 attendees or its organizer is one of the person's identifiers: every
@@ -49,12 +74,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -63,8 +89,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 HORIZON_DAYS = 90       # the setting calendar.days_ahead
 PAST_DAYS = 90          # how far back the last meeting is looked for
 PER_PERSON = 3          # the next meetings a lookup gives per person
-CACHE_S = 300           # one read of the calendars serves every lookup this long
-READ_TIMEOUT_S = 8.0    # a prompt waits this long for a read, then says it could not read
+CACHE_S = 300           # a read of the days ahead serves every lookup this long
+BACK_S = 6 * 3600       # a read of the days back serves this long; an older one serves while the next is read
+STALE_S = 3 * 3600      # a slow or failed read: a turn gets the last good read up to this old, with its age
+READ_TIMEOUT_S = 8.0    # a turn waits this long for the days ahead
+READ_MAX_S = 300.0      # a read still going after this long no longer holds back the next one
+WARM_S = 900            # the bot reads the calendars this often (start_warm)
+FAIL_REPEAT = 2         # a calendar not read on this many reads in a row goes to the status light
 LEAD_DAYS = 1           # a tied row is due this many days before its meeting
 LEAD_MAX = 60
 TITLE_CHARS = 120
@@ -75,6 +106,10 @@ MATCHES = ("certain", "possible")
 STATUSES = ("found", "possible", "none", "unread", "no_people")
 TIE_WHY = ("with_people", "offer_hold", "owner_named")
 OUTLOOK = "outlook"
+# The one name a window gives in `unread` when no calendar answered (a slow
+# or failed read with no good read to serve): never a calendar's own name.
+EVERY = "every calendar"
+WHY = ("slow", "failed")
 EA_HOLD_CATEGORY = "ea hold"
 _PID = re.compile(r"p_[0-9a-f]{16}")
 OUTLOOK_SELECT = ("id,subject,start,end,attendees,organizer,isAllDay,isCancelled,isOrganizer,"
@@ -86,7 +121,11 @@ GONE = "the meeting it was tied to is gone"
 
 # The calendars this process reads: None reads the owner's own, live; a
 # test puts an object with read(start, end) and get(calendar, event_id).
+# read gives (events, calendars read, calendars not read) and may add a
+# fourth item, {calendar not read: the exception}.
 SOURCE = None
+
+log = logging.getLogger("calendar_people")
 
 # One module under either name, so a test's SOURCE is the one every
 # importer reads.
@@ -193,19 +232,21 @@ class LiveCalendars:
         except Exception:
             return []
 
-    def read(self, start: datetime, end: datetime) -> tuple[list[dict], list[str], list[str]]:
-        """(events, calendars read, calendars that could not be read)."""
+    def read(self, start: datetime, end: datetime) -> tuple[list[dict], list[str], list[str], dict]:
+        """(events, calendars read, calendars that could not be read, {each
+        of those: its exception}). The caller logs the failures (window)."""
         me = _mod("institution").owner_addresses()   # never someone he meets
-        events, read, unread = [], [], []
-        try:
-            graph = _mod("graph_client")
-            params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
-                      "$select": OUTLOOK_SELECT, "$orderby": "start/dateTime", "$top": 200}
-            events += [from_graph(e, me) for e in graph.graph_get_all("/me/calendarView", params)]
-            read.append(OUTLOOK)
-        except Exception as e:
-            print(f"calendar_people: Outlook not read: {type(e).__name__}", file=sys.stderr)
-            unread.append(OUTLOOK)
+        events, read, unread, errors = [], [], [], {}
+        if _outlook_is_read():
+            try:
+                graph = _mod("graph_client")
+                params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
+                          "$select": OUTLOOK_SELECT, "$orderby": "start/dateTime", "$top": 200}
+                events += [from_graph(e, me) for e in graph.graph_get_all("/me/calendarView", params)]
+                read.append(OUTLOOK)
+            except Exception as e:
+                unread.append(OUTLOOK)
+                errors[OUTLOOK] = e
         gcal = None
         for acct in self.accounts():
             try:
@@ -225,9 +266,9 @@ class LiveCalendars:
                         break
                 read.append(acct)
             except Exception as e:
-                print(f"calendar_people: a Google calendar not read: {type(e).__name__}", file=sys.stderr)
                 unread.append(acct)
-        return events, read, unread
+                errors[acct] = e
+        return events, read, unread, errors
 
     def get(self, calendar: str, event_id: str) -> dict | None:
         """One event by id; None when the calendar says it is gone (404,
@@ -257,7 +298,7 @@ def _source():
     return SOURCE if SOURCE is not None else LiveCalendars()
 
 
-# ── one read for every lookup ────────────────────────────────────────
+# ── the reads, kept for every lookup ─────────────────────────────────
 
 @dataclass
 class Window:
@@ -266,64 +307,356 @@ class Window:
     events: list
     read: list
     unread: list
-    at: float = 0.0
+    at: float = 0.0       # time.monotonic() of the read of the days ahead it holds
+    age_s: float = 0.0    # served stale: how old that read is (0: fresh)
+    why: str = ""         # "slow" or "failed" (WHY): what the fresh read did when the turn stopped waiting
 
     def by_id(self, event_id: str) -> dict | None:
         return next((e for e in self.events if e["id"] == event_id), None)
 
 
-_CACHE: dict = {}
+@dataclass
+class _Part:
+    """One read of the days back or the days ahead. Kept only when every
+    calendar answered (no `unread`)."""
+    start: datetime
+    end: datetime
+    events: list
+    read: list
+    unread: list
+    at: float
+    began: float
+
+
+class _Read:
+    """One read of a part, running or done; a caller that needs the part
+    waits on `done`."""
+
+    def __init__(self, which: str, start: datetime, end: datetime, gen: int, inline: bool = False):
+        self.which, self.start, self.end, self.gen, self.inline = which, start, end, gen, inline
+        self.began = _mono()
+        self.done = threading.Event()
+        self.part: _Part | None = None
+        self.error: Exception | None = None
+
+    def running(self) -> bool:
+        return not self.done.is_set() and _mono() - self.began < READ_MAX_S
+
+
+_CACHE: dict = {}       # (key, "back" | "ahead") -> the last good _Part
+_READS: dict = {}       # (key, "back" | "ahead") -> the last _Read started
 _CACHE_LOCK = threading.Lock()
+_GEN = [0]              # clear_cache's count: a read started before it keeps nothing
+_FAILS: dict = {}       # calendar -> reads of the days ahead in a row that did not read it
+_NOTED: set = set()     # calendars this process put on the status light
+_CLEARED: set = set()   # calendars this process cleared from it at least once
+_SLACK = timedelta(hours=1)
+_LABEL = {"outlook": "the Outlook calendar", "google": "a Google calendar"}
+
+
+def _mono() -> float:
+    return time.monotonic()
 
 
 def clear_cache() -> None:
     with _CACHE_LOCK:
+        _GEN[0] += 1
         _CACHE.clear()
+        _READS.clear()
+        _FAILS.clear()
+        _NOTED.clear()
+        _CLEARED.clear()
 
 
-def _covers(w: Window, start: datetime, end: datetime) -> bool:
-    return w.start <= start + timedelta(hours=1) and w.end >= end - timedelta(hours=1)
+def _kind(calendar: str) -> str:
+    """outlook or google: which calendar, never the account's address."""
+    return OUTLOOK if calendar == OUTLOOK else "google"
+
+
+def _owner() -> bool:
+    try:
+        return bool(_mod("owner_trust").is_owner_process())
+    except Exception:
+        return False
+
+
+def _outlook_is_read() -> bool:
+    """Whether the lookup reads Outlook: any install whose calendar is not
+    Google. The unwired `macos` value takes the Graph client in the accounts
+    seam, so it reads Outlook too."""
+    try:
+        return _mod("accounts").configured("calendar", owner=True) != "google"
+    except Exception:
+        return True
+
+
+def _outlook_is_the_calendar() -> bool:
+    """Whether this install's calendar is Outlook (accounts.configured): an
+    Outlook calendar that is not read goes to the light only there."""
+    try:
+        return _mod("accounts").configured("calendar", owner=True) == "graph"
+    except Exception:
+        return True
+
+
+def _to_light(calendar: str, err) -> bool:
+    """A calendar not read on FAIL_REPEAT reads of the days ahead in a row,
+    in the owner's record the status light shows (calendar_reads.mark)."""
+    kind = _kind(calendar)
+    if not _owner() or (kind == OUTLOOK and not _outlook_is_the_calendar()):
+        return False
+    try:
+        _mod("calendar_reads").mark(kind, calendar, f"{type(err).__name__}: {err}" if err is not None else "")
+    except Exception as e:
+        log.warning("calendar_people: the status light's record was not written: %s", type(e).__name__)
+        return False
+    _NOTED.add(calendar)
+    return True
+
+
+def _off_light(calendar: str) -> None:
+    """An Outlook calendar read well: off the light, when this process put it
+    there or has not looked yet (a Google one the preprocess clears)."""
+    if _kind(calendar) != OUTLOOK or not _owner():
+        return
+    if calendar not in _NOTED and calendar in _CLEARED:
+        return
+    try:
+        _mod("calendar_reads").mark(OUTLOOK, calendar, None)
+    except Exception as e:
+        log.warning("calendar_people: the status light's record was not written: %s", type(e).__name__)
+        return
+    _NOTED.discard(calendar)
+    _CLEARED.add(calendar)
+
+
+def _tally(which: str, part: _Part, errors: dict) -> None:
+    """Log each calendar the read did not read (its kind and the error's
+    type, never an address) and, for the days ahead, count it toward the
+    status light; a calendar read again is logged and cleared."""
+    for cal in part.unread:
+        err = errors.get(cal)
+        etype = type(err).__name__ if err is not None else "no answer"
+        label = _LABEL[_kind(cal)]
+        if which != "ahead":
+            log.warning("calendar_people: %s was not read for the days back (%s)", label, etype)
+            continue
+        n = _FAILS[cal] = _FAILS.get(cal, 0) + 1
+        if n == 1:
+            log.warning("calendar_people: %s was not read (%s)", label, etype)
+        if n >= FAIL_REPEAT and _to_light(cal, err) and n == FAIL_REPEAT:
+            log.warning("calendar_people: %s was not read on %d reads in a row (%s): on the status light",
+                        label, n, etype)
+    if which != "ahead":
+        return
+    for cal in part.read:
+        n = _FAILS.pop(cal, 0)
+        if n:
+            log.warning("calendar_people: %s was read again after %d reads that did not read it",
+                        _LABEL[_kind(cal)], n)
+        _off_light(cal)
+
+
+def _run(job: _Read, key, src) -> None:
+    """Read one part from `src`: keep it when every calendar answered, log
+    what did not, and log a read in the background slower than a turn
+    waits."""
+    try:
+        got = src.read(job.start, job.end)
+        errors = got[3] if len(got) > 3 and isinstance(got[3], dict) else {}
+        part = _Part(job.start, job.end, list(got[0]), list(got[1]), list(got[2]), _mono(), job.began)
+        if job.gen == _GEN[0]:
+            _tally(job.which, part, errors)
+        if not part.unread:
+            with _CACHE_LOCK:
+                old = _CACHE.get((key, job.which))
+                if job.gen == _GEN[0] and (old is None or old.began <= part.began):
+                    _CACHE[(key, job.which)] = part
+        job.part = part
+        took = part.at - job.began
+        if took > READ_TIMEOUT_S and not job.inline:
+            log.warning("calendar_people: the days %s took %.1fs to read (a turn waits %.0fs)",
+                        job.which, took, READ_TIMEOUT_S)
+    except Exception as e:
+        job.error = e
+        log.warning("calendar_people: the read of the days %s failed as a whole (%s)", job.which, type(e).__name__)
+    finally:
+        job.done.set()
+
+
+def _begin(key, src, which: str, start: datetime, end: datetime, *, inline: bool) -> _Read:
+    """The read of one part: the one running when it covers the span, else
+    a new one (in the caller's thread with `inline`, else in the
+    background)."""
+    with _CACHE_LOCK:
+        job = _READS.get((key, which))
+        if not inline and job is not None and job.running() and job.start <= start + _SLACK \
+                and job.end >= end - _SLACK:
+            return job
+        if job is not None and not job.done.is_set() and not job.running():
+            log.warning("calendar_people: a read of the days %s has had no answer for %.0fs; reading again",
+                        which, _mono() - job.began)
+        job = _Read(which, start, end, _GEN[0], inline)
+        _READS[(key, which)] = job
+    if inline:
+        _run(job, key, src)
+    else:
+        threading.Thread(target=_run, args=(job, key, src), daemon=True,
+                         name=f"calendar-people-{which}").start()
+    return job
+
+
+def _union(start: datetime, end: datetime, back: _Part | None, ahead: _Part, *, age_s: float = 0.0,
+           why: str = "") -> Window:
+    """One window from the days back (None: not read) and the days ahead,
+    each event once: the copy of the later read wins where the two overlap.
+    The calendars read and not read are those of the days ahead, which every
+    status is about; the days back only add the last meeting."""
+    evs: dict = {}
+    for p in sorted((x for x in (back, ahead) if x is not None), key=lambda x: x.at):
+        for e in p.events:
+            evs[(e.get("calendar"), e.get("id"))] = e
+    return Window(min(start, ahead.start, *([back.start] if back else [])), max(end, ahead.end),
+                  list(evs.values()), list(ahead.read), list(ahead.unread), ahead.at, age_s, why)
+
+
+def _plan(key, now: datetime, days: int) -> dict:
+    """What the cache holds for a window at `now`, and what must be read."""
+    start, end = now - timedelta(days=PAST_DAYS), now + timedelta(days=days)
+    mono = _mono()
+    with _CACHE_LOCK:
+        back, ahead = _CACHE.get((key, "back")), _CACHE.get((key, "ahead"))
+        bjob = _READS.get((key, "back"))
+    back = back if back is not None and back.start <= start + _SLACK else None
+    # The days ahead start where the days back end, or a running read of
+    # them, so the two never leave a gap; with neither, at now.
+    split = min([now] + ([back.end] if back else []) +
+                ([bjob.end] if bjob is not None and bjob.running() else []))
+    ahead = ahead if ahead is not None and ahead.start <= split else None
+    return {"start": start, "end": end, "split": split, "back": back, "ahead": ahead, "mono": mono,
+            "need_back": back is None or mono - back.at >= BACK_S,
+            "fresh": ahead is not None and ahead.end >= end - _SLACK and mono - ahead.at < CACHE_S}
+
+
+def _ago(seconds: float) -> str:
+    m = int(seconds // 60)
+    return f"{m} minute{'' if m == 1 else 's'}" if m < 120 else f"{m // 60} hours"
 
 
 def window(*, days: int | None = None, now: datetime | None = None, timeout: float | None = None,
            source=None) -> Window:
     """Every event from PAST_DAYS back to `days` ahead (the setting by
-    default), read once per CACHE_S for every caller. With `timeout`, a
-    read that takes longer gives a window with every calendar unread (the
-    read goes on and fills the cache for the next caller)."""
+    default), from the parts kept for every caller (module docstring, "How
+    the calendars are read"). With no `timeout` the caller reads what is
+    not kept itself, and a read that fails as a whole raises. With
+    `timeout` (a turn), the days ahead not read in that time, or a read of
+    them that raised, give the last good read up to STALE_S old with its
+    age (`age_s`), else a window whose only calendar not read is EVERY;
+    `why` says slow or failed either way."""
     src = source if source is not None else _source()
     now = now or datetime.now(timezone.utc)
     days = horizon_days() if days is None else int(days)
-    start, end = now - timedelta(days=PAST_DAYS), now + timedelta(days=days)
     key = id(src) if source is not None or SOURCE is not None else "live"
-    mono = time.monotonic()
-    with _CACHE_LOCK:
-        hit = _CACHE.get(key)
-    if hit is not None and mono - hit.at < CACHE_S and _covers(hit, start, end):
-        return hit
-
-    def read() -> Window:
-        evs, ok, bad = src.read(start, end)
-        w = Window(start, end, list(evs), list(ok), list(bad), time.monotonic())
-        if not bad:
-            with _CACHE_LOCK:
-                _CACHE[key] = w
-        return w
+    p = _plan(key, now, days)
+    start, end = p["start"], p["end"]
     if timeout is None:
-        return read()
-    box: dict = {}
+        ahead = p["ahead"] if p["fresh"] else None
+        if ahead is None:
+            job = _begin(key, src, "ahead", p["split"], end, inline=True)
+            if job.error is not None:
+                raise job.error
+            ahead = job.part
+        back = p["back"]
+        if p["need_back"]:
+            job = _begin(key, src, "back", start, now, inline=True)
+            if job.error is not None:
+                raise job.error
+            back = job.part
+        return _union(start, end, back, ahead)
+    bjob = _begin(key, src, "back", start, now, inline=False) if p["need_back"] else None
+    if p["fresh"]:
+        return _union(start, end, p["back"], p["ahead"])
+    deadline = p["mono"] + timeout
+    ajob = _begin(key, src, "ahead", p["split"], end, inline=False)
+    ajob.done.wait(max(0.0, deadline - _mono()))
+    back = p["back"]
+    if back is None and bjob is not None:
+        # The days back are not kept at all (a cold start): what is left of
+        # the wait goes to them; without them the last meeting is unknown.
+        bjob.done.wait(max(0.0, deadline - _mono()))
+        back = bjob.part if bjob.done.is_set() else None
+    if ajob.done.is_set() and ajob.part is not None:
+        return _union(start, end, back, ajob.part)
+    why = "failed" if ajob.done.is_set() else "slow"
+    waited = _mono() - p["mono"]
+    with _CACHE_LOCK:
+        last = _CACHE.get((key, "ahead"))
+    if last is not None and last.start <= p["split"] and _mono() - last.at <= STALE_S:
+        age = _mono() - last.at
+        log.warning("calendar_people: a turn stopped waiting for the days ahead after %.1fs (%s); it has "
+                    "the read from %s ago", waited, why, _ago(age))
+        return _union(start, end, back, last, age_s=age, why=why)
+    log.warning("calendar_people: a turn stopped waiting for the days ahead after %.1fs (%s); it has no "
+                "read to give", waited, why)
+    return Window(start, end, [], [], [EVERY], 0.0, why=why)
 
-    def run():
-        try:
-            box["w"] = read()
-        except Exception as e:
-            box["e"] = e
-    t = threading.Thread(target=run, daemon=True, name="calendar-people-read")
+
+def refresh(*, days: int | None = None, now: datetime | None = None, source=None) -> list[str]:
+    """Start a read, in the background, of each part that is not fresh (the
+    days ahead older than CACHE_S, the days back older than BACK_S):
+    start_warm's tick. The parts it started."""
+    src = source if source is not None else _source()
+    now = now or datetime.now(timezone.utc)
+    days = horizon_days() if days is None else int(days)
+    key = id(src) if source is not None or SOURCE is not None else "live"
+    p = _plan(key, now, days)
+    out = []
+    if p["need_back"]:
+        _begin(key, src, "back", p["start"], now, inline=False)
+        out.append("back")
+    if not p["fresh"]:
+        _begin(key, src, "ahead", p["split"], p["end"], inline=False)
+        out.append("ahead")
+    return out
+
+
+_WARM: dict = {}
+
+
+def start_warm(*, every: float | None = None, source=None) -> bool:
+    """Read the calendars now and every WARM_S after, in a daemon thread, so
+    a turn after a restart or a quiet spell finds them read (the bot calls
+    it at its start). The owner's own calendars only in an owner process;
+    once per process. True when it started."""
+    if source is None and (SOURCE is not None or not _owner()):
+        return False
+    with _CACHE_LOCK:
+        if _WARM.get("thread") is not None and _WARM["thread"].is_alive():
+            return False
+        stop = threading.Event()
+
+        def loop():
+            while True:
+                try:
+                    refresh(source=source)
+                except Exception as e:
+                    log.warning("calendar_people: the warm-up read did not start (%s)", type(e).__name__)
+                if stop.wait(every or WARM_S):
+                    return
+        t = threading.Thread(target=loop, daemon=True, name="calendar-people-warm")
+        _WARM.update(thread=t, stop=stop)
     t.start()
-    t.join(timeout)
-    if "w" in box:
-        return box["w"]
-    return Window(start, end, [], [], ["every calendar (no answer in time)"], 0.0)
+    return True
+
+
+def stop_warm() -> None:
+    """Stop start_warm's thread (a test's)."""
+    stop = _WARM.pop("stop", None)
+    t = _WARM.pop("thread", None)
+    if stop is not None:
+        stop.set()
+    if t is not None:
+        t.join(5)
 
 
 # ── who: a person's identifiers ──────────────────────────────────────
@@ -467,7 +800,7 @@ def lookup(people: list[Who], w: Window, *, now: datetime, days: int, per_person
     else:
         status = "unread" if w.unread else "none"
     return {"status": status, "horizon_days": days, "read": list(w.read), "unread": list(w.unread),
-            "people": out}
+            "why": w.why, "age_s": w.age_s, "people": out}
 
 
 def events_with(refs, *, days: int | None = None, now: datetime | None = None, timeout: float | None = None,

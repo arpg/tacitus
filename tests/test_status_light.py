@@ -290,6 +290,21 @@ def test_an_update_that_failed_warns_and_a_hook_install_says_nothing(ctx, monkey
     assert L.src_update(ctx) == []
 
 
+def test_an_update_that_waits_for_a_package_asks_for_the_one_command(ctx, monkeypatch):
+    import update_status as us
+    monkeypatch.setattr(us, "tree_kind", lambda live: "layout")
+    monkeypatch.setattr(us, "misplaced_channel", lambda p, e: "")
+    monkeypatch.setattr(us, "doctor_row", lambda *a: (
+        "WARN", "v1.2.3 waits for Python packages: made-up>=1", "run: python3 -m pip install 'made-up>=1'"))
+    monkeypatch.setattr(us, "load_status", lambda p: {"held_back": {
+        "version": "v1.2.4", "packages": ["made-up>=1 (not installed)"], "command": "x"}})
+    [c] = L.src_update(ctx)
+    assert c.title == "An update needs a package" and "one command" in c.todo
+    assert "pip install 'made-up>=1'" in c.detail
+    monkeypatch.setattr(us, "load_status", lambda p: {"held_back": {"version": "v1.2.4", "reason": "gate"}})
+    assert L.src_update(ctx)[0].title == "An update is on hold"
+
+
 def test_drive_unconnected_offers_connect_and_names_no_address(ctx, monkeypatch):
     import resident_io
     _write(ctx.ea / "config" / "user-profile.json", {"drive_accounts": [ADDRESS]}, 0o644)
@@ -1071,8 +1086,10 @@ def test_a_calendar_that_cannot_be_read_shows_and_a_good_read_clears_it(ctx):
                                                         False, NOW - 3600)
     assert c.line == ("Tacitus cannot read your Google calendar, so the times it offers may clash "
                       "with meetings on it.")
-    assert c.todo == ("Tacitus needs you to sign in to Google again on its computer. "
-                      "If someone set Tacitus up for you, ask them.")
+    assert c.todo == "Tap Connect, and Tacitus sends you a link to sign in to Google again."
+    assert c.action == {"label": "Connect", "say": "connect Google Calendar"}
+    assert c.public()["action"] == c.action
+    assert "connect Google Calendar <account>" in c.detail
     assert "google_calendar_client.py --setup" in c.detail and "sign-in is gone" in c.detail
     for words in (c.title, c.line, c.todo, c.detail):
         assert GOOGLE_A not in words and "example.org" not in words
@@ -1091,14 +1108,29 @@ def test_two_calendars_that_cannot_be_read_are_one_condition(ctx):
     [c] = L.src_calendars(ctx)
     assert c.line.startswith("Tacitus cannot read 2 of your Google calendars,")
     assert c.todo.startswith("Nothing to do.") and "--setup" not in c.detail
+    assert c.action is None                      # no sign-in to give: no Connect
     CR.note("google", [{"account": GOOGLE_B, "error": "HTTP 403 Forbidden"}], now=NOW + 600)
     [c] = L.src_calendars(ctx)
     assert c.line.startswith("Tacitus cannot read your Google calendar,") and c.todo == L.NEEDS_A_LOOK
+    assert c.action is None
     # Another kind's accounts stay when the Google read is noted.
     CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW + 700)
     CR.note("google", [], now=NOW + 1200)
     [c] = L.src_calendars(ctx)
     assert "your Outlook calendar" in c.line and "sign in to Outlook" in c.todo
+    assert c.action is None                      # Outlook signs in on the computer only
+
+
+def test_google_and_outlook_signed_out_offer_connect_for_google_and_say_outlook(ctx):
+    import calendar_reads as CR
+    CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 401 Unauthorized"}], now=NOW)
+    CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW + 60)
+    [c] = L.src_calendars(ctx)
+    assert c.action == {"label": "Connect", "say": "connect Google Calendar"}
+    assert c.todo.startswith("Tap Connect, and Tacitus sends you a link to sign in to Google again.")
+    assert "sign in to Outlook again on its computer" in c.todo
+    for words in (c.title, c.line, c.todo):
+        assert GOOGLE_A not in words and not JARGON.search(words) and "\u2014" not in words
 
 
 def test_the_calendar_record_is_read_only_as_an_owner_file(ctx):
@@ -1142,6 +1174,57 @@ def test_no_working_hours_shows_as_its_own_warning_and_a_read_that_finds_them_cl
     assert L.src_calendars(ctx) == []
 
 
+def _mode(ctx, mode):
+    (ctx.ea / "config").mkdir(parents=True, exist_ok=True)
+    (ctx.ea / "config" / "ea-config.json").write_text(json.dumps({"profile": mode, "note": "x"}))
+
+
+@pytest.mark.parametrize("mode,shown", [("assistant", True), ("collaborator", True), ("reviewer", False)])
+def test_no_ea_managed_calendar_warns_only_on_a_mode_that_needs_it(ctx, mode, shown):
+    """No EA-Managed calendar in the scheduling preferences: the solver has
+    no hours and every answer lacks times. The light says so on assistant
+    and collaborator, with what to do, and stays silent on reviewer, where
+    the calendar is optional; setting it up clears it."""
+    import calendar_reads as CR
+    _mode(ctx, mode)
+    assert CR.note("google", [], no_ea_calendar=True, now=NOW - 3600)
+    got = L.src_calendars(ctx)
+    if not shown:
+        assert got == []
+        return
+    [c] = got
+    assert (c.id, c.level, c.push, c.since) == ("ea-calendar", "warn", False, NOW - 3600)
+    assert "docs/SETUP.md" in c.todo and "EA-Managed" in c.line
+    for words in (c.title, c.line, c.todo, c.detail):
+        assert not JARGON.search(words) and "\u2014" not in words, words
+    CR.note("google", [], no_ea_calendar=None, now=NOW)  # not known: kept
+    assert [c.id for c in L.src_calendars(ctx)] == ["ea-calendar"]
+    CR.note("google", [], no_ea_calendar=False, now=NOW + 600)
+    assert L.src_calendars(ctx) == []
+
+
+def test_the_calendar_note_reads_only_the_mode_and_an_unreadable_config_is_silent(ctx):
+    import calendar_reads as CR
+    CR.note("google", [], no_ea_calendar=True, now=NOW)
+    assert [c.id for c in L.src_calendars(ctx)] == ["ea-calendar"]  # no config: the default mode
+    (ctx.ea / "config").mkdir(parents=True)
+    (ctx.ea / "config" / "ea-config.json").write_text("{not json")
+    assert L.src_calendars(ctx) == []
+
+
+def test_no_ea_managed_calendar_never_pushes_or_posts(ctx, store):
+    import calendar_reads as CR
+    _mode(ctx, "assistant")
+    clock = Clock()
+    fe = FakeFE(store)
+    ctx.store = store
+    light = L.Light(fe, ctx=lambda: ctx, clock=clock, sources=[("calendars", L.src_calendars)])
+    CR.note("google", [], no_ea_calendar=True, now=NOW)
+    clock.t = NOW + 60
+    s = light.tick()
+    assert s["level"] == "warn" and fe.pushes == []
+
+
 def test_a_calendar_that_cannot_be_read_and_no_working_hours_are_two_conditions(ctx):
     import calendar_reads as CR
     CR.note("google", [{"account": GOOGLE_A, "error": "HTTP 503 Service Unavailable"}],
@@ -1175,3 +1258,16 @@ def test_working_hours_not_set_is_one_history_entry_and_never_pushes(ctx, store)
     s = light.tick()
     [e] = s["history"]
     assert s["level"] == "ok" and e["how"] == "fixed"
+
+
+def test_gmail_sign_in_offers_connect_and_the_tagger_warns_without_a_push(ctx):
+    sentinel(ctx, [{"check": "gmail_sign_in", "ok": False, "detail": "Gmail sign-in is GONE"},
+                   {"check": "tagger_heartbeat", "ok": False, "detail": "mail tagger STALE"}])
+    got = {c.id: c for c in L.src_sentinel(ctx)}
+    gm = got["sentinel:gmail_sign_in"]
+    assert (gm.level, gm.title, gm.push) == ("problem", "Mail sign-in needs you", True)
+    assert gm.action == {"label": "Connect", "say": "connect Gmail"}
+    assert gm.todo == "Tap Connect, and Tacitus sends you a link to sign in to Gmail again."
+    tg = got["sentinel:tagger_heartbeat"]
+    assert (tg.level, tg.title, tg.push, tg.action) == ("warn", "Mail sorting stopped", False, None)
+    assert tg.todo == "Tacitus's schedule needs a look on its computer. If someone set Tacitus up for you, ask them."

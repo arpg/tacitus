@@ -25,6 +25,7 @@ name.
 - [Cron schedule](#cron-schedule)
 - [Hardening](#hardening)
 - [Config files](#config-files)
+- [Email signature](#email-signature)
 - [Optional features](#optional-features)
 - [Advanced: your own model](#advanced-your-own-model)
 - [Docker](#docker)
@@ -356,13 +357,26 @@ else's free/busy is read (`availability.provider` `none`: the people you
 invite pick from the times offered).
 
 The sign-ins, after the Google OAuth app below (turn on the Gmail API as
-well as the Calendar API). Setup prints them with your address, and with
-`--labels` when you allowed label changes (below):
+well as the Calendar API). From the chat, with no terminal, say `connect
+Gmail you@gmail.com` and `connect Google Calendar you@gmail.com`: the bot
+posts a link for each, and you paste back the address the browser lands
+on ([Signing in from the chat](#signing-in-from-the-chat)). In a
+terminal, setup prints them with your address, and with `--labels` when
+you allowed label changes (below):
 
 ```bash
 python3 preprocessor/gmail_client.py --setup --email you@gmail.com --labels
 python3 preprocessor/google_calendar_client.py --setup
 ```
+
+A Gmail sign-in from the chat asks for no label changes unless you say so:
+`connect Gmail you@gmail.com with labels` asks for them on the same Google
+screen. Why: the tagger, the admissions filter and the list digests need
+them, and a person with no terminal has no other way to allow them. It
+asks only where the Google client may ask for them and the account has no
+Gmail sign-in yet; an account signed in without them is never widened from
+the chat (use the terminal command below). A sign-in again from the chat
+asks for them only when the account's sign-in allows them already.
 
 `python3 preprocessor/accounts.py show` prints both copies and what an
 owner process reads; `accounts.py set --mail gmail --mail-account <address>`
@@ -443,14 +457,47 @@ uses the published client. A client secret file of your own always wins.
 5. Put the accounts to read in `calendars` of
    `~/.ea/config/scheduling-preferences.json` (the setup command reads
    that file, so the config templates must exist first), then sign in
-   once per account and test:
+   once per account and test. From the chat: say `connect Google
+   Calendar <account>` for each account and follow the link ([Signing in
+   from the chat](#signing-in-from-the-chat)). In a terminal:
 
    ```bash
    python3 preprocessor/google_calendar_client.py --setup   # one browser sign-in per account in `calendars`
    python3 preprocessor/google_calendar_client.py --test    # reads each account's calendars with its token
    ```
 
-   Each account's token lands in `~/.ea/auth/google_token_<account>.json`.
+   Each account's token lands in `~/.ea/auth/google_token_<account>.json`,
+   from either sign-in.
+
+### Signing in from the chat
+
+The chat sign-in is the default; the terminal ones above stay for an
+install with no chat. Say one of these in the chat:
+
+| Say | Signs in | Asks Google for | The token |
+|---|---|---|---|
+| `connect Google Calendar <account>` | the account's Google calendars | `calendar` (`google_calendar_client.SCOPES`) | `~/.ea/auth/google_token_<account>.json` |
+| `connect Gmail <account>` | the account's Gmail | `gmail.send`, `gmail.readonly`, `gmail.compose` (`gmail_client.SCOPES`); `gmail.modify` too only when the account's sign-in allows label changes already, or when you say `connect Gmail <account> with labels` for an account with no Gmail sign-in yet | `~/.ea/auth/google_token_<account>_gmail.json` |
+| `connect Google Drive <account>` | the account's Drive, read only | `drive.readonly` | `~/.ea/auth/google_token_<account>_drive.json` |
+
+Why each step:
+
+1. **The bot posts a link.** The EA posts the same one when a read finds
+   the sign-in gone (`pending-google-signin.json`). Why: the person may
+   have no terminal, and the EA cannot sign anyone in.
+2. **Open it on any device and sign in.** Allow the access and leave each
+   box ticked. Why: Google gives only what you tick, and the client needs
+   each of its own scopes.
+3. **Paste the address the browser lands on** (a page that does not load)
+   back into the chat. Why: that address holds the one-time code. The
+   bot, an owner process, trades it for the token with the PKCE verifier
+   it kept owner-private (`preprocessor/google_signin.py`). The code
+   reaches no model and works only once.
+
+The token lands in the same file the terminal sign-in writes, owner-only;
+the mail mediator uses it on the EA's behalf, and ea-bot never reads it.
+The status light's "A calendar cannot be read" offers Connect when a
+Google calendar's sign-in is gone.
 
 ### Google Drive
 
@@ -474,7 +521,8 @@ cannot change, share or delete a file.
    and `/setup` section 4 write it. Why: setup signs each listed account
    in, and the doctor's `auth: google drive` row checks each one.
 3. **Sign each account in.** Why: the token is what lets the EA open a
-   private file. From the chat, with no terminal: say `connect Google
+   private file. From the chat, with no terminal ([Signing in from the
+   chat](#signing-in-from-the-chat)): say `connect Google
    Drive you@gmail.com`. The bot posts a link (the EA posts the same one
    when a read finds no account, through `pending-google-signin.json`);
    open it on any device, sign in, allow the read-only access, and paste
@@ -1128,9 +1176,11 @@ and the Docker image's schedule writes the same ones (docs/docker.md,
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
 # without a completed run. The same tick rotates the owner's logs
-# (preprocessor/log_rotate.py): an append log past 10 MB is copied to
-# <name>.log.1.gz and truncated in place (four copies kept), and per-run
-# logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
+# (preprocessor/log_rotate.py, "Logs" below): an append log past 10 MB is
+# copied to <name>.log.1.gz and truncated in place (four copies kept),
+# per-run logs a week old go into <agent>-<YYYYMM>.tar.gz and the
+# scheduling dumps a month old into scheduler/<YYYYMM>.tar.gz (twelve
+# months kept); a record is never rotated, and one past 50 MB is named.
 # Then it tidies old scratch files in ~/.ea/state (preprocessor/state_tidy.py,
 # "Old scratch files" below): a report until you turn it on.
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
@@ -1292,23 +1342,64 @@ travelling: `python3 preprocessor/quiet_hours.py set-travel --timezone
 Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 `until`, and `clear-travel` ends it early.
 
+### Logs
+
+Two folders hold logs: `~/.ea-private/logs`, which only your processes
+write (the crons, the bot, the mediator), and `~/.ea/logs`, which the
+assistant's own processes write. The daily persistence digest tick
+bounds them (`preprocessor/log_rotate.py`), each kind by its own rule:
+
+| Kind | Files | Bound |
+|---|---|---|
+| append log | `~/.ea-private/logs/<name>.log`: the cron lines above, `slack-bot.log`, `sentinel.log`, `graph-client.log`, `mail-tagger.log`, `ledger-sync.log`, `update.log`, `boundary-audit.log`, `*.launchd.log` and the rest | past 10 MB it is copied to `<name>.log.1.gz` and truncated in place; four copies are kept |
+| per-run log | `<agent>-YYYYMMDD-HHMMSS.log`, `<agent>-failed-attempt-*.txt`; a plugin's `plugins/<name>/YYYY-MM-DD.log` and `<name>-failed-*.txt` | a week after its run it goes into its month's archive; twelve months of archives are kept |
+| dump folder | `~/.ea-private/logs/scheduler/<YYYY-MM-DD>/`, the bot's scheduling dumps (docs/SCHEDULING.md) | a day's folder 30 days old goes into `scheduler/<YYYYMM>.tar.gz`; twelve months are kept |
+| record | `~/.ea-private/logs`: `mail-mediator.log` (the mediator's audit), `claude-cost.log`, `outbound-owner.jsonl`, `web-tools.jsonl`, `reply-check.jsonl`, `mcp.jsonl`, `state-tidy.jsonl` and every other `.jsonl`; `~/.ea/logs`: `missed-closures.log`, `closure-scrubber.log`, `open-claims-audit.jsonl`, `item-feedback.jsonl`, `fetch-url.log` | never rotated or removed |
+
+A record is a log that a measurement, a backtest or an audit reads
+whole: the closure measurements and the closure corpus read the
+missed-closure and auto-close logs, the outbound review reads the fetch
+log and the two owner-side request logs from a byte cursor that reports a
+shrink, and the reply check's report reads its record. Rotating one would
+lose that history or raise a false alarm, so its bound is a warning: past
+50 MB the daily tick names it in `persistence-digest.log` and the doctor's
+`logs: records` row warns. Nothing writes in `~/.ea/logs` to bound it:
+your tick reads only the size of each record there, and the two old
+near-miss files are the state tidy's ("Old scratch files", below).
+
+`~/.ea-private/logs/pre-move/`, on an install from before the logs moved
+to the private folder, holds the old copies; nothing writes or reads it,
+so remove it when you no longer want it.
+
 ### Old scratch files
 
 Tacitus writes scratch files in `~/.ea/state` while it works: the brief
-for each email, the body file a draft is made from, a poll's answer list.
-Nothing reads them once the step that wrote them is done, and they pile
-up. The daily persistence digest tick, after the log rotation, runs the
-tidy (`preprocessor/state_tidy.py`): a file of a class below goes into a
+for each email, the body file a draft is made from, a poll's answer list,
+and in `~/.ea/state/scratch/` every other file it makes for one step under
+a name it picks (a body text, a preview image, a helper script and its
+output, a folder for one task; CLAUDE.md, "File locations"). Nothing
+reads them once the step that wrote them is done, and they pile up. The
+daily persistence digest tick, after the log rotation, runs the tidy
+(`preprocessor/state_tidy.py`): a file of a class below goes into a
 monthly archive in `~/.ea/state/tidy-archive/` once it has not changed for
 its time, and is then removed. An archive stays six months. A name no
 class holds is never touched: documents, letters, staged files, stores,
 registries and the ledger stay where they are, and so does any folder
-Tacitus made in `state` for one piece of work.
+Tacitus made at the top of `state`. Documents belong in
+`~/.ea/docs/<project>/`, which the tidy never reads.
+
+What the tidy leaves at the top of `~/.ea/state`, it counts by kind
+(documents, images, scripts) in its daily line and its weekly report:
+older installs hold documents and one-off files there from before the
+scratch folder. It moves and removes none of them; move the ones you keep
+to `~/.ea/docs/<project>/` and delete the rest yourself.
 
 It starts in report mode: each day it writes what it would remove in
 `~/.ea-private/logs/persistence-digest.log`, and once a week it tells you
 the count (the status light's history on the web chat). Nothing is
-removed until you turn it on:
+removed until you turn it on. In the web app, Settings, Home, has the row
+"Tidy old scratch files" with Report, On and Off (the bot writes the switch
+as your process). From a terminal:
 
 ```bash
 python3 /opt/ea-system/preprocessor/state_tidy.py set apply    # report: count only; off: nothing
@@ -1330,6 +1421,7 @@ with `sudo -n -u ea-bot` and reads back only its counts.
 | `id-handles` | `state/id-handles/<run>.json` | `id_handles.save`, one table per run | `id_handles.load`, within that run only | 7 days | remove |
 | `near-miss-log` | `logs/closure-scrubber-suppressed.log` | the closure check before this release; it now writes to `~/.ea-private/logs` | nothing | 7 days unchanged | pack |
 | `near-miss-seen` | `logs/closure-scrubber-suppressed-seen.json` | the same | nothing; its keys last 30 days | 31 days unchanged | remove |
+| `scratch` | every file in `state/scratch/` and the folders below it (six levels, never through a link) | the EA (CLAUDE.md, "File locations"; `docs/ea/gmail.md`, `letters.md`, `web-reading.md`); `fetch_url.py --save-image` | the step that wrote it, once | 30 days | pack; an empty folder there unchanged for 30 days is removed |
 
 The times are long against the one read each file gets: a brief or a body
 is read in the same minute it is written, and a revision writes a new one.
@@ -1493,6 +1585,8 @@ inject the matching rules into each skill.
 the stale-thread threshold, the writing-style window.
 **`group-senders.json`**: group lists for noisy-thread detection.
 **`deadline-senders.json`**: sender domain to deadline category.
+Your email signature is not here: it is owner-private, in
+`~/.ea-private/signature.txt` (see "Email signature" below).
 **`vip_senders.txt`**: one address per line; new mail from these people
 is a priority alert (`priority_alerts.mode` in `ea-config.json`).
 **`list-digests.json`**: the mailing lists the list-digest agent triages
@@ -1673,6 +1767,43 @@ again after any change to `user-profile.json`, `ea-config.json`,
 `github.json` or `list-digests.json`. `install_overlay.py show` prints
 what the config renders now; the doctor's two `install overlay` lines
 check both copies.
+
+
+## Email signature
+
+A draft made through the mail API gets no signature from the mail app.
+With a signature set, every draft ends with it: under the draft's text and
+its closing, above the quoted thread or the forwarded messages, in the mail
+app's usual font (Aptos 12pt on Outlook, a plain sans-serif on Gmail).
+Without one, drafts stay exactly as they were.
+
+Setup asks for it after your identity; you can skip. To set or change it
+later, put the plain text in a file and run, as yourself at a terminal:
+
+```bash
+python3 preprocessor/house_style.py set-signature --file ~/signature-draft.txt
+```
+
+It checks the text and saves it as `~/.ea-private/signature.txt` (mode
+600), where only you can write; an empty file removes it. Delete your
+draft file after. `house_style.py show` prints the signature in use.
+
+- **Plain text only.** No HTML: every character shows as typed, so a
+  signature carries no link, image or formatting (your mail app may still
+  show an address in it as a link). At most 10 lines of 120 characters.
+- **No closing.** The writer picks your closing for each person ("Best,"
+  then your first name, or "Thanks,"), so the signature holds only the
+  lines under it: your full name, title, contact lines. If the text has a
+  line that is only `--`, the lines above it are taken as a closing and
+  left out.
+- **No dashes your writing rules forbid**: no em dash, no en dash, no
+  `--` inside a line (the pre-send check would stop every draft).
+- **The Edit box on a Send card** shows your text without the signature;
+  Save puts it back once.
+
+The assistant cannot change the signature: it is read only from your
+private folder, and only by the parts that run as you (docs/SECURITY.md,
+"Owner trust rules").
 
 ## Optional features
 
@@ -1868,7 +1999,17 @@ The install is the same on a Mac; these are the differences.
   Homebrew interpreter (`/opt/homebrew/bin/python3`, or
   `/usr/local/bin/python3` on Intel) for every owner-side step and for
   the overlay render as ea-bot. `ortools` has no wheel for the newest
-  CPython yet, so the venv is 3.14 at most.
+  CPython yet, so the interpreter is 3.14 at most (install.sh installs
+  `python@3.12` when the Homebrew one is newer).
+- **Python packages**: a Mac install has no venv. `install.sh` and
+  `scripts/install/setup.sh` run `pip install --break-system-packages -r
+  requirements.txt` (Homebrew's Python is marked externally managed, so pip
+  needs that flag), and the packages go into Homebrew's own
+  `site-packages`, for example `/opt/homebrew/lib/python3.12/site-packages`.
+  A `brew upgrade` of that Python to a new minor version starts a new, empty
+  `site-packages`; run `./install.sh` again and it installs the packages
+  there. pip runs with `--no-warn-script-location`, so the "not on PATH"
+  warnings about its scripts do not show: nothing here runs them by name.
 - **ea-bot's Claude Code** is its own native install at
   `/Users/ea-bot/.local/bin/claude`; ea-bot has no keychain, so its login
   is a `CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`

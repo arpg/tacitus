@@ -98,6 +98,35 @@ def test_extract_body_html_only_strips_tags():
     assert "Guests: 4" in out
 
 
+def test_extract_body_reads_a_message_that_is_one_html_part():
+    """A whole message that is one text/html part (no parts list) reads as
+    its text, converted as the multipart branch converts its HTML part."""
+    payload = {"mimeType": "text/html",
+               "body": {"data": _b64("<html><head><style>p{x:1}</style></head><body>"
+                                     "<p>Hello<br>there &amp; you</p><!-- t --></body></html>")}}
+    out = gmail_client._extract_body(payload)
+    assert out == "Hello\nthere & you", repr(out)
+    # the HTML reader is unchanged
+    assert gmail_client._extract_html(payload).startswith("<html>")
+    # a plain part still wins in a multipart message
+    both = {"mimeType": "multipart/alternative", "parts": [
+        {"mimeType": "text/plain", "body": {"data": _b64("plain words")}},
+        {"mimeType": "text/html", "body": {"data": _b64("<p>html words</p>")}}]}
+    assert gmail_client._extract_body(both) == "plain words"
+
+
+def test_get_message_of_a_one_html_part_message_has_its_body():
+    message = {"id": "mh1", "threadId": "th1", "labelIds": ["INBOX"], "payload": {
+        "mimeType": "text/html",
+        "headers": [{"name": "From", "value": "Notices <notices@example.org>"},
+                    {"name": "Subject", "value": "Your order"}],
+        "body": {"data": _b64("<div>Your order ships <b>today</b>.</div>")}}}
+    got = _with_fake_service(_FakeService(message),
+                             lambda: gmail_client.get_message("me@example.org", "mh1"))
+    assert "error" not in got, got
+    assert got["body"] == "Your order ships today.", got["body"]
+
+
 def test_extract_body_nested_multipart():
     """Airbnb notices are often multipart/mixed wrapping
     multipart/alternative. The plain part must still surface."""
@@ -584,6 +613,28 @@ def test_update_keeps_the_quote_and_the_attachments():
         "jo.ambrose4@example.com", "dX", [], "", "Third.", quote=False))
     assert _text_of(fake2.updated[-1][1]) == "Third." and res2["attachments_kept"] == 0
     assert _parsed(fake2.updated[-1][1]).get_content_type() == "text/plain"
+
+
+def test_update_keeps_the_forwarded_messages():
+    marker = gmail_client.FORWARD_MARKER
+    block = lambda n: (f"{marker}\nFrom: Sam <sam@example.org>\nDate: Mon\nSubject: Visit {n}\n"
+                       f"To: kit@example.org\n\nOriginal text {n}.\n"
+                       "On Mon, Dec 14, 2026 at 9:00 AM Sam <sam@example.org> wrote:\n> deep quote\n")
+    forwarded = block(1) + "\n" + block(2)
+    old = "FYI below.\n\n" + forwarded
+    for text in ("Second try.", "Second try.\n\n" + forwarded):
+        fake = _ThreadingService(_original_message(), existing_draft=_existing_reply(old))
+        res = _with_fake_service(fake, lambda: gmail_client.update_draft(
+            "jo.ambrose4@example.com", "dX", [], "", text))
+        assert "error" not in res
+        out = _text_of(fake.updated[-1][1])
+        assert out.strip() == ("Second try.\n\n" + forwarded).strip(), out
+        assert out.count(marker) == 2 and out.count("wrote:") == 2
+    # the revision's own text goes above them again on a second revision
+    fake = _ThreadingService(_original_message(), existing_draft=_existing_reply(old))
+    _with_fake_service(fake, lambda: gmail_client.update_draft(
+        "jo.ambrose4@example.com", "dX", [], "", "Third.", quote=False))
+    assert _text_of(fake.updated[-1][1]) == "Third."
 
 
 def test_get_draft_reports_redirects_in_the_new_text_only():

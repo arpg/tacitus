@@ -53,9 +53,22 @@ the user mid-briefing-build.
 Every closure is appended to `~/.ea/logs/closure-scrubber.log` so the
 user can spot-check what the scrubber did.
 
+A row no signal reaches gets one fact from the same sent mail: the
+owner's later messages to its people in another conversation
+(ledger.wrote_elsewhere, kept on the row as `elsewhere`). A row with a
+`conversation_id` reads the Outlook sent mail; a row with only a
+`gmail_thread_id` reads the Gmail sent mail of the Gmail signal's own
+read, its thread ids, times and recipients (_gmail_sent_as_graph). It
+closes and proposes nothing. On one mailbox over six weeks such a message answered
+the row 18 times and was followed by the owner's own reply in the row's
+thread 25 times, and no rule on the subjects, the times or the people did
+better than six in ten; whether it answered is the nightly reconcile's
+reading of both conversations (ledger_reconcile).
+
 Designed to be cheap: one regex pass per inbound plus a hash-map lookup
 per ledger entry against `sent`. The Gmail signal does one
-`search_messages` call per account, regardless of ledger size.
+`search_messages` call per account, regardless of ledger size, and the
+answered-elsewhere fact on Gmail rows reads the same call.
 """
 
 from __future__ import annotations
@@ -520,25 +533,62 @@ def _index_gmail_sent(msgs: list) -> dict[str, str]:
     return out
 
 
-def _build_gmail_sent_index(account: str, days_back: int = 60) -> dict[str, str]:
-    """For one Gmail account, return the reply index (_index_gmail_sent).
+# The headers the Gmail sent read takes beyond search_messages' own: the
+# rest of the recipients, for the answered-elsewhere fact.
+GMAIL_SENT_HEADERS = ("Cc", "Bcc")
 
-    One API call per account (Gmail query `in:sent newer_than:Nd`).
-    Returns empty dict if the account isn't configured or the API errors.
-    """
+
+def _read_gmail_sent(account: str, days_back: int = 60) -> list:
+    """One Gmail account's sent messages as gmail_client.search_messages
+    gives them (metadata: thread id, date, the To, Cc and Bcc headers), in
+    one API call (Gmail query `in:sent newer_than:Nd`). [] when the account
+    is not set up or the API errors."""
     try:
         import gmail_client  # local import: only when Gmail path is exercised
     except ImportError:
-        return {}
+        return []
     try:
         msgs = gmail_client.search_messages(
-            account, f"in:sent newer_than:{days_back}d", max_results=100
-        )
+            account, f"in:sent newer_than:{days_back}d", max_results=100,
+            extra_headers=GMAIL_SENT_HEADERS)
     except Exception:
-        return {}
-    if not isinstance(msgs, list):
-        return {}
-    return _index_gmail_sent(msgs)
+        return []
+    return msgs if isinstance(msgs, list) else []
+
+
+def _build_gmail_sent_index(account: str, days_back: int = 60) -> dict[str, str]:
+    """For one Gmail account, return the reply index (_index_gmail_sent)
+    of one read (_read_gmail_sent). Empty when the account isn't
+    configured or the API errors."""
+    return _index_gmail_sent(_read_gmail_sent(account, days_back))
+
+
+def _gmail_people(value) -> list[dict]:
+    from email.utils import getaddresses
+    return [{"emailAddress": {"address": a.strip().lower()}}
+            for _n, a in getaddresses([str(value or "")]) if "@" in a]
+
+
+def _gmail_sent_as_graph(msgs: list) -> list[dict]:
+    """Gmail sent messages (search_messages rows) in the one shape
+    ledger.wrote_elsewhere reads: conversationId (the Gmail thread id),
+    sentDateTime, and the To, Cc and Bcc recipients. Metadata only: no
+    subject and no snippet go on. A row without a thread id or a date that
+    parses is left out; a message that started its thread counts (a new
+    thread to the same people is the case itself)."""
+    out = []
+    for m in msgs or []:
+        if not isinstance(m, dict) or "error" in m or "DRAFT" in (m.get("label_ids") or []):
+            continue
+        tid = str(m.get("thread_id") or "")
+        at = _parse_rfc2822_to_iso(m.get("date") or "")
+        if not tid or not at:
+            continue
+        out.append({"conversationId": tid, "sentDateTime": at,
+                    "toRecipients": _gmail_people(m.get("to")),
+                    "ccRecipients": _gmail_people(m.get("cc")),
+                    "bccRecipients": _gmail_people(m.get("bcc"))})
+    return out
 
 
 def _parse_rfc2822_to_iso(date_str: str) -> str:
@@ -679,6 +729,33 @@ def _store_move(entry_id: str, move: dict, db_path: Path | None = None) -> bool:
     try:
         ledger_mod.patch(entry_id, meta={"move": dict(move)},
                          actor="code:closure_scrubber", verb="move", touch=False,
+                         db_path=db_path)
+        return True
+    except Exception:
+        return False
+
+
+def _elsewhere_change(entry: dict, sent: list, owner: set[str]) -> tuple[bool, dict | None]:
+    """(whether the row's `elsewhere` record changes, the new record or
+    None to drop it): the owner's later mail to the row's people in another
+    conversation (ledger.wrote_elsewhere), worked out from this run's sent
+    mail. A record about an older message, or on a row that owes no reply
+    now, goes; one that still holds stays when this run's mail cannot see
+    it (an older send the sent window no longer reaches)."""
+    new = ledger_mod.wrote_elsewhere(entry, sent, owner)
+    old = entry.get(ledger_mod.ELSEWHERE) if isinstance(entry.get(ledger_mod.ELSEWHERE), dict) else None
+    if new is None:
+        if old is None or ledger_mod.elsewhere(entry):
+            return False, None
+        return True, None
+    return (old != new), new
+
+
+def _store_elsewhere(entry_id: str, rec: dict | None, db_path: Path | None = None) -> bool:
+    """Keep the record on the row, or take it off (None)."""
+    try:
+        ledger_mod.patch(entry_id, meta={ledger_mod.ELSEWHERE: rec if rec else ledger_mod.DROP},
+                         actor="code:closure_scrubber", verb="elsewhere", touch=False,
                          db_path=db_path)
         return True
     except Exception:
@@ -1965,6 +2042,9 @@ def build_project_index(open_entries: list[dict],
     ledger.guarded_connect, so a database the guard refuses
     (ledger.UnsafeDatabase) degrades the same way, and a missing one is
     never created.
+
+    The links are the firm ones (project_store.firm_links): the intake
+    rule's guess shows a project and closes nothing.
     """
     open_ids = {e.get("id") for e in open_entries or [] if e.get("id")}
     if not open_ids:
@@ -1973,8 +2053,8 @@ def build_project_index(open_entries: list[dict],
     try:
         conn = ledger_mod.guarded_connect(path, timeout=10, read_only=True)
         try:
-            links = list(conn.execute(
-                "SELECT project_id, ledger_id FROM project_ledger"))
+            import project_store
+            links = project_store.firm_links(conn)
             people = list(conn.execute(
                 "SELECT project_id, email FROM project_people"))
         finally:
@@ -2414,19 +2494,22 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
     except Exception:
         closed_identifier_index = {}
 
-    gmail_sent_indices: dict[str, dict[str, str]] = {}
+    gmail_raw: dict[str, list] = {}
     if gmail_sent is not None:
         # Injected raw sent messages (harness / backtests): index them
         # with the same pure code the live path uses, no API.
-        gmail_sent_indices = {acct: _index_gmail_sent(msgs)
-                              for acct, msgs in gmail_sent.items()}
+        gmail_raw = dict(gmail_sent)
     elif gmail_accounts:
-        # Only build the Gmail index if any open entry has a gmail_thread_id;
-        # otherwise the API calls are wasted.
+        # Only read Gmail sent mail if any open entry has a gmail_thread_id;
+        # otherwise the API calls are wasted. One read per account gives
+        # both the reply index and the answered-elsewhere fact.
         has_gmail_entries = any(e.get("gmail_thread_id") for e in open_entries)
         if has_gmail_entries:
             for acct in gmail_accounts:
-                gmail_sent_indices[acct] = _build_gmail_sent_index(acct)
+                gmail_raw[acct] = _read_gmail_sent(acct)
+    gmail_sent_indices: dict[str, dict[str, str]] = {
+        acct: _index_gmail_sent(msgs) for acct, msgs in gmail_raw.items()}
+    gmail_sent_all = [m for msgs in gmail_raw.values() for m in _gmail_sent_as_graph(msgs)]
 
     # The gmail signal verifies candidate threads before closing (a reply
     # needs an inbound message to answer). Injected thread data when the
@@ -2459,6 +2542,11 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
     closures: list[dict] = []
     moves: dict[str, dict] = {}
     checked = 0
+    elsewhere_n = 0
+    try:
+        owner = _user_addresses()
+    except Exception:
+        owner = set()
     for entry in open_entries:
         checked += 1
         entry_id = entry.get("id") or ""
@@ -2560,6 +2648,16 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
         if entry_id in moves and not dry_run:
             _store_move(entry_id, moves[entry_id], db_path)
         if not signal:
+            # No signal for this row: the owner's later mail to its people
+            # in another conversation is kept on it as a fact (elsewhere),
+            # never as evidence that closes or proposes. A row whose thread
+            # is a Gmail thread id alone reads the Gmail sent mail.
+            mine = sent_all if (entry.get("conversation_id") or "").strip() else gmail_sent_all
+            changed, rec = _elsewhere_change(entry, mine, owner)
+            if changed:
+                elsewhere_n += 1
+                if not dry_run:
+                    _store_elsewhere(entry_id, rec, db_path)
             continue
 
         # The policy decides what the signal may do to this row: close on
@@ -2596,6 +2694,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
         "closures": closures,
         "suppressed": near_misses,
         "new_vetoes": new_vetoes,
+        "elsewhere": elsewhere_n,
         "dry_run": dry_run,
     }
 
@@ -2798,6 +2897,61 @@ def read_graph(graph, open_entries: list[dict], *,
     return out
 
 
+def read_backend(client, open_entries: list[dict], *, calendar=None,
+                 clock=time.monotonic,
+                 deadline_s: float = READ_DEADLINE_S) -> dict:
+    """The mail evidence of one live check on a client with no Graph calls
+    (a Gmail backend): the same keys and window as read_graph, read through
+    the mail contract (get_sent, get_messages) so a shared listing serves
+    them. One read each for sent mail, the inbox and the archive; a failed
+    read lands in "failed", and a read the deadline stops is never made.
+    `calendar` is the accounts seam's calendar client: one
+    get_calendar_view read over the window read_graph uses, made only when
+    an open row can use it. With no calendar client the calendar stays []
+    and no calendar signal fires."""
+    deadline = clock() + deadline_s
+    out: dict = {"sent": [], "inbox": [], "archive": [], "calendar": []}
+    failed: list[str] = []
+    calls = 0
+    stopped = ""
+    plan = [("sent", lambda: client.get_sent(days_back=MAIL_DAYS_BACK)),
+            ("inbox", lambda: client.get_messages("inbox", days_back=MAIL_DAYS_BACK)),
+            ("archive", lambda: client.get_messages("archive", days_back=MAIL_DAYS_BACK))]
+    window = calendar_window(open_entries) if calendar is not None else None
+    if window is not None:
+        plan.append(("calendar", lambda: calendar.get_calendar_view(
+            start=window[0], end=window[1])))
+    for name, read in plan:
+        if stopped:
+            failed.append(name)
+            continue
+        if clock() >= deadline:
+            stopped = f"the {deadline_s:g}-second limit passed before the {name} read"
+            failed.append(name)
+            continue
+        calls += 1
+        try:
+            out[name] = list(read() or [])[:CALENDAR_CAP if name == "calendar" else MAIL_CAP]
+        except Exception as e:
+            print(f"  WARNING: {name} read failed: {e}", file=sys.stderr)
+            failed.append(name)
+    if stopped:
+        print(f"  closure_scrubber: mail reads ended early, {stopped}; the next "
+              "run reads again", file=sys.stderr)
+    out["calls"] = calls
+    out["stopped"] = stopped
+    out["failed"] = sorted(set(failed))
+    return out
+
+
+def read_mail(client, open_entries: list[dict], calendar=None) -> dict:
+    """read_graph for a Graph client, read_backend for any other, which
+    reads the calendar through `calendar` when one is given."""
+    if hasattr(client, "graph_get"):
+        return read_graph(client, open_entries)
+    return read_backend(client, open_entries, calendar=calendar)
+
+
 # ── CLI ────────────────────────────────────────────────────────────────
 
 THREAD_FIELDS = "from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isDraft"
@@ -2882,6 +3036,20 @@ def cmd_new_ask_reply(args) -> int:
     return 0
 
 
+def _backend_calendar(mail_client):
+    """The calendar client for a mail client with no Graph calls (Gmail),
+    from the accounts seam; None for a Graph client (read_graph reads its
+    own calendar) and when the seam gives none."""
+    if hasattr(mail_client, "graph_get"):
+        return None
+    try:
+        import accounts
+        return accounts.calendar()
+    except Exception as e:
+        print(f"  WARNING: no calendar client: {type(e).__name__}", file=sys.stderr)
+        return None
+
+
 def cmd_check(args) -> int:
     """CLI entry point. Loads live state via Graph API + Gmail client and
     runs the scrubber.
@@ -2894,7 +3062,9 @@ def cmd_check(args) -> int:
         graph = None  # type: ignore
 
     open_entries = ledger_mod.get_open_entries()
-    reads: dict = read_graph(graph, open_entries) if graph is not None else {}
+    reads: dict = {}
+    if graph is not None:
+        reads = read_mail(graph, open_entries, calendar=_backend_calendar(graph))
 
     gmail_accounts = _load_user_gmail_accounts() if not args.no_gmail else []
 

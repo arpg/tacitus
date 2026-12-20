@@ -1,7 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#2c64d6"/>
-  <rect x="14" y="15" width="36" height="28" rx="8" fill="#fff"/>
-  <path d="M20 40 L18 51 L31 42 Z" fill="#fff"/>
-  <rect x="22" y="21" width="20" height="5" rx="1" fill="#2c64d6"/>
-  <rect x="29.5" y="21" width="5" height="17" rx="1" fill="#2c64d6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254">
+  <rect width="1254" height="1254" fill="#000"/>
+  <g id="eagle">
+    <path fill="#CFB87C" d="
+      M154 501 306 320 1010 236 1094 295
+      Q1107 335 1088 373
+      C1069 314 1013 318 974 335
+      C895 369 846 442 842 533
+      C833 742 632 1015 241 1062
+      C480 1009 649 844 676 686
+      C695 576 648 484 526 474
+      L818 353 Z"/>
+    <path fill="#F3F0E9" d="
+      M154 501 306 320 1010 236 1094 295 1000 260 330 350 Z
+      M526 474 818 353 621 462 Z"/>
+  </g>
 </svg>

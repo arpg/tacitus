@@ -187,5 +187,17 @@ def test_a_tool_that_never_loads_says_nothing_was_entered_not_status_unknown(tmp
     assert got["submitted"] is None and "started" not in got
 
 
+def test_the_resident_browser_tools_run_on_the_residents_venv():
+    # poll_filler and web_browser run on the resident's venv, since the
+    # system python3 lacks requests and the deployed tree has no .venv of
+    # its own.
+    import inspect
+    import mail_mediator as M
+    src = inspect.getsource(M)
+    branch = src[src.index("if tool in RESIDENT_BROWSER_TOOLS:"):src.index("# A verb that changes a draft")]
+    assert 'f"PATH={_resident_path(home)}"' in branch
+    assert "/ea-system/.venv/bin" in M._resident_path("/Users/ea-bot")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

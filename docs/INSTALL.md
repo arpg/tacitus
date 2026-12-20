@@ -35,6 +35,8 @@ Start the IT request first. Everything else fits in one sitting.
 Python 3.10 to 3.14 must be on the machine. On macOS use Homebrew's
 Python; Apple's `/usr/bin/python3` is 3.9. `install.sh` checks this and
 names the command that installs what is missing.
+[install-macos.md](install-macos.md) is the Mac path one step at a time,
+with what each step shows and what to do when it shows something else.
 
 ## 2. Choose a mode
 
@@ -171,7 +173,8 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    (SETUP.md "Google OAuth app").
 4. **Sign in to Google.** In the second terminal:
    `python3 preprocessor/google_calendar_client.py --setup` signs in each
-   Google account the EA reads.
+   Google account the EA reads. Once the chat runs, you can say
+   `connect Google Calendar <account>` there instead.
 5. **Make the EA-Managed calendar.** In Google Calendar: a secondary
    calendar named `EA-Managed` with one recurring `wh Working Hours`
    event. The solver proposes times only inside it.
@@ -339,8 +342,11 @@ signed release once nothing is running, and switches back on its own
 when the release does not come up healthy. The morning briefing says
 `Updated to vX.Y.Z` once, the doctor's `updates` row and the `version`
 chat command say what runs, and `python3 /opt/ea-system/scripts/update.py
-status` says the rest. [docs/updates.md](updates.md) is the design, and
-says how to turn updates on for an install made before them.
+status` says the rest. A release that needs a Python package the install
+lacks waits, and the doctor and the briefing name the one command that
+installs it; the next hourly run then installs the release.
+[docs/updates.md](updates.md) is the design, and says how to turn updates
+on for an install made before them.
 
 An install with no channel (no `update` key in `ea-config.json`) updates
 from its checkout. From your checkout, on `main`:
@@ -416,6 +422,7 @@ On macOS:
 crontab -e                                   # delete the "EA System" and "EA Plugin" lines
 sudo bash deploy/enable-mail-mediation.sh --rollback   # turn mail mediation off
 sudo bash deploy/macos/install-services.sh --remove   # the LaunchDaemons, the launcher, its sudoers file
+sudo tailscale serve --https=8444 --set-path /chat off   # stop publishing the web chat
 sudo rm -f /etc/sudoers.d/ea-bot             # the sudoers rule for ea-bot
 sudo rm -rf /opt/ea-system                   # the owner-owned code copy
 rm ~/.ea && sudo mv /Users/ea-bot/.ea ~/.ea && sudo chown -R "$(id -un)": ~/.ea   # keep your data

@@ -306,14 +306,12 @@ def test_the_dash_rewrite_leaves_code_spans_alone():
 
 
 def test_the_rotation_holds_the_old_session_lock_and_journals():
-    start = BOT_SRC.index("def _maybe_rotate_room_session(")
-    end = BOT_SRC.index("# ---- Verify before you assert", start)
-    body = BOT_SRC[start:end]
+    body = bot_source.block("def _maybe_rotate_room_session(", "# ---- Verify before you assert")
     assert "old_lock.acquire(blocking=False)" in body
     assert "old_lock.release()" in body
     assert "_journal_room_rotation(room, old, new, size)" in body
     assert "project_store.py" in body
-    i = BOT_SRC.index("with _room_rotate_lock(channel):\n            if not sched_lane and not session_key:")
+    i = BOT_SRC.index("with _room_rotate_lock(channel):\n        if not sched_lane and not session_key:")
     j = BOT_SRC.index("got_session_lock = session_lock.acquire(blocking=False)", i)
     assert j - i < 900
 
@@ -393,7 +391,7 @@ def test_the_graph_sign_in_command_runs_with_no_terminal(monkeypatch):
     monkeypatch.setattr(gc, "_interactive_seed", lambda *a, **k: "signed-in")
     monkeypatch.setattr(gc, "_published_seed", lambda *a, **k: "signed-in")
     monkeypatch.setattr(gc, "_SIGN_IN_REQUESTED", False)
-    with pytest.raises(RuntimeError, match="no refresh token"):
+    with pytest.raises(gc.SignInNeeded, match="No Outlook sign-in yet"):
         gc.authenticate()
     monkeypatch.setattr(gc, "_SIGN_IN_REQUESTED", True)
     assert gc.authenticate() == "signed-in"

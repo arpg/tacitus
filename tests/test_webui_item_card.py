@@ -120,6 +120,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     page.evaluate("S.reqs = null")
     ref = "reply:response-r1"
     block = opened(page, ref)
+    reads = len(stub.home_gets)
     send = drafted(page, stub, state)
     expect(page.locator(f".h-block[data-ref='{ref}'] .h-item .h-reason")).to_have_text("A card waits for your tap")
     asked = list(stub.deeper_posts)  # the reply's, asked for as it opened
@@ -137,7 +138,11 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
         wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     found = L.violations(page)
     assert not found, found
-    # Send: Working while on its way, then the card's answer, then the item leaves Home.
+    # Send: Working while on its way, then the card's answer, then the item leaves Home. Home's read after the
+    # stub's `home` event, and the redraw it brings, are in before the press: a redraw between a press's down
+    # and up would drop the click.
+    wait_for(lambda: len(stub.home_gets) > reads)
+    settled(page)
     held = []
     page.route("**/actions", lambda route: held.append(route))
     card.locator("button[data-action='approve_send']").click()

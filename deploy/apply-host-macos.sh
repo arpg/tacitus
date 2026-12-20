@@ -58,21 +58,43 @@ EA_BOT_HOME="$(mac_bot_home)"
 PRIV="$REAL_HOME/.ea-private"
 CONFIRMED="$PRIV/apply-host-confirmed.json"
 MAC_UNITS="service-account overlay bot-login web-serve services trust mediation cron"
-# The python3 your own processes use: the one install.sh chose, else
-# Homebrew's. Apple's /usr/bin/python3 is 3.9, too old for setup's code;
-# the check sits in mac_install_steps, where that code first runs.
-OWNER_PY=""
-for _py in "$REAL_HOME/.local/share/ea-system/bin/python3" /opt/homebrew/bin/python3 \
-           /usr/local/bin/python3 /usr/bin/python3; do
-  if [ -x "$_py" ]; then OWNER_PY="$_py"; break; fi
-done
+# The python3 the steps use must be one the requirements support: 3.10 to
+# 3.14 (install.sh refuses newer ones and installs python@3.12). Apple's
+# /usr/bin/python3 is 3.9, and Homebrew's unversioned python3 can be newer
+# than 3.14. So each loop takes the first candidate in that range: the
+# versioned Homebrew ones first, then the unversioned ones.
+BREW_PREFIXES="${EA_BREW_PREFIXES:-/opt/homebrew /usr/local}"
+py_supported() {
+  "$1" -I -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)' 2>/dev/null
+}
+# pick_py CANDIDATE...: the first supported one, else nothing.
+pick_py() {
+  for _py in "$@"; do
+    if [ -x "$_py" ] && py_supported "$_py"; then printf '%s' "$_py"; return 0; fi
+  done
+  return 1
+}
+brew_pythons() {
+  for _v in 3.13 3.12 3.14 3.11 3.10; do
+    for _p in $BREW_PREFIXES; do echo "$_p/opt/python@$_v/libexec/bin/python3"; done
+  done
+  for _p in $BREW_PREFIXES; do echo "$_p/bin/python3"; done
+}
+# The python3 your own processes use: the one install.sh chose, else a
+# supported Homebrew one. With none supported it stays the first python3
+# found, and the check in mac_install_steps, where setup's code first runs,
+# says what to install.
+OWNER_PY="$(pick_py "$REAL_HOME/.local/share/ea-system/bin/python3" $(brew_pythons))" || OWNER_PY=""
+if [ -z "$OWNER_PY" ]; then
+  for _py in "$REAL_HOME/.local/share/ea-system/bin/python3" $(brew_pythons) /usr/bin/python3; do
+    if [ -x "$_py" ]; then OWNER_PY="$_py"; break; fi
+  done
+fi
 OWNER_PATH="$REAL_HOME/.local/share/ea-system/bin:$REAL_HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 # ea-bot's interpreter for its two small steps (the overlay render, the
-# token check), from a system directory ea-bot cannot write.
-BOT_PY=/usr/bin/python3
-for _py in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
-  if [ -x "$_py" ]; then BOT_PY="$_py"; break; fi
-done
+# token check), from a system directory ea-bot cannot write. install.sh's
+# shim sits in your home, which ea-bot cannot read, so it is not tried here.
+BOT_PY="$(pick_py $(brew_pythons))" || BOT_PY=/usr/bin/python3
 # The privilege drop for your steps: root's own python3 (any version runs
 # it), else yours.
 DROP_PY=/usr/bin/python3
@@ -255,7 +277,7 @@ mac_run(){
         red "  waits for the hardened services ($LIVE)"
         return 1
       fi
-      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron ;;
+      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron --non-interactive ;;
   esac
 }
 
@@ -270,9 +292,9 @@ mac_install_steps(){
   # Setup's code needs Python 3.10 or newer, and Apple's python3 is 3.9. An
   # older one stops with a trace no person can read, so say it here, before
   # any install step. The audit loop after this asks nothing of it.
-  if [ -z "$OWNER_PY" ] || ! "$OWNER_PY" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-    red "The install's root steps need Python 3.10 or newer, and ${OWNER_PY:-python3} is older or missing."
-    red "Run ./install.sh first: it finds a new enough python3 and records it. Nothing was changed."
+  if [ -z "$OWNER_PY" ] || ! py_supported "$OWNER_PY"; then
+    red "The install's root steps need Python 3.10 to 3.14, and ${OWNER_PY:-python3} is older, newer or missing."
+    red "Run ./install.sh first: it finds a supported python3 and records it. Or: brew install python@3.12. Nothing was changed."
     exit 1
   fi
   read_plan

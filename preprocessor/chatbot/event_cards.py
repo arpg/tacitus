@@ -17,6 +17,7 @@ from preprocessor.chatbot.cards import _event_card, _event_delete_card, _event_u
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.send_cards import _deliver_confirmation
 from preprocessor.chatbot.send import _csv, _execute_event_create
+from preprocessor.chatbot.sched_preflight import _attendee_check_lines
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -24,15 +25,14 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "EA_DIR", "FRONTEND", "_EMAIL_IN_TEXT", "_USER_FIRST_NAME", "_attendee_check_lines",
-    "_event_span_text", "_event_time_local", "_event_time_text", "_read_calendar_event",
-    "_resident_text", "_untrusted_field", "handle_message_async",
+    "EA_DIR", "FRONTEND", "_EMAIL_IN_TEXT", "_USER_FIRST_NAME", "_event_span_text",
+    "_event_time_local", "_event_time_text", "_read_calendar_event", "_resident_text",
+    "_untrusted_field", "handle_message_async",
 )
 EA_DIR = None
 FRONTEND = None
 _EMAIL_IN_TEXT = None
 _USER_FIRST_NAME = None
-_attendee_check_lines = None
 _event_span_text = None
 _event_time_local = None
 _event_time_text = None
@@ -310,6 +310,9 @@ def _staged_button_value(base: dict, payload: dict) -> str:
     ref = _stash_button_payload(payload)
     if ref:
         return json.dumps({**base, "payload_ref": ref})
+    # The rows an invite is for stay owner-side: a button value never
+    # carries a ledger id, so its Create settles none.
+    payload = {k: v for k, v in payload.items() if k != "item_rows"}
     value = json.dumps({**base, "event": payload})
     if len(value) > _SLACK_BUTTON_VALUE_MAX:
         trimmed = {k: v for k, v in payload.items() if k != "body"}
@@ -404,7 +407,8 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                              body: str = "", online: bool = False,
                              repeat: dict | None = None, hold: bool = False,
                              optional_attendees: str = "", calendar: str = "",
-                             owner_allows: str = "", conversation_id: str = ""):
+                             owner_allows: str = "", conversation_id: str = "",
+                             ledger_ids=()):
     """Post the :lock: confirmation block for a calendar invite with buttons.
 
     `hold` marks an EA hold: created tentative and tagged "EA Hold", which
@@ -418,7 +422,12 @@ def _post_event_confirmation(channel: str, thread_ts: str,
     overlaps is a line on the card, and an invite that would give someone
     outside the institution the time of a p0 or p1 meeting or of one the
     user set up gets no card, unless the staged event carries his words
-    as `owner_allows`; the thread and the lane are told why."""
+    as `owner_allows`; the thread and the lane are told why.
+
+    The rows the invite is for (item_drafts.event_rows: the item of the
+    conversation's turn, and the staged `ledger_ids`) ride in the payload
+    kept owner-side, never in the button's value; the press that creates
+    it settles them. A hold is for no row."""
     google, ok = _staged_google_target("Create", subject, calendar, attendees,
                                        optional_attendees, channel, thread_ts)
     if not ok:
@@ -449,9 +458,31 @@ def _post_event_confirmation(channel: str, thread_ts: str,
         event_data["optional_attendees"] = optional_attendees
     if google:
         event_data["calendar"] = google
+    closing: list = []
+    if not hold:
+        try:
+            from preprocessor import item_drafts as _item_drafts
+        except ImportError:  # preprocessor/ alone on the path
+            import item_drafts as _item_drafts
+        rows = _item_drafts.event_rows(channel, thread_ts, ledger_ids)
+        if rows:
+            # The named rows whose declared deliverable is the event: the
+            # card shows each as a "Closes:" line, so the owner's press
+            # approves exactly those (_close_ledger_for_event).
+            closing = _item_drafts.closing_rows(rows.get("named") or [])
+            if closing:
+                rows = {**rows, "closes": [c["id"] for c in closing]}
+            event_data["item_rows"] = rows
 
     btn_value = _staged_button_value(
         {"thread_ts": thread_ts, "ea_channel": channel}, event_data)
+    # The rows reach the press only through the stored payload; a button
+    # value that shed them closes none, so the card names none.
+    closing = [c for c in closing if "payload_ref" in btn_value] if closing else []
+    closing_text: list = []
+    if closing:  # each row's text cut and made inert like every card field
+        from preprocessor import chat as _c
+        closing_text = [_c.card_text.inert(c["description"], 120) for c in closing]
     card = _event_card(channel, thread_ts, subject, _event_time_text(start),
                        _event_time_text(end), attendees, location,
                        _repeat_summary(repeat) if repeat else "", bool(hold), btn_value,
@@ -460,7 +491,8 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                            taken["line"], _event_attendee_warning(
                                start, end, attendees, optional_attendees)) if w),
                        calendar=google,
-                       body=_invite_body_as_sent(body, online and not google))
+                       body=_invite_body_as_sent(body, online and not google),
+                       closing=closing_text)
     return _deliver_confirmation(channel, thread_ts, card,
                                  "The Create button for this event", "event")
 

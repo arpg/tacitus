@@ -32,10 +32,12 @@ try:
     import owner_trust as _owner_trust
     import published_apps as _published
     import graph_gate_client as _gate
+    import house_style as _house_style
 except ModuleNotFoundError:  # imported as preprocessor.graph_client
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import published_apps as _published
     from preprocessor import graph_gate_client as _gate
+    from preprocessor import house_style as _house_style
 
 # -------------------------------------------------------------------
 # Configuration – edit these or override via environment variables
@@ -1017,6 +1019,31 @@ def _banner_wanted() -> bool:
 _SIGN_IN_REQUESTED = False
 
 
+_SETUP_SECTION = "docs/SETUP.md 'Microsoft Graph app registration'"
+
+
+class SignInNeeded(RuntimeError):
+    """No Outlook sign-in exists on this machine yet. The message is one
+    plain line for a person (plain_errors.py prints it with no traceback)."""
+    plain_line = True
+
+
+class SignInRefused(RuntimeError):
+    """Microsoft refused a sign-in. The message is Microsoft's own one-line
+    description and the setup section (plain_errors.py)."""
+    plain_line = True
+
+
+def plain_sign_in_errors() -> None:
+    """Make an uncaught SignInNeeded or SignInRefused end the process with its
+    one line and exit status 1; every other error keeps its traceback."""
+    try:
+        import plain_errors
+    except ModuleNotFoundError:
+        from preprocessor import plain_errors
+    plain_errors.install()
+
+
 def authenticate() -> str:
     """
     Get a valid access token. Tries in order:
@@ -1060,9 +1087,13 @@ def authenticate() -> str:
     # (e.g., subprocess launched by chat bot). Hanging here burns the
     # entire subprocess timeout (480s) and fails silently.
     if not sys.stdin.isatty() and not _SIGN_IN_REQUESTED:
+        if not accounts:
+            raise SignInNeeded(
+                "No Outlook sign-in yet. Sign in with: python3 "
+                f"preprocessor/graph_client.py ({_SETUP_SECTION})")
         raise RuntimeError(
             "Graph token expired and no refresh token available. "
-            "Run `python graph_client.py` interactively to re-authenticate, "
+            "Run `python3 preprocessor/graph_client.py` interactively to re-authenticate, "
             "or refresh the token an owner plugin's auth source supplies "
             "(docs/plugins.md)"
         )
@@ -1150,7 +1181,8 @@ def _interactive_seed(seed_scopes=None, clients=None,
             continue
         break
 
-    raise RuntimeError(f"Authentication failed: {last_error}")
+    reason = str(last_error).strip().splitlines()[0] if str(last_error).strip() else "no reason given"
+    raise SignInRefused(f"Authentication failed: {reason} ({_SETUP_SECTION})")
 
 
 # -------------------------------------------------------------------
@@ -2306,6 +2338,21 @@ def _render_reply_html(new_body: str, content_type: str = "Text") -> str:
     return "".join(parts)
 
 
+def _authored_html(new_body: str, content_type: str = "Text") -> str:
+    """The new text of a reply or forward as HTML: _render_reply_html's,
+    with the owner's signature under it when one is set (house_style.py)."""
+    styled = _house_style.outlook_html(new_body, content_type, _render_reply_html)
+    return _render_reply_html(new_body, content_type) if styled is None else styled
+
+
+def _authored_body(body: str, content_type: str = "Text") -> tuple[str, str]:
+    """(content, contentType) of a draft body with no quoted thread: as
+    given, or as HTML with the owner's signature under it when one is set
+    (house_style.py)."""
+    styled = _house_style.outlook_html(body, content_type, _render_reply_html)
+    return (body, content_type) if styled is None else (styled, "HTML")
+
+
 def _split_quoted_thread(current_body: str) -> int | None:
     """Index in `current_body` where the quoted thread begins, or None.
 
@@ -2349,7 +2396,7 @@ def _build_reply_html(new_body: str, quoted_html: str, content_type: str = "Text
     # the quoted section renders with line breaks intact.
     quoted_html = _normalize_plaintext_quoted(quoted_html)
 
-    reply_html = _render_reply_html(new_body, content_type)
+    reply_html = _authored_html(new_body, content_type)
 
     marked_reply = (
         f"<!-- EA_REPLY_START -->\n{reply_html}\n<!-- EA_REPLY_END -->"
@@ -2730,8 +2777,9 @@ def create_draft(
                 "body": {"contentType": "HTML", "content": combined},
             }
         else:
+            content, ctype = _authored_body(body, content_type)
             patch_body = {
-                "body": {"contentType": content_type, "content": body},
+                "body": {"contentType": ctype, "content": content},
             }
         if cc:
             patch_body["ccRecipients"] = [
@@ -2739,9 +2787,10 @@ def create_draft(
             ]
         return graph_patch(f"/me/messages/{_id(reply.get('id'))}", patch_body)
     else:
+        content, ctype = _authored_body(body, content_type)
         msg = {
             "subject": subject,
-            "body": {"contentType": content_type, "content": body},
+            "body": {"contentType": ctype, "content": content},
             "toRecipients": [{"emailAddress": {"address": a}} for a in to],
             "isDraft": True,
         }
@@ -2801,15 +2850,16 @@ def update_draft(message_id: str, body: str, content_type: str = "Text") -> dict
         head_end = head_m.end() if head_m else 0
         if head_end <= boundary:
             combined = (current_body[:head_end]
-                        + _render_reply_html(body, content_type)
+                        + _authored_html(body, content_type)
                         + "<br>"
                         + current_body[boundary:])
             return graph_patch(f"/me/messages/{_id(message_id)}", {
                 "body": {"contentType": "HTML", "content": combined},
             })
 
+    content, ctype = _authored_body(body, content_type)
     return graph_patch(f"/me/messages/{_id(message_id)}", {
-        "body": {"contentType": content_type, "content": body},
+        "body": {"contentType": ctype, "content": content},
     })
 
 
@@ -2858,7 +2908,8 @@ def create_forward(message_id: str, to: list[str], comment: str,
         patch_body = {"body": {"contentType": "HTML",
                                "content": _build_reply_html(comment, quoted_html, content_type)}}
     else:
-        patch_body = {"body": {"contentType": content_type, "content": comment}}
+        content, ctype = _authored_body(comment, content_type)
+        patch_body = {"body": {"contentType": ctype, "content": content}}
     patch_body["toRecipients"] = [{"emailAddress": {"address": a}} for a in to]
     if cc:
         patch_body["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc]
@@ -3742,6 +3793,7 @@ def download_attachment(message_id: str, attachment_id: str) -> bytes:
 if __name__ == "__main__":
     import argparse
 
+    plain_sign_in_errors()
     parser = argparse.ArgumentParser(
         description="Graph API authentication and diagnostics.")
     parser.add_argument(

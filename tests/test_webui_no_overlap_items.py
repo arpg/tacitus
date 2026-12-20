@@ -1,7 +1,8 @@
 """Nothing collides around an item's thread (tests/webui_layout.py, RULES),
 as tests/test_webui_no_overlap.py checks the other states: an item of each
 kind a person meets with one list on, opened in its thread on the right (on
-a phone, the whole screen), at every size of the grid, its context in view
+a phone, the whole screen), at every size of the grid by area (this file the
+windows; the _short, _phones and _keyboard files the rest), its context in view
 and its thread scrolled halfway, the list beside it scrolled halfway, and
 with the keyboard up its box. Made-up data only.
 """
@@ -75,8 +76,12 @@ def _with_items(held, kind):
     return setup
 
 
-@pytest.mark.parametrize("size", L.SIZES, ids=L.size_id)
+@pytest.mark.parametrize("size", L.AREAS["windows"], ids=L.size_id)
 def test_an_items_thread_of_each_kind_collides_with_nothing(app, size):
+    check_items(app, size)
+
+
+def check_items(app, size):
     """Each kind of item opened in its thread at this size (with the keyboard
     up, the box of a reply owed): no break of RULES with its context in view,
     its thread scrolled halfway, and the list beside it scrolled halfway."""

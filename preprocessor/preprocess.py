@@ -29,6 +29,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 # The mail and calendar clients of the configured backend (accounts.py):
 # graph_client itself for the graph backend, imported here as before.
+if __name__ == "__main__":
+    # The mail client signs in as it is built, so an install with no Outlook
+    # sign-in yet stops at graph = accounts.mail(): one plain line, not a
+    # traceback.
+    import plain_errors
+    plain_errors.install()
 import accounts
 graph = accounts.mail()
 calendar_client = accounts.calendar()
@@ -124,7 +130,9 @@ def _str_map(data, path: Path) -> dict:
 
 def load_seen_messages() -> set:
     data = _read_state_json(SEEN_MESSAGES_FILE)
-    if data is None:
+    # An empty object is the empty set: scripts/install/setup.sh seeded this
+    # file as {} on installs made before it wrote [].
+    if data is None or data == {}:
         return set()
     if not isinstance(data, list):
         raise ValueError(f"{SEEN_MESSAGES_FILE}: expected a JSON list")
@@ -782,7 +790,13 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
         if owed is not None:
             stale = owed
         score += min(stale * 2, 20)
-        if owed is not None and owed >= ask_days:
+        # He wrote to these people in another thread since their message
+        # (ledger.elsewhere): the reply may be done there, so the row is
+        # not called a reply owed and gets no ladder credit.
+        there = _ledger_mod.elsewhere(ob) if owed is not None else None
+        if there:
+            reasons.append(f"reply owed? {_ledger_mod.elsewhere_note(there, _user_zone())}")
+        elif owed is not None and owed >= ask_days:
             score += 15; reasons.append(f"reply owed for {owed}d")
         elif stale >= 5:
             reasons.append(f"open {stale}d without action")
@@ -2306,7 +2320,8 @@ def compute_merged_availability(
     # own condition, kept as it was when that calendar's read failed.
     import calendar_reads
     calendar_reads.note("google", sched_engine.calendar_fetch_errors(),
-                        no_working_hours=no_working_hours(result))
+                        no_working_hours=no_working_hours(result),
+                        no_ea_calendar=result.get("ea_managed_read", True) is None)
 
     return result.get("slots", [])
 
@@ -3732,3 +3747,15 @@ if __name__ == "__main__":
         print(f"Written to {args.output}", file=sys.stderr)
     else:
         print(json.dumps(result, indent=2))
+
+    # The project link at intake (project_intake.py): the rows this run
+    # and the lanes since the last one made get their project, as an
+    # annotation. Off outside an owner process or by its switch; it never
+    # fails the run.
+    import project_intake
+    project_intake.after_run()
+    # Then a new mail row that may belong with an open row is offered to
+    # the owner beside it (same_matter.py: an annotation and two taps on
+    # Home); off by its switch, never failing the run.
+    import same_matter
+    same_matter.after_run()

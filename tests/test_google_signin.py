@@ -208,9 +208,7 @@ import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def _block(start: str, end: str) -> str:
-    src = BOT.read_text()
-    i = src.index(start)
-    return src[i:src.index(end, i)]
+    return bot_source.block(start, end)
 
 
 class _Front:
@@ -289,3 +287,245 @@ def test_the_log_redaction_matches_every_address_the_sign_in_accepts():
     for text in (_redirect("S" * 32), "<" + _redirect("S" * 32).replace("localhost", "127.0.0.1") + ">"):
         assert G.is_redirect(text) and _re.search(pattern, text, _re.I)
     assert not _re.search(pattern, "see https://docs.google.com/x?code=1", _re.I)
+
+
+# ---------------------------------------------------------------------------
+# Google Calendar and Gmail from the chat (issue 602)
+# ---------------------------------------------------------------------------
+
+import google_calendar_client as GC  # noqa: E402
+import gmail_client as GM  # noqa: E402
+
+CAL = "https://www.googleapis.com/auth/calendar"
+MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+
+
+def _creds(scopes):
+    from google.oauth2.credentials import Credentials
+    return Credentials("made-up-access", refresh_token="made-up-refresh",
+                       token_uri="https://oauth2.googleapis.com/token",
+                       client_id="123-test.apps.googleusercontent.com",
+                       client_secret="public-test-secret", scopes=list(scopes))
+
+
+def _flow_with(monkeypatch, granted, creds_scopes):
+    """A token trade Google answers with `granted`, its credentials holding
+    `creds_scopes` (oauthlib's: the scopes asked)."""
+    asked = {}
+
+    class Flow(FakeFlow):
+        def __init__(self):
+            super().__init__(token={"scope": " ".join(granted)})
+            self.credentials = _creds(creds_scopes)
+
+    def make(scopes, **kwargs):
+        asked["scopes"] = list(scopes)
+        return Flow()
+    monkeypatch.setattr(G, "_flow", make)
+    return asked
+
+
+def _scope_of(url: str) -> list[str]:
+    return parse_qs(urlsplit(url).query)["scope"][0].split()
+
+
+def test_each_service_asks_for_what_its_client_asks_for_today():
+    assert G.SERVICES["drive"]["scopes"] == __import__("drive_client").SCOPES
+    assert G.SERVICES["calendar"]["scopes"] == GC.SCOPES
+    assert G.SERVICES["gmail"]["scopes"] == GM.SCOPES
+    assert [s for s, _k, _w in G.SERVICES["gmail"]["optional"]] == [GM.LABEL_SCOPE]
+    assert not G.SERVICES["calendar"].get("optional") and not G.SERVICES["drive"].get("optional")
+
+
+@pytest.mark.parametrize("text,found", [
+    ("connect Google Calendar you@gmail.com", ("calendar", "you@gmail.com")),
+    ("Connect my google calendar for <you@gmail.com>.", ("calendar", "you@gmail.com")),
+    ("connect Gmail you@gmail.com", ("gmail", "you@gmail.com")),
+    ("connect my google mail", ("gmail", "")),
+    ("connect Google Drive you@gmail.com", ("drive", "you@gmail.com")),
+    ("connect google calendar", ("calendar", "")),
+])
+def test_the_connect_command_names_its_service(text, found):
+    assert G.parse_connect(text) == found
+    assert G.parse_command(text) == found[1]
+
+
+@pytest.mark.parametrize("text", ["connect my calendar", "connect calendar you@gmail.com",
+                                  "connect the gmail inbox later", "disconnect gmail you@gmail.com"])
+def test_a_calendar_without_google_and_other_words_are_not_the_command(text):
+    assert G.parse_connect(text) is None
+
+
+def test_a_calendar_link_carries_the_calendar_scope_alone(signin):
+    out = G.start("you@gmail.com", "calendar")
+    assert _scope_of(out["url"]) == [CAL] and out["scopes"] == [CAL]
+    record = json.loads((signin["dir"] / f"{out['state']}.json").read_text())
+    assert record["service"] == "calendar" and record["scopes"] == [CAL]
+    text = G.link_text(out)
+    assert "Connect Google Calendar for you@gmail.com" in text and "without your button" in text
+
+
+def test_a_first_gmail_link_never_asks_for_label_changes(signin):
+    out = G.start("you@gmail.com", "gmail")
+    assert _scope_of(out["url"]) == GM.SCOPES and MODIFY not in out["url"]
+    assert "labels" not in G.link_text(out)
+
+
+def test_a_gmail_token_that_allows_label_changes_asks_for_them_again(signin, monkeypatch):
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: acct == "you@gmail.com")
+    out = G.start("you@gmail.com", "gmail")
+    assert _scope_of(out["url"]) == GM.SCOPES + [MODIFY]
+    assert GM.labels_why() in G.link_text(out)
+    assert _scope_of(G.start("other@gmail.com", "gmail")["url"]) == GM.SCOPES
+
+
+def test_a_finished_calendar_sign_in_writes_the_file_the_calendar_client_reads(signin, monkeypatch):
+    monkeypatch.setitem(G.SERVICES["calendar"], "save", G._save_calendar)
+    monkeypatch.setitem(G.SERVICES["calendar"], "check", lambda creds: ("you@gmail.com", ""))
+    out = G.start("you@gmail.com", "calendar")
+    asked = _flow_with(monkeypatch, [CAL], [CAL])
+    res = G.finish(_redirect(out["state"]))
+    assert res["status"] == "ok" and asked["scopes"] == [CAL]
+    assert "Google Calendar is connected for you@gmail.com." in res["text"]
+    loaded = GC._load_token(GC._token_path("you@gmail.com"))
+    assert loaded.refresh_token == "made-up-refresh" and loaded.scopes == GC.SCOPES
+
+
+def test_a_finished_gmail_sign_in_writes_the_file_the_gmail_client_reads(signin, monkeypatch):
+    monkeypatch.setitem(G.SERVICES["gmail"], "save", G._save_gmail)
+    monkeypatch.setitem(G.SERVICES["gmail"], "check", lambda creds: ("you@gmail.com", ""))
+    out = G.start("you@gmail.com", "gmail")
+    _flow_with(monkeypatch, GM.SCOPES, GM.SCOPES)
+    res = G.finish(_redirect(out["state"]))
+    assert res["status"] == "ok" and "Gmail is connected for you@gmail.com." in res["text"]
+    loaded = GM._load_token(GM._token_path("you@gmail.com"))
+    assert loaded.scopes == GM.SCOPES and GM.has_label_scope("you@gmail.com") is False
+
+
+def test_label_changes_left_unticked_save_the_rest_and_say_so(signin, monkeypatch):
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: True)
+    monkeypatch.setitem(G.SERVICES["gmail"], "save", G._save_gmail)
+    monkeypatch.setitem(G.SERVICES["gmail"], "check", lambda creds: ("you@gmail.com", ""))
+    out = G.start("you@gmail.com", "gmail")
+    asked = _flow_with(monkeypatch, GM.SCOPES, GM.SCOPES + [MODIFY])
+    res = G.finish(_redirect(out["state"]))
+    assert asked["scopes"] == GM.SCOPES + [MODIFY]
+    assert res["status"] == "ok" and "left label changes off" in res["text"]
+    saved = json.loads(GM._token_path("you@gmail.com").read_text())
+    assert saved["scopes"] == GM.SCOPES
+
+
+def test_a_gmail_sign_in_without_drafting_is_refused_and_saves_nothing(signin, monkeypatch):
+    saved = {}
+    monkeypatch.setitem(G.SERVICES["gmail"], "save", lambda acct, creds: saved.setdefault(acct, creds))
+    out = G.start("you@gmail.com", "gmail")
+    _flow_with(monkeypatch, [GM.SCOPES[0]], GM.SCOPES)
+    res = G.finish(_redirect(out["state"]))
+    assert res["status"] == "error" and "Leave each Gmail box ticked" in res["text"] and not saved
+    assert "connect Gmail you@gmail.com" in res["text"]
+
+
+def test_a_calendar_api_that_is_off_gives_its_enable_link(signin, monkeypatch):
+    class Off(Exception):
+        resp = type("R", (), {"status": 403})()
+        content = (b'{"error": {"message": "Google Calendar API has not been used in project 123 '
+                   b'before or it is disabled. Enable it by visiting https://console.developers.'
+                   b'google.com/apis/api/calendar-json.googleapis.com/overview?project=123"}}')
+
+    def boom():
+        raise Off()
+    assert G._named("calendar-json.googleapis.com", boom) == (
+        "", "https://console.developers.google.com/apis/api/calendar-json.googleapis.com/overview?project=123")
+    assert G._named("gmail.googleapis.com", lambda: "You@Gmail.com") == ("you@gmail.com", "")
+    with pytest.raises(RuntimeError):
+        G._named("gmail.googleapis.com", lambda: (_ for _ in ()).throw(RuntimeError("other")))
+
+
+def test_a_record_cannot_widen_what_its_service_asks_for(signin):
+    spec = G.SERVICES["gmail"]
+    assert G._record_scopes({"scopes": GM.SCOPES + [MODIFY, CAL]}, spec) == GM.SCOPES + [MODIFY]
+    assert G._record_scopes({"scopes": [MODIFY]}, spec) == GM.SCOPES
+    assert G._record_scopes({}, G.SERVICES["drive"]) == G.SERVICES["drive"]["scopes"]
+
+
+def test_the_bot_posts_a_calendar_or_gmail_link_for_its_command(bot):
+    ns = bot["ns"]
+    assert ns["_handle_google_signin"]("c", "t", "m", "connect Google Calendar you@gmail.com")
+    assert "Connect Google Calendar for you@gmail.com" in bot["posts"][-1][2]
+    assert _scope_of(bot["posts"][-1][2].split("sign in as you@gmail.com: ")[1].split()[0]) == [CAL]
+    assert ns["_handle_google_signin"]("c", "t", "m", "connect gmail")
+    assert "`connect Gmail you@gmail.com`" in bot["posts"][-1][2]
+    ns["_google_signin_action"]("c", "t", {"account": "you@gmail.com", "service": "gmail"})
+    assert "Connect Gmail for you@gmail.com" in bot["posts"][-1][2]
+
+
+def test_the_status_light_connect_words_ask_the_bot_for_a_calendar_link(bot):
+    import status_light
+    assert status_light._unread_calendars([{"kind": "google", "since": 1.0, "last": 2.0,
+                                            "reason": "sign-in"}])[0].action["say"] == \
+        "connect Google Calendar"
+    assert bot["ns"]["_handle_google_signin"]("c", "t", "m", "connect Google Calendar")
+    assert "Which Google account" in bot["posts"][-1][2]
+
+
+def _labels_offered(monkeypatch, offered=True):
+    """Labels may be asked for, and the account has no Gmail token yet."""
+    monkeypatch.setattr(G._published, "gmail_labels_offered", lambda secret_file: offered)
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: None)
+
+
+def test_the_connect_command_knows_with_labels_for_gmail_only():
+    assert G.parse_connect("connect Gmail you@gmail.com with labels") == ("gmail", "you@gmail.com")
+    assert G.wants_labels("connect Gmail you@gmail.com with labels")
+    assert G.wants_labels("connect gmail you@gmail.com and label changes.")
+    assert not G.wants_labels("connect Gmail you@gmail.com")
+    assert not G.wants_labels("connect Gmail with you@gmail.com")
+    assert not G.wants_labels("connect Google Drive you@gmail.com with labels")
+    assert G.parse_connect("connect Google Drive you@gmail.com with labels") == ("drive", "you@gmail.com")
+
+
+def test_a_first_gmail_link_with_labels_asks_for_them_on_the_persons_word(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    out = G.start("you@gmail.com", "gmail", labels=True)
+    assert _scope_of(out["url"]) == GM.SCOPES + [MODIFY]
+    assert GM.labels_why() in G.link_text(out)
+    assert _scope_of(G.start("you@gmail.com", "gmail")["url"]) == GM.SCOPES  # a plain one never asks
+
+
+def test_a_link_with_labels_is_refused_where_the_client_may_not_ask_for_them(signin, monkeypatch):
+    _labels_offered(monkeypatch, offered=False)
+    with pytest.raises(G.SigninError) as e:
+        G.start("you@gmail.com", "gmail", labels=True)
+    assert "gmail_client.py setup --email you@gmail.com --labels" in e.value.text
+    assert not list(signin["dir"].glob("*.json"))
+
+
+def test_a_link_with_labels_never_widens_an_existing_gmail_token(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: False)
+    with pytest.raises(G.SigninError) as e:
+        G.start("you@gmail.com", "gmail", labels=True)
+    assert "never widens" in e.value.text
+    monkeypatch.setattr(GM, "has_label_scope", lambda acct: True)
+    assert _scope_of(G.start("you@gmail.com", "gmail", labels=True)["url"]) == GM.SCOPES + [MODIFY]
+
+
+def test_labels_are_for_gmail_only(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    with pytest.raises(G.SigninError):
+        G.start("you@gmail.com", "drive", labels=True)
+
+
+def test_a_finished_gmail_sign_in_with_labels_keeps_the_scope_and_a_plain_one_says_how(signin, monkeypatch):
+    _labels_offered(monkeypatch)
+    monkeypatch.setitem(G.SERVICES["gmail"], "save", lambda acct, creds: None)
+    monkeypatch.setitem(G.SERVICES["gmail"], "check", lambda creds: ("you@gmail.com", ""))
+    out = G.start("you@gmail.com", "gmail", labels=True)
+    plain = G.start("you@gmail.com", "gmail")
+    asked = _flow_with(monkeypatch, GM.SCOPES + [MODIFY], GM.SCOPES + [MODIFY])
+    res = G.finish(_redirect(out["state"]))
+    assert res["status"] == "ok" and asked["scopes"] == GM.SCOPES + [MODIFY]
+    assert "with labels" not in res["text"]
+    _flow_with(monkeypatch, GM.SCOPES, GM.SCOPES)
+    res = G.finish(_redirect(plain["state"]))
+    assert "`connect Gmail you@gmail.com with labels`" in res["text"]

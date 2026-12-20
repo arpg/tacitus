@@ -235,6 +235,18 @@ def test_the_usage_command_reports_codex_windows():
     assert tu.REPORTS == {"codex": tu.codex_report}
 
 
+def test_a_footer_with_no_label_opens_with_the_assistants_name():
+    import brand
+    real = brand.assistant
+    brand.assistant = lambda: "Atlas"
+    try:
+        footer = tu.turn_footer("codex", 9.0, now=NOW, codex_reader=lambda: {"error": "none"})
+    finally:
+        brand.assistant = real
+    assert footer == "\n\n---\n_Atlas: 9s_"
+    assert "EA" not in footer
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

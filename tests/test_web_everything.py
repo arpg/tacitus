@@ -74,6 +74,35 @@ def test_everything_holds_every_conversation_and_scheduling_only_where_it_waits(
     assert ("r4",) in [(r["channel"],) for r in s.everything()["threads"]]
 
 
+def test_scheduling_rows_and_the_needs_list_count_what_waits_on_the_owner(tmp_path):
+    """One rule (activity.waits_on_you): a needs_you thread on the stale
+    shelf is not a Scheduling row on Everything, and /api/needs lists the
+    same threads Active now lists as waiting on the owner by state."""
+    from botcore.chat import activity as act
+    fe = _fe(tmp_path)
+    s, now = fe.store, time.time()
+    fresh = _say(s, "sched", "Which time works?", now - 3600, author="bot")
+    old = _say(s, "sched", "An older question.", now - 9 * DAY, author="bot")
+    other = _say(s, "main", "A question for you.", now - 2 * 3600, author="bot")
+    stale_main = _say(s, "main", "A week-old question.", now - 9 * DAY, author="bot")
+    side = _say(s, "r1", "The other side picks.", now - 5000, author="bot")
+    for ch, m in (("sched", fresh), ("sched", old), ("main", other), ("main", stale_main)):
+        s.set_thread_state(ch, m["thread_key"], "needs_you", "rule", "A question waits.", judged_seq=m["seq"])
+    s.set_thread_state("r1", side["thread_key"], "waiting", "rule", "The other side picks.", judged_seq=side["seq"])
+    s.mark_stale(now - 7 * DAY)
+    assert {r["thread_key"]: r["stale"] for r in s.needs()} == {
+        fresh["thread_key"]: False, old["thread_key"]: True, other["thread_key"]: False,
+        stale_main["thread_key"]: True, side["thread_key"]: False}
+    out = s.everything()
+    sched_rows = {r["thread_key"] for r in out["threads"] if r["channel"] == "sched"}
+    assert sched_rows == {fresh["thread_key"]}                        # the stale one is off Everything
+    waits = {(r["channel"], r["thread_key"]) for r in out["threads"]
+             if act.waits_on_you(live_card=bool(r["waiting"]), state=r["state"], stale=bool(r["stale"]))}
+    listed = {(r["channel"], r["thread_key"]) for r in s.needs(waits_on_you=True)}
+    assert listed == waits and len(listed) == 2                       # the count equals the rows it points to
+    assert (("main", stale_main["thread_key"]) not in listed) and (("r1", side["thread_key"]) not in listed)
+
+
 def test_everything_pages_in_a_channel_s_order(tmp_path):
     fe = _fe(tmp_path)
     s, now = fe.store, time.time()
@@ -105,6 +134,58 @@ def test_active_now_holds_what_waits_and_what_the_order_buries(tmp_path):
     _say(s, "main", "Also long ago.", now - 29 * DAY, key=stale_reply["thread_key"], author="bot")
     active = [(r["channel"], r["thread_key"]) for r in s.everything()["active"]]
     assert active == [("r1", hour["thread_key"]), ("r1", old["thread_key"])]  # what waits first, then what a reply woke
+
+
+def _keys(s):
+    return {(r["channel"], r["thread_key"]) for r in s.everything()["active"]}
+
+
+def _old(s, ch, text, reply, state=None, by="bot", kind="message", now=None):
+    """A thread begun two days ago with one reply an hour ago."""
+    now = now or time.time()
+    top = _say(s, ch, text, now - 2 * DAY)
+    got = s.add_message(ch, mid=None, thread_key=top["thread_key"], author=by, kind=kind, text=reply,
+                        posted_at=now - 3600)
+    if state:
+        s.set_thread_state(ch, top["thread_key"], state, "rule", "", judged_seq=got["seq"])
+    return (ch, top["thread_key"])
+
+
+def test_a_finished_thread_with_a_recent_message_is_not_active(tmp_path):
+    """The owner's own act or an answered card's line last, or a done state,
+    settles a thread: a recent message in it does not list it."""
+    s = _fe(tmp_path).store
+    done = _old(s, "r1", "Send the form.", ":white_check_mark: Sent.", state="done", kind="status")
+    answered = _old(s, "r1", "Approve the quote.", ":white_check_mark: Sent.", kind="status")
+    owner_last = _old(s, "r1", "Plan the trip.", "Thanks, that settles it.", by="owner")
+    closed = _old(s, "r1", "Order the part.", "The part is ordered.", state="done")
+    assert not _keys(s) & {done, answered, owner_last, closed}
+
+
+def test_a_needs_you_thread_an_open_one_the_assistant_answered_last_and_a_running_turn_are_active(tmp_path):
+    s = _fe(tmp_path).store
+    needs = _old(s, "r1", "Pick a date.", "Which date?", state="needs_you")
+    open_ = _old(s, "r1", "Collect the readings.", "One buoy is silent.")
+    running = _old(s, "r1", "Write the summary.", "Working on it.", state="working")
+    assert {needs, open_, running} <= _keys(s)
+
+
+def test_a_stale_needs_you_thread_that_is_settled_is_not_active(tmp_path):
+    s = _fe(tmp_path).store
+    top = _say(s, "r1", "Old question.", time.time() - 20 * DAY)
+    s.set_thread_state("r1", top["thread_key"], "needs_you", "model", "", judged_seq=top["seq"])
+    assert s.thread_state("r1", top["thread_key"])["stale"] == 1
+    assert ("r1", top["thread_key"]) not in _keys(s)
+
+
+def test_the_rule_is_the_one_in_activity_and_its_status_line_carries_the_outcome(tmp_path):
+    from botcore.chat import activity
+    s = _fe(tmp_path).store
+    ans = _old(s, "r1", "Approve it.", ":white_check_mark: Sent.", kind="status")
+    row = next(j for j in s.threads("r1", 50) if j["thread_key"] == ans[1])
+    assert row["last"]["outcome"] == "acted"
+    assert not activity.is_active(live_card=False, state="none", stale=False, replies=1, last_author="bot",
+                                  last_kind="status", last_outcome="acted", moved_at=1e9, began_at=1e9 - 2 * DAY, now=1e9 + 60)
 
 
 def test_the_route_answers_the_list_with_the_health_room_left_out_even_in_debug_mode(tmp_path):

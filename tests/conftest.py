@@ -140,9 +140,35 @@ def pytest_sessionstart(session):
     _tmp_retention.prune()
 
 
+# The modules that read the role vocabulary once, on import. One pytest
+# process imports every test file before it runs a test, so the first file
+# to import them would fix the words every later file sees. Each test file
+# gets them fresh, from a fresh EA tree, as it is collected: a file that
+# wants the academic words says so (tests/academic_vocabulary.py) before its
+# imports and gets them whatever file came before.
+VOCABULARY_READERS = ("role_vocabulary", "mail_tagger", "mail_privacy", "mail_tuning",
+                      "project_store", "preprocess", "plugin_manifest",
+                      "closure_scrubber")
+
+
+def pytest_collectstart(collector):
+    if not isinstance(collector, pytest.Module):
+        return
+    for name in VOCABULARY_READERS:
+        _sys.modules.pop(name, None)
+    os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
+    os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
+    _retention.mark_in_use(os.environ["EA_DIR"])
+
+
+_READERS_BY_FILE: dict[str, dict] = {}
+
+
 def pytest_collectreport(report):
     if report.nodeid.endswith(".py"):
         _EA_DIR_BY_FILE[report.nodeid] = os.environ.get("EA_DIR")
+        _READERS_BY_FILE[report.nodeid] = {n: _sys.modules[n] for n in VOCABULARY_READERS
+                                           if n in _sys.modules}
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -151,7 +177,17 @@ def _file_ea_dir(request):
     before = os.environ.get("EA_DIR")
     if want is not None:
         os.environ["EA_DIR"] = want
+    # The readers this file imported are the ones a lazy `import` inside the
+    # code under test finds while its tests run.
+    mine = _READERS_BY_FILE.get(request.node.nodeid) or {}
+    kept = {n: _sys.modules.get(n) for n in VOCABULARY_READERS}
+    _sys.modules.update(mine)
     yield
+    for n, m in kept.items():
+        if m is None:
+            _sys.modules.pop(n, None)
+        else:
+            _sys.modules[n] = m
     if before is None:
         os.environ.pop("EA_DIR", None)
     else:
@@ -215,6 +251,19 @@ def _no_real_draft_journal(tmp_path, monkeypatch):
             real = True
         if real:
             monkeypatch.setattr(mod, "JOURNAL", tmp_path / "draft-events.jsonl")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _missed_closure_log_per_test(tmp_path, monkeypatch):
+    """log_missed_closure fixes LOG_PATH on its first import, which can fall
+    in any test file: a later file's tests then append to that file's log.
+    Every test writes the log under its own tmp_path."""
+    import log_missed_closure  # noqa: F401  (loaded, so the path below is set)
+    for name in ("log_missed_closure", "preprocessor.log_missed_closure"):
+        mod = _sys.modules.get(name)
+        if mod is not None:
+            monkeypatch.setattr(mod, "LOG_PATH", tmp_path / "missed-closures.log")
     yield
 
 
@@ -288,6 +337,24 @@ def _no_host_mediator_in_prompts(monkeypatch):
         if mod is not None and hasattr(mod, "_mediated"):
             monkeypatch.setattr(mod, "_mediated", lambda: False)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _sentinel_constants_stay_with_their_test():
+    """A test file may point sentinel's path constants at its own temporary
+    tree by plain assignment (STATE_FILE, EA_DIR, the log paths). Every
+    upper-case name the module holds is put back after each test, so the
+    next file reads the module as it was imported."""
+    mods = [m for m in (_sys.modules.get("sentinel"), _sys.modules.get("preprocessor.sentinel"))
+            if m is not None]
+    before = [(m, {k: v for k, v in vars(m).items() if k.isupper()}) for m in mods]
+    yield
+    for m, saved in before:
+        for k in [k for k in vars(m) if k.isupper() and k not in saved]:
+            delattr(m, k)
+        for k, v in saved.items():
+            if vars(m).get(k, v) is not v or k not in vars(m):
+                setattr(m, k, v)
 
 
 @pytest.fixture(autouse=True)

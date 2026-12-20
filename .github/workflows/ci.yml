@@ -9,13 +9,12 @@
 #                       wall legs have no browser and skip them, so without
 #                       this a browser failure showed first on main
 #   browser-stress      the same files once under stress (tests/webui_stress.py:
-#                       late, out-of-order answers and a slowed CPU), on a full
-#                       run: a test that reads the page too early, or a page
-#                       that draws a late answer over a new one, fails here
+#                       late, out-of-order answers and a slowed CPU), on every
+#                       pull request: a test that reads the page too early, or
+#                       a page that draws a late answer over a new one, fails here
 #   wall                tier 1: the unit wall with no accounts, on
-#                       ubuntu-22.04 (Python 3.10, the floor), ubuntu-latest
-#                       and macos-latest (a macOS minute costs ten Linux
-#                       minutes on a private repo)
+#                       ubuntu-latest (every pull request), ubuntu-22.04
+#                       (Python 3.10, the floor) and macos-latest (a full run)
 #   wall-shifted        the wall's files with every clock 40 days on
 #                       (run_wall.py --shift), on ubuntu-latest
 #   wall-docker         the wall in the image, with the two-user layout
@@ -24,16 +23,28 @@
 #                       with no accounts (tests/install/smoke.sh)
 #   install-smoke-macos tier 2 on macOS, and bootstrap-macos: tags and
 #                       Run workflow only
+#   install-check-linux the install and first run on a fresh runner with no
+#   install-check-macos accounts, the harness's own steps
+#                       (scripts/dev/vm_install_check.py --ci, the rows of
+#                       docs/dev/vm-install-check.md): the root step in plan
+#                       mode and in full, a second root step that changes
+#                       nothing, and a first briefing that stops at the
+#                       first account it needs. Same condition as the other
+#                       full-run jobs, so macOS (ten Linux minutes per
+#                       minute) runs on a push to main, a full-ci pull
+#                       request and Run workflow, never on a plain pull request
 #
 # Every push to main and every tag runs the full tiers (the repository is
-# public, so standard runners cost nothing). A pull request runs the lint
-# and the browser tests, and the tiers only on a full run:
+# public, so standard runners cost nothing). A pull request runs the lint,
+# the browser tests, the ubuntu-latest wall and the stress run, and the
+# other tiers only on a full run:
 #   - a pull request with the `full-ci` label (adding the label starts the
 #     run, through full-ci-label.yml);
 #   - Actions > CI > Run workflow on a branch.
-# Without a full run the wall legs start, skip every step and report, so
-# the checks branch protection requires still arrive; the other jobs
-# report skipped, which counts as passed. A draft runs nothing, and a new
+# Without a full run the ubuntu-22.04 and macOS legs start, skip every
+# step and report, so the checks branch protection requires still arrive;
+# the other jobs report skipped, which counts as passed. The wall and the
+# stress run need no secrets, so a fork's pull request runs them too. A draft runs nothing, and a new
 # push cancels the pull request's run in progress. A first pull request
 # from a fork waits for a maintainer to approve its workflow run.
 #
@@ -154,8 +165,8 @@ jobs:
 
   browser-stress:
     # One seeded pass of every browser file under stress, each run's seed
-    # its own (the run number), four at a time.
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    # its own (the run number), four at a time. Every non-draft pull request.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -187,15 +198,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every leg is in the matrix; a pull request without full-ci reports without testing.
+        # Every leg is in the matrix; on a pull request without full-ci only
+        # ubuntu-latest tests and the others report without testing.
         os: ${{ fromJSON('["ubuntu-22.04", "ubuntu-latest", "macos-latest"]') }}
-    # Without a full run every leg runs on a Linux runner and skips every
-    # step, so its required check still reports (a leg left out of the
-    # matrix would never report, and a skipped matrix job reports under
-    # an unexpanded name).
-    runs-on: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && matrix.os || 'ubuntu-latest' }}
+    # Without a full run every leg but ubuntu-latest runs on a Linux runner
+    # and skips every step, so its required check still reports (a leg left
+    # out of the matrix would never report, and a skipped matrix job reports
+    # under an unexpanded name).
+    runs-on: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest') && matrix.os || 'ubuntu-latest' }}
     env:
-      LEG_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' }}
+      LEG_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: env.LEG_TESTS == 'true'
@@ -355,11 +367,80 @@ jobs:
           EA_SMOKE_PYTHON: /opt/homebrew/opt/python@3.12/libexec/bin/python3
         run: bash tests/install/smoke.sh
 
+  install-check-linux:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Plain directories, as on a new machine
+        # The runner image makes /opt world-writable and gives /opt and /home
+        # a default ACL that names the runner user; every new directory
+        # there inherits it, so the boundary audit rightly finds the
+        # services' tree open. A new machine has neither.
+        run: |
+          sudo setfacl -b /opt && sudo chmod 755 /opt
+          sudo setfacl -k /home
+
+      - name: Install check, assistant mode, no accounts
+        # The runner is a disposable machine, so the harness runs its own
+        # steps on it, the root step included. Its verdict is the job's.
+        run: python3 scripts/dev/vm_install_check.py --ci --out vm-reports
+
+      - name: Report
+        if: always()
+        run: |
+          for f in vm-reports/*.md; do [ -e "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true
+
+      - name: Where the boundary stands, after a failure
+        if: failure() && runner.os == 'Linux'
+        run: |
+          ls -ld /opt /opt/ea-system /home/ea-bot /home/ea-bot/ea-system 2>&1 || true
+          getfacl -p /opt /home/ea-bot /home/ea-bot/ea-system 2>&1 | head -40 || true
+          id ea-bot 2>&1 || true
+          ls -la /opt/ea-system.releases/ /opt/ea-system.releases/*/ 2>&1 | head -30 || true
+          getfacl -p /opt/ea-system.releases /opt/ea-system.releases/* 2>&1 | head -40 || true
+          sudo -n -u ea-bot find /opt/ea-system/ -maxdepth 0 -writable 2>&1 | head || true
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-check-linux
+          path: vm-reports
+          if-no-files-found: ignore
+
+  install-check-macos:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install check, assistant mode, no accounts
+        # The runner is a disposable machine, so the harness runs its own
+        # steps on it, the root step included. Its verdict is the job's.
+        run: python3 scripts/dev/vm_install_check.py --ci --out vm-reports
+
+      - name: Report
+        if: always()
+        run: |
+          for f in vm-reports/*.md; do [ -e "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-check-macos
+          path: vm-reports
+          if-no-files-found: ignore
+
   ci:
     # The one check branch protection requires. always() keeps it running
     # when a job it needs was skipped; the step reads each result.
     if: always()
-    needs: [lint-and-validate, browser, browser-stress, wall, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos]
+    needs: [lint-and-validate, browser, browser-stress, wall, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

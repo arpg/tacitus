@@ -532,6 +532,13 @@ class by_name:
         return False
 
 
+def store_not_made_yet(e) -> bool:
+    """Whether a read failed only because the store's tables are not made yet:
+    a new install's database file exists and the first write makes the
+    tables, so such a read is an empty store, not a fault."""
+    return "no such table" in str(e) and type(e).__name__ == "OperationalError"
+
+
 def unread_line(what: str, why) -> str:
     """The plain line a store that could not be read leaves for a caller
     that asks (load_cases' `errors`)."""
@@ -556,9 +563,10 @@ def load_cases(conn=None, *, open_only: bool = True, kinds=None, errors: list | 
                        else _ls().load_cases(conn, open_only=open_only, errors=errors))
             out += [_tag(c, "letter") for c in got or [] if isinstance(c, dict)]
         except Exception as e:
-            print(f"case_surface: the letter cases could not be read: {str(e)[:160]}", file=sys.stderr)
-            if errors is not None:
-                errors.append(unread_line("the letter cases", e))
+            if not store_not_made_yet(e):
+                print(f"case_surface: the letter cases could not be read: {str(e)[:160]}", file=sys.stderr)
+                if errors is not None:
+                    errors.append(unread_line("the letter cases", e))
     others = [k for k in names() if k != "letter" and (want is None or k in want)]
     mod = _cases() if others else None
     if mod is None or not hasattr(mod, "cases"):
@@ -573,9 +581,10 @@ def load_cases(conn=None, *, open_only: bool = True, kinds=None, errors: list | 
                 got = mod.cases(conn, kind=k, open_only=open_only)
                 out += [_tag(c, k) for c in got or [] if isinstance(c, dict) and (c.get("case_kind") or k) == k]
     except Exception as e:
-        print(f"case_surface: the work cases could not be read: {str(e)[:160]}", file=sys.stderr)
-        if errors is not None:
-            errors.append(unread_line("the work cases", e))
+        if not store_not_made_yet(e):
+            print(f"case_surface: the work cases could not be read: {str(e)[:160]}", file=sys.stderr)
+            if errors is not None:
+                errors.append(unread_line("the work cases", e))
     finally:
         if own and conn is not None:
             try:
@@ -1789,7 +1798,8 @@ def part_questions(conn=None) -> list[dict]:
         return [q for q in mod.questions(conn, open_only=True) or []
                 if isinstance(q, dict) and q.get("kind") == "part" and not q.get("answer")]
     except Exception as e:
-        print(f"case_surface: the open questions could not be read: {str(e)[:160]}", file=sys.stderr)
+        if not store_not_made_yet(e):
+            print(f"case_surface: the open questions could not be read: {str(e)[:160]}", file=sys.stderr)
         return []
     finally:
         if own and conn is not None:

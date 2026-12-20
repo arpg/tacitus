@@ -263,6 +263,7 @@ class ShadowFrontend(ChatFrontend):
         self._dispatch_message = registry.dispatch_message
         registry.dispatch_message = self._primary_message
         shadow.inbound = self._from_shadow
+        shadow.main_of = lambda: self.primary.main_channel
         shadow.notice = self._notice_owner
 
     def __getattr__(self, name: str) -> Any:

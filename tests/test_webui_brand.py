@@ -52,7 +52,8 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     page.click("#welcome-skip")
     expect(page.locator("#welcome")).to_be_hidden()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to chat")
+    expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to Home")
+    expect(page.locator("a.brand")).to_have_attribute("href", "#/home")
     expect(page.locator("a.brand span")).to_have_text("Marlow")
     expect(page.locator('meta[name="apple-mobile-web-app-title"]')).to_have_attribute("content", "Marlow")
     expect(page.locator("#powered-by")).to_have_text("Powered by Tacitus")
@@ -116,4 +117,19 @@ def test_the_refusal_page_names_the_product(app):
     expect(page).to_have_title("Marlow stopped")
     expect(page.locator("body")).to_contain_text("not the one your Marlow signed: app.js does not match it")
     expect(page.locator("body")).not_to_contain_text("Tacitus")
+    assert not errors, errors
+
+
+def test_the_app_code_that_reads_a_scroll_position_stops_on_a_stopped_page(app):
+    """The refusal replaces the page body while timers and events of the app
+    may still run (a slow machine runs them after it): none of the code
+    that reads a pane's scroll position throws once the panes are gone."""
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    wait_for(lambda: page.evaluate("""() => {
+      halt('stopped');
+      const fails = [];
+      for (const f of [drawRows, toBottom, nearBottom, closeToday]) { try { f(); } catch (e) { fails.push(`${f.name}: ${e.message}`); } }
+      return fails;
+    }"""), equals=[])
     assert not errors, errors

@@ -124,7 +124,9 @@ them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
 seconds later). With `transcripts` ({"folders": [{"path", "problem"}],
 "auto_import"}), GET /api/settings/transcripts answers the watched folders
 and POST makes one change (transcripts_change), each body in
-`transcript_posts`; POST /api/home/here
+`transcript_posts`. With `tidy` ({"mode", "last"}), GET /api/settings/tidy
+answers the scratch-file tidy's switch and POST {"mode"} sets it, each body
+in `tidy_posts`; POST /api/home/here
 (the tile's "Where am I?") records each body in `heres`. POST
 /api/home/commute (the commute card's prepare, start and Not today)
 records each body in `commute_posts` and answers `commute_delay` seconds
@@ -211,7 +213,7 @@ take in. Every channel starts read but the main one, whose weekly plan has
 two unread replies. POST /api/channels/<ch>/threads/<key>/read moves the
 thread's mark (never back, never past `upto`), with a `read` event when
 the counts change, and is recorded in `read_posts`; `thread_gets` records
-each GET of one thread.
+each GET of one thread, `list_gets` each GET of a channel's list.
 
 Each thread can have a state (`states`, seeded with made-up ones in three
 channels): the thread rows carry it, GET /api/needs lists the threads
@@ -312,6 +314,15 @@ def details_at(text: str) -> int | None:
         sys.path.insert(0, str(WEBUI.parents[2]))
     from botcore.chat.web_frontend import details_at as at
     return at(text)
+
+
+def outcome_of(text: str | None) -> str:
+    """A card's status line outcome, as the bot reads it (thread_state.outcome)."""
+    import sys
+    if str(WEBUI.parents[2]) not in sys.path:
+        sys.path.insert(0, str(WEBUI.parents[2]))
+    from botcore.chat.thread_state import outcome
+    return outcome(text)
 
 
 def _bot_path() -> None:
@@ -469,7 +480,8 @@ class Stub:
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
-                 cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None):
+                 cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None,
+                 tidy: dict | None = None):
         self.cond = threading.Condition()
         # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
         # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
@@ -574,6 +586,11 @@ class Stub:
         self.transcript_posts: list[dict] = []
         if transcripts is not None:
             self.settings.append("transcripts")
+        # The scratch-file tidy's switch (/api/settings/tidy), beside Home's page: None, a bot without it.
+        self.tidy = dict(tidy) if tidy is not None else None
+        self.tidy_posts: list[dict] = []
+        if tidy is not None:
+            self.settings.append("tidy")
         self.push = push
         self.subscriptions = list(subscriptions or [])
         self.routing = json.loads(json.dumps(ROUTING))
@@ -653,6 +670,7 @@ class Stub:
         self.reads: dict[tuple[str, str], int] = {}  # (channel, thread key) -> its read mark
         self.read_posts: list[dict] = []  # each POST .../read: channel, thread key and body
         self.thread_gets: list[tuple[str, str]] = []  # each GET of one thread
+        self.list_gets: list[str] = []  # each GET of a channel's list of threads: the channel
         self.everything_gets: list[int | None] = []  # each GET of Everything's list: its `before`
         self.recent_gets = 0
         self.requests_gets = 0
@@ -1226,6 +1244,7 @@ class Stub:
                 "waiting": self.waiting(m["channel"]).get(m["thread_key"], 0),
                 **({"cards": cards} if cards else {}),
                 **({"last": {"author": last["author"], "kind": last["kind"], "at": last["posted_at"],
+                             **({"outcome": outcome_of(last.get("text"))} if last["kind"] == "status" else {}),
                              "text": "" if last["deleted"] else (last["text"] or ((last.get("card") or {}).get("title"))
                                                                   or ((last.get("file") or {}).get("name")) or "")[:160]}}
                    if last else {}),
@@ -1234,7 +1253,7 @@ class Stub:
     def everything(self, limit: int = 50, before: int | None = None) -> dict:
         """Everything's list, as the bot gives it (WebStore.everything): the
         threads of the EA channel and of each room that is not archived (nor
-        hidden), and Scheduling's that wait on the owner (needs you, or a
+        hidden), and Scheduling's that wait on the owner (needs you off the stale shelf, or a
         card that waits), newest first message first, a page before
         `before`; `active` (the first page only) the ones that wait on the
         owner, then the ones begun before the last day with a reply in it,
@@ -1245,12 +1264,19 @@ class Stub:
                 if c["archived"] or c["kind"] not in ("main", "room", "sched") or cid == HEALTH:  # in any mode
                     continue
                 for p in self.parents(cid, 10 ** 6, None):
-                    waits = p["state"] == "needs_you" or p["waiting"]
-                    if c["kind"] != "sched" or waits:
-                        rows.append((p, c["kind"], waits and not (p["state"] == "needs_you" and p["stale"] and not p["waiting"])))
-            page = sorted([p for p, _k, _w in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
-            moved = [(not w, -p["last_at"], p) for p, k, w in rows if w or (
-                k != "sched" and p["reply_count"] and p["last_at"] > now - 86400 and p["posted_at"] < now - 86400)]
+                    if c["kind"] != "sched" or (p["state"] == "needs_you" and not p["stale"]) or p["waiting"]:
+                        rows.append((p, c["kind"]))
+            page = sorted([p for p, _k in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
+            outcome_of("")  # puts botcore on the path
+            from botcore.chat import activity as act  # the bot's own rule, one meaning of active
+            moved = []
+            for p, k in rows:
+                last = p.get("last") or {}
+                how = act.kind(live_card=bool(p["waiting"]), state=p["state"], stale=p["stale"], replies=p["reply_count"],
+                               last_author=last.get("author"), last_kind=last.get("kind"), last_outcome=last.get("outcome"),
+                               moved_at=p["last_at"], began_at=p["posted_at"], now=now)
+                if how == act.WAITS or (how == act.MOTION and k != "sched"):
+                    moved.append((how != act.WAITS, -p["last_at"], p))
             moved.sort(key=lambda x: x[:2])
             return {"threads": page, "active": [p for *_k, p in moved[:30]] if before is None else [], "as_of": self.eseq}
 
@@ -1379,10 +1405,10 @@ class Stub:
         return out
 
     def needs(self) -> list[dict]:
-        """Every thread that needs the owner or waits, needs you first,
-        then newest first, each with its channel's name."""
+        """Every thread that waits on the owner (needs_you off the stale
+        shelf), newest first, each with its channel's name."""
         out = [{**p, "channel_name": self.channels[c]["name"]} for c in self.channels
-               for p in self.parents(c, 10 ** 6, None) if p["state"] in ("needs_you", "waiting")
+               for p in self.parents(c, 10 ** 6, None) if p["state"] == "needs_you" and not p["stale"]
                and not p["tap"] and p["kind"] not in ("card", "status")
                and (self.channels[c]["kind"] != "dm" or p["author"] == "owner")]
         out.sort(key=lambda p: (p["state"] != "needs_you", -p.get("last_at", p["posted_at"])))
@@ -1892,6 +1918,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.sky)
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
             return self._json(200, {**s.transcripts, "max": 10})
+        if parts == ["settings", "tidy"] and s.tidy is not None:
+            return self._json(200, s.tidy)
         if parts == ["settings", "passkey"] and "passkey" in s.settings:
             return self._json(200, s.passkey)
         if parts == ["home"] and s.home is not None:
@@ -1928,6 +1956,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["channels"]:
             return self._json(200, [s.channel_row(cid) for cid in list(s.channels)])
         if len(parts) == 3 and parts[0] == "channels" and parts[2] == "threads":
+            s.list_gets.append(parts[1])
             before = q.get("before", [None])[0]
             return self._json(200, s.parents(parts[1], int(q.get("limit", ["50"])[0]),
                                              int(before) if before else None))
@@ -2113,6 +2142,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self._json(400, {"error": f"The sky has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
+        if parts == ["settings", "tidy"] and s.tidy is not None:
+            body = json.loads(self._body() or b"{}")
+            s.tidy_posts.append(body)
+            if body.get("mode") not in ("report", "apply", "off"):
+                return self._json(400, {"error": "The tidy takes Report, On or Off."})
+            s.tidy["mode"] = body["mode"]
+            return self._json(200, {**s.tidy, "saved": True})
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
             body = json.loads(self._body() or b"{}")
             s.transcript_posts.append(body)

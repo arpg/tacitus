@@ -91,7 +91,7 @@ def test_the_bar_fits_any_number_of_projects_at_every_size(app, count, touch):
 
 
 def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
-    """Projects opens the explorer with its field focused: Active projects
+    """Projects opens the explorer with its field focused: Open projects
     by default, the ones that wait on the owner first; Dormant, Closed and
     Archived filter by the store's status; the words narrow it; groups by
     domain when the projects use more than one. A pin keeps a project on
@@ -114,14 +114,14 @@ def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     expect(ex).to_be_visible()
     expect(page.locator("#ex-q")).to_be_focused()
     by = ex.locator("#ex-by .chip-f")
-    expect(by).to_have_text(["Active11", "Dormant1", "Closed2", "Archived1"])
+    expect(by).to_have_text(["Open11", "Dormant1", "Closed2", "Archived1"])
     expect(ex.locator(".f-head").first).to_have_text("Research")  # grouped: the projects use more than one domain
     page.fill("#ex-q", "lab")
     expect(ex.locator(".ex-row .f-title")).to_have_text(["Lab onboarding"])
     page.fill("#ex-q", "")
     by.filter(has_text="Closed").click()
     expect(ex.locator(".ex-row .f-title")).to_have_text(["Old survey", "Hiring round"])  # by domain: research, then service
-    by.filter(has_text="Active").click()
+    by.filter(has_text="Open").click()
     grant = ex.locator(".ex-row", has_text="Grant renewal")
     grant.get_by_role("button", name="Pin Grant renewal to the top bar").click()
     wait_for(lambda: stub.room_changes[-1]["pinned"], equals=True)
@@ -152,4 +152,26 @@ def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     old.get_by_role("button", name="old-project: options").click()
     menu.get_by_role("button", name="Bring back").click()
     wait_for(lambda: stub.room_changes[-1], equals={"id": W.OLD, "archived": False})
+    assert not errors, errors
+
+
+def test_the_waiting_counts_of_the_bar_the_explorer_and_the_handle_are_one_number(app):
+    """What waits on the owner is Home's list, counted one way: a project's
+    count and the count outside it add up to the list, the explorer row
+    shows the project's count, and the handle shows the whole list."""
+    import webui_stub_server as W
+    page, stub, errors = app(viewport={"width": 1187, "height": 857}, setup=_rooms(4), context={"timezone_id": F.ZONE_NAME},
+                             home=F.payload("normal", dm=W.DM, main=W.MAIN), home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+    page.wait_for_selector("html[data-placed]", state="attached")
+    first_drawn(page)
+    total = len(stub.home["left"])
+    assert total > 0
+    wait_for(lambda: page.evaluate("S.home && S.home.left.length"), equals=total)
+    wait_for(lambda: page.evaluate("rooms().length > 0 && rooms().every((c) => waitingIn(c) + waitingOut(c) === S.home.left.length)"))
+    page.evaluate("openExplorer()")
+    wait_for(lambda: page.evaluate("""() => EX.rows.length > 0 && EX.rows.every((c) => { const li = [...document.querySelectorAll('#ex-list .f-row')]
+      .find((x) => x.querySelector('.f-title').textContent === channelName(c)), m = /(\\d+) waiting/.exec(((li || {}).querySelector('.f-detail') || {}).textContent || '');
+      return Boolean(li) && (m ? Number(m[1]) : 0) === waitingIn(c); })"""))
+    page.evaluate("$('explorer').close(); drawPeek()")
+    wait_for(lambda: page.evaluate("Number($('today-peek-count').textContent || '0')"), equals=total)
     assert not errors, errors

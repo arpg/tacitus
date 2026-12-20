@@ -762,3 +762,68 @@ def test_an_excluded_day_keeps_a_london_attendee_inside_london_hours(tmp_path, m
     # a time outside London hours is blocked: 4 PM MT is 11 PM London
     four_pm = (datetime(2026, 11, 2, 16, 0, tzinfo=se.USER_TZ) - slot_info["origin"]) // timedelta(minutes=15)
     assert four_pm in hard_blocked
+
+
+WINDOWS = [
+    {"start": "2026-11-02T09:00:00-07:00", "end": "2026-11-02T10:00:00-07:00", "any_part": True},
+    {"start": "2026-11-02T13:15:00-07:00", "end": "2026-11-02T13:45:00-07:00", "any_part": False},
+    {"start": "2026-11-03T10:00:00-07:00", "end": "2026-11-03T11:30:00-07:00", "any_part": True},
+    {"start": "2026-11-05T09:00:00-07:00", "end": "2026-11-05T09:30:00-07:00", "any_part": False},
+    {"start": "2026-11-06T14:00:00-07:00", "end": "2026-11-06T15:00:00-07:00", "any_part": True},
+]
+sr.label_options(WINDOWS, [{"email": "sol.ashcombe@example.org", "timezone": "America/New_York"}], prefix="w")
+
+
+def _offer_solver(kind, hold=True):
+    def runner(cmd):
+        argv = cmd[cmd.index("python3") + 2:]
+        runner.calls.append(argv)
+        offer = {"kind": kind, "windows": [dict(w) for w in WINDOWS], "hold": hold,
+                 "lines": [w["line"] for w in WINDOWS]}
+        if kind == "group":
+            offer["reply_to"] = "sender"
+        return 0, json.dumps({"status": "ok", "options": [dict(o) for o in OPTIONS], "offer": offer,
+                              "warnings": []}), ""
+    runner.calls = []
+    return runner
+
+
+def test_a_proposal_offers_every_window_of_the_solvers_offer(monkeypatch):
+    """The reply carries all five offer windows, in order, though the pick
+    model named three option ids; the model writes the words around them."""
+    writes = []
+    monkeypatch.setattr(sp._sa, "live_write",
+                        lambda action, args, job, **kw: writes.append((action, args, kw)) or ({"status": "ok"}, action))
+    rec = sp.run("Follow up with Sol with times", messages=THREAD, today=TODAY, user=USER, prompts=PROMPTS,
+                 llm=_llm(INTENT, PICK), runner=_offer_solver("external_soon"), live=True, record=False)
+    assert rec["status"] == "ok" and rec["picked"] == ["w1", "w2", "w3", "w4", "w5"]
+    for w in WINDOWS:
+        assert w["line"] in rec["body"]
+    assert [rec["body"].index(w["line"]) for w in WINDOWS] == sorted(rec["body"].index(w["line"]) for w in WINDOWS)
+    assert rec["offer"] == {"kind": "external_soon", "count": 5, "hold": True}
+    (_action, args, kw), = writes
+    assert not args.get("sender_only") and kw.get("no_hold") is False
+
+
+def test_an_availability_request_asks_for_a_group_offer_sent_to_the_sender_unheld(monkeypatch):
+    writes = []
+    monkeypatch.setattr(sp._sa, "live_write",
+                        lambda action, args, job, **kw: writes.append((action, args, kw)) or ({"status": "ok"}, action))
+    runner = _offer_solver("group", hold=False)
+    rec = sp.run("Give Sol my full availability", messages=THREAD, today=TODAY, user=USER, prompts=PROMPTS,
+                 llm=_llm(INTENT, PICK), runner=runner, live=True, record=False)
+    propose = [a for a in runner.calls if a[0] == "propose-meeting"][0]
+    assert propose[propose.index("--offer") + 1] == "group"
+    (_action, args, kw), = writes
+    assert args["sender_only"] is True and kw["no_hold"] is True
+    assert len(rec["picked"]) == 5
+
+
+def test_live_write_adds_no_hold_only_when_code_asks():
+    seen = []
+    runner = lambda cmd: seen.append(cmd) or (0, json.dumps({"status": "ok", "id": "d1"}), "")
+    args = {"message_id": "m1", "conversation_id": "c1", "body": "Hi"}
+    sp._sa.live_write("create-reply", dict(args, no_hold=True), {"run_id": "r"}, runner=runner)
+    assert "--no-hold" not in seen[-1]
+    sp._sa.live_write("create-reply", args, {"run_id": "r"}, runner=runner, no_hold=True)
+    assert "--no-hold" in seen[-1]

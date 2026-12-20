@@ -304,6 +304,10 @@ UNLISTED = {
                                            "events' record, in the owner-private directory (_private_state)",
     "preprocessor/chatbot/close_cards.py": "its atomic writes are the close cards' batches and the Home "
                                            "pushes sent, in the owner-private directory (_private_state)",
+    "preprocessor/chatbot/context_export.py": "the context export: its workspace in the owner-private "
+                                              "directory, the manifest and briefing in the resident's "
+                                              "space through resident_io "
+                                              "(tests/test_owner_writes_resident_space.py pins them)",
     "botcore/botcore/chat/slack_frontend.py": "downloads, written through chat.files (resident_io in the EA)",
     "preprocessor/graph_client.py": "the --align --write path of its CLI, after a Graph sign-in",
     "preprocessor/gate_passkey_page.py": "its one atomic write is the passkey request, in the owner-private directory",
@@ -312,6 +316,9 @@ UNLISTED = {
     "preprocessor/attachment_reads.py": "runs only as the resident (it refuses an owner process): "
                                         "its one write is a read's own folder, in its own state",
     "preprocessor/resident_io.py": "the mechanism itself (tests/test_resident_io.py)",
+    "preprocessor/fetch_url.py": "its one resident_io write makes the scratch folder (state/scratch) "
+                                 "for --save-image, which runs in the resident's fetch_url CLI; the "
+                                 "owner's review imports only the address checks",
     "preprocessor/sentinel.py": "its one atomic write is its own results file, in the owner's home",
     "scripts/boundary-audit.py": "its one write is its own state file, in the owner's home",
     "scripts/update.py": "its one write in resident space is the EA's copy of the update "

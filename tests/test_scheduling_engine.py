@@ -413,6 +413,124 @@ def test_solve_one_pass_cost_breakdown_present_in_each_option():
     assert isinstance(results[0]["cost_breakdown"], dict)
 
 
+def test_later_in_week_counts_from_window_start_not_weekday():
+    """A Friday-to-Monday window prefers the Friday. The cost once came
+    from the calendar weekday (Mon 0, Fri full weight), so the Monday
+    after the weekend outranked the next day and no Friday was offered."""
+    fri, mon = date(2031, 3, 7), date(2031, 3, 10)
+    assert fri.weekday() == 4 and mon.weekday() == 0
+    assert se._later_in_window_cost(fri, fri, mon, 1.0) == 0.0
+    assert se._later_in_window_cost(mon, fri, mon, 1.0) > 0.0
+
+
+def test_later_in_week_full_weight_spans_a_week_or_the_window():
+    """A week of working days reaches the full weight; a two-week window
+    reaches it only at its last working day; weekends do not count."""
+    mon = date(2031, 3, 3)
+    fri = mon + timedelta(days=4)
+    assert se._later_in_window_cost(fri, mon, fri, 0.5) == 0.5
+    next_mon = mon + timedelta(days=7)
+    assert se._later_in_window_cost(next_mon, mon, next_mon, 0.5) == 0.5 * 5 / 5
+    last = mon + timedelta(days=11)
+    assert se._later_in_window_cost(last, mon, last, 0.5) == 0.5
+    assert se._later_in_window_cost(fri, mon, last, 0.5) == 0.5 * 4 / 9
+    assert se._later_in_window_cost(fri, mon, fri, 0.0) == 0.0
+
+
+def _two_day_slots(duration_slots=2):
+    """Two whole days of quarter-hour slots from a made-up Monday."""
+    origin = datetime(2031, 3, 3, 0, 0, tzinfo=se.USER_TZ)
+    return {"origin": origin, "total_slots": 2 * 96, "duration_slots": duration_slots}
+
+
+def _blocked_except(*free_runs):
+    """Every slot blocked but the [a, b) runs given."""
+    free = set()
+    for a, b in free_runs:
+        free.update(range(a, b))
+    return set(range(2 * 96)) - free
+
+
+def test_free_windows_joins_touching_starts_into_one_window():
+    """9:30 alone and 10:00-11:00 are two windows; a window is the run of
+    free starts, its end where the last start's meeting ends."""
+    info = _two_day_slots()
+    blocked = _blocked_except((38, 40), (40 + 1, 44))  # 9:30-10:00, 10:15-11:00
+    wins = se._free_windows(info, blocked, {})
+    assert [(w["start_slot"], w["end_slot"]) for w in wins] == [(38, 40), (41, 44)]
+
+
+def test_free_windows_skip_p1_and_held_time_and_the_past():
+    info = _two_day_slots()
+    blocked = _blocked_except((36, 48))  # 9:00-12:00
+    costs = {40: {"p1 [auto] A / B": 3.0}, 44: {"p2 [auto] Hold: offered to x@example.org": 0.5}}
+    wins = se._free_windows(info, blocked, costs)
+    # a 30-minute meeting may not cover quarter hour 40 or 44
+    assert [(w["start_slot"], w["end_slot"]) for w in wins] == [(36, 40), (41, 44), (45, 48)]
+    later = info["origin"] + timedelta(hours=10, minutes=15)
+    wins = se._free_windows(info, blocked, costs, not_before=later)
+    assert [(w["start_slot"], w["end_slot"]) for w in wins] == [(41, 44), (45, 48)]
+
+
+def test_offer_kind_reads_the_attendees():
+    today = date(2031, 3, 6)  # a Thursday
+    ext = [{"email": "x@example.org", "type": "external"}]
+    stu = [{"email": "s@example.edu", "type": "internal"}]
+    assert se._soon_cutoff(today) == date(2031, 3, 11)  # Fri, Mon, Tue
+    assert se._offer_kind("", ext, date(2031, 3, 7), today) == "external_soon"
+    assert se._offer_kind("", ext, date(2031, 3, 17), today) == "standard"
+    assert se._offer_kind("", stu, date(2031, 3, 7), today) == "standard"
+    assert se._offer_kind("", stu * 3, date(2031, 3, 7), today) == "group"
+    assert se._offer_kind("group", ext, date(2031, 3, 7), today) == "group"
+
+
+def test_pick_windows_by_kind():
+    """standard: three, one per day first; external_soon: every window in
+    the next three working days; group: up to twelve."""
+    origin = datetime(2031, 3, 3, 0, 0, tzinfo=se.USER_TZ)
+    wins = [{"start_slot": d * 96 + h * 4, "end_slot": d * 96 + h * 4 + 2,
+             "best_slot": d * 96 + h * 4, "cost": c}
+            for d, h, c in [(0, 9, 0.0), (0, 11, 0.0), (0, 14, 0.0), (1, 9, 0.5),
+                            (1, 13, 0.5), (8, 9, 0.0)]]
+    today = date(2031, 3, 2)  # the Sunday before
+    std = se._pick_windows(wins, "standard", origin, today)
+    assert len(std) == 3
+    assert len({w["start_slot"] // 96 for w in std}) == 3
+    soon = se._pick_windows(wins, "external_soon", origin, today)
+    assert len(soon) == 5 and all(w["start_slot"] < 8 * 96 for w in soon)
+    assert len(se._pick_windows(wins * 3, "group", origin, today)) == 12
+
+
+def test_a_group_offer_is_not_held_and_goes_to_the_sender():
+    info = _two_day_slots()
+    blocked = _blocked_except((36, 48))
+    now = info["origin"] - timedelta(days=1)
+    people = [{"email": f"p{i}@example.org", "type": "internal"} for i in range(3)]
+    group = se._build_offer(info, blocked, {}, people, requested="", earliest=date(2031, 3, 3),
+                            today=date(2031, 3, 2), now=now)
+    assert group["kind"] == "group" and group["hold"] is False and group["reply_to"] == "sender"
+    one = se._build_offer(info, blocked, {}, people[:1], requested="", earliest=date(2031, 3, 3),
+                          today=date(2031, 3, 2), now=now)
+    assert one["kind"] == "standard" and one["hold"] is True and "reply_to" not in one
+
+
+def test_a_meeting_pays_the_token_cost_of_every_quarter_hour_it_covers():
+    """A 30-minute start 15 minutes before a p2 hold overlaps it, so it
+    carries the hold's cost; an hour on one p2 band is charged once; a
+    start-position cost on a later quarter hour is not added."""
+    slot_info = _slot_info(hours_span=2, duration_minutes=30)
+    soft = {41: {"p2 [auto] Hold: offered to x@example.org": 0.5}, 42: {"later_in_week": 9.0}}
+    assert se._start_costs(soft, 40, 2) == {"p2 [auto] Hold: offered to x@example.org": 0.5}
+    assert se._start_costs(soft, 39, 2) == {}
+    band = {s: {"p2 Prefer mornings": 0.5} for s in range(4)}
+    assert se._start_costs(band, 0, 4) == {"p2 Prefer mornings": 0.5}
+    soft = {1: {"p2 x": 0.5}}
+    results = se._solve_one_pass(slot_info=slot_info, hard_blocked=set(), soft_costs=soft,
+                                 excluded=set(), num_options=slot_info["total_slots"])
+    by_start = {r["slot_index"]: r["cost"] for r in results}
+    assert by_start[0] == 0.5 and by_start[1] == 0.5 and by_start[2] == 0.0
+
+
 # --------------------------------------------------------------------------
 # Standalone runner (mirrors tests/test_graph_client.py footer style).
 # --------------------------------------------------------------------------

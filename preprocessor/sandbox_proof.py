@@ -78,20 +78,25 @@ def write(ok: bool, detail: str, binary: str = "", *, now: float | None = None) 
         return False
 
 
+# What binary() says when no directory on the PATH holds `agy`.
+MISSING = "missing"
+
+
 def binary(path_dirs: list[str]) -> str:
     """The `agy` the resident runs (the first on its PATH, as
     codex_harness._bot_env sets it): its resolved path, size and
-    modification time; '' when the owner cannot see it."""
+    modification time; MISSING when no directory on the PATH holds it; ''
+    when the owner cannot look."""
     for d in path_dirs:
         p = Path(d) / "agy"
         try:
             st = os.stat(p)
             return f"{os.path.realpath(p)}:{st.st_size}:{st.st_mtime_ns}"
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError:
             return ""
-    return ""
+    return MISSING
 
 
 def state(rec: dict | None, *, now: float | None = None, current_binary: str = "") -> str:
@@ -105,6 +110,7 @@ def state(rec: dict | None, *, now: float | None = None, current_binary: str = "
         return "probe"
     if rec.get("ok"):
         made_with = str(rec.get("binary") or "")
+        # "" is a binary the owner cannot look at: the pass stands.
         if made_with and current_binary and made_with != current_binary:
             return "probe"
         return "pass" if age < PASS_TTL_S else "probe"

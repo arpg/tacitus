@@ -453,9 +453,9 @@ def test_a_revision_that_cannot_be_put_back_loses_its_send_button(tmp_path):
 
 
 def test_every_path_settles_its_withheld_revisions_and_says_so():
-    hm = _fn_src(BOT_SRC, "handle_message_async")
-    i = hm.index("gone = _withdraw_remote_turn(run_id, journal_offset)")
-    assert "_settle_withheld_revisions(\n                    _restore_remote_revisions(run_id, journal_offset)" \
+    hm = _fn_src(BOT_SRC, "_turn_run")
+    i = hm.index("gone = _withdraw_remote_turn(st.run_id, st.journal_offset)")
+    assert "_settle_withheld_revisions(\n                _restore_remote_revisions(st.run_id, st.journal_offset)" \
         in hm[i:i + 300]
     assert "+ _settled_lines(back, retired))" in hm[i:i + 1500]
     pipe = _fn_src(BOT_SRC, "_pipeline_scheduling_live")

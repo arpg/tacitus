@@ -1,0 +1,1 @@
++11   one meaning of active in the app: activity() beside waitsOn and isActive, and a status line carries its outcome

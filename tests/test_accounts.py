@@ -179,10 +179,15 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # client, which on a Gmail install is not the calendar's; mail_routes hands
 # graph_actions' archive verbs the Gmail backend on a Gmail install; the
 # transcript watcher reads the owner's calendar to name a transcript's
-# meeting.
+# meeting; the email writer reads the owner's messages in the threads a
+# row's `elsewhere` record names when it was given no thread or draft; the
+# closure check between briefings reads the calendar of a Gmail install
+# through the seam.
 ADDED = {("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
          ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),
-         ("preprocessor/transcript_watch.py", "_calendar_events", "calendar")}
+         ("preprocessor/transcript_watch.py", "_calendar_events", "calendar"),
+         ("preprocessor/email_writer.py", "_compose_and_write", "mail"),
+         ("preprocessor/closure_scrubber.py", "_backend_calendar", "calendar")}
 NOW_ROUTED = [s for s in NOW["accounts"]
               if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
 ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE]

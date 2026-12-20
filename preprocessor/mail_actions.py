@@ -206,8 +206,9 @@ def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
 OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
                      "draft to name a time that is taken on his calendar (for someone outside "
                      "the institution, a p0 or p1 meeting or one he set up). Never your own words.")
-NO_HOLD_HELP = ("The owner said the times this draft offers are not to be held on his "
-                "calendar once it is sent.")
+NO_HOLD_HELP = ("The times this draft offers are not to be held on the owner's calendar "
+                "once it is sent: he said so, or the solver's offer says `hold: false` "
+                "(a group offer).")
 NO_BODY_HELP = ("A new message with no text, when the owner asks for a file sent that way. "
                 "Add the file with attach-file: the send refuses the draft while it has none.")
 
@@ -670,8 +671,6 @@ def cmd_read_attachment(args) -> int:
     read as text in one call, the parse in this process (the resident's
     under mediation). Exit 0 with the text, 1 with an error that lists the
     attachments when none or several match."""
-    import shutil
-    import uuid
     import doc_text
     import owner_trust
     if owner_trust.is_owner_process():
@@ -729,22 +728,22 @@ def cmd_read_attachment(args) -> int:
         script, pick = "graph_actions.py", []
     pick += (["--attachment-id", row["attachment_id"]] if row.get("attachment_id")
              else ["--name-pattern", row.get("name") or ""])
-    drop = doc_text.EA_DIR.expanduser() / "state" / READ_DROP / uuid.uuid4().hex
-    path = drop / _drop_name(row.get("name") or "")
     try:
-        drop.mkdir(mode=0o700, parents=True)
-        rc, data = _tool_call(script, ["download-attachment", "--message-id", args.message_id,
-                                       *pick, "--output", str(path)])
-        if rc or (isinstance(data, dict) and data.get("error")) or not path.is_file():
-            out["error"] = _error_of(data, "the file was not fetched")
-            return answer(1)
-        try:
-            text = doc_text.document_text(doc_text.allowed_path(str(path)))
-        except Exception as e:  # DocError (a type it does not read), a damaged file
-            out["error"] = str(e)[:300]
-            return answer(1)
-    finally:
-        shutil.rmtree(drop, ignore_errors=True)
+        with _attachment_reads.drop_folder(doc_text.EA_DIR) as drop:
+            path = drop / _drop_name(row.get("name") or "")
+            rc, data = _tool_call(script, ["download-attachment", "--message-id", args.message_id,
+                                           *pick, "--output", str(path)])
+            if rc or (isinstance(data, dict) and data.get("error")) or not path.is_file():
+                out["error"] = _error_of(data, "the file was not fetched")
+                return answer(1)
+            try:
+                text = doc_text.document_text(doc_text.allowed_path(str(path)))
+            except Exception as e:  # DocError (a type it does not read), a damaged file
+                out["error"] = str(e)[:300]
+                return answer(1)
+    except OSError as e:
+        out["error"] = f"the read folder could not be made or used: {type(e).__name__}"
+        return answer(1)
     out["chars"] = len(text)
     out["text"] = doc_text.page(text, args.max_chars, args.offset)
     print(json.dumps(out, indent=2))

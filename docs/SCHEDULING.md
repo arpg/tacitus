@@ -212,7 +212,11 @@ period, so a standing `wh` series should always exist. While the
 calendar read before each briefing and scheduling check finds no `wh`
 event in the days it reads ahead, the web chat's status light shows
 "Working hours are not set" (a warning, no push); the next read that
-finds one clears it.
+finds one clears it. With no EA-Managed calendar set up at all, an
+`assistant` or `collaborator` install shows "No calendar for working
+hours" the same way (a `reviewer` install shows nothing, since the
+calendar is optional there); docs/SETUP.md, The EA-Managed calendar,
+has the steps.
 
 ### Change preferred hours
 
@@ -265,7 +269,7 @@ of 0 disables the penalty entirely.
 | `preferred_slot_miss` | 2.0 | Outside a stated preference from `--constraints` |
 | `preferred_window_miss` | 1.5 | Outside a preferred window constraint |
 | `clustering` | 1.0 | Far from other meetings (breaks focus blocks) |
-| `later_in_week` | 0.5 | Later days in the search window |
+| `later_in_week` | 0.5 | Later working days in the search window (counted from its first day, not by weekday) |
 | `all_day_hold_tentative` | 2.0 | Days with tentative/hold all-day events |
 | `all_day_unknown` | 1.0 | Days with unclassified all-day events |
 
@@ -372,7 +376,7 @@ message instead.
 ### Per-exchange dump files
 
 Each scheduling exchange also writes a forensic JSON dump to
-`~/.ea/logs/scheduler/<YYYY-MM-DD>/<msg_ts>.json`, but ONLY when ≥1
+`~/.ea-private/logs/scheduler/<YYYY-MM-DD>/<msg_ts>.json`, but ONLY when ≥1
 scheduler tool actually fired (keeps the directory small). The dump
 captures the user message, full tool-call args (un-truncated unlike
 `slack-bot.log`), elapsed times, result snippets, the Claude text
@@ -382,5 +386,9 @@ reproduce a "this reply was wrong" without re-running the pipeline.
 To open the most-recent dump on the host:
 
 ```
-ls -t ~/.ea/logs/scheduler/$(date +%F)/*.json | head -1 | xargs jq .
+ls -t ~/.ea-private/logs/scheduler/$(date +%F)/*.json | head -1 | xargs jq .
 ```
+
+A day's folder 30 days old goes into `scheduler/<YYYYMM>.tar.gz` beside it
+(members `<YYYY-MM-DD>/<msg_ts>.json`; the daily log rotation,
+`preprocessor/log_rotate.py`), and twelve months of archives are kept.

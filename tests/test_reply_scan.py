@@ -369,7 +369,7 @@ def test_the_bot_slices_the_queue_in_a_project_room_and_falls_back_on_error():
 
 
 def test_the_block_goes_into_both_prompts_and_the_footer_after_the_reply_check():
-    turn = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
+    turn = bot_source.turn()
     assert 'if "scan" in needed_modules and not sched_lane:' in turn
     fresh = turn.index("full_prompt = prompt\n")
     assert turn.rindex("prompt = prompt + \"\\n\\n\" + scan_block", 0, fresh) > 0
@@ -378,12 +378,12 @@ def test_the_block_goes_into_both_prompts_and_the_footer_after_the_reply_check()
     assert "prompt = prompt + \"\\n\\n\" + scan_block" in turn[cont:draft_journal]
     check, footer = turn.index("reply check skipped"), turn.index("_rs.footer(missing")
     style = turn.index("strip_em_dashes as _strip_em")
-    usage = turn.index("response = hosted_notice + response + usage_footer")
+    usage = turn.index("response = st.hosted_notice + response + usage_footer")
     assert check < footer < style < usage
 
 
 def test_the_turn_budget_no_longer_forbids_the_scan():
-    turn = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
+    turn = bot_source.turn()
     budget = turn[turn.index("Do NOT:\n- Read CLAUDE.md"):]
     budget = budget[:budget.index("Plan your tool calls")]
     assert "only search if you need a specific ID" not in budget

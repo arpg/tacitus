@@ -1482,7 +1482,9 @@ def _evidence(ev: dict) -> dict:
 HOME_ACTS = {"done": "done", "not_needed": "no_reply_needed", "later": "later", "waiting": "waiting",
              "not_done": "not_done", "reopen": "not_done", "draft": "told_tacitus", "say": "told_tacitus",
              "answer": "told_tacitus", "note": "told_tacitus", "start": "told_tacitus", "undo": "undo",
-             "room": "opened_room", "not_now": "not_now", "pressed": "pressed_card"}
+             "room": "opened_room", "not_now": "not_now", "pressed": "pressed_card",
+             # Not mine closes the row as a Done does (its ledger event is the same act)
+             "not_mine": "done"}
 HOME_ACT_HEADS = {"answer": "told_tacitus", "which": "answered", "letter": "answered", "case": "answered"}
 # A choice on Home is written to the ledger once its undo window passes (a
 # tick, at most a few minutes after a restart): a ledger event of the same

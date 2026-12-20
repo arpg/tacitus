@@ -24,7 +24,7 @@
 </head>
 <body>
 <nav id="channels" aria-label="Top">
-  <a class="brand" href="#/" aria-label="Tacitus, go to chat"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
+  <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
     <span data-brand="product">Tacitus</span></a>
   <div id="chips"><div id="channel-list" role="group" aria-label="Projects"></div>
     <button type="button" id="all-rooms" class="chip" aria-haspopup="dialog" hidden>Projects</button></div>
@@ -200,6 +200,13 @@
           <p>In the conversation, a Send or Create card you ask for comes under the reply where you asked, and Home links to it. On Home, it waits on Home, inside the item it is for. Either way you answer replies, letters and what looks done on Home.</p></li>
       </ul>
       <p id="home-note" aria-live="polite"></p>
+      <ul id="tidy-rows" hidden>
+        <li><span class="s-name" id="tidy-mode">Tidy old scratch files</span>
+          <span class="seg" role="radiogroup" aria-labelledby="tidy-mode"><label><input type="radio" name="tidy" value="report"> Report</label>
+            <label><input type="radio" name="tidy" value="apply"> On</label><label><input type="radio" name="tidy" value="off"> Off</label></span>
+          <p>Drafts, briefs and other scratch files in the assistant's folders pile up. On packs each email and document file into a monthly archive kept for a year, then removes it. Report only counts what would go and removes nothing. <span id="tidy-last"></span></p>
+          <p id="tidy-note" aria-live="polite"></p></li>
+      </ul>
       <ul id="sky-rows" hidden>
         <li><span class="s-name" id="sky-mode">The sky</span>
           <span class="seg" role="radiogroup" aria-labelledby="sky-mode">

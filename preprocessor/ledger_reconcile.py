@@ -19,8 +19,10 @@ composes each thread into a brief, and Claude judges the briefs.
     2. Code groups the rows by project (project_store), linking an
        unlinked row to its project: the mail tagger's call on the row's
        mail when the row's words show a trace of it, or, with no call,
-       the one project the words name. The rest form a loose bucket,
-       chunked.
+       the one project the words name. A row whose link is the intake
+       rule's guess (project_intake.py) is placed the same way; where
+       nothing places it, it keeps its guess and joins that group. The
+       rest form a loose bucket, chunked.
     3. A group none of whose rows changed since it was last judged is
        skipped (row_changed: no ledger event but this lane's own, no new
        mail or sent mail on its thread, no date passed); a row judged
@@ -43,6 +45,9 @@ composes each thread into a brief, and Claude judges the briefs.
        `conversation_id` when the row's own reply cannot close it
        (ledger.closes_on_reply), else into metadata only; a row the
        words place in a project is linked there and the thread filed.
+    6. Last, the project link at intake (project_intake.run) places the
+       rows made in its window that still have no project, closed ones
+       too.
 
 With the remote model down the night is skipped and the health line
 says so. Nothing here is urgent, and a hosted reader would move the
@@ -88,6 +93,11 @@ LAPSE_SIGNAL = "llm:reconcile-lapsed"
 ACTOR = "reconcile"
 MODEL = "opus"
 NO_ASK_SIGNAL = "llm:reconcile-no-ask"
+# A "done" on a row read together with the threads the owner wrote to its
+# people in after its ask (other_threads). It proposes until the owner's
+# record with it earns it the quiet tier (closure_policy): no structural
+# rule on one mailbox's six weeks got past six right in ten.
+ELSEWHERE_SIGNAL = "llm:reconcile-elsewhere"
 VERDICTS = ("open", "done", "duplicate", "lapsed", "no_ask")
 # A verdict that proposes a close, and the signal it proposes under.
 PROPOSING = {"done": SIGNAL, "duplicate": DUP_SIGNAL, "lapsed": LAPSE_SIGNAL,
@@ -255,13 +265,34 @@ def _kept_stub(brief: dict) -> dict:
             "user_replied_after_latest": brief.get("user_replied_after_latest")}
 
 
-def thread_view(brief: dict | None) -> dict | None:
-    """What Claude sees of one thread: dates, who (own or not), gists,
-    asks. A kept thread shows counts and dates only."""
+def local_minute(value, zone=None) -> str:
+    """An ISO stamp (UTC when it names no offset) on the user's clock to
+    the minute, "YYYY-MM-DD HH:MM": two messages of one day, on one thread
+    or on two, read in their order. `zone` is the user's (_user_zone when
+    None). A date alone, or a value that is no time, keeps its first ten
+    characters."""
+    text = str(value or "").strip()
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00")) if len(text) > 10 else None
+    except ValueError:
+        dt = None
+    if dt is None:
+        return text[:10]
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    zone = zone if zone is not None else _user_zone()
+    return (dt.astimezone(zone) if zone is not None else dt.astimezone()).strftime("%Y-%m-%d %H:%M")
+
+
+def thread_view(brief: dict | None, zone=None) -> dict | None:
+    """What Claude sees of one thread: when each message came (the minute
+    on the user's clock, local_minute; `zone` as there), who (own or not),
+    gists, asks. A kept thread shows counts and dates only."""
     if not brief:
         return None
     if brief.get("kept_from_frontier") or brief.get("kept_from_claude"):
         return _kept_stub(brief)
+    zone = zone if zone is not None else _user_zone()
     msgs = sorted(brief.get("messages") or [], key=lambda m: m.get("received") or "")[-MSG_CAP:]
     view = {"subject": brief.get("subject") or "", "message_count": brief.get("message_count"),
             "response_mode": brief.get("response_mode") or "unknown",
@@ -269,7 +300,7 @@ def thread_view(brief: dict | None) -> dict | None:
             "user_replied_after_latest": bool(brief.get("user_replied_after_latest")),
             "messages": []}
     for m in msgs:
-        v = {"when": (m.get("received") or "")[:10], "from": "the user" if m.get("own") else
+        v = {"when": local_minute(m.get("received"), zone), "from": "the user" if m.get("own") else
              (m.get("from") or "").split("@")[0]}
         if m.get("gist"):
             v["gist"] = str(m["gist"])[:GIST_CHARS]
@@ -353,8 +384,10 @@ def place_row(row: dict, conn, projects: dict[str, dict] | None = None,
 
 
 def link_row(conn, project_id: str, ledger_id: str) -> None:
-    conn.execute("INSERT OR IGNORE INTO project_ledger (project_id, ledger_id) VALUES (?, ?)",
-                 (project_id, ledger_id))
+    """The nightly placement's link, with its `linked` event
+    (project_store.link_ledger, source `reconcile`)."""
+    import project_store
+    project_store.link_ledger(conn, project_id, ledger_id, actor=ACTOR, source="reconcile")
     conn.commit()
 
 
@@ -372,19 +405,33 @@ def groups(rows: list[dict], conn, *, only: str = "", link=None,
     """[{label, project, name, people, rows}], and the rows this pass
     linked to a project ([{id, project}]). An unlinked row the words
     place is linked here (do-and-tell); the rest go to the loose
-    bucket in chunks."""
+    bucket in chunks.
+
+    A row whose link is the intake rule's guess (project_intake.py) is
+    placed as an unlinked row is: where today's placement names a
+    project, that link is made (the guess's own project makes the guess
+    firm; another replaces it), so the firm links stay the ones this pass
+    always made. Where it names none, the row keeps its guess and joins
+    that project's group, a guess still (the group's `guessed` ids: no
+    thread is filed to a project on a guess)."""
+    import project_store
     projects, links = project_map(conn)
     votes = votes if votes is not None else tagger_votes(projects)
+    guessed = project_store.guessed_links(conn)
     linked = []
     by_project: dict[str, list[dict]] = {}
     loose: list[dict] = []
+    still: set[str] = set()
     for row in rows:
         pid = links.get(row["id"]) or ""
-        if not pid:
-            pid = place_row(row, conn, projects, votes)
-            if pid:
-                (link or link_row)(conn, pid, row["id"])
-                linked.append({"id": row["id"], "project": pid})
+        if not pid or (row["id"], pid) in guessed:
+            placed = place_row(row, conn, projects, votes)
+            if placed:
+                (link or link_row)(conn, placed, row["id"])
+                linked.append({"id": row["id"], "project": placed})
+                pid = placed
+            elif pid:
+                still.add(row["id"])
         if pid:
             by_project.setdefault(pid, []).append(row)
         else:
@@ -394,9 +441,10 @@ def groups(rows: list[dict], conn, *, only: str = "", link=None,
         if only and pid != only:
             continue
         for i in range(0, len(prow), GROUP_CAP):
+            part = prow[i:i + GROUP_CAP]
             out.append({"label": pid if i == 0 else f"{pid}#{i // GROUP_CAP + 1}", "project": pid,
                         "name": projects[pid]["name"], "people": projects[pid]["people"],
-                        "rows": prow[i:i + GROUP_CAP]})
+                        "rows": part, "guessed": {r["id"] for r in part} & still})
     if not only:
         loose.sort(key=lambda r: (r.get("from_email") or "", r.get("id") or ""))
         for i in range(0, len(loose), GROUP_CAP):
@@ -442,6 +490,7 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
     brief_of = brief_of or (lambda conv: mail_privacy.thread_brief(conv, index, user=user, now=now))
     table = table if table is not None else thread_table(index, now=now, user=user)
     kept = kept_rows(group["rows"], index)
+    zone = _user_zone()
     items, threads = [], {}
     tn = 0
     for n, row in enumerate(group["rows"], 1):
@@ -479,17 +528,20 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
             brief = row.get("thread_brief") if isinstance(row.get("thread_brief"), dict) else None
             if not brief or brief.get("conversation_id") != conv:
                 brief = brief_of(conv)
-            view = thread_view(brief)
+            view = thread_view(brief, zone)
             if view:
                 item["thread"] = view
             elif brief is None:
                 item["thread"] = {"no_records": True}
+            others = other_threads(row, brief_of, zone)
+            if others:
+                item["other_threads"] = others
         else:
             cands = candidate_threads(row, table, df, people=group["people"])
             views = []
             for c in cands:
                 brief = brief_of(c["conversation_id"])
-                view = thread_view(brief)
+                view = thread_view(brief, zone)
                 if not view:
                     continue
                 tn += 1
@@ -500,6 +552,24 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
                 item["candidate_threads"] = views
         items.append(item)
     return items, threads
+
+
+def other_threads(row: dict, brief_of, zone=None) -> list[dict]:
+    """The threads the owner wrote to this row's people in after its ask
+    (ledger.elsewhere), as the judge sees threads (thread_view: records,
+    a kept one as counts), each with `since`, the ask's time on the same
+    clock as each message's `when` (local_minute, `zone` as there). []
+    when the row has none. The judge reads them with the row's own thread
+    as one exchange, in time order."""
+    rec = _ledger.elsewhere(row)
+    out = []
+    if rec and zone is None:
+        zone = _user_zone()
+    for conv in (rec or {}).get("conversation_ids") or []:
+        view = thread_view(brief_of(conv), zone)
+        if view:
+            out.append({"since": local_minute(rec.get("asof"), zone), **view})
+    return out
 
 
 # ── the judge ─────────────────────────────────────────────────────────
@@ -517,6 +587,7 @@ For every row, by its ref, answer:
 - verdict: "done" when the thread shows the row's work happened (he replied to the person who asked, the thing was sent, the meeting was placed, the question was answered); "duplicate" when another row in this group (give `of`) carries the same work; "lapsed" when the row's only work was a chance that ended at a time now past (a vote, an RSVP, a registration, a sign-up, a call for nominations or volunteers, going to an event) and the thread shows it ended (the event was held, the results came out, the window closed); else "open". Never say done because time passed, and never because the row's note sounds finished: the thread must show it. Work he still owes after its date (a letter, a review, a report, a form) is never lapsed.
 - "no_ask" is only for a row with `reopened_by_new_message`: his matter on that thread was settled, then a message came on that day and opened the row again. Two days have passed and he has not written. Decide whose move it is, in this order. First find the user's own last message in the thread and what it did: asked a question, requested something (a file, details, input), promised an action (to send, schedule, invite, check, update or follow up), offered times or a meeting, or answered or informed with nothing left hanging. Then read the messages after it. Say "no_ask" only when his last message left nothing hanging and the later messages put nothing to him: they thank him, acknowledge, confirm in a way that closes the matter with no detail left open, report status, or carry on among other people. Keep the row "open" when the later messages answer a question he asked, hand over what he requested or send something for his review (he asked because he means to act on it), accept, decline or counter a time when he is the one who places the meeting, or when a promise of his shows no sign that he kept it. A question put to him, a request, a decision, or work or a date he owes keeps the row "open", and so does any doubt. An `ask` that only says to acknowledge, to thank or to confirm receipt is no ask.
 - thread: for a row with candidate threads, the T ref that is the row's own thread, or "" when none is. A thread that merely mentions the topic is not the row's thread.
+- other_threads, when a row has them: after the row's ask (`since`) the user wrote to the same people in another thread. Read the row's thread and those as one exchange, in time order. Say "done" only when his later message there answers the row's whole ask; when a point of the ask is left that his message did not cover, keep the row "open" and the note names that point. The why of such a "done" names his message there (date and thread).
 - A submission, document, or form is completed by delivering the work, never by an acknowledgement or promise in email. A row with closes_on=submission needs submission evidence or the owner's explicit completion statement. Keep it open while it is only drafted or promised.
 - owner_said, when a row has it, is what the user already decided on its thread: his words in quotes, else what he did. Never write a note that goes against it.
 - note: one sentence, at most {note_chars} characters, on what the mail shows that the row's last_action does not: a reply arrived, the date moved, the thing was sent, who now owns it. Empty when nothing new happened, when the last_action already says it, or when the thread is kept (counts only); never write "nothing new" or that content is not visible. Plain words, no em-dash, no advice.
@@ -670,7 +741,8 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
                 if not dry_run:
                     if not _ledger.closes_on_reply(row):
                         set_conv(row["id"], conv)
-                    if group.get("project") and store_conn is not None:
+                    if group.get("project") and store_conn is not None \
+                            and row["id"] not in (group.get("guessed") or ()):
                         file_thread(store_conn, group["project"], threads[v["thread"]],
                                     by_ref[v["ref"]].get("title") or "")
                         out["filed"] += 1
@@ -690,12 +762,22 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
             out["skipped"].append({"id": row["id"], "why": "the date rule closes it"})
         elif v["verdict"] in PROPOSING:
             why = f"duplicate of {rec['of']}: {v['why']}" if v["verdict"] == "duplicate" else v["why"]
+            # A "done" read across the row's other threads (other_threads)
+            # is its own signal: the owner's record with it, not the one
+            # with a reading of the row's own thread, decides whether it
+            # may ever close without asking (closure_policy).
+            there = v["verdict"] == "done" and bool(by_ref[v["ref"]].get("other_threads"))
+            latest = (by_ref[v["ref"]].get("thread") or {}).get("latest") or ""
+            if there:
+                latest = max(latest, str((_ledger.elsewhere(row) or {}).get("at") or ""))
             res = {"action": "dry-run"} if dry_run else propose(
-                row["id"], signal=PROPOSING[v["verdict"]],
+                row["id"], signal=ELSEWHERE_SIGNAL if there else PROPOSING[v["verdict"]],
                 note=why, evidence={"thread": rec.get("thread") or row.get("conversation_id") or "",
                                     "group": group["label"],
-                                    **({"of": rec["of"]} if rec.get("of") else {})},
-                evidence_ts=(by_ref[v["ref"]].get("thread") or {}).get("latest") or "")
+                                    **({"of": rec["of"]} if rec.get("of") else {}),
+                                    **({"elsewhere": (_ledger.elsewhere(row) or {}).get("conversation_ids")}
+                                       if there else {})},
+                evidence_ts=latest)
             rec["proposal"] = res.get("action")
             if res.get("action") in ("proposed", "dry-run"):
                 out["proposed"].append({"id": row["id"], "verdict": v["verdict"], "why": why})
@@ -908,15 +990,27 @@ def reader_up(cfg: dict | None = None, chat=None, sleep=None) -> bool:
     return False
 
 
+def _intake_pass(**kw) -> dict | None:
+    import project_intake
+    import same_matter
+    got = project_intake.after_run(**kw)
+    # Then the offers of a row that may belong with an open row
+    # (same_matter.py), which read the links just made.
+    same_matter.after_run(conn=kw.get("conn"), now=kw.get("now"))
+    return got
+
+
 def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
         rows: list[dict] | None = None, judge=None, sync=None, ping=None,
         store_conn=None, index=None, user: set[str] | None = None, brief_of=None,
-        events=None, own_sent: dict | None = None) -> dict:
+        events=None, own_sent: dict | None = None, intake=None) -> dict:
     """The night's pass. Returns the run record (counts, never text). A
     group none of whose rows changed since its last reconcile (row_changed)
     makes no model call and is counted as unchanged; `events` and
     `own_sent` stand in for the ledger's events and the mail tick's record
-    of the user's sends."""
+    of the user's sends. Last, the project link at intake places the rows
+    made in its window that have no project (`intake` stands in for it);
+    its links join the record's `linked` with `"by": "intake"`."""
     import mail_privacy
     now = now or _now()
     t0 = time.monotonic()
@@ -932,7 +1026,9 @@ def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
     index = index if index is not None else mail_privacy.load_index()
     user = user if user is not None else mail_privacy._user_addresses()
     conn = store_conn if store_conn is not None else _store_conn()
-    grp, linked = groups(rows, conn, only=only, link=(lambda *a: None) if dry_run else None)
+    votes = tagger_votes(project_map(conn)[0])
+    grp, linked = groups(rows, conn, only=only, link=(lambda *a: None) if dry_run else None,
+                         votes=votes)
     df = doc_freq(rows)
     table = thread_table(index, now=now, user=user)
     judge = judge or _hosted_judge
@@ -975,6 +1071,12 @@ def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
                 save_state(st, now)
             except Exception as e:
                 print(f"ledger_reconcile: state not saved: {str(e)[:160]}", file=sys.stderr)
+    if not dry_run and not only:
+        # The project link at intake over the rows made in the last days,
+        # closed ones too: a row made and closed between two nights is
+        # placed as well (a guess, annotation only).
+        got = (intake or _intake_pass)(conn=conn, now=now, votes=votes, index=index) or {}
+        rec["linked"].extend({**x, "by": "intake"} for x in got.get("linked") or [])
     rec["seconds"] = round(time.monotonic() - t0, 1)
     remote_llm.append(RUNS, rec)
     return rec

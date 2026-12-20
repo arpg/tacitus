@@ -866,10 +866,9 @@ def test_a_hosted_turns_draft_on_a_no_reply_thread_is_refused_in_code(world, mon
     Gmail."""
     import graph_actions as ga
     import mail_actions as ma
-    hm = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
-    hm = hm[:hm.index("\ndef ", 10)]
-    assert 'run_id = _new_run_id(proactive=user_id == "proactive-scheduler")' in hm
-    assert "_backstop_remote_turn(\n                    cr, run_id=run_id," in hm
+    hm = bot_source.turn()
+    assert 'st.run_id = _new_run_id(proactive=user_id == "proactive-scheduler")' in hm
+    assert "_backstop_remote_turn(\n                cr, run_id=st.run_id," in hm
     assert 'env_vars.append(f"EA_RUN_ID={run_id}")' in BOT_SRC
     assert 'env["EA_RUN_ID"] = run_id' in (REPO / "preprocessor" / "mail_mediator.py").read_text()
     rid = _fn("_new_run_id", {"time": __import__("time"), "uuid": __import__("uuid")})(proactive=True)

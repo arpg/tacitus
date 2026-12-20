@@ -19,7 +19,7 @@ python3 /home/ea-bot/ea-system/preprocessor/fetch_url.py --url "<image URL>" --s
 ```
 
 It saves only a PNG, JPEG, GIF or WebP, to a new file in a deck's folder
-(`/home/ea-bot/presentations/decks/<slug>/public/img/`) or `~/.ea/state`;
+(`/home/ea-bot/presentations/decks/<slug>/public/img/`) or `~/.ea/state/scratch/`;
 the suffix follows the image's real type, and the JSON says the path it
 saved. A photo page is not the image: read the page first and take the
 URL from its `images`. Note the source and its license or credit line as

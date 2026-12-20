@@ -140,7 +140,7 @@ def test_a_reply_being_written_says_so_and_offers_only_its_conversation():
     src = one_list(turns={"response-r1": {"state": "failed", "why": "The thread asks for a file Tacitus cannot find."}})
     card = I.item(src, "reply:response-r1")
     assert card["brief"]["standing"][0] == "The reply was not drafted: The thread asks for a file Tacitus cannot find."
-    assert acts(card) == ["later", "not_needed"] and card["note"]["open"]       # a note is Try again
+    assert acts(card) == ["done", "later", "not_needed"] and card["note"]["open"]       # a note is Try again
     off = one_list(one_list=False, turns={"response-r1": {"state": "writing"}})
     assert next(x for x in H.left(off) if x["id"] == "reply:response-r1")["detail"] != "Drafting the reply."
 
@@ -467,6 +467,26 @@ def test_the_days_replies_post_no_block_and_push_home_once_and_off_posts_them_th
     assert T._tick(ns) == 2 and [c.kind for c in calls["cards"]] == ["replies", "replies"]
 
 
+def test_the_replies_push_counts_the_reply_items_today_lists():
+    """The push opens Today, so "N replies wait" is the number of reply
+    items on Today's list, not the number the queue holds: a reply Today
+    does not list (held, no reply owed) is not counted, one already shown
+    on Today is."""
+    import test_reply_card as T
+    queue = [T._q("pat", 5), T._q("lee", 4), T._q("kim", 6)]
+    ns, calls, _turns, _kept = _reply_ns(queue, _Pushes())
+    fe = _Web(calls)
+    ns["FRONTEND"] = fe
+    listed = [{"id": "reply:response-pat"}, {"id": "reply:response-lee"}, {"id": "reply:response-old"},
+              {"id": "request:r1"}]
+    fe.home = types.SimpleNamespace(payload=lambda: {"left": listed})
+    assert T._tick(ns) == 0
+    keys, line = calls["home_pushes"][0]
+    assert sorted(keys) == ["reply:response-lee", "reply:response-pat"]     # the new ones Today lists
+    assert line == "3 replies wait for you."                                # the three reply items on Today
+    assert line.split()[0] == str(sum(x["id"].startswith("reply:") for x in listed))
+
+
 def test_a_draft_from_home_runs_in_the_items_conversation_and_its_end_posts_no_card():
     import test_reply_card as T
     holder: dict = {}
@@ -732,8 +752,8 @@ def test_the_folded_row_has_done_later_and_no_reply_needed_and_nothing_that_star
     src = one_list(cases=[])
     src.replies[1]["queued"] = {"outcome": "decision", "note": "Sign it?", "choices": ["Yes, I sign it", "No"]}
     left = {x["ref"]: x for x in H.build(src)["left"]}
-    assert acts(left["reply:response-r1"]) == ["later", "not_needed"]
-    assert acts(left["reply:response-r2"]) == ["later", "not_needed"]          # a question: its picks are chips
+    assert acts(left["reply:response-r1"]) == ["done", "later", "not_needed"]
+    assert acts(left["reply:response-r2"]) == ["done", "later", "not_needed"]  # a question: its picks are chips
     assert acts(left["item:deadline-w1"]) == ["done", "later", "waiting"]
     assert acts(left["proposal:task-s2"]) == ["done", "not_done"]
     assert acts(left["request:w41"]) == []                                       # Send stays in Action requests

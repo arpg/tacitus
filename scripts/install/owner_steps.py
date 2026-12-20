@@ -84,14 +84,14 @@ GMAIL_WHY = ("{assistant} reads your mail and your calendar only after you sign 
 
 def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = False,
           page: bool = True, where: str = "", check=(), when: dict | None = None,
-          variants: dict | None = None, **flags) -> dict:
+          variants: dict | None = None, chat_text: str = "", **flags) -> dict:
     unknown = set(flags) - set(FLAGS)
     if unknown:
         raise TypeError(f"{id_}: unknown flags {sorted(unknown)}")
     return {"id": id_, "title": title, "why": why, "text": text, "where": where,
             "commands": commands if isinstance(commands, dict) else list(commands),
             "check": list(check), "owner": owner, "page": page, "when": when or {},
-            "variants": variants or {}, **{f: bool(flags.get(f)) for f in FLAGS}}
+            "variants": variants or {}, "chat_text": chat_text, **{f: bool(flags.get(f)) for f in FLAGS}}
 
 
 # Every step, in install order. `when` names the install it belongs to:
@@ -151,7 +151,11 @@ STEPS: list[dict] = [
           "browser lands on.",
           ["python3 preprocessor/google_calendar_client.py --setup"],
           check=["python3 preprocessor/google_calendar_client.py --test"],
-          owner=True, where=SECOND, when={"google": True, "mail": "outlook"}, browser=True),
+          owner=True, where=SECOND, when={"google": True, "mail": "outlook"}, browser=True,
+          chat_text="Optional. After docs/SETUP.md 'Google OAuth app'. Once the chat runs, say "
+                    "there: connect Google Calendar {account}. The bot posts a link; sign in, "
+                    "then paste back the address your browser lands on. No terminal is needed. "
+                    "Or run this in the second terminal:"),
     _step("gmail-signin", "Sign in to Gmail and Google Calendar", GMAIL_WHY,
           "After docs/SETUP.md 'Google OAuth app'. Each sign-in prints a link and asks you to "
           "paste the address your browser lands on: first Gmail, then the same account's "
@@ -159,7 +163,13 @@ STEPS: list[dict] = [
           ["python3 preprocessor/gmail_client.py --setup --email {gmail}{gmail_labels}",
            "python3 preprocessor/google_calendar_client.py --setup"],
           check=["python3 preprocessor/google_calendar_client.py --test"],
-          owner=True, where=SECOND, when={"mail": "gmail"}, browser=True),
+          owner=True, where=SECOND, when={"mail": "gmail"}, browser=True,
+          chat_text="After docs/SETUP.md 'Google OAuth app'. Once the chat runs, say there: "
+                    "connect Gmail {gmail}, then connect Google Calendar {gmail}. Each posts a "
+                    "link; sign in, then paste back the address your browser lands on. No "
+                    "terminal is needed. A sign-in from the chat never allows label changes: "
+                    "that stays a terminal step, the first command below with --labels. Or run "
+                    "these in the second terminal:"),
     _step("ea-managed", "Make the EA-Managed calendar",
           "Your scheduling rules live there as events, and the solver proposes times only "
           "inside your working hours.",
@@ -271,6 +281,8 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
         s = {**step, **step["variants"].get(outlook, {})}
         commands = s["commands"].get(plat, []) if isinstance(s["commands"], dict) else s["commands"]
         text = s["text"].get(plat, "") if isinstance(s["text"], dict) else s["text"]
+        if facts["chat"] and s["chat_text"]:
+            text = s["chat_text"]
         lines = []
         for cmd in commands:
             names = accounts if "{account}" in cmd else accounts[:1]
@@ -357,8 +369,9 @@ def summary(mode: str | None = None, platform: str = "linux", harness: str = "cl
     which = f"{mode} mode" if chosen else f"{mode} mode (the default; setup asks first)"
     where = "macOS" if plat == "macos" else "Linux"
     text = (f"Setup runs every command it can. For {which} on {where}, "
-            f"{_plural(c['total'], 'more step needs', 'more steps need')} you: "
-            + ", ".join(asks[:-1]) + (" and " if len(asks) > 1 else "") + asks[-1] + ". "
+            f"{_plural(c['total'], 'more step needs', 'more steps need')} you. "
+            + "Some need more than one thing, so the counts below overlap and do not add up to "
+            f"{c['total']}: " + ", ".join(asks[:-1]) + (" and " if len(asks) > 1 else "") + asks[-1] + ". "
             "Setup gives you each one when it comes, with the exact line to type. "
             "Without Google there are fewer.")
     return "Yours to do\n" + textwrap.fill(text, width=72, initial_indent="  ",

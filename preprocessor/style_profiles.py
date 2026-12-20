@@ -470,12 +470,18 @@ def _kept_rows(contact: str) -> list[dict]:
 
 def _message_text(m: dict) -> str:
     """The user's own text of a sent message: the body when the read has
-    it, the preview otherwise, quoted history cut."""
+    it, the preview otherwise, quoted history cut, and the owner's
+    signature at its end cut too (house_style.py): the code adds it, so it
+    is not his writing."""
     body = (m.get("body") or {}).get("content") if isinstance(
         m.get("body"), dict) else (m.get("bodyPreview") or "")
     if not body:
         body = m.get("bodyPreview") or ""
-    return _own_text(_html_to_text(body))
+    try:
+        import house_style
+    except ModuleNotFoundError:  # imported as preprocessor.style_profiles
+        from preprocessor import house_style
+    return house_style.without_signature(_own_text(_html_to_text(body)))
 
 
 def _ea_matcher(ea):

@@ -207,6 +207,24 @@ def _links(conn, sql: str) -> set:
         return set()
 
 
+def _project_rows(conn) -> set:
+    """The rows linked to a project or a goal by a firm link: the intake
+    rule's guess (project_store.guessed_links) shows a project and makes
+    no row important."""
+    try:
+        try:
+            import project_store
+        except ModuleNotFoundError:  # imported as preprocessor.home_insight
+            from preprocessor import project_store
+        guessed = project_store.guessed_links(conn)
+        return {str(lid) for lid, pid in conn.execute(
+            "SELECT pl.ledger_id, pl.project_id FROM project_ledger pl JOIN projects p "
+            "ON p.id = pl.project_id WHERE p.horizon IN ('project', 'goal')")
+            if lid and (lid, pid) not in guessed}
+    except Exception:
+        return set()
+
+
 def read(conn, *, now: float, vips=frozenset(), owner_signals=frozenset(),
          lookback_days: int = LOOKBACK_DAYS) -> History:
     """The history as of `now` from a ledger connection (read-only): core
@@ -217,8 +235,7 @@ def read(conn, *, now: float, vips=frozenset(), owner_signals=frozenset(),
     led, clo = _ledger(), _closure()
     cutoff = _iso(now - lookback_days * DAY_S)
     upto = _iso(now + 1)
-    projects = _links(conn, "SELECT pl.ledger_id FROM project_ledger pl JOIN projects p ON p.id = pl.project_id "
-                            "WHERE p.horizon IN ('project', 'goal')")
+    projects = _project_rows(conn)
     work = _links(conn, "SELECT ledger_id FROM case_parts") | _links(conn, "SELECT case_ledger_id FROM cases") \
         | _links(conn, "SELECT case_ledger_id FROM letter_cases_v1")
     cur = conn.cursor()

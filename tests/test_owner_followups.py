@@ -51,6 +51,30 @@ def test_a_wrong_shape_is_refused(monkeypatch):
         preprocess.load_seen_conversations()
 
 
+def test_the_empty_object_an_older_setup_wrote_is_no_seen_message(monkeypatch):
+    """scripts/install/setup.sh seeded seen-messages.json as {}; the first
+    briefing of every install it made then stopped on "expected a JSON list"."""
+    monkeypatch.setattr(preprocess._rio, "read_text", lambda p: "{}\n")
+    assert preprocess.load_seen_messages() == set()
+
+
+def test_setup_seeds_each_seen_file_in_the_shape_its_loader_reads(tmp_path, monkeypatch):
+    import subprocess
+    src = (REPO / "scripts" / "install" / "setup.sh").read_text()
+    start = src.index("for seen in ")
+    loop = src[start:src.index("\ndone\n", start) + 6]
+    (tmp_path / "state").mkdir()
+    r = subprocess.run(["bash", "-c", loop], capture_output=True, text=True,
+                       env=dict(os.environ, EA_DIR=str(tmp_path)))
+    assert r.returncode == 0, r.stderr
+    monkeypatch.setattr(preprocess, "SEEN_MESSAGES_FILE", tmp_path / "state" / "seen-messages.json")
+    monkeypatch.setattr(preprocess, "SEEN_CONVERSATIONS_FILE", tmp_path / "state" / "seen-conversations.json")
+    monkeypatch.setattr(preprocess._rio, "read_text", lambda p: Path(p).read_text())
+    assert json.loads((tmp_path / "state" / "seen-messages.json").read_text()) == []
+    assert preprocess.load_seen_messages() == set()
+    assert preprocess.load_seen_conversations() == {}
+
+
 def test_an_unreadable_file_raises_and_a_missing_one_is_empty(tmp_path, monkeypatch):
     present = tmp_path / "seen-messages.json"
     present.write_text("[]")

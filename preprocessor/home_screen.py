@@ -277,6 +277,9 @@ class Sources:
     # takes that row's item's place (and its ref), and a conversation that
     # needs the owner (what Needs you listed) is an item too.
     one_list: bool = False
+    # The web block's `home.commute` is "on": an opened item offers "For my
+    # commute" (home_items.choices).
+    commute_on: bool = False
     # One list: the conversations whose state is needs_you (WebStore.needs),
     # each with the ledger ids and mail conversations it names (`_ids`,
     # `_convs`: thread_state.link_keys and the items' own conversations)
@@ -739,9 +742,12 @@ def _left_all(src: Sources) -> list[dict]:
     named_convs: set = set()
     held = held_rows(src)
     held_convs = {str(r.get("conversation_id")) for r in held.values() if r.get("conversation_id")}
-    # a part of an item the owner put off (Later, Not done) stays away with it
+    # a row the owner put off (Later: a snooze or a follow-up date ahead;
+    # Not done) stays away until its date, and every part of its item with
+    # it. The briefing's ranking left such rows out when it was made; a
+    # Later tapped since is read here, from the live ledger.
     led = _ledger()
-    parted = {lid for lid, r in rows.items() if isinstance(r, dict) and r.get("parent_id")
+    parted = {lid for lid, r in rows.items() if isinstance(r, dict)
               and led.group_put_off(r, rows, today)}
 
     def holds(lid: str, conv: str) -> bool:
@@ -800,7 +806,7 @@ def _left_all(src: Sources) -> list[dict]:
                   "project": _plain(r.get("project"), 60)}
         (stand_ins if one else out).append(it)
     if src.one_list:
-        _proposals(out, src, taken, take)
+        _proposals(out, src, taken, take, put_off=parted)
     first, soon_at = _reply_min_days(), _u.waited_days("home_reply")
     for e in src.replies or []:
         if not isinstance(e, dict):
@@ -813,13 +819,22 @@ def _left_all(src: Sources) -> list[dict]:
         if age < first or queued.get("outcome") == "left" or _no_reply(e) or _no_reply(rows.get(lid)):
             continue
         take(lid, conv)
-        urgency = "soon" if age >= soon_at else "calm"
+        there = e.get("elsewhere") if isinstance(e.get("elsewhere"), dict) else None
+        # He wrote to them since in another thread (ledger.elsewhere): it
+        # may be answered there, so it is not called owed and its age does
+        # not raise it.
+        urgency = "soon" if age >= soon_at and not there else "calm"
+        owed = "Reply owed?" if there else "Reply owed"
         waited = f"Waiting {_n(age, 'day')}"
+        if there:
+            note = _ledger().elsewhere_note(there, src.zone)
+            waited = note[:1].upper() + note[1:]
         # how long it waited and whether its sender is on the VIP list: its reason (reason())
-        mark = {"_age": age, "_vip": str(e.get("from") or "").strip().lower() in src.vips}
+        mark = {"_age": age, "_vip": str(e.get("from") or "").strip().lower() in src.vips,
+                **({"_elsewhere": True} if there else {})}
         level = e.get("keep_level") or ("facts" if e.get("kept") else "")
         if is_kept(level):
-            out.append({"id": f"reply:{lid}", "kind": "reply", "label": "Reply owed",
+            out.append({"id": f"reply:{lid}", "kind": "reply", "label": owed,
                         "title": kept_title(level, day=_mail_day(e.get("since"), src.zone),
                                             who=_plain(e.get("from_name") or e.get("from"), 60),
                                             subject=_plain(e.get("subject"), 100)),
@@ -835,12 +850,13 @@ def _left_all(src: Sources) -> list[dict]:
                         "urgency": urgency, "due": None, "fire": False,
                         "_lid": lid, "_conv": conv, **mark})
             continue
-        out.append({"id": f"reply:{lid}", "kind": "reply", "label": "Reply owed", "title": title,
+        out.append({"id": f"reply:{lid}", "kind": "reply", "label": owed, "title": title,
                     "detail": " · ".join(x for x in (f"From {who}" if who else "", waited) if x),
                     "urgency": urgency, "due": None, "fire": False,
                     "_lid": lid, "_conv": conv, **mark})
     merged = {o.get("id") for o in (src.briefing or {}).get("open_obligations") or []
               if isinstance(o, dict) and o.get("merged_into")}
+    merged |= {lid for lid, r in rows.items() if isinstance(r, dict) and r.get("merged_into")}
     for t in (src.briefing or {}).get("today_top") or []:
         if not isinstance(t, dict):
             continue
@@ -879,7 +895,7 @@ def _left_all(src: Sources) -> list[dict]:
     out = _cases_left(out, src)
     if src.one_list:
         _writing(out, src)
-        _conversations(out, src, set(held), held_convs)
+        _conversations(out, src, set(held) | parted, held_convs)
         _noted(out, src)
         _after(out, src)
     _rooms_left(out, src)
@@ -938,16 +954,18 @@ def _rooms_left(out: list[dict], src: Sources) -> None:
                     "_made": p["created"]})
 
 
-def _proposals(out: list[dict], src: Sources, taken, take) -> None:
+def _proposals(out: list[dict], src: Sources, taken, take, put_off: set = frozenset()) -> None:
     """One list: each open row Tacitus proposes to close (its
     `close_proposal`, as `ledger.py proposals` lists them) is an item of
     kind `proposal`, "Looks done", answered with Done or Not done in place
-    of the close card. It takes its row and thread from the other parts."""
+    of the close card. It takes its row and thread from the other parts.
+    A row the owner put off (`put_off`: his Later or Not done) waits for
+    its date like any other."""
     rows = src.rows or {}
     found = [(lid, row) for lid, row in rows.items()
              if isinstance(row, dict) and isinstance(row.get("close_proposal"), dict)
              and str(row.get("status") or "open") in ("open", "snoozed", "follow_up")
-             and not row.get("source")]
+             and not row.get("source") and lid not in put_off]
     found.sort(key=lambda kv: str(kv[1]["close_proposal"].get("first_at") or kv[1]["close_proposal"].get("at") or ""))
     for lid, row in found:
         conv = str(row.get("conversation_id") or "")
@@ -1381,9 +1399,11 @@ def reason(src: Sources, x: dict) -> tuple[str, str]:
     for a week), `overdue` ("Overdue 2 days"), `due` ("Due today", "Due
     Friday"; a card's own date "Starts today", "Expires tomorrow"), `tap`
     (a card waits for his tap), `check` (Looks done?), `answer` (a question
-    for him), `room` (a new project), `waiting` (a reply, by the days it
-    waited; "From someone on your list" first when its sender is on the
-    VIP list), `listed` (the briefing's ranking, else the item's label)."""
+    for him), `room` (a new project), `elsewhere` (a reply he may have
+    given in another thread: he wrote to them there since), `waiting` (a
+    reply, by the days it waited; "From someone on your list" first when
+    its sender is on the VIP list), `listed` (the briefing's ranking, else
+    the item's label)."""
     kind, due, urgency = x.get("kind"), x.get("due"), x.get("urgency")
     if x.get("_seen") == "quiet":
         return "No change since you saw it", "quiet"
@@ -1407,6 +1427,8 @@ def reason(src: Sources, x: dict) -> tuple[str, str]:
         return "Waits on your answer in chat", "answer"
     if kind == "room":
         return "A new project with no room", "room"
+    if kind == "reply" and x.get("_elsewhere"):
+        return "You wrote to them since, in another thread", "elsewhere"
     if kind == "reply":
         age = int(x.get("_age") or 0)
         waited = f"waiting {_n(age, 'day')}" if age else "waiting for your reply"
@@ -1695,6 +1717,7 @@ class Home:
         src = Sources(now=now, zone=zone, device_zone=device_zone if _valid_zone(device_zone) else "",
                       dm=fe.dm_channel(fe.owner_id),
                       one_list=bool(getattr(fe, "one_list", False)),
+                      commute_on=self.commute_mode() == "on",
                       briefing_place=self.settings.get("briefing", DEFAULT_BRIEFING))
         src.briefing = self._briefing.read()
         if src.one_list and self.hooks.turns is not None:
@@ -1725,7 +1748,11 @@ class Home:
             src.replies, src.rows, src.closed = _ledger_reads(zone, now)
             src.open_ids = set(src.rows)
         except Exception as e:
-            log.warning("home: the ledger could not be read: %s", e)
+            # A new install's ledger file has no tables until the first write.
+            if "no such table" in str(e) and type(e).__name__ == "OperationalError":
+                log.debug("home: the ledger has no tables yet")
+            else:
+                log.warning("home: the ledger could not be read: %s", e)
         self.seen_items(src)
         try:
             src.travel = _travel()
@@ -2470,14 +2497,22 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
     except ModuleNotFoundError:
         from preprocessor import ledger
     rows = ledger.with_owner_decisions(ledger.get_open_entries())
-    replies = ledger.reply_backlog(rows, datetime.fromtimestamp(now, zone).date(), draft_convs=None, zone=zone,
-                                   cap=ledger.REPLY_BACKLOG_CAP,
-                                   min_days=ledger.reply_ladder()["draft"])
-    by_id = {r.get("id"): r for r in rows if r.get("id")}
     cutoff = datetime.fromtimestamp(now - 2 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     conn = ledger.guarded_connect(ledger.DB_PATH, read_only=True)
     try:
         import sqlite3
+        # A row merged into another open row is one item with it
+        # (project_store.merged_into): Home shows the row it joined, as the
+        # briefing's ranking does, and lists no reply for it alone.
+        try:
+            merged = {str(a): str(b) for a, b in conn.execute(
+                "SELECT m.merged_id, m.primary_id FROM item_merges m JOIN ledger p ON p.id = m.primary_id "
+                "WHERE p.status NOT IN ('completed', 'closed')")}
+        except sqlite3.Error:
+            merged = {}
+        for r in rows:
+            if r.get("id") in merged:
+                r["merged_into"] = merged[r["id"]]
         conn.row_factory = sqlite3.Row
         closed = [dict(r) for r in conn.execute(
             "SELECT id, description, closed_at, conversation_id, metadata, last_action FROM ledger WHERE status IN "
@@ -2485,6 +2520,10 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
             + ledger.MADE_ITEM_SQL + " ORDER BY closed_at DESC LIMIT 200", (cutoff,))]
     finally:
         conn.close()
+    replies = ledger.reply_backlog(rows, datetime.fromtimestamp(now, zone).date(), draft_convs=None, zone=zone,
+                                   cap=ledger.REPLY_BACKLOG_CAP,
+                                   min_days=ledger.reply_ladder()["draft"])
+    by_id = {r.get("id"): r for r in rows if r.get("id")}
     return replies, by_id, closed
 
 
@@ -2506,7 +2545,8 @@ class HomeSettings:
     holds (RETIRED among them). The bot's web wiring makes it; it registers
     the This week page (WeekPage, /api/settings/week) and the watched
     transcript folders' page (transcript_watch.WebSettings,
-    /api/settings/transcripts) beside it where the front end has none yet."""
+    /api/settings/transcripts) and the scratch-file tidy's switch (state_tidy.WebSettings,
+    /api/settings/tidy) beside it where the front end has none yet."""
 
     def __init__(self, fe) -> None:
         self.fe = fe
@@ -2522,6 +2562,15 @@ class HomeSettings:
                 pages["transcripts"] = tw.WebSettings()
             except Exception as e:
                 log.warning("home: the transcript folders' Settings page is not served: %s", e)
+        if isinstance(pages, dict) and "tidy" not in pages:
+            try:
+                try:
+                    import state_tidy
+                except ModuleNotFoundError:
+                    from preprocessor import state_tidy
+                pages["tidy"] = state_tidy.WebSettings()
+            except Exception as e:
+                log.warning("home: the tidy's Settings page is not served: %s", e)
 
     def _home(self) -> Home | None:
         return getattr(self.fe, "home", None)

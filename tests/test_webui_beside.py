@@ -257,6 +257,27 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     assert not errors, errors
 
 
+def test_a_scheduling_thread_joins_everything_only_while_it_waits_off_the_stale_shelf(app):
+    """Scheduling's thread is a row of Everything while it needs you and is not
+    on the stale shelf (the one rule of `activity()`); the stale shelf takes
+    it off the list at once, a fresh state puts it back."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    sched = next(m for m in stub.messages if m["channel"] == W.SCHED)
+    stub.set_state(W.SCHED, sched["thread_key"], "needs_you", reason="A question waits.")
+    page.reload()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    talk_open(page)
+    row = page.locator(f"#messages .trow[data-thread='{sched['thread_key']}']")
+    expect(row).to_have_count(1)
+    stub.set_state(W.SCHED, sched["thread_key"], "needs_you", reason="A question waits.", stale=True)
+    expect(row).to_have_count(0)
+    stub.set_state(W.SCHED, sched["thread_key"], "needs_you", reason="A question waits.")
+    expect(row).to_have_count(1)
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("width", [382, 1280])
 def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     """The conversation is a channel of threads, as Slack's: each thread
@@ -310,6 +331,29 @@ def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     expect(rows.last).to_have_attribute("data-thread", new["thread_key"])  # a thread of its own, at the foot
     expect(rows.last.locator(".rline")).to_contain_text("Stub reply to: A new thing to ask")
     expect(page.locator("#to-channel")).to_be_hidden()  # the channel stays on show
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_a_reply_the_stream_brings_while_the_list_is_read_stays_on_its_row(app, width):
+    """A list read made before a reply and answered after it (held 1.5 s
+    here) does not move the thread's row back: the row keeps the reply's
+    count and line, which the stream brought meanwhile."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    talk_open(page)
+    notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
+    stub.slow[f"GET /channels/{W.ROOM}/threads"] = [1.5]
+    reads = stub.list_gets.count(W.ROOM)
+    page.evaluate(f"goTo({json.dumps('#/' + W.ROOM)})")
+    wait_for(lambda: stub.list_gets.count(W.ROOM) > reads)  # the read is made; its answer waits
+    stub.emit_bot(W.ROOM, "The figures are in.", thread_key=notes["thread_key"])
+    row = page.locator(f"#messages .trow[data-thread='{notes['thread_key']}']")
+    expect(row.locator(".rline .r-text")).to_have_text("The figures are in.")
+    expect(page.locator("html")).to_have_attribute("data-calls", "0")  # the held read has landed
+    expect(row.locator(".rline .r-n")).to_have_text("1 reply")
+    expect(row.locator(".rline .r-text")).to_have_text("The figures are in.")
     assert not errors, errors
 
 

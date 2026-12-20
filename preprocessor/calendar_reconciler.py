@@ -366,19 +366,36 @@ def qualifies_as_protected(item: dict) -> bool:
         return False
     if "dateTime" not in item.get("start", {}):
         return False  # all-day events have their own judgment path
-    if item.get("transparency") == "transparent":
+    if item.get("transparency") == "transparent" and not _accepted_google_invite(item):
         return False  # shown as Free; blocks nothing, needs no reflection
     # A p0/p1/p2 or [note] title is the user's label, read by source_label.
     return not _is_rule_title(item.get("summary", ""))
 
 
+def _accepted_google_invite(item: dict) -> bool:
+    """A raw Google event someone else organized that the user accepted.
+    The organizer's Free (transparency) describes the organizer's own
+    calendar; the user's acceptance commits the user's time."""
+    if (item.get("organizer") or {}).get("self"):
+        return False
+    me = [a for a in item.get("attendees") or [] if isinstance(a, dict) and a.get("self")]
+    return bool(me) and me[0].get("responseStatus") == "accepted"
+
+
 def qualifies_outlook(view_item: dict) -> bool:
     """Commitment test on a calendar-view dict: timed, not shown as free,
     not declined, and not a wh/wr rule. Series and one-offs alike;
-    scan_outlook decides the mirror's shape and source_label its level."""
+    scan_outlook decides the mirror's shape and source_label its level.
+
+    An invitation from someone else that the user accepted is a
+    commitment even when it shows as free: the organizer's calendar app
+    sent it as Free (Google's "Show as: Available"), and Outlook keeps
+    that on acceptance. The user's own free events stay out: those are
+    meant not to block (an interview's candidate-facing copy)."""
     if view_item.get("all_day"):
         return False
-    if (view_item.get("show_as") or "").lower() == "free":
+    if ((view_item.get("show_as") or "").lower() == "free"
+            and (view_item.get("my_response") or "") != "accepted"):
         return False
     if (view_item.get("my_response") or "") == "declined":
         return False

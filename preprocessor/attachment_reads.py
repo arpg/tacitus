@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 READ_DROP = "attachment-reads"
+DROP_MODE = 0o2770
 CALL_TIMEOUT_S = 180
 # The verbs graph_actions.py runs here, in the caller's process, before
 # its mail client module loads (no forward to the mediator).
@@ -94,14 +95,29 @@ def drop_name(name: str) -> str:
     return stem + re.sub(r"[^A-Za-z0-9.]+", "", p.suffix)[:10].lower()
 
 
+def drop_base(ea_dir: Path | None = None) -> Path:
+    """READ_DROP in the EA state folder, named by its resolved path. The
+    mediator delivers a download only below one of its roots, as the root
+    is written or as its real path, and walks every component below it
+    without following a link; a path through a link in the EA tree (the
+    owner's ~/.ea is one, and so is macOS's /var) would pass the path
+    check and be refused at delivery."""
+    return Path(os.path.realpath((ea_dir or EA_DIR).expanduser())) / "state" / READ_DROP
+
+
 @contextmanager
-def drop_folder():
-    """A folder of this read's own under READ_DROP (0700), removed when
-    the read ends, whatever the outcome."""
+def drop_folder(ea_dir: Path | None = None):
+    """A folder of this read's own under READ_DROP (2770), removed when
+    the read ends, whatever the outcome. It gets its mode as it is made,
+    and a failure to make it raises OSError with no folder left."""
     import resident_io
-    drop = EA_DIR.expanduser() / "state" / READ_DROP / uuid.uuid4().hex
+    drop = drop_base(ea_dir) / uuid.uuid4().hex
     try:
-        if not resident_io.make_dir(drop, 0o700):
+        # The mediator writes the file here as the owner, a member of the
+        # group, so the folder is group-readable and group-writable: the
+        # path check refuses a path it cannot look into, on every Python
+        # (mail_mediation.path_place). Others get nothing.
+        if not resident_io.make_dir(drop, DROP_MODE):
             raise OSError(f"could not make {drop.name} under {READ_DROP}")
         yield drop
     finally:

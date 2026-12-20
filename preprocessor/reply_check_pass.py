@@ -66,10 +66,10 @@ def _codex_pass(text: str, *, run_id: str, env: dict | None, on_process=None):
 # reply_check.harness_of gives: the prompt carries the turn's context
 # (prompt(context=...)). Any other harness the check applies to is the
 # bot's own, whose session the bot's runner resumes (runner_for).
-def _antigravity_pass(text: str, *, run_id: str, env: dict | None):
+def _antigravity_pass(text: str, *, run_id: str, env: dict | None, on_process=None):
     from preprocessor import antigravity_turn
 
-    return antigravity_turn.run_check(text, run_id=run_id, env=env)
+    return antigravity_turn.run_check(text, run_id=run_id, env=env, on_process=on_process)
 
 
 NEW_THREAD = {"codex": _codex_pass, "antigravity": _antigravity_pass}

@@ -24,6 +24,9 @@ Usage:
     python3 project_store.py link-person --project field-trial --email x@example.edu --role "POC"
     python3 project_store.py link-ledger --project state-grant --ledger-id state-grant-application
     python3 project_store.py move-ledger --ledger-id <id> --project <id|none> [--quote "<owner's words>"]
+    python3 project_store.py merge --ledger-id <newer row> --into <open row> [--quote "<owner's words>"]
+    python3 project_store.py merges | unmerge --ledger-id <id>   # every merge; undo one
+    python3 project_store.py same-matter --ledger-id <row> same|apart   # answer a may-belong-with offer
     python3 project_store.py placement --ledger-id <id>   # which rooms a row goes to, and why
     python3 project_store.py file-message --project survey-paper --conversation-id <id> --subject "..." [--gist "..."]
     python3 project_store.py journal --project state-grant --text "Report submitted" [--kind milestone] [--file-id N]
@@ -421,22 +424,138 @@ def cmd_link_person(args) -> int:
         return _err(f"no project {args.project}")
     if not conn.execute("SELECT 1 FROM people WHERE email=?", (email,)).fetchone():
         return _err(f"no person {email} (add-person first)")
-    conn.execute(
-        "INSERT INTO project_people (project_id,email,role_in_project,note) "
-        "VALUES (?,?,?,?) ON CONFLICT(project_id,email) DO UPDATE SET "
-        "role_in_project=excluded.role_in_project, note=excluded.note",
-        (args.project, email, args.role or "", args.note or ""))
+    put_person(conn, args.project, email, args.role or "", args.note or "")
     conn.commit()
     return _out({"ok": True, "action": "linked", "project": args.project,
                  "email": email})
 
 
-def link_ledger(conn, project: str, ledger_id: str) -> None:
+# Who made a project link. Every new link writes one `linked` ledger event
+# in the same transaction: its actor names the path (reconcile,
+# code:intake, room:<project>, cli, dashboard, file-drop, ...) and its
+# evidence says {"project": id, "source": one of LINK_SOURCES}, so a later
+# measurement knows when and by what each link was made. `intake` is the
+# project link at intake (project_intake.py): a guess, annotation only.
+LINK_SOURCES = ("owner", "assistant", "reconcile", "intake")
+GUESS = "intake"
+
+
+def link_source(by: str = "") -> str:
+    """The source of a link whose caller names none: the owner for his own
+    act (`by` "owner", or an owner process outside any EA run: his shell,
+    his bot's buttons), else the assistant (a chat turn, a lane, the
+    resident's shell)."""
+    if by == "owner":
+        return "owner"
+    if os.environ.get("EA_RUN_ID"):
+        return "assistant"
+    try:
+        return "owner" if _ledger._is_owner() else "assistant"
+    except Exception:
+        return "assistant"
+
+
+def guessed_links(conn, ledger_id: str | None = None) -> set:
+    """(ledger id, project) of the links whose latest `linked` event is the
+    intake rule's: links no one but the rule has made. Every reader that
+    decides what closes, merges or counts as important leaves them out
+    (firm_links); the places a project tag shows keep them. Empty when the
+    events cannot be read."""
+    sql = "SELECT entry_id, evidence FROM ledger_events WHERE kind = 'linked'"
+    now_sql = "SELECT ledger_id, project_id FROM project_ledger"
+    args: tuple = ()
+    if ledger_id is not None:
+        sql, now_sql, args = sql + " AND entry_id = ?", now_sql + " WHERE ledger_id = ?", (ledger_id,)
+    latest: dict = {}
+    try:
+        for entry_id, raw in conn.execute(sql + " ORDER BY seq", args):
+            try:
+                ev = json.loads(raw or "{}")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(ev, dict) and ev.get("project"):
+                latest[(entry_id, ev["project"])] = ev.get("source")
+        guesses = {k for k, src in latest.items() if src == GUESS}
+        if not guesses:
+            return set()
+        return guesses & {(lid, p) for lid, p in conn.execute(now_sql, args)}
+    except sqlite3.Error:
+        return set()
+
+
+def link_history(conn, ledger_id: str) -> dict:
+    """{project: {"source", "actor", "at"}} from the row's latest `linked`
+    event per project, for its links today; a link from before the events
+    has no entry."""
+    out: dict = {}
+    try:
+        now = {r[0] for r in conn.execute(
+            "SELECT project_id FROM project_ledger WHERE ledger_id = ?", (ledger_id,))}
+        for ts, actor, raw in conn.execute(
+                "SELECT ts, actor, evidence FROM ledger_events WHERE kind = 'linked' "
+                "AND entry_id = ? ORDER BY seq", (ledger_id,)):
+            try:
+                ev = json.loads(raw or "{}")
+            except (TypeError, ValueError):
+                continue
+            p = ev.get("project") if isinstance(ev, dict) else None
+            if p in now:
+                out[p] = {"source": ev.get("source") or "", "actor": actor or "", "at": ts or ""}
+    except sqlite3.Error:
+        return {}
+    return out
+
+
+def firm_links(conn) -> list[tuple[str, str]]:
+    """[(project, ledger id)] of every link but the intake rule's guesses
+    (guessed_links): the links a closure signal, the merge scan or This
+    week may act on, the same set they read before the rule existed."""
+    guessed = guessed_links(conn)
+    return [(p, lid) for p, lid in conn.execute("SELECT project_id, ledger_id FROM project_ledger")
+            if (lid, p) not in guessed]
+
+
+def link_ledger(conn, project: str, ledger_id: str, *, actor: str = "", source: str = "",
+                evidence: dict | None = None) -> bool:
     """Link a ledger row to a project: an explicit placement, which also
-    ends a mark that the row belongs to no project. The caller commits."""
-    conn.execute("INSERT OR IGNORE INTO project_ledger (project_id,ledger_id) "
-                 "VALUES (?,?)", (project, ledger_id))
+    ends a mark that the row belongs to no project. The caller commits.
+
+    A new link writes one `linked` ledger event (actor `actor`, default
+    `cli`; `source` one of LINK_SOURCES, default link_source()); an
+    existing one writes none, unless it was the intake rule's guess and
+    this link is someone else's, which makes it theirs. Any link but the
+    rule's own also replaces the rule's guesses on the row: the owner's,
+    the assistant's and today's placement win over the guess, and the
+    rule never links a row that has a link. Returns True when an event
+    was written."""
+    source = source if source in LINK_SOURCES else link_source()
+    cur = conn.execute("INSERT OR IGNORE INTO project_ledger (project_id,ledger_id) "
+                       "VALUES (?,?)", (project, ledger_id))
+    new = cur.rowcount == 1
     conn.execute("DELETE FROM loose_ledger WHERE ledger_id=?", (ledger_id,))
+    replaced = []
+    firmed = False
+    if source != GUESS:
+        guessed = {p for _, p in guessed_links(conn, ledger_id)}
+        firmed = not new and project in guessed
+        replaced = sorted(guessed - {project})
+        for p in replaced:
+            conn.execute("DELETE FROM project_ledger WHERE project_id=? AND ledger_id=?",
+                         (p, ledger_id))
+    if not (new or firmed):
+        return False
+    ev = {**(evidence or {}), "project": project, "source": source}
+    if replaced:
+        ev["replaced"] = replaced
+    try:
+        try:
+            import closure as _closure
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import closure as _closure
+        return _closure.record_event(conn, ledger_id, "linked", actor=actor or "cli", evidence=ev)
+    except Exception as e:
+        print(f"NOTE: the link of {ledger_id} is not in the ledger events: {e}", file=sys.stderr)
+        return False
 
 
 def mark_loose(conn, ledger_id: str) -> None:
@@ -447,11 +566,24 @@ def mark_loose(conn, ledger_id: str) -> None:
                  (ledger_id, _now()))
 
 
+def unmark_loose(conn, ledger_id: str) -> None:
+    """End a row's "no project" mark. The caller commits."""
+    conn.execute("DELETE FROM loose_ledger WHERE ledger_id=?", (ledger_id,))
+
+
+def mark_loose_by_owner(conn, ledger_id: str) -> None:
+    """The owner's "no project" on a row: the mark, and the end of the
+    intake rule's guesses on it. The caller commits."""
+    mark_loose(conn, ledger_id)
+    for _, p in guessed_links(conn, ledger_id):
+        conn.execute("DELETE FROM project_ledger WHERE project_id=? AND ledger_id=?", (p, ledger_id))
+
+
 def cmd_link_ledger(args) -> int:
     conn = _get_db()
     if not _project(conn, args.project):
         return _err(f"no project {args.project}")
-    link_ledger(conn, args.project, args.ledger_id)
+    link_ledger(conn, args.project, args.ledger_id, actor="cli")
     conn.commit()
     return _out({"ok": True, "action": "linked", "project": args.project,
                  "ledger_id": args.ledger_id})
@@ -473,9 +605,12 @@ def move_ledger(conn, ledger_id: str, project: str, *, quote: str = "",
     row goes; `project` "none" marks the row loose, so no word match
     places it again (briefing_rooms.placement). The move is recorded as a
     `placed` ledger event and, with the owner's words, in the journal of
-    the project it goes to. Returns {"ok", "from", "to"} or {"ok": False,
-    "error"}. The caller commits."""
+    the project it goes to. A move with the owner's words is his (source
+    `owner`), so a guess it corrects is never mistaken for his choice;
+    without them the source is link_source()'s. Returns {"ok", "from",
+    "to"} or {"ok": False, "error"}. The caller commits."""
     target = "" if project.strip().lower() == "none" else project.strip()
+    source = "owner" if quote.strip() else link_source()
     if target:
         row = _project(conn, target)
         if not row:
@@ -486,7 +621,7 @@ def move_ledger(conn, ledger_id: str, project: str, *, quote: str = "",
         "SELECT project_id FROM project_ledger WHERE ledger_id=?", (ledger_id,))]
     conn.execute("DELETE FROM project_ledger WHERE ledger_id=?", (ledger_id,))
     if target:
-        link_ledger(conn, target, ledger_id)
+        link_ledger(conn, target, ledger_id, actor=actor or "cli", source=source)
     else:
         mark_loose(conn, ledger_id)
     try:
@@ -495,7 +630,7 @@ def move_ledger(conn, ledger_id: str, project: str, *, quote: str = "",
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import closure as _closure
         _closure.record_event(conn, ledger_id, "placed", actor=actor or "cli",
-                              evidence={"from": before, "to": target or "none"},
+                              evidence={"from": before, "to": target or "none", "source": source},
                               note=quote[:500])
     except Exception as e:
         print(f"NOTE: the move of {ledger_id} is not in the ledger events: {e}", file=sys.stderr)
@@ -543,14 +678,15 @@ def project_error(conn, project: str) -> str:
     return ""
 
 
-def place_new_row(conn, ledger_id: str, project: str) -> dict:
+def place_new_row(conn, ledger_id: str, project: str, *, actor: str = "",
+                  source: str = "") -> dict:
     """Place a row the caller just added in `project`, or in none
     ("none" marks it loose). The caller checked project_error and
     commits."""
     if project.strip().lower() == "none":
         mark_loose(conn, ledger_id)
         return {"linked": "none"}
-    link_ledger(conn, project.strip(), ledger_id)
+    link_ledger(conn, project.strip(), ledger_id, actor=actor or "cli", source=source)
     return {"linked": project.strip()}
 
 
@@ -564,12 +700,16 @@ def room_link_verdict(conn, ledger_id: str, room: str, text: str, *, created: bo
     project's, and its words name no other project: such a row is often
     one the briefing posted in this room by its words, maybe wrongly
     (two projects tied on them), and acting on it here is no proof of
-    its place."""
+    its place. The intake rule's guess (guessed_links) counts as no
+    project here: the room's link replaces it, as it would have found the
+    row with none."""
     row = _project(conn, room)
     if not row or row["status"] == "closed":
         return {"skipped": f"the room's project {room} is not an open project"}
+    guessed = {p for _, p in guessed_links(conn, ledger_id)}
     linked = [r["project_id"] for r in conn.execute(
-        "SELECT project_id FROM project_ledger WHERE ledger_id=?", (ledger_id,))]
+        "SELECT project_id FROM project_ledger WHERE ledger_id=?", (ledger_id,))
+        if r["project_id"] not in guessed]
     if room in linked:
         return {"skipped": f"already under {room}", "already": True}
     if created:
@@ -594,7 +734,7 @@ def room_link(conn, ledger_id: str, room: str, text: str, *, created: bool) -> d
         return {"linked": room, "already": True}
     if "link" not in verdict:
         return verdict
-    link_ledger(conn, room, ledger_id)
+    link_ledger(conn, room, ledger_id, actor=f"room:{room}", source="assistant")
     return {"linked": room}
 
 
@@ -621,13 +761,59 @@ def cmd_journal(args) -> int:
     file_id = getattr(args, "file_id", None)
     if file_id is not None and get_file(conn, file_id) is None:
         return _err(f"no file {file_id}; `project_store.py files` lists them")
-    conn.execute(
-        "INSERT INTO project_events (project_id,ts,kind,text,file_id) VALUES (?,?,?,?,?)",
-        (args.project, _now(), args.kind or "note", args.text, file_id))
-    conn.execute("UPDATE projects SET updated_at=? WHERE id=?",
-                 (_now(), args.project))
+    add_event(conn, args.project, args.kind or "note", args.text, touch=True, file_id=file_id)
     conn.commit()
     return _out({"ok": True, "action": "journaled", "project": args.project})
+
+
+# A project's own fields and its journal. The caller commits.
+EDITABLE_FIELDS = ("domain", "parent_id", "status", "summary", "next_actions", "instructions")
+
+
+def add_event(conn, project: str, kind: str, text: str, *, touch: bool = False, file_id=None) -> None:
+    """One journal entry; `touch` also moves the project's updated_at."""
+    now = _now()
+    conn.execute("INSERT INTO project_events (project_id,ts,kind,text,file_id) VALUES (?,?,?,?,?)",
+                 (project, now, kind, text, file_id))
+    if touch:
+        touch_project(conn, project, now)
+
+
+def touch_project(conn, project: str, now: str = "") -> None:
+    conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (now or _now(), project))
+
+
+def set_field(conn, project: str, field: str, value, *, touch: bool = False) -> None:
+    """Set one of EDITABLE_FIELDS; `touch` also moves updated_at in the same
+    write. Checks no value: the caller does."""
+    if field not in EDITABLE_FIELDS:
+        raise ValueError(f"not an editable project field: {field}")
+    if touch:
+        conn.execute(f"UPDATE projects SET {field}=?, updated_at=? WHERE id=?", (value, _now(), project))
+    else:
+        conn.execute(f"UPDATE projects SET {field}=? WHERE id=?", (value, project))
+
+
+def set_next_action(conn, project: str, text: str, *, note_old: str = "") -> None:
+    """The project's next action, with the old one kept in the journal as
+    `note_old` says (the caller's words) when there was one."""
+    old = conn.execute("SELECT next_actions FROM projects WHERE id=?", (project,)).fetchone()
+    if old and old[0] and note_old:
+        add_event(conn, project, "note", f"{note_old}{old[0]}")
+    set_field(conn, project, "next_actions", text, touch=True)
+
+
+def put_link(conn, project: str, url: str, title: str = "") -> None:
+    conn.execute("INSERT OR REPLACE INTO project_links (project_id,url,title,added_at) VALUES (?,?,?,?)",
+                 (project, url, title, _now()))
+
+
+def put_person(conn, project: str, email: str, role: str = "", note: str | None = None) -> None:
+    """A person on a project, with a role; one already there takes the new
+    role, and the new note when one is given."""
+    sets = "role_in_project=excluded.role_in_project" + ("" if note is None else ", note=excluded.note")
+    conn.execute("INSERT INTO project_people (project_id,email,role_in_project,note) VALUES (?,?,?,?) "
+                 f"ON CONFLICT(project_id,email) DO UPDATE SET {sets}", (project, email, role, note or ""))
 
 
 # ── Files the owner dropped (file_intake.py) ────────────────────────────
@@ -1222,8 +1408,14 @@ def explain_placement(conn, ledger_id: str) -> dict | None:
     got = _br.placement(item, idx, conn)
     pids, hits = got["projects"], got.get("hits") or []
     names = ", ".join(pids)
+    linked_by = link_history(conn, ledger_id)
+    guess = got["by"] == "link" and pids and all(
+        (linked_by.get(p) or {}).get("source") == GUESS for p in pids)
     why = {
-        "link": f"It is linked to {names}.",
+        "link": f"It is linked to {names}." + (
+            " The link is a guess made when the row came in (the mail sorter's call and the "
+            "row's words agree, or its words name the project); it shows the project and "
+            "changes nothing else." if guess else ""),
         "thread": f"Its mail thread is filed under {names}.",
         "loose": "The owner marked it as no project's, so no room gets it.",
         "tagger": (f"The mail sorter put its mail under {got.get('call')}, and its words "
@@ -1238,7 +1430,7 @@ def explain_placement(conn, ledger_id: str) -> dict | None:
                  "It has no link, and its words name no project clearly, so no room gets it."),
     }[got["by"]]
     return {"ledger_id": ledger_id, "description": row["description"] or "",
-            "projects": pids, "by": got["by"], "why": why,
+            "projects": pids, "by": got["by"], "why": why, "linked_by": linked_by,
             "word_matches": [{k: h.get(k) for k in ("id", "score", "by")} for h in hits[:4]],
             "sorter_calls_read": bool((idx.get("votes") or {}).get("messages")),
             "fix": ("project_store.py move-ledger --ledger-id <id> --project <project or none> "
@@ -1360,9 +1552,7 @@ def cmd_add_link(args) -> int:
     conn = _get_db()
     if not _project(conn, args.project):
         return _err(f"no project {args.project}")
-    conn.execute("INSERT OR REPLACE INTO project_links (project_id,url,"
-                 "title,added_at) VALUES (?,?,?,?)",
-                 (args.project, args.url, args.title or "", _now()))
+    put_link(conn, args.project, args.url, args.title or "")
     conn.commit()
     return _out({"ok": True, "action": "linked", "url": args.url})
 
@@ -1400,7 +1590,8 @@ def auto_merge_scan(conn=None) -> list:
     """Group open ledger items by shared entity token; record NEW merges.
 
     Primary = the project-filed item if exactly one group member is
-    filed, else the oldest. Groups spanning two different projects are
+    filed (a firm link: the intake rule's guess never steers a merge),
+    else the oldest. Groups spanning two different projects are
     skipped (ambiguous). Groups larger than 5 are skipped (a token that
     common is probably not an entity). Returns the merges created THIS
     call: [{entity, primary_id, merged_ids}]."""
@@ -1412,8 +1603,7 @@ def auto_merge_scan(conn=None) -> list:
             "AND id NOT IN (SELECT merged_id FROM item_merges)").fetchall()
     except sqlite3.OperationalError:
         return []
-    filed = {r["ledger_id"]: r["project_id"] for r in conn.execute(
-        "SELECT ledger_id, project_id FROM project_ledger")}
+    filed = {lid: pid for pid, lid in firm_links(conn)}
     groups: dict = {}
     for r in rows:
         for ent in extract_entities(r["description"] or ""):
@@ -1494,18 +1684,105 @@ def cmd_merges(args) -> int:
         "SELECT * FROM item_merges ORDER BY merged_at DESC")])
 
 
-def cmd_unmerge(args) -> int:
-    conn = _get_db()
+# A merge someone made (merge_items): the owner's, or the assistant's on his
+# word. Its `entity` names who; `auto` is 0. Undone by unmerge, as an
+# automatic one is.
+MERGE_BY = ("owner", "assistant")
+
+
+def _merge_event(conn, ledger_id: str, kind: str, actor: str, evidence: dict) -> None:
+    try:
+        try:
+            import closure as _closure
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import closure as _closure
+        _closure.record_event(conn, ledger_id, kind, actor=actor or "cli", evidence=evidence)
+    except Exception as e:
+        print(f"NOTE: the {kind} event of {ledger_id} is not in the ledger events: {e}",
+              file=sys.stderr)
+
+
+def merge_items(conn, merged_id: str, primary_id: str, *, by: str = "", actor: str = "",
+                quote: str = "") -> dict:
+    """One item of two rows: `merged_id` (the newer chain's row) joins
+    `primary_id`, an open row, as an automatic merge does (item_merges:
+    the readers of open work show the primary for both). It records who
+    (`by`: the owner, or the assistant on his word; link_source() when
+    none is named) and writes one `merged` ledger event on the merged row,
+    so a later measurement counts it. Refused, with nothing written, for a
+    row that is not there, a row merged already, a primary that is closed
+    or merged itself, or a pair that would loop. The caller commits."""
+    by = by if by in MERGE_BY else link_source(by)
+    if not merged_id or not primary_id or merged_id == primary_id:
+        return {"ok": False, "error": "a merge names two different rows"}
+    got = {r["id"]: r for r in conn.execute(
+        "SELECT id, status FROM ledger WHERE id IN (?, ?)", (merged_id, primary_id))}
+    if merged_id not in got or primary_id not in got:
+        return {"ok": False, "error": "no such row"}
+    if got[primary_id]["status"] in ("completed", "closed"):
+        return {"ok": False, "error": f"{primary_id} is closed: merge into an open row"}
+    merges = {r["merged_id"]: r["primary_id"] for r in conn.execute(
+        "SELECT merged_id, primary_id FROM item_merges")}
+    if merged_id in merges:
+        return {"ok": False, "error": f"{merged_id} is merged already: unmerge it first"}
+    if primary_id in merges:
+        return {"ok": False, "error": f"{primary_id} is merged into another row: merge into that one"}
+    conn.execute("INSERT INTO item_merges (merged_id, primary_id, entity, merged_at, auto) "
+                 "VALUES (?,?,?,?,0)", (merged_id, primary_id, by, _now()))
+    _merge_event(conn, merged_id, "merged", actor,
+                 {"into": primary_id, "by": by, **({"quote": quote[:300]} if quote else {})})
+    return {"ok": True, "action": "merged", "ledger_id": merged_id, "into": primary_id, "by": by}
+
+
+def unmerge_item(conn, ledger_id: str, *, actor: str = "") -> dict:
+    """Undo a merge: the row stands alone again, and the veto keeps any
+    scan from making that merge again. One `unmerged` event when a merge
+    was there. The caller commits."""
+    rows = conn.execute("SELECT primary_id, entity FROM item_merges WHERE merged_id=?",
+                        (ledger_id,)).fetchall()
     # Persist the human veto: the scan must never redo a rejected merge.
-    for r in conn.execute("SELECT entity FROM item_merges WHERE merged_id=?",
-                          (args.ledger_id,)):
+    for r in rows:
         conn.execute("INSERT OR IGNORE INTO merge_vetoes (merged_id, entity, "
                      "vetoed_at) VALUES (?,?,?)",
-                     (args.ledger_id, r["entity"], _now()))
-    conn.execute("DELETE FROM item_merges WHERE merged_id=?",
-                 (args.ledger_id,))
+                     (ledger_id, r["entity"], _now()))
+    conn.execute("DELETE FROM item_merges WHERE merged_id=?", (ledger_id,))
+    if rows:
+        _merge_event(conn, ledger_id, "unmerged", actor,
+                     {"from": rows[0]["primary_id"], "entity": rows[0]["entity"]})
+    return {"ok": True, "action": "unmerged", "ledger_id": ledger_id}
+
+
+def cmd_merge(args) -> int:
+    conn = _get_db()
+    out = merge_items(conn, args.ledger_id, args.into, by=args.by or "",
+                      actor=args.actor or "cli", quote=args.quote or "")
+    if not out.get("ok"):
+        return _err(out.get("error") or "not merged")
     conn.commit()
-    return _out({"ok": True, "action": "unmerged", "ledger_id": args.ledger_id})
+    return _out(out)
+
+
+def cmd_same_matter(args) -> int:
+    """The answer to a row's "may belong with" offer (same_matter.answer):
+    same, the row joins the offer's row; apart, they stay two."""
+    try:
+        import same_matter
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import same_matter
+    conn = _get_db()
+    out = same_matter.answer(conn, args.ledger_id, args.said, actor=args.actor or "cli",
+                             surface=args.surface or "")
+    if not out.get("ok"):
+        return _err(out.get("error") or "not answered")
+    conn.commit()
+    return _out(out)
+
+
+def cmd_unmerge(args) -> int:
+    conn = _get_db()
+    out = unmerge_item(conn, args.ledger_id, actor=getattr(args, "actor", "") or "cli")
+    conn.commit()
+    return _out(out)
 
 
 def cmd_loose(args) -> int:
@@ -1709,8 +1986,26 @@ def main() -> int:
     p = sub.add_parser("merges", allow_abbrev=False)
     p.set_defaults(func=cmd_merges)
 
+    p = sub.add_parser("merge", allow_abbrev=False,
+                       help="one item of two rows: the newer chain's row joins an open row")
+    p.add_argument("--ledger-id", dest="ledger_id", required=True)
+    p.add_argument("--into", required=True)
+    p.add_argument("--by", choices=MERGE_BY, help="whose call it is (default: as link sources)")
+    p.add_argument("--quote", help="the owner's words, when he asked for it")
+    p.add_argument("--actor")
+    p.set_defaults(func=cmd_merge)
+
+    p = sub.add_parser("same-matter", allow_abbrev=False,
+                       help="answer a row's may-belong-with offer: same or apart")
+    p.add_argument("--ledger-id", dest="ledger_id", required=True)
+    p.add_argument("said", choices=("same", "apart"))
+    p.add_argument("--actor")
+    p.add_argument("--surface")
+    p.set_defaults(func=cmd_same_matter)
+
     p = sub.add_parser("unmerge", allow_abbrev=False)
     p.add_argument("--ledger-id", dest="ledger_id", required=True)
+    p.add_argument("--actor")
     p.set_defaults(func=cmd_unmerge)
 
     args = ap.parse_args()

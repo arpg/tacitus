@@ -37,6 +37,13 @@ sweep. Whatever a model picked, code holds these rules there:
      and on Home with Draft it, one tap from a draft, and its row's reply
      queue record says `offered`. Every other category is drafted as
      before.
+  8. Since the message the reply answers, the owner wrote to the same
+     people in another thread (ledger.elsewhere, from his Sent Items). It
+     may have answered the ask, and a reply written without it repeats
+     what he settled there (on one mailbox, 28 drafts in six weeks were
+     made in that state). No scheduled lane drafts it: it is offered, as
+     rule 7's are, and a drafting turn reads that thread first
+     (item_context.block).
 
 A meeting request is the scheduling lane's: rules 2 and 3 never read a
 thread whose record is a meeting request or a scheduling row, so a yes
@@ -103,6 +110,15 @@ UNASKED_WHY = "a reply to someone at your institution starts with you"
 UNASKED_LINE = "No draft yet. A reply to someone at your institution starts with you: tap Draft it."
 UNASKED_REFUSAL = ("no one asked for this reply and it goes to someone inside the owner's institution: "
                    "such drafts are dropped more often than sent, so it waits for the owner's Draft it")
+
+# Rule 8: since their message the owner wrote to the same people in another
+# thread (ledger.elsewhere).
+ELSEWHERE_WHY = "you wrote to them since, in another thread"
+ELSEWHERE_LINE = ("No draft yet: you wrote to them since, in another thread. If something is still "
+                  "open, tap Draft it.")
+ELSEWHERE_REFUSAL = ("the owner wrote to these people in another thread after their message: that "
+                     "message may have answered it, so no scheduled run drafts a reply; it waits "
+                     "for the owner's Draft it")
 
 # The ask is his choice. The record writes the ask about him in the third
 # person ("Decide whether to join...", "Reply with a 'Yes' or 'No'...").
@@ -389,6 +405,11 @@ def check(item: dict, says: str = "", *, own=(), unasked: bool = False) -> dict 
         # Rule 5: no scheduled run drafts on a thread kept on the machine.
         return {"rule": "kept", "why": "kept on your own model", "choices": [],
                 "line": f"Reply needs you (kept on your own model): {question}"}
+    there = item.get("elsewhere")
+    if unasked and isinstance(there, dict) and there.get("conversation_ids"):
+        # Rule 8: he wrote to them since, in another thread.
+        return {"rule": "elsewhere", "why": ELSEWHERE_WHY, "line": ELSEWHERE_LINE, "choices": [],
+                "offer": True}
     picks = ["Yes", "No"] if yes_no(ask) else []
     state, scheduling = str(item.get("state") or ""), str(item.get("scheduling") or "none")
     if owner_choice(ask, state, scheduling, brief):
@@ -492,6 +513,8 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
         return f"the reply {answer} an invitation"
     if recipient_count is not None and recipient_count >= MANY_RECIPIENTS:
         return f"a reply to all {recipient_count} people on the thread"
+    if any(_elsewhere(r) for r in rows or ()):
+        return ELSEWHERE_REFUSAL
     # Rule 7: a draft that names no row has no known kind (a meeting or a
     # reply), and it goes on as before.
     first = next((r for r in rows or () if isinstance(r, dict)), None)
@@ -500,10 +523,21 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
     return ""
 
 
+def _elsewhere(row) -> bool:
+    """The row's `elsewhere` record still holds (ledger.elsewhere)."""
+    if not isinstance(row, dict):
+        return False
+    try:
+        import ledger as _ledger
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import ledger as _ledger
+    return bool(_ledger.elsewhere(row))
+
+
 def hint_for(why: str) -> str:
     """What a scheduled run does with a refusal of cron_refusal: record a
-    rule 7 thread as offered, any other as the owner's decision."""
-    return OFFER_HINT if why == UNASKED_REFUSAL else NEEDS_OWNER_HINT
+    rule 7 or rule 8 thread as offered, any other as the owner's decision."""
+    return OFFER_HINT if why in (UNASKED_REFUSAL, ELSEWHERE_REFUSAL) else NEEDS_OWNER_HINT
 
 
 def _case_thread(conversation_id: str) -> str:

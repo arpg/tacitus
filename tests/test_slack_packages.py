@@ -235,7 +235,7 @@ def test_no_module_imports_a_slack_package_by_name():
     hits = []
     for path in ROOT.rglob("*.py"):
         rel = path.relative_to(ROOT)
-        if rel.parts[0] in ("tests", ".venv", "venv", "node_modules") or "tests" in rel.parts:
+        if rel.parts[0] in ("tests", "venv", "node_modules") or rel.parts[0].startswith(".") or "tests" in rel.parts:
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -278,9 +278,36 @@ def test_no_update_path_runs_pip():
     updater and the deploy hooks run no pip, so the Slack packages an
     install has stay, and the run of setup.sh an upgrade asks for
     (docs/INSTALL.md, Upgrade; the root step's cron step) is what adds
-    them (tests/test_setup_crontab.py)."""
+    them (tests/test_setup_crontab.py). A release whose lists name a
+    package the interpreter lacks is held, with the one command to run
+    (install_plan.install_words), which the updater only names
+    (tests/test_update.py)."""
     for path in (ROOT / "scripts" / "update.py", *sorted((ROOT / ".githooks").glob("*"))):
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"\bpip3?\b(?!e)", text.replace("PIPE", "")), path
+    text = (ROOT / "scripts" / "update.py").read_text(encoding="utf-8")
+    assert not re.search(r"\b(?:pip_run|pip_command|ensure|ensure_slack)\(", text)
+    assert "ip.install_words(specs)" in text and "shlex.join(" in text
+
+
+def test_the_bot_start_up_prints_the_one_line_when_the_front_end_cannot_be_built(capsys):
+    """ea-chat-bot.py's try around load_frontend turns a ChatError into one
+    `ea-chat-bot: <line>` exit, with no traceback."""
+    from pathlib import Path
+    from preprocessor import chat as _chat, owner_trust as _owner_trust
+    src = (Path(__file__).resolve().parent.parent / "ea-chat-bot.py").read_text(encoding="utf-8")
+    start = src.index("try:\n    FRONTEND = _chat.load_frontend()")
+    block = src[start:src.index("# Posted cards", start)]
+
+    def refuse():
+        raise _chat.ChatError("the chat runs on Slack, and Slack's Python packages are not installed")
+
+    ns = {"_chat": types.SimpleNamespace(ChatError=_chat.ChatError, load_frontend=refuse),
+          "_owner_trust": _owner_trust, "sys": sys}
+    with pytest.raises(SystemExit) as stopped:
+        exec(block, ns)
+    assert str(stopped.value) == ("ea-chat-bot: the chat runs on Slack, and Slack's Python packages "
+                                  "are not installed")
+    assert "Traceback" not in capsys.readouterr().err

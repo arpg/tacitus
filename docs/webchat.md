@@ -269,10 +269,10 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/channels/{ch}/archive`, `/api/channels/{ch}/unarchive` | `{}` → the room's row with `archived` set or cleared; a room in that state already is answered as it is. 400 for a fixed place, 404 for an unknown room. A chat action, as the rename |
 | POST | `/api/channels/{ch}/mute`, `/api/channels/{ch}/unmute` | `{}` → the channel's row with `muted` set or cleared; a channel in that state already is answered as it is. 400 for the EA channel and the DM, 404 for an unknown channel. A chat action, as the rename (Muted channels) |
 | GET | `/api/channels/{ch}/threads?limit=50&before=<seq>` | thread parents, newest first, each with `reply_count`, `last_at` and the thread's state: `state`, `state_by`, `state_reason`, `state_at`, `stale` (State); `title` on a conversation the owner named (Recent); `waiting`, the cards there that wait for a tap, and `cards`, those cards whole; `last` on a thread with replies, its newest one (`author`, `kind`, one line of it as `text`, `at`), for the reply line (Threads) |
-| GET | `/api/everything?limit=50&before=<seq>` | `{"threads": [...], "active": [...], "as_of"}`: Everything's list (Home beside the conversation, Everything), one snapshot. `threads` is the threads of the EA channel and of every room that is not archived (a muted one too), and Scheduling's that wait on the owner (`needs_you`, or a card that waits for a tap), never the DM's, the digests' or the health room's (in any mode: Debug mode); each a threads row (with its `channel`), newest first message first, `limit` (1 to 200) of them before the first message `before`. `active` (on the first page only) is Active now: the threads of the same places that wait on the owner (`needs_you` not on the shelf, or a card), then those begun before the last day with a reply in it, the newest move first in each, each a threads row, at most 30. It moves no read mark |
+| GET | `/api/everything?limit=50&before=<seq>` | `{"threads": [...], "active": [...], "as_of"}`: Everything's list (Home beside the conversation, Everything), one snapshot. `threads` is the threads of the EA channel and of every room that is not archived (a muted one too), and Scheduling's that wait on the owner (`needs_you`, or a card that waits for a tap), never the DM's, the digests' or the health room's (in any mode: Debug mode); each a threads row (with its `channel`), newest first message first, `limit` (1 to 200) of them before the first message `before`. `active` (on the first page only) is Active now: the threads of the same places that wait on the owner (`needs_you` not on the shelf, or a card), then those with a running turn or begun before the last day where the other side moved last and the thread is not settled (`activity.py`), the newest move first in each, each a threads row, at most 30. It moves no read mark |
 | GET | `/api/recent?limit=20` | `{"threads": [...], "as_of"}`: the bot's Recent list (the app no longer shows it), conversations only, one snapshot whose `as_of` is the last event it takes in; each a threads row with `channel_name` and `unread` (the thread's count); `limit` 1 to 50 (Recent). It moves no read mark |
 | GET | `/api/requests?limit=40` | `{"waiting": [...], "done": [...], "as_of"}`: Action requests as blocks, one snapshot. Each a message JSON (a card, a status line, or a thread's first plain message) with `waiting`, the folded words `action`, `who`, `what`, `when`, `urgency` (`overdue`, `soon`, `calm`) with `why` (`due`, `starts`, `expires`, `waited`, "") and `at`, `project`, and `origin` (`{"channel", "thread_key", "kind", "name"}`) for a card that names its conversation; `working` for a status line that says Tacitus is acting on the press (listed with the waiting ones, never counted as waiting), `next` for one that links to another request in the place, and `lines`, the bot's lines that belong to it (`{"id", "text", "posted_at"}`, by tag); waiting ones (at work first) by urgency, then newest first; `done` newest first, `limit` (1 to 200) at most. It moves no read mark (Action requests) |
-| GET | `/api/needs` | `{"threads": [...]}`: the conversations whose state is `needs_you` or `waiting` in channels that are not archived, less what waits on a tap (Action requests), each a threads row with `channel_name` (and `title`, as there); `needs_you` first, then newest first; at most 200; it moves no read mark (State). `needs` is never a channel id |
+| GET | `/api/needs` | `{"threads": [...]}`: the conversations whose state is `needs_you` and not on the stale shelf (the one rule, `activity.waits_on_you`) in channels that are not archived, less what waits on a tap (Action requests), each a threads row with `channel_name` (and `title`, as there); newest first; at most 200; it moves no read mark (State). `needs` is never a channel id |
 | POST | `/api/threads/{ch}/{thread_key}/state` | `{"state": "done" \| "needs_you" \| "waiting"}` → the thread's row as the threads route gives it, with `channel_name`: the owner's override (`state_by` `owner`), until a new message lands in the thread; 400 for another state, 404 for an unknown thread. A chat action: a relayed device that may chat may take it (State) |
 | GET | `/api/channels/{ch}/threads/{thread_key}` | the thread, oldest first, parent first; like every GET, it moves no read mark |
 | POST | `/api/channels/{ch}/threads/{thread_key}/read` | `{"upto"?: <seq>}` → `{"channel", "thread_key", "unread", "unread_threads", "as_of"}`, the channel's counts: the owner read the thread, up to `upto` (the newest message the app shows) or its newest message; the mark never moves back. A move that changes the counts appends a `read` event with the same body. A message id names its thread; 400 for an `upto` that is not a whole number of 0 or more, 404 for an unknown channel or thread. A chat action: a relayed device that may chat may take it (Unread) |
@@ -545,6 +545,7 @@ when a new poster under the `health` key or a digest is not in it):
 | The invite eval | `invite_eval.py --post` | diagnostic |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | diagnostic |
 | A closure signal that now closes or proposes | `closure_policy.py` | diagnostic |
+| A watched closure signal (a reply given in another thread) that now closes without a card, or asks again | `closure_policy.py update` | alert, in the EA channel |
 | Full-mode and remote briefing evals that failed or could not run (three full runs in a row with a failed case also show on the status light) | `tests/evals/run_full_if_changed.sh` | diagnostic |
 | Release tests that are not green | `tests/release/run_release.py --alert` | diagnostic |
 | The outbound web review: its all-clear, and a first run's missing cursor alone | `scripts/outbound-review.py` | diagnostic |
@@ -641,8 +642,9 @@ sign-in), the condition carries that button instead.
 | Briefing not checked (the pre-send review failed on three days in a row, with no good check on those days) | `briefing-review-state.json` in the remote-LLM store (docs/llm-lanes.md, "The pre-send review") | warn |
 | A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem for a job that leaves the owner without his day's work (the briefing, the checks for urgent mail, new mail and meeting requests, a job not named); warn for the afternoon update, the weekly review, the digests and the nightly self-test (the maintainer's; it shows only where `eval_full_enabled` in the owner's `evals.json` lets it run), and for any job whose last error is a service that does not answer |
 | Weekly release tests failed (one red or amber run of `tests/release/run_weekly.sh`, with its first reason; a green run clears it; a harness failure or a skipped run records nothing) | the record of scheduled runs, job `release-tests` | warn (the maintainer's; it shows only where `release_tests_enabled` in the owner's `evals.json` lets the tests run) |
-| A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess | warn; what to do follows the reason: sign in again on the computer for a sign-in that is gone, nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
+| A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar, or the bot's lookup of meetings with an item's people did not read a calendar twice in a row, an Outlook one only where the calendar is Outlook; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess and by the bot's lookup (`preprocessor/calendar_people.py`) | warn; what to do follows the reason: sign in again on the computer for a sign-in that is gone, nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | Working hours are not set (the owner's last read of the EA-Managed calendar found no `wh` event in the days it reads ahead, so no scheduling answer has times; a read that finds one clears it, a read of that calendar that fails leaves it as it was, and an install with no EA-Managed calendar never shows it) | the same record (`no_working_hours`) | warn, no push; what to do: add a repeating `wh Working Hours` event to the EA-Managed calendar (docs/SCHEDULING.md, Change working hours). Each scheduling answer still says availability cannot be computed |
+| No calendar for working hours (the scheduling preferences name no EA-Managed calendar, so no scheduling answer has times; shown only on a mode that creates events, assistant and collaborator, whose mode is the only field read from `ea-config.json`; a reviewer install, where the calendar is optional, shows nothing; a read that finds the calendar set up clears it) | the same record (`no_ea_calendar`) | warn, no push, no chat post; what to do: create the EA-Managed calendar and record its id (docs/SETUP.md, The EA-Managed calendar). Each scheduling answer still says availability cannot be computed |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -1382,9 +1384,13 @@ file.
 `sky_sprites.py`): sixteen named cities, each a skyline in the same
 pixel art with two or three of its landmarks where a phone shows them
 (right of the vote buttons on a 390 px screen), with no logos, text or
-signs. San Francisco (the bridge, the pyramid tower), Seattle (the
-needle, the volcano behind), Washington DC (the obelisk, the domed
-building), New York (seen from the harbour: the tapered glass tower
+signs. San Francisco (the bridge, the pyramid tower), Seattle (seen
+from the hill to its north: the needle with its wide saucer, its waist
+and its legs spread, downtown's towers with the tallest dark, the
+volcano's broad snowy cone behind), Washington DC (the Mall: the obelisk,
+far the tallest, its shaded side to the right; the great dome on its
+colonnade over the long wings; the memorial's colonnade; the low, even
+city behind the trees), New York (seen from the harbour: the tapered glass tower
 and its spire, the stepped tower with its mast and antenna, the crown of
 arches with its needle over a dense skyline of narrow towers, the bridge
 with its two arched stone towers and its cables, the river in front),
@@ -1398,37 +1404,51 @@ arches, broken on one side, the great dome, umbrella pines), Zurich (the
 lake, the twin-towered church, the chain of the Alps), Tokyo (the
 volcano's snowy cone with its flat top clear of the roofs, the
 red-and-white lattice tower and its decks, the tall slim broadcast
-tower with its two decks), Sydney (the shells,
-the arch bridge), Brisbane (the steel truss bridge on the river),
-Chicago (the black stepped tower, the braced tower), Boston (the cable
-bridge, brick row houses, the clock tower), Denver (the Front Range as
+tower with its two decks), Sydney (the harbour from the east: the
+city's towers and the slim tower with its gold turret, the opera house's
+white shells rising to their points in two rows, the arch bridge with
+its two chords, the truss between them, its deck and a granite pylon at
+each end), Brisbane (the steel bridge over the river, its top chord high
+over each pier and low over the middle of the span, the deck through its
+trusses, the city's towers behind, palms), Chicago (from the lake shore:
+a wall of towers; the black tower of bundled tubes stepping in to its two
+antennas, the silver tower stepping in to its spire, the white slab in
+stripes, the black tower that tapers with its crossed braces and two
+masts), Boston (brick row houses, the cable bridge's forked towers and
+spires with the deck between their legs, the clock tower, the slim glass
+slab, the boxy tower with its mast), Denver (the Front Range as
 one wall, its highest massif behind the capitol's gold dome and the
 flat-topped peak to the north; downtown's tower with the curved top,
 the tallest slab and the glass tower with the slanted top, above the
-park's trees) and Singapore (the three towers with the deck across them,
-the wheel, the tree towers). Where mountains stand close behind a city
+park's trees) and Singapore (the garden's tree-like towers with the
+walkway between two of them, the three towers with the long pale deck
+across their tops reaching past the last one, the wheel). Where mountains stand close behind a city
 (Denver, Zurich) they are one continuous range, never single peaks, with
 their faces lit and in shade and snow under the crest; a lone volcano
-far off (Tokyo's) is one cone, nothing in front of it but the roofs at
-its foot. Mountains are drawn in the city's mid layer and the city in
+far off (Tokyo's, Seattle's) is one cone, nothing in front of it but the
+roofs at its foot. Mountains are drawn in the city's mid layer and the city in
 front of them in the far layer's pale tones (`sky_cities.ORDER`), so
 they stand out from a pale sky; Los Angeles draws its hills in the near
 layer's green, at the very back. Home shows the land down to about row
 21 and fades it from about row 12, so what makes a city stands in rows
-1 to 16. A
+1 to 16. A white landmark is drawn with its shaded side and its dark
+details (the door layer's two tones), since white alone barely shows on
+a pale sky. A
 window drawn on a landmark shows on it (a clock face, a tower's lights
 at night). Each file's root says
 what the server needs: `data-look="city"` (coloured as a city),
 `data-group="Cities"` (Settings lists it under Cities, by name),
 `data-at` and `data-km` (where Match my place picks it), and
-`data-snow`. Each is 4 to 19 KB (1 to 5 KB gzipped), fetched only while
+`data-snow`. Each is 6 to 19 KB (2 to 5 KB gzipped), fetched only while
 it is shown.
 
 On a window 1200 px and wider the land repeats, each nearer copy
 mirrored (The app's side). A city's landmarks stand in the middle of its
 art (columns 200 to 440) and its edges hold only what reads the same
 mirrored: the range, low buildings, trees, water. The landmark layers
-(`house`, `gold`, `door` and `smoke`) stand in the middle copy alone:
+(`house`, `gold`, `door` and `smoke`, and `far-mark`, `mid-mark` and
+`cap-mark`, a named shape in a land layer's own colours, such as a
+volcano) stand in the middle copy alone:
 the other copies keep those layers' outer columns only (the `sky-edge`
 mask in `app.js`) and hide a window that lies on a landmark (`sky-pane`),
 so past about 2,000 px of Home's width no landmark shows backwards or
@@ -1441,7 +1461,8 @@ or sleet as rain and of heavy snow as heavy rain (`sky.drawn_fall`, one
 step in `sky.tile`). The words stay the service's: "Snow all night" is
 still said. `webui/sky.css` colours
 each layer by its role (far, cap, sea, mid, near, tree, house, gold,
-door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint,
+door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint (a landmark's
+less in the dark theme, so it stands above the night sky),
 gray under a gray sky, lying snow when it snows. The light theme follows
 the hour; the dark theme is always evening, its day a dusk-toned sky with
 the sun low and dim, its night the night. The low clouds drift and snow
@@ -1521,6 +1542,12 @@ bot (`home_items.Hooks`):
   send is under way its request is not listed and holds its row's place,
   so the row's own item never comes back under the same ref in the seconds
   before the send closes it.
+- **An invite for an item settles the item.** An invite staged in a turn
+  about an item is for the item's rows (`item_drafts.event_rows`), kept
+  with its Create card's payload owner-side. Create closes a row declared
+  to close on its event, says so on the card's line, and leaves any other
+  row on Home with a proposal ("Tacitus thinks it is done: you created an
+  invite for it") for Done or Not done.
 - **Edit stays in that conversation.** Edit on a Send card asks for the
   change in the conversation that asked for the draft, as before; a draft
   whose conversation is in Action requests, or that has none, is asked
@@ -1617,8 +1644,10 @@ nothing showed on the right and the item did not leave the list.
   the right (`#/item/<ref>`; the row is marked): a header with Back, the
   item's title, its kind, how urgent, its project in its colour and its
   state; then its context (the email in its fold, what Tacitus has, the
-  deeper briefing, the choices that are not on the row, such as Reply with
-  times); then its conversation with the assistant (the item's one
+  deeper briefing, the row's own buttons (`acts`: Done, Later and the rest,
+  so an item opened from Today on a phone, where the tray closes, still has
+  them; its row shows no menu while it is open), then the choices that are
+  not on the row, such as Reply with times); then its conversation with the assistant (the item's one
   conversation, `item_threads`; GET /api/home/item carries it as `thread`:
   `{"channel", "thread_key"}`, else the one its last note went to; Tacitus's
   first line about the item is the context above and is not drawn twice);
@@ -1995,7 +2024,11 @@ buttons that need no model.
   (`home_items.ACT_IDS`, on the kinds in `ROW_KINDS`: a reply, a question,
   a to-do, a close proposal, a conversation that needs the owner). Home's
   list carries them (`acts` on each item of `/api/home`, `row_acts`); the
-  opened item carries its own (`acts`). No button on the row starts a
+  opened item carries its own (`acts`) and draws them above its other
+  choices, and the open item's row hides its menu. A reply and a question
+  take Done too: the owner answered it himself, where Tacitus did not see
+  (it closes the row and logs the missed closure, as a to-do's Done does).
+  No button on the row starts a
   model turn: Draft, Draft with my words, an answer and Ask are gone from
   it, and so are the deeper briefing's Ask (`continue`) and its steps
   that would start one. A press works as before (its Undo, its line under
@@ -2480,7 +2513,7 @@ popover on a computer (Find's shape, under the top bar), the whole screen
 on a phone. Its search field has the focus and narrows the rows by
 either name of a project. Filters by the store's status
 (`project_store`'s `active`, `dormant`, `closed`, `completed`, on the
-room's `project` as `status`): Active (the default), Dormant, Closed
+room's `project` as `status`): Open (the default: not put away; the word Active belongs to Everything's Active now strip, a thread in motion), Dormant, Closed
 (closed and completed) and Archived (the rooms put away), each with its
 count, a filter with none left out. A row per project: its colour, its
 name, what waits on the owner there, its unread count, when it last
@@ -2580,11 +2613,18 @@ project's colour and name as a small tag by the first message's time; the
 EA channel's own rows have none. A reply in an old thread moves no row, so
 nothing jumps under the owner's eyes. What a channel's order can bury is
 in **Active now**, one line above the box: the threads that wait on him
-(Needs you not on the shelf, or a card that waits), then the ones begun
-before the last day with a reply in it, the newest move first in each, as
-many as fit, each a tap into its thread. A thread begun in the last day is at the
+(Needs you not on the shelf, or a card that waits), the ones with a running
+turn, then the ones begun before the last day where the other side moved
+last within the day and the thread is not settled, the newest move first in
+each, as many as fit, each a tap into its thread. A settled thread (state
+Done, or the last line is his own message or the status line of a card he
+answered) is never in it. The rule is written once, in
+`botcore/chat/activity.py` (waits on you, in motion, settled), and the app
+mirrors it in `activity()`; one table of cases runs through both
+(`tests/test_activity.py`). A project's own status (active, dormant,
+closed) is another thing. A thread begun in the last day is at the
 list's foot already, with its reply line, so it is in Active now only when
-it waits on him. Its first button counts them and narrows the list to them
+it waits on him or has a running turn. Its first button counts them and narrows the list to them
 (and back). Active now is the list's: it leaves with an open thread and
 with the keyboard up or a screen under 480px tall. The other way, Everything
 in order of the latest reply (Slack's Threads view), was tried and left: a
@@ -3439,7 +3479,8 @@ bullet below about one list off holds only in shadow mode.
 Every button the owner presses, on a card, on Home or in a thread's
 header, is one of six verbs, or Edit for a draft that exists, or Tell
 Tacitus for the note on a Home item, or one of a meeting thread's two
-fixed notes (Reply with times, Send an invite), and the
+fixed notes (Reply with times, Send an invite), or Not mine, For my
+commute, Same matter or Not the same on an opened Home item, and the
 line after the press says what happened in the same verb, then the one
 fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
 until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
@@ -3452,6 +3493,8 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
 | Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences, and Send an invite on a sent reply's card that agrees a time; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
+| Not mine, For my commute (exceptions: the owner's own words on an opened item; Not mine closes it with no archive and the briefing learns from it, For my commute puts it on the next commute and Not for my commute takes it off) | Not mine, For my commute, Not for my commute | |
+| Same matter, Not the same (an exception: the owner's answer on an opened item that may belong with another open item, same_matter.py; Same matter makes the two one item, Not the same keeps them apart for good) | Same matter, Not the same | Merge, Not a duplicate |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |
@@ -4029,8 +4072,9 @@ something, use the conversation.", with a link).
 Keyboard shortcuts. Cmd+K, or Ctrl+K on Windows and Linux, opens Find or
 ask from anywhere, the composer too; `/` outside a text field opens it
 (the button carries `aria-keyshortcuts`), and in a field it types a
-slash. Neither acts over another open dialog. No key presses a card's
-button: Send and Create stay a click or a tap.
+slash. Neither acts over another open dialog. Esc outside a text field
+goes back to Chat from any other conversation or place. No key presses a
+card's button: Send and Create stay a click or a tap.
 
 Find or ask (Find or ask, above). "Find or ask" in the top bar (a
 magnifier below 900px) opens a dialog: a field, then one chip per kind with its count, then the

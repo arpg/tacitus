@@ -8,22 +8,58 @@ sessions and queues, and seven background loops. The code audit
 (work package 11) asks for it to come apart one area at a time, by moves
 that change no behavior, each deployed alone.
 
-This note is the plan and the record. Parts 1 to 3 are done; part 4 and
-after are listed at the end.
+This note is the plan and the record. Parts 1 to 5 are done; what is left
+is listed at the end.
 
 ## The rule: a move changes no code
 
 - A function or class moves with its decorators, signature and body
   unchanged. A constant moves with its expression unchanged.
 - `scripts/dev/bot_split.py` makes every move from a spec (`PARTS`), so a
-  move is a rerun, not an edit, and proves it: `check` compares the base
-  revision's `ea-chat-bot.py` with the bot and its parts now, node for node.
+  move is a rerun, not an edit, and proves it: `check` compares the bot
+  and its parts before the move with after, node for node.
 - The bot imports every name a part defines back into its own namespace.
   `bot.<name>`, the calls inside the bot and every test that reads the
   bot's source find each name as before.
 - A part never imports `ea-chat-bot.py`. A part imports only from a part
   the bot imports before it, so parts import each other in one direction
   only.
+
+## What `check` proves
+
+The code goes on changing after a part moves: a fix edits a function in
+a part, a feature adds one. Compared with the bot before the split, every
+such edit is a difference, so from part 4 on `check` proves the two
+things that stay true, and keeps the byte-for-byte proof for the commits
+that move code.
+
+- **The structure, in every commit.** Every top-level definition of the
+  bot and its parts is in one file. The bot imports back exactly the names
+  each part defines and binds none of them again. Every name each file
+  reads resolves in that file. Each part's `BOUND` names are bound by one
+  bind call, each to the bot's object of that name, after the bot makes
+  it, and a part with no `BOUND` has no bind call. No part imports the
+  bot, and none loads a part with handlers before the bot imports it (a
+  part with no handlers may load early: nothing it registers moves). A
+  part with handlers takes `app` from the package after the bot puts its
+  registry there.
+- **Each change since `origin/main`, on its own.** `check` takes each
+  commit since the merge base with `origin/main`, then the work tree,
+  against the state before it. A change that moves code (a function or
+  class changes file, or a part is new) gets the move proof: every
+  function and class the same AST, every other statement where it was,
+  what the move adds listed by kind, the handlers in the order before. A
+  change that edits code in place is listed as an edit, which the move
+  proof does not judge: it is reviewed as code. A change that does both
+  fails: a move is a commit of its own. A merge commit is named, and a
+  move it brings onto a new main is proved with `--base`.
+- **`check --base <rev>`** runs the move proof from `<rev>` to the work
+  tree in one step, as when every part is made again on a new main
+  (Rerunning a part after a merge, below).
+
+On `main`, with no change of its own, `check` proves the structure alone,
+and passes. `tests/test_bot_parts.py` pins the structure in the wall, in a
+tree with no git; the move proof needs git and the commit before.
 
 ## Where the parts live, and why
 
@@ -420,6 +456,248 @@ them), and the rest of part 4.
   write (`drafts.py`, `event_cards.py`, `close_cards.py`), each in the
   owner-private directory.
 
+## Part 4
+
+Twelve parts: 4,082 lines and 126 functions and classes, 26 of them
+handlers. The rest of the handlers and their pollers (the plan's part 4).
+`ea-chat-bot.py` goes from 8,478 lines to 4,584; of the bot's 62 handler
+registrations, 59 are now in parts, and the bot keeps the message, the
+deleted message and the catch-all events.
+
+| Part | What it holds | Lines moved | Defs | Handlers | Bound |
+|---|---|---|---|---|---|
+| `draft_edit.py` | The draft edit and quoted-thread handlers: the quoted thread shown and hidden, the edit in the card and its modal, Handled | 358 | 9 | 5 | 12 |
+| `home_desk.py` | App Home: its publisher and loop, its asks, files, card menu and journal; the room hygiene loop | 423 | 20 | 11 | 7 |
+| `draft_reads.py` | The owner-side read of a draft, and whether it is still unsent | 160 | 2 | 0 | 1 |
+| `sched_preflight.py` | The scheduling check on a draft's proposed times and invitees | 137 | 4 | 0 | 2 |
+| `plugin_cards.py` | Plugin, publish and browser cards with their handlers, and the pending-events poller | 453 | 20 | 6 | 17 |
+| `context_export.py` | Context exports | 245 | 2 | 0 | 8 |
+| `resident_dispatch.py` | The resident's dispatch and the files a reply names | 406 | 5 | 0 | 9 |
+| `draft_sweeps.py` | The late and vanished draft sweeps, with the owner-side reads of drafts and sent mail | 371 | 11 | 0 | 8 |
+| `bot_commands.py` | The words of the bot's own commands and the colleague commands | 204 | 4 | 0 | 12 |
+| `rooms.py` | Project rooms: opening, the picker and its buttons, Google sign-in links, renames, rooms for new projects | 786 | 30 | 3 | 12 |
+| `room_sessions.py` | Usage tips, the bot's own commands and a room's session | 303 | 7 | 0 | 9 |
+| `quick.py` | Quick answers and Try again | 236 | 12 | 1 | 6 |
+
+### How it was made
+
+- **The order of `PARTS`.** A part is bound only names of parts the bot
+  imports after it, so the parts are made in the reverse of the bot's
+  order (`quick` first, `draft_edit` last): each late bind then goes after
+  the import of the part that holds the name, where a rerun of all the
+  parts puts it too.
+- **A late bind stops at a new import block.** When a late bind looks for
+  the binds standing after its place, it passes over code that moves in
+  the same run, and before part 4 it also passed the bind standing beyond
+  that code. One part at a time, that code is already an import block,
+  which stops it. `apply` now stops where a part made in the same run puts
+  its import block, so both reruns place the bind the same way.
+- **`quick.py` has two spans.** The close-proposal part's late bind stands
+  between `_quick_corrected` and `_quick_failed` in the bot; the two spans
+  leave it there.
+- **Bound names rewritten as imports.** Eight parts already there read
+  names from the new parts instead of a bind: `router.py` from 15 bound
+  names to 8, `staged_posting.py` 7 to 4, `send_cards.py` 8 to 6, and
+  `arms.py`, `event_cards.py`, `file_drop.py`, `sched_dialogue.py` and
+  `transcripts.py` one each.
+
+### Stayed in the bot
+
+- Nothing of the room scope, the catch-up, the post-draft hook or the
+  dash rewrite: they moved to `room_scope.py`, `catchup.py` and
+  `dash_rewrite.py`. The bot's own user id is now `BOT_USER_ID_CELL`, a
+  one-item list the bot never replaces (#722), and the dash rewrite's test
+  patches the names in the module that holds the rewrite (#723).
+- `handle_message_async` (part 5, #721), the message and catch-all event
+  handlers, and the isolation check, the logging, the values read at start
+  and `main`.
+
+### The proof
+
+- `python3 scripts/dev/bot_split.py check` on the branch: the structure
+  holds (each definition in one file, every name resolved, every part
+  bound after what it gets, 62 handlers on the bot's registry), and each
+  of the twelve move commits gets the move proof against the commit before
+  it: every function and class unchanged, every other statement where it
+  was, the handlers in the order before. The first commit changes the tool
+  and the tests and moves nothing. `check` passes on `main` before it.
+- A rerun of `apply` from `main`, all at once or one part at a time (as
+  the commits are), makes the same files.
+- The registry at run time: the bot imported as
+  `tests/test_post_draft_hook.py` imports it holds, on `main` and after,
+  the same 62 handlers in the same order. After that import every global a
+  part's code reads is the very object the bot holds under that name.
+- `scripts/boundary_lint.py --all`: the same hits before and after.
+- The prompt evals: 20/20, every assembled prompt byte-identical;
+  `tests/test_packs.py` passes unchanged.
+- The wall after each commit, `tests/webui_stress.py`, and the diagnostic
+  run that fails a slice of the bot's source crossing a file's end (its one
+  hit is a prefix of the whole text that `tests/test_draft_owner_edits.py`
+  takes to count lines, which still holds).
+
+### What the tests needed
+
+- `tests/bot_source.py`: in the text tests read, each part's import block
+  and each late bind in the bot stands as `def _part_block():`, so a slice
+  of the bot's own code from one def to the next stops where a part's code
+  began and never takes the bot's wiring; `block()` ends a block whose end
+  marker went to a part at the first such marker; `defs()` passes over a
+  part's placeholders.
+- Slices whose start moved read through `bot_source.block()`:
+  `test_bot_wiring.py`, `test_release_review_fixes.py`,
+  `test_google_signin.py`, `test_room_rotation.py`, `test_style_guard.py`.
+- `test_bot_wiring.py` asserts the order it means, inside
+  `handle_message_async`: the bot's own commands (adopt, rooms) are
+  answered before the EA switch and the session lookup; it had used the
+  order of the text, which no longer says it across files.
+- `test_web_rooms.py` reads a value past a part's placeholder;
+  `test_update.py` reads the version command's pattern from the bot and
+  its parts; `test_lane_modes.py` scans the parts too and takes the bot
+  and its parts as one program for the sudo-builder rule.
+- `tests/test_boundary_tripwire.py` lists `context_export.py`, whose
+  workspace is in the owner-private directory and whose manifest and
+  briefing go through `resident_io`.
+- `tests/test_bot_parts.py` pins that each top-level name is defined in
+  one file.
+
+## Part 5
+
+`handle_message_async`, 1,596 lines and the bot's one long function, is
+cut into its five phases and the state they share, and each moves to a
+part of its own (#721). A cut is not a move: one function becomes five,
+so each phase's body changes its indent and gains a first and a last
+line. The proof is of behaviour, and it was built before the cut.
+`ea-chat-bot.py` goes from 3,825 lines to 2,510; `handle_message_async`
+is 193 lines: the five calls, the three exception handlers and the
+`finally`, which stay in the bot.
+
+### The recordings, made first
+
+`tests/turn_harness.py` drives the real `handle_message_async` with a
+fake at every name the turn reads from outside its body: the front end
+(posts, edits, reactions, the stop button), the model arms and harnesses
+(the Claude run, Codex, Antigravity, the on-prem agent, the pipeline),
+the mediator-side helpers (drafts, staged cards, the claims), the session
+registry, the config, the clocks and the heartbeat's thread. Each fake
+writes down its call with its arguments, in order, with every log line
+and whatever escapes the turn; a case scripts what the fakes return. The
+constants the turn reads are made-up markers, so a recording changes only
+when the turn's own code changes, never with a guide, a prompt file or a
+helper's body. A fake replaces a name in the bot and in every part that
+holds the same object, so the same recordings hold the code wherever it
+lives: one function in the bot, five in the bot, five in parts.
+
+- 166 cases (`tests/turn_cases.py`): the main channel, a thread, a project
+  room, a session room, the DM, the scheduling channel, an upload, a stop
+  before, during and after the run, a draft and an event staged, each arm
+  and harness (Claude, Codex, the Antigravity fallback, the on-prem arm
+  with its redo and backstop, the pipeline, the live scheduling agent), a
+  queued second message under the hourglass, an error in the arm, the
+  reply check sending a reply back once, `usage` and a plan's limit, a
+  restart that cuts a run short, and a failure at each best-effort step.
+- The recordings (`tests/turn_goldens/`, each long text once in
+  `texts.txt` under the hash of its bytes) are the same on Python 3.10,
+  3.12 and 3.14 and under any hash seed; `tests/test_turn_record.py` holds
+  the turn to them byte for byte. A change that means to change what the
+  turn does writes them again (`python3 tests/turn_harness.py --update`),
+  and the diff is reviewed with it.
+- `python3 tests/turn_harness.py --coverage` counts every `if` and loop
+  both ways and every handler of the turn: 300 of 300 taken. With
+  `--expressions` (Python 3.14) it counts every branch side the compiler
+  makes, conditional expressions and each operand of `and` and `or`
+  included, once per place in the source: 645 of 646. The one left cannot
+  be reached: inside `if live_cr is None or pipeline_turn is not None`, the
+  test `live_cr is not None and pipeline_turn is not None` meets a turn
+  with `live_cr` only when it has a `pipeline_turn`.
+
+### The cut
+
+- **The state** (`TurnState`). What the handlers and the `finally` read,
+  checked against the code: `run_id`, the stop button's state with
+  `set_turn_control` as a method, `heartbeat_stop`, `stage_tok`,
+  `keep_inflight`, `run_started`, `run_timeout`, `journal_offset`,
+  `turn_end`, `run_drafts`, `check_held`, `hosted_notice` (the plan's
+  `codex_notice`) and `held_session_lock`; and `failed_ref`, which the run
+  sets and the last phase reads. The turn sets each on the state where it
+  set the local, so a handler reads what the turn had reached when it
+  stopped. `user_msg` and `turn_msg`, in the plan's list, stay locals of
+  the handler: the gate fixes them and nothing after it changes them.
+- **The phases.** Each takes the values it reads as keyword arguments
+  and returns the ones a later phase reads; a phase that can end the turn
+  returns None there.
+
+  | Phase | Function | From the turn | Takes | Gives | Ends the turn |
+  |---|---|---|---|---|---|
+  | 1 | `_turn_gate` | the hand-off's side session, the parked message, the ack, `stop`, `usage`, the bot's commands, the tier tag, the EA switch, the quick answers | 8 | 8 | when one of them answered |
+  | 2 | `_turn_session` | the correction record, the thread's context, the skills, the context export, the resident pane, the session lookup and lock, the notes, the token, the model and effort | 11 | 14 | a context export, the resident took it, the session stayed busy, the message was deleted |
+  | 3 | `_turn_prompt` | the modules, the lanes, the tools text, the scan, the A/B draw and the tier, the four templates, the indexes, the size record | 22 | 25 | never |
+  | 4 | `_turn_run` | the journal offset, the run id, the live agent, the pipeline and hosted arms, the heartbeat, the Claude run with the backstop and redo, the session's bookkeeping, the empty reply | 34 | 20 | a restart cut the run short |
+  | 5 | `_turn_after` | the reply check, the scan footer, the owner's staged changes, the style guard, the footer and records, the post, drafts and cards, rooms, files, the promise, the shadow runs | 40 | none | never |
+
+- **The drain flag.** The gate takes `draining=_DRAINING` (the plan's
+  first option). The run reads the flag a second time, as the model
+  returns, minutes after the gate, which the plan did not list; the
+  SIGTERM handler sets it while a run goes, so the run takes
+  `draining=lambda: _DRAINING` and reads the bot's flag at that moment, as
+  before.
+- **What else changed in the bodies.** The run's closures (the heartbeat,
+  Claude's command line, the redo on Claude) close over the run's own
+  values as they did over the turn's; the command line builder goes on to
+  the reply check in the last phase. A phase that reads a module an
+  earlier phase imported in its body (the session registry, the draft
+  journal) imports it again: a lookup of a loaded module.
+- **One commit each**: the state, then the gate, what follows the run,
+  the run, the prompt and the session, each with every recording byte for
+  byte the same. `check` lists each as an edit.
+
+### The moves
+
+Six parts, made by `apply` one part per commit after the cut; every body
+unchanged.
+
+| Part | What it holds | Lines moved | Bound |
+|---|---|---|---|
+| `turn_state.py` | `TurnState` | 39 | 1 |
+| `turn_gate.py` | `_turn_gate` | 130 | 4 |
+| `turn_session.py` | `_turn_session` | 205 | 6 |
+| `turn_compose.py` | `_turn_prompt` (what a prompt is made of stays in `turn_prompt.py`) | 466 | 10 |
+| `turn_run.py` | `_turn_run` | 344 | 11 |
+| `turn_after.py` | `_turn_after` | 363 | 8 |
+
+### The proof
+
+- `python3 scripts/dev/bot_split.py check` on the branch: the six cut
+  commits listed as edits; each move commit with the move proof (every
+  function and class unchanged, every other statement where it was, what
+  the move adds listed by kind) and the 62 handlers in the order before,
+  59 of them in parts. A rerun of `apply` all at once makes the same files
+  as one part at a time.
+- The recordings: byte for byte the same after every commit of the cut
+  and of the moves.
+- The prompt evals: 20/20 on `main` and here, every `output_full`
+  byte-identical; `tests/test_packs.py` and `tests/test_prompt_size.py`
+  pass.
+- `scripts/boundary_lint.py --all`: the same 13 hits before and after.
+- The wall and the stress run in CI.
+
+### What the tests needed
+
+- `tests/bot_source.py` gains `turn()`: the five phases in the order they
+  run, then `TurnState` and `handle_message_async`, each found by name in
+  the bot or a part. The tests that read the turn's text read it there;
+  their needles follow the cut (the state's values such as `st.run_id`, a
+  phase's code four columns less deep, `draining` and `draining()`, the
+  templates in `_turn_prompt`), and two tests that read an order across
+  the turn read it from `turn()`, since the bot's text lists the parts by
+  file name.
+
+### Found by the recordings
+
+- A stalled turn whose draft detection or staged-card claim raises posts
+  no stall line: the timeout handler's inner `except Exception as e`
+  unbinds its `e`, and the line reads `e.timeout` (case `stall_resumed`
+  records the `UnboundLocalError`). Recorded as it is; #823.
+
 ## Rerunning a part after a merge
 
 A part is done when the bot no longer defines its first name. After a
@@ -429,64 +707,20 @@ into one, and rewrites bound names as imports), run
 `python3 scripts/dev/bot_split.py apply`, and every part is made again from
 them; `check` then proves the result.
 
-## Part 4 and after
+## After part 5
 
 Each part is one pull request, deployed alone, between feature work: it
 conflicts with any open pull request on the bot.
 
-1. **Part 4: the rest of the handlers and their pollers.** First the draft
-   edit and quoted-thread handlers (`_toggle_quoted` to
-   `handle_draft_handled`, 358 lines, 5 handlers), which part 3 found
-   clean: they would import from the registry, the send and Replies parts,
-   and be bound the front end, `_fetch_draft_body`, `_private_tmp` (no
-   test patches it on the bot for this code), `_view_from_owner`, the
-   Send-card names and the router's `_delivery_channel`. Then App Home and
-   its publisher, project rooms and their hygiene loop, publish and plugin
-   cards with the pending-events and plugin-card pollers, usage tips, quick
-   answers, the catch-up and the bot's own commands.
-2. **Part 5 and after: `handle_message_async`** (1,588 lines). Not a
-   move: it is one function, so cutting it changes bodies. One phase per
-   pull request, each a function with explicit inputs, proven by
-   byte-identical prompts on the evals, `tests/test_prompt_size.py` and the
-   wall. Part 3 leaves it whole, since part 4 is not done. The cut:
-   - **The state.** The phases share what the exception handlers and the
-     `finally` read: `run_id`, the turn control (`set_turn_control`, which
-     closes over `turn_control_open`), `heartbeat_stop`, `stage_tok`,
-     `keep_inflight`, `run_started`, `run_timeout`, `journal_offset`,
-     `turn_end`, `run_drafts`, `check_held`, `failed_ref`, `codex_notice`,
-     `held_session_lock`, `turn_msg` and `user_msg`. They become one
-     `TurnState` made at the top and handed to each phase; the three
-     exception handlers and the `finally` stay in `handle_message_async`
-     and read it.
-   - **1. The gate** (from the top to the quick answers): the hand-off's
-     side session, the message parked while `_DRAINING`, the ack
-     reaction, `stop`, `usage`, the bot's commands, the tier tag, the EA
-     switch and the quick answers. In: the message's arguments. Out: done,
-     or `session_key`, `ack`, `turn_tag`, `user_msg`, `turn_msg` and
-     `t_started`. It reads `_DRAINING`, which the SIGTERM handler sets
-     again, so it stays in the bot or takes the flag as an argument.
-   - **2. The session and the lane** (to the session lock): the correction
-     record, the thread's context, the skills, the context export's own
-     flow, the session lookup under the room's rotation lock and the
-     session lock, the stopped and quick notes, the staging token, the
-     model and the effort. Out: `session_id`, `session_meta`, `resuming`,
-     `history`, `thread_context`, `skill_instructions`, `run_model`,
-     `run_effort`, and the held lock, into the state.
-   - **3. The prompt** (to the prompt's size record): the needed modules,
-     the scheduling and reply-only lanes, the tools text, the inbox scan,
-     the model A/B draw and the tier, the four templates, the indexes, and
-     the continuation for a resumed session. The templates become builders
-     in `turn_prompt.py` that take the turn's values. Out: `prompt`,
-     `full_prompt`, `claude_prompt`, `prompt_cwd`, `arm` with its records,
-     and `scan_rows`.
-   - **4. The run** (to the empty reply): the journal offset, the run id
-     and its dispatch, the live scheduling agent, the pipeline and Codex
-     arms, the heartbeat, the Claude run with the remote arm's backstop,
-     and the session's bookkeeping. Out: `cr`, `response` and `elapsed`.
-   - **5. After the run** (to `turn_end = "done"`): the reply check, the
-     scan footer, the owner's staged changes, the style guard, the footer
-     and the records, the post, the drafts and the staged cards, rooms,
-     files, the button promise and the shadow runs.
+1. **The templates as builders** (#824). The prompt phase moved
+   unchanged: its scheduling, slim reply, main and continuation templates
+   are still f-strings inside `_turn_prompt`. Each becomes a builder in
+   `turn_prompt.py` that takes the turn's values, proven by the turn's
+   recordings (every prompt is held there by its bytes) and the evals.
+2. **Done: what read a name the bot sets again, and what a test patched
+   on the bot.** The room scope and the catch-up moved after the user id
+   became a cell (#722); the dash rewrite moved after its test patched the
+   names where it looks them up (#723).
 3. **Into botcore**, once front-end-neutral and free of EA state: the
    in-flight keys and session locks, the watchdog of a dead connection and
    the text chunking the bot still keeps beside botcore's own.

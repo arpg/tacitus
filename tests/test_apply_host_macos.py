@@ -111,7 +111,8 @@ def _host(tmp_path, chat=None):
                             f'echo "|-- /chat proxy http://127.0.0.1:8470/chat" > {state}/serve.txt\n')
     _sh(fake / "crontab", f'[ "$1 $2 $3" = "-l -u {user}" ] && cat {state}/crontab 2>/dev/null\n')
     env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER=user,
-               EA_LIVE_DIR=str(live), EA_LAUNCHD_DIR=str(launchd), TERM="dumb")
+               EA_LIVE_DIR=str(live), EA_LAUNCHD_DIR=str(launchd), TERM="dumb",
+               EA_BREW_PREFIXES=str(tmp_path / "no-brew"))
     for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME"):
         env.pop(name, None)
     return code / "deploy" / "apply-host.sh", env, log, state, owner
@@ -155,7 +156,7 @@ def test_a_new_mac_is_one_command_with_one_screen(tmp_path):
     assert "setup-ea-user-macos  apply=1" in _logged(log)
     assert "overlay render" in _logged(log) and any(ln.startswith("overlay install --tree") for ln in _logged(log))
     assert any(ln.startswith("install-services --confirmed ") for ln in _logged(log))
-    assert "setup.sh --install-cron" in _logged(log)
+    assert "setup.sh --install-cron --non-interactive" in _logged(log)
     seen = json.loads((state / "confirmed-seen.json").read_text())
     assert seen["given"] == {"frontend": "web", "web.public_url": WEB_URL, "web.port": "8470",
                              "web.tailscale_login": WEB_LOGIN, "name": "Robin Vale"}
@@ -252,7 +253,7 @@ def test_an_old_python_on_a_mac_is_said_before_any_step(tmp_path):
     _sh(old, 'exit 1\n')
     r = subprocess.run(["bash", str(script)], env=env, input="", capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "need Python 3.10 or newer" in r.stdout and "./install.sh" in r.stdout
+    assert "need Python 3.10 to 3.14" in r.stdout and "./install.sh" in r.stdout
     assert "Traceback" not in r.stdout + r.stderr
     assert not _logged(log), "a step ran"
 
@@ -263,7 +264,7 @@ def test_a_failed_step_is_named_and_the_run_exits_1(tmp_path):
     rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
     assert rc == 1, out
     assert "mail mediation: failed (see above); the steps after it still run" in out
-    assert "failed: mediation" in out and _logged(log)[-1] == "setup.sh --install-cron"
+    assert "failed: mediation" in out and _logged(log)[-1] == "setup.sh --install-cron --non-interactive"
 
 
 def test_the_macos_order_uses_macos_tools_and_bash_3_2(tmp_path):
@@ -293,3 +294,56 @@ def test_every_step_the_macos_order_names_runs_a_script_that_exists():
             assert re.search(rf"^\s+{re.escape(u)}\)", body, re.M), (fn, u)
     for path in re.findall(r'\$CODE/((?:scripts|deploy|preprocessor)/[\w./-]+\.(?:sh|py))', src):
         assert (ROOT / path).is_file(), path
+
+
+def _picked(tmp_path, installed, shim=None):
+    """OWNER_PY and BOT_PY the script's own lines choose, for fake
+    interpreters: `installed` maps a path under the fake Homebrew prefix to
+    its minor version; the shim is the recorded one, when given."""
+    prefix = tmp_path / "brew"
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+
+    def fake(path, minor):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _sh(path, f'case "$*" in *version_info*) [ {minor} -ge 10 ] && [ {minor} -le 14 ]; exit $? ;; esac\n'
+                  f'echo "Python 3.{minor}"\n')
+
+    for rel, minor in installed.items():
+        fake(prefix / rel, minor)
+    if shim is not None:
+        fake(home / ".local" / "share" / "ea-system" / "bin" / "python3", shim)
+    src = MACOS.read_text()
+    block = src[src.index("BREW_PREFIXES="):src.index("# The privilege drop")]
+    script = f'REAL_HOME="{home}"\nEA_BREW_PREFIXES="{prefix}"\n{block}\necho "$OWNER_PY|$BOT_PY"\n'
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    owner, bot = r.stdout.strip().split("|")
+    return owner.replace(str(prefix), "BREW").replace(str(home), "HOME"), bot.replace(str(prefix), "BREW")
+
+
+def test_homebrews_newest_python_is_skipped_for_a_supported_one(tmp_path):
+    owner, bot = _picked(tmp_path, {"bin/python3": 15, "opt/python@3.12/libexec/bin/python3": 12})
+    assert owner == bot == "BREW/opt/python@3.12/libexec/bin/python3"
+
+
+def test_the_recorded_shim_is_first_for_you_but_never_for_ea_bot(tmp_path):
+    owner, bot = _picked(tmp_path, {"opt/python@3.13/libexec/bin/python3": 13}, shim=12)
+    assert owner == "HOME/.local/share/ea-system/bin/python3"
+    assert bot == "BREW/opt/python@3.13/libexec/bin/python3"
+
+
+def test_an_unversioned_python_in_range_is_the_last_resort_and_an_unsupported_one_is_refused(tmp_path):
+    owner, bot = _picked(tmp_path, {"bin/python3": 14})
+    assert owner == bot == "BREW/bin/python3"
+    owner, bot = _picked(tmp_path, {"bin/python3": 15})
+    assert owner == "BREW/bin/python3" and bot == "/usr/bin/python3"
+
+
+def test_an_unsupported_python_names_the_brew_install(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    old = owner / ".local" / "share" / "ea-system" / "bin" / "python3"
+    old.unlink()
+    _sh(old, 'exit 1\n')
+    r = subprocess.run(["bash", str(script)], env=env, input="", capture_output=True, text=True)
+    assert r.returncode == 1 and "brew install python@3.12" in r.stdout

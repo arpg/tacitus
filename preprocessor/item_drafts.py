@@ -1,4 +1,5 @@
-"""The item a chat turn is about, bound to the drafts the turn makes.
+"""The item a chat turn is about, bound to the drafts the turn makes and
+the invites it stages.
 
 A turn Home starts for one item (a note on it, a tap such as Reply with
 times, Draft on a reply: the work record's frame, item_work.about with the
@@ -15,9 +16,21 @@ A row that closes on a submission or an event, work beyond an email or a
 row waiting on someone else stays open; the send moved it on, and Home says
 what was sent and what still waits.
 
+An invite works the same way (event_rows): one staged in a turn about an
+item is for the item's rows, kept owner-side with its Create card's
+payload, and the press that creates it settles them through the closure
+policy (closure.LINKED_EVENT): a row declared to close on its event
+closes, any other is proposed for the owner to confirm. The rows the
+staged event names itself (`ledger_ids` in pending-event.json, the
+resident's file) are proposed, unless the Create card shows the row on a
+"Closes:" line (closing_rows): the owner's own read of the row at card
+time says its declared deliverable is the event, and the press he makes
+with that line in front of him approves it. A row added later is not on an
+old card, so it is only proposed.
+
 The frame is the bot's own, set in its process; the record of an item's
-conversation is owner-private (item_threads). Nothing here reads what the
-resident or the model wrote.
+conversation is owner-private (item_threads). Nothing here takes what the
+resident or the model wrote as the bot's word.
 """
 from __future__ import annotations
 
@@ -78,3 +91,69 @@ def bind_turn(channel: str, thread: str, draft_ids) -> list[str]:
     except Exception as e:
         log.warning(f"item drafts: the item's rows were not bound: {e}")
         return []
+
+
+CLOSING_SHOWN = 3  # a card names at most this many rows it will close
+
+
+def _read_row(lid: str) -> dict:
+    """The ledger row `lid` as `ledger.py get` shows it, {} when there is none."""
+    import json
+    import subprocess
+    from pathlib import Path
+    script = Path(__file__).resolve().parent / "ledger.py"
+    got = subprocess.run(["python3", str(script), "get", "--id", lid], capture_output=True,
+                         text=True, timeout=10, cwd=str(script.parent.parent))
+    out = got.stdout or ""
+    try:
+        entry = json.loads(out[out.find("{"):]) if "{" in out else {}
+    except ValueError:
+        return {}
+    return entry if isinstance(entry, dict) and entry.get("id") == lid else {}
+
+
+def closing_rows(named) -> list[dict]:
+    """The rows the staged event names that its Create press may close, as
+    [{"id", "description"}] (at most CLOSING_SHOWN): each is open, and the
+    closure policy lets a created event close it (closure.tier with
+    linked_event: a row whose declared deliverable is the event). The owner
+    reads each row here, at card time; the card shows them and the press
+    closes exactly these. Never raises."""
+    try:
+        try:
+            from . import closure
+        except ImportError:  # run from preprocessor/
+            import closure
+        out = []
+        for lid in named or ():
+            entry = _read_row(lid)
+            if entry.get("status") not in ("open", "follow_up", "snoozed"):
+                continue
+            if closure.tier(closure.LINKED_EVENT, entry) != closure.DECISIVE:
+                continue
+            out.append({"id": lid, "description": str(entry.get("description") or "")})
+            if len(out) == CLOSING_SHOWN:
+                break
+        return out
+    except Exception as e:
+        log.warning(f"item drafts: the rows an invite closes were not read: {e}")
+        return []
+
+
+def event_rows(channel: str, thread: str, named=()) -> dict:
+    """The rows an invite staged in this conversation is for, kept with its
+    Create card's payload and settled when the press creates it:
+    {"bound": the rows of the item the turn is about (turn_rows, the bot's
+    own word), "named": the rows the staged event names (`ledger_ids`, the
+    resident's word) that are not bound}. The card poster adds "closes",
+    the named rows its card shows as closing (closing_rows). {} when there
+    are none; never raises."""
+    try:
+        de, _t, _w = _modules()
+        bound = turn_rows(channel, thread)
+        given = named if isinstance(named, (list, tuple, str)) else ()
+        named = [r for r in de.parse_ledger_ids(given) if r not in bound]
+    except Exception as e:
+        log.warning(f"item drafts: the rows of a staged invite were not read: {e}")
+        return {}
+    return {"bound": bound, "named": named} if bound or named else {}

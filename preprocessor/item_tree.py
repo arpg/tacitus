@@ -669,7 +669,12 @@ def read_corpus(conn, *, signature: Any = None) -> Corpus:
     except sqlite3.Error:
         ppl = []
     try:
-        proj = [(r[0], r[1]) for r in conn.execute("SELECT project_id, ledger_id FROM project_ledger")]
+        # The firm links: the intake rule's guess offers no merge (r3).
+        try:
+            from . import project_store as _ps
+        except ImportError:
+            import project_store as _ps
+        proj = _ps.firm_links(conn)
     except sqlite3.Error:
         proj = []
     return Corpus.from_rows(rows, people=ppl, projects=proj, signature=signature, pids=_counterparts(conn))

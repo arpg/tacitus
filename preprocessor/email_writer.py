@@ -41,6 +41,21 @@ accurate) beside `SAY:` (what it says). A body that restates a KNOW line
 gets one revision call, and a sentence that survives it is cut; the
 record notes `know_leaks` and `know_fix`.
 
+What the owner already said to them elsewhere (already_said). A row a
+`--ledger-id` names may carry an `elsewhere` record: after their message
+the owner wrote to its people in another thread (ledger.wrote_elsewhere,
+from his Sent Items). The writer reads his own messages in those threads
+after the record's time (one thread read each, at most
+ledger.ELSEWHERE_CONVS in all), keeps the ones that went to the people of
+this draft (its recipients and those who wrote in its thread, read here),
+and puts them in the request as what he already said, to be said none of
+it again. A body that restates one of their sentences goes through the
+KNOW revision above (`said_leaks`). A body that goes back to a hosted lane
+(Route) gets only the messages a keep decision leaves at full; the route
+itself does not change. The record counts what was read
+(`elsewhere_read`, `elsewhere_kept_out`). A row with no such record reads
+no more mail.
+
 Run as ea-bot, the CLI forwards through mail_mediation to the owner-side
 mediator, which re-runs it as the owner, so the endpoint key and the mailbox
 token stay owner-side. --brief-file is an input the mediator stages by
@@ -177,6 +192,10 @@ PURPOSE = "draft-writer"
 BRIEF_CHARS = 40_000
 THREAD_CHARS = 12_000
 MESSAGE_CHARS = 4_000
+# The owner's messages in other threads (already_said), in all.
+SAID_CHARS = 6_000
+# The rows of a run whose `elsewhere` records are read, at most.
+SAID_ROWS = 5
 DRAFT_CHARS = 8_000
 RULES_CHARS = 3_000
 REMOTE_TIMEOUT_S = 90
@@ -322,6 +341,120 @@ def draft_text(draft_id: str, *, graph) -> tuple[str, str]:
     return draft_ab.own_text(msg)[:DRAFT_CHARS], msg.get("conversationId") or ""
 
 
+def _addr_set(msg: dict, fields=("toRecipients", "ccRecipients", "bccRecipients")) -> set[str]:
+    return {str(((r or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
+            for f in fields for r in msg.get(f) or [] if isinstance(r, dict)} - {""}
+
+
+def _sender(msg: dict) -> str:
+    return str((((msg or {}).get("from") or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
+
+
+def elsewhere_threads(ledger_ids, *, own_conversation: str = "") -> dict[str, str]:
+    """{conversation id: the time after which the owner's messages there
+    are new} from the `elsewhere` records (ledger.elsewhere) of the rows
+    `ledger_ids` names: at most SAID_ROWS rows and ledger.ELSEWHERE_CONVS
+    threads, newest first, never the draft's own thread. The rows are
+    resident state: an id that is not a plain mail id
+    (mail_mediation.is_plain_id) is dropped before any read. {} when no
+    row carries a record or the ledger cannot be read."""
+    try:
+        import ledger
+        import mail_mediation
+    except ModuleNotFoundError:  # imported as preprocessor.email_writer
+        from preprocessor import ledger, mail_mediation
+    found: dict[str, tuple[str, str]] = {}
+    for lid in list(dict.fromkeys(ledger_ids or ()))[:SAID_ROWS]:
+        try:
+            row = ledger.get_entry(lid)
+        except Exception:
+            row = None
+        rec = ledger.elsewhere(row) if isinstance(row, dict) else None
+        last = (rec or {}).get("last") if isinstance((rec or {}).get("last"), dict) else {}
+        for conv in (rec or {}).get("conversation_ids") or []:
+            if not isinstance(conv, str) or conv == own_conversation \
+                    or not mail_mediation.is_plain_id(conv):
+                continue
+            asof, newest = str(rec.get("asof") or ""), str(last.get(conv) or rec.get("at") or "")
+            before = found.get(conv)
+            # Two rows on one thread: the earlier ask, so no message of his
+            # after either ask is left out.
+            found[conv] = (min(asof, before[0]) if before else asof, max(newest, before[1] if before else ""))
+    newest_first = sorted(found.items(), key=lambda kv: kv[1][1], reverse=True)
+    return {c: v[0] for c, v in newest_first[:ledger.ELSEWHERE_CONVS]}
+
+
+def already_said(threads: dict[str, str], *, graph, people: set[str], owner: set[str],
+                 rec: dict, keep=None) -> tuple[str, list[str]]:
+    """(the text of the owner's messages in `threads` ({conversation id:
+    the time after which they count}, elsewhere_threads) that went to one
+    of `people`, oldest first, about SAID_CHARS in all; their sentences
+    that count as points he made, said_lines). One thread read each.
+    `keep(msg)` says whether a message may be shown (Route.open_message
+    for a body that goes back to a hosted lane); a message it refuses is
+    counted in `elsewhere_kept_out`, never shown. `elsewhere_read` counts
+    the messages shown; a thread that cannot be read is counted in
+    `elsewhere_errors` and the rest go on."""
+    if not threads or not people or not owner:
+        return "", []
+    picked, kept_out, errors = [], 0, 0
+    for conv, asof in threads.items():
+        after = _when(asof)
+        try:
+            msgs, _ = graph.get_conversation_messages(conv)
+        except Exception:
+            errors += 1
+            continue
+        for m in msgs or []:
+            if not isinstance(m, dict) or m.get("isDraft") or _sender(m) not in owner:
+                continue
+            at = _when(m.get("sentDateTime") or m.get("receivedDateTime"))
+            if at is None or (after is not None and at <= after) or not (_addr_set(m) & people):
+                continue
+            if keep is not None and not keep(m):
+                kept_out += 1
+                continue
+            own = draft_ab.own_text(m).strip()
+            if own:
+                picked.append((at, m, own))
+    if errors:
+        rec["elsewhere_errors"] = errors
+    if kept_out:
+        rec["elsewhere_kept_out"] = kept_out
+    if not picked:
+        return "", []
+    picked.sort(key=lambda x: x[0])
+    blocks, total, lines = [], 0, []
+    for at, m, own in reversed(picked):
+        block = f"{_header(m)}\n{own[:MESSAGE_CHARS]}"
+        if blocks and total + len(block) > SAID_CHARS:
+            break
+        blocks.append(block)
+        total += len(block)
+        lines += said_lines(own[:MESSAGE_CHARS])
+    rec["elsewhere_read"] = len(blocks)
+    return "\n\n".join(reversed(blocks)), lines
+
+
+def draft_people(to: str, cc=(), thread=(), draft: dict | None = None, owner=()) -> set[str]:
+    """The people of this draft, read here and not from the ledger: its
+    recipients (`to`, `cc`, the current draft's), and everyone who wrote
+    in its thread, less the owner."""
+    out = {to.strip().lower()} | {str(a).strip().lower() for a in cc or ()}
+    out |= _addr_set(draft or {})
+    out |= {_sender(m) for m in thread or () if isinstance(m, dict)}
+    return {a for a in out if "@" in a} - {str(a).lower() for a in owner or ()}
+
+
+def _owner_addresses() -> set[str]:
+    try:
+        import institution
+        return institution.owner_addresses()
+    except Exception as e:
+        print(f"email_writer: the owner's addresses were not read: {type(e).__name__}", file=sys.stderr)
+        return set()
+
+
 def drafting_rules() -> str:
     """The owner's drafting rules as the writer's instructions carry them
     (preferences.render_rules: the `drafting` scope and `*`, his words
@@ -338,11 +471,17 @@ def drafting_rules() -> str:
         return ""
 
 
+SAID_HEAD = ("=== Already said to them in another thread (oldest first): say none of it "
+             "again; write only what is new ===")
+
+
 def messages(brief: str, to: str, *, thread: str = "", draft: str = "",
-             examples: str = "", profile: str | None = None, rules: str = "") -> list[dict]:
+             examples: str = "", profile: str | None = None, rules: str = "",
+             said: str = "") -> list[dict]:
     """The subagent's context for the brief, with the user's own emails
     (`examples`, sent_index.render) and his drafting rules (`rules`,
-    drafting_rules) added to the instructions and the thread and the
+    drafting_rules) added to the instructions and the thread, what he
+    already said to them in another thread (`said`, already_said) and the
     current draft added to the request. `profile` replaces the live
     style-profile read."""
     msgs = draft_ab.remote_messages(brief, to, profile=profile)
@@ -353,6 +492,8 @@ def messages(brief: str, to: str, *, thread: str = "", draft: str = "",
     user = msgs[-1]["content"]
     if thread:
         user += f"\n\n=== The thread (oldest first) ===\n{thread}"
+    if said:
+        user += f"\n\n{SAID_HEAD}\n{said}"
     if draft:
         user += ("\n\n=== The current draft. Revise it as the request says; keep what "
                  f"the request does not change. ===\n{draft}")
@@ -382,6 +523,10 @@ shall should can could may might must yet now one two say says said""".split())
 # content words, and the line has at least KNOW_MIN of them.
 LEAK_SHARE = 0.6
 KNOW_MIN = 3
+# A sentence of the owner's message in another thread counts as a line to
+# keep out only with this many content words: a greeting, a thanks or a
+# sign-off he writes in every email is no point he already made.
+SAID_MIN = 5
 FIX_MIN_S = 20
 
 
@@ -412,10 +557,19 @@ def _covers(line: set[str], sentence: set[str]) -> bool:
     return len(line) >= KNOW_MIN and len(line & sentence) / len(line) >= LEAK_SHARE
 
 
-def know_leaks(brief: str, body: str) -> list[str]:
-    """The body's sentences that restate a KNOW line the SAY part does
-    not also carry."""
+def said_lines(text: str) -> list[str]:
+    """The sentences of the owner's messages in another thread that count
+    as points he made (SAID_MIN content words or more)."""
+    out = [x.strip(" -*\u2022\t") for x in _SENTENCE.split(text or "")]
+    return [x for x in out if len(_content(x)) >= SAID_MIN]
+
+
+def know_leaks(brief: str, body: str, also=()) -> list[str]:
+    """The body's sentences that restate a KNOW line, or one of `also`
+    (said_lines: what the owner already wrote to them in another thread),
+    that the SAY part does not also carry."""
     say, know = brief_parts(brief)
+    know = know + list(also or ())
     if not know:
         return []
     said = [_content(x) for x in _SENTENCE.split(say)]
@@ -442,29 +596,39 @@ def cut_sentences(body: str, sentences: list[str]) -> str:
 
 
 def _drop_know(brief: str, body: str, meta: dict, msgs: list[dict], rec: dict, *,
-               chat, left: float) -> tuple[str, dict]:
-    """The body with no sentence that restates a KNOW line: one revision
-    call when there is time for it, then a cut of what is left."""
-    leaks = know_leaks(brief, body)
+               chat, left: float, said=()) -> tuple[str, dict]:
+    """The body with no sentence that restates a KNOW line or a point the
+    owner already made in another thread (`said`, said_lines): one
+    revision call when there is time for it, then a cut of what is left."""
+    leaks = know_leaks(brief, body, said)
     if not leaks:
         return body, meta
     rec["know_leaks"] = leaks[:10]
+    repeats = [x for x in leaks if x not in know_leaks(brief, body)]
+    if repeats:
+        rec["said_leaks"] = len(repeats)
     fixed = ""
     if left >= FIX_MIN_S:
-        ask = ("These sentences state what the brief put under KNOW, which is for "
-               "accuracy only and never goes in the email:\n"
-               + "\n".join(f"- {x}" for x in leaks)
-               + "\nWrite the email again without them, and without any sentence "
-                 "that only makes sense next to them. Change nothing else.")
+        known = [x for x in leaks if x not in repeats]
+        ask = ""
+        if known:
+            ask = ("These sentences state what the brief put under KNOW, which is for "
+                   "accuracy only and never goes in the email:\n"
+                   + "\n".join(f"- {x}" for x in known) + "\n")
+        if repeats:
+            ask += ("These sentences repeat what the owner already wrote to them in another "
+                    "thread:\n" + "\n".join(f"- {x}" for x in repeats) + "\n")
+        ask += ("Write the email again without them, and without any sentence "
+                "that only makes sense next to them. Change nothing else.")
         revised, rmeta = draft_ab.remote_body(
             brief, "", chat=chat, purpose=PURPOSE, timeout=max(5, min(REMOTE_TIMEOUT_S, left)),
             messages=[*msgs, {"role": "assistant", "content": body},
                       {"role": "user", "content": ask}])
-        if revised and not know_leaks(brief, revised):
+        if revised and not know_leaks(brief, revised, said):
             fixed, meta = revised, {**meta, **rmeta}
             rec["know_fix"] = "revised"
     if not fixed:
-        fixed = cut_sentences(body, know_leaks(brief, body))
+        fixed = cut_sentences(body, know_leaks(brief, body, said))
         rec["know_fix"] = "cut"
     return fixed, meta
 
@@ -769,6 +933,11 @@ class Route:
             import privacy_rules
             self.level = privacy_rules.stricter(self.level or "full", self._level_of(self.planned(body)))
 
+    def open_message(self, msg: dict) -> bool:
+        """A message of the mailbox (the owner's own in another thread,
+        already_said) that a keep decision leaves at full."""
+        return not self.active or self._level_of(msg) == "full"
+
     def open_example(self, x: dict) -> bool:
         """An email of the owner's (sent_index) that a keep decision leaves
         at full."""
@@ -944,7 +1113,7 @@ def note_brief(brief: str, rec: dict) -> None:
 
 def _compose_and_write(brief: str, to: str, conversation_id: str, draft_id: str,
                        rec: dict, *, graph, chat, t0: float, budget: float,
-                       route: Route | None = None) -> tuple[str, dict]:
+                       route: Route | None = None, ledger_ids=()) -> tuple[str, dict]:
     thread = draft = ""
     draft_msg: dict = {}
     if draft_id:
@@ -975,6 +1144,21 @@ def _compose_and_write(brief: str, to: str, conversation_id: str, draft_id: str,
             if isinstance(planned, str):
                 return "", {"reason": planned, "kind": "target"}
             budget -= DRAFT_STEP_S
+    said, said_sentences = "", []
+    threads = elsewhere_threads(ledger_ids, own_conversation=rec["conversation_id"]) if ledger_ids else {}
+    if threads:
+        # What the owner already wrote to these people in another thread
+        # (already_said). A body that goes back to a hosted lane shows only
+        # what a keep decision leaves at full.
+        if graph is None:
+            import accounts
+            graph = accounts.mail()
+        owner = _owner_addresses()
+        people = draft_people(to, route.cc if route is not None else (), thread_msgs, draft_msg, owner)
+        keep = None if route is None or route.reads_kept() else route.open_message
+        said, said_sentences = already_said(threads, graph=graph, people=people, owner=owner,
+                                            rec=rec, keep=keep)
+        rec["elsewhere_threads"] = len(threads)
     examples = voice_examples(brief, to, rec["conversation_id"], rec, route=route)
     if not to:
         profile = None
@@ -989,7 +1173,8 @@ def _compose_and_write(brief: str, to: str, conversation_id: str, draft_id: str,
     rules = drafting_rules()
     if rules:
         rec["rules_chars"] = len(rules)
-    msgs = messages(brief, to, thread=thread, draft=draft, examples=examples, profile=profile, rules=rules)
+    msgs = messages(brief, to, thread=thread, draft=draft, examples=examples, profile=profile,
+                    rules=rules, said=said)
     rec["sent_chars"] = sum(len(str(m.get("content") or "")) for m in msgs)
     note_brief(brief, rec)
     left = budget - (time.monotonic() - t0) - 2
@@ -1003,7 +1188,7 @@ def _compose_and_write(brief: str, to: str, conversation_id: str, draft_id: str,
         rec["greedy_retry"] = meta["greedy_retry"]
     if body:
         body, meta = _drop_know(brief, body, meta, msgs, rec, chat=chat,
-                                left=budget - (time.monotonic() - t0) - 2)
+                                left=budget - (time.monotonic() - t0) - 2, said=said_sentences)
     return body, meta
 
 
@@ -1019,15 +1204,18 @@ def writer_on() -> bool:
 
 def write(to: str, brief: str, out: str, *, conversation_id: str = "", draft_id: str = "",
           graph=None, chat=None, budget: float = BUDGET_S,
-          route: Route | None = None) -> tuple[dict, int]:
+          route: Route | None = None, ledger_ids=None) -> tuple[dict, int]:
     """(the JSON answer, exit code). Writes the body to `out` and records
     the call; never raises past the writer's own failures. With `route`
     (the CLI), a body that may not go back to the lane goes into the draft
     the writer makes itself (the module's doc, "Where the body goes"), and
-    `out` is left without one."""
+    `out` is left without one. `ledger_ids` (the route's when None) are
+    the rows the draft answers: what the owner already said to their people
+    in another thread is read for them (already_said)."""
     if not writer_on():
         return dict(WRITER_OFF), EXIT_FALLBACK
     t0 = time.monotonic()
+    rows = list(ledger_ids if ledger_ids is not None else (route.ledger_ids if route is not None else ()))
     rec = {"ts": _now_iso(), "run_id": os.environ.get("EA_RUN_ID", "")[:64],
            "recipient_domain": to.rsplit("@", 1)[-1],
            "conversation_id": conversation_id, "draft_id": draft_id,
@@ -1042,7 +1230,7 @@ def write(to: str, brief: str, out: str, *, conversation_id: str = "", draft_id:
                                  draft_id=draft_id) as frame:
                 body, meta = _compose_and_write(brief, to, conversation_id, draft_id, rec,
                                                 graph=graph, chat=chat, t0=t0, budget=budget,
-                                                route=route)
+                                                route=route, ledger_ids=rows)
     except _Late:
         body, meta = "", {"reason": f"late: no body within {int(budget)} seconds",
                           "kind": "timeout"}
@@ -1179,7 +1367,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the owner's own words allowing a time the draft gate refuses "
                         "(passed on to the draft verb)")
     p.add_argument("--no-hold", action="store_true", dest="no_hold",
-                   help="the owner said the times offered are not to be held once sent")
+                   help="the times offered are not to be held once sent: the owner said so, "
+                        "or the solver's offer says hold: false (a group offer)")
     p.add_argument("--provider", default="outlook", choices=["outlook", "gmail"],
                    help="the mailbox the draft goes in")
     return ap

@@ -764,3 +764,59 @@ def test_a_day_pass_that_ran_out_is_not_a_refused_request(tmp_path):
     log.write_text("".join(json.dumps(x) + "\n" for x in lines))
     got = audit._gate_refusals(log, now)
     assert got["status"] == "WARN" and "day pass" not in got["detail"]
+
+
+# ── a link as the services' tree (the updater's release layout) ───────
+
+def _release_layout(base: Path, parent_mode: int = 0o755):
+    """<base>/opt/ea-system -> <base>/opt/ea-system.releases/current -> commit.
+    Returns (link, real commit directory)."""
+    opt = _dir(base / "opt", parent_mode)
+    commit = _dir(opt / "ea-system.releases" / "commit-1", 0o755)
+    _file(commit / "bot.py", 0o644)
+    (opt / "ea-system.releases" / "current").symlink_to(commit)
+    link = opt / "ea-system"
+    link.symlink_to("ea-system.releases/current")
+    return link, commit
+
+
+def test_a_link_to_a_closed_tree_is_not_an_entry_the_resident_can_change(base):
+    link, _ = _release_layout(base)
+    assert audit.changeable_entries(STRANGER, link) == []
+    assert audit.link_problems(STRANGER, link) == []
+
+
+def test_a_link_the_resident_can_replace_or_owns_is_flagged(base):
+    link, _ = _release_layout(base, parent_mode=0o777)      # it can write the directory the link is in
+    assert any("can replace the link" in p for p in audit.link_problems(STRANGER, link))
+    closed, _ = _release_layout(_dir(base / "two", 0o755), parent_mode=0o755)
+    me = audit.Who(os.geteuid(), frozenset({os.getegid()}))   # the link's owner, as the resident
+    assert any("can replace the link" in p for p in audit.link_problems(me, closed))
+
+
+def test_a_file_the_resident_can_write_inside_the_target_is_flagged_with_its_real_path(base):
+    link, commit = _release_layout(base)
+    _file(commit / "open.py", 0o666)
+    got = audit.changeable_entries(STRANGER, link)
+    assert got == [str(commit / "open.py")]
+    assert audit._named(got, os.path.realpath(link)) == "open.py"
+    findings = {r["name"]: r for r in audit.check_code_trees(
+        audit.Ctx(ea_dir=base, private=base, owner_home=base, owner_logs=base,
+                  live_tree=link, lanes_tree=None, eabot_home=None, resident=STRANGER, repo=ROOT))}
+    detail = findings["code: the services' tree"]["detail"]
+    assert findings["code: the services' tree"]["status"] == "FAIL"
+    assert "open.py" in detail and str(commit) in detail
+
+
+def test_a_dangling_or_looping_link_cannot_be_checked_and_is_never_clean(base):
+    opt = _dir(base / "opt", 0o755)
+    (opt / "ea-system").symlink_to("nowhere")
+    (opt / "a").symlink_to("b")
+    (opt / "b").symlink_to("a")
+    for name in ("ea-system", "a"):
+        problems = audit.link_problems(STRANGER, opt / name)
+        assert problems and "cannot check" in problems[0]
+        r = audit.check_code_trees(audit.Ctx(ea_dir=base, private=base, owner_home=base, owner_logs=base,
+                                             live_tree=opt / name, lanes_tree=None, eabot_home=None,
+                                             resident=STRANGER, repo=ROOT))
+        assert r[0]["status"] == "FAIL" and "cannot check" in r[0]["detail"]

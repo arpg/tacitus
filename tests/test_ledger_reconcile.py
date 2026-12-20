@@ -222,6 +222,33 @@ def test_a_kept_thread_reaches_the_judge_as_counts_only(priv, db):
     assert "badge" not in json.dumps(items[0]["thread"]).lower()
 
 
+def test_each_message_shows_the_minute_on_the_users_clock():
+    """Two messages of one day, an ask and his answer on another chain,
+    read in their order: `when` is the minute in the user's zone."""
+    from zoneinfo import ZoneInfo
+    brief = {"subject": "Plan", "messages": [
+        {"received": "2026-03-10T21:04:00Z", "from": "pat@example.org", "gist": "Pat asks."},
+        {"received": "2026-03-10T14:32:00Z", "from": "kit.example@example.edu", "own": True}]}
+    view = lr.thread_view(brief, ZoneInfo("America/New_York"))
+    assert [m["when"] for m in view["messages"]] == ["2026-03-10 10:32", "2026-03-10 17:04"]
+    # The day on his clock, not the UTC day.
+    assert lr.local_minute("2026-03-11T04:04:00Z", ZoneInfo("America/Denver")) == "2026-03-10 22:04"
+    assert lr.local_minute("2026-03-11T04:04:00", timezone.utc) == "2026-03-11 04:04"
+    assert lr.local_minute("2026-03-11", timezone.utc) == "2026-03-11"
+    assert lr.local_minute("", timezone.utc) == ""
+    # A kept thread still shows counts and dates only.
+    kept = lr.thread_view({"kept_from_frontier": True, "latest": "2026-03-10T21:04:00Z",
+                           "messages": brief["messages"]}, timezone.utc)
+    assert "messages" not in kept and kept["latest"] == "2026-03-10T21:04:00Z"
+
+
+def test_the_minute_comes_from_the_users_zone(monkeypatch):
+    from zoneinfo import ZoneInfo
+    monkeypatch.setattr(lr, "_user_zone", lambda: ZoneInfo("Asia/Tokyo"))
+    view = lr.thread_view({"messages": [{"received": "2026-03-10T21:04:00Z", "from": "pat@example.org"}]})
+    assert view["messages"][0]["when"] == "2026-03-11 06:04"
+
+
 def test_a_kept_row_reaches_the_judge_with_no_note_or_last_action(priv, db):
     """The row's own words about kept mail (a local model's summary in its
     notes, a hosted turn's note in its last action) stay off the hosted

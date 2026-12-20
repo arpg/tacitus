@@ -28,8 +28,9 @@ backends carry the contract below and failure_line (and, for the calendar,
 is_ea_hold), which the solver asks; a reader outside intake and ledger_sync
 that calls a Graph-only function outside the contract and READER_CONTRACT
 (search_messages, graph_get_all, ...) gets an AttributeError on a Gmail
-install; the closure scrubber, which intake runs, catches it as a failed
-Outlook read and reads Gmail sent mail on its own.
+install. The closure scrubber's live check (closure_scrubber.read_mail)
+reads a client with no graph_get through the contract: sent mail, the
+inbox and the archive, three reads a run, served by the shared listings.
 
 A value that is not wired (`macos`) gives the `graph` client, which is what
 every reader did before the seam with any value, and the doctor fails it

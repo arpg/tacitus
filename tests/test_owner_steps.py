@@ -186,6 +186,7 @@ def test_the_summary_counts_the_steps_after_the_installer():
             password = sum(s["password"] for s in steps)
             assert f"{password} {'asks' if password == 1 else 'ask'} for your password" in text
             assert f"For {mode} mode on" in text and "default" not in text
+            assert f"do not add up to {len(steps)}" in text
     assert "(the default; setup asks first)" in _norm(O.summary(None, "linux"))
     for line in O.summary(None, "linux").splitlines():
         assert len(line) <= 72
@@ -325,3 +326,26 @@ def test_the_steps_name_the_assistant_from_the_brand(tmp_path, monkeypatch):
         assert "EA-Managed" in steps["ea-managed"]["title"]
     finally:
         brand.reset()
+
+
+def _step_text(steps, id_):
+    return next(s for s in steps if s["id"] == id_)["text"]
+
+
+def test_a_chat_install_signs_in_to_google_calendar_and_gmail_from_the_chat():
+    chat = O.owner_steps("assistant", "linux", mail="gmail", gmail="rook.talbot@example.com")
+    text = _step_text(chat, "gmail-signin")
+    assert "connect Gmail rook.talbot@example.com" in text
+    assert "connect Google Calendar rook.talbot@example.com" in text
+    assert "label changes" in text and "--labels" in text
+    outlook = O.owner_steps("assistant", "linux", accounts=["rook.talbot@example.com"])
+    assert "connect Google Calendar rook.talbot@example.com" in _step_text(outlook, "google-signin")
+    # The terminal commands stay as the way without the chat.
+    step = next(s for s in chat if s["id"] == "gmail-signin")
+    assert step["commands"][0].startswith("python3 preprocessor/gmail_client.py --setup --email ")
+
+
+def test_an_install_without_a_chat_keeps_the_terminal_sign_ins():
+    for mail, id_ in (("gmail", "gmail-signin"), ("outlook", "google-signin")):
+        text = _step_text(O.owner_steps("reviewer", "linux", mail=mail), id_)
+        assert "connect " not in text and "chat" not in text

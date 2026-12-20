@@ -82,6 +82,21 @@ about and who is in it".
   follow the link (with `none`, no room gets the row). When the cause is a project's
   words (a generic name, a loose alias), say so, and offer to change the
   name (`pending-rename.json`, above) or the aliases (`update-project`).
+- A new row can get its project in code soon after it is made: today's
+  placement, or the mail sorter's call when the row's words agree. That
+  link is a guess. `placement` says so. A guess only shows the project;
+  it is never a reason to close, merge or rank a row. When the user says
+  a guess is wrong, use `move-ledger` with `--quote` and his words: the
+  move then counts as his, and the code never overwrites it.
+- A new mail row may carry `belongs` (`ledger.py get`): code found an
+  open row from the same sender, or of its project with the same person,
+  and Home asks the user whether it is the same matter. That is a
+  question, never a reason to close or merge. When he answers it, run
+  `project_store.py same-matter --ledger-id <row> same` (one item) or
+  `... apart`. When he says two other rows are one matter,
+  `project_store.py merge --ledger-id <newer row> --into <open row>
+  --quote "<his words>"`. `merges` lists every merge; `unmerge
+  --ledger-id <id>` undoes one.
 - Aliases place mail in a project's room and link ledger rows to it.
   Write a name, an acronym or a phrase as it is written (`Northwind`,
   `ORION`, `foundation repair`). One lowercase word (`foundation`) is a

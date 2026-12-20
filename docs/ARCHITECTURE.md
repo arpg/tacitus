@@ -892,7 +892,28 @@ sets `EA_ROOM_PROJECT` for the turn; `ledger.py add` and `update` read it,
 and so does a work case opened or given a row there: its rows go under the
 room's project, each link one `project` event in the case's history,
 unless the case is already under another project).
-The nightly reconcile links rows by the same test. A work case (a
+The nightly reconcile links rows by the same test, and a row gets its
+project soon after it is made too (`project_intake.py`, after each
+preprocessor run and at the end of the nightly reconcile, over the core
+rows of the last four days, closed ones included): that test where it
+speaks, else the tagger's call when it is also the top project by word
+similarity (TF-IDF of the row's mail record against each project's name,
+aliases, summary, journal, filed messages and firmly linked rows, cosine
+0.1), else no project. Such a link is a guess, an annotation only: it
+shows where a project tag shows, while the closure signal on a project's
+people, the merge scan and This week read only the firm links
+(`project_store.firm_links`), the words never learn from a guess, and the
+nightly placement makes a guess firm only by making the same link it
+always made. Every link writes one `linked` ledger event with its actor
+and its source (owner, assistant, reconcile, intake); the owner's or the
+assistant's link replaces a guess. A new mail row that may be a new
+chain of an open row's matter (the same sender within a week, or the
+same project and a person both rows share) carries an offer naming that
+row (`same_matter.py`); the owner answers it on Home (Same matter: one
+item, a merge he made, `project_store.merge_items`, with a `merged`
+event; Not the same: apart for good). An offer closes, merges and ranks
+nothing by itself, and Home lists no reply for a row merged into an open
+row. A work case (a
 letter in `letters.py`, a review, a form or a report in `cases.py`;
 `case_surface.py` builds what shows, `letter_surface.py` is the letters'
 layer over it) is one item in all of this: the preprocessor takes its
@@ -1228,7 +1249,7 @@ pre-send review's `read_ledger` now calls.
 find a meeting: the part reads every calendar the owner has (Outlook
 through Graph, each Google account's own calendar) once for a whole call,
 from 90 days back to the `calendar.days_ahead` setting ahead (90 days by
-default), cached five minutes, and matches the item's people (its links
+default), and matches the item's people (its links
 in the roles asker, owed_to, waiting_on and about, not everyone copied;
 the lead row's sender when no link names the asker) by the event's
 attendees and organizer against every address of the whole person in the
@@ -1253,8 +1274,34 @@ queue, the thread states and the scheduling lanes do not read it yet. A block al
 and carries the fixed rule for it: with none, "ask him which meeting he
 means, or tell him none was found; never guess a date, and never tie a
 follow-up to a meeting". Over its budget a block drops the further
-meetings first, then the last one. The read waits at most eight seconds
-in a prompt; a slower one says the calendars could not be read.
+meetings first, then the last one.
+
+How the part reads the calendars. The span is read in two parts kept in
+the process: the days back (only for the last meeting), read again every
+six hours in the background, and the days ahead from where the days back
+end, kept five minutes. One read of a part runs at a time and every caller
+that needs it waits on it. A prompt waits at most eight seconds for the
+days ahead (a cold read of the whole span took about 13 seconds on one
+install, the days ahead alone about 2 to 5). When they do not come in that
+time (slow) or their read raises (failed), the prompt gets the last good
+read up to three hours old, and the block says its age in the head ("as
+read 20 minutes ago (a fresh read was slow)") and in the rule (give that
+age with any date or time from it); with none that young, the block says
+the read was slow, or failed, or which kind of calendar could not be read,
+never a blanket line. The slow read goes on and fills the cache. The
+rule for a read that gave nothing tells the model to say nothing about
+the calendars unless the owner's words or the reply turn on a date or a
+meeting. The bot reads both parts at its start and every 15 minutes
+(`calendar_people.start_warm`), so a turn after a restart or a quiet spell
+finds them read. The logger `calendar_people` (the bot's log and journal)
+says a read slower than a prompt waits with its seconds, a prompt that
+stopped waiting and what it got, each calendar not read by kind and the
+error's type (never an address), a read that failed as a whole, and a
+calendar read again. A calendar the days ahead did not read twice in a row
+goes to the status light's "A calendar cannot be read"
+(`calendar_reads.mark`): an Outlook one only where the calendar backend is
+Outlook, cleared by the next good read; a Google one, cleared by the
+preprocess's next good read.
 
 **A row tied to a meeting.** `ledger.py add|update --before-event <event
 id> [--lead-days N] [--owner-named]` ties a row to a meeting: the
@@ -2701,8 +2748,8 @@ subscription, watchable and typeable by the owner.
        |
   on_message() ---- filter: our channel? not bot? not edit/delete?
        v
-  handle_message_async()  [background thread, deduped by msg timestamp]
-       |
+  handle_message_async()  [background thread, deduped by msg timestamp; its
+       |                   phases, _turn_gate to _turn_after, in preprocessor/chatbot/turn_*.py]
        +---- "usage"/"quota"? --> zero-token report, return
        +---- context-export in thread? --> 3-phase flow, return
        |
@@ -3872,7 +3919,7 @@ python3 preprocessor/prompt_size.py report           # Prompt bytes per lane: me
 ```
 
 The bot measures each chat turn's prompt where it assembles it
-(`handle_message_async`): every lane names the parts its prompt carries,
+(`_turn_prompt`, the turn's prompt phase in `preprocessor/chatbot/turn_compose.py`): every lane names the parts its prompt carries,
 and the text no part claims is the wrapper, so the parts sum to the
 prompt. A fresh run in the deployed tree also counts the memory files
 the harness loads by itself (`CLAUDE.md`, `CLAUDE.local.md`); a resumed
@@ -4188,7 +4235,7 @@ Files that participate in prompt construction and action execution:
 |------|---------------------|
 | `run-agent.sh` | Scheduled agent orchestrator; prompt assembly, output validation |
 | `ea-chat-bot.py` | Slack daemon; message routing, prompt assembly, confirmation gates; daemon pollers for staging files written outside a dispatch (`_pending_events_poller`, `_plugin_cards_poller`) |
-| `preprocessor/chatbot/` | The bot's parts: its code, moved out of `ea-chat-bot.py` unchanged, one area to a module: the scheduler trace, the turns running now, running Claude as the resident, what a turn's prompt is made of and the tools text, the confirmation cards, the owner-side event reads, the staged-action claims, the reply check and the other arms' turns, the remote briefing's hand-offs, the owner-private store paths, work cases, the Replies card and Home's items with their notes, the proactive scheduling dialogue with its offer holds and invite offers, the resident router and the watchdog, the watcher of working documents under review, the Send and Schedule cards, the Create, Reschedule and Delete cards, send execution (a press on Send or Schedule, the create-event pipeline, who may press a button, the passkey for a send) with its handlers, close proposals with Home's one list, the draft-confirmation registry and the rows a send settles, the posting of what a turn staged, and the calendar presses; and, as new code, with its buttons' handlers, the filing of a dropped file (`file_drop.py`: one receipt per file, a transcript's turn in its project's room; `filedrop_file` files a file already in the uploads) and the watched transcript folders' hook (`transcripts.py`: the pass each minute from the event sweeper, in a worker of its own; the cards it staged; Import and Skip, which file through `filedrop_file`). The bot imports every name back and binds each part the runtime objects it reads (`chatbot.bind`), after the last of them is made, and a name another part defines is imported from that part when the bot imports it first; a part's handlers keep their decorators and register on the bot's registry, which the bot puts on the package (`chatbot.app`) as it makes it; `docs/dev/bot-split.md` |
+| `preprocessor/chatbot/` | The bot's parts: its code, moved out of `ea-chat-bot.py` unchanged, one area to a module: the scheduler trace, the turns running now, running Claude as the resident, what a turn's prompt is made of and the tools text, the confirmation cards, the owner-side event reads, the staged-action claims, the reply check and the other arms' turns, the remote briefing's hand-offs, the owner-private store paths, work cases, the Replies card and Home's items with their notes, the proactive scheduling dialogue with its offer holds and invite offers, the resident router and the watchdog, the watcher of working documents under review, the Send and Schedule cards, the Create, Reschedule and Delete cards, send execution (a press on Send or Schedule, the create-event pipeline, who may press a button, the passkey for a send) with its handlers, close proposals with Home's one list, the draft-confirmation registry and the rows a send settles, the posting of what a turn staged, the calendar presses, the draft edit and quoted-thread handlers, App Home with the room hygiene loop, the owner-side read of a draft, the scheduling check on a draft, plugin, publish and browser cards with the pending-events poller, context exports, the resident's dispatch and the files a reply names, the late and vanished draft sweeps, the bot's own commands, project rooms, usage tips with a room's session, quick answers, and the message turn's state with its five phases (the gate, the session and lane, the prompt, the run, and what follows the run; `handle_message_async` calls them and keeps the turn's exception handlers); and, as new code, with its buttons' handlers, the filing of a dropped file (`file_drop.py`: one receipt per file, a transcript's turn in its project's room; `filedrop_file` files a file already in the uploads) and the watched transcript folders' hook (`transcripts.py`: the pass each minute from the event sweeper, in a worker of its own; the cards it staged; Import and Skip, which file through `filedrop_file`). The bot imports every name back and binds each part the runtime objects it reads (`chatbot.bind`), after the last of them is made, and a name another part defines is imported from that part when the bot imports it first; a part's handlers keep their decorators and register on the bot's registry, which the bot puts on the package (`chatbot.app`) as it makes it; `docs/dev/bot-split.md` |
 | `preprocessor/prompt_logic.py` | Module detection (the message, plus the thread as context for two cases: a drafting request in a thread about meeting someone also loads the scheduling guide, since a yes to a meeting carries times; any message in a thread about a letter loads the letters guide, and one in a transcript offer's thread, which names its offers on a `Ref:` line, the transcripts guide), the topic guides (an optional guide only when the install's pack names it, `packs.loads_guide`), complexity classification, CLAUDE.md stripping, briefing extraction (each obligation row with its conversation id and a one-line thread brief, and the rule to read the thread by that id rather than search for the person) |
 | `preprocessor/role_vocabulary.py` | The role vocabulary: the tagger's owner, domain and topic words, the grant keywords, the confirmation senders, the automated publishers and the install's own house-style lines (`STYLE_RULES`), owner processes from `~/.ea-private/role-vocabulary.json` and the resident's lanes from the copy in `~/.ea/config/` (`sync_view`), over `config/defaults/role-vocabulary.json`; an academic install with no file reads `config/examples/academic/` and `adopt` writes it once |
 | `preprocessor/packs.py` | Packs: the kind of work an install does as data (`packs/<id>/`): the prompt fragments each lane's role sentence comes from, word lists (the reply rail's roles, the record's confidential kinds), the first-week questions, the optional guides and skills; the install's choice from `pack-choice.json`, owner processes from the owner-private file; no choice and an academic profile run the academic pack (docs/SETUP.md, "Packs") |
@@ -4201,9 +4248,12 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
 | `preprocessor/preprocess.py` | Zero-token briefing generation from mail/calendar/Slack; the sent-reply index (same thread, recipient+subject, and recipient alone: mail to the sender in another thread after theirs sets `wrote_to_since` on the open item, which the afternoon update holds out of "since this morning") |
+| `preprocessor/project_intake.py` | The project link at intake (docs/llm-lanes.md 2.19): after each preprocessor run and at the end of the nightly reconcile, the core rows of the last four days with no link and no loose mark get today's placement, else the tagger's call when it is the top project by word similarity (`Words`, cosine 0.1), else none; each link a guess (`project_store.guessed_links`) with its `linked` event; code only, no model call; `"project_link": "off"` in remote-llm.json turns it off |
+| `preprocessor/same_matter.py` | May belong with (docs/llm-lanes.md 2.19): after the project link at intake, a new open mail row names one open row on another thread from the same sender within a week, or of its project with a shared person (`offer_for`), kept on the row as `belongs` with one event; Home's opened item shows it with Same matter and Not the same (`answer`, through `project_store.py same-matter`: a merge the owner made, or apart for good); `report` counts offers and answers; code only, no model call; `"merge_offer": "off"` in remote-llm.json turns it off |
 | `preprocessor/letters_work.py` | The work on a letter case (`docs/ea/letters.md`) over the `letters.py` store: the owner's first decision (`decide`: yes, ask only for what the request did not include, or a decline with its reply brief; every answer needs the owner's words), the request's files saved as materials, the email-author brief (materials, earlier letters, the owner's points; unsupported facts and ratings become questions), one copy per destination checked for any other destination's name, the PDF on the letterhead or plain, approval, and the submission steps by method. `answer()` is the Action requests buttons' handler in the owner's process: store only, then at most one EA turn. No output carries a letter's text; a case kept from hosted models gets no content verb |
 | `preprocessor/autonomy_tiers.py` | A task's autonomy tier: `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. The tiers are the owner's (`<private_dir>/autonomy-tiers.json`, adopted from the copy on the first owner read); `~/.ea/config/autonomy-tiers.json` is the copy the resident reads, rewritten by the owner after each change and kept in step after chat turns. From any process but the owner's a promotion is staged (`owner_staged.py`) and applied after the turn on the user's own words |
 | `preprocessor/brand.py` | The names a person meets (docs/brand.md): product, assistant, engine, tagline, home page, each checked, a refused or missing one falling back to `config/brand.json` key by key. An owner process reads `<private_dir>/brand.json`; any other reads the copy `~/.ea/config/brand.json`, which the bot rewrites at start and after chat turns (`sync_view`); `EA_BRAND_FILE` names a file for install time and tests |
+| `preprocessor/house_style.py` | The owner's email signature on every draft: plain text from `<private_dir>/signature.txt`, read with the owner checks and only in an owner process (no copy in the EA tree), escaped into the HTML that `graph_client`'s draft calls and `gmail_client._build_raw` build, under the new text and the writer's closing and above the quoted thread; `editable_text` gives a Send card's Edit box the text without it; with no signature every body is unchanged; `set-signature` (owner) checks and writes it |
 | `botcore/botcore/chat/names.py` | The names the chat shows (the product's, the assistant's), from the source the bot installs (`use`); the EA's chat package gives it the brand. Push titles, thread states and the web front end (`/api/me` `brand`, the signed `brand.webmanifest`) read it |
 | `preprocessor/owner_staged.py` | The changes only the owner's process makes: a privacy rule (`preferences.py add|retire --scope privacy`, a privacy onboarding answer), a tier promotion, and a watched transcript folder or its automatic import (`transcript_watch.py`, whose quote must name the folder). A resident process stages them (`state/owner-staged.jsonl`, with the run id); after each chat turn the bot applies the turn's records as the owner, each only when its quote is the owner's own words in the message as he typed it (`remember`; the whole message, or three words or more as whole words), logs each to `<private_dir>/owner-staged.jsonl` and adds a line to the reply; then raises the turn's preference rules and settings on the same words (`owner_rules.after_turn`) |
 | `preprocessor/owner_rules.py` | The owner's record of the preference rules and settings he set (`<private_dir>/owner-rules.json`): each rule id or setting key with a hash of its words or value, how it came (`chat`, `owner`, `legacy`) and the message id. `ledger.active_rule` and `preferences.setting` trust it in an owner process; the store's own stamp only shows. A chat turn's rule or value on his quoted words is staged (`state/owner-rules-staged.jsonl`) and raised after the turn when the quote is his own words in his typed message and names what it changes; the first owner read seeds the record from the rules that counted as his before it; `prune` drops an edited or withdrawn one; `show`, `confirm --rule|--setting` in his shell |
@@ -4241,12 +4291,12 @@ Files that participate in prompt construction and action execution:
 | `botcore/botcore/chat/web_push_policy.py` | Which bot posts in the web chat push (docs/webchat.md, Notifications): a notifier's thread in the DM (a direct message, the relay's notice) and an answer to the owner there, never the bot's own lines in Action requests (a card pushes itself; an auto-close note with Not done does not), the opening of a morning briefing or an afternoon update, the bot's answer in a conversation the owner wrote in; never a digest, a nudge, a progress line or a notice the owner never wrote in; the `notify_push` switches; the text fingerprint that lets one text push once; no answer push within two minutes of a card the conversation asked for in the DM; the alerts whose text a conversation carries, which the owner's reply there clears |
 | `preprocessor/briefing_review.py` | The pre-send review of the remote briefings and the weekly audit (docs/llm-lanes.md, "The pre-send review"): the packet built in code with keep levels held, code's own checks, one tool-less hosted call by ref, the verdicts applied to the post, the rooms and the staged replies, the run record and the state the status light reads |
 | `preprocessor/status_light.py` | The web chat's status light (docs/webchat.md, Status light): the conditions now from the state the system keeps (the sentinel's results, the breakers, the boundary audit, the plugins, the notices, the plan reading, the local model, the relay, the updater, Drive, the briefing's pre-send review, the scheduled jobs that keep failing, the calendars that cannot be read, working hours that are not set), the worst level, the memory of since and cleared in the store, one push for what turns red, and each condition's bounded, masked log lines |
-| `preprocessor/calendar_reads.py` | The record of the calendars the owner's last calendar read could not read (`calendar-reads.json`, owner-private): each account with its kind, since when, the last read and a fixed kind of reason. The preprocess notes every read before it works out free time (`compute_merged_availability`), a good read drops an account, and the status light shows one condition for them all, naming only their kind. The same read notes `no_working_hours` (since when, the last read) while the EA-Managed calendar it read holds no `wh` event, which the light shows as Working hours are not set; a read that finds one, or no EA-Managed calendar, drops it, and a failed read of that calendar keeps it |
+| `preprocessor/calendar_reads.py` | The record of the calendars the owner's last calendar read could not read (`calendar-reads.json`, owner-private): each account with its kind, since when, the last read and a fixed kind of reason. The preprocess notes every read before it works out free time (`compute_merged_availability`), a good read drops an account, and the status light shows one condition for them all, naming only their kind. The bot's meetings lookup (`calendar_people`) marks one calendar at a time (`mark`) when its days ahead did not read it twice in a row, and drops an Outlook calendar it reads well. The same read notes `no_working_hours` (since when, the last read) while the EA-Managed calendar it read holds no `wh` event, which the light shows as Working hours are not set; a read that finds one, or no EA-Managed calendar, drops it, and a failed read of that calendar keeps it. It notes `no_ea_calendar` in the same way while the scheduling preferences name no EA-Managed calendar; the light shows that only on a mode that creates events |
 | `preprocessor/scheduled_runs.py` | The record of each scheduled job's latest runs (`scheduled-runs.json`, owner-private): failures in a row, since when, and the last error line of the run's log, masked. run-agent.sh records every run of a mode on its way out (a run that posted a status line in place of its work as failed); the status light shows a job whose last three runs failed (one for the weekly release tests, which `tests/release/run_weekly.sh` records), and one clean run clears it |
 | `preprocessor/system_notices.py` | The system's own notices in the web chat (docs/webchat.md, System notices): the record of each one's thread (`system-notices.json`, owner-private) and when it stops counting as unread (a priority alert once its mail is answered or past open in the ledger, a run's status line once a later run of the job ends cleanly, an alert for the light once the light runs, any after three days, never a check the owner must read), settled from the status light's tick; the dry-run cleanup of notices from before the record |
 | `preprocessor/priority_alerts.py` | Which new mail is a priority alert (`priority_alerts.mode`: people and flags, all, off), the triggers a message trips and the plain words an alert gives for them; `report`, each trigger's alerts and what became of their mail within a day, read-only, counts only |
-| `preprocessor/log_rotate.py` | Log rotation for the owner-private log directory and its plugin logs, run by the daily persistence digest: an append log past 10 MB is copied to `<name>.log.1.gz` and truncated in place (copy-truncate, its writer keeps appending), per-run logs a week old go into their month's `<agent>-<YYYYMM>.tar.gz`; records (`.jsonl`) and other directories are left alone |
-| `preprocessor/state_tidy.py` | The tidy of old scratch files in the assistant's state and log folders, run by the daily persistence digest after the log rotation (docs/SETUP.md, Old scratch files): a fixed list of classes (the writer's briefs, body files, poll answer lists, review copies, the run tables of id_handles, the near-miss files the closure check no longer writes there), each with its folder, name pattern and time; a file past its time goes into its month's `state/tidy-archive/<class>-<YYYYMM>.tar.gz` and is then removed, or is removed where nothing in it outlives its run; any other name, a link, a file with more links and another user's file are left. The sweep runs as the resident (`sudo -n -u ea-bot`, `python3 -I`), the owner reads back its counts as data; the owner-private switch (`state-tidy.json`) is report until the owner sets apply; a record per run and a tell at most weekly (the `tidy` event) |
+| `preprocessor/log_rotate.py` | The bound of every log (docs/SETUP.md, "Logs"), run by the daily persistence digest as the owner: in the owner-private log directory an append log past 10 MB is copied to `<name>.log.1.gz` and truncated in place (copy-truncate, its writer keeps appending), per-run logs and a plugin's day logs and failed dumps a week old go into their month's archive, and the bot's scheduling dumps (`scheduler/<YYYY-MM-DD>/`) a month old into `scheduler/<YYYYMM>.tar.gz`; a record (RECORDS, SHARED, every `.jsonl`: what a measurement, a backtest or an audit reads whole) is never rotated, and one past 50 MB is named in its output and the doctor's `logs: records` row; in the shared `~/.ea/logs`, where every log is a record or a state tidy class, it reads sizes only |
+| `preprocessor/state_tidy.py` | The tidy of old scratch files in the assistant's state and log folders, run by the daily persistence digest after the log rotation (docs/SETUP.md, Old scratch files): a fixed list of classes (the writer's briefs, body files, poll answer lists, review copies, the run tables of id_handles, the near-miss files the closure check no longer writes there, and the assistant's scratch folder `state/scratch` by age alone, the folders below it included), each with its folder, name pattern and time; a file past its time goes into its month's `state/tidy-archive/<class>-<YYYYMM>.tar.gz` and is then removed, or is removed where nothing in it outlives its run; any other name, a link, a file with more links and another user's file are left, and what is left at the top of `state/` is counted by kind (documents, images, scripts). The sweep runs as the resident (`sudo -n -u ea-bot`, `python3 -I`), the owner reads back its counts as data; the owner-private switch (`state-tidy.json`) is report until the owner sets apply; a record per run and a tell at most weekly (the `tidy` event) |
 | `preprocessor/room_offers.py` | Which new projects Home offers a room (docs/webchat.md, A room for a new project): `offers` (active, horizon project, no room, an active parent, made in the last `home.room_offer_days` days, not one the owner said Not now to) and `recent` (the store and the room registry, read-only); no model |
 | `preprocessor/item_change.py` | What counts as changed since an item was shown (docs/webchat.md, Still open): the one test (`changed`: a work event on the row, mail on its thread, its date, a week), the ledger events that are work, the owner-private record of what Home and the briefing showed, and the verdict selection takes (new, changed, today, quiet); the nightly reconcile's change test asks it too |
 | `preprocessor/repeat_report.py` | A read-only report, numbers only: per day and per kind, the showings of open items, the items shown the day before with no change, the showings with no act in 48 hours and the lines beside a card, from the work record, the ledger and the stored posts; `--after` replays them under the Still open and one-place rules |
@@ -4278,7 +4328,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
 | `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; `dated_slots`, a reply's dated times without the proposal cue (invite_offer); fails open |
-| `preprocessor/calendar_people.py` | Meetings with people, read by person: one read of every calendar (Outlook, each Google account) per five minutes, matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
+| `preprocessor/calendar_people.py` | Meetings with people, read by person: every calendar (Outlook, each Google account) read in two kept parts, the days ahead (five minutes) and the days back (six hours), one read of a part at a time, a slow or failed read served by the last good one with its age, warmed by the bot every 15 minutes (`start_warm`), slow and failed reads logged apart and a calendar not read twice in a row sent to the status light; matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
 | `preprocessor/invite_offer.py` | The invite a confirming reply leaves, offered on its settled Send card: `plan` (code only: the reply takes one of their times, confirms the one they took from the owner's offer, or sets one time itself; the event for the reply's To line), `check` and `on_calendar` (no offer when the meeting is on the calendar, shown free too, or an invite for that time waits), `offer` (the card: the send's line and one button, Send an invite), `claim` and `tap` (one tap stages the Create card, never creates), `sweep` (the button goes when the time passes, the click window ends or the meeting appears); `after_send`, `on_tap` and `sweep_cards`, the bot's three runs over the card verbs it lends (`Hooks`); owner-private `invite-offers.json`, `report` counts by state |
 | `preprocessor/offer_holds.py` | Holds on the times a sent offer promised: `place` after a send (Outlook EA holds titled "Hold: offered to <address>", at most four, only on free times), `release` when the other side picks one, `release_overlapping` when an event is created there, `sweep` for the stale (`offer_holds.days`) and the past; `--no-hold` marks; owner-private `offer-holds.json` |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
@@ -4312,7 +4362,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/codex_harness.py` | The Codex harness: a lane on Codex for real (`run_lane_live`) and the resident environment, scratch roots and prompt suffix a chat turn on Codex uses; and the ghost arm: a window (`ghost.codex` in the owner-private config), one replay per finished Claude turn (a briefing lane's exact prompt from run-agent.sh; a chat turn's exact prompt from the bot) run detached as the resident; the mediator records every write on a `cron-ghost-codex-` run id and executes none, answering a draft verb in the real verb's JSON with a synthetic draft id (`ghost_answer`), and runs reads, the solver's reads and `--help`; chat turns that need the network are skipped; `grade` with the ghost week's judge against Claude's output; `report`, `final`, `gate` (GO, NO-GO, NOT ENOUGH DATA per kind against `PASS`; chat against Claude's grades on the same turns); `restart` archives a window; `limits` from `codex app-server`; the production switch `EA_HARNESS=codex` in run-agent.sh asks `gate`; a live lane (`run_lane_live`) starts in `state/codex-lane`, never the resident's home |
 | `preprocessor/turn_usage.py` | The usage line under a chat reply, for the provider that ran the turn (the bot passes `model_routing.harness_of` the tier): Claude's plan from `claude_usage.footer_usage`; Codex's windows from the reading `codex_harness.limits` saves (`cached_limits`, no call while the reply waits; a reading older than `LIMITS_TTL_S` starts one background refresh per gap); the elapsed time alone for the local model, an unknown provider or a failed read; under Claude's `usage` report, the report of each other harness some task runs on (`more_reports`; Codex's) |
 | `ea-chat-bot.py` (Codex arm) | `_codex_turn_live` runs a turn drawn or pinned to the `codex` arm through `codex_turn.run_turn`, with the directory the Claude run would use (`claude_cwd`); Claude takes the turn on a harness error or an empty answer; the footer says Codex; `_codex_ghost_turn` hands a turn Claude answered, with the prompt it got, to the ghost |
-| `preprocessor/antigravity_turn.py` | The optional Antigravity chat and scheduling provider runs the official `agy` CLI as the resident, with the fresh chat prompt on stdin and its reply and tool results in the event stream. Each turn starts in a fresh scratch directory, and only on a network probe that passed (`net_probe`: one command in the sandbox reaches nothing, the same command outside it reaches the internet; the result in `sandbox_proof.py`), else the Claude run takes the turn. The terminal sandbox grants the usual chat write paths and the bot's tools reach mail and calendar through the existing approval pipeline. A project-room reply check starts a fresh Antigravity conversation. If a failed turn may already have run tools, the bot surfaces the existing cards before the user retries. |
+| `preprocessor/antigravity_turn.py` | The optional Antigravity chat and scheduling provider runs the official `agy` CLI as the resident, with the fresh chat prompt on stdin and its reply and tool results in the event stream. Each turn starts in a fresh scratch directory, and only on a network probe that passed (`net_probe`: one command in the sandbox reaches nothing, the same command outside it reaches the internet; the result in `sandbox_proof.py`), else the Claude run takes the turn. The terminal sandbox grants the usual chat write paths and the bot's tools reach mail and calendar through the existing approval pipeline. A project-room reply check starts a fresh Antigravity conversation. The CLI's child goes to the bot's live-run registry, so Cancel stops it; a stop or a timeout is SIGTERM, which `sudo` passes to `agy` (`run_cli`). A run that never reached `agy` (exit 126 or 127, or a `sudo` refusal, with no event) hands the turn to Claude. If a failed turn may already have run tools, the bot surfaces the existing cards before the user retries. |
 | `preprocessor/id_handles.py` | Short handles (`m3`, `c2`, `e4`) for the 150-character Outlook ids within one run: added beside every id a mediated read prints, resolved back in the next call's argv by the ea-bot shims of graph_actions, scheduling_engine and google_calendar_client, only in a process whose effective user is the resident (an owner process resolves nothing); a model never retypes a long id |
 | `preprocessor/remote_sched_prompt.py` | The scheduling lane's compact prompt for the on-prem arm (`prompts/CLAUDE-scheduling-remote.md` + profile identity + scheduling rules + request, a fifth of the lane prompt), and its rebuild from a recorded lane prompt for the replay |
 | `preprocessor/tool_gateway.py` | owner user service on loopback: tool calling for the on-prem model (the endpoint serves it with native tool calling off); renders a harness's tool list into the model's own tool prompt and parses the `<tool_call>` blocks back, under the Anthropic Messages API (Claude Code through `ANTHROPIC_BASE_URL`) or the OpenAI chat API (opencode); bearer token, the endpoint key never leaves the owner; the resident reaches it through the `gateway` entry of the network policy |
@@ -4328,12 +4378,13 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/net_probe.py` | One line saying whether this process reaches the internet (a TCP connection to a public address, a name lookup, a proxy setting); the Antigravity network probe runs it in the `agy` sandbox and outside it |
 | `preprocessor/sandbox_proof.py` | The owner-private record of the last Antigravity network probe (`antigravity-net.json`): a pass holds for a day and one `agy` binary, a failure for ten minutes; `model_routing.hosted_ready` reads it |
 | `preprocessor/attachment_reads.py` | A message's files fetched and read as the resident: `graph_actions.py scan-attachments` (its LOCAL_VERBS) lists the files and downloads each PDF it reads through the mediated reads into a folder of its own under `~/.ea/state/attachment-reads/`, reads the text with `pdf_utils` there and removes the folder; `read-attachment` shares its fetch helpers |
+| `preprocessor/pdf_child.py` | A sender's PDF read for an owner process (the mail extraction, `ask`, the preprocessor's attachment hints): `pdf_utils.extract_text_from_pdf` hands the bytes to a child with an empty environment and memory, CPU and file limits, confined by Landlock and seccomp on Linux or sandbox-exec on macOS (no owner file, no write, no socket), and takes back only a checked frame of text (docs/SECURITY.md, "Mail attachments") |
 | `preprocessor/doc_text.py` | Read-only text of a .docx (comments, tracked changes), an .xlsx (every sheet, with cell addresses), PDF or text file under the EA's document folders |
 | `preprocessor/file_intake.py` | A file dropped with no conversation chosen: its kind by cheap rules (a transcript by speaker turns and timestamps; a .vtt's cues joined per speaker), a one-line gist, the project match over its salient part with the filing rule (file at a score of 3 with a lead of 2, else ask), the meeting's time from the file name; run as the resident from the bot (`inspect_file`); docs/webchat.md, Filing a dropped file |
 | `preprocessor/transcript_watch.py` | Watched transcript folders (docs/transcripts.md), the owner's side: the folder list and `auto_import` in `<private_dir>/transcripts.json` (changed by the owner's shell, the Settings page's Meeting transcripts row (`WebSettings`, `/api/settings/transcripts`, in the bot's process), or a chat turn's `add-folder`/`remove-folder`/`auto` staged through `owner_staged.py`); `tick` lists each folder two levels deep without following a link, takes a file unchanged for a minute, once (the seen index by path, size, time and SHA-256 in `<private_dir>/transcript-watch.json`), keeps it only when `transcript_formats.detect` reads a meeting, copies that one file into `uploads/transcripts/<offer id>/` with the resident's access, matches the calendar event and offers the day's batch as a card staged for the bot (`bot_tick`, which the bot's minute step runs: `preprocessor/chatbot/transcripts.py`) or, with no bot step, a plain post; `act` runs an Import or Skip press in the bot's process |
 | `preprocessor/transcript_offer.py` | Transcript offers: the offer's wording and card (Import and Skip, values with batch and offer ids only), the offers index the assistant reads (`uploads/transcripts/offers.json`), `hand_to_intake` (an imported transcript filed as a dropped file is, through the bot's file-drop part `filedrop_file`, with a WebVTT rendering for a form that is not cues), and the assistant's `list`, `show`, `import` and `skip` when the owner answers a plain post in words |
 | `preprocessor/transcript_formats.py` | Meeting transcripts in the forms recorder apps write (Zoom's .vtt and saved captions, the name-and-time and `Speaker N:` forms, SubRip, JSON segments) read into turns of speaker, start, end and text; the name and content rule for what counts as a meeting transcript; `register` adds a form |
-| `scripts/update.py` | The updater: fetch and verify signed release tags (`git verify-tag` against the key pinned in `update.json`, an ED25519 signature, the tag's own name bound to its ref, the commit in `main`'s history, a key list the pin covers), stage and smoke a release, wait for idle, move ea-bot's copy, switch `/opt/ea-system.releases/current`, restart, the 60-second health gate and its rollback, the installed release's notes in the status file (from its GitHub Release, else made again from the cache) and the changes behind the channel; `layout` (root, once), `next-version` (CI), `relay` (the relay host) |
+| `scripts/update.py` | The updater: fetch and verify signed release tags (`git verify-tag` against the key pinned in `update.json`, an ED25519 signature, the tag's own name bound to its ref, the commit in `main`'s history, a key list the pin covers), check the release's requirement lists against its own interpreter (a package missing or below its floor holds the release with the one command to run, retried hourly; it runs no pip), stage and smoke a release, wait for idle, move ea-bot's copy, switch `/opt/ea-system.releases/current`, restart, the 60-second health gate and its rollback, the installed release's notes in the status file (from its GitHub Release, else made again from the cache) and the changes behind the channel; `layout` (root, once), `next-version` (CI), `relay` (the relay host) |
 | `preprocessor/update_status.py` | The updater's read side: the effective channel (`update.json`; `update.channel` in ea-config.json counts only as `auto`; then the tree's kind), the installed version, the release notes the updater recorded, and the doctor's `updates` row (with the changes behind), the `version` answer (the first three changes) and the morning briefing's one line (the changes since the last briefing) |
 | `scripts/release_notes.py` | Release notes from the history between two release tags: one change per first-parent commit (a merge commit's pull request title, a squash commit's subject), the `Owner-steps:` lines of the commit messages and, in CI, of the pull request bodies; Markdown for the GitHub Release the `release` job creates, `--json`, and the parser the updater reads a Release body back with |
 | `preprocessor/doc_write.py` | A .docx from markdown (with Word comments anchored on its text), or an .xlsx from CSV rows, alone or into a copy of a template (header, styles and other sheets kept), under the EA's document folders |
@@ -4396,7 +4447,8 @@ and before the EA switch (`_handle_bot_command`): `adopt session <uuid>
 channel for <project> | for session <uuid> | for this conversation`,
 and `version` (the installed release, `preprocessor/update_status.py`).
 The Google sign-in is answered there too (`preprocessor/google_signin.py`):
-`connect Google Drive <account>` posts a sign-in link, as a staged
+`connect Google Drive <account>` (or `connect Google Calendar`, `connect
+Gmail`) posts a sign-in link for that service, as a staged
 `pending-google-signin.json` does, and a pasted loopback address with a
 sign-in state finishes it owner side, so its one-time code never reaches
 a model and the message log keeps it out.
@@ -4470,7 +4522,8 @@ or put in front of the user. Every closer names a signal and calls
 | Evidence | Closes on its own | Otherwise |
 |---|---|---|
 | The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule <rule id>`) | every row | |
-| A sent draft, scheduled send or event that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
+| A sent draft or scheduled send that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
+| An invite the Create button made for the row (`linked_event`: the item its turn was about, `item_drafts.event_rows`) | a row declared `closes_on: event` | proposal; a row only the staged file's `ledger_ids` names is proposed, unless the Create card showed it on a "Closes:" line |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
 | On a row a new message reopened: the user's answer to the one person who wrote since the close (`replied_to_new_ask`; the scrubber, and the bot at a send, read the thread) | a reply row the user has not kept open | proposal |
 | The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal on intake's other mail rows (`task-`, `deadline-`, `kept-`); nothing on a row the EA wrote |
@@ -4487,7 +4540,12 @@ process) reads the owner's own messages in that conversation from the
 chat and runs `ledger.py check-claims`: words found close the row on them
 (`user_stated`, its mail archived), words not found leave the proposal
 for his tap, with a line in the thread and an `update` event that says
-why. A lane with no message of his (a cron lane, a plugin run, a shell)
+why. His own messages are the words he typed: never a tap's fixed text,
+a pasted block or a file's name. In shadow mode a web message reaches the
+primary as the bot's post, so it counts only through the bot's
+owner-private note of what he typed (`owner_staged.typed_of`,
+`noted_only`); a message whose note is gone gives no words. A lane with
+no message of his (a cron lane, a plugin run, a shell)
 only proposes. `reject --user-said` from a lane is checked the same way;
 without his words a lane cannot reject, and `proposals --mark-carded`,
 `confirm` and `hold` are the owner's alone. `--user-rule` takes the id of
@@ -4521,6 +4579,23 @@ or an event, work beyond an email or a row that waits on someone else stays
 open with no proposal; Home's row for it then says what was sent and what
 still waits (`home_screen._after`, from the sent Send cards' rows the bot
 hands Home, `Hooks.sent`, `home_items.sent_of`).
+
+An invite works the same way (`item_drafts.event_rows`). One staged in a
+turn about an item is for the item's rows, and the staged event may name
+more (`"ledger_ids"` in `pending-event.json`, the resident's file). The
+rows ride in the Create card's payload, kept owner-side in
+`button-payloads.json`, never in a button's value. When the press creates
+the event, the bot settles them (`_close_ledger_for_event`): an item's
+row goes to `closure.settle` with `linked_event`, which closes a row
+declared `closes_on: event` and proposes any other. A row only the staged
+file names is proposed, unless the owner's own read of it at card time
+(`item_drafts.closing_rows`, the same policy) says the event is its
+deliverable: the card then shows a "Closes: <its text>" line (cut and made
+inert), the payload keeps the shown ids as `closes` (at most three, a
+subset of `named`), and the press settles those like a bound row, so the
+press approves what the card showed and a row added later never rides on
+an old press. A hold and a guestless event,
+created with no card, settle no row.
 
 A proposal leaves the row open with `close_proposal` in its metadata. The
 bot's router puts new proposals on one card in the owner's DM (Close all,
@@ -4580,7 +4655,15 @@ and a reset one (`unseeded`) start no signal quiet. A quiet close is listed like
 Not done, and Home keeps it listed a day longer than other closes. One
 reopen does not move a quiet signal; it proposes again when two of its
 last five decisions were wrong or its precision since it began falls
-under 0.80. The owner's word and
+under 0.80. The owner can set one signal by hand (`closure_policy.py
+hand <signal> quiet|ask|auto`, in his own file only): quiet closes it
+quietly before its record earns it, under the same fail rule; ask keeps
+it proposing. `progress` says what a signal still needs before it earns
+quiet and how long at its recent rate; the answered-elsewhere signal
+(`llm:reconcile-elsewhere`) is watched: `show` prints its progress, and
+its move to closing without a card, or back, is told in the EA channel,
+not only in debug mode. `ledger.py unasked` lists every close made
+without a card, with whether it still stands. The owner's word and
 clicks, a duplicate, a standing rule and a send that names the row stay
 decisive and out of the loop. The state steers owner processes, so it is
 the owner's: `~/.ea-private/closure-policy.json`, read and written only by
@@ -4816,6 +4899,24 @@ rows are exempt). The last three each answer one of the stale items that led
 the 2026-09-02 briefing. `scrub_closures` also reads `outlook_archive`,
 because archiving a conversation moves the user's own sent copy out of Sent
 Items and a folder-scoped Sent view therefore hides finished threads.
+
+A row no signal reaches gets one fact from the same sent mail: the user's
+later messages to its people in another conversation
+(`ledger.wrote_elsewhere`, metadata `elsewhere`; a row with a Gmail thread
+id alone reads the Gmail sent read the reply signal makes, its thread ids,
+times and recipients). It is no signal: on one
+mailbox over six weeks such a message answered the row 18 times and was
+followed by the user's own reply in the row's thread 25 times. The ranking,
+Home, the reply queue and the briefings say it instead of "reply owed";
+`draft_gate` rule 8 offers the row rather than drafting it; a drafting
+turn's item block names those threads and says to read them first; the
+email writer reads the user's own messages there for a row its
+`--ledger-id` names and keeps them out of the body
+(`email_writer.already_said`, under the keep decision of "Where the body
+goes"); the
+nightly reconcile reads them beside the row's own, and its `done` there is
+`llm:reconcile-elsewhere`, a proposal until the hill climb earns it the
+quiet tier.
 
 Two more layers sit around the scrubber since 2026-09-02, both from the user's
 "are these really open?" request. **The pre-send audit**

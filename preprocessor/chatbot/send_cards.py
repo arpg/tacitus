@@ -24,23 +24,20 @@ from preprocessor.chatbot.drafts import (
     _draft_confirmation_state, _load_draft_confirms, _note_draft_confirmation,
     _send_error_is_missing, _set_draft_fingerprint,
 )
+from preprocessor.chatbot.sched_preflight import _scheduling_preflight
+from preprocessor.chatbot.draft_reads import _fetch_draft_body
+from preprocessor.chatbot.dash_rewrite import _run_post_draft_hook
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
-BOUND = (
-    "FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS", "_fetch_draft_body",
-    "_run_post_draft_hook", "_scheduling_preflight",
-)
+BOUND = ("FRONTEND", "OWNER_USER_ID", "SCRIPT_DIR", "_GMAIL_ACCOUNT", "_PS")
 FRONTEND = None
 OWNER_USER_ID = None
 SCRIPT_DIR = None
 _GMAIL_ACCOUNT = None
 _PS = None
-_fetch_draft_body = None
-_run_post_draft_hook = None
-_scheduling_preflight = None
 
 
 # An error from Microsoft Graph or Gmail, as their clients word it, carries

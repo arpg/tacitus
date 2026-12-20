@@ -84,7 +84,7 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_opens_its_thread(
     pane = page.locator("#item")
     expect(pane.locator("[data-part='brief']")).to_contain_text("You set it aside yesterday.")
     expect(pane.locator("[data-part='brief']")).to_contain_text("It comes back in a week.")
-    expect(slides.locator("[data-part='row'] .btn")).to_have_text(["Done", "Later", "Later: waiting on them"])
+    expect(pane.locator("[data-part='acts'] .btn")).to_have_text(["Done", "Later", "Later: waiting on them"])
     expect(page.locator("#item-text")).to_be_visible()
     expect(page.locator("#item-meta .h-label")).to_have_text("To do")          # opened, it is a whole item
     wait_for(lambda: stub.item_gets[-1], equals="item:task-s2")                               # read from the bot when it opens

@@ -132,7 +132,7 @@ function drawBrand() {
   document.querySelectorAll('[data-brand]').forEach((el) => { el.textContent = B[el.dataset.brand] || ENGINE; });
   document.title = pageTitle();
   document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', B.product);
-  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to chat`);
+  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to Home`);
   $('welcome').setAttribute('aria-label', `Welcome to ${B.product}`);
   $('tour-again').querySelector('.s-label').textContent = `How ${B.product} works`;
   $('powered-by').textContent = B.powered_by;
@@ -1261,8 +1261,8 @@ const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
 const everyPlace = (c) => Boolean(c) && !c.archived && !backstage(c) && ['main', 'room', 'sched'].includes(c.kind);
 const listKey = () => (!lensRoom() && (chan(S.channel) || {}).kind === 'main' ? EVERY : S.channel);
 const sameRow = (x, ch, tk) => (x.channel || ch) === ch && threadOf(x) === tk;
-// Scheduling's threads are Everything's while they wait on the owner: Needs you, or a card that waits for a tap.
-const schedWaits = (p) => (S.states.get(tkey(p.channel, threadOf(p))) || {}).state === 'needs_you' || (p.cards || []).some(liveCard);
+// Scheduling's threads are Everything's while they wait on the owner: the one rule of `activity()`.
+const schedWaits = (p) => waitsOn(p);
 const everyRow = (p) => { const c = chan(p.channel); return everyPlace(c) && (c.kind !== 'sched' || schedWaits(p)); };
 const listUnread = () => listKey() !== EVERY ? unreadFor(S.channel) : [...S.unread.keys()].reduce((n, key) => {
   const [ch, tk] = key.split('\n'), c = chan(ch);
@@ -1343,14 +1343,26 @@ function threadRow(p) {
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
 // page holds yet) waits for its page, and meanwhile counts in Active now.
-function drawRows() {
+// A place held from the foot moves the row being read when a row below it changes height (an unread badge clearing
+// folds its line): the row at the top of the view is put back where it was. Only a small drift is mended this way:
+// a list replaced or reloaded wholesale keeps the foot's place.
+const DRIFT = 48;
+function viewMark(box) {
+  const top = box.getBoundingClientRect().top, el = [...box.querySelectorAll('.trow')].find((r) => r.getBoundingClientRect().bottom > top);
+  return el ? { ch: el.dataset.channel, tk: el.dataset.thread, at: el.getBoundingClientRect().top - top } : null;
+}
+function markBack(box, m) {
+  const el = rowEl(m.ch, m.tk), d = el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top - m.at : 0;
+  if (Math.abs(d) <= DRIFT) box.scrollTop += d;
+}
+function drawRows() { if (S.halted) return; // the refusal took the page
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
   const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
     .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
-  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box);
+  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
   const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
@@ -1360,6 +1372,7 @@ function drawRows() {
   if (twin && twin !== held && (held.matches(':has([data-acting])') || twin.dataset.at === held.dataset.at)) { twin.replaceWith(held); S.nodes.set(held.dataset.id, held); }
   keepField(box, () => patch(box, kids));
   box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
+  if (mark) markBack(box, mark);
   talkHead();
   drawActive();
   readRowsSoon();
@@ -1389,16 +1402,27 @@ function readRowsSoon() {
     }
   }, 400);
 }
-// Active now (Everything's list): the threads it holds that wait on the owner (Needs you, off the shelf, or a card), then
-// the ones begun before the last day with a reply in it, which the list's order leaves where they began (one begun since
-// is at its foot already); newest move first in each. As many as fit one line above the box, each a tap into its thread.
+// Active now (Everything's list): the threads it holds that wait on the owner or are in motion, then newest move first
+// in each. One meaning, mirrored from the server (activity.py): a thread waits on him (a card that acts, or Needs you off
+// the shelf), is in motion (a running turn, or the other side last and the thread not settled, begun before the last
+// day, which the list's order leaves where it began), or is settled (done, or his own act or an answered card's line
+// last), which Active now never lists. As many as fit one line above the box, each a tap into its thread.
 // The list never moves for them. Its first button counts them and narrows the list to them, and back.
 const ACTIVE_S = 86400;
 const movedAt = (p) => Math.max((p.last || {}).at || 0, p.last_at || 0, p.posted_at || 0);
-const waitsOn = (p) => { const st = S.states.get(tkey(p.channel, threadOf(p))) || {}; return (p.cards || []).some(liveCard) || (st.state === 'needs_you' && !st.stale); };
+const outcomeOf = (text) => { const t = String(text || '').trimStart(); return t.startsWith(':hourglass') ? 'busy' : /^:(x|warning|no_entry):/.test(t) ? 'failed' : /^:(zzz|sleeping):/.test(t) ? 'expired' : 'acted'; };
+function activity(p, st, now) {
+  const last = p.last || {}, since = now - ACTIVE_S, cards = [p, ...(p.cards || [])].some(liveCard);
+  if (cards || (st.state === 'needs_you' && !st.stale)) return 'waits';
+  if (st.state === 'working') return 'motion';
+  if (st.state === 'done' || last.author === 'owner' || (last.kind === 'status' && ['acted', 'expired'].includes(last.outcome))) return 'settled';
+  return p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since ? 'motion' : '';
+}
+const rowActivity = (p) => activity(p, S.states.get(tkey(p.channel, threadOf(p))) || {}, Date.now() / 1000);
+const waitsOn = (p) => rowActivity(p) === 'waits';
 function isActive(p) {
-  const c = chan(p.channel) || {}, since = Date.now() / 1000 - ACTIVE_S;
-  return everyPlace(c) && (waitsOn(p) || (c.kind !== 'sched' && p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since));
+  const c = chan(p.channel) || {}, how = rowActivity(p);
+  return everyPlace(c) && (how === 'waits' || (how === 'motion' && c.kind !== 'sched'));
 }
 function drawActive() {
   const box = $('active'), th = S.threads.get(EVERY), on = listKey() === EVERY && !inThread() && th && !th.loading;
@@ -1619,7 +1643,7 @@ function peekPull() {
 
 function closeToday() {
   const tray = $('today-tray');
-  if (tray.open) {
+  if (tray && tray.open) {
     S.todayScroll = $('thread-list').scrollTop;
     tray.close();
   }
@@ -1689,7 +1713,8 @@ const homeItem = (it) => {
         h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
   }
   const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it);
-  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row, open = menu && (sel || S.rowMenu === ref);
+  // The open item draws its own buttons (actsPart), so its row shows no menu while it is open.
+  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
   return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}`, 'data-ref': ref },
     h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null, title: row ? null : it.title,
       'data-key': `${ref}/head`, 'data-pane': 'head', onclick: (e) => { e.preventDefault(); openItem(ref); } },
@@ -1716,7 +1741,7 @@ const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift:
 // What makes the place (LANDMARK: in columns 200 to 440 of every scenery) is in the middle copy alone, as past about 2,000 px
 // it would show backwards or twice: the others keep those layers' outer columns (OUTER) and hide a window that lies on it.
 const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
-const LANDMARK = /#(house|gold|door|smoke)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
+const LANDMARK = /#(house|gold|door|smoke|(far|mid|cap)-mark)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
 const skyMasks = (land, r = (x, width) => svgEl('rect', { x, width, height: 40, fill: '#fff' })) => svgEl('defs', {}, svgEl('mask', { id: 'sky-edge' }, r(0, 200), r(440, 200)),
   svgEl('mask', { id: 'sky-pane' }, r(200, 240), ...land.filter((x) => LANDMARK.test(x)).map((href) => svgEl('use', { href })), r(0, 200), r(440, 200)));
 function skyScene(head, s) {
@@ -2179,7 +2204,8 @@ function itemBody(it, o = {}) {
     (b.standing || []).length ? h('ul', {}, b.standing.map((t) => h('li', {}, t))) : null, b.next ? h('p', { class: 'h-then' }, b.next) : null,
     x.error ? h('p', { class: 'answer-failed', role: 'alert' }, x.error) : null] : h('p', { class: 'h-quiet' }, 'Loading...')),
   c !== x && !o.conv && !o.inConv ? reqPart(r) : null,
-  top && !o.left ? deep : null, c && !none && !held && !o.left ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
+  top && !o.left ? deep : null, x && (x.acts || []).length && !held && !o.left ? actsPart(it, x, x.acts) : null,
+  c && !none && !held && !o.left ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
   part('in', !step && m && [m.id, m.mode], !step && m && !o.left ? inputRow(it, m) : null), // an item off the list offers nothing more
   x && x.note && !o.conv && !held ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, saidLine(said),
   part('links', [none, c !== x], none && c === x && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
@@ -2194,7 +2220,14 @@ const part = (name, sig, ...kids) => h('div', { class: `h-${name}`, 'data-part':
 const onRow = (x, id) => (x.acts || []).some((c) => c.id === id);
 const saidLine = (said) => h('p', { class: 'card-note h-note', 'data-part': 'note', 'data-sig': JSON.stringify(said), 'aria-live': 'polite' },
   said.text || '', said.goto ? [' ', h('a', { class: 'req-from', href: said.goto }, 'Open the card')] : null);
-// One list: the row's buttons, Later's days under them, and the line a press gets, there whether the item is open or not.
+// One list: the row's buttons in the open item too (Done, Later, ...), with Later's days under them, so an item opened
+// from Today on a phone, where the tray is closed, still has them.
+function actsPart(it, x, acts) {
+  const ref = refOf(it), m = S.homeIn && S.homeIn.ref === ref && onRow({ acts }, S.homeIn.id) ? S.homeIn : null;
+  return part('acts', [acts, cardsOff(), m && [m.id, m.mode]], h('div', { class: 'card-actions', role: 'group', 'aria-label': 'Done or later' },
+    acts.filter(named).map((c) => choiceBtn(it, c, x))), m ? inputRow(it, m) : null);
+}
+// One list: the row's buttons, Later's days under them, and the line a press gets, from the row's menu.
 function actsRow(it, x, acts) {
   const ref = refOf(it), m = S.homeIn && S.homeIn.ref === ref && onRow({ acts }, S.homeIn.id) ? S.homeIn : null;
   return [part('row', [acts, cardsOff()], h('div', { class: 'card-actions', role: 'group', 'aria-label': 'Next step' },
@@ -2475,9 +2508,10 @@ async function loadThreads(ch, older) {
     noteNames([...rows, ...extra]);
     const all = [...rows, ...extra.filter((a) => !rows.some((r) => sameRow(r, a.channel, threadOf(a))))];
     const list = older ? th.list : th.list.filter((p) => !all.some((r) => sameRow(r, p.channel || ch, threadOf(p))));
-    for (const r of all) {
-      remember(r);
-      noteState(r.channel || ch, r, asked);
+    for (const read of all) {
+      remember(read);
+      noteState(read.channel || ch, read, asked);
+      const r = newerReplies(read, th.list.find((p) => sameRow(p, read.channel || ch, threadOf(read))));
       const i = list.findIndex((p) => sameRow(p, r.channel || ch, threadOf(r)));
       if (i >= 0) list[i] = r; else list.push(r);
     }
@@ -2533,9 +2567,9 @@ function renderThread() {
 
 const nearBottom = () => {
   const box = $('messages');
-  return box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  return !!box && box.scrollHeight - box.scrollTop - box.clientHeight < 120;
 };
-const toBottom = () => { const box = $('messages'); box.scrollTop = box.scrollHeight; };
+const toBottom = () => { const box = $('messages'); if (box) box.scrollTop = box.scrollHeight; };
 
 // The channel: its rows from the list of its threads, read first when it has none yet. Back from a thread finds the list
 // where it was left: the opened row where it was on screen, else as far from the foot.
@@ -2795,6 +2829,7 @@ function apply(type, data, seq = 0) {
     takeCounts(data.id, data);
     passed(data.id, seq);
     renderChannels();
+    if ($('status').open) drawStatus(); // the health room's offer follows its room
     if ($('explorer') && $('explorer').open) exDraw();
     // A channel event can follow rows stored with no event of their own (the
     // history the bot copies in when it starts): the open channel reads its
@@ -2899,7 +2934,11 @@ function rowFor(p, mine) {
 // A message in a thread the list does not hold: read the thread so its
 // parent, not the newest reply, names it, and its newest reply is its
 // reply line. A read marks nothing read.
-const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
+const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, ...(m.kind === 'status' ? { outcome: outcomeOf(m.text) } : {}), text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
+// A read's row against the one the page holds: the read wins, but a reply the stream brought after the read was made
+// keeps its count, its line and its time, so an answer that lands late never moves a row back.
+const newerReplies = (r, held) => (held && (held.last_at || 0) > (r.last_at || 0)
+  ? { ...r, reply_count: Math.max(held.reply_count || 0, r.reply_count || 0), last: held.last, last_at: held.last_at } : r);
 async function fixParent(ch, tk) {
   try {
     const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
@@ -2908,7 +2947,7 @@ async function fixParent(ch, tk) {
     for (const key of [ch, EVERY]) {
       const p = ((S.threads.get(key) || {}).list || []).find((x) => sameRow(x, ch, tk));
       if (!p) continue;
-      Object.assign(p, rows[0], { reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined });
+      Object.assign(p, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
   } catch { /* the list keeps the message it has */ }
@@ -3709,6 +3748,11 @@ function ownerActions() {
     if (e.key !== 'Escape' || document.querySelector('dialog[open]') || POP.open) return;
     if (S.editing && document.activeElement === $('text')) endEdit();
     else if (S.item && !e.defaultPrevented) { e.preventDefault(); itemBack(); } // an item's thread: back to the list
+    else if (!e.defaultPrevented && !e.target.closest?.('input, textarea, select, [contenteditable]')) {
+      // Any other conversation or place: back to Chat. Never from a field, where Esc may mean "stop typing".
+      const m = mainChannel();
+      if (m && (S.channel !== m.id || S.thread)) { e.preventDefault(); location.hash = hashFor(m.id); }
+    }
   });
   // Cmd+K (Ctrl+K on Windows and Linux) opens Find or ask from anywhere, the reply box too;
   // / opens it outside a text field. Neither acts over another open dialog.
@@ -4881,6 +4925,8 @@ async function settingsPage(page) {
     $('home-note').textContent = '';
     call('GET', '/settings/home').then(renderHomeSettings, (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; });
     call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; }); // a bot without the sky has no page
+    $('tidy-rows').hidden = true;
+    if (((S.me && S.me.settings) || []).includes('tidy')) call('GET', '/settings/tidy').then(renderTidy, () => {}); // the owner's own copy
     return;
   }
   if (page === 'week') { // This week: the measured facts Today no longer says, each a line; only reads
@@ -4925,6 +4971,7 @@ function settingsMenu() {
   $('tr-go').addEventListener('click', addFolder);
   $('tr-rows').addEventListener('change', ({ target: t }) => { if (t.name === 'auto' && t.checked) saveTranscripts({ auto: t.value === 'auto' }); });
   $('home-rows').addEventListener('change', saveHomeSettings);
+  $('tidy-rows').addEventListener('change', ({ target: t }) => { if (t.checked) { $('tidy-note').textContent = ''; saveTidy(t.value); } });
   $('sky-rows').addEventListener('change', ({ target: t }) => { if (t.type === 'checkbox' || t.checked) saveSky({ [t.name]: t.type === 'checkbox' ? t.checked : t.value }); });
   $('sky-save').addEventListener('click', skyPlace);
   $('sky-allow').addEventListener('click', () => located((c) => sendPlace(c).then(() => call('GET', '/settings/sky').then((d) => renderSky(d, false)), (e) => toast(`Not saved: ${e.message}`))));
@@ -5039,6 +5086,15 @@ async function saveHomeSettings(e) {
     await call('GET', '/settings/home').then(renderHomeSettings, () => {});
   } finally { inputs.forEach((i) => { i.disabled = false; }); }
 }
+
+// The scratch-file tidy's switch on Home's page: Report, On or Off, saved on change by the bot as the owner's.
+function renderTidy(d) {
+  $('tidy-rows').hidden = false;
+  $('tidy-rows').querySelectorAll('input').forEach((el) => { el.checked = d.mode === el.value; });
+  $('tidy-last').textContent = d.last ? `Last run, ${new Date(d.last.at * 1000).toLocaleDateString()}: ${d.last.files} ${d.last.mode === 'apply' ? 'removed' : 'could go'}.` : '';
+}
+const saveTidy = (mode) => call('POST', '/settings/tidy', { mode }).then((d) => { renderTidy(d); $('tidy-note').textContent = 'Saved.'; },
+  (e) => { $('tidy-note').textContent = `Not saved: ${e.message}`; call('GET', '/settings/tidy').then(renderTidy, () => {}); });
 
 // The sky's part of Home's page (docs/webchat.md, The sky): a choice saves on change, the place on Save; the location
 // button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
@@ -5301,13 +5357,13 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 /* -- The project explorer: every project, found, picked, pinned ---------- */
 
 // Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
-// with the focus, filters by the project's status (Active by default, Dormant, Closed for closed and completed ones,
+// with the focus, filters by the project's status (Open by default, Dormant, Closed for closed and completed ones,
 // Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
 // its unread count, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
 // most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
 // the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
 const EX = { by: 'active', at: 0, rows: [] };
-const EX_BY = [['active', 'Active'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
+const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
 function exDraw() {
   const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom);
@@ -5927,7 +5983,7 @@ async function init() {
   // app on an older iOS): one forced layout brings it back, the thread's place kept.
   document.addEventListener('focusout', () => setTimeout(() => {
     const vv = window.visualViewport;
-    if (editing() || full.w !== window.innerWidth || !full.h || window.innerHeight >= full.h - 4) return;
+    if (S.halted || editing() || full.w !== window.innerWidth || !full.h || window.innerHeight >= full.h - 4) return;
     if (vv && vv.height < window.innerHeight - 1) return; // the keyboard is still there
     const box = $('messages'), at = box.scrollTop;
     document.body.style.display = 'none';

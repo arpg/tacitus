@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 import time
+from preprocessor import brand as _brand
 from preprocessor import reply_files as _reply_files
 from preprocessor.chatbot.staged_claims import _web_thread_channel
 from preprocessor.chatbot.cases import _post_letter_cards
@@ -18,6 +19,13 @@ from preprocessor.chatbot.send_cards import _resolve_dm_channel
 from preprocessor.chatbot.close_cards import (
     _expire_close_cards, _note_promoted_closes, _post_close_proposals,
 )
+from preprocessor.chatbot.draft_sweeps import (
+    _note_resident_completion, _reconcile_vanished_drafts, _sweep_late_resident_drafts,
+)
+from preprocessor.chatbot.resident_dispatch import (
+    _SENT_FILES, _attach_reply_files, _file_digest, _resident_post_run_detection,
+)
+from preprocessor.chatbot.room_scope import _channel_scope
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -25,25 +33,15 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "CHANNEL_ID", "EA_DIR", "FRONTEND", "SCHED_CHANNEL_ID", "_SENT_FILES", "_attach_reply_files",
-    "_channel_scope", "_file_digest", "_note_resident_completion", "_reconcile_vanished_drafts",
-    "_resident_post_run_detection", "_smart_chunk", "_sweep_invite_offers",
-    "_sweep_late_resident_drafts", "_sweep_offer_holds",
+    "CHANNEL_ID", "EA_DIR", "FRONTEND", "SCHED_CHANNEL_ID", "_smart_chunk",
+    "_sweep_invite_offers", "_sweep_offer_holds",
 )
 CHANNEL_ID = None
 EA_DIR = None
 FRONTEND = None
 SCHED_CHANNEL_ID = None
-_SENT_FILES = None
-_attach_reply_files = None
-_channel_scope = None
-_file_digest = None
-_note_resident_completion = None
-_reconcile_vanished_drafts = None
-_resident_post_run_detection = None
 _smart_chunk = None
 _sweep_invite_offers = None
-_sweep_late_resident_drafts = None
 _sweep_offer_holds = None
 
 
@@ -240,7 +238,7 @@ def resident_router_loop():
                 ch = _delivery_channel(d["thread_ts"])
                 try:
                     for chunk in _smart_chunk(
-                            text + "\n\n---\n_EA resident (background)_",
+                            text + f"\n\n---\n_{_brand.assistant()}, background_",
                             FRONTEND.limits.message_chars):
                         FRONTEND.post(
                             channel=ch,
@@ -289,8 +287,8 @@ def resident_router_loop():
                         text, _n = _strip_em(text)
                     except Exception:
                         pass
-                    text += ("\n\n---\n_EA resident (delayed reply, ran "
-                             "past the response window)_")
+                    text += (f"\n\n---\n_{_brand.assistant()}, delayed reply, ran "
+                             "past the response window_")
                     for chunk in _smart_chunk(text, FRONTEND.limits.message_chars):
                         FRONTEND.post(
                             channel=ch, thread_ts=tts, text=chunk)

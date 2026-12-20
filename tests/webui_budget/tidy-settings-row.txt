@@ -1,0 +1,1 @@
++18  the Settings row for the tidy of old scratch files on Home's page (Report, On, Off and the last run's count)

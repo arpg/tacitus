@@ -37,7 +37,7 @@ ANSWERS="${EA_SMOKE_ANSWERS:-$REPO/tests/install/answers-reviewer.json}"
 # The three misses an install with no accounts has: ea-bot's Claude login,
 # the Graph token, the EA-Managed calendar (a WARN on the reviewer mode,
 # where naming it is harmless).
-EXPECT="${EA_SMOKE_EXPECT_MISSING:-ea-bot: Claude login,auth: msal_token_cache.json,EA-Managed calendar}"
+EXPECT="${EA_SMOKE_EXPECT_MISSING:-ea-bot: Claude login,auth: msal_token_cache.json,EA-Managed calendar,crontab}"
 ME="$(id -un)"
 OS="$(uname -s)"
 
@@ -56,9 +56,19 @@ sudo -n true 2>/dev/null || die "passwordless sudo is required (the service-acco
 case "$OS" in
     Darwin)
         PY="${EA_SMOKE_PYTHON:-}"
+        # The first Homebrew interpreter in the range the requirements
+        # support (3.10 to 3.14, as install.sh checks): Homebrew's unversioned
+        # python3 can run ahead of it (3.15 on a current Mac).
         if [ -z "$PY" ]; then
-            for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
-                if [ -x "$candidate" ]; then PY="$candidate"; break; fi
+            for candidate in "$HOME/.local/share/ea-system/bin/python3" \
+                             /opt/homebrew/opt/python@3.13/libexec/bin/python3 \
+                             /opt/homebrew/opt/python@3.12/libexec/bin/python3 \
+                             /usr/local/opt/python@3.13/libexec/bin/python3 \
+                             /usr/local/opt/python@3.12/libexec/bin/python3 \
+                             /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+                if [ -x "$candidate" ] && "$candidate" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)' 2>/dev/null; then
+                    PY="$candidate"; break
+                fi
             done
         fi
         PY="${PY:-$(command -v python3)}"

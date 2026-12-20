@@ -1577,6 +1577,7 @@ def test_shadow_mode_takes_words_typed_to_the_dm_to_the_ea_channel(tmp_path):
         f.mirror_post(ref, ev.text, "owner")
         return ref
     f.inbound = composite
+    f.main_of = lambda: "C0EA"
     f.start()
     try:
         f.mirror_channel("C0EA", "ea", "main")
@@ -1968,13 +1969,15 @@ def test_needs_lists_what_waits_on_the_owner_needs_you_first(fe, monkeypatch):
     fe.post("main", "later", thread_ts=t["w1"])
     status, _h, body = owner(fe, "GET", "/api/needs")
     got = json.loads(body)["threads"]
-    # n2 and w2 wait in Action requests, which the bot opened: they are its, not Needs you's
-    assert status == 200 and [r["text"] for r in got] == ["n1", "w1"]
+    # n2 and w2 wait in Action requests, which the bot opened: they are its, not Needs you's;
+    # w1 waits on the other side, so the one rule (activity.waits_on_you) leaves it out
+    assert status == 200 and [r["text"] for r in got] == ["n1"]
     first = got[0]
     assert first["channel"] == "main" and first["channel_name"] == "ea" and first["state"] == "needs_you"
     assert {"seq", "id", "thread_key", "reply_count", "last_at", "state_by", "state_reason",
             "state_at", "tap"} <= set(first)
-    assert got[1]["reply_count"] == 1 and got[1]["channel_name"] == "ea"
+    # the store's own read keeps the whole set the state engine judges
+    assert [r["text"] for r in fe.store.needs() if r["channel"] == "main"] == ["n1", "w1"]
     monkeypatch.setattr(wf, "NEEDS_CAP", 1)
     assert len(json.loads(owner(fe, "GET", "/api/needs")[2])["threads"]) == 1
     assert call(fe, "GET", "/api/needs")[0] == 401
@@ -2166,7 +2169,7 @@ def test_recent_is_one_snapshot_the_same_on_every_device(fe):
 def test_the_owner_s_names_title_recent_threads_needs_and_search(fe):
     a = fe.post("main", "Budget question for the trip")
     _say(fe, "main", "And the hotel?", a.thread_key)
-    _state(fe, "main", a.thread_key, "needs_you")
+    _state(fe, "main", a.thread_key, "needs_you", by="owner")
     fe.conversation_names = lambda: {a.thread_key: "  Trip \n  budget  ", "t999": "Elsewhere"}
     assert _recent(fe)["threads"][0]["title"] == "Trip budget"
     assert json.loads(owner(fe, "GET", "/api/channels/main/threads")[2])[0]["title"] == "Trip budget"
@@ -2206,7 +2209,8 @@ def test_needs_and_threads_carry_stale_and_the_stream_says_so(fe):
     finally:
         s.close()
     needs = {r["thread_key"]: r for r in json.loads(owner(fe, "GET", "/api/needs")[2])["threads"]}
-    assert (needs[old.thread_key]["stale"], needs[new.thread_key]["stale"]) == (True, False)
+    assert list(needs) == [new.thread_key] and needs[new.thread_key]["stale"] is False  # the shelf is off the list
+    assert {r["thread_key"]: r["stale"] for r in fe.store.needs()}[old.thread_key] is True  # the engine still reads it
     rows = {r["thread_key"]: r for r in json.loads(owner(fe, "GET", "/api/channels/main/threads")[2])}
     assert (rows[old.thread_key]["stale"], rows[new.thread_key]["stale"]) == (True, False)
     # the owner's Mark done takes it off the shelf: the answer and the list say so
@@ -2268,6 +2272,20 @@ def test_needs_is_a_reserved_channel_id(fe):
     assert {c["id"]: c for c in fe.store.channels()}["main"]["unread"] == 1
 
 
+def test_done_marks_the_thread_read_and_not_done_does_not(fe):
+    # Done reads the thread too, so the Chat badge counts only open
+    # conversations; a thread set to any other state keeps its unread count.
+    a = fe.post("main", "a")
+    b = fe.post("main", "b")
+    fe.post("main", "a2", thread_ts=a.thread_key)
+    unread = lambda: fe.store.channel("main")["unread_threads"]  # noqa: E731
+    assert a.thread_key in unread() and b.thread_key in unread()
+    assert owner(fe, "POST", f"/api/threads/main/{a.thread_key}/state", {"state": "done"})[0] == 200
+    assert a.thread_key not in unread() and b.thread_key in unread()
+    assert owner(fe, "POST", f"/api/threads/main/{b.thread_key}/state", {"state": "needs_you"})[0] == 200
+    assert b.thread_key in unread()
+
+
 def test_a_relayed_device_that_may_chat_may_set_a_state(fe):
     """The override sends nothing and changes no mail: a chat action, not a
     card button, so a relay-origin device kept off the cards may take it."""
@@ -2287,8 +2305,9 @@ def test_a_relayed_device_that_may_chat_may_set_a_state(fe):
     assert not relay_client.access_allows("read", "POST", path)
     assert relay_client.path_allowed("/api/needs")
     assert relay_client.access_allows("read", "GET", "/api/needs")
+    _state(fe, "main", a.thread_key, "needs_you", by="owner")
     status, _h, body = owner(fe, "GET", "/api/needs", headers=relay)
-    assert status == 200 and [r["state"] for r in json.loads(body)["threads"]] == ["waiting"]
+    assert status == 200 and [r["state"] for r in json.loads(body)["threads"]] == ["needs_you"]
 
 
 def test_done_and_not_done_take_the_card_buttons_lock(fe):
@@ -2664,6 +2683,24 @@ def test_a_reply_marks_where_its_agent_and_model_details_begin(fe):
     mine = fe.store.add_message("main", mid=None, thread_key=None, author="owner", kind="message",
                                 text=body + usage)
     assert "details_at" not in mine
+
+
+def test_a_reply_footer_folds_under_the_assistants_name_and_the_old_ea_name():
+    """The footer opens with the assistant's name (set_footer_names); a
+    stored reply that opens with "EA" still folds."""
+    from claude_usage import format_usage_footer
+    body = "Tuesday works."
+    old = format_usage_footer({"error": "x"}, 11, label="EA resident")
+    new = format_usage_footer({"error": "x"}, 11, label="Atlas \u00b7 opus")
+    background = "\n\n---\n_Atlas, background_"
+    keep = wf._USAGE_TAIL
+    try:
+        wf.set_footer_names("Atlas")
+        for footer in (old, new, background):
+            assert wf.details_at(body + footer) == len(body), footer
+        assert wf.details_at(body + "\n\n---\n_Atlases are books_") is None
+    finally:
+        wf._USAGE_TAIL = keep
 
 
 def test_the_details_page_saves_the_switch_off_by_default(fe, notify_page, caplog):

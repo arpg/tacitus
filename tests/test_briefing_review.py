@@ -911,3 +911,22 @@ def test_with_the_room_slices_off_the_check_moves_nothing_to_a_room(monkeypatch)
     br.review_post("morning-briefing", "post", b, cands=cands, plan=plan, drafts=drafts,
                    escalated=escalated, now=NOW, dry_run=True)
     assert seen["room_names"] == {} and seen["room_posts"] == []
+
+
+def test_a_guessed_project_link_is_no_placement_for_the_review(tmp_path):
+    """The intake rule's guess is reported apart: it never refuses a move,
+    while a firm link on another row still does."""
+    c = _db(tmp_path)
+    c.execute("INSERT INTO project_ledger VALUES ('radar', 'row-pilot')")
+    c.execute("INSERT INTO ledger_events (ts, entry_id, kind, actor, evidence, note) VALUES "
+              "('2026-10-12T09:00:00Z', 'row-pilot', 'linked', 'code:intake', "
+              "'{\"project\": \"radar\", \"source\": \"intake\"}', '')")
+    c.commit()
+    placed = br.placements_of(["row-pilot", "row-parts"], conn=c)
+    assert placed["row-pilot"]["links"] == [] and placed["row-pilot"]["guessed"] == ["radar"]
+    assert placed["row-parts"]["links"] == ["radar"]
+    item = {"section": "top", "rooms": ["radar"]}
+    assert br.placement_refusal("room:survey", item, placed["row-pilot"]) == ""
+    assert br.placement_refusal("room:none", item, placed["row-pilot"]) == ""
+    assert br.placement_refusal("room:survey", item, placed["row-parts"]) == "its row is linked to radar"
+    assert br._placement_view(placed["row-pilot"]) == {"guessed_room": ["room:radar"]}

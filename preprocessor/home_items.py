@@ -51,6 +51,13 @@ What each choice runs is the machinery that already does it:
       owner's word ("marked done in the web chat") and is logged with
       log_missed_closure.py, since a closure the owner had to state is a
       closure the pipeline missed
+  Same matter, Not the same
+      on a reply, a question or a to-do whose row may belong with another
+      open row (same_matter.py: the same sender within a week, or the same
+      project and a shared person): after the Undo window,
+      `project_store.py same-matter` makes them one item (a merge the
+      owner made) or keeps them apart for good. Its quick briefing says
+      which row, and why
   Later      ledger.py update --status snoozed --snooze-until <day>, as
              the Replies card's Later: the row comes back on that day, or
              sooner when new mail comes on its thread (ledger.PARKED)
@@ -173,7 +180,8 @@ THREAD_KEYS = ("latest", "last_inbound", "last_from_user", "message_count", "nee
                "scheduling", "subject")
 ROW_KEYS = ("status", "type", "deadline", "snooze_until", "follow_up_after", "description",
             "last_action", "closes_on", "from_name", "from_email", "notes")
-DEFERRED = ("done", "not_needed", "later", "waiting", "not_now")
+DEFERRED = ("done", "not_needed", "later", "waiting", "not_now", "not_mine", "commute", "uncommute",
+            "same_matter", "not_same")
 # The choices whose words the work record keeps with the choice (his note,
 # his words for a draft, his answer).
 WORDED = ("say", "answer", "note")
@@ -233,6 +241,32 @@ NOTE = {"id": "note", "label": f"Tell {_brand.assistant()}", "style": "primary"}
 # once (Hooks.room); Not now waits for its Undo, then Home asks no more.
 OPEN_ROOM = {"id": "room", "label": "Open a room", "style": "primary"}
 NOT_NOW = {"id": "not_now", "label": "Not now"}
+# Not mine, on an opened item (item_feedback's not_mine): the row closes with
+# no archive and the briefing learns from it, once the Undo window passes.
+NOT_MINE = {"id": "not_mine", "label": "Not mine"}
+NOT_MINE_KINDS = ("item", "reply", "question")
+NOT_MINE_SAID = "Not yours. Closed, and the briefing learns from it."
+# The commute's mark on an opened item (commute.mark): it leads the next
+# commute's batch. Offered, never applied; Home's order does not change.
+COMMUTE = {"id": "commute", "label": "For my commute"}
+UNCOMMUTE = {"id": "uncommute", "label": "Not for my commute"}
+COMMUTE_KINDS = ("reply", "question", "item", "letter", "case")
+COMMUTE_SAID = "On your next commute."
+# May belong with (same_matter.py): a new mail row that may be a new chain
+# of an open row's matter shows that row in its opened item, with these two
+# answers. Same matter makes them one item (it joins the other row, which
+# Home shows for both); Not the same keeps them apart for good. Each waits
+# for its Undo, then `project_store.py same-matter` writes it.
+SAME_MATTER = {"id": "same_matter", "label": "Same matter"}
+NOT_SAME = {"id": "not_same", "label": "Not the same"}
+SAME_KINDS = ("reply", "question", "item")
+SAME_SAID = "Same matter. It is one item with the other one now."
+NOT_SAME_SAID = f"Kept apart. {_brand.assistant()} will not ask about these two again."
+# Why the offer names the other row, in the item's line.
+SAME_WHY = {"sender": "the same sender wrote it {when}, in another thread",
+            "project": "it is in the same project, with the same person, from {when}",
+            "both": "the same sender wrote it {when}, in the same project"}
+UNCOMMUTE_SAID = "Off your next commute."
 NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project again."
 ROOM_FAILED = f"{_brand.assistant()} could not open the room. Try again in a minute."
 
@@ -258,7 +292,7 @@ NOTE_BUSY = f"{_brand.assistant()} is still working on your last note. Wait for 
 # row of the opened item, so no row holds more than three buttons.
 TIMES = {"id": "times", "label": "Reply with times", "style": "primary"}
 INVITE = {"id": "invite", "label": "Send an invite", "style": "primary"}
-TAPS = {"times": "Reply with two or three times.", "invite": "Send an invite for the time they picked."}
+TAPS = {"times": "Reply with times that work.", "invite": "Send an invite for the time they picked."}
 # The thread record's kinds of a meeting the other side asks for: a
 # request, times they offer, a move. "confirmation" with one dated time is
 # the time agreed (agreed_time).
@@ -693,6 +727,9 @@ def _standing(f: Found, src) -> list[str]:
         age = int(reply.get("age_days") or 0)
         out.append("It came in today." if age <= 0 else
                    f"It has waited {hs._n(age, 'day')} for your reply.")
+    other = belongs_with(f, src)
+    if other:
+        out.append(belongs_line(other, src))
     mine = hs._ts(thread.get("last_from_user"))
     if mine:
         out.append(f"You last wrote on it {_ago(mine, src)}.")
@@ -937,7 +974,7 @@ def _next(f: Found, src=None) -> str:
             return INVITE_NEXT if src is not None and agreed_time(thread, src) else \
                 "Draft a short reply for you to check. Nothing goes out without your Send."
         if sched not in ("", "none"):
-            return "Draft a reply with two or three times from your calendar."
+            return "Draft a reply with times from your calendar."
         return "Draft a short reply for you to check. Nothing goes out without your Send."
     if kind == "proposal":
         return "Close it once you say it is done."
@@ -1303,7 +1340,89 @@ def row_acts(src, hit: dict) -> list[dict]:
         return []
 
 
+def commute_key(f: Found) -> str:
+    """The item's key as the item registry spells it (commute.mark takes it)."""
+    if __package__:
+        from . import item_registry as reg
+    else:
+        import item_registry as reg
+    return reg.key_of(case=str(f.item.get("_case") or ""), conv=f.conv, row=f.lid)
+
+
+def _commute_mod():
+    if __package__:
+        from . import commute as mod
+    else:
+        import commute as mod
+    return mod
+
+
+def commute_choice(f: Found, src) -> list[dict]:
+    """The commute's choice on an opened item, with Home's `commute` switch
+    on: For my commute, or once marked, Not for my commute. [] otherwise."""
+    if not getattr(src, "commute_on", False) or f.item.get("kind") not in COMMUTE_KINDS:
+        return []
+    key = commute_key(f)
+    if not key:
+        return []
+    try:
+        marked = _commute_mod().is_marked(key)
+    except Exception as e:
+        log.debug("home: the commute mark could not be read: %s", e)
+        return []
+    return [dict(UNCOMMUTE if marked else COMMUTE)]
+
+
 def choices(f: Found, src) -> list[dict]:
+    """The code-built choices, in their order, then the commute's. An item
+    that may belong with an open row (belongs_with) offers Same matter and
+    Not the same before Not mine."""
+    got = _choices(f, src)
+    if got and f.lid and not f.keep and f.item.get("kind") in NOT_MINE_KINDS and _open_row(f):
+        # Ask stays the last, quiet choice
+        at = len(got) - 1 if got[-1].get("id") == ASK["id"] else len(got)
+        both = [dict(SAME_MATTER), dict(NOT_SAME)] if belongs_with(f, src) else []
+        got = got[:at] + both + [dict(NOT_MINE)] + got[at:]
+    return got + commute_choice(f, src)
+
+
+def _same_matter():
+    if __package__:
+        from . import same_matter as mod
+    else:
+        import same_matter as mod
+    return mod
+
+
+def belongs_with(f: Found, src) -> dict | None:
+    """The open row this item may belong with ({"row", "why", "with"}), while
+    its offer asks the owner (same_matter.live); None for a kept item, an
+    item of another kind, or no offer."""
+    if f.keep or not f.lid or f.item.get("kind") not in SAME_KINDS or not isinstance(f.row, dict):
+        return None
+    rows = src.rows or {}
+    try:
+        rec = _same_matter().live(f.row, rows)
+    except Exception as e:
+        log.warning("home: the offer of %s could not be read: %s", f.lid, e)
+        return None
+    other = rows.get(str(rec["with"])) if rec else None
+    if not isinstance(other, dict) or _hs().is_kept(other.get("keep_level")):
+        return None
+    return {"row": other, "why": str(rec.get("why") or ""), "with": str(rec["with"])}
+
+
+def belongs_line(other: dict, src) -> str:
+    """The item's line for its offer: the other row's title and why."""
+    row = other["row"]
+    made = _date_of(row.get("created_at") or row.get("date_identified"))
+    when = _when(made, _today(src)) if made else "earlier"
+    why = SAME_WHY.get(other["why"], SAME_WHY["sender"]).format(when=when)
+    title = _plain(row.get("description"), 100) or "another item"
+    return _sentence(f'It may belong with "{title}": {why}', SAID_MAX + 120)
+
+
+def _choices(f: Found, src) -> list[dict]:
     """The code-built choices, in their order; the deeper briefing's steps
     go after them. With a note (noting) no choice starts a turn: Draft,
     Draft with my words, an answer and Ask are the note's."""
@@ -1356,16 +1475,18 @@ def choices(f: Found, src) -> list[dict]:
         if kind == "item":
             waits = _ledger().is_waiting(f.row or {})
             return ([dict(DONE), later_choice(today)] + ([] if waits else [dict(WAITING)]) + taps) if acts else []
-        return ([later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else []) + taps) \
-            if acts else []
+        # Done: he answered it himself, where Tacitus did not see
+        return ([dict(DONE), later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else [])
+                + taps) if acts else []
     if kind == "reply":
-        return [dict(DRAFT), dict(SAY)] + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
+        return [dict(DRAFT), dict(SAY)] + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) \
+            + [dict(ASK)]
     if kind == "question":  # always the reply queue's decision
         picks = _picks(f)
         out = [{"id": f"answer:{i + 1}", "label": text} for i, text in enumerate(picks)]
         out.append({"id": "answer", "label": "Other answer" if picks else "Answer", "input": "text",
                     **({} if picks else {"style": "primary"})})
-        return out + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
+        return out + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
     out = [dict(START)]
     if acts:
         waits = _ledger().is_waiting(f.row or {})
@@ -2310,6 +2431,12 @@ class Acts:
             rec["said"] = "No reply needed. It is off your list."
         elif choice == "not_now":
             rec["said"] = NOT_NOW_SAID
+        elif choice == "not_mine":
+            rec["said"] = NOT_MINE_SAID
+        elif choice in ("commute", "uncommute"):
+            rec["said"] = COMMUTE_SAID if choice == "commute" else UNCOMMUTE_SAID
+        elif choice in ("same_matter", "not_same"):
+            rec["said"] = SAME_SAID if choice == "same_matter" else NOT_SAME_SAID
         else:
             rec["proposal"] = isinstance((f.row or {}).get("close_proposal"), dict)
             rec["said"] = "Done. It is off your list."
@@ -2372,6 +2499,26 @@ class Acts:
         self.home.changed()
         return out
 
+    def _commit_commute(self, op: str, f: Found | None, ref: str, rec: dict) -> dict:
+        """The commute's mark, written once the Undo window has passed. An
+        item that left Home before the write is left alone."""
+        if f is None or version(f) != rec.get("version"):
+            log.info("home: %s on %s not written: it left Home or changed", op, ref)
+            return {"op": op, "id": ref, "ok": False, "why": "gone"}
+        key = commute_key(f)
+        try:
+            cm = _commute_mod()
+            if op == "commute":
+                cm.mark(key, by="owner")
+            else:
+                cm.unmark(key)
+            ok = True
+        except Exception as e:
+            log.warning("home: %s on %s failed: %s", op, ref, e)
+            ok = False
+        log.info("home: %s on %s written: %s", op, ref, "ok" if ok else "refused")
+        return {"op": op, "id": ref, "ok": ok}
+
     def _commit(self, rec: dict) -> dict:
         op, lid, ref = rec.get("op"), str(rec.get("lid") or ""), str(rec.get("ref") or "")
         try:
@@ -2380,6 +2527,8 @@ class Acts:
         except Exception as e:
             log.warning("home: %s on %s not written: the item could not be read: %s", op, lid, e)
             return {"op": op, "id": lid, "ok": False, "why": "unread"}
+        if op in ("commute", "uncommute"):
+            return self._commit_commute(op, f, ref, rec)
         talk = rec.get("kind") == "conversation"
         room = rec.get("kind") == "room"
         if f is None or (not (talk or room) and (not _open_row(f) or f.lid != lid)):
@@ -2425,6 +2574,13 @@ class Acts:
                     return {"op": op, "id": lid, "ok": False, "why": "no hook"}
                 got = hooks.not_needed(lid, NOT_NEEDED_NOTE) or {}
                 ok = bool(got.get("ok"))
+            elif op == "not_mine":
+                res = wts.RUN("item_feedback.py", "--id", lid, "--kind", "not_mine", "--source", "home")
+                ok = bool(res.get("ok")) and bool(res.get("close"))
+            elif op in ("same_matter", "not_same"):
+                res = wts.RUN("project_store.py", "same-matter", "--ledger-id", lid,
+                              "same" if op == "same_matter" else "apart", *OWNER_ON_HOME)
+                ok = bool(res.get("ok"))
             elif op == "later":
                 res = wts.RUN("ledger.py", "update", "--id", lid, "--status", "snoozed", "--snooze-until",
                               rec["day"], "--last-action", f"{today}: snoozed until {rec['day']} on Home",

@@ -211,7 +211,10 @@ def test_context_export_asks_the_remote_model_first():
     # It runs in ea-bot's home, where no CLAUDE.md is discovered, so the
     # helper puts the core and the overlay in its prompt.
     assert "claude_md = _build_claude_md(set(), export_flags, EA_BOT_HOME)" in fn
-    assert 'manifest_claude_args = ["-p", prompt] + export_flags' in fn
+    # The prompt is the process's standard input, in no argument.
+    assert 'manifest_claude_args = ["-p"] + export_flags' in fn
+    assert "input=prompt" in fn
+    assert '"-p", prompt' not in fn
     assert "cwd=EA_BOT_HOME" in fn
 
 

@@ -40,6 +40,10 @@
 .h-scene use[href$="#far"] { fill: var(--far); color: var(--far-2); }
 .h-scene use[href$="#tree-far"] { fill: var(--tree-far); color: var(--trunk); }
 .h-scene use[href$="#cap"] { fill: var(--cap); }
+/* a landmark drawn in a land layer (<layer>-mark, scripts/sky_cities.py): the layer's colours, a landmark's role in the page */
+.h-scene use[href$="#far-mark"] { fill: var(--far); color: var(--far-2); }
+.h-scene use[href$="#cap-mark"] { fill: var(--cap-lm); }
+.h-scene use[href$="#mid-mark"] { fill: var(--mid); color: var(--mid-top); }
 .h-scene use[href$="#sea"] { fill: var(--sea); color: var(--sea-2); }
 .h-scene use[href$="#mid"] { fill: var(--mid); color: var(--mid-top); }
 .h-scene use[href$="#near"] { fill: var(--near); color: var(--near-top); }
@@ -93,12 +97,13 @@
   --near-top: color-mix(in oklab, var(--neartop0), var(--tint) var(--k));
   --tree: color-mix(in oklab, var(--tree0), var(--tint) var(--k));
   --trunk: color-mix(in oklab, var(--trunk0), var(--tint) var(--k));
-  --wall: color-mix(in oklab, var(--wall0), var(--tint) var(--k));
-  --roof: color-mix(in oklab, var(--roof0), var(--tint) var(--k));
-  --door: color-mix(in oklab, var(--door0), var(--tint) var(--k));
+  --wall: color-mix(in oklab, var(--wall0), var(--tint) var(--k-lm));
+  --roof: color-mix(in oklab, var(--roof0), var(--tint) var(--k-lm));
+  --door: color-mix(in oklab, var(--door0), var(--tint) var(--k-lm));
   --pane: color-mix(in oklab, var(--pane0), var(--tint) var(--k));
-  --gold: color-mix(in oklab, var(--gold0, #000), var(--tint) var(--k));
-  --gold-2: color-mix(in oklab, var(--gold20, #000), var(--tint) var(--k));
+  --gold: color-mix(in oklab, var(--gold0, #000), var(--tint) var(--k-lm));
+  --gold-2: color-mix(in oklab, var(--gold20, #000), var(--tint) var(--k-lm));
+  --cap-lm: color-mix(in oklab, var(--cap0), var(--tint) var(--k-far-lm));
   --window: var(--pane); }
 /* fog: bands of the sky's own colour, a little lighter (light) or darker (dark), lying over the far land */
 .h-hello.scene { --fog: color-mix(in oklab, var(--s3), var(--fog-to) 35%); --fog-2: var(--s2); --fog-to: #fff; }
@@ -107,7 +112,7 @@
 
 /* -- the light theme: the hour, high-key ------------------------------------------------------------------------- */
 :root { --ink-2: #39404b; }
-.h-hello.scene { --tint: #fff; --k: 0%; --k-far: 14%; --lit: #ffd36b;
+.h-hello.scene { --tint: #fff; --k: 0%; --k-far: 14%; --k-lm: var(--k); --k-far-lm: var(--k-far); --lit: #ffd36b;
   --s1: #bcdcf4; --s2: #d2e8f8; --s3: #e6f2fb; --halo: #c6e1f6;
   --sun: #ffd75e; --sun-2: #ffa94a; --moon: #fbf6e2; --moon-2: #9aa2c8; --star: #fffbe6; --star-2: #fff;
   --bird: #4b5568; --cloud: #fff; --cloud-2: #d3dde9; --rain: #9db4d2; --flake: #fff;
@@ -131,6 +136,8 @@
 @media (prefers-color-scheme: dark) {
   :root { --ink-2: #c6ccd5; }
   .h-hello.scene { --fog-to: #000; }
+  /* a landmark mixes less toward the hour than the land round it, so its silhouette stands a step above the sky */
+  .h-hello.scene { --k-lm: calc(var(--k) * .4); --k-far-lm: calc(var(--k-far) * .4); }
   .h-hello.scene { --tint: #29264a; --k: 60%; --k-far: 66%; --lit: #f2c25c;
     --s1: #151a33; --s2: #262444; --s3: #4a3046; --halo: #151a33;
     --sun: #e0a04a; --sun-2: #b0652c; --moon: #e6dfc2; --moon-2: #26304f; --star: #e9e1b4; --star-2: #fff6cf;

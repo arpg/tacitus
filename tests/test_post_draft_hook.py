@@ -39,6 +39,13 @@ import bot_source  # noqa: E402  (the bot's source, its parts included)
 _bot = None
 
 
+def _rewrite_home():
+    """The module that holds the dash rewrite: the names it reads (the
+    scratch dir, the dash rules, the model call) are patched there, where
+    the code looks them up."""
+    return sys.modules[_bot._auto_rewrite_remove_dashes.__module__]
+
+
 def _ea_bot_present() -> bool:
     try:
         import pwd
@@ -145,7 +152,7 @@ def _bot_module(tmp_path_factory):
     # after the env is put back, off the real ~/.ea-private.
     scratch = home / ".ea-private" / "tmp"
     scratch.mkdir(parents=True, exist_ok=True)
-    _bot._private_tmp = lambda: scratch
+    _rewrite_home()._private_tmp = lambda: scratch
 
 
 # --------------------------------------------------------------------------
@@ -239,7 +246,7 @@ def test_auto_rewrite_happy_path_text_body():
         {"stdout": "{}", "returncode": 0},
     ]
     with patch("subprocess.run", side_effect=_capture_update(responses, calls, captured)), \
-            patch.object(_bot, "_remote_text", side_effect=AssertionError("no model call")):
+            patch.object(_rewrite_home(), "_remote_text", side_effect=AssertionError("no model call")):
         ok, status = _bot._auto_rewrite_remove_dashes("draft-id-1")
     assert ok is True, f"expected success, got: {status}"
     assert "rewrote" in status.lower() and "fixed rules" in status
@@ -292,7 +299,7 @@ def test_auto_rewrite_asks_the_remote_model_only_for_a_dash_the_rules_leave():
         prompts.append((prompt, kw))
         return "```\nHi, Edie\n```"
 
-    original = _bot._replace_dashes
+    original = _rewrite_home()._replace_dashes
     calls_to_rules = []
 
     def rules(text):
@@ -302,8 +309,8 @@ def test_auto_rewrite_asks_the_remote_model_only_for_a_dash_the_rules_leave():
         return text if len(calls_to_rules) == 1 else original(text)
 
     with patch("subprocess.run", side_effect=_capture_update(responses, calls, captured)), \
-            patch.object(_bot, "_replace_dashes", side_effect=rules), \
-            patch.object(_bot, "_remote_text", side_effect=remote):
+            patch.object(_rewrite_home(), "_replace_dashes", side_effect=rules), \
+            patch.object(_rewrite_home(), "_remote_text", side_effect=remote):
         ok, status = _bot._auto_rewrite_remove_dashes("draft-id-4")
     assert ok is True, status
     assert "remote model" in status
@@ -318,8 +325,8 @@ def test_auto_rewrite_keeps_the_fixed_rules_text_without_a_remote_model():
         {"stdout": "{}", "returncode": 0},
     ]
     with patch("subprocess.run", side_effect=_capture_update(responses, calls, captured)), \
-            patch.object(_bot, "_replace_dashes", side_effect=lambda t: t.replace(f" {EM}", ",") + " x -- y"), \
-            patch.object(_bot, "_remote_text", return_value=None):
+            patch.object(_rewrite_home(), "_replace_dashes", side_effect=lambda t: t.replace(f" {EM}", ",") + " x -- y"), \
+            patch.object(_rewrite_home(), "_remote_text", return_value=None):
         ok, status = _bot._auto_rewrite_remove_dashes("draft-id-5")
     assert ok is True, status
     assert "fixed rules" in status
@@ -383,8 +390,8 @@ def test_auto_rewrite_refuses_to_overwrite_with_a_truncated_body():
         {"stdout": _get_message_stdout(long_body, "html")},
     ]
     with patch("subprocess.run", side_effect=_fake_run(calls, responses)), \
-            patch.object(_bot, "_replace_dashes", side_effect=lambda t: t), \
-            patch.object(_bot, "_remote_text", return_value="<p>Hi Edie, see you Tuesday.</p>"):
+            patch.object(_rewrite_home(), "_replace_dashes", side_effect=lambda t: t), \
+            patch.object(_rewrite_home(), "_remote_text", return_value="<p>Hi Edie, see you Tuesday.</p>"):
         ok, status = _bot._auto_rewrite_remove_dashes("draft-html-3")
     assert ok is False
     assert "lost too much content" in status

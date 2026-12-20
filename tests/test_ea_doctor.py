@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
-import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -365,18 +365,114 @@ def test_the_login_check_reads_the_cli_s_own_answer():
     assert mod._login_state("") is None
     assert mod._login_state('{"loggedIn": "yes"}') is None
 
+def _cron_rows(crontab_out, rc=0, master=False, container=False):
+    """The rows check_cron() records for a fake `crontab -l` and a home with or
+    without a crontab.master."""
+    import importlib.util
+    from unittest.mock import patch
+    spec = importlib.util.spec_from_file_location("ea_doctor_cron", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    home = Path(tempfile.mkdtemp(prefix="ea-doctor-home-"))
+    if master:
+        (home / "crontab.master").write_text("0 4 * * * run\n")
+    fake = subprocess.CompletedProcess(["crontab", "-l"], rc, stdout=crontab_out, stderr="")
+    env = {"EA_CONTAINER": "docker"} if container else {}
+    with patch.object(mod.subprocess, "run", return_value=fake), \
+         patch.object(mod.Path, "home", return_value=home), \
+         patch.dict(os.environ, env):
+        if not container:
+            os.environ.pop("EA_CONTAINER", None)
+        mod.RESULTS.clear()
+        mod.check_cron()
+    return {r["name"]: r for r in mod.RESULTS}
+
+
+def test_a_new_install_with_no_crontab_fails_the_doctor():
+    got = _cron_rows("", rc=1)
+    assert got["crontab"]["status"] == "FAIL"
+    assert "apply-host.sh" in got["crontab"]["fix"] and "--install-cron" in got["crontab"]["fix"]
+
+
+def test_a_crontab_without_the_ea_block_fails_when_there_is_no_master():
+    got = _cron_rows("0 1 * * * something-else\n")
+    assert got["crontab"]["status"] == "FAIL" and "no EA System block" in got["crontab"]["detail"]
+
+
+def test_a_crontab_with_the_block_and_no_master_only_warns_about_the_master():
+    got = _cron_rows("# >>> EA System setup.sh (begin)\n0 4 * * * run\n# <<< EA System setup.sh (end)\n")
+    assert "crontab" not in got and got["crontab.master"]["status"] == "WARN"
+
+
+def test_a_container_keeps_the_master_warning_with_no_crontab():
+    got = _cron_rows("", rc=1, container=True)
+    assert "crontab" not in got and got["crontab.master"]["status"] == "WARN"
+
+
+def test_an_existing_master_keeps_its_comparison():
+    got = _cron_rows("", rc=1, master=True)
+    assert got["crontab"]["status"] == "FAIL" and got["crontab"]["fix"].startswith("crontab ")
+
+
+def _ea_bot_user_row(mode):
+    import importlib.util
+    from unittest.mock import patch
+    spec = importlib.util.spec_from_file_location("ea_doctor_home", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    home = Path(tempfile.mkdtemp(prefix="ea-doctor-bothome-"))
+    (home / "ea-system").mkdir()
+    home.chmod(mode)
+    me = pwd.getpwuid(os.getuid())
+    with patch.object(mod, "_resident_home", return_value=home), \
+         patch.object(mod.pwd, "getpwnam", return_value=me), \
+         patch.object(mod, "check_ea_bot_claude", lambda h: None):
+        mod.RESULTS.clear()
+        try:
+            mod.check_users_and_dirs(home)
+        except Exception:
+            pass
+    return next(r for r in mod.RESULTS if r["name"] == "ea-bot user")
+
+
+def test_a_resident_home_open_to_other_users_is_a_warning_with_the_fix():
+    row = _ea_bot_user_row(0o755)
+    assert row["status"] == "WARN" and "chmod 750" in row["fix"]
+    assert _ea_bot_user_row(0o750)["status"] == "PASS"
+
+
+def test_the_mac_user_step_closes_the_home_and_verifies_its_mode():
+    text = (REPO / "scripts/install/setup-ea-user-macos.sh").read_text()
+    assert 'chmod 750 "$EA_BOT_HOME"' in text
+    assert "ea-bot home mode (750 expected)" in text
+
+
+def _doctor_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_gmail_owner", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
+    mod = _doctor_module()
+    with tempfile.TemporaryDirectory() as d:
+        ea = Path(d)
+        (ea / "config").mkdir()
+        prof = ea / "config" / "user-profile.json"
+        prof.write_text(json.dumps({"email": "pat@example.edu"}))
+        mod.RESULTS.clear()
+        mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
+        assert [r["status"] for r in mod.RESULTS] == ["WARN"]
+        assert "gmail_accounts" in mod.RESULTS[0]["fix"]
+        prof.write_text(json.dumps({"email": "pat@example.edu",
+                                    "gmail_accounts": ["Pat.Example@gmail.com"]}))
+        mod.RESULTS.clear()
+        mod.check_gmail_is_owner(ea, "pat.example@gmail.com")
+        assert [r["status"] for r in mod.RESULTS] == ["PASS"]
+
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))

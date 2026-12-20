@@ -5,8 +5,8 @@ under preprocessor/chatbot/ (docs/dev/bot-split.md).
     python3 scripts/dev/bot_split.py plan              # each part: its spans, lines and bound names
     python3 scripts/dev/bot_split.py apply             # move every part in PARTS not moved yet
     python3 scripts/dev/bot_split.py apply --parts 3   # the first three parts only
-    python3 scripts/dev/bot_split.py check             # prove the move changed no code
-    python3 scripts/dev/bot_split.py check --base <rev>
+    python3 scripts/dev/bot_split.py check             # the wiring, and each change since origin/main
+    python3 scripts/dev/bot_split.py check --base <rev> # one move from <rev> to the work tree
 
 A part is a list of spans of top-level statements of ea-chat-bot.py, named
 by the first and last name they define. A span starts at the first line
@@ -37,18 +37,26 @@ name. A part with `into` adds its spans to a part that is there. A
 part's handlers keep their decorators: the part imports the bot's
 registry, `app`, from the package, where the bot puts it as it makes it.
 
-`check` reads ea-chat-bot.py and the part modules at the base revision
-(the merge base with origin/main by default) and in the work tree. Every
-function and class must be in the work tree exactly once, with the same
-AST (decorators, signature and body); every other statement must be
-there as it was. What the move adds is listed by kind: the part
+`check` proves two things. The structure, in any commit: every top-level
+definition of the bot and its parts is in one file, the bot imports back
+exactly the names each part defines, every name each file reads resolves
+there, each part's BOUND names are bound by one bind call after the bot
+makes them, no part imports the bot or loads a part with handlers before
+its place, and a part with handlers takes the bot's registry. The move:
+each change since the merge base with origin/main (each commit, then the
+work tree) is taken on its own. A change that moves code (a function or
+class changes file, or a part is new) must change no function or class
+(the same AST: decorators, signature and body) and leave every other
+statement as it was; what the move adds is listed by kind (the part
 modules' docstrings and imports, the logger, the BOUND names and their
 placeholders, and in the bot the imports, the bind calls and the
-registry put on the package; so is such a statement an earlier move
-added and this one writes anew. Every name each file reads must resolve
-in that file, each BOUND name must be bound by the bot, and the handlers
-must register in the base's order. Anything else, and every difference,
-is printed, and the exit status is 1.
+registry put on the package), and so is such a statement an earlier move
+added and this one writes anew; the handlers register in the order
+before. A change that edits code in place is listed as an edit, which
+the move proof does not judge; a change that does both fails. With
+`--base <rev>` the move proof runs from that revision to the work tree in
+one step (a rerun of every part from a new main). Every problem is
+printed, and the exit status is 1.
 """
 from __future__ import annotations
 
@@ -352,6 +360,140 @@ reads of its own objects.""")],
          bot_edits=[("# cards; Import and Skip come here, from the owner only, one press per card.\n",
                      "# cards; the part handles Import and Skip, from the owner only, one press\n"
                      "# per card.\n")]),
+    # Part 4 (docs/dev/bot-split.md): the rest of the handlers and their
+    # pollers.
+    dict(module="quick", title="Quick answers and Try again",
+         doc="""Quick answers (quick_answers.py): a "done", "cancel", "send it" or "try
+again" that is the whole message, in a conversation that gives it one
+meaning, answered in code with no model, with the record of each answer
+and the note the session reads later; and the Try again button on a
+failed turn's line.""",
+         spans=[("_quick_failures", "_quick_corrected"), ("_quick_failed", "handle_retry_turn")]),
+    dict(module="room_sessions", title="Usage tips, the bot's own commands and a room's session",
+         doc="""Usage tips, the bot's own commands and a room's session: the owner's
+word in a tip's own thread (more, not now, never), the messages the bot
+answers with no model (adopt a session, the conversations, naming one,
+opening a room, the version), a room bound to the session it continues,
+and a room's session started over when it grows too large, with its
+journal line.""",
+         spans=[("_handle_usage_tip_reply", "_journal_room_rotation")]),
+    dict(module="rooms", title="Project rooms",
+         doc="""Project rooms (docs/webchat.md, Rooms): opening a project's or a
+session's room, one at a time, with its intro and the pointer back; the
+picker when the project is not known and its three buttons; Google
+sign-in links; the staged room opens and project renames, and the rooms
+for new projects.""",
+         spans=[("ROOMS_OFF_TEXT", "_open_rooms_for_new_projects")]),
+    dict(module="bot_commands", title="The words of the bot's own commands",
+         doc="""The words of the bot's own commands: the patterns that name a command,
+the web chat's names for the conversations and the names the owner gave
+them, and the colleague commands (adopt a session, list conversations,
+name one, open a room).""",
+         spans=[("_CONVERSATIONS_RE", "_colleague_command")]),
+    dict(module="draft_sweeps", title="The late and vanished draft sweeps",
+         doc="""The late and vanished draft sweeps: a draft the resident made after its
+turn ended gets its Send card, and a draft that left Drafts outside its
+card (sent from Outlook or Gmail, or deleted) settles its card and rows,
+with the owner-side reads of drafts and sent mail they use.""",
+         spans=[("LATE_DRAFT_WINDOW_S", "_sweep_late_resident_drafts")]),
+    dict(module="resident_dispatch", title="The resident's dispatch and the files a reply names",
+         doc="""The resident's dispatch (resident_bridge.py): a message run in the
+long-lived resident session, with what follows its run (drafts, staged
+cards, files); and the files a reply names by full path, attached once
+to its thread.""",
+         spans=[("_SENT_FILES", "_try_resident_dispatch")]),
+    dict(module="context_export", title="Context exports",
+         doc="""Context exports: a thread's context as a file, in three phases. The
+owner's side gathers the mail and files into a private workspace; the
+remote model, or Claude from a copy of the manifest, writes the briefing;
+the bundle is uploaded. A basic briefing stands in when none is
+written.""",
+         spans=[("CONTEXT_EXPORT_MANIFEST_CHARS", "_write_fallback_briefing")]),
+    dict(module="plugin_cards", title="Plugin, publish and browser cards, and the pending-events poller",
+         doc="""Plugin, publish and browser cards (docs/plugins.md, publish_gate.py):
+each card from its staged file, its approve and cancel handlers, one
+press per card, and the run the press starts; and the pending-events
+poller, the sweeper that claims staged files a turn left and posts
+their cards.""",
+         spans=[("_plugin_card_entry", "_pending_events_poller")]),
+    dict(module="sched_preflight", title="The scheduling check on a draft",
+         doc="""The scheduling check on a draft (offer_check.py): the times a draft
+proposes, read against the live calendar before its Send card goes up,
+and the invitees who are not free then.""",
+         spans=[("_extract_proposed_times", "_attendee_check_lines")]),
+    dict(module="draft_reads", title="The owner-side read of a draft",
+         doc="""The owner-side read of a draft: its recipients, subject, body (the new
+text above the quoted thread), files and content fingerprint, as the
+bot reads it for a card and a send, and whether a draft is still
+unsent.""",
+         spans=[("_fetch_draft_body", "_draft_still_unsent")]),
+    dict(module="home_desk", title="App Home and the room hygiene loop",
+         doc="""App Home, the phone-native desk: its publisher and loop, the asks and
+files sent from it, its card menu and journal, an item done there; and
+the hygiene loop that keeps the project rooms registered and journals
+what it changed.""",
+         spans=[("_publish_home", "_home_publisher_loop")]),
+    dict(module="draft_edit", title="The draft edit and quoted-thread handlers",
+         doc="""The draft edit and quoted-thread handlers: the quoted thread shown and
+hidden on a Send card, the owner's edit of a draft in the card and its
+modal, and Handled, which deletes the draft and settles its rows.""",
+         spans=[("_toggle_quoted", "handle_draft_handled")]),
+    dict(module="catchup", title="The catch-up and the channel privacy check",
+         doc="""The catch-up: messages that arrived while no listener was running are
+walked, and only the owner's are dispatched; and the check that refuses to
+start in a public channel.""",
+         spans=[("_catchup_spawn", "_validate_channel_privacy")]),
+    dict(module="room_scope", title="The room scope and the owner-only rule for rooms",
+         doc="""The room scope: which channel a message came from belongs to the
+owner's rooms, the membership check that lets the bot post and take
+instructions in a room only when the owner and the bot are in it, and the
+registered rooms the bot adopts.""",
+         spans=[("_CHANNEL_SCOPE_CACHE", "_record_owner_room")]),
+    dict(module="dash_rewrite", title="The post-draft hook and the dash rewrite",
+         doc="""The post-draft hook and the dash rewrite: the check a draft gets after
+it is made, and the rewrite that takes an em-dash or en-dash out of a
+body the owner did not write that way, with the rules that mask what
+must keep its dash.""",
+         spans=[("_EMDASH_ERROR_FRAGMENT", "_run_post_draft_hook")]),
+    # Part 5 (docs/dev/bot-split.md, #721): handle_message_async was cut into
+    # its five phases and the state they share, as edits proven by the turn's
+    # recordings (tests/turn_harness.py); each moves here unchanged.
+    dict(module="turn_state", title="The turn's state",
+         doc="""The turn's state (TurnState): what a message turn's phases share with
+its exception handlers and its `finally` in handle_message_async, which
+stays in the bot, and the web chat's stop button for the turn.""",
+         spans=[("TurnState", "TurnState")]),
+    dict(module="turn_gate", title="The turn's gate",
+         doc="""The turn's gate, its first phase: the hand-off's side session, the
+message parked while the bot drains for a restart, the ack reaction,
+`stop`, `usage`, the bot's own commands, the tier tag, the EA switch and
+the quick answers, before any model turn.""",
+         spans=[("_turn_gate", "_turn_gate")]),
+    dict(module="turn_session", title="The turn's session and lane",
+         doc="""The turn's session and lane, its second phase: the correction record,
+the thread's context, the skills, the context export, the resident pane,
+the session lookup under the room's rotation lock and the session lock,
+the stopped and quick notes, the staging token, the model and the effort.""",
+         spans=[("_turn_session", "_turn_session")]),
+    dict(module="turn_compose", title="The turn's prompt",
+         doc="""The turn's prompt, its third phase: the modules a message needs, the
+scheduling and slim reply lanes, the inbox scan, the model A/B draw and
+the tier, the scheduling, slim reply and main templates, the indexes,
+the continuation of a resumed session and the prompt's size record. What
+a prompt is made of is in turn_prompt.py.""",
+         spans=[("_turn_prompt", "_turn_prompt")]),
+    dict(module="turn_run", title="The turn's run",
+         doc="""The turn's run, its fourth phase: the run id and its dispatch, the live
+scheduling agent, the pipeline and hosted arms, the heartbeat, the
+Claude run with the remote arm's backstop and its redo on Claude, and
+the session's bookkeeping, to the reply.""",
+         spans=[("_turn_run", "_turn_run")]),
+    dict(module="turn_after", title="After the turn's run",
+         doc="""After the turn's run, its last phase: the reply check, the scan footer,
+the owner's staged changes, the style guard, the footer and the records,
+the post, the drafts and the staged cards, rooms, files, the button
+promise and the shadow runs.""",
+         spans=[("_turn_after", "_turn_after")]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
@@ -799,6 +941,14 @@ def apply(tree_root: Path, upto: int | None) -> dict:
         m = defining(nm)
         return m if m and m != me and import_at.get(m, 10 ** 9) < at else None
 
+    # The first statement at or after the place where each part made now
+    # puts its import block.
+    todo_anchor = set()
+    for q in todo:
+        if not q.get("into"):
+            at = ((bot.stmts[bot.stmt_index(q["anchor"])][1] + 1) if q.get("anchor")
+                  else min(bot.span_lines(sp)[0] for sp in q["spans"]))
+            todo_anchor.add(min([s for s, e, n in bot.stmts if s >= at] or [10 ** 9]))
     modules, blocks, late_binds, problems = {}, {}, {}, []
     replace_at = {}       # bot line -> (last line, text): a bind or an import of a part there, rewritten
     registry = []         # the import lines of parts with handlers: the bot puts its registry on the package
@@ -900,9 +1050,16 @@ def apply(tree_root: Path, upto: int | None) -> dict:
         bind_at = max([anchor] + [made_end[nm] + 1 for nm in binds if nm in made_end])
         if bind_at > anchor:
             # After the binds of parts made before that stand there already,
-            # so a rerun puts them in the order of PARTS.
+            # so a rerun puts them in the order of PARTS; code moving now is
+            # passed over, but where a part made now puts its import block
+            # the binds stop, as they stop at that block in a rerun one part
+            # at a time.
             for s, e, n in bot.stmts:
-                if s < bind_at or owner.get(s) is not None:
+                if s < bind_at:
+                    continue
+                if s in todo_anchor:
+                    break
+                if owner.get(s) is not None:
                     continue
                 if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
                         and ast.unparse(n.value.func) == "_chatbot.bind"):
@@ -1323,12 +1480,143 @@ def handler_order(files: dict[str, str]) -> list[tuple[str, str]]:
     return order
 
 
-def check(base: str) -> int:
-    old_bot = git_show(base, BOT)
-    if old_bot is None:
-        raise SystemExit(f"bot_split: no {BOT} at {base}")
-    old = {BOT: old_bot, **git_parts(base)}
-    new = {BOT: (REPO / BOT).read_text(encoding="utf-8"), **tree_parts(REPO)}
+def defined_names(path: str, text: str) -> set[str]:
+    """The names a file of the bot defines at top level: its functions,
+    classes and assignments; not its imports, and in a part not its
+    docstring, logger, BOUND or the placeholders of its bound names."""
+    bound = part_bound_of(text) if path.startswith(PKG) else set()
+    out = set()
+    for s, e, n in top_statements(ast.parse(text)):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            continue
+        if path.startswith(PKG) and added_kind(path, n, {path: bound}) in (
+                "docstring", "logger", "BOUND", "placeholder"):
+            continue
+        out |= set(bound_names(n))
+    return out
+
+
+def has_handlers(parts: dict[str, str], m: str) -> bool:
+    text = parts.get(f"{PKG}/{m}.py", "")
+    return any(isinstance(d, ast.Call) and ast.unparse(d.func).startswith("app.")
+               for n in ast.parse(text).body for d in getattr(n, "decorator_list", []))
+
+
+def part_closure(parts: dict[str, str], m: str) -> list[str]:
+    """A part and every part its import loads, by its own imports of parts."""
+    pkg, out, todo = PKG.replace("/", "."), [], [m]
+    while todo:
+        x = todo.pop()
+        if x in out or f"{PKG}/{x}.py" not in parts:
+            continue
+        out.append(x)
+        todo += [n.module.rsplit(".", 1)[1] for n in ast.parse(parts[f"{PKG}/{x}.py"]).body
+                 if isinstance(n, ast.ImportFrom) and (n.module or "").startswith(pkg + ".")]
+    return out
+
+
+def structure(files: dict[str, str]) -> tuple[list[str], list[str]]:
+    """What holds of the bot and its parts in every commit, a later edit of
+    a function's body included: (report lines, problems). Every top-level
+    definition is in exactly one file; the bot imports back exactly the
+    names each part defines and binds none of them again; every name each
+    file reads resolves in that file; each part's BOUND names are bound by
+    one bind call in the bot, each to the bot's object of that name, made
+    before the call, and a part with no BOUND has no bind call; a part
+    never imports the bot, nor a part the bot imports after it that would
+    load a part with handlers early; a part with handlers takes `app` from
+    the package after the bot put its registry there."""
+    bad = []
+    bot_stmts = top_statements(ast.parse(files[BOT]))
+    parts = {p: t for p, t in files.items() if p.startswith(PKG)}
+    where = collections.defaultdict(list)
+    for path, text in sorted(files.items()):
+        for nm in defined_names(path, text):
+            where[nm].append(path)
+    for nm, paths in sorted(where.items()):
+        if len(paths) > 1:
+            bad.append(f"{nm} is defined in {len(paths)} files: {', '.join(paths)}")
+    bad += import_problems({BOT: ""}, files, [])
+    for path, text in sorted(files.items()):
+        for nm, at in sorted(unresolved(text).items()):
+            bad.append(f"{path}: {at} reads {nm}, which the file does not define, import or bind")
+    # The bot's first import of each part, its bind call of each part, and
+    # where each name the bot binds is first made.
+    imported_at, binds, made = {}, {}, {}
+    pkg = PKG.replace("/", ".")
+    for s, e, n in bot_stmts:
+        if isinstance(n, ast.ImportFrom) and n.module == pkg:
+            for a in n.names:
+                imported_at.setdefault(a.name, s)
+        elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith(pkg + "."):
+            imported_at.setdefault(n.module.rsplit(".", 1)[1], s)
+        if added_kind(BOT, n, {}) == "bind":
+            m = ast.unparse(n.value.args[0])
+            if m in binds:
+                bad.append(f"{BOT}:{s}: {m} is bound twice")
+            binds[m] = (s, n.value.keywords)
+        for nm in bound_names(n):
+            made.setdefault(nm, s)
+    registry_at = next((s for s, e, n in bot_stmts if dump(n) == dump(ast.parse(REGISTRY).body[0])), None)
+    for path, text in sorted(parts.items()):
+        m = Path(path).stem
+        tree = ast.parse(text)
+        if m not in imported_at:
+            bad.append(f"{path}: the bot does not import it")
+            continue
+        bound, call = part_bound_of(text), binds.pop(f"_{m}_part", None)
+        if bound and call is None:
+            bad.append(f"{path}: BOUND lists names and the bot does not bind it")
+        elif call is not None:
+            s, kws = call
+            if {k.arg for k in kws} != bound:
+                bad.append(f"{BOT}:{s}: binds {m} {sorted({k.arg for k in kws} ^ bound)} against its BOUND")
+            for k in kws:
+                if not (isinstance(k.value, ast.Name) and k.value.id == k.arg):
+                    bad.append(f"{BOT}:{s}: binds {m}'s {k.arg} to another name")
+                elif made.get(k.arg, 10 ** 9) >= s:
+                    bad.append(f"{BOT}:{s}: binds {m}'s {k.arg} before the bot makes it")
+        for n in tree.body:
+            if isinstance(n, (ast.Import, ast.ImportFrom)):
+                names = [n.module or ""] if isinstance(n, ast.ImportFrom) else [a.name for a in n.names]
+                if any("ea_chat_bot" in x or "ea-chat-bot" in x for x in names):
+                    bad.append(f"{path}: imports the bot")
+            if isinstance(n, ast.ImportFrom) and (n.module or "").startswith(pkg + "."):
+                # A part the bot imports later loads here, with the parts it
+                # imports: harmless unless one of them registers handlers,
+                # which would then register before their place.
+                dep = n.module.rsplit(".", 1)[1]
+                early = [x for x in part_closure(parts, dep)
+                         if imported_at.get(x, 10 ** 9) >= imported_at[m] and has_handlers(parts, x)]
+                if early:
+                    bad.append(f"{path}: imports from {dep}, which loads {', '.join(early)} with "
+                               f"handlers before the bot imports it")
+        if any(isinstance(d, ast.Call) and ast.unparse(d.func).startswith("app.")
+               for n in tree.body for d in getattr(n, "decorator_list", [])):
+            if not any(isinstance(n, ast.ImportFrom) and n.module == pkg and [a.name for a in n.names] == ["app"]
+                       for n in tree.body):
+                bad.append(f"{path}: has handlers and does not import `app` from the package")
+            if registry_at is None or registry_at >= imported_at[m]:
+                bad.append(f"{path}: has handlers and the bot imports it before it puts `app` on the package")
+    for m in sorted(binds):
+        bad.append(f"{BOT}:{binds[m][0]}: binds {m}, which is no part")
+    handlers = handler_order(files)
+    lines = [f"{BOT} {files[BOT].count(chr(10))} lines and {len(parts)} parts: each definition in one file, "
+             f"every name resolved, {sum(1 for t in parts.values() if part_bound_of(t))} parts bound after "
+             f"what they get, {len(handlers)} handlers ({sum(1 for h, p in handlers if p.startswith(PKG))} in "
+             f"parts) on the bot's registry"]
+    return lines, bad
+
+
+def move_proof(old: dict, new: dict) -> tuple[list[str], list[str]]:
+    """The proof that the code moved and nothing else changed between two
+    states of the bot and its parts: (report lines, differences). Every
+    function and class is in the new state exactly once, with the same AST
+    (decorators, signature and body); every other statement is there as it
+    was; what the move adds is listed by kind, and so is such a statement
+    an earlier move added and this one writes anew; every name each file
+    reads resolves there, each BOUND name is bound, and the handlers
+    register in the old state's order."""
     old_defs, old_other = inventory(old)
     new_defs, new_other = inventory(new)
     bad = []
@@ -1336,7 +1624,7 @@ def check(base: str) -> int:
     for name, olds in sorted(old_defs.items()):
         news = new_defs.get(name, [])
         if len(olds) != len(news):
-            bad.append(f"{name}: {len(olds)} definition(s) at the base, {len(news)} now "
+            bad.append(f"{name}: {len(olds)} definition(s) before, {len(news)} now "
                        f"({', '.join(f'{p}:{s}' for p, s, _, _ in news) or 'none'})")
             continue
         for (op, os_, ol, od), (np_, ns, nl, nd) in zip(sorted(olds, key=lambda x: x[3]),
@@ -1396,25 +1684,107 @@ def check(base: str) -> int:
         bad.append(f"the handlers register in another order from #{i + 1}: "
                    f"{before[i:i + 1] or 'none'} at the base, {after[i:i + 1] or 'none'} now")
 
-    old_lines = old_bot.count("\n")
-    new_lines = new[BOT].count("\n")
-    print(f"base {base}: {BOT} {old_lines} lines; now {new_lines} lines")
+    lines = [f"{BOT} {old[BOT].count(chr(10))} lines before, {new[BOT].count(chr(10))} now"]
     for (src, dst), items in sorted(moved.items()):
-        print(f"  {src} -> {dst}: {len(items)} functions and classes, {sum(n for _, n in items)} lines")
+        lines.append(f"  {src} -> {dst}: {len(items)} functions and classes, {sum(n for _, n in items)} lines")
     for path, text in new.items():
         if path.startswith(PKG) and path not in old:
-            print(f"  {path}: {text.count(chr(10))} lines")
-    print("  statements the move adds: " + (", ".join(f"{v} {k}" for k, v in sorted(added.items())) or "none"))
-    print("  statements it writes anew in their place: "
-          + (", ".join(f"{v} {k}" for k, v in sorted(replaced.items())) or "none"))
-    print(f"  handlers: {len(after)}, registered in the order of the base "
-          f"({sum(1 for h, p in after if p.startswith(PKG))} of them in parts)")
+            lines.append(f"  {path}: {text.count(chr(10))} lines")
+    lines.append("  statements the move adds: "
+                 + (", ".join(f"{v} {k}" for k, v in sorted(added.items())) or "none"))
+    lines.append("  statements it writes anew in their place: "
+                 + (", ".join(f"{v} {k}" for k, v in sorted(replaced.items())) or "none"))
+    lines.append(f"  handlers: {len(after)}, registered in the order before "
+                 f"({sum(1 for h, p in after if p.startswith(PKG))} of them in parts)")
+    return lines, bad
+
+
+def commit_kind(old: dict, new: dict) -> tuple[str, list[str]]:
+    """("move", ...) when a definition changed file or a part is new, ("edit",
+    the functions and classes changed in place, made or removed) when
+    none did, ("mixed", both) when a change does both, ("none", []) when
+    the bot and its parts are the same."""
+    if old == new:
+        return "none", []
+    old_defs, new_defs = inventory(old)[0], inventory(new)[0]
+    moved, edited = [], []
+    for name in sorted(set(old_defs) | set(new_defs)):
+        olds, news = old_defs.get(name, []), new_defs.get(name, [])
+        if sorted(p for p, *_ in olds) != sorted(p for p, *_ in news) and olds and news:
+            moved.append(name)
+        if sorted(d for *_, d in olds) != sorted(d for *_, d in news):
+            edited.append(name if olds and news else f"{name} ({'new' if news else 'removed'})")
+    if any(p.startswith(PKG) and p not in old for p in new):
+        moved = moved or ["a new part"]
+    if moved and edited:
+        return "mixed", [f"moved {', '.join(moved[:6])}", f"changed {', '.join(edited[:6])}"]
+    if moved:
+        return "move", moved
+    return "edit", edited or ["statements outside functions and classes"]
+
+
+def files_at(rev: str | None) -> dict[str, str]:
+    """The bot and its parts at a revision, or in the work tree for None."""
+    if rev is None:
+        return {BOT: (REPO / BOT).read_text(encoding="utf-8"), **tree_parts(REPO)}
+    bot = git_show(rev, BOT)
+    if bot is None:
+        raise SystemExit(f"bot_split: no {BOT} at {rev}")
+    return {BOT: bot, **git_parts(rev)}
+
+
+def git_lines(*args: str) -> list[str]:
+    r = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+    return r.stdout.split() if r.returncode == 0 else []
+
+
+def check(base: str | None = None) -> int:
+    """With `base`: the move proof from that revision to the work tree, and
+    the structure. Without: the structure of the work tree, and each
+    change since the merge base with origin/main (each commit, then the
+    work tree) taken on its own: a change that moves code gets the move
+    proof against the state before it; a change that edits code is listed
+    as an edit; a change that does both fails."""
+    tree = files_at(None)
+    lines, bad = structure(tree)
+    print(lines[0])
+    if base:
+        proof, diffs = move_proof(files_at(base), tree)
+        print(f"base {base}: " + proof[0])
+        print("\n".join(proof[1:]))
+        bad += diffs
+    else:
+        mb = (git_lines("merge-base", "HEAD", "origin/main") or [""])[0]
+        paths = [BOT, PKG]
+        commits = git_lines("rev-list", "--reverse", "--no-merges", f"{mb}..HEAD", "--", *paths) if mb else []
+        merges = git_lines("rev-list", "--merges", f"{mb}..HEAD", "--", *paths) if mb else []
+        steps = [(c, f"{c}~1") for c in commits] + [(None, "HEAD")]
+        print(f"changes since the merge base with origin/main ({mb[:8] or 'none'}):"
+              + ("" if commits or files_at(None) != files_at("HEAD") else " none"))
+        for c, parent in steps:
+            kind, what = commit_kind(files_at(parent), files_at(c))
+            if kind == "none":
+                continue
+            label = c[:8] if c else "work tree"
+            if kind == "move":
+                proof, diffs = move_proof(files_at(parent), files_at(c))
+                print(f"  {label} moves code: " + "; ".join(p.strip() for p in proof[1:]))
+                bad += [f"{label}: {d}" for d in diffs]
+            elif kind == "edit":
+                print(f"  {label} edits code in place, not a move: {', '.join(what[:8])}"
+                      + (f" and {len(what) - 8} more" if len(what) > 8 else ""))
+            else:
+                bad.append(f"{label} moves code and changes it ({'; '.join(what)}): a move is a commit "
+                           f"of its own")
+        for m in merges:
+            print(f"  {m[:8]} is a merge: prove a move it brings onto a new main with "
+                  f"`check --base <that main>`")
     if bad:
-        print(f"\n{len(bad)} difference(s):")
+        print(f"\n{len(bad)} problem(s):")
         for b in bad:
             print(f"  {b}")
         return 1
-    print("every function and class is unchanged; every other statement is where the move put it")
+    print("each move changed no function or class, and the wiring holds")
     return 0
 
 
@@ -1426,7 +1796,7 @@ def plan() -> None:
             continue
         spans = [bot.span_lines(sp) for sp in p["spans"]]
         print(f"{p['module']}: {sum(b - a + 1 for a, b in spans)} lines in {len(spans)} span(s) "
-              f"{spans}; bound: {', '.join(p['bind']) or 'nothing'}")
+              f"{spans}; bound: {', '.join(p['bind']) or 'nothing' if 'bind' in p else 'what it cannot import'}")
 
 
 def main(argv=None) -> int:
@@ -1436,7 +1806,8 @@ def main(argv=None) -> int:
     a = sub.add_parser("apply")
     a.add_argument("--parts", type=int, help="make only the first N parts")
     c = sub.add_parser("check")
-    c.add_argument("--base", help="the revision before the move (default: the merge base with origin/main)")
+    c.add_argument("--base", help="prove one move from this revision to the work tree (default: each change "
+                                   "since the merge base with origin/main on its own)")
     args = ap.parse_args(argv)
     if args.cmd == "plan":
         plan()
@@ -1445,9 +1816,7 @@ def main(argv=None) -> int:
         made = apply(REPO, args.parts)
         print("made: " + (", ".join(f"{m} ({n} lines)" for m, n in made.items()) or "nothing"))
         return 0
-    base = args.base or subprocess.run(["git", "-C", str(REPO), "merge-base", "HEAD", "origin/main"],
-                                       capture_output=True, text=True).stdout.strip()
-    return check(base)
+    return check(args.base)
 
 
 if __name__ == "__main__":

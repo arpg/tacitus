@@ -52,8 +52,7 @@ def _fresh(limit: int | None = None) -> str:
 
 
 def _rotation_ns(size, busy: set[str] | None = None) -> dict:
-    start = BOT_SRC.index("\n_ROOM_ROTATE_LOCKS: dict")
-    end = BOT_SRC.index("\n# ---- Verify before you assert", start)
+    rotation = bot_source.block("\n_ROOM_ROTATE_LOCKS: dict", "\n# ---- Verify before you assert")
     locks: dict[str, threading.Lock] = {}
 
     def _session_lock(sid):
@@ -73,7 +72,7 @@ def _rotation_ns(size, busy: set[str] | None = None) -> dict:
           "_channel_scope": lambda c: ch.scope_of(c),
           "_session_bytes": size if callable(size) else (lambda sid: size),
           "_session_lock": _session_lock}
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[rotation]", "exec"), ns)
+    exec(compile(rotation, "ea-chat-bot.py[rotation]", "exec"), ns)
     return ns
 
 

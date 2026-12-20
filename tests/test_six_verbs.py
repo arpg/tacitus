@@ -78,6 +78,11 @@ HOME = {
     "room": "answer", "not_now": "answer",
     # a meeting thread's two fixed notes, in the owner's own words
     "times": "meeting", "invite": "meeting",
+    # the owner's two own words on an opened item: it is not his, and it
+    # goes on his next commute
+    "not_mine": "not_mine", "commute": "commute", "uncommute": "commute",
+    # the owner's answer on an item that may belong with another open one
+    "same_matter": "same_matter", "not_same": "same_matter",
 }
 # A work case's choices and buttons, by the answer after the kind's prefix.
 CASE = {
@@ -107,6 +112,9 @@ ALLOWED = {
     # the owner's own two sentences on a meeting thread; the invite waits
     # for Create, behind the lock
     "meeting": r"Reply with times|Send an invite",
+    "not_mine": r"Not mine",
+    "same_matter": r"Same matter|Not the same",
+    "commute": r"For my commute|Not for my commute",
     "cancel": r"Cancel|\{\}",
     "send": r"Send|Schedule|Create|Reschedule|Delete|Publish|Push|\{\}",
 }

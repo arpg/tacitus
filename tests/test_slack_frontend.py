@@ -695,6 +695,25 @@ def test_download(tmp_path, monkeypatch):
     assert cli_frontend().download(ref, tmp_path / "uploads") is None
 
 
+def test_a_file_sent_on_the_web_downloads_from_its_private_url(tmp_path, monkeypatch):
+    # The web chat hands the core upload()'s FileRef, whose url is the
+    # file's permalink page, which refuses the bot token; the download
+    # uses the file's private url.
+    import requests
+    monkeypatch.setenv("EA_DIR", str(tmp_path))
+    got = {}
+    monkeypatch.setattr(requests, "get", lambda url, **kw: got.update(url=url) or
+                        SimpleNamespace(content=b"PNG", raise_for_status=lambda: None))
+    client = FakeClient({"files_info": {"ok": True, "file": {
+        "id": "F7", "url_private": "https://files.slack.com/files-pri/T1-F7/image.png",
+        "url_private_download": "https://files.slack.com/files-pri/T1-F7/download/image.png"}}})
+    ref = FileRef("image.png", "https://team.slack.com/files/U1/F7/image.png", "F7", "image/png")
+    path = cli_frontend(client).download(ref, tmp_path / "uploads")
+    assert client.calls == [("files_info", {"file": "F7"})]
+    assert got["url"] == "https://files.slack.com/files-pri/T1-F7/download/image.png"
+    assert Path(path).read_bytes() == b"PNG"
+
+
 def test_home_and_modal():
     client = FakeClient()
     fe = cli_frontend(client)

@@ -22,22 +22,19 @@ from preprocessor.chatbot.send_cards import _refresh_send_confirmation
 from preprocessor.chatbot.drafts import (
     _draft_confirmation_state, _load_draft_confirms, _replace_buttons_with_status,
 )
+from preprocessor.chatbot.draft_reads import _fetch_draft_body
+from preprocessor.chatbot.room_scope import _channel_scope
 
 log = logging.getLogger("ea-chat-bot")
 
 # Bound by ea-chat-bot.py when it imports this module (chatbot.bind):
 # the bot's own objects, made once at its start and never replaced.
-BOUND = (
-    "CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCRIPT_DIR", "_USER_EMAIL", "_channel_scope",
-    "_fetch_draft_body",
-)
+BOUND = ("CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCRIPT_DIR", "_USER_EMAIL")
 CHANNEL_ID = None
 FRONTEND = None
 SCHED_CHANNEL_ID = None
 SCRIPT_DIR = None
 _USER_EMAIL = None
-_channel_scope = None
-_fetch_draft_body = None
 
 
 _REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")
@@ -188,10 +185,16 @@ def _antigravity_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
         from preprocessor import antigravity_turn
         rec = antigravity_turn.run_turn(
             fresh_prompt or prompt, run_id=run_id, claude_cwd=claude_cwd, user_text=user_text,
-            summarize=_scheduler_trace_summary, env=_room_env(run_id))
+            summarize=_scheduler_trace_summary, env=_room_env(run_id),
+            on_process=lambda proc: _LIVE_RUNS.register(run_id, proc),
+            is_cancelled=lambda: _LIVE_RUNS.cancelled(run_id))
     except Exception as e:
         log.exception("Antigravity turn failed")
         rec = {"harness_error": str(e)[:200], "started_work": True}
+    finally:
+        _LIVE_RUNS.unregister(run_id)
+    if rec.get("cancelled"):
+        return ClaudeResult(output="", cancelled=True), rec
     if rec.get("harness_error"):
         log.warning("Antigravity turn failed: %s", rec["harness_error"])
         if not rec.get("started_work"):

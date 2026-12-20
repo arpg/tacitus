@@ -124,7 +124,7 @@ def test_active_now_holds_an_old_thread_a_reply_woke_and_never_moves_the_list(ap
     assert old < order.index(c["hour"]["thread_key"])  # where it began, above the newer ones
     acts = page.locator("#active .act")
     expect(acts.first).to_have_text("Draft the abstract for the sensors paper.")  # what waits on him first
-    expect(acts.last).to_have_text("Collect the buoy readings for March.")  # then what a reply woke
+    expect(acts.filter(has_text="Collect the buoy readings for March.")).to_have_count(1)  # then what a reply woke or runs
     expect(page.locator("#act-all")).to_contain_text("Active now")
     stub.emit_bot(stub.case["room"], "Another buoy came back.", thread_key=c["old"]["thread_key"])
     expect(row(page, c["room"], c["old"]["thread_key"]).locator(".r-text")).to_have_text("Another buoy came back.")
@@ -138,6 +138,71 @@ def test_active_now_holds_an_old_thread_a_reply_woke_and_never_moves_the_list(ap
     acts.first.click()
     expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
     expect(page.locator("#active")).to_be_hidden()  # Active now is the list's
+    assert not errors, errors
+
+
+def _kinds(stub):
+    """Five old threads in the project's room, each with a message an hour
+    ago: done, an answered card's line last, his own message last, a running
+    turn, and an open one the assistant answered last. Answers {name: thread}."""
+    now = time.time()
+    room, out = stub.case["room"], {}
+    for name, last, state in (("done", ("bot", "message", "The order is placed."), "done"),
+                              ("answered", ("bot", "status", ":white_check_mark: Sent."), None),
+                              ("owner", ("owner", "message", "That settles it."), None),
+                              ("running", ("bot", "message", "Working on it."), "working"),
+                              ("open", ("bot", "message", "One reading is missing."), None)):
+        top = stub.add(room, f"Case {name} thread.", author="owner", at=now - 2 * DAY)
+        stub.add(room, last[2], author=last[0], kind=last[1], thread_key=top["thread_key"], at=now - 3600)
+        if state:
+            stub.states[(room, top["thread_key"])] = {"state": state, "by": "rule", "reason": "", "at": now - 3600}
+        out[name] = top
+    for cid in stub.channels:
+        stub.floors[cid] = max((m["seq"] for m in stub.messages if m["channel"] == cid), default=0)
+    return out
+
+
+def test_active_now_lists_what_waits_or_moves_never_what_is_settled_and_the_count_matches(app):
+    """One meaning of active: a done thread, one whose last line is his own
+    act or an answered card's status, is not listed even with a message an
+    hour ago; a running turn and an open thread the assistant answered last
+    are. The strip's list, its count and the narrowed list are one number,
+    and the app picks the same threads as the bot's rule."""
+    from playwright.sync_api import expect
+    kinds = {}
+
+    def setup(stub):
+        _seed(stub)
+        kinds.update(_kinds(stub))
+    page, stub, errors = open_at(app, 1187, 857, setup=setup)
+    talk(page)
+    listed = lambda: page.locator("#active .act").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")  # noqa: E731
+    has = lambda hrefs, t: any(h.endswith(f"/{t['thread_key']}") for h in hrefs)  # noqa: E731
+    # the strip holds the running and the open thread, never a settled one, and its count is its list
+    held = lambda: (lambda hrefs: has(hrefs, kinds["running"]) and has(hrefs, kinds["open"]) and not any(  # noqa: E731
+        has(hrefs, kinds[k]) for k in ("done", "answered", "owner")) and int(page.locator("#act-all .n").inner_text()) == len(hrefs))(listed())
+    wait_for(held, msg="Active now holds what moves and nothing settled, and counts its list")
+    count = len(listed())
+    page.click("#act-all")
+    expect(page.locator("#act-all")).to_have_attribute("aria-pressed", "true")
+    wait_for(lambda: page.locator("#messages .trow").count(), equals=count)
+    server = {(r["channel"], r["thread_key"]) for r in stub.everything()["active"]}
+    wait_for(lambda: {tuple(x) for x in page.evaluate(
+        "S.threads.get(EVERY).list.filter(isActive).map((p) => [p.channel, threadOf(p)])")} == server, msg="the app picks the bot's threads")
+    assert not errors, errors
+
+
+def test_the_app_reads_every_case_of_the_activity_table_as_the_bot_does(app):
+    """tests/test_activity.py's table through the app's mirror (activity())."""
+    import test_activity as A
+    page, stub, errors = open_at(app, 1187, 857)
+    for name, change, want in A.CASES:
+        c = {**A.BASE, **change}
+        row = {"posted_at": c["began_at"], "last_at": c["moved_at"], "reply_count": c["replies"],
+               "last": {"author": c["last_author"], "kind": c["last_kind"], "outcome": c["last_outcome"], "at": c["moved_at"]},
+               "kind": "message", "cards": [{"kind": "card", "card": {"actions": [{"label": "Send"}]}}] if c["live_card"] else []}
+        wait_for(lambda: (page.evaluate("([p, st, now]) => activity(p, st, now)",
+                                        [row, {"state": c["state"], "stale": c["stale"]}, A.NOW]) or None) == want, msg=name)
     assert not errors, errors
 
 

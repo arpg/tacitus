@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 from typing import Optional
@@ -52,6 +53,7 @@ from googleapiclient.errors import HttpError
 try:
     import draft_fingerprint as _dfp
     import draft_lock as _draft_lock
+    import house_style as _house_style
     import mail_images as _mail_images
     import mail_links as _mail_links
     import owner_trust as _owner_trust
@@ -59,6 +61,7 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import draft_fingerprint as _dfp
     from preprocessor import draft_lock as _draft_lock
+    from preprocessor import house_style as _house_style
     from preprocessor import mail_images as _mail_images
     from preprocessor import mail_links as _mail_links
     from preprocessor import owner_trust as _owner_trust
@@ -349,7 +352,8 @@ def _get_service(email: str, interactive: bool = False):
 # -------------------------------------------------------------------
 # Inbox search
 # -------------------------------------------------------------------
-def search_messages(email: str, query: str, max_results: int = 20) -> list:
+def search_messages(email: str, query: str, max_results: int = 20,
+                    extra_headers: tuple = ()) -> list:
     """Search a Gmail account using standard Gmail query syntax.
 
     Returns a list of message summaries (no body), oldest-first within
@@ -359,7 +363,10 @@ def search_messages(email: str, query: str, max_results: int = 20) -> list:
     Each item:
       {"id", "thread_id", "subject", "from", "to", "date",
        "snippet", "label_ids"}
+    and, for each header named in `extra_headers` ("Cc", "Bcc"), its value
+    under the lowercased name ("" when the message has none).
     """
+    extra = [h for h in extra_headers if isinstance(h, str) and h.strip()]
     service = _get_service(email)
     if not service:
         return [{"error": f"No Gmail credentials for {email}"}]
@@ -376,7 +383,7 @@ def search_messages(email: str, query: str, max_results: int = 20) -> list:
         try:
             msg = service.users().messages().get(
                 userId="me", id=ref["id"], format="metadata",
-                metadataHeaders=["Subject", "From", "To", "Date"],
+                metadataHeaders=["Subject", "From", "To", "Date", *extra],
             ).execute()
         except HttpError:
             continue
@@ -391,6 +398,7 @@ def search_messages(email: str, query: str, max_results: int = 20) -> list:
             "date": headers.get("date", ""),
             "snippet": msg.get("snippet", "")[:300],
             "label_ids": msg.get("labelIds", []),
+            **{h.lower(): headers.get(h.lower(), "") for h in extra},
         })
     return out
 
@@ -454,7 +462,16 @@ def _newest_message_in_thread(service, thread_id: str) -> str:
 def _build_raw(email: str, to: list[str], subject: str, body: str,
                cc: list[str] | None, bcc: list[str] | None,
                in_reply_to: str = "", references: str = "") -> str:
-    msg = MIMEText(body, "plain", "utf-8")
+    # With the owner's signature set (house_style.py), the plain text and
+    # an HTML twin, both with the signature under the new text; without
+    # it, the one plain part as always.
+    styled = _house_style.gmail_parts(body)
+    if styled is None:
+        msg = MIMEText(body, "plain", "utf-8")
+    else:
+        msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(styled[0], "plain", "utf-8"))
+        msg.attach(MIMEText(styled[1], "html", "utf-8"))
     msg["To"] = ", ".join(to)
     if cc:
         msg["Cc"] = ", ".join(cc)
@@ -521,6 +538,21 @@ def _with_quote(body: str, quote: str) -> str:
     if not quote or _mail_links.quote_start(body) < len(body):
         return body
     return body.rstrip() + "\n\n" + quote
+
+
+def _forward_start(text: str) -> int:
+    """Where the forwarded messages begin in `text`: the first line that
+    starts with FORWARD_MARKER; len(text) when there is none."""
+    m = re.search(r"(?m)^" + re.escape(FORWARD_MARKER), text or "")
+    return m.start() if m else len(text or "")
+
+
+def _with_forwarded(body: str, forwarded: str) -> str:
+    """`body` with the forwarded messages `forwarded` below it, unless
+    `body` already holds them or there is nothing to put back."""
+    if not forwarded or _forward_start(body) < len(body):
+        return body
+    return body.rstrip() + "\n\n" + forwarded
 
 
 def create_draft(email: str, to: list[str], subject: str, body: str,
@@ -1290,12 +1322,15 @@ def _existing_draft_state(service, draft_id: str) -> dict:
     headers = {(h.get("name") or "").lower(): h.get("value", "")
                for h in payload.get("headers", []) or []}
     text = _extract_body(payload).replace("\r\n", "\n")
+    fwd = _forward_start(text)
+    own = text[:fwd]
     return {"thread_id": msg.get("threadId", ""),
             "in_reply_to": headers.get("in-reply-to", ""),
             "references": headers.get("references", ""),
             "to": headers.get("to", ""), "cc": headers.get("cc", ""),
             "subject": headers.get("subject", ""),
-            "quote": text[_mail_links.quote_start(text):].strip()}
+            "quote": own[_mail_links.quote_start(own):].strip(),
+            "forwarded": text[fwd:].strip()}
 
 
 def _existing_attachments(service, draft_id: str) -> list:
@@ -1317,10 +1352,12 @@ def _existing_attachments(service, draft_id: str) -> list:
 
 
 def _with_attachments(raw_b64: str, parts: list) -> str:
-    """The plain-text message `raw_b64` (base64url) as multipart/mixed with
-    `parts` after its text; `raw_b64` unchanged when there are none."""
+    """The message `raw_b64` (base64url, as _build_raw makes it) as
+    multipart/mixed with `parts` after its text; `raw_b64` unchanged when
+    there are none. A plain part stays plain, and a plain text with its
+    HTML twin (house_style.py) stays that pair, so markup never becomes
+    text."""
     import email as _email
-    from email.mime.multipart import MIMEMultipart
     if not parts:
         return raw_b64
     old = _email.message_from_bytes(base64.urlsafe_b64decode(raw_b64))
@@ -1328,8 +1365,14 @@ def _with_attachments(raw_b64: str, parts: list) -> str:
     for h in ("From", "To", "Cc", "Bcc", "Subject", "In-Reply-To", "References"):
         if old.get(h):
             new[h] = old[h]
-    text = old.get_payload(decode=True).decode(old.get_content_charset() or "utf-8")
-    new.attach(MIMEText(text, "plain", "utf-8"))
+    if old.is_multipart():
+        body = MIMEMultipart(old.get_content_subtype())
+        for part in old.get_payload():
+            body.attach(part)
+        new.attach(body)
+    else:
+        text = old.get_payload(decode=True).decode(old.get_content_charset() or "utf-8")
+        new.attach(MIMEText(text, old.get_content_subtype() or "plain", "utf-8"))
     for part in parts:
         new.attach(part)
     return base64.urlsafe_b64encode(new.as_bytes()).decode("ascii")
@@ -1346,12 +1389,12 @@ def update_draft(email: str, draft_id: str, to: list[str], subject: str,
     duplicate. The draft keeps the thread it is in (threadId,
     In-Reply-To, References are read back and re-applied), and an empty
     `to` or `subject` keeps the existing value. `body` is the new text
-    only: the quoted history the draft ends with is kept below it, and
-    its attachments stay on it.
+    only: the quoted history the draft ends with, or the messages it
+    forwards, are kept below it, and its attachments stay on it.
     `reply_to_message_id` or `thread_id` moves the draft into that
     conversation instead, which is how a reply drafted as a new
     conversation is repaired, and quotes that message. `quote=False`
-    leaves the quoted history out.
+    leaves the quoted history and the forwarded messages out.
 
     Returns {"draft_id", "message_id", "thread_id", "in_reply_to",
     "quoted", "attachments_kept"} or {"error": ...}.
@@ -1380,6 +1423,7 @@ def update_draft(email: str, draft_id: str, to: list[str], subject: str,
             body = _with_quote(body, _quote_original(service, threading["message_id"]))
         elif current.get("quote"):
             body = _with_quote(body, current["quote"] + "\n")
+        body = _with_forwarded(body, current.get("forwarded", ""))
     raw = _build_raw(email, to, subject, body, cc, bcc,
                      in_reply_to=threading.get("in_reply_to", ""),
                      references=threading.get("references", ""))
@@ -1574,13 +1618,28 @@ def _drop_invisible(html_body: str) -> str:
     return _INVISIBLE_RE.sub("", html_body or "")
 
 
+def _html_body_text(html_body: str) -> str:
+    """The text of an HTML body: what a reader never sees dropped, a <br>
+    made a line break, the tags removed, the entities read."""
+    import html
+    text = re.sub(r'<br\s*/?>', '\n', _drop_invisible(html_body), flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', '', text)
+    return html.unescape(text).strip()
+
+
 def _extract_body(payload: dict) -> str:
-    """Extract plain text body from Gmail message payload."""
+    """Extract plain text body from Gmail message payload: the plain part
+    first, else the text of the HTML one, also when that is the message's
+    only part."""
     mime_type = payload.get("mimeType", "")
     if mime_type == "text/plain":
         data = payload.get("body", {}).get("data", "")
         if data:
             return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
+    if mime_type == "text/html":
+        data = payload.get("body", {}).get("data", "")
+        if data:
+            return _html_body_text(base64.urlsafe_b64decode(data).decode("utf-8", errors="replace"))
 
     # Multipart: look for text/plain first, then text/html
     parts = payload.get("parts", [])
@@ -1603,10 +1662,7 @@ def _extract_body(payload: dict) -> str:
     if plain_body:
         return plain_body
     if html_body:
-        text = re.sub(r'<br\s*/?>', '\n', _drop_invisible(html_body), flags=re.IGNORECASE)
-        text = re.sub(r'<[^>]+>', '', text)
-        import html
-        return html.unescape(text).strip()
+        return _html_body_text(html_body)
 
     return ""
 

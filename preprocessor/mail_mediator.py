@@ -266,7 +266,11 @@ def _write_confined(path_str: str, data: bytes):
     plain file is replaced (download-attachment has always overwritten); an
     existing symlink or hard link is refused.
     """
-    if not M._within_allowed(path_str):
+    place = M.path_place(path_str)
+    if place == M.UNSEEN:
+        raise Refused(f"destination {path_str!r} cannot be checked (a folder on the "
+                      "way cannot be looked into)")
+    if place != M.INSIDE:
         raise Refused(f"destination {path_str!r} is outside ea-bot dirs")
     anchor, parts = _split_confined(path_str)
     dir_fd = _walk_dirs(anchor, parts, create=True)
@@ -734,7 +738,7 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
         home = resident.pw_dir
         cmd = ["sudo", "-n", "-u", M.RESIDENT_USER, "env", "-i",
                f"HOME={home}",
-               f"PATH={REPO}/.venv/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+               f"PATH={_resident_path(home)}",
                f"EA_DIR={M.EA_DIR.resolve()}", f"{RESIDENT_BROWSER_TOOLS[tool]}=1",
                f"{M.MEDIATED_VERB_ENV}={verb}", "python3",
                str(TOOLS[tool]), *child_argv]
