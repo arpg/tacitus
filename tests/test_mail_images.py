@@ -742,8 +742,8 @@ def test_read_attachment_parses_as_the_resident_and_leaves_no_file(mediator):
 
 
 def test_read_attachment_folder_lets_the_mediator_in_and_nobody_else(mediator):
-    # The mediator writes the file as the owner, a member of the group: at
-    # 0700 it could not see in and refused every read (2026-12-16).
+    # The mediator writes the file as the owner, a member of the group, so
+    # the folder lets the group in; others get nothing.
     import stat
     seen = []
     real = mediator.__call__
@@ -757,6 +757,15 @@ def test_read_attachment_folder_lets_the_mediator_in_and_nobody_else(mediator):
     assert rc == 0, out
     (mode,) = seen
     assert mode & stat.S_IRWXG == stat.S_IRWXG and not mode & stat.S_IRWXO, oct(mode)
+    assert _drop_files() == []
+
+
+def test_a_read_folder_that_cannot_be_made_is_the_verbs_json_error_and_leaves_nothing(mediator, monkeypatch):
+    import resident_io
+    monkeypatch.setattr(resident_io, "make_dir", lambda path, mode=0o2775: False)
+    rc, out = _read("--provider", "outlook", "--message-id", MID, "--name", "agenda")
+    assert rc == 1 and "read folder" in out["error"]
+    assert mediator.calls == [("graph_actions", "get-message")]
     assert _drop_files() == []
 
 
