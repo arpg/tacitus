@@ -154,9 +154,9 @@ def test_timeouts_are_sized_for_room_turns():
                  "DISPATCH_TTL_S = ROOM_TIMEOUT_SECONDS + TIMEOUT_SECONDS + 300",
                  "EVENT_SWEEP_BUSY_AGE_S = ROOM_TIMEOUT_SECONDS + 300"):
         assert f"\n{line}\n" in BOT_SRC, line
-    body = _src("def handle_message_async(", "\ndef ")
-    assert "run_timeout = ROOM_TIMEOUT_SECONDS" in body
+    body = bot_source.turn()
+    assert "st.run_timeout = ROOM_TIMEOUT_SECONDS" in body
     # The resume, the fresh session, the session minted after a failed
     # resume, and the Claude rerun of a remote-arm turn (model_arms).
-    assert body.count('timeout=run_timeout, label="mono"') == 4
-    assert "if cr.timed_out:\n            raise subprocess.TimeoutExpired" in body
+    assert body.count('timeout=st.run_timeout, label="mono"') == 4
+    assert "if cr.timed_out:\n        raise subprocess.TimeoutExpired" in body

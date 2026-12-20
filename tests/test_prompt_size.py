@@ -154,8 +154,9 @@ class _Strings(dict):
 
 
 def _handler() -> ast.FunctionDef:
+    """The turn's prompt phase (_turn_prompt), where the templates are."""
     tree = ast.parse(BOT_SRC)
-    return next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "handle_message_async")
+    return next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_turn_prompt")
 
 
 def _blocks(node):
@@ -237,7 +238,8 @@ def test_every_block_appended_to_the_prompt_is_named():
     """`prompt = prompt + ... + X` for content X is followed by
     size_parts.append((name, X)); the notes the bot writes itself stay
     wrapper."""
-    notes = {"prompt", "STAGE_TOKEN_NOTE", "ROOM_ROTATION_NOTE", "SIDE_HISTORY_NOTE", "stopped_note", "stage_tok"}
+    # (the staging token is the turn state's: st.stage_tok)
+    notes = {"prompt", "STAGE_TOKEN_NOTE", "ROOM_ROTATION_NOTE", "SIDE_HISTORY_NOTE", "stopped_note", "st"}
     checked = 0
     for stmts in _blocks(_handler()):
         for i, st in enumerate(stmts):
@@ -254,8 +256,7 @@ def test_every_block_appended_to_the_prompt_is_named():
 
 
 def test_the_record_rides_on_the_dispatch_row_and_the_work_record():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
-    body = body[:body.index("\ndef on_message(")]
+    body = bot_source.turn()
     assert '"thread": thread_ts, "prompt_size": prompt_rec}' in body
     assert "prompt_size=(dict(prompt_rec, harness=_routing.harness_of(tier_name) or \"local\")" in body
     # measured after the last change to the prompt it sends, and again when

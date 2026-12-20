@@ -1,0 +1,118 @@
+# turn: proactive_scheduler
+# The proactive scheduler's turn: the live agent's chance, a proactive run id.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Schedule the follow-up', user_id='proactive-scheduler', is_thread_reply=False, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000000.000100') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
+_turn_cancel.is_cancel('Schedule the follow-up') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', 'Schedule the follow-up') -> False
+_tiers.split_tag('Schedule the follow-up') -> ('', 'Schedule the follow-up')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000000.000100', 'Schedule the follow-up', is_thread_reply=False, side='') -> None
+_detect_skill('Schedule the follow-up', False, named=[]) -> 'SKILL TEXT'
+ea_config.get_chat_sessions() -> 'per-topic'
+resident_bridge.enabled() -> False
+_room_rotate_lock('C-MAIN') -> <room lock>
+enter room lock
+_maybe_rotate_room_session('C-MAIN', '1700000000.000100', False) -> None
+_bind_room_session('C-MAIN', '1700000000.000100') -> None
+session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})
+_session_lock('sess-new-0001') -> <lock 1>
+<lock 1>.acquire(blocking=False) -> True
+exit room lock
+_WITHDRAWN.has('1700000000.000100') -> False
+_turn_cancel.take_stop_note(<module session_registry>, '1700000000.000100', {}) -> ''
+_quick.take_note(<module session_registry>, '1700000000.000100', {}) -> ''
+session_registry.stage_token('sess-new-0001') -> 'tok-1'
+log INFO 'Session: NEW sess-new… for thread 1700000000.000100'
+session_registry.title_from_message('Schedule the follow-up') -> 'Schedule the follow-up'
+session_registry.remember('1700000000.000100', channel='C-MAIN', title='Schedule the follow-up') -> None
+_detect_needed_modules('Schedule the follow-up', '') -> {'scheduling'}
+log INFO "Conditional modules for message: {'scheduling'}"
+_detect_skills_logic('Schedule the follow-up', False) -> []
+_resident_text(Path('/ea/config/user-profile.json')) -> 'PROFILE JSON'
+_body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
+_tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules={'scheduling'}) -> 'TOOLS BLOCK'
+_turn_lane('C-MAIN', 'proactive-scheduler') -> 'main'
+model_arms.arm_for('C-MAIN', '1700000000.000100', 'main') -> 'claude'
+_tiers.tier_of_model('model-default', 'claude') -> 'opus'
+_turn_lane('C-MAIN', 'proactive-scheduler') -> 'main'
+_tiers.resolve(lane='main', user_msg='Schedule the follow-up', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
+log INFO 'Using the scheduling prompt (prompts/CLAUDE-scheduling.md)'
+_build_scheduling_context({'scheduling'}, named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_read_file_safe(Path('/repo/docs/ea/scheduling.md')) -> 'FILE scheduling.md'
+preferences.render(['scheduling']) -> 'USER RULES'
+_read_file_safe(Path('/repo/prompts/CLAUDE-scheduling.md')) -> 'FILE CLAUDE-scheduling.md'
+_conversation_index_for('Schedule the follow-up', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
+session_registry.sides('1700000000.000100') -> []
+_lane_cwd('scheduling') -> '/lanes/scheduling'
+_turn_lane('C-MAIN', 'proactive-scheduler') -> 'main'
+_prompt_size_record(<text 4a1895680a>, [('operating_file', 'FILE CLAUDE-scheduling.md'), ('profile', 'PROFILE JSON'), ('schedule', 'SCHEDULING CONTEXT'), ('guide:scheduling.md', 'FILE scheduling.md'), ('user_rules', 'USER RULES'), ('tools', 'TOOLS BLOCK'), ('message', 'Schedule the follow-up'), ('indexes', 'CONVERSATION INDEX')], kind='scheduling', fresh=True, run_dir='/lanes/scheduling', arm='claude', room='main', thread=False) -> {'kind': 'scheduling', 'bytes': 324}
+draft_events.offset() -> 4096
+_new_run_id(proactive=True) -> 'run-0001'
+_begin_run_tally() -> None
+_register_dispatch('run-0001', 'C-MAIN', '1700000000.000100', msg_ts='1700000000.000100', user_msg='Schedule the follow-up', user_id='proactive-scheduler', is_thread_reply=False, session_key='', room_project='') -> None
+_remote_scheduling_live(run_id='run-0001', channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='Schedule the follow-up', user_id='proactive-scheduler', task_block=<text e8c6206401>) -> <result 1> ClaudeResult(output='Offered times.', num_turns=1)
+_turn_progress.Progress() -> <progress 1>
+thread.start()
+_routing.harness_of('claude') -> 'claude'
+_HARNESS_TURNS.get('claude') -> None
+_needs_mcp('Schedule the follow-up', {'scheduling'}, False) -> False
+_build_allowed_tools(False) -> 'Bash,Read'
+log INFO 'MCP servers: SKIPPED'
+_turn_lane('C-MAIN', 'proactive-scheduler') -> 'main'
+_TURN_ITEMS.pop('1700000000.000100', None) -> None
+<event 1>.set()
+_LIVE_RUNS.cancelled('run-0001') -> False
+reply_check.harness_of(claude=False, hosted='') -> 'local'
+ea_config.is_room_reply_check_enabled() -> True
+reply_check.applies('main', harness='local', enabled=True) -> False
+_LIVE_RUNS.unregister('run-0001') -> None
+_LIVE_RUNS.finish('run-0001') -> False
+_owner_staged.after_turn('1700000000.000100', 'run-0001') -> ''
+style_guard.strip_em_dashes('Offered times.') -> ('Offered times.', 0)
+_scrub_turn_reply('C-MAIN', 'Offered times.') -> 'Offered times.'
+_brand.assistant() -> 'Tacitus'
+_tiers.label('local', backstop=None, note='') -> 'local'
+_routing.harness_of('local') -> ''
+_record_invocation('model-default', 1.5, '', cost_usd=0.0, usage=<result 1>.usage, label='Tacitus · local', provider='') -> <text 32a6dad9d6>
+_note_answer('1700000000.000100', 'Offered times.') -> None
+_turn_lane('C-MAIN', 'proactive-scheduler') -> 'main'
+_tiers.note_turn(tier='local', source='default', lane='main', model='model-default', channel='C-MAIN', thread_ts='1700000000.000100', note='', elapsed_s=1.5) -> None
+prompt_logic._extract_entities('Schedule the follow-up') -> {'entity-a'}
+_staged_exists('pending-event.json', 'tok-1') -> False
+_staged_exists('pending-event-update.json', 'tok-1') -> False
+_staged_exists('pending-event-delete.json', 'tok-1') -> False
+_routing.harness_of('local') -> ''
+dispatch_log.log_claude(msg='Schedule the follow-up', path='claude_single', tool_calls=[], briefing_ids=[], entities=['entity-a'], duration_ms=1500, cost_usd=0.0, num_turns=1, produced_draft=False, produced_event=False, produced_ledger_op=False, prompt_size={'kind': 'scheduling', 'bytes': 324, 'harness': 'local'}) -> None
+_ghost_note_turn(run_id='run-0001', channel='C-MAIN', thread_ts='1700000000.000100', user_id='proactive-scheduler', user_msg='Schedule the follow-up', response=<text c04feaf780>, cr=<result 1>, model='model-default') -> None
+_detect_skills_logic('Schedule the follow-up', False) -> []
+opik_trace.trace_slack(msg='Schedule the follow-up', is_thread=False, skills=[], modules={'scheduling'}, complexity='session-new', use_mcp=False, dispatch_path='claude_single', output=<text c04feaf780>, duration_s=1.5, model='model-default') -> None
+_format_scheduler_trace(<result 1>.tool_calls) -> ''
+_smart_chunk(<text c04feaf780>, 3000) -> [<text c04feaf780>]
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text c04feaf780>) -> 'ref-1'
+log INFO 'Posted chunk 1/1 to Slack thread 1700000000.000100'
+_swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'white_check_mark') -> None
+_write_scheduler_dump(msg_ts='1700000000.000100', user_msg='Schedule the follow-up', thread_ts='1700000000.000100', needed_modules={'scheduling'}, prompt_mode='scheduling-only-slim', cr=<result 1>, claude_text=<text c04feaf780>, scheduler_trace='', draft_id=None, always=True) -> None
+_surface_run_drafts('C-MAIN', '1700000000.000100', 4096, 'run-0001', 'mono', tool_calls=<result 1>.tool_calls) -> []
+draft_events.gmail_ids_in('Offered times.') -> []
+_called_gmail_draft_tool(<result 1>.tool_calls) -> False
+_post_unjournalled_gmail_drafts('C-MAIN', '1700000000.000100', [], called_gmail_tool=False, run_started=1800000001.0, label='mono') -> None
+_claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
+_post_claimed_actions('C-MAIN', '1700000000.000100', [], 'mono') -> None
+_open_rooms_for_new_projects('C-MAIN', '1700000000.000100', 1800000001.0, 'mono') -> None
+_attach_reply_files('C-MAIN', '1700000000.000100', <text c04feaf780>, [], 'mono', handoff=None, run_id='run-0001') -> None
+_warn_if_button_promised('C-MAIN', '1700000000.000100', 'Offered times.', 'mono') -> None
+<event 1>.set()
+_LIVE_RUNS.forget('run-0001') -> None
+_active_threads.discard('1700000000.000100') -> None
+_unregister_dispatch('run-0001') -> None
+<lock 1>.release() -> None
+_check_turn_claims('run-0001', 'C-MAIN', '1700000000.000100') -> None
+_reply_turn_ended('1700000000.000100', 'done', []) -> None
+_handoff_turn_ended('1700000000.000100', []) -> None
+_note_turn_ended('1700000000.000100', 'done', []) -> None
+commute_order.turn_ended('1700000000.000100', 'done', []) -> None
+returned None
+files: none changed

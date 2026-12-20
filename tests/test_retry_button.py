@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import quick_answers as qa  # noqa: E402
 from chat import thread_state as ts  # noqa: E402
 from test_card_in_thread import BOT_SRC, _ask, _fn_body, bot  # noqa: E402,F401
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 LINE = ":warning: Something went wrong on my side, so this turn stopped before a reply. Ask me again."
 RETRY_FNS = ("_quick_failed", "_failed_line", "_retry_button", "handle_retry_turn")
@@ -110,7 +111,7 @@ def test_no_button_where_the_message_cannot_run_again(retry):
 
 
 def test_the_bot_posts_each_failure_through_the_line_with_the_button():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    body = bot_source.turn()
     assert body.count("_failed_line(channel, thread_ts, msg_ts, turn_msg,") == 2
     assert '_quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output"' in body
     assert "_retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])" in body

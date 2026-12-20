@@ -449,7 +449,7 @@ def test_each_item_turn_is_a_work_orders_run_in_its_own_conversation():
     assert turn.index("_TURN_WORDS[str(ts)]") < turn.index("target=handle_message_async")
     assert "_owner_staged.remember" not in turn                        # never his typed words
     assert "_commute_order.set_hooks(turn=_commute_turn, post=_commute_post)" in BOT_SRC
-    assert "_co.turn_ended(msg_ts, turn_end, run_drafts)" in BOT_SRC
+    assert "_co.turn_ended(msg_ts, st.turn_end, st.run_drafts)" in BOT_SRC
 
 
 def test_the_summary_keeps_a_long_open_line_from_the_talk_after_the_items():

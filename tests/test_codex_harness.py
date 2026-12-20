@@ -605,7 +605,7 @@ def test_the_live_lanes_ask_the_host_whether_it_runs_the_mediator(monkeypatch):
 def test_the_bot_and_the_lane_runner_hand_turns_to_the_ghost():
     bot = bot_source.text()
     assert "def _codex_ghost_turn(" in bot
-    assert 'if live_cr is None and _routing.is_base(arm) and remote_turn is None:\n            _codex_ghost_turn(' in bot
+    assert 'if live_cr is None and _routing.is_base(arm) and remote_turn is None:\n        _codex_ghost_turn(' in bot
     assert '_cg.active("chat")' in bot and "threading.Thread(target=_cg.enqueue" in bot
     lane = (REPO / "run-agent.sh").read_text()
     assert 'codex_harness.py" gate briefing' in lane and "run-lane" in lane and "EA_HARNESS:-claude" in lane

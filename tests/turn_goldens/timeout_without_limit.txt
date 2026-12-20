@@ -1,0 +1,23 @@
+# turn: timeout_without_limit
+# A timeout raised with no limit of its own: the turn's limit is named.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000123.000200', user_msg='Look again', user_id='U-OWNER', is_thread_reply=True, timeout_s=None, session_key=''
+_TURN_WORDS.get('1700000123.000200') -> None
+_purge_stale_bodies() -> None
+_thread_busy('C-MAIN', '1700000000.000100') -> False
+FRONTEND.react('C-MAIN', '1700000123.000200', 'eyes') -> True
+_turn_cancel.is_cancel('Look again') -> False
+_handle_bot_command('C-MAIN', '1700000000.000100', '1700000123.000200', 'Look again') -> False
+_tiers.split_tag('Look again') -> ('', 'Look again')
+ea_config.is_ea_enabled() -> True
+_quick_answer('C-MAIN', '1700000000.000100', '1700000123.000200', 'Look again', is_thread_reply=True, side='') -> None
+fetch_thread_history('C-MAIN', '1700000000.000100') -> raise <TimeoutExpired: Command '['history']' timed out after None seconds>
+log ERROR "Claude timed out after 900s for message: 'Look again'"
+_swap_reaction('C-MAIN', '1700000123.000200', 'eyes', 'x') -> None
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text eb6277755b>) -> 'ref-1'
+_active_threads.discard('1700000123.000200') -> None
+_reply_turn_ended('1700000123.000200', 'timeout', []) -> None
+_handoff_turn_ended('1700000123.000200', []) -> None
+_note_turn_ended('1700000123.000200', 'timeout', []) -> None
+commute_order.turn_ended('1700000123.000200', 'timeout', []) -> None
+returned None
+files: none changed
