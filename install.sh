@@ -770,6 +770,7 @@ main() {
     detect_platform
     find_harness
     if ! check_prereqs; then
+        [ "$MODE" = "check" ] && owner_summary
         exit 1
     fi
     owner_summary
