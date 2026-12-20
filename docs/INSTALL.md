@@ -342,8 +342,11 @@ signed release once nothing is running, and switches back on its own
 when the release does not come up healthy. The morning briefing says
 `Updated to vX.Y.Z` once, the doctor's `updates` row and the `version`
 chat command say what runs, and `python3 /opt/ea-system/scripts/update.py
-status` says the rest. [docs/updates.md](updates.md) is the design, and
-says how to turn updates on for an install made before them.
+status` says the rest. A release that needs a Python package the install
+lacks waits, and the doctor and the briefing name the one command that
+installs it; the next hourly run then installs the release.
+[docs/updates.md](updates.md) is the design, and says how to turn updates
+on for an install made before them.
 
 An install with no channel (no `update` key in `ea-config.json`) updates
 from its checkout. From your checkout, on `main`:

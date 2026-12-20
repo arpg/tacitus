@@ -35,7 +35,7 @@ Alerting:
     cron it monitors).
   - If the primary webhook fails: retry once, then fall back to the
     'personal' webhook with a prefix. If both fail, append a JSONL record
-    to ~/.ea/logs/sentinel.log and exit non-zero. Never raises uncaught.
+    to ~/.ea-private/logs/sentinel.log and exit non-zero. Never raises uncaught.
   - Anti-spam: the fingerprint (sorted failing check names, each with a
     digest of its failure detail) is stored in
     ~/.ea/state/sentinel-state.json. An unchanged fingerprint re-alerts at

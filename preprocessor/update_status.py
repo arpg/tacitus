@@ -384,6 +384,11 @@ def doctor_row(live: Path, private: Path, ea: Path,
                         "installed",
                 "check the new key with the maintainer's announcement, then add its line to "
                 "release_key in ~/.ea-private/update.json (docs/updates.md, Supply chain)")
+    if held.get("version") and held.get("packages"):
+        return ("WARN", f"{detail}; {held['version']} waits for Python packages: "
+                        f"{', '.join(held['packages'])}",
+                f"run: {held.get('command', '?')}; the next hourly run then installs "
+                f"{held['version']} (docs/updates.md, \"New packages\")")
     if held.get("version"):
         return ("WARN", f"{detail}; {held['version']} held back: {held.get('reason', '?')}",
                 "it installs with the next newer release, or by hand: python3 "
@@ -434,9 +439,13 @@ def version_text(live: Path, private: Path, ea: Path, running: Path | None = Non
             line += f" Last update: {_when(last['at'])} ({last.get('result', '?')})."
         lines.append(line)
     lines += notes_lines(installed_notes(live, private))
-    held = (st.get("held_back") or {}).get("version")
-    if held:
-        lines.append(f"Update {held} is held back: {(st.get('held_back') or {}).get('reason', '?')}.")
+    hold = st.get("held_back") or {}
+    held = hold.get("version")
+    if held and hold.get("packages"):
+        lines.append(f"Update {held} waits for Python packages ({', '.join(hold['packages'])}). "
+                     f"To install it, run this on the computer the install is on: `{hold.get('command', '?')}`")
+    elif held:
+        lines.append(f"Update {held} is held back: {hold.get('reason', '?')}.")
     if running is not None:
         mine = installed(running)
         if (mine.get("version") or mine.get("commit")) and mine != inst:
@@ -469,7 +478,12 @@ def briefing_line(live: Path, private: Path) -> str:
             parts.append(("Owner step: " if len(texts) == 1 else "Owner steps: ")
                          + "; ".join(texts[:2]) + ("…" if len(texts) > 2 else "") + ".")
     if held and held != (briefed.get("held") or ""):
-        parts.append(f"Update {held} held back; running {inst or 'the installed release'}.")
+        hold = st.get("held_back") or {}
+        if hold.get("packages"):
+            parts.append(f"Update {held} waits for a Python package; running "
+                         f"{inst or 'the installed release'}. Owner step: run `{hold.get('command', '?')}`.")
+        else:
+            parts.append(f"Update {held} held back; running {inst or 'the installed release'}.")
     return (":gear: " + " ".join(parts)) if parts else ""
 
 
