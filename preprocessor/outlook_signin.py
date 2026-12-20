@@ -507,7 +507,11 @@ def _refusal(result: dict) -> str:
     for codes, fix in gc._PUBLISHED_ERRORS:
         if any(code in err for code in codes):
             return f"Microsoft refused the sign-in: {fix}."
-    line = " ".join(str(result.get("error_description") or result.get("error") or "").split())
+    # A pasted address carries this text, so the chat gets plain words
+    # only: no link, mention or markup.
+    line = re.sub(r"[^A-Za-z0-9 .,:;'_-]", " ",
+                  str(result.get("error_description") or result.get("error") or ""))
+    line = " ".join(line.split())
     return f"Microsoft refused the sign-in ({line[:160] or 'no reason given'}). " + _again()
 
 
@@ -555,7 +559,9 @@ def finish(text: str) -> dict:
     if "access_token" not in result:
         return refused(_refusal(result), str(result.get("error") or "no token")[:40])
     if not _same_account(rec, result):
-        got = str((result.get("id_token_claims") or {}).get("preferred_username") or "another account")
+        got = re.sub(r"[^A-Za-z0-9@._+-]", "",
+                     str((result.get("id_token_claims") or {}).get("preferred_username") or ""))[:120]
+        got = got or "another account"
         return refused(f"You signed in as {got}, not {rec.get('username') or 'the account I use'}. "
                        f"{_product()} keeps the sign-in it had, and nothing changed. Say `connect "
                        f"Outlook` and sign in as {rec.get('username') or 'that account'}.",

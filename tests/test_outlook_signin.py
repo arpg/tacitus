@@ -323,6 +323,10 @@ def test_a_refusal_on_microsofts_screen_and_a_conditional_access_one(ms):
     res = O.finish(f"http://localhost:8400/?error=invalid_request&error_description=AADSTS53003%3A+"
                    f"blocked+by+Conditional+Access&state={out['state']}")
     assert res["status"] == "error" and "Conditional Access" in res["text"]
+    out = _tap()
+    res = O.finish(f"http://localhost:8400/?error=server_error&error_description=see+%3Chttps%3A%2F%2F"
+                   f"example.test%7Cthis%3E+%5Bnow%5D%28x%29&state={out['state']}")
+    assert res["status"] == "error" and "<" not in res["text"] and "[" not in res["text"]
     assert ms["fake"].token_posts() == []
 
 
