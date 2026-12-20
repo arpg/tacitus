@@ -615,6 +615,28 @@ def test_update_keeps_the_quote_and_the_attachments():
     assert _parsed(fake2.updated[-1][1]).get_content_type() == "text/plain"
 
 
+def test_update_keeps_the_forwarded_messages():
+    marker = gmail_client.FORWARD_MARKER
+    block = lambda n: (f"{marker}\nFrom: Sam <sam@example.org>\nDate: Mon\nSubject: Visit {n}\n"
+                       f"To: kit@example.org\n\nOriginal text {n}.\n"
+                       "On Mon, Dec 14, 2026 at 9:00 AM Sam <sam@example.org> wrote:\n> deep quote\n")
+    forwarded = block(1) + "\n" + block(2)
+    old = "FYI below.\n\n" + forwarded
+    for text in ("Second try.", "Second try.\n\n" + forwarded):
+        fake = _ThreadingService(_original_message(), existing_draft=_existing_reply(old))
+        res = _with_fake_service(fake, lambda: gmail_client.update_draft(
+            "jo.ambrose4@example.com", "dX", [], "", text))
+        assert "error" not in res
+        out = _text_of(fake.updated[-1][1])
+        assert out.strip() == ("Second try.\n\n" + forwarded).strip(), out
+        assert out.count(marker) == 2 and out.count("wrote:") == 2
+    # the revision's own text goes above them again on a second revision
+    fake = _ThreadingService(_original_message(), existing_draft=_existing_reply(old))
+    _with_fake_service(fake, lambda: gmail_client.update_draft(
+        "jo.ambrose4@example.com", "dX", [], "", "Third.", quote=False))
+    assert _text_of(fake.updated[-1][1]) == "Third."
+
+
 def test_get_draft_reports_redirects_in_the_new_text_only():
     text = ("See https://www.google.com/url?q=https://arxiv.org/abs/2102.01295&sa=E\n\n"
             "On Tue, Sep 29, 2026 at 9:18 PM Tam wrote:\n"
