@@ -24,6 +24,8 @@ Usage:
     python3 project_store.py link-person --project field-trial --email x@example.edu --role "POC"
     python3 project_store.py link-ledger --project state-grant --ledger-id state-grant-application
     python3 project_store.py move-ledger --ledger-id <id> --project <id|none> [--quote "<owner's words>"]
+    python3 project_store.py merge --ledger-id <newer row> --into <open row> [--quote "<owner's words>"]
+    python3 project_store.py merges | unmerge --ledger-id <id>   # every merge; undo one
     python3 project_store.py placement --ledger-id <id>   # which rooms a row goes to, and why
     python3 project_store.py file-message --project survey-paper --conversation-id <id> --subject "..." [--gist "..."]
     python3 project_store.py journal --project state-grant --text "Report submitted" [--kind milestone] [--file-id N]
@@ -1681,18 +1683,89 @@ def cmd_merges(args) -> int:
         "SELECT * FROM item_merges ORDER BY merged_at DESC")])
 
 
-def cmd_unmerge(args) -> int:
-    conn = _get_db()
+# A merge someone made (merge_items): the owner's, or the assistant's on his
+# word. Its `entity` names who; `auto` is 0. Undone by unmerge, as an
+# automatic one is.
+MERGE_BY = ("owner", "assistant")
+
+
+def _merge_event(conn, ledger_id: str, kind: str, actor: str, evidence: dict) -> None:
+    try:
+        try:
+            import closure as _closure
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import closure as _closure
+        _closure.record_event(conn, ledger_id, kind, actor=actor or "cli", evidence=evidence)
+    except Exception as e:
+        print(f"NOTE: the {kind} event of {ledger_id} is not in the ledger events: {e}",
+              file=sys.stderr)
+
+
+def merge_items(conn, merged_id: str, primary_id: str, *, by: str = "", actor: str = "",
+                quote: str = "") -> dict:
+    """One item of two rows: `merged_id` (the newer chain's row) joins
+    `primary_id`, an open row, as an automatic merge does (item_merges:
+    the readers of open work show the primary for both). It records who
+    (`by`: the owner, or the assistant on his word; link_source() when
+    none is named) and writes one `merged` ledger event on the merged row,
+    so a later measurement counts it. Refused, with nothing written, for a
+    row that is not there, a row merged already, a primary that is closed
+    or merged itself, or a pair that would loop. The caller commits."""
+    by = by if by in MERGE_BY else link_source(by)
+    if not merged_id or not primary_id or merged_id == primary_id:
+        return {"ok": False, "error": "a merge names two different rows"}
+    got = {r["id"]: r for r in conn.execute(
+        "SELECT id, status FROM ledger WHERE id IN (?, ?)", (merged_id, primary_id))}
+    if merged_id not in got or primary_id not in got:
+        return {"ok": False, "error": "no such row"}
+    if got[primary_id]["status"] in ("completed", "closed"):
+        return {"ok": False, "error": f"{primary_id} is closed: merge into an open row"}
+    merges = {r["merged_id"]: r["primary_id"] for r in conn.execute(
+        "SELECT merged_id, primary_id FROM item_merges")}
+    if merged_id in merges:
+        return {"ok": False, "error": f"{merged_id} is merged already: unmerge it first"}
+    if primary_id in merges:
+        return {"ok": False, "error": f"{primary_id} is merged into another row: merge into that one"}
+    conn.execute("INSERT INTO item_merges (merged_id, primary_id, entity, merged_at, auto) "
+                 "VALUES (?,?,?,?,0)", (merged_id, primary_id, by, _now()))
+    _merge_event(conn, merged_id, "merged", actor,
+                 {"into": primary_id, "by": by, **({"quote": quote[:300]} if quote else {})})
+    return {"ok": True, "action": "merged", "ledger_id": merged_id, "into": primary_id, "by": by}
+
+
+def unmerge_item(conn, ledger_id: str, *, actor: str = "") -> dict:
+    """Undo a merge: the row stands alone again, and the veto keeps any
+    scan from making that merge again. One `unmerged` event when a merge
+    was there. The caller commits."""
+    rows = conn.execute("SELECT primary_id, entity FROM item_merges WHERE merged_id=?",
+                        (ledger_id,)).fetchall()
     # Persist the human veto: the scan must never redo a rejected merge.
-    for r in conn.execute("SELECT entity FROM item_merges WHERE merged_id=?",
-                          (args.ledger_id,)):
+    for r in rows:
         conn.execute("INSERT OR IGNORE INTO merge_vetoes (merged_id, entity, "
                      "vetoed_at) VALUES (?,?,?)",
-                     (args.ledger_id, r["entity"], _now()))
-    conn.execute("DELETE FROM item_merges WHERE merged_id=?",
-                 (args.ledger_id,))
+                     (ledger_id, r["entity"], _now()))
+    conn.execute("DELETE FROM item_merges WHERE merged_id=?", (ledger_id,))
+    if rows:
+        _merge_event(conn, ledger_id, "unmerged", actor,
+                     {"from": rows[0]["primary_id"], "entity": rows[0]["entity"]})
+    return {"ok": True, "action": "unmerged", "ledger_id": ledger_id}
+
+
+def cmd_merge(args) -> int:
+    conn = _get_db()
+    out = merge_items(conn, args.ledger_id, args.into, by=args.by or "",
+                      actor=args.actor or "cli", quote=args.quote or "")
+    if not out.get("ok"):
+        return _err(out.get("error") or "not merged")
     conn.commit()
-    return _out({"ok": True, "action": "unmerged", "ledger_id": args.ledger_id})
+    return _out(out)
+
+
+def cmd_unmerge(args) -> int:
+    conn = _get_db()
+    out = unmerge_item(conn, args.ledger_id, actor=getattr(args, "actor", "") or "cli")
+    conn.commit()
+    return _out(out)
 
 
 def cmd_loose(args) -> int:
@@ -1896,8 +1969,18 @@ def main() -> int:
     p = sub.add_parser("merges", allow_abbrev=False)
     p.set_defaults(func=cmd_merges)
 
+    p = sub.add_parser("merge", allow_abbrev=False,
+                       help="one item of two rows: the newer chain's row joins an open row")
+    p.add_argument("--ledger-id", dest="ledger_id", required=True)
+    p.add_argument("--into", required=True)
+    p.add_argument("--by", choices=MERGE_BY, help="whose call it is (default: as link sources)")
+    p.add_argument("--quote", help="the owner's words, when he asked for it")
+    p.add_argument("--actor")
+    p.set_defaults(func=cmd_merge)
+
     p = sub.add_parser("unmerge", allow_abbrev=False)
     p.add_argument("--ledger-id", dest="ledger_id", required=True)
+    p.add_argument("--actor")
     p.set_defaults(func=cmd_unmerge)
 
     args = ap.parse_args()
