@@ -89,7 +89,8 @@ function mailPart(ask) {
   if (before !== 'allowed' && !(ask && before === 'not asked yet')) return {state: before};
   const accounts = attempt(() => Mail.accounts());
   if (!accounts.ok) {
-    return {state: accounts.error.number === -1743 ? 'refused' : 'unknown', error: accounts.error};
+    const state = {'-1743': 'refused', '-1712': 'timed out'}[String(accounts.error.number)];
+    return {state: state || 'unknown', error: accounts.error};
   }
   const rows = [];
   accounts.value.forEach(acct => {

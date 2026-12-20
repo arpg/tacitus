@@ -238,7 +238,7 @@ def test_a_mac_lists_its_accounts_with_the_kind_that_reads_them(tmp_path, monkey
     assert rows[ICLOUD]["kinds"] == ["mac"] and rows[ICLOUD]["where"] == ["iCloud, in this Mac's Mail"]
     assert rows["robin.cal@gmail.com"]["kinds"] == ["gmail"]
     assert "robin.old@gmail.com" not in rows, "an account turned off in Mail is not offered"
-    assert doc["mac"] == {"read": True, "say": "", "can_ask": True}
+    assert doc["mac"] == {"read": True, "say": "", "can_ask": False}
     opts = {o["value"]: o for o in A.options(doc, "darwin")}
     assert not opts[f"mac:{ICLOUD}"]["pickable"] and "issue #520" in opts[f"mac:{ICLOUD}"]["note"]
     touched = set(json.loads(state.read_text())["touched"])
@@ -271,6 +271,17 @@ def test_mail_is_never_opened(tmp_path, monkeypatch):
                   mac_run=_node_run(state, []))
     assert "accounts" not in json.loads(state.read_text())["calls"]
     assert "Mail is not open" in doc["mac"]["say"] and "Calendars changes that" in doc["mac"]["say"]
+    assert doc["mac"]["can_ask"], "open Mail, then look again"
+
+
+def test_a_question_left_unanswered_says_so_and_the_button_stays(tmp_path, monkeypatch):
+    """What the test Mac did over SSH: macOS put its Calendars question on
+    the screen, and no answer came back within the wait."""
+    doc = {"mail": {"state": "allowed", "accounts": []}, "calendar": {"state": "not asked yet"}}
+    got = A.found(_ea(tmp_path, monkeypatch), home=_home(tmp_path), platform="darwin", ask_mac=True,
+                  mac_run=lambda opts, timeout: (0, json.dumps(doc), ""))["mac"]
+    assert got["read"] and "Calendar got no answer in time" in got["say"] and got["can_ask"]
+    assert "no answer in time" in A.mac_note({"mail": {"state": "timed out"}}, asked=True)["say"]
 
 
 def test_a_mac_that_does_not_answer_is_one_line_and_off_a_mac_nothing_runs(tmp_path, monkeypatch):

@@ -704,7 +704,7 @@ def ask_accounts(q: dict, label: str, default: list, ctx: dict) -> list:
         if offer["mac"].get("can_ask"):
             print("  To look in Mail and Calendar (macOS asks on this Mac's screen):")
             print("    python3 scripts/install/setup_accounts.py --ask-mac")
-    print(f"  {offer['more']}")
+    print(f"  Something else? Ask in {Q.accounts_source().DISCUSSIONS}.")
     shown = ", ".join(default)
     while True:
         raw = _read(f"{label}: numbers, or kind:address such as outlook:you@example.edu "

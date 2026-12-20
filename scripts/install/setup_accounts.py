@@ -469,11 +469,17 @@ def mac_note(doc: dict, asked: bool) -> dict:
                      "Privacy & Security > Automation changes that)")
     elif mail == "not asked yet" and not asked:
         parts.append("Mail's accounts were not read: macOS asks you first")
+    elif mail in ("not asked yet", "timed out"):
+        parts.append("macOS's question about Mail got no answer in time: answer it on this "
+                     "Mac's screen, then look again")
     if cal == "refused":
         parts.append("macOS refused to let setup read Calendar (System Settings > Privacy & "
                      "Security > Calendars changes that)")
     elif cal == "not asked yet" and not asked:
         parts.append("Calendar's accounts were not read: macOS asks you first")
+    elif cal == "not asked yet":
+        parts.append("macOS's question about Calendar got no answer in time: answer it on "
+                     "this Mac's screen, then look again")
     return {"read": read, "say": "; ".join(parts) + "." if parts else ""}
 
 
@@ -494,7 +500,11 @@ def found(ea_dir=None, *, home=None, platform: str | None = None, ask_mac: bool 
     if platform == "darwin":
         doc = mac_read(ask_mac, run=mac_run)
         mac_rows(rows, doc)
-        mac = {**mac_note(doc, ask_mac), "can_ask": not ask_mac}
+        # Looking again can still read something: a question never asked or
+        # never answered, or Mail opened since.
+        states = {(doc.get(k) or {}).get("state") for k in ("mail", "calendar")}
+        mac = {**mac_note(doc, ask_mac),
+               "can_ask": bool(states & {"not asked yet", "timed out", "Mail is not open"})}
     else:
         goa_rows(rows, home, xdg)
     thunderbird_rows(rows, home)
