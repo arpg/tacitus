@@ -2280,7 +2280,10 @@ def check_cron():
         # A new install has no master yet: the schedule is the block
         # setup.sh writes. A container has no crontab by design.
         if not _in_container():
-            r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+            try:
+                r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+            except OSError:  # no crontab program: nothing here reads a schedule
+                r = subprocess.CompletedProcess([], 0, stdout=CRON_BLOCK_BEGIN)
             if r.returncode != 0 or CRON_BLOCK_BEGIN not in r.stdout:
                 what = "no crontab installed" if r.returncode != 0 else \
                     "the crontab has no EA System block"

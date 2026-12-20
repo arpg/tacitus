@@ -1338,6 +1338,10 @@ def test_create_forward_puts_the_comment_above_the_thread_and_sets_recipients():
     assert seen["body"]["toRecipients"] == [{"emailAddress": {"address": "x@example.edu"}}]
     assert seen["body"]["ccRecipients"] == [{"emailAddress": {"address": "y@example.edu"}}]
 
+def test_preprocess_installs_the_plain_error_hook_before_its_mail_client_is_built():
+    src = (Path(gc.__file__).parent / "preprocess.py").read_text()
+    assert src.index("plain_errors.install()") < src.index("\ngraph = accounts.mail()\n")
+
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
@@ -1354,8 +1358,3 @@ if __name__ == "__main__":
             failed += 1
     print(f"\n  {passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
-
-
-def test_preprocess_installs_the_plain_error_hook_before_its_mail_client_is_built():
-    src = (Path(gc.__file__).parent / "preprocess.py").read_text()
-    assert src.index("plain_errors.install()") < src.index("\ngraph = accounts.mail()\n")
