@@ -20,6 +20,11 @@ export EA_GRAPH_LANE=background
 
 EA_DIR="${EA_DIR:-$HOME/.ea}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Every sudo below is a hop to the assistant's account, which cannot read the
+# person's checkout: started there, its shell prints getcwd errors on a Mac and
+# a Python stops at its first import. The hops start from / instead; every path
+# they carry is absolute.
+sudo() { ( cd / && command sudo "$@" ); }
 # Resolve the owner's own symlinks (~/.ea points into ea-bot's home), so the
 # paths handed to ea-bot are ones it can reach. Resolution stops at the
 # first name ea-bot controls, so ea-bot cannot re-point EA_DIR elsewhere.

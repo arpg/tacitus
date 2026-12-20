@@ -117,13 +117,14 @@ into the invoking user's home and must never meet a live install.
 `ea-doctor.py --expect-missing NAME,NAME,...` exits 0 when every FAIL
 starts with one of the names. A name that matches no FAIL is reported
 (`expected_missing_unmatched` in `--json`, "did not fail" in the text)
-and changes nothing. The smoke names these three:
+and changes nothing. The smoke names these four:
 
 | Check name | Why it cannot pass with no accounts | Mode |
 |---|---|---|
 | `ea-bot: Claude login` | ea-bot has run no `/login`; `.claude/.credentials.json` and the settings token are both absent | every mode |
 | `auth: msal_token_cache.json` | no Graph sign-in has happened, so the token cache does not exist | every mode |
 | `EA-Managed calendar` | `scheduling-preferences.json` names no `ea_managed_calendar.calendar_id` | a FAIL on `assistant` and `collaborator`; a WARN on `reviewer`, where naming it is harmless |
+| `crontab` | the smoke runs setup without `--install-cron`, and no root step has installed the schedule | every mode (the root step, or `setup.sh --install-cron`, fills it) |
 
 A prefix stands for a family: `config:` covers every `config: <file>`
 check. Other names the doctor can print on a bare machine, for an

@@ -1952,7 +1952,17 @@ The install is the same on a Mac; these are the differences.
   Homebrew interpreter (`/opt/homebrew/bin/python3`, or
   `/usr/local/bin/python3` on Intel) for every owner-side step and for
   the overlay render as ea-bot. `ortools` has no wheel for the newest
-  CPython yet, so the venv is 3.14 at most.
+  CPython yet, so the interpreter is 3.14 at most (install.sh installs
+  `python@3.12` when the Homebrew one is newer).
+- **Python packages**: a Mac install has no venv. `install.sh` and
+  `scripts/install/setup.sh` run `pip install --break-system-packages -r
+  requirements.txt` (Homebrew's Python is marked externally managed, so pip
+  needs that flag), and the packages go into Homebrew's own
+  `site-packages`, for example `/opt/homebrew/lib/python3.12/site-packages`.
+  A `brew upgrade` of that Python to a new minor version starts a new, empty
+  `site-packages`; run `./install.sh` again and it installs the packages
+  there. pip runs with `--no-warn-script-location`, so the "not on PATH"
+  warnings about its scripts do not show: nothing here runs them by name.
 - **ea-bot's Claude Code** is its own native install at
   `/Users/ea-bot/.local/bin/claude`; ea-bot has no keychain, so its login
   is a `CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`

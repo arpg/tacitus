@@ -137,6 +137,30 @@ def tool_guard_dir() -> str:
     atexit.register(shutil.rmtree, d, True)
     _GUARD_DIR[:] = [d]
     return d
+_PY_DIR: list = []
+
+
+def python_shim_dir() -> str:
+    """A directory whose `python3` runs this wall's own interpreter, put on
+    every file's PATH: the shell scripts a test runs call a bare `python3`,
+    which on a Mac is Apple's 3.9 unless something puts another first (CI's
+    setup-python does; a contributor's shell may not). A wrapper script, not
+    a link, so a virtual environment's interpreter keeps its packages. Made
+    once per process, removed when it exits."""
+    if _PY_DIR and os.path.isdir(_PY_DIR[0]):
+        return _PY_DIR[0]
+    import atexit
+    d = tempfile.mkdtemp(prefix="wall-python-")
+    _mark(d)
+    entry = os.path.join(d, "python3")
+    with open(entry, "w") as f:
+        f.write(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    os.chmod(entry, 0o755)
+    atexit.register(shutil.rmtree, d, True)
+    _PY_DIR[:] = [d]
+    return d
+
+
 # The one test file that reads live data on purpose, and the one file it
 # reads (its TERMS_FILE), in the real owner-private dir: the owner's own term
 # list, which lives only on his machine, read to check that no tracked file
@@ -282,8 +306,9 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     paths.insert(0, str(LIVE_HOOK))
     env["PYTHONPATH"] = os.pathsep.join(paths)
     guard = tool_guard_dir()
-    rest = [p for p in (env.get("PATH") or os.defpath).split(os.pathsep) if p and p != guard]
-    env.update(PATH=os.pathsep.join([guard] + rest), WALL_TOOL_GUARD=guard)
+    shim = python_shim_dir()
+    rest = [p for p in (env.get("PATH") or os.defpath).split(os.pathsep) if p and p not in (guard, shim)]
+    env.update(PATH=os.pathsep.join([guard, shim] + rest), WALL_TOOL_GUARD=guard)
     env.setdefault("WALL_LIVE_LOG", os.path.join(tmp, "live-paths"))
     env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_BOT_HOME=bot,
                EA_CLAUDE_PROBE="off")
@@ -551,6 +576,7 @@ def _run(argv: list, opts: dict) -> int:
         except OSError:
             pass
     env = _test_env()
+    print(f"  python3 on every file's PATH is this interpreter: {sys.executable}", flush=True)
     shift = opts["shift"] or (env.get("WALL_CLOCK_SHIFT") or "").strip()
     if shift:
         try:

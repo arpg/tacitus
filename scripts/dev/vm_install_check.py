@@ -192,7 +192,7 @@ TARGETS = {
 # "Expected misses"), after the root step and before it.
 EXPECTED_MISSING = "ea-bot: Claude login,auth: msal_token_cache.json,EA-Managed calendar"
 EXPECTED_MISSING_BEFORE_ROOT = (EXPECTED_MISSING + ",owner trust: chat settings,service:,ea-bot user,"
-                                "owner in group ea,ea-bot:,dir: ~/.ea")
+                                "owner in group ea,ea-bot:,dir: ~/.ea,crontab")
 # The root steps only a person can finish (deploy/apply-host*.sh unit names).
 PERSON_UNITS = {"bot-login": "ea-bot's Claude login: open the link the root step prints, approve with "
                              "a Claude account, paste the code back, then paste the token "
@@ -733,7 +733,7 @@ def step_webchat(run, step):
 
 # Where a briefing on an install with no accounts stops, by what it prints.
 BRIEFING_STOPS = [
-    (re.compile(r"no refresh token available|No Graph sign-in|msal_token_cache"), OUTLOOK_SIGN_IN),
+    (re.compile(r"no refresh token available|No Outlook sign-in yet|No Graph sign-in|msal_token_cache"), OUTLOOK_SIGN_IN),
     (re.compile(r"Not logged in|not logged in", re.I), PERSON_UNITS["bot-login"]),
 ]
 

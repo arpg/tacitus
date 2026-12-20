@@ -366,7 +366,10 @@ where() {
     [ "$KIND" = owner ] || [ "$KIND" = shared ]
 }
 
-as_bot() { sudo -n -u "$EA_BOT_USER" "$@"; }
+# Every path given to as_bot is absolute (where() resolves it). The hop runs
+# from /, since the assistant's account cannot read the caller's directory
+# and a shell or Python started there fails (getcwd on a Mac).
+as_bot() { ( cd / && sudo -n -u "$EA_BOT_USER" "$@" ); }
 
 do_read() {
     where check "$1" || return 1

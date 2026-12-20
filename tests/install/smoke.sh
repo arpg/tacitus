@@ -37,7 +37,7 @@ ANSWERS="${EA_SMOKE_ANSWERS:-$REPO/tests/install/answers-reviewer.json}"
 # The three misses an install with no accounts has: ea-bot's Claude login,
 # the Graph token, the EA-Managed calendar (a WARN on the reviewer mode,
 # where naming it is harmless).
-EXPECT="${EA_SMOKE_EXPECT_MISSING:-ea-bot: Claude login,auth: msal_token_cache.json,EA-Managed calendar}"
+EXPECT="${EA_SMOKE_EXPECT_MISSING:-ea-bot: Claude login,auth: msal_token_cache.json,EA-Managed calendar,crontab}"
 ME="$(id -un)"
 OS="$(uname -s)"
 

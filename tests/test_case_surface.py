@@ -915,3 +915,29 @@ def test_a_plugin_kind_gets_its_words_from_its_declaration(monkeypatch):
     assert C.line(c, TODAY) == "Grant check for Finance Desk: 0 of 2 checked. Next due Sat Nov 28: 2 items."
     assert C.decision_spec(dict(c, decision=""), TODAY)["title"] == ":memo: *A grant check request.* Will you check it?"
     assert "grant_check" in C.other_kinds()
+
+
+def _stores_raising(monkeypatch, message):
+    import sqlite3
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError(message)
+    monkeypatch.setattr(C, "_cases", lambda: types.SimpleNamespace(cases=boom, questions=boom))
+    monkeypatch.setattr(L, "_letters", lambda: types.SimpleNamespace(cases=boom))
+    monkeypatch.setattr(C, "_connect", lambda: types.SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(C, "by_name", lambda conn: __import__("contextlib").nullcontext())
+
+
+def test_a_store_whose_tables_are_not_made_yet_reads_as_empty_with_no_warning(monkeypatch, capsys):
+    _stores_raising(monkeypatch, "no such table: cases")
+    errors = []
+    assert C.load_cases(errors=errors) == [] and errors == []
+    assert C.part_questions() == []
+    assert "could not be read" not in capsys.readouterr().err
+
+
+def test_a_store_that_fails_for_another_reason_keeps_its_warning(monkeypatch, capsys):
+    _stores_raising(monkeypatch, "database disk image is malformed")
+    errors = []
+    assert C.load_cases(errors=errors) == []
+    assert errors and "could not be read" in capsys.readouterr().err
