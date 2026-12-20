@@ -419,12 +419,11 @@ def select(changed: list, graph: Graph | None = None, root: Path = ROOT, cover=N
         if cover is not None and not rel.endswith(".py"):
             read = cover.reads(rel)
             if read is not None:
-                # the map saw which test files opened this one; a test file that names it,
-                # or one that walks its folder, still counts, and so does the import rule
-                # for a test file the map cannot vouch for
-                walk = g.walkers_of(rel)
+                # the map saw which test files opened this one (a listing of its folder
+                # changes only when a file comes or goes, and that has no map entry); a
+                # test file that names it still counts, and so does the import rule for
+                # a test file the map cannot vouch for
                 tests = {t for t in read if t in universe} | (text_seeds & set(universe)) \
-                    | {t for t in g.reaches(walk) | walk if t in universe} \
                     | {t for t in reach if t in universe and cover.untrusted(t)}
                 by_rule.setdefault(rel, set()).update(tests)
                 map_hits[rel] = (len(tests), len({t for t in reach if t in universe}))

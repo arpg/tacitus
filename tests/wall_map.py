@@ -41,6 +41,8 @@ STALE_COMMITS = 100
 _SPAWN = re.compile(r"subprocess|Popen|os\.system|os\.exec|check_output")
 _ENV_ARG = re.compile(r"\benv\s*=")
 _COPY_TREE = re.compile(r"copytree")
+_PYTHON = re.compile(r"sys\.executable|[\"']python3?[\"']")
+_PYTHON_PRODUCT = re.compile(r"sys\.executable")
 
 
 def _git(root: Path, *args: str, text: bool = True):
@@ -128,9 +130,10 @@ def _pure(node, bound) -> bool:
     comprehensions and a short list of side-effect-free calls: one that is
     safe to evaluate and that the evaluation then shows will not fail when
     the module loads."""
+    local = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     for n in ast.walk(node):
         if isinstance(n, ast.Name):
-            if n.id not in bound and n.id not in _PURE_CALLS:
+            if n.id not in bound and n.id not in _PURE_CALLS and n.id not in local:
                 return False
         elif isinstance(n, ast.Call):
             f = n.func
@@ -221,13 +224,22 @@ def _safe_stmt(node, future, bound=frozenset()) -> bool:
     return False
 
 
+def _targets(node):
+    """The simple names an assignment statement binds, or None."""
+    if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+        return [t.id for t in node.targets]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+        return [node.target.id]
+    return None
+
+
 def _key(node):
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return ("def", node.name)
     if isinstance(node, ast.ClassDef):
         return ("class", node.name)
-    if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
-        return ("set", tuple(t.id for t in node.targets))
+    if _targets(node):
+        return ("set", tuple(_targets(node)))
     return ("other", ast.dump(node))
 
 
@@ -263,10 +275,10 @@ class Shape:
             doc = isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
             bound = frozenset(self.bound_before[idx])
             pure = False
-            if isinstance(n, ast.Assign) and all(isinstance(t, ast.Name) for t in n.targets) and _evaluates(n.value, ns):
+            if _targets(n) and _evaluates(n.value, ns):
                 pure = True
-                for t in n.targets:
-                    ns[t.id] = ns[""]
+                for t in _targets(n):
+                    ns[t] = ns[""]
                 self.pure.add(idx)
             self.stmts.append((first, n.end_lineno, _key(n), pure or _safe_stmt(n, future, bound) or (doc and not uses_doc)))
             if doc and not uses_doc:
@@ -357,7 +369,7 @@ class Shape:
             if not new_side:
                 return {node.name, ("ref", node.name)}  # removed: readers of the name
             return {MODULE}
-        if isinstance(node, ast.Assign) and key[0] == "set" and all(isinstance(t, ast.Name) for t in node.targets):
+        if key[0] == "set":
             if new_side and i not in self.pure and not _plain(node.value):
                 return {MODULE}
             return {("ref", n) for n in key[1]}
@@ -367,13 +379,18 @@ class Shape:
 # ---------------------------------------------------------------- recording
 
 def opaque_files(graph) -> set:
-    """The repo files whose child processes may run with an environment that
-    carries no coverage hook, or in a copy of the tree: a file that spawns
-    with an `env=` argument and never names os.environ, or copies a tree."""
+    """The repo files whose child processes may run Python with an
+    environment that carries no coverage hook, or in a copy of the tree: a
+    file that spawns with an `env=` argument, never names os.environ and
+    runs Python (`sys.executable`, or `python` in a test), or copies a tree."""
     out = set()
     for rel, f in graph.facts.items():
         t = f.text
-        if (_SPAWN.search(t) and _ENV_ARG.search(t) and "os.environ" not in t) or _COPY_TREE.search(t):
+        if rel.startswith("tests/live_paths/") or rel in ("tests/wall_map.py", "tests/wall_select.py"):
+            continue  # the hook that watches children and the tools that choose files start none
+        py = _PYTHON if rel.startswith(("tests/", "botcore/tests/")) else _PYTHON_PRODUCT
+        if (_SPAWN.search(t) and _ENV_ARG.search(t) and "os.environ" not in t and py.search(t)) \
+                or _COPY_TREE.search(t):
             out.add(rel)
     return out
 
@@ -455,11 +472,13 @@ def build(cov_dir: Path, root: Path = ROOT) -> dict:
         chunks_out[rel] = {n: sorted(v) for n, v in sorted(ck.items())}
     opened = {k.replace("@", "/"): v for k, v in test_open_files(cov_dir, root).items()}
     tracked = _git(root, "ls-files", "-z").stdout.split("\0")
-    others = sorted(f for f in tracked if f and not f.endswith(".py") and (root / f).is_file())
+    others = sorted(f for f in tracked if f and (root / f).is_file()
+                    and (not f.endswith(".py") or f not in chunks_out))
     reads: dict = {}
     for t, files in opened.items():
         for rel in files:
-            reads.setdefault(rel, []).append(index[t])
+            if not rel.endswith(".py"):
+                reads.setdefault(rel, []).append(index[t])
     blobs = blob_ids(root, set(chunks_out) | set(tests) | set(others))
     head = _git(root, "rev-parse", "HEAD").stdout.strip()
     return {
@@ -595,6 +614,12 @@ class Cover:
         """(the test files that executed what this change touches in `rel`,
         the top-level names whose readers in other files must be found), or
         None when the map cannot say (the import rule then decides)."""
+        if rel.endswith(".py") and rel not in self.files:
+            # a Python file no test file ran, as the map saw it
+            known = self.data.get("others", {}).get(rel)
+            if known is not None and (self.assume_fresh or self.blobs.get(rel, "")[:12] == known):
+                return set(), set()
+            return None
         if not self.usable(rel):
             return None
         chunks = self.files[rel]["chunks"]
@@ -646,8 +671,11 @@ class Cover:
         """The test files that opened the non-Python file `rel`, when the
         map saw this very content (None when it did not: new, or changed
         since); `assume_fresh` trusts a file the map lists."""
-        if rel in self.files:  # Python the map saw run: the tests that also read it as text
-            return {self.tests[i] for i in self.data.get("reads", {}).get(rel, ())}
+        if rel in self.files:
+            # Python the map saw run: how a test file reads its text is a static question
+            # (a string that names it, a folder walk), and every test file reads source
+            # through the same helpers, so the logs say nothing here
+            return set()
         known = self.data.get("others", {}).get(rel)
         if known is None:
             return None

@@ -1,6 +1,6 @@
 """Coverage plugin for `run_wall.py --record-map`: besides the lines each
 process executes, it records the repo files that process opens (a doc, a
-JSON file, a Python file read as text, not imported), one line per path in
+JSON file, a data file of any kind), one line per path in
 $WALL_OPEN_LOG.<pid>, so the map can say which test files read a file that
 is not Python. Coverage loads it in every measured process, the children a
 test starts included (the rcfile names it in `plugins`)."""
@@ -21,9 +21,7 @@ def _on_event(event, args):
         path = os.fsdecode(path)
     if not isinstance(path, str) or not path.startswith(_ROOT) or path in _SEEN:
         return
-    # an import opens its source "rb"; a Python file opened any other way is read as text
-    if path.endswith(".pyc") or "/.git/" in path or "/__pycache__/" in path or (
-            path.endswith(".py") and (len(args) < 2 or args[1] == "rb")):
+    if path.endswith((".py", ".pyc")) or "/.git/" in path or "/__pycache__/" in path:
         return
     _SEEN.add(path)
     _BUSY[0] = True
