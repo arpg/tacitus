@@ -1024,28 +1024,24 @@ _SETUP_SECTION = "docs/SETUP.md 'Microsoft Graph app registration'"
 
 class SignInNeeded(RuntimeError):
     """No Outlook sign-in exists on this machine yet. The message is one
-    plain line for a person; plain_sign_in_errors() prints it with no
-    traceback."""
+    plain line for a person (plain_errors.py prints it with no traceback)."""
+    plain_line = True
 
 
 class SignInRefused(RuntimeError):
     """Microsoft refused a sign-in. The message is Microsoft's own one-line
-    description and the setup section; plain_sign_in_errors() prints it
-    with no traceback."""
+    description and the setup section (plain_errors.py)."""
+    plain_line = True
 
 
 def plain_sign_in_errors() -> None:
     """Make an uncaught SignInNeeded or SignInRefused end the process with its
     one line and exit status 1; every other error keeps its traceback."""
-    previous = sys.excepthook
-
-    def hook(kind, value, tb):
-        if issubclass(kind, (SignInNeeded, SignInRefused)):
-            print(value, file=sys.stderr)
-            raise SystemExit(1)
-        previous(kind, value, tb)
-
-    sys.excepthook = hook
+    try:
+        import plain_errors
+    except ModuleNotFoundError:
+        from preprocessor import plain_errors
+    plain_errors.install()
 
 
 def authenticate() -> str:

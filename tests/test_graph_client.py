@@ -1358,4 +1358,4 @@ if __name__ == "__main__":
 
 def test_preprocess_installs_the_plain_error_hook_before_its_mail_client_is_built():
     src = (Path(gc.__file__).parent / "preprocess.py").read_text()
-    assert src.index("plain_sign_in_errors()") < src.index("graph = accounts.mail()")
+    assert src.index("plain_errors.install()") < src.index("\ngraph = accounts.mail()\n")

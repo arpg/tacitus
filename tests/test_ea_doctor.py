@@ -366,23 +366,6 @@ def test_the_login_check_reads_the_cli_s_own_answer():
     assert mod._login_state("") is None
     assert mod._login_state('{"loggedIn": "yes"}') is None
 
-
-if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
-
-
 def _cron_rows(crontab_out, rc=0, master=False, container=False):
     """The rows check_cron() records for a fake `crontab -l` and a home with or
     without a crontab.master."""
@@ -463,3 +446,19 @@ def test_the_mac_user_step_closes_the_home_and_verifies_its_mode():
     text = (REPO / "scripts/install/setup-ea-user-macos.sh").read_text()
     assert 'chmod 750 "$EA_BOT_HOME"' in text
     assert "ea-bot home mode (750 expected)" in text
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    passed = failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f"  ✅ {t.__name__}")
+            passed += 1
+        except Exception as e:
+            print(f"  ❌ {t.__name__}: {e}")
+            traceback.print_exc()
+            failed += 1
+    print(f"\n  {passed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)

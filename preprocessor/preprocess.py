@@ -29,15 +29,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 # The mail and calendar clients of the configured backend (accounts.py):
 # graph_client itself for the graph backend, imported here as before.
-import accounts
 if __name__ == "__main__":
     # The mail client signs in as it is built, so an install with no Outlook
-    # sign-in yet stops on the next line: one plain line, not a traceback.
-    try:
-        import graph_client as _graph_client
-        _graph_client.plain_sign_in_errors()
-    except Exception:  # a backend with no Graph client has no such error
-        pass
+    # sign-in yet stops at graph = accounts.mail(): one plain line, not a
+    # traceback.
+    import plain_errors
+    plain_errors.install()
+import accounts
 graph = accounts.mail()
 calendar_client = accounts.calendar()
 import institution as _institution
