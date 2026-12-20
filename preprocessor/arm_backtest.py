@@ -243,6 +243,14 @@ def _lane_env(i: int, variant: str = "") -> list[str]:
     return [f"{k}={v}" for k, v in env.items()]
 
 
+def _key_args(i: int, variant: str = "") -> list[str]:
+    """The claude arguments that sign the lane in to the gateway: an
+    apiKeyHelper over the resident's copy of the token, no value in them."""
+    import tool_gateway
+    return _claude_cli.key_helper_args(
+        {_claude_cli.KEY_FILE_ENV: str(tool_gateway.key_copy_path())})
+
+
 def _work_record(stream, prompt: str, *, variant: str, rc, seconds: float) -> None:
     """The arm's turn for the work record (item_work.turn_capture): an
     evaluation on the on-prem model through the gateway, its prompt and its
@@ -273,6 +281,7 @@ def run_arm(prompt: str, i: int, *, runner=None, timeout: float = TURN_TIMEOUT_S
             "--tools", "Bash,Read,Write", "--bare", "--allowedTools", allowed_tools(),
             "--disallowedTools", disallowed_tools(),
             "--mcp-config", '{"mcpServers":{}}', "--strict-mcp-config", "--no-session-persistence"]
+    args += _key_args(i, variant)
     cmd = (["sudo", "-n", "-u", "ea-bot", "env"] + _lane_env(i, variant)
            + [f"{k}={v}" for k, v in _claude_cli.no_connector_env(args).items()]
            + [CLAUDE_BIN] + _claude_cli.apply(args, claude_bin=CLAUDE_BIN, as_ea_bot=True))

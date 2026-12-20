@@ -112,6 +112,16 @@ def _stage_publish_in(m, ea_dir: Path) -> None:
         m.EA_DIR = keep
 
 
+def _gateway_key(m, p: Path) -> None:
+    """tool_gateway's copy of its token in the resident's state."""
+    keep = m.key_copy_path
+    m.key_copy_path = lambda: p
+    try:
+        assert m.sync_key_copy("made-up-token")
+    finally:
+        m.key_copy_path = keep
+
+
 def _closure_mirror(m, p: Path) -> None:
     """closure_policy's refresh of the resident's copy after an owner's
     write (the owner's file is in the sandbox's private dir)."""
@@ -166,6 +176,7 @@ def _plugin_release() -> Path:
 WRITERS = [
     # resident_io: appends
     W("item_feedback", lambda m, p: m._append({"k": 1}), attr="FEEDBACK_LOG"),
+    W("tool_gateway", lambda m, p: _gateway_key(m, p), name="state/tool-gateway.key"),
     W("web_browser", lambda m, p: m.save_screenshot(p, b"test screenshot"), name="state/browser/preview.png"),
     W("web_browser", lambda m, p: m.stage_plan(p, {"url": "https://forms.example"}), name="state/pending-browser.json"),
     W("open_claims_audit", lambda m, p: m._append({"k": 1}), attr="AUDIT_LOG"),

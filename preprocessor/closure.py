@@ -552,11 +552,67 @@ def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
     if not done["changed"]:
         return []
     closed = [row["id"]]
+    propose_merged_rows(conn, row["id"], actor=actor)
     if sweep if sweep is not None else signal in SWEEP_SIGNALS:
         closed += _sweep_siblings(conn, row, note=note, actor=actor,
                                   evidence_ts=evidence_ts or now, now=now,
                                   quiet=tier_ == QUIET)
     return closed
+
+
+# A row merged into another (project_store's item_merges) is a view behind
+# its primary while the primary is open. When the primary closes, each open
+# row merged into it is proposed for a close with it: a card the owner
+# decides like any other, and "Not done" vetoes this signal for that row.
+MERGED_WITH_PRIMARY = "closed_with_primary"
+
+
+def propose_merged_rows(conn, primary_id: str, *, actor: str) -> list[str]:
+    """Propose a close for every open row merged into `primary_id`, which
+    has just closed. The row stays open until the owner agrees. Returns the
+    ids proposed; never raises (the primary's close stands whatever this
+    finds)."""
+    try:
+        ids = [r[0] for r in conn.execute(
+            "SELECT m.merged_id FROM item_merges m JOIN ledger l ON l.id = m.merged_id "
+            "WHERE m.primary_id = ? AND l.status IN ('open', 'snoozed', 'follow_up')",
+            (primary_id,)).fetchall()]
+    except sqlite3.Error:
+        return []
+    out = []
+    for mid in ids:
+        try:
+            res = propose(conn, mid, signal=MERGED_WITH_PRIMARY, actor=actor,
+                          note=f"closed with {primary_id}, the row it joined",
+                          evidence={"with": primary_id})
+        except Exception:
+            continue
+        if res.get("action") == "proposed":
+            out.append(mid)
+    return out
+
+
+def withdraw_merged_proposal(conn, ledger_id: str) -> bool:
+    """An unmerge ends the proposal the primary's close made for the row:
+    the row has no primary to close with. A proposal that carries other
+    signals keeps them. True when one was dropped."""
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM ledger WHERE id = ?", (ledger_id,)).fetchone()
+    if row is None:
+        return False
+    meta = _meta(row)
+    prop = meta.get("close_proposal")
+    if not isinstance(prop, dict) or MERGED_WITH_PRIMARY not in (prop.get("signals") or []):
+        return False
+    rest = [x for x in prop.get("signals") or [] if x != MERGED_WITH_PRIMARY]
+    if rest:
+        prop["signals"] = rest
+        if prop.get("signal") == MERGED_WITH_PRIMARY:
+            prop["signal"] = rest[-1]
+    else:
+        meta.pop("close_proposal")
+    _write_meta(conn, row["id"], meta, row)
+    return True
 
 
 def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,

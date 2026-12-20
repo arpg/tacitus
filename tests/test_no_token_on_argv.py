@@ -122,6 +122,102 @@ def test_a_chat_turn(built, monkeypatch):
     _assert_clean([cmd], "a chat turn")
 
 
+GATEWAY_TOKEN = "gw-made-up-" + "Tok3n-" * 6
+GRAPH_SECRET = "graph-made-up-" + "S3cret-" * 5
+
+
+def _clean_of(cmds: list[list[str]], values: list[str], what: str) -> None:
+    assert cmds, f"{what}: no command was built"
+    for cmd in cmds:
+        for a in cmd:
+            for v in values:
+                assert v not in a, f"{what}: a secret value on the command line"
+
+
+def _chat_module(monkeypatch):
+    import bot_source
+    bot_source.bind_private_state()
+    from preprocessor.chatbot import claude_run
+    for k, v in {"CLAUDE_BIN": "/x/claude", "EA_BOT_HOME": Path("/home/bot"),
+                 "EA_DIR": Path("/home/bot/.ea"), "EA_BOT_SCRIPT_DIR": Path("/home/bot/ea-system"),
+                 "EA_BOT_USER": "ea-bot", "SCRIPT_DIR": ROOT}.items():
+        monkeypatch.setattr(claude_run, k, v)
+    return claude_run
+
+
+@pytest.fixture()
+def gateway(monkeypatch):
+    """The tool gateway with a made-up token and no write to a resident's
+    tree; `copies` lists what would have been written there."""
+    import tool_gateway
+    copies: list[tuple[str, str]] = []
+    monkeypatch.setattr(tool_gateway, "token", lambda create=True: GATEWAY_TOKEN)
+
+    class _Rio:
+        @staticmethod
+        def read_text(path):
+            return None
+
+        @staticmethod
+        def replace_text(path, text, mode=0o664):
+            copies.append((str(path), text, mode))
+            return True
+    import resident_io
+    from preprocessor import resident_io as resident_io_pkg
+    for mod in (resident_io, resident_io_pkg):
+        monkeypatch.setattr(mod, "read_text", _Rio.read_text)
+        monkeypatch.setattr(mod, "replace_text", _Rio.replace_text)
+    return copies
+
+
+def test_an_arm_turn_signs_in_through_a_key_file_not_a_value(monkeypatch, gateway):
+    import tool_gateway
+    claude_run = _chat_module(monkeypatch)
+    env = tool_gateway.lane_env(variant_name="slim")
+    assert "ANTHROPIC_AUTH_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
+    assert gateway and gateway[0][1].strip() == GATEWAY_TOKEN and gateway[0][2] == 0o600
+    cmd = claude_run._sudo_claude_cmd(["-p", "--model", "qwen+slim", "--bare"], run_id="r-1", extra_env=env)
+    _clean_of([cmd], [GATEWAY_TOKEN], "an arm turn")
+    settings = json.loads(cmd[cmd.index("--settings") + 1])
+    assert settings["apiKeyHelper"].startswith("cat ") and "tool-gateway.key" in settings["apiKeyHelper"]
+    assert "ANTHROPIC_BASE_URL=http://127.0.0.1:3070" in cmd
+
+
+def test_an_arm_backtest_turn_signs_in_through_a_key_file_not_a_value(monkeypatch, gateway):
+    import arm_backtest as ab
+    seen = []
+
+    def runner(cmd, prompt):
+        seen.append([str(c) for c in cmd])
+        return 0, "", ""
+    ab.run_arm("prompt", 1, runner=runner)
+    _clean_of(seen, [GATEWAY_TOKEN], "an arm backtest turn")
+    assert "--settings" in seen[0] and gateway
+
+
+def test_a_legacy_posture_chat_turn_names_the_graph_secret_file_not_the_value(monkeypatch, gateway):
+    claude_run = _chat_module(monkeypatch)
+    monkeypatch.setenv("GRAPH_CLIENT_SECRET", GRAPH_SECRET)
+    monkeypatch.setattr(claude_run, "_mediation_enabled", lambda: False)
+    cmd = claude_run._sudo_claude_cmd(["-p", "--model", "haiku"], run_id="r-1")
+    _clean_of([cmd], [GRAPH_SECRET, "GRAPH_CLIENT_SECRET="], "a legacy-posture chat turn")
+    assert any(a.startswith("GRAPH_CLIENT_SECRET_FILE=") for a in cmd)
+    assert gateway and gateway[0][1].strip() == GRAPH_SECRET and gateway[0][2] == 0o600
+
+
+def test_the_resident_reads_the_graph_secret_from_its_file_and_an_owner_process_does_not(
+        monkeypatch, tmp_path):
+    import graph_client
+    f = tmp_path / "secret"
+    f.write_text(GRAPH_SECRET + "\n")
+    monkeypatch.delenv("GRAPH_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("GRAPH_CLIENT_SECRET_FILE", str(f))
+    monkeypatch.setattr(graph_client._owner_trust, "is_owner_process", lambda: False)
+    assert graph_client._client_secret() == GRAPH_SECRET
+    monkeypatch.setattr(graph_client._owner_trust, "is_owner_process", lambda: True)
+    assert graph_client._client_secret() == ""
+
+
 def test_an_antigravity_turn_and_the_clis_help_probe(built):
     import antigravity_turn
     import claude_cli
