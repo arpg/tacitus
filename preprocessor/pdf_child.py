@@ -164,7 +164,7 @@ def _unframe(out: bytes):
     if not (isinstance(status, str) and isinstance(size, int) and isinstance(confined, str)):
         return None
     if not (status in ("ok", "empty", "no_extractor")
-            or (status.startswith("failed: ") and len(status) <= 400)):
+            or (status.startswith("failed: ") and len(status) <= 400 and status.isprintable())):
         return None
     if not _CONFINED.fullmatch(confined) or size != len(body) or size > MAX_TEXT_BYTES:
         return None
@@ -410,7 +410,8 @@ def child(max_pages: int) -> int:
         raw = raw[:MAX_TEXT_BYTES].decode("utf-8", "ignore").encode("utf-8")
     if status == pdf_utils.OK and not raw.strip():
         status = pdf_utils.EMPTY
-    head = json.dumps({"status": str(status)[:400], "bytes": len(raw), "confined": confined})
+    status = "".join(c if c.isprintable() else "?" for c in str(status))[:400]
+    head = json.dumps({"status": status, "bytes": len(raw), "confined": confined})
     sys.stdout.buffer.write(FRAME + head.encode("ascii") + b"\n" + raw)
     sys.stdout.buffer.flush()
     return 0

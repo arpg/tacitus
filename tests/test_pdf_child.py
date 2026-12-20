@@ -179,6 +179,7 @@ def _frame(meta: dict, body: bytes) -> bytes:
     (0, _frame({"status": "ok", "bytes": 2, "confined": "x", "more": 1}, b"hi")),  # a field more
     (0, _frame({"status": "ok", "bytes": 2, "confined": "x y"}, b"hi")),        # a word it may not say
     (0, _frame({"status": "done", "bytes": 2, "confined": "x"}, b"hi")),        # a status pdf_utils never gives
+    (0, _frame({"status": "failed: a\nb", "bytes": 0, "confined": "x"}, b"")),   # a reason with a line break
     (0, _frame({"status": "ok", "bytes": 0, "confined": "x"}, b"")),            # ok with no text
     (0, _frame({"status": "empty", "bytes": 2, "confined": "x"}, b"hi")),       # empty with text
     (0, _frame({"status": "ok", "bytes": 2, "confined": "x"}, b"\xff\xfe")),    # not UTF-8
