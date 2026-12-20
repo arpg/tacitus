@@ -1012,7 +1012,10 @@ def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
     closes a row whose declared deliverable is the event (closes_on event)
     and proposes any other for the owner to confirm (closure.tier). A row
     only the staged file names (`named`, the resident's word) is proposed,
-    never closed. A row no longer open is left alone. With `announced`, the
+    unless the Create card showed it on a "Closes:" line (`closes`, read by
+    the owner at card time; item_drafts.closing_rows), which the press
+    approved: then it goes to the policy like a bound row. A row no longer
+    open is left alone. With `announced`, the
     closed rows are listed there for the card's one status line
     (_with_closed)."""
     import subprocess as sp
@@ -1023,6 +1026,9 @@ def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
     try:
         bound = parse_ledger_ids((rows or {}).get("bound") or ())
         named = [lid for lid in parse_ledger_ids((rows or {}).get("named") or ()) if lid not in bound]
+        # Only a named row the card showed closes; the card's list is part of
+        # what the owner pressed, so a row added since is not in it.
+        shown = set(parse_ledger_ids((rows or {}).get("closes") or ())) & set(named)
         for lid in bound + named:
             got = sp.run(["python3", ledger_py, "get", "--id", lid],
                          capture_output=True, text=True, timeout=10, cwd=str(SCRIPT_DIR))
@@ -1034,7 +1040,7 @@ def _close_ledger_for_event(channel: str, thread_ts: str, rows: dict, *,
             if entry.get("id") != lid or entry.get("status") not in _LEDGER_OPEN_STATUSES:
                 log.info(f"Invite created: ledger row {lid} is not open, left as it is")
                 continue
-            if lid in bound:
+            if lid in bound or lid in shown:
                 _close_ledger_row(channel, thread_ts, entry, why, skip_archive=False,
                                   signal="linked_event", sweep=False, announced=announced)
             else:

@@ -4514,7 +4514,7 @@ or put in front of the user. Every closer names a signal and calls
 |---|---|---|
 | The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule <rule id>`) | every row | |
 | A sent draft or scheduled send that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
-| An invite the Create button made for the row (`linked_event`: the item its turn was about, `item_drafts.event_rows`) | a row declared `closes_on: event` | proposal; a row only the staged file's `ledger_ids` names is only proposed |
+| An invite the Create button made for the row (`linked_event`: the item its turn was about, `item_drafts.event_rows`) | a row declared `closes_on: event` | proposal; a row only the staged file's `ledger_ids` names is proposed, unless the Create card showed it on a "Closes:" line |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
 | On a row a new message reopened: the user's answer to the one person who wrote since the close (`replied_to_new_ask`; the scrubber, and the bot at a send, read the thread) | a reply row the user has not kept open | proposal |
 | The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal on intake's other mail rows (`task-`, `deadline-`, `kept-`); nothing on a row the EA wrote |
@@ -4573,8 +4573,14 @@ rows ride in the Create card's payload, kept owner-side in
 `button-payloads.json`, never in a button's value. When the press creates
 the event, the bot settles them (`_close_ledger_for_event`): an item's
 row goes to `closure.settle` with `linked_event`, which closes a row
-declared `closes_on: event` and proposes any other; a row only the staged
-file names is proposed, never closed. A hold and a guestless event,
+declared `closes_on: event` and proposes any other. A row only the staged
+file names is proposed, unless the owner's own read of it at card time
+(`item_drafts.closing_rows`, the same policy) says the event is its
+deliverable: the card then shows a "Closes: <its text>" line (cut and made
+inert), the payload keeps the shown ids as `closes` (at most three, a
+subset of `named`), and the press settles those like a bound row, so the
+press approves what the card showed and a row added later never rides on
+an old press. A hold and a guestless event,
 created with no card, settle no row.
 
 A proposal leaves the row open with `close_proposal` in its metadata. The

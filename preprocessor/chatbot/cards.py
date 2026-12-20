@@ -408,7 +408,7 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
                 attendees: str, location: str, repeat_summary: str, hold: bool,
                 approve_value: str, optional_attendees: str = "",
                 warning: str = "", calendar: str = "",
-                body: str = "") -> "_chat.ConfirmationCard":
+                body: str = "", closing: list | None = None) -> "_chat.ConfirmationCard":
     """The :lock: Create card for a calendar invite. `location` is already
     resolved, `repeat_summary` is _repeat_summary(repeat) or "", and
     `approve_value` is _staged_button_value's string. `calendar` is the
@@ -416,7 +416,8 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
     no attendees, so its card names the calendar in their place. `body` is
     the event text as the calendar gets it (with the join block of an
     online invite). The card shows every attendee and all of the text, or
-    it has no Create button."""
+    it has no Create button. `closing` is the text (already inert) of each
+    ledger row the press will close, one "Closes:" line each."""
     approve, cancel = _event_values(channel, thread_ts, approve_value)
     title = ":lock: *Confirm calendar event*" if calendar else ":lock: *Confirm calendar invite*"
     required = _card_csv_list(attendees)
@@ -448,6 +449,9 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
     lines = [warning] if warning else []
     if warning:
         fallback.append(warning)
+    for text in closing or ():
+        lines.append(f"*Closes:* {text}")
+        fallback.append(lines[-1])
     # The payload store refused and the inline button value shed the text
     # (_staged_button_value): a click would create the event without the
     # text this card shows, so the card offers no Create.
