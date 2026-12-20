@@ -540,6 +540,21 @@ def _with_quote(body: str, quote: str) -> str:
     return body.rstrip() + "\n\n" + quote
 
 
+def _forward_start(text: str) -> int:
+    """Where the forwarded messages begin in `text`: the first line that
+    starts with FORWARD_MARKER; len(text) when there is none."""
+    m = re.search(r"(?m)^" + re.escape(FORWARD_MARKER), text or "")
+    return m.start() if m else len(text or "")
+
+
+def _with_forwarded(body: str, forwarded: str) -> str:
+    """`body` with the forwarded messages `forwarded` below it, unless
+    `body` already holds them or there is nothing to put back."""
+    if not forwarded or _forward_start(body) < len(body):
+        return body
+    return body.rstrip() + "\n\n" + forwarded
+
+
 def create_draft(email: str, to: list[str], subject: str, body: str,
                  cc: list[str] | None = None,
                  bcc: list[str] | None = None, *,
@@ -1307,12 +1322,15 @@ def _existing_draft_state(service, draft_id: str) -> dict:
     headers = {(h.get("name") or "").lower(): h.get("value", "")
                for h in payload.get("headers", []) or []}
     text = _extract_body(payload).replace("\r\n", "\n")
+    fwd = _forward_start(text)
+    own = text[:fwd]
     return {"thread_id": msg.get("threadId", ""),
             "in_reply_to": headers.get("in-reply-to", ""),
             "references": headers.get("references", ""),
             "to": headers.get("to", ""), "cc": headers.get("cc", ""),
             "subject": headers.get("subject", ""),
-            "quote": text[_mail_links.quote_start(text):].strip()}
+            "quote": own[_mail_links.quote_start(own):].strip(),
+            "forwarded": text[fwd:].strip()}
 
 
 def _existing_attachments(service, draft_id: str) -> list:
@@ -1371,12 +1389,12 @@ def update_draft(email: str, draft_id: str, to: list[str], subject: str,
     duplicate. The draft keeps the thread it is in (threadId,
     In-Reply-To, References are read back and re-applied), and an empty
     `to` or `subject` keeps the existing value. `body` is the new text
-    only: the quoted history the draft ends with is kept below it, and
-    its attachments stay on it.
+    only: the quoted history the draft ends with, or the messages it
+    forwards, are kept below it, and its attachments stay on it.
     `reply_to_message_id` or `thread_id` moves the draft into that
     conversation instead, which is how a reply drafted as a new
     conversation is repaired, and quotes that message. `quote=False`
-    leaves the quoted history out.
+    leaves the quoted history and the forwarded messages out.
 
     Returns {"draft_id", "message_id", "thread_id", "in_reply_to",
     "quoted", "attachments_kept"} or {"error": ...}.
@@ -1405,6 +1423,7 @@ def update_draft(email: str, draft_id: str, to: list[str], subject: str,
             body = _with_quote(body, _quote_original(service, threading["message_id"]))
         elif current.get("quote"):
             body = _with_quote(body, current["quote"] + "\n")
+        body = _with_forwarded(body, current.get("forwarded", ""))
     raw = _build_raw(email, to, subject, body, cc, bcc,
                      in_reply_to=threading.get("in_reply_to", ""),
                      references=threading.get("references", ""))

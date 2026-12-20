@@ -749,3 +749,17 @@ def test_off_the_edit_box_cuts_only_a_quote_head_at_its_end():
                     head + "\n\nMore text.", "Yes.\n\n---------- Forwarded message ---------\n"
                     "From: Sam <sam@example.org>\nDate: Mon\nSubject: Visit\nTo: Kit\n\nHello."):
             assert hs.editable_text(own) == own, own
+
+
+def test_a_gmail_forward_revision_keeps_the_forwarded_messages_and_the_signature_once():
+    orig = {"id": "o1", "thread_id": "", "from": "Sam <sam@example.org>", "date": "Mon",
+            "subject": "Visit", "to": "kit@example.org", "cc": "", "body": "Original text.",
+            "label_ids": ["INBOX"], "attachments": []}
+    for sig in (None, SIG):
+        with signature(sig), gmail() as box, patch.object(gm, "get_message", lambda e, m: dict(orig)):
+            gm.create_forward(GMAIL, "o1", ["lee@example.org"], "FYI below.")
+            for text in ("FYI, see below.", "Last words."):
+                gm.update_draft(GMAIL, GDRAFT, [], "", text)
+                plain = box.parts()[1]["text/plain"]
+                assert plain.startswith(text) and plain.count(hs.FORWARD_MARKER) == 1, plain
+                assert plain.count("Original text.") == 1 and plain.count(MARK) == (1 if sig else 0)
