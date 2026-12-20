@@ -56,24 +56,63 @@ def test_slim_reply_prompt_retries_on_the_real_denial_text():
     assert "run it again" in _flat(paths)
 
 
+# The sentence ends the same in every CLI the lanes ran on. Older bundles
+# hold it as one template (`Permission to use ${e} has been denied ...`);
+# newer ones build the start apart from the end, so the end stands alone
+# next to the words "Permission to use" elsewhere in the same file.
+DENIAL_TAIL = "has been denied because Claude Code is running in don't ask mode"
+DENIAL_HEAD = "Permission to use "
+
+
+def _prints_the_denial(blob: bytes) -> bool:
+    """True when `blob` (a CLI bundle) holds the denial: the whole template,
+    or the sentence's end together with its start. The end alone, or the
+    start alone, is not enough: both halves must survive, so a reworded
+    sentence or a removed denial still fails."""
+    whole = DENIAL.replace("Bash", "${e}").encode()
+    if whole in blob:
+        return True
+    return DENIAL_TAIL.encode() in blob and DENIAL_HEAD.encode() in blob
+
+
+def test_the_denial_check_accepts_both_wordings_and_nothing_else():
+    assert _prints_the_denial(b"x `" + DENIAL.replace("Bash", "${e}").encode() + b"` y")
+    split = (b'let a="Permission to use "+n;let b=`' + DENIAL_TAIL.encode() + b'`;')
+    assert _prints_the_denial(split)
+    assert not _prints_the_denial(b"Permission to use Bash requires approval")
+    assert not _prints_the_denial(b"has been denied because the lane is in dontAsk mode "
+                                  b"Permission to use ")
+    assert not _prints_the_denial(DENIAL_TAIL.encode())
+
+
 def test_installed_cli_still_prints_that_denial():
     """When the CLI is on this host, its bundle contains the phrase the
-    prompts key on; a CLI update that rewords it fails here first."""
+    prompts key on; a CLI update that rewords it fails here first. The
+    message names the version it read."""
     exe = shutil.which("claude")
     if not exe:
         print("  (skipped: no claude on PATH)")
         return
     real = Path(exe).resolve()
     candidates = [real] + sorted(real.parent.glob("*"))
-    needle = DENIAL.replace("Bash", "${e}").encode()
     for path in candidates:
         if path.is_file():
             try:
-                if needle in path.read_bytes():
+                if _prints_the_denial(path.read_bytes()):
                     return
             except OSError:
                 continue
-    raise AssertionError(f"{real}: the CLI no longer prints {DENIAL!r}")
+    raise AssertionError(f"{real} (Claude Code {_version(real)}): the CLI no longer "
+                         f"prints {DENIAL!r}")
+
+
+def _version(exe: Path) -> str:
+    try:
+        import subprocess
+        out = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=20)
+        return out.stdout.strip().split()[0] if out.stdout.strip() else "unknown version"
+    except Exception:
+        return "unknown version"
 
 
 def test_tools_block_renders_with_every_placeholder_stubbed():
