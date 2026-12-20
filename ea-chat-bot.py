@@ -1523,35 +1523,24 @@ class TurnState:
             log.warning("could not update the stop button for turn %s", self.run_id, exc_info=True)
 
 
-def handle_message_async(
-    channel: str,
-    thread_ts: str,
-    msg_ts: str,
-    user_msg: str,
-    user_id: str,
-    is_thread_reply: bool,
-    timeout_s: int | None = None,
-    session_key: str = "",
-):
-    """Run Claude in a background thread and post the response.
-    `timeout_s` replaces the mono limit for this turn (a batched hand-off).
-    `session_key` runs the turn in a side session of the thread
-    (session_registry.side_key) in place of the thread's own, so it does not
-    wait for the thread's other turns; its posts still go to the thread.
-    A hand-off ask with `handoff_reads` off runs in a fresh side session
-    of its own: what earlier turns of the conversation read at a higher
-    level is not in its context (handoff_file.py)."""
+def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply, session_key,
+               draining):
+    """1. The gate, before any model turn (handle_message_async): the
+    hand-off's side session, the message parked while the bot drains for a
+    restart, the ack reaction, `stop`, `usage`, the bot's own commands, the
+    tier tag, the EA switch and the quick answers. None when one of them
+    answered the message; else what the rest of the turn runs on. `draining`
+    is the bot's _DRAINING as the message reached the turn: the SIGTERM
+    handler sets it again, so the gate takes it from the bot."""
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
     if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
         from preprocessor import session_registry as _hs
         session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
     skey = session_key or thread_ts
-    # What the phases share with the handlers below (TurnState).
-    st = TurnState(channel, msg_ts, timeout_s)
     # When the message reached this turn, and the message the turn runs: a
     # typed "try again" puts the failed message in its place (quick answers).
     t_started, turn_msg = time.monotonic(), user_msg
-    if _DRAINING:
+    if draining:
         # A restart is seconds away. Park the message for the next instance
         # instead of starting a run the restart would kill.
         _register_dispatch(f"deferred-{msg_ts}", channel, thread_ts, lane="deferred",
@@ -1663,6 +1652,35 @@ def handle_message_async(
     if quick is not None and quick.outcome == "retry" and quick.user_msg:
         turn_msg = quick.user_msg
         turn_tag, user_msg = _tiers.split_tag(turn_msg)
+    return asked, session_key, skey, ack, turn_tag, user_msg, turn_msg, quick
+
+
+def handle_message_async(
+    channel: str,
+    thread_ts: str,
+    msg_ts: str,
+    user_msg: str,
+    user_id: str,
+    is_thread_reply: bool,
+    timeout_s: int | None = None,
+    session_key: str = "",
+):
+    """Run Claude in a background thread and post the response.
+    `timeout_s` replaces the mono limit for this turn (a batched hand-off).
+    `session_key` runs the turn in a side session of the thread
+    (session_registry.side_key) in place of the thread's own, so it does not
+    wait for the thread's other turns; its posts still go to the thread.
+    A hand-off ask with `handoff_reads` off runs in a fresh side session
+    of its own: what earlier turns of the conversation read at a higher
+    level is not in its context (handoff_file.py)."""
+    got = _turn_gate(channel=channel, thread_ts=thread_ts, msg_ts=msg_ts, user_msg=user_msg,
+                     user_id=user_id, is_thread_reply=is_thread_reply, session_key=session_key,
+                     draining=_DRAINING)
+    if got is None:
+        return
+    asked, session_key, skey, ack, turn_tag, user_msg, turn_msg, quick = got
+    # What the phases share with the handlers below (TurnState).
+    st = TurnState(channel, msg_ts, timeout_s)
 
     try:
         # Detect user corrections to handler responses (dispatch instrumentation)
