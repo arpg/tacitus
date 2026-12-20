@@ -4370,6 +4370,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/net_probe.py` | One line saying whether this process reaches the internet (a TCP connection to a public address, a name lookup, a proxy setting); the Antigravity network probe runs it in the `agy` sandbox and outside it |
 | `preprocessor/sandbox_proof.py` | The owner-private record of the last Antigravity network probe (`antigravity-net.json`): a pass holds for a day and one `agy` binary, a failure for ten minutes; `model_routing.hosted_ready` reads it |
 | `preprocessor/attachment_reads.py` | A message's files fetched and read as the resident: `graph_actions.py scan-attachments` (its LOCAL_VERBS) lists the files and downloads each PDF it reads through the mediated reads into a folder of its own under `~/.ea/state/attachment-reads/`, reads the text with `pdf_utils` there and removes the folder; `read-attachment` shares its fetch helpers |
+| `preprocessor/pdf_child.py` | A sender's PDF read for an owner process (the mail extraction, `ask`, the preprocessor's attachment hints): `pdf_utils.extract_text_from_pdf` hands the bytes to a child with an empty environment and memory, CPU and file limits, confined by Landlock and seccomp on Linux or sandbox-exec on macOS (no owner file, no write, no socket), and takes back only a checked frame of text (docs/SECURITY.md, "Mail attachments") |
 | `preprocessor/doc_text.py` | Read-only text of a .docx (comments, tracked changes), an .xlsx (every sheet, with cell addresses), PDF or text file under the EA's document folders |
 | `preprocessor/file_intake.py` | A file dropped with no conversation chosen: its kind by cheap rules (a transcript by speaker turns and timestamps; a .vtt's cues joined per speaker), a one-line gist, the project match over its salient part with the filing rule (file at a score of 3 with a lead of 2, else ask), the meeting's time from the file name; run as the resident from the bot (`inspect_file`); docs/webchat.md, Filing a dropped file |
 | `preprocessor/transcript_watch.py` | Watched transcript folders (docs/transcripts.md), the owner's side: the folder list and `auto_import` in `<private_dir>/transcripts.json` (changed by the owner's shell, the Settings page's Meeting transcripts row (`WebSettings`, `/api/settings/transcripts`, in the bot's process), or a chat turn's `add-folder`/`remove-folder`/`auto` staged through `owner_staged.py`); `tick` lists each folder two levels deep without following a link, takes a file unchanged for a minute, once (the seen index by path, size, time and SHA-256 in `<private_dir>/transcript-watch.json`), keeps it only when `transcript_formats.detect` reads a meeting, copies that one file into `uploads/transcripts/<offer id>/` with the resident's access, matches the calendar event and offers the day's batch as a card staged for the bot (`bot_tick`, which the bot's minute step runs: `preprocessor/chatbot/transcripts.py`) or, with no bot step, a plain post; `act` runs an Import or Skip press in the bot's process |
@@ -4531,7 +4532,12 @@ process) reads the owner's own messages in that conversation from the
 chat and runs `ledger.py check-claims`: words found close the row on them
 (`user_stated`, its mail archived), words not found leave the proposal
 for his tap, with a line in the thread and an `update` event that says
-why. A lane with no message of his (a cron lane, a plugin run, a shell)
+why. His own messages are the words he typed: never a tap's fixed text,
+a pasted block or a file's name. In shadow mode a web message reaches the
+primary as the bot's post, so it counts only through the bot's
+owner-private note of what he typed (`owner_staged.typed_of`,
+`noted_only`); a message whose note is gone gives no words. A lane with
+no message of his (a cron lane, a plugin run, a shell)
 only proposes. `reject --user-said` from a lane is checked the same way;
 without his words a lane cannot reject, and `proposals --mark-carded`,
 `confirm` and `hold` are the owner's alone. `--user-rule` takes the id of

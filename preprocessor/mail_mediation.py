@@ -1039,30 +1039,90 @@ def should_mediate() -> bool:
     return mediation_active_for_resident()
 
 
+# The path check's three answers (path_place). A path a caller names is
+# confined when it lies inside an allowed root once every link on the way is
+# resolved, AND this process saw every part of it that exists, so it can
+# prove where the path lands. A part it may not look at (a folder it may
+# not search, a link loop, a link to nothing) is UNSEEN, and UNSEEN refuses.
+# The check reads only os.lstat and os.path.realpath(strict=True), whose
+# errors are the same on every supported Python: Path.is_symlink() raised
+# PermissionError up to 3.12 and returns False from 3.13, so a check built
+# on it refused a folder it could not enter on one interpreter and passed it
+# on the other.
+INSIDE, OUTSIDE, UNSEEN = "inside", "outside", "unseen"
+
+
+def _seen_realpath(path_str: str) -> str | None:
+    """`path_str` with every link resolved, or None when a part of it that
+    exists cannot be looked at. A part that does not exist (and so every
+    part after it) is taken as written: no link can be there. A part that
+    exists but leads to nothing (a dangling link) is None: where a write
+    through it would land cannot be proven."""
+    try:
+        path = path_str if os.path.isabs(path_str) else os.path.join(os.getcwd(), path_str)
+    except (OSError, ValueError):
+        return None
+    tail: list[str] = []
+    while True:
+        try:
+            real = os.path.realpath(path, strict=True)
+        except (FileNotFoundError, NotADirectoryError):
+            try:
+                os.lstat(path)
+            except (FileNotFoundError, NotADirectoryError):
+                parent, name = os.path.split(path)
+                if parent == path:
+                    return None
+                tail.append(name)
+                path = parent
+                continue
+            except (OSError, ValueError):
+                return None
+            return None
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return os.path.normpath(os.path.join(real, *reversed(tail)))
+
+
+def _under(path: str, roots: list[str]) -> bool:
+    return any(path == r or path.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+
+
+def path_place(path_str: str) -> str:
+    """INSIDE when `path_str` lands inside an allowed root after its links
+    are resolved and this process saw every part of it that exists; UNSEEN
+    when it is written inside a root but a part cannot be looked at; else
+    OUTSIDE. Only INSIDE passes the check."""
+    if not isinstance(path_str, str) or not path_str or "\x00" in path_str:
+        return OUTSIDE
+    written_roots, seen_roots = [], []
+    for root in _allowed_roots():
+        written_roots.append(os.path.normpath(os.path.abspath(str(root))))
+        seen = _seen_realpath(str(root))
+        if seen is not None:
+            seen_roots.append(seen)
+    real = _seen_realpath(path_str)
+    if real is not None:
+        return INSIDE if _under(real, seen_roots) else OUTSIDE
+    written = os.path.normpath(os.path.abspath(path_str))
+    return UNSEEN if _under(written, written_roots + seen_roots) else OUTSIDE
+
+
 def _within_allowed(path_str: str) -> bool:
-    """True if path resolves inside an allowed root and no component is a
-    symlink escaping it (defends against symlink redirection)."""
-    roots = [r.resolve() for r in _allowed_roots()]
-    try:
-        p = Path(path_str)
-        rp = p.resolve()
-    except Exception:
-        return False
-    inside = any(rp == r or str(rp).startswith(str(r) + os.sep) for r in roots)
-    if not inside:
-        return False
-    # Reject if the literal target (or an existing ancestor) is a symlink whose
-    # real location left the allowed roots -- resolve() already collapsed it, so
-    # a mismatch between the lexical and resolved path under a root is the tell.
-    try:
-        if p.is_symlink() and not any(
-                Path(os.path.realpath(p)) == r
-                or str(Path(os.path.realpath(p))).startswith(str(r) + os.sep)
-                for r in roots):
-            return False
-    except OSError:
-        return False
-    return True
+    """True only when the mediator can prove the path lands inside an
+    allowed root (path_place is INSIDE)."""
+    return path_place(path_str) == INSIDE
+
+
+def path_refusal(flag: str, value: str) -> str | None:
+    """The refusal for a file flag's value, else None."""
+    place = path_place(value)
+    if place == INSIDE:
+        return None
+    if place == UNSEEN:
+        return (f"file path for {flag} ({value!r}) cannot be checked: a folder on the "
+                "way cannot be looked into, or a link on it loops or leads nowhere")
+    return f"file path for {flag} ({value!r}) is outside ea-bot dirs"
 
 
 def file_arg_positions(argv: list[str]):
@@ -1173,8 +1233,9 @@ def sanitize(tool: str, verb: str, argv: list[str]) -> str | None:
         # and each listed verb confines its own writes (RESIDENT_NET).
         return None
     for flag, value in _file_args(argv):
-        if not _within_allowed(value):
-            return f"file path for {flag} ({value!r}) is outside ea-bot dirs"
+        err = path_refusal(flag, value)
+        if err:
+            return err
     return id_error(argv)
 
 

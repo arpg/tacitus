@@ -114,9 +114,9 @@ def drop_folder(ea_dir: Path | None = None):
     drop = drop_base(ea_dir) / uuid.uuid4().hex
     try:
         # The mediator writes the file here as the owner, a member of the
-        # group, so the folder is group-readable and group-writable: at
-        # 0700 the mediator could not see in and would refuse the read as
-        # "outside ea-bot dirs". Others get nothing.
+        # group, so the folder is group-readable and group-writable: the
+        # path check refuses a path it cannot look into, on every Python
+        # (mail_mediation.path_place). Others get nothing.
         if not resident_io.make_dir(drop, DROP_MODE):
             raise OSError(f"could not make {drop.name} under {READ_DROP}")
         yield drop

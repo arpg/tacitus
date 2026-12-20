@@ -178,17 +178,34 @@ def recall(msg_id: str) -> str | None:
     return words if words.strip() else None
 
 
-# The messages whose typed words differ from their text (a tap's, a pasted
-# block's, a Home answer's): kept owner-private, so a later turn's check of
-# a quote against his messages in a conversation (the bot's _owner_words)
-# reads each one as he typed it. The newest TYPED_KEEP stay.
+# The words he typed in every web message, and in every message whose typed
+# words differ from its text (a tap's, a pasted block's, a Home answer's):
+# kept owner-private, so a later turn's check of a quote against his
+# messages in a conversation (the bot's _owner_words) reads each one as he
+# typed it. In shadow mode a web message reaches the conversation as the
+# bot's post, so its note is the only record of what he typed: one with no
+# note gives no words (typed_of's noted_only). Once the file passes
+# TYPED_MAX_BYTES the newest notes stay, at most TYPED_KEEP of them in half
+# that size: months of web messages at a busy owner's rate, longer than a
+# conversation stays in use.
 TYPED_FILE = "owner-typed-words.jsonl"
-TYPED_KEEP = 2000
-TYPED_MAX_BYTES = 512 * 1024
+TYPED_KEEP = 10000
+TYPED_MAX_BYTES = 4 * 1024 * 1024
 
 
 def _typed_path() -> Path:
     return _owner_trust.private_dir() / TYPED_FILE
+
+
+def _newest(lines: list[str]) -> list[str]:
+    """The newest of `lines`: at most TYPED_KEEP, in half of TYPED_MAX_BYTES."""
+    out, size = [], 0
+    for ln in reversed(lines[-TYPED_KEEP:]):
+        size += len(ln.encode("utf-8")) + 1
+        if size > TYPED_MAX_BYTES // 2:
+            break
+        out.append(ln)
+    return out[::-1]
 
 
 def note_typed(msg_id: str, words: str) -> None:
@@ -206,7 +223,7 @@ def note_typed(msg_id: str, words: str) -> None:
         except OSError:
             big = False
         if big:
-            keep = _owner_trust.read_owner_file(p).decode("utf-8", "replace").splitlines()[-TYPED_KEEP:]
+            keep = _newest(_owner_trust.read_owner_file(p).decode("utf-8", "replace").splitlines())
             _owner_trust.write_owner_file(p, ("\n".join(keep + [line]) + "\n").encode(), mode=0o600)
             return
         fd = os.open(str(p), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
@@ -233,21 +250,29 @@ def _typed_record() -> dict:
     return out
 
 
-def typed_of(messages) -> list[str]:
+def typed_of(messages, *, noted_only=()) -> list[str]:
     """The words the owner typed in each of `messages` ((message id, text)
-    pairs from a conversation's history): what the bot recorded for a
-    message whose words differ from its text (note_typed), else what the
-    text alone shows (owner_words.his_part: none of a tap's fixed text or
-    a pasted block). Empty ones are left out."""
+    pairs from a conversation's history): what the bot recorded for the
+    message (note_typed), else what the text alone shows
+    (owner_words.his_part: none of a tap's fixed text or a pasted block).
+    A message in `noted_only` counts only through its record: its text is
+    not what he typed (a web message the primary shows as the bot's post),
+    so with no record it gives no words. Empty ones are left out."""
     try:
         import owner_words
     except ModuleNotFoundError:
         from preprocessor import owner_words
     pairs = [(str(m or ""), str(t or "")) for m, t in messages or ()]
+    need = {str(m) for m in noted_only or ()}
     kept = _typed_record() if pairs and _owner() else {}
     out = []
     for mid, text in pairs:
-        words = kept[mid] if mid in kept else owner_words.his_part(text)
+        if mid in kept:
+            words = kept[mid]
+        elif mid in need:
+            words = ""
+        else:
+            words = owner_words.his_part(text)
         if words.strip():
             out.append(words)
     return out
