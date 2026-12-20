@@ -553,19 +553,19 @@ class Cover:
         self.assume_fresh = assume_fresh
         self.tests = sorted(data["tests"])
         self.files = data["files"]
+        self._methods = None
         blobs = tree_blobs(self.root, base)
         self.blobs = blobs
         self.dirty = {rel for rel, v in self.files.items() if blobs.get(rel) != v["blob"]}
         self.opaque = set(opaque)
         tainted = {t for t, b in data["tests"].items() if blobs.get(t) != b}
-        for rel in self.dirty:
-            for idx in self.files[rel]["chunks"].get(MODULE, ()):
-                tainted.add(self.tests[idx])
+        if not assume_fresh:
+            for rel in self.dirty:
+                tainted.update(self.tests[i] for i in self._taint_by(rel))
         for rel, b in data.get("others", {}).items():
             if blobs.get(rel, "")[:12] != b:
                 tainted.update(self.tests[i] for i in data.get("reads", {}).get(rel, ()))
         self.tainted = set() if assume_fresh else tainted
-        self._methods = None
 
     # how far behind the base the map is
     def commits_behind(self) -> int | None:
@@ -634,15 +634,26 @@ class Cover:
             new = self._show(self.new, rel)
         if new is None:
             return {self.tests[i] for i in everything}, set()  # the file is gone
-        s_old, s_new = Shape(old), Shape(new)
-        if not (s_old.ok and s_new.ok):
-            return None
         args = ["diff", "-U0", "--no-renames", "--no-ext-diff", self.base] + ([self.new] if self.new else []) + ["--", rel]
         diff = _git(self.root, *args)
         if diff.returncode != 0:
             return None
+        got = self._hit(rel, old, new, diff.stdout)
+        if got is None:
+            return None
+        hit, refs = got
+        return {self.tests[i] for i in hit}, refs
+
+    def _hit(self, rel: str, old: str, new: str, diff: str):
+        """(indexes of the test files that executed what a diff from `old` to
+        `new` touches in `rel`, the top-level names whose readers must be
+        found), or None when a version does not parse."""
+        chunks = self.files[rel]["chunks"]
+        s_old, s_new = Shape(old), Shape(new)
+        if not (s_old.ok and s_new.ok):
+            return None
         names: set = set()
-        for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff.stdout, re.M):
+        for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M):
             a, b, c, d = int(m[1]), int(m[2] or 1), int(m[3]), int(m[4] or 1)
             if m[2] != "0":
                 for x in range(a, a + b):
@@ -665,7 +676,28 @@ class Cover:
             # a method that is new may override one a test already calls
             if name not in known and "." in name:
                 hit.update(self._method_index().get(_bare(name), ()))
-        return {self.tests[i] for i in hit}, refs
+        return hit, refs
+
+    def _taint_by(self, rel: str) -> set:
+        """The test file indexes whose run of `rel` the changes since the map
+        may have altered: the ones that executed a function that differs
+        between the map's version and the base's; every one that ran the
+        file when that cannot be told (a name whose readers are elsewhere,
+        a version that does not parse, one git no longer has)."""
+        chunks = self.files[rel]["chunks"]
+        everything = set(chunks.get(MODULE, ()))
+        new = self._show(self.base, rel)
+        old = _git(self.root, "cat-file", "blob", self.files[rel]["blob"])
+        if new is None or old.returncode != 0:
+            return everything
+        diff = _git(self.root, "diff", "-U0", "--no-renames", "--no-ext-diff", self.files[rel]["blob"],
+                    self.blobs.get(rel, ""))
+        if diff.returncode != 0:
+            return everything
+        got = self._hit(rel, old.stdout, new, diff.stdout)
+        if got is None or got[1]:
+            return everything
+        return got[0]
 
     def reads(self, rel: str):
         """The test files that opened the non-Python file `rel`, when the

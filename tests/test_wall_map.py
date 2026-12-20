@@ -30,6 +30,8 @@ def _repo(tmp_path: Path):
         "tests/test_uses_b.py": "import hub\n",
         "tests/test_chain.py": "import lazy1\n",
         "tests/test_kids.py": "import hub\n",
+        "preprocessor/other.py": "def h():\n    return 1\n\n\ndef g():\n    return 2\n",
+        "tests/test_both.py": "import hub\nimport other\n",
     }
     for rel, text in files.items():
         p = tmp_path / rel
@@ -45,9 +47,13 @@ def _repo(tmp_path: Path):
             "K.m": ["tests/test_kids.py"]}
     chunks = {n: sorted(ix[t] for t in ts) for n, ts in hits.items()}
     chunks[M.MODULE] = sorted(ix.values())
+    both = ix["tests/test_both.py"]
+    chunks["K.m"] = sorted(set(chunks["K.m"]) | {both})
+    other = {M.MODULE: [ix["tests/test_both.py"]], "h": [ix["tests/test_uses_a.py"]]}
     data = {"version": M.VERSION, "commit": _git(tmp_path, "rev-parse", "HEAD"), "made": "2000-01-01T00:00Z",
             "tests": {t: blobs[t] for t in tests},
-            "files": {"preprocessor/hub.py": {"blob": blobs["preprocessor/hub.py"], "chunks": chunks}}}
+            "files": {"preprocessor/hub.py": {"blob": blobs["preprocessor/hub.py"], "chunks": chunks},
+                      "preprocessor/other.py": {"blob": blobs["preprocessor/other.py"], "chunks": other}}}
     (tmp_path / M.MAP_FILE).write_text(json.dumps(data))
     return data
 
@@ -134,6 +140,22 @@ def test_a_map_that_is_stale_for_the_file_keeps_the_import_rule(tmp_path):
     (tmp_path / "preprocessor/hub.py").write_text(HUB.replace("return 2", "return 21"))
     sel, g = _pick(tmp_path, data, ["preprocessor/hub.py"])
     assert _names(sel) >= {"test_uses_a.py", "test_uses_b.py", "test_kids.py"}
+
+
+def test_a_change_since_the_map_distrusts_only_the_tests_that_ran_what_it_touched(tmp_path):
+    data = _repo(tmp_path)
+    (tmp_path / "preprocessor/hub.py").write_text(HUB.replace("return 2", "return 20"))  # b, since the map
+    _git(tmp_path, "commit", "-qam", "moved on")
+    (tmp_path / "preprocessor/other.py").write_text("def h():\n    return 10\n\n\ndef g():\n    return 2\n")
+    sel, _ = _pick(tmp_path, data, ["preprocessor/other.py"])
+    # test_uses_b ran b, which moved: its map is not trusted, and it imports nothing here, so only
+    # the map speaks; test_both ran other.py's module but not h, and ran K.m, which did not move
+    assert "test_uses_a.py" in _names(sel)
+    assert "test_both.py" not in _names(sel)
+    (tmp_path / "preprocessor/hub.py").write_text(HUB.replace("return 2", "return 21").replace("return 3", "return 31"))
+    _git(tmp_path, "commit", "-qam", "K.m moved too")
+    sel, _ = _pick(tmp_path, data, ["preprocessor/other.py"])
+    assert "test_both.py" in _names(sel)  # it ran K.m, which moved: the import rule decides for it
 
 
 def test_a_test_file_changed_since_the_map_keeps_the_import_rule(tmp_path):
