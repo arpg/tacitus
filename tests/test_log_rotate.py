@@ -223,7 +223,7 @@ def test_the_doctor_warns_on_a_record_past_its_size(logs, tmp_path, monkeypatch)
 # ── every log a writer names has a kind ──────────────────────────────
 
 CODE = [p for p in REPO.rglob("*.py")
-        if not any(part in ("tests", ".git", "node_modules", ".venv") for part in p.relative_to(REPO).parts)]
+        if not any(part in ("tests", "node_modules") or part.startswith(".") for part in p.relative_to(REPO).parts)]
 
 
 def _constants(text: str) -> dict[str, str]:
