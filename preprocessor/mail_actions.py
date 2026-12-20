@@ -66,7 +66,9 @@ what that verb prints and drops nothing:
     from_name, to, cc (addresses), date
 A reply is reply-all unless --sender-only, on both providers, and
 create-reply skips a thread whose latest message is the user's own on
-both (--force overrides).
+both (--force overrides). On Outlook a reply may go under a newer
+message of the same exchange that reaches everyone it reached
+(reply_anchor.py); the answer's `anchor` line says so.
 
 The entry point does what graph_actions.py's does: it resolves a run's
 short id handles, and under mail mediation it forwards the call to the

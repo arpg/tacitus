@@ -2638,20 +2638,96 @@ def conversation_web_link(conversation_id: str) -> Optional[dict]:
             .get("address", "").lower()}
 
 
-def conversation_newest_inbound_id(conversation_id: str, own: set) -> str:
-    """The id of the newest NON-DRAFT message in a conversation that the
-    user did not send (`own`: his lowercased addresses), or "". A reply goes
-    under it, so people added later in the thread are on it (2026-12-13)."""
-    data = graph_get("/me/messages", {
+def _reply_anchor_rules():
+    try:
+        import reply_anchor
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import reply_anchor
+    return reply_anchor
+
+
+# What the reply anchor reads of each message of a thread (reply_anchor).
+REPLY_ANCHOR_FIELDS = ("id,isDraft,receivedDateTime,sentDateTime,from,replyTo,toRecipients,"
+                       "ccRecipients,subject,parentFolderId")
+# PR_MESSAGE_CLASS, the MAPI property that says what kind of item a
+# message is: a note a person wrote, an automatic reply, a meeting
+# message, a report (reply_anchor.plain_kind).
+MESSAGE_CLASS_PROPERTY = "String 0x001A"
+
+
+def reply_anchor(conversation_id: str, message_id: str, own: set, *,
+                 sender_only: bool = False) -> dict:
+    """Where a reply to `message_id` goes: reply_anchor.choose over its
+    conversation, every page of it. `own` is the owner's lowercased
+    addresses. A stale `message_id` (the message moved, so Graph answers
+    404) gives {"id": "", "stale": True}: the reply stays for
+    create_draft's re-resolution. Raises what graph_get raises otherwise."""
+    try:
+        asked = graph_get(f"/me/messages/{_id(message_id)}", {"$select": REPLY_ANCHOR_FIELDS})
+    except requests.exceptions.HTTPError as e:
+        if getattr(getattr(e, "response", None), "status_code", None) == 404:
+            return {"id": "", "stale": True}
+        raise
+    thread = graph_get_all("/me/messages", {
         "$filter": f"conversationId eq '{_odata_quote(conversation_id)}'",
-        "$select": "id,isDraft,receivedDateTime,from",
-        "$top": 50,
-    })
-    msgs = [m for m in data.get("value", []) if not m.get("isDraft")
-            and ((m.get("from") or {}).get("emailAddress") or {}).get("address", "").lower()
-            not in own]
-    msgs.sort(key=lambda m: m.get("receivedDateTime", ""), reverse=True)
-    return (msgs[0].get("id") or "") if msgs else ""
+        "$select": REPLY_ANCHOR_FIELDS, "$top": 50})
+    return _reply_anchor_rules().choose(asked, thread, own, sender_only=sender_only,
+                                        read_folder=read_folder_check(), plain=message_is_plain)
+
+
+def message_is_plain(message_id: str) -> bool:
+    """Whether a person wrote one message (reply_anchor.plain_kind): its
+    class and its headers, in one read. Raises what graph_get raises."""
+    data = graph_get(f"/me/messages/{_id(message_id)}", {
+        "$select": "id,internetMessageHeaders",
+        "$expand": f"singleValueExtendedProperties($filter=id eq '{MESSAGE_CLASS_PROPERTY}')"})
+    return _reply_anchor_rules().plain_kind(data)
+
+
+def read_folder_check():
+    """A test of one folder id: whether the owner reads the mail in it,
+    that is the Inbox or a folder under it at any depth, or Archive. Junk
+    Email, Deleted Items, Drafts, Sent Items, a folder under Archive and
+    every other folder are not. The test reads the well-known folders once
+    and each folder's parent as it climbs, and keeps its answers. It
+    raises what graph_get raises."""
+    named: dict[str, str] = {}
+    known: dict[str, bool] = {}
+
+    def well_known(name: str) -> str:
+        if name not in named:
+            try:
+                named[name] = str(get_folder(name).get("id") or "")
+            except requests.exceptions.HTTPError as e:
+                if getattr(getattr(e, "response", None), "status_code", None) != 404:
+                    raise
+                named[name] = ""   # a mailbox with no Archive folder
+        return named[name]
+
+    def read(folder_id: str) -> bool:
+        if not folder_id:
+            return False
+        if folder_id == well_known("archive"):
+            return True
+        inbox, top = well_known("inbox"), well_known("msgfolderroot")
+        climbed, cur, answer = [], folder_id, False
+        for _ in range(_FOLDER_TREE_DEPTH):
+            if not cur or cur == top:
+                break
+            if cur in known:
+                answer = known[cur]
+                break
+            if cur == inbox:
+                answer = True
+                break
+            climbed.append(cur)
+            cur = str(graph_get(f"/me/mailFolders/{_id(cur)}",
+                                {"$select": "id,parentFolderId"}).get("parentFolderId") or "")
+        for c in climbed:
+            known[c] = answer
+        return answer
+
+    return read
 
 
 def conversation_latest_sender(conversation_id: str) -> Optional[str]:

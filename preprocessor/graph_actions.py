@@ -843,17 +843,31 @@ def cmd_create_reply(args):
                     print(json.dumps(refusal, indent=2))
                     return
 
-    # A reply answers the thread as it stands: it goes under the newest
-    # message someone else sent, whichever message the caller found (a
-    # ledger row's source can be an older one, before people were added).
-    anchored_from = ""
+    # A reply answers the thread as it stands (reply_anchor): a ledger
+    # row's source can be an older message, from before people were added,
+    # so the reply moves under a newer message of the same exchange when
+    # that reaches everyone the reply reached. --to anchors on its own
+    # below. A Graph error keeps the caller's message; a stale id keeps it
+    # for create_draft, which re-resolves it and refuses a thread with
+    # several senders. Only Graph errors are caught: a stub without
+    # reply_anchor fails the test that reaches here.
+    anchor = {}
     if _conv_for_dedupe and not getattr(args, "to", None):
         try:
-            newest = graph.conversation_newest_inbound_id(_conv_for_dedupe, _user_addresses())
-        except Exception:
-            newest = ""  # keep the caller's anchor
-        if isinstance(newest, str) and newest and newest != args.message_id:
-            anchored_from, args.message_id = args.message_id, newest
+            anchor = graph.reply_anchor(_conv_for_dedupe, args.message_id, _user_addresses(),
+                                        sender_only=bool(getattr(args, "sender_only", False)))
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"Warning: the thread was not read, so the reply stays under the "
+                  f"message asked for: {e}", file=sys.stderr)
+        if anchor.get("id") and anchor["id"] != args.message_id:
+            args.message_id = anchor["id"]
+            # The people the newer message adds: the times are checked for
+            # them too (offer_check), as for everyone else on the reply.
+            if anchor.get("added"):
+                why = _time_refusal(args, lambda: _reply_recipients(args), _conv_for_dedupe)
+                if why:
+                    _print_time_refusal(why, "create-reply")
+                    return
 
     # Branch-off anchoring: when --to redirects a reply to a third party,
     # the quoted context should be the FULLEST version of the thread, so
@@ -905,10 +919,30 @@ def cmd_create_reply(args):
         to=[a.get("emailAddress", {}).get("address", "")
             for a in (result.get("toRecipients") or [])], msg=result)
     output = {"status": "reply_draft_created", "id": result.get("id", "")}
-    if anchored_from:
-        output["anchored_to_newest"] = ("the reply goes under the newest message in the "
-                                        "conversation, not the older one given")
+    line = _anchor_line(anchor, bool(getattr(args, "conversation_id", None)))
+    if line:
+        output["anchor"] = line
     print(json.dumps(output, indent=2))
+
+
+def _anchor_line(anchor: dict, re_resolves: bool) -> str:
+    """The one line on which message a reply went under, when it is not
+    the one asked for or a newer one was passed over (reply_anchor.note);
+    '' otherwise. A stale id that create_draft re-resolved (it does with
+    --conversation-id) went under the thread's newest message."""
+    if not anchor:
+        return ""
+    try:
+        import reply_anchor
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import reply_anchor
+    if anchor.get("stale"):
+        return reply_anchor.STALE_NOTE if re_resolves else ""
+    try:
+        tz = _user_zone()
+    except Exception:
+        tz = None
+    return reply_anchor.note(anchor, tz)
 
 
 # ---------------------------------------------------------------------------
