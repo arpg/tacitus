@@ -188,6 +188,8 @@ TARGETS = {
                      "prereqs": _UBUNTU_PREREQS},
     "ubuntu-24.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "24.04"},
                      "prereqs": _UBUNTU_PREREQS},
+    "ubuntu-26.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "26.04"},
+                     "prereqs": _UBUNTU_PREREQS},
 }
 
 # The doctor's FAILs no account can fill (docs/install-testing.md,
@@ -198,7 +200,11 @@ EXPECTED_MISSING_BEFORE_ROOT = (EXPECTED_MISSING + ",owner trust: chat settings,
 # The root steps only a person can finish (deploy/apply-host*.sh unit names).
 PERSON_UNITS = {"bot-login": "ea-bot's Claude login: open the link the root step prints, approve with "
                              "a Claude account, paste the code back, then paste the token "
-                             "(scripts/install/ea-bot-token.sh)"}
+                             "(scripts/install/ea-bot-token.sh)",
+                # A machine with no Tailscale (a CI runner, a fresh VM) stops here; one on a tailnet passes.
+                "web-serve": "Tailscale installed and signed in on this machine, for the web chat on the tailnet "
+                             "(docs/SETUP.md, Web chat)"}
+ROOT_PERSON = "; ".join(PERSON_UNITS.values())
 OUTLOOK_SIGN_IN = ("the Outlook sign-in: python3 preprocessor/graph_client.py (a link and a code for a "
                    "browser; needs the app registration from docs/it-request.md)")
 
@@ -298,9 +304,9 @@ STEPS = [
          needs=("setup-questions",)),
     Step("root-plan", "sudo bash deploy/apply-host.sh --plan", 300, needs=("setup-questions",)),
     Step("root", "sudo bash deploy/apply-host.sh (the one root step, values typed back)", 1800,
-         person=PERSON_UNITS["bot-login"], needs=("root-plan",)),
+         person=ROOT_PERSON, needs=("root-plan",)),
     Step("root-again", "The root step again: it runs only what is missing and changes nothing else", 900,
-         person=PERSON_UNITS["bot-login"], needs=("root",)),
+         person=ROOT_PERSON, needs=("root",)),
     Step("doctor", "The doctor: only the misses no account can fill", 300, needs=("root",)),
     Step("first-run-services", "The services the root step loaded are running", 120, needs=("root",)),
     Step("first-run-webchat", "The web chat answers on loopback", 60, needs=("first-run-services",),

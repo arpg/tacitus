@@ -68,7 +68,7 @@ failed.
 | `setup-questions` | Each setup phase from the made-up answers (`user_init.py --answers`, the skill's sections 2 to 6) | |
 | `doctor-setup` | The doctor after setup: its only FAILs are the ones the root step and the accounts fill | |
 | `root-plan` | `sudo bash deploy/apply-host.sh --plan` | |
-| `root` | The one root step, driven by `expect`: each value on its one screen typed back as shown, then yes | ea-bot's Claude sign-in (a browser and a Claude account) |
+| `root` | The one root step, driven by `expect`: each value on its one screen typed back as shown, then yes | ea-bot's Claude sign-in (a browser and a Claude account); on a machine with no Tailscale, the web chat's `web-serve` unit |
 | `root-again` | The root step a second time: it runs nothing but the person steps, and a listing of what the root step owns (the service files, the sudoers rules, the private settings, the account, the service process ids, the cron lines) is the same before and after | the same |
 | `doctor` | `scripts/ea-doctor.py --profile <mode>`: its only FAILs are the three no account can fill ([install-testing.md](../install-testing.md), "Expected misses") | |
 | `first-run-services` | The mediator, and in a chat mode the bot, are running | |
@@ -77,7 +77,8 @@ failed.
 | `wall` | `python3 tests/run_wall.py` with the install's Python, as CI runs it: its test tools installed, `HOME` and `EA_DIR` pointed at empty folders (`--wall` only) | |
 
 On a machine with no accounts, a clean run ends with `root`, `root-again`
-and `first-run-briefing` as person steps and every other step passed. The
+and `first-run-briefing` as person steps and every other step passed; a
+machine with no Tailscale (a CI runner) also stops `root` at `web-serve`. The
 first report's wall had one failure, a check of the installed Claude Code's
 wording that only a machine with Claude Code runs (#785).
 
@@ -95,7 +96,8 @@ read a service, the files the root step owns and what `--reset` removes.
 | `macos-26` | macos | yes: [the first report](vm-install-check-macos-26.md) |
 | `macos-15` | macos | not yet |
 | `ubuntu-22.04` | linux | not yet (the CI wall's Python floor) |
-| `ubuntu-24.04` | linux | not yet (the CI wall's `ubuntu-latest`) |
+| `ubuntu-24.04` | linux | not yet |
+| `ubuntu-26.04` | linux | CI only (`ubuntu-latest` today) |
 
 A new system is a row in `TARGETS` (and a family when its tools differ).
 The Linux targets are covered only by `tests/test_vm_install_check.py`,
