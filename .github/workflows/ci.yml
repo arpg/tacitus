@@ -24,6 +24,16 @@
 #                       with no accounts (tests/install/smoke.sh)
 #   install-smoke-macos tier 2 on macOS, and bootstrap-macos: tags and
 #                       Run workflow only
+#   install-check-linux the install and first run on a fresh runner with no
+#   install-check-macos accounts, the harness's own steps
+#                       (scripts/dev/vm_install_check.py --ci, the rows of
+#                       docs/dev/vm-install-check.md): the root step in plan
+#                       mode and in full, a second root step that changes
+#                       nothing, and a first briefing that stops at the
+#                       first account it needs. Same condition as the other
+#                       full-run jobs, so macOS (ten Linux minutes per
+#                       minute) runs on a push to main, a full-ci pull
+#                       request and Run workflow, never on a plain pull request
 #
 # Every push to main and every tag runs the full tiers (the repository is
 # public, so standard runners cost nothing). A pull request runs the lint
@@ -355,11 +365,61 @@ jobs:
           EA_SMOKE_PYTHON: /opt/homebrew/opt/python@3.12/libexec/bin/python3
         run: bash tests/install/smoke.sh
 
+  install-check-linux:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install check, assistant mode, no accounts
+        # The runner is a disposable machine, so the harness runs its own
+        # steps on it, the root step included. Its verdict is the job's.
+        run: python3 scripts/dev/vm_install_check.py --ci --out vm-reports
+
+      - name: Report
+        if: always()
+        run: |
+          for f in vm-reports/*.md; do [ -e "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-check-linux
+          path: vm-reports
+          if-no-files-found: ignore
+
+  install-check-macos:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install check, assistant mode, no accounts
+        # The runner is a disposable machine, so the harness runs its own
+        # steps on it, the root step included. Its verdict is the job's.
+        run: python3 scripts/dev/vm_install_check.py --ci --out vm-reports
+
+      - name: Report
+        if: always()
+        run: |
+          for f in vm-reports/*.md; do [ -e "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-check-macos
+          path: vm-reports
+          if-no-files-found: ignore
+
   ci:
     # The one check branch protection requires. always() keeps it running
     # when a job it needs was skipped; the step reads each result.
     if: always()
-    needs: [lint-and-validate, browser, browser-stress, wall, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos]
+    needs: [lint-and-validate, browser, browser-stress, wall, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped
