@@ -76,6 +76,8 @@ class _Front:
 
 
 def test_the_close_check_counts_what_he_typed_in_the_web_chat(owner):
+    # on_message notes the words of every web message (_keep_owner_words)
+    owner_staged.note_typed("1", "it's done")
     assert _owner_words(_claim_ns(_Front(), "UOWNER"))("C1", "T1") == ["it's done", "from slack"]
 
 
