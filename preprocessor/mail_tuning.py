@@ -392,8 +392,9 @@ def render(row: dict, context: int) -> str:
 # ── Claude, for reference labels and reflection ───────────────────────
 
 def run_claude(prompt: str, model: str, timeout: float = CLAUDE_TIMEOUT_S) -> str:
-    """One tool-less `claude -p` turn as ea-bot, prompt on stdin. Returns
-    the result text ('' on failure)."""
+    """One tool-less `claude -p` turn as ea-bot, prompt on stdin, on
+    ea-bot's own login (none goes on the command line). Returns the result
+    text ('' on failure)."""
     import mail_privacy
     home = mail_privacy.EA_BOT_HOME
     claude_bin = mail_privacy._claude_bin()
@@ -401,7 +402,7 @@ def run_claude(prompt: str, model: str, timeout: float = CLAUDE_TIMEOUT_S) -> st
             "--strict-mcp-config", "--no-session-persistence", "--tools", ""]
     cmd = (["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"EA_DIR={mail_privacy.EA_DIR}",
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
-           + [f"{k}={v}" for k, v in {**claude_cli.no_connector_env(args), **claude_cli.login_env()}.items()]
+           + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()]
            + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
     t0 = time.monotonic()
