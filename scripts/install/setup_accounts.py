@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""The accounts this machine can name, for setup's accounts list (#617).
+
+Setup asks which of the person's accounts the assistant uses, and offers
+the ones this machine already knows, instead of asking which service holds
+the mail. This file is the one source of that list: the terminal wizard and
+the setup page read it through setup_questions.py, and the /setup skill
+prints it with this script:
+
+    python3 scripts/install/setup_accounts.py [--json] [--ea-dir DIR] [--ask-mac]
+
+A row is an address and the kinds of account that can hold it (KINDS): one
+kind when the source says which service it is, both Outlook and Gmail when
+the machine cannot tell (a work address at the organization's own domain).
+A pick is "kind:address". Nothing here signs in, goes over the network or
+writes a file. Standard library only: owner_steps.py, which install.sh runs
+before the Python packages exist, imports setup_questions.py, which imports
+this file.
+
+Where the rows come from, each read only, each failure an empty answer:
+
+  install   the choice an earlier setup recorded (the owner's accounts.json,
+            else ea-config.json's mail block), the work address, the Gmail
+            accounts and the other addresses in user-profile.json
+  sign-ins  the Microsoft account in auth/msal_token_cache.json (only a file
+            this user owns that no one else can write), and each address
+            above with a Gmail or a Google Calendar token file
+  machine   on Linux, GNOME Online Accounts (Settings > Online Accounts) and
+            Thunderbird's identities; on a Mac, the accounts in Mail and the
+            calendar accounts in Calendar (setup_accounts_mac.js, run by
+            osascript)
+
+The rows are offers. The default picks (`default_picks`) are only the
+choice an earlier setup recorded, else the work address, so a machine's
+other accounts never change what an answers file or Enter writes.
+
+On a Mac, macOS asks before a program reads Mail or Calendar. By default
+the script asks macOS only for the permission state, which shows no prompt,
+and reads Mail and Calendar only where the permission is already given.
+With --ask-mac (ask_mac=True) macOS shows its question on the Mac's screen,
+naming the app setup runs in, and that app keeps the answer (System
+Settings > Privacy & Security changes it). Mail is never opened: with Mail
+closed, nothing is read from it.
+
+The kind "mac" (this Mac's own Mail and Calendar, for an account such as
+iCloud that only they read) is a row like the others. It can be picked
+once preprocessor/accounts.py reads the macos backend (WIRED, issue #520);
+until then its rows say why they cannot be picked, and nothing else changes
+when it is wired.
+"""
+from __future__ import annotations
+
+import argparse
+import configparser
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+MAC_SCRIPT = HERE / "setup_accounts_mac.js"
+OSASCRIPT = "/usr/bin/osascript"
+# Seconds a read of Mail and Calendar may take: with ask_mac it waits for the
+# person's answer to macOS's questions.
+MAC_TIMEOUT = {False: 30, True: 300}
+# A Mac's answer is kept this long, so each screen of the setup page does
+# not ask osascript again.
+MAC_CACHE_S = 120
+DISCUSSIONS = "github.com/arpg/tacitus/discussions"
+
+# The kinds of account, in the order the list shows them. `mail` and
+# `calendar` are the backends (preprocessor/accounts.py KNOWN) an account of
+# the kind is read through.
+KINDS: dict[str, dict] = {
+    "outlook": {"label": "Outlook or Microsoft 365", "short": "Outlook",
+                "hint": "a work or school Microsoft account",
+                "mail": "graph", "calendar": "graph"},
+    "gmail": {"label": "Gmail or Google Workspace", "short": "Gmail",
+              "hint": "a Google account", "mail": "gmail", "calendar": "google"},
+    "mac": {"label": "This Mac's Mail and Calendar", "short": "this Mac's Mail",
+            "hint": "an account only this Mac's Mail and Calendar read, such as iCloud",
+            "mail": "macos", "calendar": "macos", "platforms": ("darwin",)},
+}
+NOT_YET = {"mac": "Not yet: the assistant cannot read mail through this Mac's Mail app yet "
+                  "(issue #520). Pick the account's Outlook or Gmail form when it has one."}
+
+# Webmail domains, by the kind that holds them.
+DOMAIN_KIND = {
+    **{d: "gmail" for d in ("gmail.com", "googlemail.com")},
+    **{d: "outlook" for d in ("outlook.com", "hotmail.com", "live.com", "msn.com")},
+}
+# GNOME Online Accounts providers, by kind.
+GOA_KIND = {"google": "gmail", "ms365": "outlook", "exchange": "outlook",
+            "windows_live": "outlook"}
+# A mail server's host name, by kind.
+HOST_KIND = ((re.compile(r"(^|\.)(office365|outlook)\.com$|(^|\.)outlook\.office\.com$"), "outlook"),
+             (re.compile(r"(^|\.)(gmail|googlemail|google)\.com$"), "gmail"))
+_EMAIL = re.compile(r"^[^@\s,;<>:]+@[^@\s,;<>:]+\.[^@\s,;<>:]+$")
+
+WHERE = {
+    "recorded": "chosen at an earlier setup",
+    "work": "your work address",
+    "gmail_accounts": "one of your Gmail accounts",
+    "alt_emails": "one of your other addresses",
+    "msal": "signed in to Microsoft on this machine",
+    "gmail_token": "signed in to Gmail on this machine",
+    "calendar_token": "signed in to Google Calendar on this machine",
+    "goa": "in this computer's Online Accounts",
+    "thunderbird": "in Thunderbird",
+    "mac_mail": "in this Mac's Mail",
+    "mac_icloud": "iCloud, in this Mac's Mail",
+    "mac_calendar": "in this Mac's Calendar",
+}
+
+
+# -- the kinds --------------------------------------------------------------
+
+def _accounts_module():
+    path = str(REPO / "preprocessor")
+    if path not in sys.path:
+        sys.path.append(path)  # appended: never shadows a module the caller has
+    import accounts
+    return accounts
+
+
+def on_platform(kind: str, platform: str | None = None) -> bool:
+    plats = KINDS.get(kind, {}).get("platforms")
+    return not plats or (platform or sys.platform) in plats
+
+
+def pickable(kind: str, platform: str | None = None) -> bool:
+    """True when an account of this kind can be picked: the kind is known,
+    belongs on this platform, and preprocessor/accounts.py reads its mail
+    backend (WIRED)."""
+    if kind not in KINDS or not on_platform(kind, platform):
+        return False
+    try:
+        return bool(_accounts_module().is_wired("mail", KINDS[kind]["mail"]))
+    except Exception:  # noqa: BLE001 - without the seam, the two kinds it always had
+        return kind in ("outlook", "gmail")
+
+
+def is_address(text) -> bool:
+    return isinstance(text, str) and bool(_EMAIL.match(text.strip()))
+
+
+def classify(address: str) -> str:
+    """The kind a webmail address is ("" for any other domain)."""
+    domain = str(address or "").rsplit("@", 1)[-1].strip().lower().rstrip(".")
+    return DOMAIN_KIND.get(domain, "")
+
+
+def host_kind(host: str) -> str:
+    host = str(host or "").strip().lower().rstrip(".")
+    for pattern, kind in HOST_KIND:
+        if pattern.search(host):
+            return kind
+    return ""
+
+
+# -- the rows ---------------------------------------------------------------
+
+class Rows:
+    """Rows merged by address, in the order each address was first seen."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, dict] = {}
+
+    def add(self, address, kinds, where: str, *, signed_in: bool = False, work: bool = False) -> None:
+        if not is_address(address):
+            return
+        addr = address.strip().lower()
+        row = self.rows.setdefault(addr, {"address": addr, "kinds": [], "where": [],
+                                          "signed_in": False, "work": False})
+        for k in kinds:
+            if k in KINDS and k not in row["kinds"]:
+                row["kinds"].append(k)
+        text = WHERE.get(where, where)
+        if text and text not in row["where"]:
+            row["where"].append(text)
+        row["signed_in"] = row["signed_in"] or signed_in
+        row["work"] = row["work"] or work
+
+    def done(self) -> list[dict]:
+        """The rows: a kind a source named wins over a guess (a work address
+        that Mail lists as Exchange is Outlook only), and Outlook or Gmail
+        wins over this Mac's own Mail; the work address first, then the
+        signed-in ones, then the rest as found."""
+        out = []
+        for row in self.rows.values():
+            kinds = row["kinds"]
+            if row.get("_named"):
+                kinds = [k for k in kinds if k in row["_named"]] or kinds
+            if any(k in ("outlook", "gmail") for k in kinds):
+                kinds = [k for k in kinds if k != "mac"]
+            row = {k: v for k, v in row.items() if not k.startswith("_")}
+            row["kinds"] = [k for k in KINDS if k in kinds]
+            if row["kinds"]:
+                out.append(row)
+        out.sort(key=lambda r: (not r["work"], not r["signed_in"]))
+        return out
+
+    def name(self, address, kind: str) -> None:
+        """Record that a source named the kind (not a guess)."""
+        if is_address(address):
+            row = self.rows.get(address.strip().lower())
+            if row is not None:
+                row.setdefault("_named", set()).add(kind)
+
+
+def _json(path: Path):
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _strings(value) -> list[str]:
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [i for i in items if isinstance(i, str)]
+
+
+def recorded(ea_dir: Path) -> dict:
+    """The choice an earlier setup recorded, {kind: {"backend", "account"}}:
+    the owner's accounts.json when there is one, else ea-config.json's mail
+    and calendar blocks; {} when neither names anything but the defaults."""
+    try:
+        doc, _err = _accounts_module().owner_choice()
+    except Exception:  # noqa: BLE001 - no owner copy to read
+        doc = None
+    if not doc:
+        cfg = _json(Path(ea_dir) / "config" / "ea-config.json")
+        doc = {k: cfg.get(k) for k in ("mail", "calendar") if isinstance(cfg.get(k), dict)}
+    out = {}
+    for kind in ("mail", "calendar"):
+        block = doc.get(kind) if isinstance(doc.get(kind), dict) else {}
+        backend, acct = block.get("backend"), block.get("account")
+        if isinstance(backend, str) and backend:
+            out[kind] = {"backend": backend,
+                         "account": acct.strip().lower() if isinstance(acct, str) else ""}
+    return out
+
+
+def work_address(ea_dir: Path) -> str:
+    email = _json(Path(ea_dir) / "config" / "user-profile.json").get("email")
+    if not is_address(email) or email.strip().lower() in PLACEHOLDERS:
+        return ""
+    return email.strip().lower()
+
+
+# The templates' example addresses: a profile that still holds one was never answered.
+PLACEHOLDERS = {"you@example.edu", "you@example.com", "you@gmail.com"}
+
+
+def install_rows(rows: Rows, ea_dir: Path) -> None:
+    rec = recorded(ea_dir)
+    mail = rec.get("mail") or {}
+    if mail.get("backend") == "gmail" and mail.get("account"):
+        rows.add(mail["account"], ["gmail"], "recorded")
+        rows.name(mail["account"], "gmail")
+    work = work_address(ea_dir)
+    if work:
+        kind = classify(work)
+        rows.add(work, [kind] if kind else ["outlook", "gmail"], "work", work=True)
+    prof = _json(Path(ea_dir) / "config" / "user-profile.json")
+    for addr in _strings(prof.get("gmail_accounts")):
+        rows.add(addr, ["gmail"], "gmail_accounts")
+        rows.name(addr, "gmail")
+    for addr in _strings(prof.get("alt_emails")):
+        if classify(addr):
+            rows.add(addr, [classify(addr)], "alt_emails")
+
+
+def _google_token(auth: Path, address: str, suffix: str) -> Path:
+    """gmail_client's (suffix "_gmail") or google_calendar_client's token
+    file for one account."""
+    safe = address.replace("@", "_at_").replace(".", "_")
+    return auth / f"google_token_{safe}{suffix}.json"
+
+
+def _owned(path: Path) -> bool:
+    """A file this user owns that no other user can write."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    import stat
+    return stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o022
+
+
+def sign_in_rows(rows: Rows, ea_dir: Path) -> None:
+    auth = Path(ea_dir) / "auth"
+    cache = auth / "msal_token_cache.json"
+    if _owned(cache):
+        for entry in (_json(cache).get("Account") or {}).values():
+            name = entry.get("username") if isinstance(entry, dict) else None
+            if is_address(name):
+                rows.add(name, ["outlook"], "msal", signed_in=True)
+                rows.name(name, "outlook")
+    for addr in list(rows.rows):
+        if _google_token(auth, addr, "_gmail").exists():
+            rows.add(addr, ["gmail"], "gmail_token", signed_in=True)
+            rows.name(addr, "gmail")
+        elif _google_token(auth, addr, "").exists():
+            rows.add(addr, ["gmail"], "calendar_token", signed_in=True)
+            rows.name(addr, "gmail")
+
+
+def goa_rows(rows: Rows, home: Path, xdg: str | None = None) -> None:
+    """GNOME Online Accounts: one section per account, with its provider."""
+    path = Path(xdg or home / ".config") / "goa-1.0" / "accounts.conf"
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read_string(path.read_text(encoding="utf-8"))
+    except (OSError, configparser.Error, UnicodeDecodeError):
+        return
+    for name in cp.sections():
+        sec = cp[name]
+        kind = GOA_KIND.get(sec.get("Provider", "").strip().lower())
+        addr = sec.get("PresentationIdentity", "") or sec.get("Identity", "")
+        if kind and sec.get("MailEnabled", "true").strip().lower() != "false":
+            rows.add(addr, [kind], "goa")
+            rows.name(addr, kind)
+
+
+_PREF = re.compile(r'^\s*user_pref\("([^"]+)",\s*"([^"]*)"\);', re.M)
+
+
+def thunderbird_rows(rows: Rows, home: Path) -> None:
+    """Thunderbird's identities, each with the kind its server's host name
+    says (Microsoft's or Google's), else its address's domain."""
+    for root in (home / ".thunderbird", home / "snap" / "thunderbird" / "common" / ".thunderbird",
+                 home / ".var" / "app" / "org.mozilla.Thunderbird" / ".thunderbird",
+                 home / "Library" / "Thunderbird"):
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            cp.read_string((root / "profiles.ini").read_text(encoding="utf-8"))
+        except (OSError, configparser.Error, UnicodeDecodeError):
+            continue
+        for name in cp.sections():
+            rel = cp[name].get("Path", "")
+            if not rel:
+                continue
+            profile = root / rel if cp[name].get("IsRelative", "1") == "1" else Path(rel)
+            try:
+                prefs = dict(_PREF.findall((profile / "prefs.js").read_text(encoding="utf-8",
+                                                                             errors="replace")))
+            except OSError:
+                continue
+            _thunderbird_identities(rows, prefs)
+
+
+def _thunderbird_identities(rows: Rows, prefs: dict) -> None:
+    hosts = {}
+    for key, value in prefs.items():
+        m = re.fullmatch(r"mail\.account\.([^.]+)\.identities", key)
+        if m:
+            server = prefs.get(f"mail.account.{m.group(1)}.server", "")
+            host = prefs.get(f"mail.server.{server}.hostname", "")
+            for ident in value.split(","):
+                hosts[ident.strip()] = host
+    for key, value in prefs.items():
+        m = re.fullmatch(r"mail\.identity\.([^.]+)\.useremail", key)
+        if not m:
+            continue
+        kind = host_kind(hosts.get(m.group(1), "")) or classify(value)
+        if kind:
+            rows.add(value, [kind], "thunderbird")
+            rows.name(value, kind)
+
+
+# -- a Mac ----------------------------------------------------------------------
+
+_MAC_CACHE: dict = {}
+
+
+def _run_osascript(opts: dict, timeout: float):
+    """(exit code or None, output, error text) of the Mac script."""
+    try:
+        p = subprocess.run([OSASCRIPT, "-l", "JavaScript", str(MAC_SCRIPT), json.dumps(opts)],
+                           capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, "", f"no answer in {timeout:.0f} s"
+    except OSError as e:
+        return None, "", f"{type(e).__name__}: {e}"
+    return p.returncode, p.stdout, p.stderr
+
+
+def mac_read(ask: bool = False, run=None, now=None) -> dict:
+    """What this Mac's Mail and Calendar say: {"mail": {"state", "accounts"},
+    "calendar": {"state", "sources"}}, or {"error": text}. `run(opts,
+    timeout)` stands in for osascript in a test. An answer is kept for
+    MAC_CACHE_S seconds: a read that asked serves both kinds of read, one
+    that did not serves only another that does not ask."""
+    now = time.monotonic() if now is None else now
+    kept = _MAC_CACHE if run is None else {}
+    if kept.get("at") is not None and now - kept["at"] < MAC_CACHE_S \
+            and (kept["asked"] or not ask):
+        return kept["doc"]
+    rc, out, err = (run or _run_osascript)({"ask": bool(ask)}, MAC_TIMEOUT[bool(ask)])
+    try:
+        doc = json.loads(out) if rc == 0 else None
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
+        doc = {"error": (err or out or "no answer").strip().splitlines()[-1][:300]
+               if (err or out) else "no answer"}
+    if run is None:
+        _MAC_CACHE.update(at=now, doc=doc, asked=bool(ask))
+    return doc
+
+
+def mac_rows(rows: Rows, doc: dict) -> None:
+    """Each Mail account and each calendar account, with the kind that reads
+    it: Exchange is Outlook, a Google server is Gmail, and an account only
+    the Mac's own apps read (iCloud, another mail server) is this Mac's."""
+    mail = doc.get("mail") if isinstance(doc.get("mail"), dict) else {}
+    for acct in mail.get("accounts") or []:
+        if not isinstance(acct, dict) or acct.get("enabled") is False:
+            continue
+        kind, where = _mail_kind(str(acct.get("type") or ""), str(acct.get("server") or ""))
+        for addr in _strings(acct.get("addresses")):
+            rows.add(addr, [kind], where)
+            rows.name(addr, kind)
+    cal = doc.get("calendar") if isinstance(doc.get("calendar"), dict) else {}
+    for src in cal.get("sources") or []:
+        title = str(src.get("title") or "") if isinstance(src, dict) else ""
+        if not is_address(title):
+            continue
+        kind = "outlook" if src.get("type") == "exchange" else (classify(title) or "mac")
+        rows.add(title, [kind], "mac_calendar")
+        if kind != "mac":
+            rows.name(title, kind)
+
+
+def _mail_kind(type_: str, server: str) -> tuple[str, str]:
+    t, s = type_.lower(), server.lower().rstrip(".")
+    if "icloud" in t or re.search(r"(^|\.)mail\.me\.com$", s):
+        return "mac", "mac_icloud"
+    if "ews" in t or "exchange" in t or host_kind(s) == "outlook":
+        return "outlook", "mac_mail"
+    if host_kind(s) == "gmail":
+        return "gmail", "mac_mail"
+    return "mac", "mac_mail"
+
+
+MAC_STATES = {"allowed", "not asked yet", "refused", "Mail is not open", "restricted",
+              "add-only", "timed out"}
+
+
+def mac_note(doc: dict, asked: bool) -> dict:
+    """{"read": bool, "say": text}: whether Mail or Calendar was read, and a
+    sentence for the person when one was not."""
+    if "error" in doc:
+        return {"read": False, "say": f"This Mac's Mail and Calendar could not be read: {doc['error']}"}
+    mail = (doc.get("mail") or {}).get("state", "")
+    cal = (doc.get("calendar") or {}).get("state", "")
+    read = mail == "allowed" or cal == "allowed"
+    parts = []
+    if mail == "Mail is not open":
+        parts.append("Mail is not open, so its accounts were not read; open Mail and look again")
+    elif mail == "refused":
+        parts.append("macOS refused to let setup read Mail's accounts (System Settings > "
+                     "Privacy & Security > Automation changes that)")
+    elif mail == "not asked yet" and not asked:
+        parts.append("Mail's accounts were not read: macOS asks you first")
+    elif mail in ("not asked yet", "timed out"):
+        parts.append("macOS's question about Mail got no answer in time: answer it on this "
+                     "Mac's screen, then look again")
+    if cal == "refused":
+        parts.append("macOS refused to let setup read Calendar (System Settings > Privacy & "
+                     "Security > Calendars changes that)")
+    elif cal == "not asked yet" and not asked:
+        parts.append("Calendar's accounts were not read: macOS asks you first")
+    elif cal == "not asked yet":
+        parts.append("macOS's question about Calendar got no answer in time: answer it on "
+                     "this Mac's screen, then look again")
+    return {"read": read, "say": "; ".join(parts) + "." if parts else ""}
+
+
+# -- all of it --------------------------------------------------------------
+
+def found(ea_dir=None, *, home=None, platform: str | None = None, ask_mac: bool = False,
+          mac_run=None, xdg: str | None = None) -> dict:
+    """{"rows": [...], "mac": None or {"read", "say", "can_ask"}}: every
+    account this machine can name, merged by address."""
+    ea_dir = Path(ea_dir or os.environ.get("EA_DIR") or Path.home() / ".ea")
+    home = Path(home) if home is not None else Path.home()
+    if xdg is None and home == Path.home():
+        xdg = os.environ.get("XDG_CONFIG_HOME") or None
+    platform = platform or sys.platform
+    rows = Rows()
+    install_rows(rows, ea_dir)
+    mac = None
+    if platform == "darwin":
+        doc = mac_read(ask_mac, run=mac_run)
+        mac_rows(rows, doc)
+        # Looking again can still read something: a question never asked or
+        # never answered, or Mail opened since.
+        states = {(doc.get(k) or {}).get("state") for k in ("mail", "calendar")}
+        mac = {**mac_note(doc, ask_mac),
+               "can_ask": bool(states & {"not asked yet", "timed out", "Mail is not open"})}
+    else:
+        goa_rows(rows, home, xdg)
+    thunderbird_rows(rows, home)
+    sign_in_rows(rows, ea_dir)
+    return {"rows": rows.done(), "mac": mac}
+
+
+def options(found_doc: dict, platform: str | None = None) -> list[dict]:
+    """The list's options, one per address and kind: {"value": "kind:address",
+    "kind", "address", "label", "where", "pickable", "note"}."""
+    out = []
+    for row in found_doc.get("rows") or []:
+        for kind in row["kinds"]:
+            ok = pickable(kind, platform)
+            out.append({"value": f"{kind}:{row['address']}", "kind": kind, "address": row["address"],
+                        "label": f"{KINDS[kind]['label']}: {row['address']}",
+                        "where": ", ".join(row["where"]), "pickable": ok,
+                        "note": "" if ok else NOT_YET.get(kind, "Not read on this computer.")})
+    return out
+
+
+def default_picks(ea_dir=None) -> list[str]:
+    """What Enter takes: the choice an earlier setup recorded (its mail
+    account first, then Outlook when the calendar is Outlook's), else the
+    work address in the kind its domain says, Outlook when it cannot tell,
+    as setup's mail question did before the list."""
+    ea_dir = Path(ea_dir or os.environ.get("EA_DIR") or Path.home() / ".ea")
+    rec = recorded(ea_dir)
+    work = work_address(ea_dir)
+    mail, cal = rec.get("mail") or {}, rec.get("calendar") or {}
+    if mail.get("backend") == "gmail" and mail.get("account"):
+        picks = [f"gmail:{mail['account']}"]
+        if cal.get("backend") == "graph":
+            picks.append(f"outlook:{work}")
+        return picks
+    return [f"{classify(work) or 'outlook'}:{work}"]
+
+
+# -- picks ------------------------------------------------------------------
+
+def parse_pick(text) -> tuple[str, str] | None:
+    """(kind, address) of "kind:address" (Outlook's address may be empty: its
+    sign-in names the account), or of a bare webmail address; None for
+    anything else."""
+    text = str(text or "").strip()
+    if ":" in text:
+        kind, _, addr = text.partition(":")
+        kind, addr = kind.strip().lower(), addr.strip().lower()
+        if kind in KINDS and (is_address(addr) or (kind == "outlook" and not addr)):
+            return kind, addr
+        return None
+    if is_address(text) and classify(text):
+        return classify(text), text.lower()
+    return None
+
+
+def pick_text(kind: str, address: str) -> str:
+    return f"{kind}:{address}"
+
+
+def picks_problem(items: list, platform: str | None = None) -> str | None:
+    """What is wrong with a list of picks, or None."""
+    if not items:
+        return ("Pick the account that holds your mail. Not listed? Add it as kind:address, "
+                "such as outlook:you@example.edu or gmail:you@gmail.com.")
+    seen: dict[str, str] = {}
+    outlook = 0
+    for item in items:
+        got = parse_pick(item)
+        if got is None:
+            return (f"{item} is not an account: write it as kind:address, such as "
+                    "outlook:you@example.edu or gmail:you@gmail.com.")
+        kind, addr = got
+        if not pickable(kind, platform):
+            return NOT_YET.get(kind, f"{KINDS[kind]['label']} is not read on this computer.")
+        if addr and seen.get(addr, kind) != kind:
+            return (f"{addr} is in one place: pick it as {KINDS[seen[addr]]['short']} or as "
+                    f"{KINDS[kind]['short']}, not both.")
+        if addr:
+            seen[addr] = kind
+        outlook += kind == "outlook"
+    if outlook > 1:
+        return "The assistant reads one Microsoft account: pick one Outlook account."
+    return None
+
+
+def picks_of(items) -> list[tuple[str, str]]:
+    """The (kind, address) of each pick that parses, in order, once each."""
+    out = []
+    for item in items or []:
+        got = parse_pick(item)
+        if got and got not in out:
+            out.append(got)
+    return out
+
+
+def mail_pick(items, chosen=None) -> tuple[str, str] | None:
+    """The pick whose mail the assistant reads: `chosen` when it is one of
+    the picks, else the first pick."""
+    picks = picks_of(items)
+    want = parse_pick(chosen) if chosen else None
+    if want in picks:
+        return want
+    return picks[0] if picks else None
+
+
+# -- the command ------------------------------------------------------------
+
+def render(doc: dict, defaults: list[str]) -> str:
+    """The list as text: the options with their numbers, the ones that
+    cannot be picked after them, and what Enter takes."""
+    opts = options(doc)
+    lines = ["Accounts this machine knows:"]
+    n = 0
+    for o in opts:
+        if o["pickable"]:
+            n += 1
+            lines.append(f"  {n}) {o['label']}" + (f" ({o['where']})" if o["where"] else ""))
+    for o in opts:
+        if not o["pickable"]:
+            lines.append(f"  -  {o['label']} ({o['where']}). {o['note']}")
+    if n == 0:
+        lines.append("  (none found)")
+    lines.append("Default: " + ", ".join(defaults))
+    mac = doc.get("mac")
+    if mac and mac.get("say"):
+        lines.append(mac["say"] + (" To look in Mail and Calendar: add --ask-mac (macOS asks on "
+                                   "this Mac's screen)." if mac.get("can_ask") else ""))
+    lines.append(f"Not listed? Add it as kind:address. Something else? Ask in {DISCUSSIONS}.")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="The accounts this machine can name, for setup.",
+                                 allow_abbrev=False)
+    ap.add_argument("--json", action="store_true", help="the rows, options and defaults as JSON")
+    ap.add_argument("--ea-dir", default=os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    ap.add_argument("--ask-mac", action="store_true",
+                    help="on a Mac, let macOS ask once to read Mail's and Calendar's accounts")
+    a = ap.parse_args(argv)
+    doc = found(a.ea_dir, ask_mac=a.ask_mac)
+    defaults = default_picks(a.ea_dir)
+    if a.json:
+        print(json.dumps({**doc, "options": options(doc), "defaults": defaults}, indent=1))
+    else:
+        print(render(doc, defaults))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

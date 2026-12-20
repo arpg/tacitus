@@ -65,8 +65,13 @@ reviewer's two switches, and the "Your responsibility" notice from
 README.md, word for word), `identity`, `scheduling`, `inbox`, `autonomy`,
 `groups`, `deadlines`, `style`, `chat` (the chat platform, the web chat
 first, with this machine's tailnet name and the owner's Tailscale login;
-only on `assistant` and `collaborator`), `auth` (the app registration values, never a
-sign-in), `drive` (the Google accounts the Drive reader signs in, never
+only on `assistant` and `collaborator`), `auth` ("Your accounts": a box for
+each account this computer knows, from `scripts/install/setup_accounts.py`,
+a row to add one as kind and address, the account whose mail is read when
+two or more are ticked, then the app registration values of an Outlook
+account; never a sign-in. On a Mac whose Mail and Calendar were not read,
+a button posts `POST /api/accounts/mac`, which lets macOS ask on the Mac's
+screen and returns the list again), `drive` (the Google accounts the Drive reader signs in, never
 the sign-in itself), `reimbursement`, `vip`, `push`. A phase that asks this install
 nothing is left out. Each screen shows its reason under the intro
 ("Why this step"), each question its reason above its help, and each
@@ -83,7 +88,7 @@ and is three files: `setup_web/index.html`, `setup.js`, `setup.css`.
 The page opens on the first run: only the questions the install cannot
 work without (`first_run` in `setup_questions.py`): the mode and the
 notice, the name and the work address, the time zone, the chat and its
-address, and the Outlook sign-in's values, in `profile`, `identity`,
+address, and your accounts with the Outlook sign-in's values, in `profile`, `identity`,
 `scheduling`, `chat` and `auth`. Each other question carries `later`,
 where it is asked instead: a first-week question
 (`config/onboarding-questions.json`), its first use, or on request

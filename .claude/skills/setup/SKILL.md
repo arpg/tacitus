@@ -198,47 +198,47 @@ reads. For an install at the worked example's institution,
 The root step (section 8) carries these facts into
 every Claude session through the install overlay.
 
-## 3. Outlook (all modes)
+## 3. Your accounts (all modes)
 
-**Why:** without this sign-in the EA reads no mail and no calendar.
-Ask whether they already have an app registration for the EA in their
-organization's Microsoft 365 tenant. Most people do not, and most cannot
-create one themselves. Choose by the answer:
+**Why:** the EA reads only the accounts the user picks, after their
+sign-in. Never ask where their mail is: offer the numbered list `python3
+scripts/install/setup_accounts.py` prints (the setup page's list) with
+AskUserQuestion, multiSelect, "Other" typed as `kind:address`
+(`outlook:you@example.edu`); a "Not yet" row says why. On a Mac whose Mail
+or Calendar was not read, ask whether macOS may ask (the terminal app keeps
+that permission); on a yes, run it with `--ask-mac`. With two or more
+picked, ask whose mail the EA works on. Write `accounts`, `mail-account`
+and each picked kind's answers below to `answers-auth.json`, run the `auth`
+phase, delete the file. Neither kind: the list's Discussions link.
+
+**Outlook.** Ask whether they have an app registration for the EA in their
+organization's Microsoft 365 tenant (most do not and cannot make one):
 
 - Yes: ask for the application (client) id, the tenant id and the client
   secret ("Other" answers), and whether the tenant allows public client
-  flows (then `device_code` needs no secret). Write `answers-auth.json`:
-  `graph-auth-method` (`confidential` or `device_code`),
-  `graph-client-id`, `graph-tenant-id`, `graph-client-secret`
-  (confidential only), `"graph-sign-in-now": false` and
-  `"google-calendar-now": false`. Run the `auth` phase (the `GRAPH_*`
-  keys go to `~/.ea/.env`, the secret to `~/.ea-private/secrets.env`),
-  then delete the file. Then the Graph sign-in, a step the user types:
-  `! python3 preprocessor/graph_client.py --align --write` for
-  `confidential` (it prints a link, waits for the browser's redirect on
-  `localhost:8400` and aligns the scopes to what the app grants), or
-  `! python3 preprocessor/graph_client.py` for `device_code` (a link and
-  a code for any browser). Both flows and the registration's values are
-  docs/SETUP.md "Microsoft Graph app registration".
+  flows (then `device_code` needs no secret). Add `graph-auth-method`
+  (`confidential` or `device_code`), `graph-client-id`, `graph-tenant-id`,
+  `graph-client-secret` (confidential only; it goes to
+  `~/.ea-private/secrets.env`), `"graph-sign-in-now": false` and
+  `"google-calendar-now": false`. The sign-in is a step the user types:
+  `! python3 preprocessor/graph_client.py --align --write` (`confidential`:
+  a link, the redirect on `localhost:8400`, the scopes aligned to the app)
+  or `! python3 preprocessor/graph_client.py` (`device_code`: a link and a
+  code). Both: docs/SETUP.md "Microsoft Graph app registration".
 - No: two paths (AskUserQuestion). **Ask IT**, the lasting one: fill in
   `docs/it-request.md` with them, have them send it, stop and tell them to
   re-run `/setup` when IT answers (section 0 resumes here). **IT will not
   register one**: say what docs/SETUP.md "Option C: no registration
-  (outlook-web-auth)" does, from its first paragraph, and ask whether
-  their organization allows it; unless it is a clear yes, ask IT. On a
-  yes, run its four steps; they type the install and `login` with `!`.
+  (outlook-web-auth)" does, from its first paragraph, and ask whether their
+  organization allows it; unless it is a clear yes, ask IT. On a yes, run
+  its four steps; they type the install and `login` with `!`. Check:
+  `python3 preprocessor/graph_actions.py calendar-view --days 1`.
 
-Check before moving on:
-`python3 preprocessor/graph_actions.py calendar-view --days 1`.
-
-**No Microsoft account at all** (mail is in Gmail): skip everything above.
-Write `answers-auth.json` with `"mail-source": "gmail"`,
-`"gmail-account": "<their address>"`, `"gmail-sign-in-now": false` and,
-when `python3 preprocessor/published_apps.py gmail-labels` prints `asked`
-and the account has no sign-in, `"gmail-labels"` (ask its question). Run
-the `auth` phase, delete the file, and do section 4's Google OAuth app
-(Gmail API on); the sign-ins are the two lines the phase printed. Check:
-the doctor's `auth: gmail sign-in` and `auth: google calendar sign-in` rows.
+**Gmail holds the mail.** Add `"gmail-sign-in-now": false` and, when
+`python3 preprocessor/published_apps.py gmail-labels` prints `asked` and
+the account has no sign-in, `"gmail-labels"` (ask its question). Then
+section 4's Google OAuth app (Gmail API on); the sign-ins are the lines the
+phase printed. Check: the doctor's `auth: gmail sign-in` row.
 
 ## 4. Google Calendar and Drive (all modes, recommended)
 
