@@ -13,20 +13,20 @@ never reads it.
   deploying checkout deploys at once (the post-commit hook), so work on a
   branch or in a worktree. Only the owner merges. Other sessions may
   share the checkout: stage files by name.
-- **CI on a pull request is the lint and the browser tests.** Pushes to `main` run the
+- **CI on a pull request is the lint, the browser tests, the Linux wall and the stress run.** Pushes to `main` run the
   full tiers, and a green one is a signed release `vX.Y.Z` that installs
   pick up within the hour (docs/updates.md); `#minor` or `#major` in the
   merge commit raises that part of the version. Branch protection requires the one `ci` check; a pull
-  request need not be current with `main`, and auto-merge works. Add the `full-ci` label to a pull request only for a change
-  to `install.sh`, setup, the CI workflows, Docker or macOS paths. For
-  any other change, run `python3 tests/run_wall.py --changed` locally (the
-  test files the change can affect; CONTRIBUTING.md, Tests) and,
-  for a web change, `python3 tests/webui_stress.py --changed`, and say in
-  the pull request that they passed. Never start the full wall or the full
-  stress run for a normal change: they run in the deploy hook, on pushes to
-  `main`, on a pull request with `full-ci`, and before you merge a pull
-  request someone else wrote. Heavy runs take one lock per machine
-  (`tests/heavy_lock.py`), so a second one waits; `--no-wait` fails at once.
+  request need not be current with `main`, and auto-merge works. `ci` green on a pull request means the wall and
+  the stress run passed on GitHub, so run only the tests of the files you
+  touch locally (`python3 -m pytest tests/<file>`); `python3
+  tests/run_wall.py --changed` stays for working offline. Add the `full-ci`
+  label only for a change to `install.sh`, setup, the CI workflows, Docker
+  or macOS paths. Never start the full wall or the full stress run for a
+  normal change: they run in CI, in the deploy hook and before you merge a
+  pull request someone else wrote. The browser lane and the stress run take
+  one slot each of a small pool per machine (`tests/heavy_lock.py`); a run
+  that waits names the holders and exits 75 after `--max-wait`.
 - **The changelog entry is a file.** Put it in `changelog.d/<branch>.md`
   (the form is in `changelog.d/README.md`) and never edit `CHANGELOG.md`
   under `## Unreleased`: the lint job fails that, since every such edit

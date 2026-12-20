@@ -18,8 +18,9 @@ page that draws from a late answer.
 --changed takes the rule of `run_wall.py --changed` (tests/wall_select.py):
 a change to the web app, its server, the stub server or a browser file
 stresses the browser files it can affect, and a change with no web effect
-stresses nothing and says so. One heavy run at a time per machine
-(tests/heavy_lock.py): a run waits for the lock, or with --no-wait fails.
+stresses nothing and says so. The run takes one slot of a small pool per
+machine (tests/heavy_lock.py): it waits for a slot (--max-wait seconds,
+default 1200, then exit 75), or with --no-wait fails.
 
 Each file runs as the wall runs it (run_wall.check_file: a temporary tree
 of its own, the live-path check); a failing run's output is kept under
@@ -65,6 +66,8 @@ def main(argv=None) -> int:
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="only the browser files the change from BASE (default origin/main) can affect")
     ap.add_argument("--no-wait", action="store_true", help="fail at once when another heavy run holds the machine")
+    ap.add_argument("--max-wait", type=float, default=1200, metavar="S",
+                    help="give up waiting for a heavy-run slot after S seconds (exit 75)")
     ap.add_argument("--runs", type=int, default=15)
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--ms", type=int, default=250, help="the longest wait before a request, an answer or an event")
@@ -88,7 +91,7 @@ def main(argv=None) -> int:
         files = browser_files(names)
     import heavy_lock
     try:
-        with heavy_lock.hold("the stress run", wait=not args.no_wait):
+        with heavy_lock.hold("the stress run", wait=not args.no_wait, max_wait=args.max_wait):
             return stress(args, files)
     except heavy_lock.Busy as e:
         print(f"  not run: {e}", file=sys.stderr)
