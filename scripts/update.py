@@ -38,6 +38,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -813,6 +814,53 @@ def smoke(tree: Path, python: str | None = None) -> list[str]:
     return problems
 
 
+# ── the release's Python packages ────────────────────────────────────
+
+def _install_plan():
+    """scripts/install/install_plan.py of the running release: which lists
+    an install gets, and the check of an interpreter against them."""
+    where = str(TREE / "scripts" / "install")
+    if where not in sys.path:
+        sys.path.append(where)
+    import install_plan
+    return install_plan
+
+
+def package_gap(paths: "Paths", commit: str) -> dict | None:
+    """What the release at `commit` needs that the interpreter this runs on
+    (the timer's: the services' interpreter) lacks. Its requirement lists
+    come from the verified cache: requirements.txt, and requirements-slack.txt
+    when the owner-private chat.json names Slack (an owner-side fact, so
+    nothing in the resident's space can hold an update). A package absent
+    or below its `>=` floor counts; a line marked `# optional` does not.
+    None when nothing is missing, else {"packages": [what is missing],
+    "command": the one command that installs them, which this never runs}."""
+    ip = _install_plan()
+    files = [ip.BASE_FILE] + ([ip.SLACK_FILE] if ip.owner_uses_slack(paths.private) else [])
+    reqs = []
+    for name in files:
+        r = git(paths.cache, "show", f"{commit}:{name}", check=False)
+        if r.returncode == 0:
+            reqs += ip.requirement_lines(r.stdout)
+    gone = ip.unmet(reqs)
+    if not gone:
+        return None
+    specs = [f"{n}>={floor}" if floor else n for n, floor, _have in gone]
+    said = [spec + (f" (installed {have})" if have else " (not installed)")
+            for spec, (_n, _f, have) in zip(specs, gone)]
+    return {"packages": said, "command": shlex.join(ip.install_words(specs))}
+
+
+def _package_gap(paths: "Paths", commit: str) -> dict | None:
+    """package_gap, and None when the check itself cannot run: the release
+    then installs as it would have before the check."""
+    try:
+        return package_gap(paths, commit)
+    except Exception as e:      # the check never stops an update on its own fault
+        say(f"the package check did not run ({type(e).__name__}: {str(e)[:200]}); going on")
+        return None
+
+
 def link_target(releases: Path, name: str) -> str | None:
     try:
         return os.readlink(releases / name)
@@ -1263,7 +1311,10 @@ def resolve_target(paths: Paths, st: dict, *, channel: str, tag: str | None) -> 
             _record_key_change(st, [e])
             raise
         return tag, commit
-    held = (st.get("held_back") or {}).get("version", "")
+    hold = st.get("held_back") or {}
+    # A release held for packages is tried again each run: the hold ends
+    # once the named command has run, not only with a newer release.
+    held = "" if hold.get("packages") else hold.get("version", "")
     got = pick(paths.cache, channel, paths.signers, installed=st.get("installed", ""), held=held,
                keys=keys, refused=refused)
     _record_key_change(st, refused)
@@ -1300,11 +1351,14 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
         new_tag, commit = target
         old_tag, old_commit = st.get("installed", ""), st.get("installed_commit", "")
         say(f"{new_tag} ({commit[:7]}) to install over {old_tag or old_commit or '?'}")
+        gap = _package_gap(paths, commit)
         if dry_run:
             scratch = Path(tempfile.mkdtemp(prefix="update-dry-"))
             try:
+                say("packages: " + ("every one present" if not gap else
+                                    f"missing {', '.join(gap['packages'])}; run: {gap['command']}"))
                 staged = export_tree(paths.cache, commit, scratch / new_tag, new_tag)
-                problems = smoke(staged)
+                problems = smoke(staged) + (["packages missing"] if gap else [])
                 say("smoke: " + ("passed" if not problems else "; ".join(problems)))
                 notes = release_notes(paths, new_tag, old_tag)
                 if notes:
@@ -1322,6 +1376,15 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
         if us.tree_kind(paths.live) != "layout":
             raise UpdateError(f"{paths.live} is not the release layout; the root step makes it "
                               "(sudo bash deploy/harden-permissions.sh, docs/updates.md)")
+        if gap:
+            was = st.get("held_back") or {}
+            if was.get("version") == new_tag and was.get("packages") == gap["packages"]:
+                save_status(paths, st)
+                say(f"{new_tag} still waits for {', '.join(gap['packages'])}; run: {gap['command']}")
+                return 0
+            return _held(paths, st, new_tag, old_tag,
+                         f"it needs Python packages this install lacks: {', '.join(gap['packages'])}",
+                         packages=gap["packages"], command=gap["command"])
         staging = paths.releases / f".staging-{new_tag}"
         shutil.rmtree(staging, ignore_errors=True)
         staged = export_tree(paths.cache, commit, staging, new_tag)
@@ -1425,12 +1488,17 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
                      after=("healthy" if ok2 else f"unhealthy: {detail2}"))
 
 
-def _held(paths: Paths, st: dict, tag: str, old: str, reason: str, after: str = "") -> int:
+def _held(paths: Paths, st: dict, tag: str, old: str, reason: str, after: str = "",
+          packages: list[str] | None = None, command: str = "") -> int:
+    """Record `tag` as held back. A hold for `packages` names the command
+    that installs them, and the next run tries the release again."""
     st["held_back"] = {"version": tag, "at": now_iso(), "reason": reason[:300]}
+    if packages:
+        st["held_back"].update(packages=packages[:20], command=command[:2000])
     st["last_apply"] = {"at": now_iso(), "from": old, "to": tag, "result": "rolled-back" if after else "held",
                         "detail": (reason + (f"; {old or 'the old release'} {after}" if after else ""))[:400]}
     save_status(paths, st)
-    say(f"{tag} held back: {reason}")
+    say(f"{tag} held back: {reason}" + (f"; run: {command}" if command else ""))
     return 1
 
 

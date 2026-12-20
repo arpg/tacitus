@@ -290,6 +290,21 @@ def test_an_update_that_failed_warns_and_a_hook_install_says_nothing(ctx, monkey
     assert L.src_update(ctx) == []
 
 
+def test_an_update_that_waits_for_a_package_asks_for_the_one_command(ctx, monkeypatch):
+    import update_status as us
+    monkeypatch.setattr(us, "tree_kind", lambda live: "layout")
+    monkeypatch.setattr(us, "misplaced_channel", lambda p, e: "")
+    monkeypatch.setattr(us, "doctor_row", lambda *a: (
+        "WARN", "v1.2.3 waits for Python packages: made-up>=1", "run: python3 -m pip install 'made-up>=1'"))
+    monkeypatch.setattr(us, "load_status", lambda p: {"held_back": {
+        "version": "v1.2.4", "packages": ["made-up>=1 (not installed)"], "command": "x"}})
+    [c] = L.src_update(ctx)
+    assert c.title == "An update needs a package" and "one command" in c.todo
+    assert "pip install 'made-up>=1'" in c.detail
+    monkeypatch.setattr(us, "load_status", lambda p: {"held_back": {"version": "v1.2.4", "reason": "gate"}})
+    assert L.src_update(ctx)[0].title == "An update is on hold"
+
+
 def test_drive_unconnected_offers_connect_and_names_no_address(ctx, monkeypatch):
     import resident_io
     _write(ctx.ea / "config" / "user-profile.json", {"drive_accounts": [ADDRESS]}, 0o644)
