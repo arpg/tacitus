@@ -706,13 +706,6 @@ def test_the_style_profiles_read_the_closing_above_the_signature():
         assert sp._extract_features(text)["closing"] == ""
 
 
-if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    for t in tests:
-        t()
-    print(f"  {len(tests)} passed, 0 failed")
-
-
 # ── 6. the edit box without a signature ───────────────────────────────
 
 def test_off_outlook_reply_edit_and_save_keeps_the_text_and_the_thread_once():
@@ -763,3 +756,10 @@ def test_a_gmail_forward_revision_keeps_the_forwarded_messages_and_the_signature
                 plain = box.parts()[1]["text/plain"]
                 assert plain.startswith(text) and plain.count(hs.FORWARD_MARKER) == 1, plain
                 assert plain.count("Original text.") == 1 and plain.count(MARK) == (1 if sig else 0)
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+    print(f"  {len(tests)} passed, 0 failed")
