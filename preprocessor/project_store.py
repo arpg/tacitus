@@ -1747,6 +1747,15 @@ def unmerge_item(conn, ledger_id: str, *, actor: str = "") -> dict:
                      (ledger_id, r["entity"], _now()))
     conn.execute("DELETE FROM item_merges WHERE merged_id=?", (ledger_id,))
     if rows:
+        try:
+            try:
+                import closure as _closure
+            except ModuleNotFoundError:  # imported as preprocessor.<mod>
+                from preprocessor import closure as _closure
+            _closure.withdraw_merged_proposal(conn, ledger_id)
+        except Exception as e:
+            print(f"NOTE: the close proposal of {ledger_id} was not withdrawn: {e}",
+                  file=sys.stderr)
         _merge_event(conn, ledger_id, "unmerged", actor,
                      {"from": rows[0]["primary_id"], "entity": rows[0]["entity"]})
     return {"ok": True, "action": "unmerged", "ledger_id": ledger_id}

@@ -7,3 +7,8 @@
   chat turn on an install without mail mediation no longer put the
   gateway token or the Graph client secret on a command line any local
   account can read; the assistant reads each from a file of its own.
+- **A row merged into another closes with it only on your word.** When
+  the row two chains were merged into closes, each row that joined it is
+  proposed for a close with it, a card you decide like any other. "Not
+  done" keeps the row open and Tacitus does not propose it again; undoing
+  the merge drops the proposal.
