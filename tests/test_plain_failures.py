@@ -185,14 +185,15 @@ def test_a_turn_that_fails_says_so_in_plain_words():
     bot_source.bind_private_state()
     from preprocessor.chatbot.arms import _hosted_fallback_notice
     ns = _ns()
-    turn = _fn("handle_message_async")
+    turn = bot_source.turn()
     assert "Error: {e}" not in turn
     # _failed_line posts the line, after the hosted model's fallback notice when the turn fell back
-    assert '"error", hosted_notice + TURN_FAILED_LINE,' in turn
+    assert '"error", st.hosted_notice + TURN_FAILED_LINE,' in turn
     line = ns["TURN_FAILED_LINE"]
     assert "Ask me again" in line and _plain(line)
     # the notice is empty or a fixed sentence for the harness's error, never the error itself
-    assert re.findall(r"^\s*hosted_notice = ([^\s(]+)", turn, re.M) == ['""', "_hosted_fallback_notice"]
+    assert sorted(re.findall(r"^\s*(?:self|st)\.hosted_notice = ([^\s(]+)", turn, re.M)) == [
+        '""', "_hosted_fallback_notice"]
     for raw in (GRAPH_404, "Permission denied: /home/made-up/.claude/projects/x/abc.jsonl",
                 "401 Unauthorized for url: https://api.example.test/v1/responses", "codex exec exited 1"):
         notice = _hosted_fallback_notice(raw, "Codex")

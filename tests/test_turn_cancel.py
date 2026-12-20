@@ -161,7 +161,7 @@ def test_the_bot_wires_the_cancel():
     i = BOT.index("except _TurnCancelled:")
     block = BOT[i:i + 1200]
     assert "_surface_run_drafts(" in block, "a stopped turn's drafts still get their cards"
-    assert "not cr.cancelled" in BOT or "if cr.cancelled:\n            raise _TurnCancelled()" in BOT
+    assert "not cr.cancelled" in BOT or "if cr.cancelled:\n        raise _TurnCancelled()" in BOT
 
 
 # --- a stopped request is withdrawn on the thread's next turn --------------

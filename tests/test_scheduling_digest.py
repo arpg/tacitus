@@ -307,6 +307,6 @@ def test_the_on_prem_arm_keeps_the_full_rules_with_the_setting_on(tmp_path):
 
 
 def test_both_lanes_ask_for_the_hosted_view_only_off_the_arm():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
+    body = bot_source.turn()
     assert body.count('scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,\n'
-                      '                                                           hosted=arm != "remote")') == 2
+                      '                                                       hosted=arm != "remote")') == 2

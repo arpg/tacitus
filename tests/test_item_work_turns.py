@@ -667,8 +667,7 @@ def test_the_bots_runner_hands_its_stream_over_and_a_failing_recorder_leaves_the
 
 
 def test_every_chat_run_of_a_turn_carries_what_the_dispatcher_knows():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
-    body = body[:body.index("\ndef ", 10)]
+    body = bot_source.turn()
     assert 'turn_record = {"lane": "chat", "room": _turn_lane(channel, user_id), "side": bool(session_key),' in body
     assert 'run_kw = {"extra_env": arm_env, "record": turn_record,' in body
     assert 'run_kw = {"extra_env": None, "result_chars": 300, "record": turn_record}' in body

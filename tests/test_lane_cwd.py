@@ -176,7 +176,7 @@ def test_the_bot_runs_the_lanes_in_their_directory():
     assert "text=True, cwd=str(cwd or EA_BOT_SCRIPT_DIR), env=_env," in src
     # every resume runs where its session began; every fresh run where its prompt belongs
     assert src.count('["--resume", session_id]') == src.count("cwd=_sessions.session_cwd(session_id)")
-    assert src.count('["--session-id", session_id]') == src.count("cwd=prompt_cwd")
+    assert src.count('["--session-id", session_id]') == len(re.findall(r"(?<!\w)cwd=prompt_cwd", src))
 
 
 LANE_PROMPTS = ("prompts/CLAUDE-scheduling.md", "prompts/CLAUDE-scheduling-remote.md", "docs/ea/scheduling.md",
