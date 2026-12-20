@@ -1577,6 +1577,7 @@ def test_shadow_mode_takes_words_typed_to_the_dm_to_the_ea_channel(tmp_path):
         f.mirror_post(ref, ev.text, "owner")
         return ref
     f.inbound = composite
+    f.main_of = lambda: "C0EA"
     f.start()
     try:
         f.mirror_channel("C0EA", "ea", "main")

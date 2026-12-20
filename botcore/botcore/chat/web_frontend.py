@@ -3471,6 +3471,9 @@ class WebFrontend(ChatFrontend):
         # Shadow mode: the composite takes the owner's web input here
         # (docs/webchat.md); None dispatches it through self.registry.
         self.inbound: Inbound | None = None
+        # Shadow mode: the composite's answer to "which channel is the EA
+        # channel", the primary's own id; None outside shadow mode.
+        self.main_of: Callable[[], str] | None = None
         # The owner's sends by nonce, for a retry after a lost answer: the
         # same message is taken once (NONCE_TTL_S).
         self._nonces: dict[str, tuple[float, dict]] = {}
@@ -5706,14 +5709,16 @@ class WebFrontend(ChatFrontend):
 
     @property
     def main_channel(self) -> str:
-        """The EA channel's id: `main` standalone; in shadow mode the store
-        holds it under the primary's id, so the channel of kind main. Home's
-        Ask posted to `main` there, which the primary does not know
-        (2026-12-19)."""
-        if self.inbound is None or self.store.channel(self._main_channel):
-            return self._main_channel  # standalone: no store read
-        return next((c["id"] for c in self.store.channels()
-                     if c["kind"] == "main" and not c["archived"]), self._main_channel)
+        """The EA channel's id: `main` standalone. In shadow mode it is the
+        primary's channel, from the composite (`main_of`), never from the
+        store's rows: the store may keep a standalone `main` row or the rows
+        of an earlier primary channel, and the primary knows only its own."""
+        if self.inbound is not None and self.main_of is not None:
+            try:
+                return self.main_of() or self._main_channel
+            except Exception:
+                return self._main_channel
+        return self._main_channel  # standalone: no store read
 
     @main_channel.setter
     def main_channel(self, value: str) -> None:
