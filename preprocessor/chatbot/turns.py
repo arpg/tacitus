@@ -225,16 +225,19 @@ def _keep_owner_words(ts: str, text: str, raw: dict | None, files: bool = False)
     adds (owner_staged.remember): all of a typed message, none of a tap's
     fixed text, the words around a pasted return block. A message whose
     typed words differ from its text is noted for later checks against his
-    messages (owner_staged.note_typed), and so is a message with `files`:
-    the primary shows a web upload with no words as its file names, and a
-    file's name is never his words. A hand-off ask reads by the hand-off
+    messages (owner_staged.note_typed), and so is a message with `files`
+    and every web message: in shadow mode the primary shows a web message
+    as the bot's post (a web upload with no words as its file names, and a
+    file's name is never his words), and the close check counts such a
+    message only through its note. A hand-off ask reads by the hand-off
     setting, not as a turn he started. Returns what _TURN_WORDS keeps for
     it."""
     from preprocessor import owner_words as _ow
     kind, words = _ow.typed_words(text, raw)
     handoff = kind != "order" and _ow.is_handoff_ask(text)
     _owner_staged.remember(ts, words, started=kind != "tap" and not handoff, handoff=handoff)
-    if files or words != text:
+    web = isinstance(raw, dict) and raw.get("source") == "web"
+    if files or web or words != text:
         _owner_staged.note_typed(ts, words)
     rec: dict = {"kind": kind, "words": words, "handoff": handoff}
     if handoff:
