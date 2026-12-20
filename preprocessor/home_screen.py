@@ -1747,7 +1747,11 @@ class Home:
             src.replies, src.rows, src.closed = _ledger_reads(zone, now)
             src.open_ids = set(src.rows)
         except Exception as e:
-            log.warning("home: the ledger could not be read: %s", e)
+            # A new install's ledger file has no tables until the first write.
+            if "no such table" in str(e) and type(e).__name__ == "OperationalError":
+                log.debug("home: the ledger has no tables yet")
+            else:
+                log.warning("home: the ledger could not be read: %s", e)
         self.seen_items(src)
         try:
             src.travel = _travel()
