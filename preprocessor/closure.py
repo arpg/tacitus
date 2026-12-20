@@ -1472,6 +1472,49 @@ def promoted_closes(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
+    """Every close made without a card (a close event of tier PROMOTED or
+    QUIET) since `since`, newest first, read from the events: {"id",
+    "signal", "tier", "at", "why", "now"}. `now` is "closed" while the
+    close stands, "reopened" once the owner (or the assistant on his word)
+    opened the row again, "new mail" when a new message on its thread did
+    (a new ask: the close stood), "open" when the row is open for another
+    reason. The one list of what Tacitus closed without asking; Not done
+    on any of them is ledger.py update --status open (the close note's
+    own reopen)."""
+    conn.row_factory = sqlite3.Row
+    try:
+        evs = conn.execute("SELECT seq, ts, entry_id, kind, tier, signal, actor, note "
+                           "FROM ledger_events WHERE ts >= ? ORDER BY seq", (since or "",)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    closes: dict[str, dict] = {}
+    for e in evs:
+        eid, kind = e["entry_id"], e["kind"]
+        if kind == "close":
+            if e["tier"] in AT_ONCE:
+                closes[f"{eid}@{e['seq']}"] = {
+                    "id": eid, "signal": str(e["signal"] or ""), "tier": e["tier"], "at": e["ts"],
+                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed"}
+        elif kind in ("reopen", "renew"):
+            for rec in closes.values():
+                if rec["id"] == eid and rec["now"] == "closed":
+                    rec["now"] = "new mail" if is_renewal(kind, e["actor"]) else "reopened"
+    status = {}
+    ids = sorted({r["id"] for r in closes.values()})
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        status.update({r["id"]: r["status"] for r in conn.execute(
+            f"SELECT id, status FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
+    out = []
+    for rec in closes.values():
+        if rec["now"] == "closed" and status.get(rec["id"]) not in (None, "completed", "closed"):
+            rec["now"] = "open"
+        out.append(rec)
+    out.sort(key=lambda r: (r["at"], r["id"]), reverse=True)
+    return out
+
+
 def mark_noted(conn: sqlite3.Connection, entry_id: str, at: str = "", *, actor: str = "",
                surface: str = "") -> bool:
     """Note that the user was told of this promoted close (ledger.patch:
