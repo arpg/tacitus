@@ -351,7 +351,16 @@ def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
         home = _resident_home()
-        ok("ea-bot user", f"uid {pw.pw_uid}, home {home}")
+        try:
+            open_bits = home.stat().st_mode & 0o007
+        except OSError:
+            open_bits = 0
+        if open_bits:
+            warn("ea-bot user", f"uid {pw.pw_uid}, home {home} is open to other local users "
+                                f"(mode {home.stat().st_mode & 0o777:o})",
+                 f"sudo chmod 750 {home} (owner ea-bot, group ea)")
+        else:
+            ok("ea-bot user", f"uid {pw.pw_uid}, home {home}")
         if (home / "ea-system").exists():
             ok("ea-bot: ea-system")
         else:

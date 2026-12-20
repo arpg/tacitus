@@ -105,6 +105,11 @@ fi
 dscl . -create /Users/ea-bot Password '*'
 mkdir -p "$EA_BOT_HOME"
 chown ea-bot:ea "$EA_BOT_HOME"
+# The home is ea-bot's and group ea's, closed to other local users (Linux's
+# useradd makes 0750 too). The owner is in ea, so the services that run as
+# the owner still reach ~/.ea through the group; ~/.ea and the deployed tree
+# keep their own modes.
+chmod 750 "$EA_BOT_HOME"
 
 # ── Step 3: Deploy source code to ea-bot's home ────────────────────
 # The copy sits in ea-bot's home, so ea-bot can rename it and put its own
@@ -353,6 +358,8 @@ echo -n "sudoers: "; sudo -n -u ea-bot true 2>/dev/null && echo "sudoers OK" || 
 echo -n "Deployed source readable: "; sudo -u ea-bot test -r "$EA_BOT_SCRIPT_DIR/CLAUDE.md" && echo "OK" || echo "FAIL"
 echo -n "Deployed source not writable: "; sudo -u ea-bot test -w "$EA_BOT_SCRIPT_DIR/CLAUDE.md" && echo "FAIL (writable!)" || echo "OK (read-only)"
 echo -n "State writable: "; sudo -u ea-bot test -w "$EA_BOT_EA_DIR/state" && echo "OK" || echo "FAIL"
+echo -n "ea-bot home mode (750 expected): "; _home_mode=$(stat -f %Lp "$EA_BOT_HOME" 2>/dev/null || stat -c %a "$EA_BOT_HOME" 2>/dev/null)
+if [ "$_home_mode" = 750 ]; then echo "OK ($_home_mode)"; else echo "FAIL ($_home_mode: open to other users or too closed)"; fi
 echo -n "Invoking home private: "; sudo -u ea-bot ls "$REAL_HOME/" >/dev/null 2>&1 && echo "FAIL (accessible!)" || echo "OK (private)"
 echo ""
 if [ -n "${EA_APPLY_HOST:-}" ]; then

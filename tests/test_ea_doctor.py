@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -429,3 +430,36 @@ def test_a_container_keeps_the_master_warning_with_no_crontab():
 def test_an_existing_master_keeps_its_comparison():
     got = _cron_rows("", rc=1, master=True)
     assert got["crontab"]["status"] == "FAIL" and got["crontab"]["fix"].startswith("crontab ")
+
+
+def _ea_bot_user_row(mode):
+    import importlib.util
+    from unittest.mock import patch
+    spec = importlib.util.spec_from_file_location("ea_doctor_home", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    home = Path(tempfile.mkdtemp(prefix="ea-doctor-bothome-"))
+    (home / "ea-system").mkdir()
+    home.chmod(mode)
+    me = pwd.getpwuid(os.getuid())
+    with patch.object(mod, "_resident_home", return_value=home), \
+         patch.object(mod.pwd, "getpwnam", return_value=me), \
+         patch.object(mod, "check_ea_bot_claude", lambda h: None):
+        mod.RESULTS.clear()
+        try:
+            mod.check_users_and_dirs(home)
+        except Exception:
+            pass
+    return next(r for r in mod.RESULTS if r["name"] == "ea-bot user")
+
+
+def test_a_resident_home_open_to_other_users_is_a_warning_with_the_fix():
+    row = _ea_bot_user_row(0o755)
+    assert row["status"] == "WARN" and "chmod 750" in row["fix"]
+    assert _ea_bot_user_row(0o750)["status"] == "PASS"
+
+
+def test_the_mac_user_step_closes_the_home_and_verifies_its_mode():
+    text = (REPO / "scripts/install/setup-ea-user-macos.sh").read_text()
+    assert 'chmod 750 "$EA_BOT_HOME"' in text
+    assert "ea-bot home mode (750 expected)" in text
