@@ -382,6 +382,53 @@ def test_a_gmail_client_is_read_through_the_contract_three_reads_a_run():
     assert len(lists) == 3
 
 
+class FakeCalendar:
+    """The calendar contract's one read, recorded."""
+
+    def __init__(self, events=None, fail=None):
+        self.events, self.fail, self.calls = events or [], fail, []
+
+    def get_calendar_view(self, start=None, end=None, days_ahead=14):
+        self.calls.append((start, end))
+        if self.fail:
+            raise self.fail
+        return list(self.events)
+
+
+def test_a_gmail_install_reads_the_calendar_once_over_the_graph_window():
+    backend, svc = _gmail()
+    cal = FakeCalendar([{"subject": "Review meeting"}])
+    rows = [row("a", iso(NOW - timedelta(days=2)))]
+    out = cs.read_mail(backend, rows, calendar=cal)
+    assert out["calendar"] == [{"subject": "Review meeting"}]
+    assert out["calls"] == 4 and out["failed"] == []
+    assert len(cal.calls) == 1
+    start, end = cal.calls[0]
+    assert (end - start) <= timedelta(days=cs.CALENDAR_DAYS_BACK + cs.CALENDAR_DAYS_AHEAD)
+
+
+def test_no_scheduling_row_means_no_calendar_read_on_gmail():
+    backend, _ = _gmail()
+    cal = FakeCalendar()
+    out = cs.read_mail(backend, [], calendar=cal)
+    assert cal.calls == [] and out["calls"] == 3 and out["calendar"] == []
+
+
+def test_a_failed_calendar_read_lands_in_failed_and_the_run_goes_on():
+    backend, _ = _gmail()
+    cal = FakeCalendar(fail=RuntimeError("boom"))
+    out = cs.read_mail(backend, [row("a", iso(NOW))], calendar=cal)
+    assert out["failed"] == ["calendar"] and out["calendar"] == []
+    assert out["calls"] == 4 and out["stopped"] == ""
+
+
+def test_a_graph_client_ignores_the_calendar_argument():
+    cal = FakeCalendar()
+    graph = FakeGraph([page(100)] * 40)
+    cs.read_mail(graph, [row("a", iso(NOW))], calendar=cal)
+    assert cal.calls == []
+
+
 def test_a_failed_gmail_read_lands_in_failed_and_keeps_the_others():
     backend, svc = _gmail()
     svc.fail["messages.list"] = [RuntimeError("boom")]
