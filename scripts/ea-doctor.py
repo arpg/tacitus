@@ -275,6 +275,72 @@ def check_ea_bot_claude(home: Path):
              "as ea-bot (docs/macos-claude-binary.md)")
 
 
+TOKEN_KEY = "CLAUDE_CODE_OAUTH_TOKEN"
+
+
+def _fingerprint(token: str) -> str:
+    """A short SHA-256 prefix of a token: enough to tell two copies apart,
+    never printed or logged."""
+    import hashlib
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def _owner_token_copies(ea_dir: Path) -> dict[str, str]:
+    """The fingerprint of each CLAUDE_CODE_OAUTH_TOKEN line in the owner's
+    own env files (bot.env, secrets.env, a readable legacy .env.secrets),
+    by file name. The owner reads only its own files; a value never leaves
+    this function."""
+    ot = _owner_trust()
+    out: dict[str, str] = {}
+    for name, path, check_dir in (
+            ("bot.env", _private_dir() / "bot.env", True),
+            (ot.SECRETS_FILE, _private_dir() / ot.SECRETS_FILE, True),
+            (ot.LEGACY_SECRETS_FILE, ea_dir / ot.LEGACY_SECRETS_FILE, False)):
+        try:
+            data = ot.read_owner_file(path, check_dir=check_dir)
+        except (OSError, ot.OwnerTrustError):
+            continue
+        tok = ot.parse_env(data.decode("utf-8", errors="replace"), keys=(TOKEN_KEY,)).get(TOKEN_KEY)
+        if tok:
+            out[name] = _fingerprint(tok)
+    return out
+
+
+def check_claude_token_copies(home: Path, ea_dir: Path):
+    """A second copy of ea-bot's Claude token in the owner's env files
+    reaches only the calls the bot makes outside a chat turn; chat turns
+    and cron lanes use the one in ea-bot's .claude/settings.json. The
+    doctor names each file that holds a copy and says whether it differs
+    from ea-bot's, by fingerprint only: no token and no hash is printed.
+    ea-bot's answer comes from a probe run as ea-bot, so it is trusted
+    for this warning line and nothing else."""
+    try:
+        copies = _owner_token_copies(ea_dir)
+    except Exception:
+        return
+    if not copies:
+        return
+    probe = ("import hashlib,json,sys; d=json.load(open(sys.argv[1])); "
+             "t=(d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') or ''; "
+             "print(hashlib.sha256(t.encode()).hexdigest()[:12] if t else 'none')")
+    r = _as_ea_bot("/usr/bin/python3", "-c", probe, str(home / ".claude/settings.json"))
+    theirs = (r.stdout.strip() if r is not None and r.returncode == 0 else "") or None
+    if theirs and not re.fullmatch(r"[0-9a-f]{12}|none", theirs):
+        theirs = None
+    for name, fp in copies.items():
+        if theirs == "none" or theirs is None:
+            same = ("; ea-bot's .claude/settings.json holds none, so this one is the only login "
+                    "outside a chat turn" if theirs == "none" else "")
+        elif theirs == fp:
+            same = "; it is the same token as the one in ea-bot's .claude/settings.json"
+        else:
+            same = "; it DIFFERS from the one in ea-bot's .claude/settings.json"
+        warn(f"ea-bot: second Claude token copy ({name})",
+             f"{TOKEN_KEY} is set in {name}; the one in ea-bot's .claude/settings.json wins for "
+             f"chat turns{same}",
+             f"delete the {TOKEN_KEY} line from {name} (docs/macos-claude-binary.md)")
+
+
 _LOGIN_HINTS = ("login", "log in", "logged in", "api key", "api_key", "anthropic_api_key",
                 "authenticat", "credential")
 PROBE_PROMPT = "Reply with the word OK."
@@ -378,6 +444,7 @@ def check_users_and_dirs(ea_dir: Path):
             fail("ea-bot: ea-system", "missing (the deployed copy every lane runs)",
                  "run scripts/install/setup-ea-user.sh, then scripts/deploy.sh (or commit once: the post-commit hook deploys)")
         check_ea_bot_claude(home)
+        check_claude_token_copies(home, ea_dir)
     except KeyError:
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")

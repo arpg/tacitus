@@ -463,8 +463,10 @@ def test_the_cron_skills_use_absolute_paths():
         assert "`python3 preprocessor/" not in (ROOT / "skills" / name).read_text(), name
 
 def test_the_judge_and_tuning_runs_carry_the_bots_claude_login(monkeypatch):
-    """ea-bot's claude signs in with the token the bot holds, as every chat
-    run gets it; a clean sudo env without it answers "Not logged in"."""
+    """ea-bot's claude signs in with the token the bot holds, for the calls
+    the bot makes outside a chat turn (a chat turn and a cron lane sign in
+    from ea-bot's settings); a clean sudo env without it answers "Not
+    logged in"."""
     import mail_privacy
     import mail_tuning
     monkeypatch.setattr(mail_privacy, "_claude_bin", lambda: "/x/claude")

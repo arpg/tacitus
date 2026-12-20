@@ -286,10 +286,12 @@ def no_connector_env(args) -> dict[str, str]:
 
 
 def login_env() -> dict[str, str]:
-    """The Claude login the bot hands each ea-bot run (its passthrough of
-    CLAUDE_CODE_OAUTH_TOKEN), for the sudo env builders that start ea-bot's
-    claude with a clean environment. {} when this process has none: ea-bot
-    then signs in from its own settings, as before."""
+    """The Claude login the bot hands the ea-bot runs it makes outside a
+    chat turn (its passthrough of CLAUDE_CODE_OAUTH_TOKEN), for the sudo env
+    builders that start ea-bot's claude with a clean environment. Chat turns
+    (chatbot/claude_run.py, _sudo_claude_cmd) and cron lanes (run-agent.sh)
+    never get it: they sign in from ea-bot's own settings. {} when this
+    process has none."""
     tok = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
     return {"CLAUDE_CODE_OAUTH_TOKEN": tok} if tok else {}
 
