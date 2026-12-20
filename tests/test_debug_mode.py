@@ -249,7 +249,7 @@ POSTERS = {
     "preprocessor/mail_privacy.py": "diagnostic",       # the remote model's report
     "preprocessor/invite_eval.py": "diagnostic",
     "preprocessor/ledger_reconcile.py": "diagnostic",
-    "preprocessor/closure_policy.py": "diagnostic",
+    "preprocessor/closure_policy.py": "both",            # a watched signal's move is the owner's
     "tests/release/run_release.py": "diagnostic",
     "tests/evals/run_full_if_changed.sh": "diagnostic",
     "scripts/outbound-review.py": "both",

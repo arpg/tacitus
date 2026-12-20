@@ -13,6 +13,7 @@ Usage:
     python3 ledger.py note-reply --id <id> --outcome drafted|decision|left|blocked [--draft-id <id>] [--note "<line>"]
     python3 ledger.py reply-queue [--min-age <days>]
     python3 ledger.py proposals | reject --id <id> [--user-said "<words>"] | closure-report [--days 30]
+    python3 ledger.py unasked [--days 30] [--signal <signal>]   (every close made without a card)
     python3 ledger.py claims [--run <id>] | check-claims --run <id> --said-file <path|->
     python3 ledger.py hold --id <id> | unhold --id <id>   (the owner's Not done: still open, not now)
     python3 ledger.py get --id <id>
@@ -3722,6 +3723,44 @@ def cmd_promoted(args) -> int:
     return 0
 
 
+# What undoes a close made without a card, as the close note's Not done does.
+UNASKED_UNDO = ("Not done on Home or on its note; or ledger.py update --id <id> --status open "
+                "--last-action \"<date>: reopened, the owner says it is not done\"")
+
+
+def cmd_unasked(args) -> int:
+    """Every close Tacitus made without a card (the hill climb's promoted
+    and quiet tiers) in the last `--days`, newest first, with its signal in
+    words and whether it still stands: the one list of them, and how to undo
+    one."""
+    import closure
+    import closure_policy
+    db = _get_db()
+    since = (datetime.now(timezone.utc) - timedelta(days=max(args.days, 0))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        found = closure.unasked_closes(db, since=since)
+        if args.signal:
+            want = {closure_policy.base_signal(s) for s in args.signal}
+            found = [r for r in found if closure_policy.base_signal(r["signal"]) in want]
+        ids = sorted({r["id"] for r in found})
+        rows = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows += [_row_to_dict(r) for r in db.execute(
+                f"SELECT * FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk)]
+    finally:
+        db.close()
+    by_id = {r["id"]: r for r in rows}
+    entries = [{"id": r["id"], "description": (by_id.get(r["id"]) or {}).get("description") or "",
+                "signal": r["signal"], "kind": closure_policy.label(r["signal"]), "tier": r["tier"],
+                "closed_at": r["at"], "why": r["why"], "now": r["now"]} for r in found]
+    _output({"days": args.days, "count": len(entries),
+             "standing": sum(1 for e in entries if e["now"] == "closed"),
+             "undone": sum(1 for e in entries if e["now"] == "reopened"),
+             "undo": UNASKED_UNDO, "entries": shown_kept(entries, rows)})
+    return 0
+
+
 def cmd_confirm(args) -> int:
     """The user agreed a proposed row is done: close it. The bot's card
     click runs this as the owner; a model lane that heard the user say so
@@ -5152,7 +5191,8 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
     the ladder's first step has no `rung`.
 
     Pure. A row is out while it is parked, snoozed, in follow-up, waiting
-    on the other side or proposed for closing, while the owner holds it
+    on the other side or proposed for closing, while it is merged into
+    another open row (`merged_into`, when the caller marks it), while the owner holds it
     (is_held) or the item it is a part of (group_put_off), and while the
     Scheduling channel holds its thread
     (sched_held). `draft_convs` are the conversations with a draft in
@@ -5179,7 +5219,7 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
         if o.get("status", "open") != "open" or o.get("source") or not reply_owed(o):
             continue
         if group_put_off(o, by_id, today) or isinstance(o.get("close_proposal"), dict) \
-                or waiting_on_reply(o, today):
+                or waiting_on_reply(o, today) or o.get("merged_into"):
             continue
         age = reply_age(o, today, zone)
         if age is None or age < max(min_days, 0):
@@ -6481,6 +6521,13 @@ def main():
     p_promo.add_argument("--actor", help=ACTOR_HELP)
     p_promo.add_argument("--surface", help=SURFACE_HELP)
 
+    p_unasked = sub.add_parser("unasked",
+                               help="Every close made without a card in the last days, and "
+                                    "whether it still stands", allow_abbrev=False)
+    p_unasked.add_argument("--days", type=int, default=30)
+    p_unasked.add_argument("--signal", action="append",
+                           help="only this signal's closes (repeatable)")
+
     # get
     p_get = sub.add_parser("get", help="Get a single entry", allow_abbrev=False)
     p_get.add_argument("--id", required=True)
@@ -6575,6 +6622,7 @@ def main():
         "proposals": cmd_proposals,
         "closure-report": cmd_closure_report,
         "promoted": cmd_promoted,
+        "unasked": cmd_unasked,
         "get": cmd_get,
         "list": cmd_list,
         "search": cmd_search,

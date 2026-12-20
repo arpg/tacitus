@@ -3754,3 +3754,8 @@ if __name__ == "__main__":
     # fails the run.
     import project_intake
     project_intake.after_run()
+    # Then a new mail row that may belong with an open row is offered to
+    # the owner beside it (same_matter.py: an annotation and two taps on
+    # Home); off by its switch, never failing the run.
+    import same_matter
+    same_matter.after_run()
