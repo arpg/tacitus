@@ -588,6 +588,31 @@ def drop_link(state: str) -> bool:
     return _take(state, "expired") is not None
 
 
+def drop_expired_links() -> list[dict]:
+    """The links the bot's own timer no longer watches: each one still
+    waiting more than LINK_TTL_S (and the timer's five seconds) after its
+    record was made, dropped as drop_link drops one. A bot that restarted
+    meanwhile lost its timers, so its cards still show the link. Returns
+    {"channel", "id"} for each such link's card, to take the link off."""
+    cutoff = time.time() - LINK_TTL_S - 10
+    out = []
+    try:
+        names = sorted(p.name for p in _dir().glob(STATE_PREFIX + "*.json"))
+    except (OSError, _owner_trust.OwnerTrustError):
+        return out
+    for name in names:
+        state = name[:-len(".json")]
+        rec = _read_json(_dir() / name)
+        if not rec or rec.get("state") != state or not isinstance(rec.get("created"), (int, float)) \
+                or rec["created"] > cutoff:
+            continue
+        taken = _take(state, "expired")
+        card = (taken or {}).get("card") if isinstance((taken or {}).get("card"), dict) else {}
+        if card.get("channel") and card.get("id"):
+            out.append({"channel": str(card["channel"]), "id": str(card["id"])})
+    return out
+
+
 def _prune() -> None:
     """Forget links long past their time (twice LINK_TTL_S, so the bot's
     own expiry, at LINK_TTL_S, still finds each one it watches), and their

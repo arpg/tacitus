@@ -12,6 +12,7 @@ import logging
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 from preprocessor import brand as _brand, chat as _chat, owner_rooms as _owner_rooms
 from preprocessor.chatbot import app
@@ -931,6 +932,24 @@ def _expire_outlook_link(card_channel: str, card_id: str, state: str) -> None:
     osi = _outlook_signin_mod()
     if osi is not None and osi.drop_link(state):
         _replace_buttons_with_status(card_channel, card_id, osi.expired_text())
+
+
+_LAST_LINK_SWEEP = [0.0]
+LINK_SWEEP_S = 60
+
+
+def _sweep_outlook_links() -> None:
+    """The links whose timer a restart lost leave their cards: once a
+    minute, each link past its time is dropped and its card says so."""
+    now = time.time()
+    if now - _LAST_LINK_SWEEP[0] < LINK_SWEEP_S:
+        return
+    _LAST_LINK_SWEEP[0] = now
+    osi = _outlook_signin_mod()
+    if osi is None:
+        return
+    for card in osi.drop_expired_links():
+        _replace_buttons_with_status(card["channel"], card["id"], osi.expired_text())
 
 
 @app.action("outlook_signin_cancel")
