@@ -975,6 +975,26 @@ the owner-private directory and its staging root; the owner's `~/.ssh` and
 off, because the resident-side file copies run through `sudo -u ea-bot`.
 `deploy/mediator-sandbox.sh` holds the lines; `enable-mail-mediation.sh`
 writes them into the unit and `harden-permissions.sh` into its drop-in.
+On macOS the mediator's LaunchDaemon starts it through the root-owned
+launcher with `--sandbox`, which runs it under `sandbox-exec` with a
+root-owned profile (`deploy/macos/mediator-sandbox.sh`, written by
+`deploy/macos/install-services.sh`): it reads as before and writes only to
+the same roots, plus the owner's own temporary and cache folders (macOS
+keeps those per user, beside `/tmp`) and `/dev`; `~/.ssh` and `~/.gnupg`
+can be neither read nor written. A missing or loose profile stops the
+mediator rather than run it unconfined, and the doctor's `hardening:` line
+names the profile. macOS starts no setuid program from inside a sandbox,
+so `sudo` is the one program the profile lets out (`with no-sandbox`);
+sudo then runs only what the owner's sudoers rules allow without a
+password: commands as ea-bot, the two service restarts, and the PDF
+reader's wrapper. A sandboxed process cannot apply a sandbox of its own,
+so an owner-side PDF read inside the mediator's tree starts its child
+through that wrapper (`sudo -n -u <owner> /usr/local/libexec/ea-pdf-read
+<pages>`), which takes a page count and nothing else and runs the child
+under the PDF reader's own profile (`pdf_child.py --profile`). Unlike the
+Linux unit's, sudo's children are outside the mediator's sandbox; each
+runs with only the rights of its user (ea-bot) or inside the PDF reader's
+sandbox.
 
 **File transfer with the resident's own access (audit B2-03, closed).**
 The mediator stages every file argument through an owner-private
