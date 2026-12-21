@@ -440,8 +440,9 @@ def test_the_app_stays_small():
 
 
 # A `:name:` in the sources that is not an emoji: a prompt that names the
-# syntax, a POSIX class, a thread key's parts, a mail quote header, a URL.
-NOT_EMOJI = {"emoji", "emoji_shortcodes", "space", "topic", "wrote", "https"}
+# syntax, a POSIX class, a thread key's parts, a mail quote header, a URL,
+# pip's `--only-binary=:all:` (scripts/pinned_packages.py).
+NOT_EMOJI = {"emoji", "emoji_shortcodes", "space", "topic", "wrote", "https", "all"}
 
 
 _SHORTCODE_RE = re.compile(r"(?<![\w:]):([a-z][a-z0-9_+-]{1,40}):(?!\w)")
