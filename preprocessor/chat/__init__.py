@@ -30,6 +30,7 @@ try:
     from .. import ea_config
     from .. import owner_trust
     from .. import resident_io as _rio
+    from .. import signin_addresses as _signin_addresses
 except ImportError:
     import release_packages  # noqa: F401
     import brand as _brand
@@ -37,6 +38,7 @@ except ImportError:
     import ea_config
     import owner_trust
     import resident_io as _rio
+    import signin_addresses as _signin_addresses
 
 from . import _botcore_path  # noqa: F401
 from botcore.chat import names as _names
@@ -45,6 +47,14 @@ from botcore.chat import names as _names
 # the install's brand (brand.py, docs/brand.md), set before any platform
 # module loads: a module that builds its text at import reads them then.
 _names.use(lambda: _brand.load().as_dict())
+
+from botcore.chat import owner_text as _owner_text
+
+# The web chat's store keeps the owner's words with each sign-in address's
+# code left out, from its first write on (signin_addresses.py): the bot is
+# handed the message as typed and finishes the sign-in with it, and no
+# reader of the store sees the code, even before the bot answers.
+_owner_text.use(_signin_addresses.redact)
 
 from . import files as _files
 

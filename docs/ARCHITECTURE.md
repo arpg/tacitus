@@ -4461,8 +4461,11 @@ a model and the message log keeps it out. Every reader that hands chat
 text to a model or keeps it for one (the thread history a turn reads,
 `chat_read.py`, a conversation's export, its default title, the
 conversation index, the kept words, the log) leaves a sign-in address's
-code out (`preprocessor/signin_addresses.py`), and on the web chat the
-pasted message itself is changed to leave it out once answered. An
+code out (`preprocessor/signin_addresses.py`), and the web chat's store
+keeps the pasted message with it left out from the first write on
+(`botcore/botcore/chat/owner_text.py`), while the bot is handed the
+message as typed. A paste claims its link before it trades the code, so a
+second paste of one address trades nothing. An
 address no link of the bot's made, or one with no state, gets a warning
 and no model call. Outlook's sign-in again is
 answered there first (`preprocessor/outlook_signin.py`): `connect Outlook`
