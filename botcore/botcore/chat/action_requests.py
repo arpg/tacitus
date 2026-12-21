@@ -133,6 +133,12 @@ def block(msg: dict) -> dict:
     _l, what = _first(fields, WHAT)
     _w, when = _first(fields, WHEN)
     action = ACTIONS.get(kind) or title or "Request"
+    if not what:
+        # A title whose first line says what to do ("This looks done. Tap
+        # Done...") names its subject on the next line: that line, or every
+        # such card reads the same on Home.
+        head, _nl, rest = card_text.strip_inert(str(card.get("title") or "")).partition("\n")
+        what = _ts.plain(rest, 120) if rest.strip() and head.strip() else ""
     return {"action": action,
             "who": f"{label} {_people(who)}".strip() if who else "",
             "what": what or (title if title != action else ""),
