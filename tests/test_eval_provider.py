@@ -92,12 +92,6 @@ def test_a_local_time_takes_the_zone_s_offset_for_its_moved_date():
     assert summer["briefing"]["availability_merged"][0]["start"].endswith("T09:00:00-06:00")
 
 
-if __name__ == "__main__":
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 def _envelope(result: str) -> tuple[str, dict]:
     doc = {"type": "result", "subtype": "success", "is_error": False, "result": result}
     return json.dumps(doc), doc
@@ -121,3 +115,9 @@ def test_a_cli_failure_line_is_still_a_harness_error():
     assert "failure message" in provider._harness_error_for(out, "Error: rate limit exceeded", 0, doc)
     # Stdout that is not the JSON envelope keeps every marker.
     assert "no JSON envelope" in provider._harness_error_for("rate limit reached", "", 1, None)
+
+
+if __name__ == "__main__":
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))
