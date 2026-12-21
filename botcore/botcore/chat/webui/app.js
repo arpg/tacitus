@@ -1339,6 +1339,22 @@ function threadRow(p) {
   }
   return h('div', { class: 'trow', 'data-channel': ch, 'data-thread': tk }, named ? h('p', { class: 'r-title' }, named) : null, head, ...cards.map((m) => S.nodes.get(m.id)), line);
 }
+// The filter's words go to the server's index too (GET /api/search, the list's place, or every place for Everything): a
+// thread shows when any message in it, a card among them, holds every word, not only its title, first message and
+// newest reply. The answer counts only for the words and the list it was asked for; a later word asked meanwhile wins.
+Object.assign(S, { talkHits: { q: '', key: '', keys: new Set() }, talkT: 0 });
+let talkAsked = 0;
+async function talkSearch() {
+  const q = $('talk-q').value.trim().slice(0, 200), key = listKey(), n = ++talkAsked;
+  if (!q) return;
+  let got;
+  try { got = await call('GET', `/search?q=${enc(q)}&limit=200${key === EVERY ? '' : `&channel=${enc(key)}`}`); } catch (e) { return; } // the words on the row still narrow it
+  if (n !== talkAsked) return;
+  S.talkHits = { q, key, keys: new Set((got.results || []).map((r) => tkey(r.channel, r.thread_key))) };
+  drawRows();
+}
+const talkHit = (p) => { const x = S.talkHits;
+  return x.q === $('talk-q').value.trim().slice(0, 200) && x.key === listKey() && x.keys.has(tkey(p.channel || S.channel, threadOf(p))); };
 // The channel on show: its loaded threads in order, filtered by the header's words, a button for earlier ones at the
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
@@ -1361,7 +1377,7 @@ function drawRows() { if (S.halted) return; // the refusal took the page
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
   const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
-    .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
+    .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`) || talkHit(p));
   const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
@@ -5928,7 +5944,7 @@ async function init() {
   $('messages').addEventListener('scroll', () => { if (!inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goTo(backHash()));
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
-  $('talk-q').addEventListener('input', drawRows);
+  $('talk-q').addEventListener('input', () => { drawRows(); clearTimeout(S.talkT); S.talkT = setTimeout(talkSearch, 250); });
   $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
   $('all-rooms').addEventListener('click', () => openExplorer());
   $('give-file').addEventListener('click', () => $('give-input').click());

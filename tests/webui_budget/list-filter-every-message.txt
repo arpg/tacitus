@@ -1,0 +1,1 @@
++18  the conversation list's filter asks the bot's search index, so a word in any message of a thread shows that thread
