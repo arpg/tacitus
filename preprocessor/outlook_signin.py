@@ -57,7 +57,10 @@ kept by the gate (request-confirm asks it, gate_token), `begin` spends it
 at the gate and puts the gate's link on the card, and `finish` hands the
 pasted address's query to the gate, which claims the link, trades the
 code with the verifier it kept, checks the account and keeps the sign-in.
-The link records here hold the card and the time, never a flow.
+The link records here hold the card and the time, never a flow. The
+owner's own sign-in never runs where root installed the gate, even in a
+process whose EA_GRAPH_GATE_MARKER (a test hook) turns on() off: each step
+also reads the root marker at its fixed path (gate_installed).
 
 Where it does not apply, the reply says what does:
   - the Graph gate holds the sign-in and makes none from the chat (off, or
@@ -313,12 +316,29 @@ def _gate_first_line() -> str:
             f"someone set {_product()} up for you, ask them.")
 
 
+def gate_installed() -> bool:
+    """Whether root installed the gate on this machine: its marker at the
+    fixed path, whatever the environment tells gate_on(). The owner's own
+    sign-in never runs then. gate_on() honours EA_GRAPH_GATE_MARKER, a test
+    hook, and an owner process with it pointed elsewhere would otherwise
+    take the owner's path on a gate install, with a token outside the
+    gate. A gate module that cannot say counts as installed."""
+    try:
+        return bool(_gate().installed())
+    except Exception:  # noqa: BLE001 - refuse rather than guess
+        return True
+
+
 def available() -> tuple[bool, str]:
     """(whether this install signs in to Outlook again from the chat, the
     chat line when it does not). Cheap: no cache is read; where the gate
     holds the sign-in, its `info` (kept a minute) says whether it makes
-    one."""
-    if gate_on() and gate_signin() is None:
+    one. Where root installed the gate but this process does not ask it,
+    the owner's own sign-in is refused all the same."""
+    if gate_on():
+        if gate_signin() is None:
+            return False, ":information_source: " + _gate_line()
+    elif gate_installed():
         return False, ":information_source: " + _gate_line()
     return True, ""
 
@@ -675,9 +695,9 @@ def finish(text: str) -> dict:
         return refused(_refusal({"error": q.get("error") or "no code",
                                  "error_description": q.get("error_description") or ""}),
                        str(q.get("error") or "no code")[:40])
-    if gate_on():
+    if gate_on() or gate_installed():
         return refused("The Graph gate holds the Outlook sign-in now, so this link saves nothing, and "
-                       "nothing changed. " + _again(), "gate on")
+                       "nothing changed. " + _again(), "gate on" if gate_on() else "gate installed")
     gc = _graph()
     import msal
     # The code is traded into a cache of its own, with no lock held while
