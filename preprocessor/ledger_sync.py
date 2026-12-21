@@ -119,6 +119,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import ledger as ledger_mod
 import closure  # noqa: E402
 import ea_moves  # noqa: E402

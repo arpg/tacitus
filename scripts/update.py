@@ -27,13 +27,18 @@ when they do not come up healthy.
     update.py verify-tag --repo DIR --tag vX.Y.Z [--key FILE]
     update.py relay [--dry-run]          the relay host's updater (root)
 
-Standard library and git only. It never runs as the EA user; `layout` and
-`relay` run as root, everything else as the owner.
+Standard library and git only, and pip for one step: a release that needs
+a Python package the interpreter lacks gets it from the release's signed
+pinned list, installed into the release's own folder before the switch
+(scripts/pinned_packages.py, docs/updates.md "New packages"). It never
+runs as the EA user; `layout` and `relay` run as root, everything else as
+the owner.
 """
 from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import random
@@ -100,6 +105,11 @@ RELAY_BASE = Path("/opt/tacitus-relay")
 RELAY_STATE = Path("/var/lib/tacitus-relay")
 RELAY_CHANNEL_FILE = Path("/etc/tacitus-relay/update-channel")
 RELAY_HEALTH = "http://127.0.0.1:8471/healthz"
+# The Python packages a release may bring (docs/updates.md, "New
+# packages"): its signed pinned list, and `packages` in the owner-private
+# update.json, "install" (the default) or "off".
+PINNED_FILE = "requirements-pinned.txt"
+PACKAGE_SETTINGS = ("install", "off")
 
 
 class UpdateError(Exception):
@@ -848,7 +858,7 @@ def package_gap(paths: "Paths", commit: str) -> dict | None:
     specs = [f"{n}>={floor}" if floor else n for n, floor, _have in gone]
     said = [spec + (f" (installed {have})" if have else " (not installed)")
             for spec, (_n, _f, have) in zip(specs, gone)]
-    return {"packages": said, "command": shlex.join(ip.install_words(specs))}
+    return {"packages": said, "command": shlex.join(ip.install_words(specs)), "unmet": gone}
 
 
 def _package_gap(paths: "Paths", commit: str) -> dict | None:
@@ -859,6 +869,128 @@ def _package_gap(paths: "Paths", commit: str) -> dict | None:
     except Exception as e:      # the check never stops an update on its own fault
         say(f"the package check did not run ({type(e).__name__}: {str(e)[:200]}); going on")
         return None
+
+
+def _pinned():
+    """scripts/pinned_packages.py of the running release (loaded by path:
+    `layout` runs this script with -I). The new release's list is data
+    for it, never its code."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tacitus_pinned_packages", HERE / "pinned_packages.py")
+    if spec is None or spec.loader is None:
+        raise UpdateError("scripts/pinned_packages.py is missing")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def packages_setting(private: Path) -> str:
+    """`packages` in the owner-private update.json: "install" (the default)
+    lets the updater install from a release's pinned list; "off", or any
+    value it does not know, makes a release that needs a package wait for
+    the owner's command. Only that file decides: nothing in the EA user's
+    space turns installs on or off."""
+    doc = us.read_owner_json(private / "update.json") or {}
+    value = doc.get("packages", "install")
+    return value if value in PACKAGE_SETTINGS else "off"
+
+
+def package_index(private: Path) -> str:
+    """The index pip downloads the pinned files from: PyPI, or
+    `package_index` in the owner-private update.json (https://, or file:///
+    for a mirror on disk). The hashes decide what installs, never the
+    index."""
+    pp = _pinned()
+    doc = us.read_owner_json(private / "update.json") or {}
+    url = doc.get("package_index")
+    return url if isinstance(url, str) and pp.index_ok(url) else pp.DEFAULT_INDEX
+
+
+def package_plan(paths: "Paths", commit: str, gap: dict) -> tuple[list | None, str, str]:
+    """(the pinned entries to install, why there are none, the list's text)
+    for a release at `commit` (verified) whose requirement check found
+    `gap`. The list is read from that commit in the verified cache, never
+    from a tree on disk. None with a reason when the owner turned installs
+    off, the release has no list, the list is refused, or it does not
+    cover every package the check names: the release then waits for the
+    owner's command, as before."""
+    if packages_setting(paths.private) != "install":
+        return None, "package installs are off (\"packages\": \"off\" in update.json)", ""
+    if os.geteuid() == 0:
+        return None, "the updater installs packages only as the owner, never as root", ""
+    pp = _pinned()
+    r = git(paths.cache, "show", f"{commit}:{PINNED_FILE}", check=False)
+    if r.returncode != 0:
+        return None, f"the release has no {PINNED_FILE}", ""
+    try:
+        entries = pp.parse(r.stdout)
+    except pp.ListError as e:
+        return None, f"its {PINNED_FILE} is refused: {e}", ""
+    todo, uncovered = pp.plan(entries, gap.get("unmet") or [])
+    if uncovered:
+        return None, f"its {PINNED_FILE} does not cover " + ", ".join(uncovered), ""
+    if not todo:
+        return None, f"its {PINNED_FILE} has nothing to install for them", ""
+    return todo, "", r.stdout
+
+
+def install_pinned(paths: "Paths", staged: Path, needed: list, list_text: str, tag: str,
+                   unmet=()) -> list[dict]:
+    """Install `needed` (package_plan's entries) and the dependencies they
+    need on this machine, from the release's list (`list_text`), into the
+    staged release's own folder, `<staged>/.packages`, as
+    scripts/pinned_packages.py install does it; check that what went in
+    meets each of `unmet` (the requirement check's rows); write the record
+    preprocessor/release_packages.py reads; then import each installed
+    name and each import the release's code makes of them, in a child of
+    this interpreter with that folder taken (import_check). The pip files
+    go in a fresh owner-private folder, removed after. Raises
+    pinned_packages.InstallError; the caller removes the stage."""
+    pp = _pinned()
+    paths.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".pinned-", dir=str(paths.dir)))
+    cache = paths.dir / "pip-cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    try:
+        rows = pp.install(pp.parse(list_text), needed, staged / pp.TARGET, work,
+                          index=package_index(paths.private), cache=cache)
+        have = {pp.normalize(r["name"]): r["version"] for r in rows}
+        short = [n for n, floor, _was in unmet
+                 if pp.normalize(n) not in have or (floor and pp.below(have[pp.normalize(n)], floor))]
+        if short:
+            raise pp.InstallError("unmet", "the install does not meet " + ", ".join(short), final=True)
+        pp.write_manifest(staged, pp.manifest(rows, tag, list_text))
+        pp.import_check(staged, TREE / "preprocessor" / "release_packages.py", work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return rows
+
+
+def _labels(rows: list[dict]) -> list[str]:
+    return [f"{r.get('name')}=={r.get('version')}" for r in rows]
+
+
+def _plain(text: str, limit: int = 200) -> str:
+    """Text the status file keeps from pip, an index or a list: letters,
+    digits and plain punctuation only, one line (the EA reads its copy of
+    the status, so no markup, link or mention reaches it)."""
+    return " ".join(re.sub(r"[^A-Za-z0-9 .,:;=()_+-]", " ", str(text)).split())[:limit]
+
+
+# A release whose pinned install failed is tried again after these hours
+# (the attempt's number picks one; the last repeats), unless the failure
+# is one the same release always gives on this interpreter.
+PIN_BACKOFF_H = (1, 2, 4, 8, 16, 24)
+
+
+def install_key(commit: str, gap: dict) -> str:
+    """What a pinned install's answer depends on: the release's commit,
+    the packages the check names, and the interpreter (its record values).
+    A held release with the same key waits; a new release, a package the
+    owner installed by hand or another interpreter tries again."""
+    pp = _pinned()
+    doc = json.dumps([commit, sorted(gap.get("packages") or []), pp.interpreter()], sort_keys=True)
+    return hashlib.sha256(doc.encode()).hexdigest()[:24]
 
 
 def link_target(releases: Path, name: str) -> str | None:
@@ -1353,13 +1485,34 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
         old_tag, old_commit = st.get("installed", ""), st.get("installed_commit", "")
         say(f"{new_tag} ({commit[:7]}) to install over {old_tag or old_commit or '?'}")
         gap = _package_gap(paths, commit)
+        pins, why, list_text = None, "", ""
+        if gap:
+            try:
+                pins, why, list_text = package_plan(paths, commit, gap)
+            except Exception as e:      # a list that cannot be read installs nothing
+                pins, why = None, f"its pinned list could not be read ({type(e).__name__})"
+            why = _plain(why, 300)
         if dry_run:
             scratch = Path(tempfile.mkdtemp(prefix="update-dry-"))
             try:
                 say("packages: " + ("every one present" if not gap else
                                     f"missing {', '.join(gap['packages'])}; run: {gap['command']}"))
+                if gap:
+                    say("pinned list: " + (f"installs {', '.join(e.label for e in pins)}"
+                                           if pins is not None else why))
                 staged = export_tree(paths.cache, commit, scratch / new_tag, new_tag)
-                problems = smoke(staged) + (["packages missing"] if gap else [])
+                problems = []
+                if gap and pins is not None:
+                    try:
+                        rows = install_pinned(paths, staged, pins, list_text, new_tag, gap["unmet"])
+                        say(f"packages: installed {', '.join(_labels(rows))} in the scratch copy, "
+                            "and each imports")
+                    except Exception as e:
+                        problems.append(f"the pinned install failed [{getattr(e, 'code', 'error')}]: "
+                                        f"{str(e)[:300]}")
+                elif gap:
+                    problems.append("packages missing")
+                problems = smoke(staged) + problems
                 say("smoke: " + ("passed" if not problems else "; ".join(problems)))
                 notes = release_notes(paths, new_tag, old_tag)
                 if notes:
@@ -1377,18 +1530,59 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
         if us.tree_kind(paths.live) != "layout":
             raise UpdateError(f"{paths.live} is not the release layout; the root step makes it "
                               "(sudo bash deploy/harden-permissions.sh, docs/updates.md)")
-        if gap:
+        needs = f"it needs Python packages this install lacks: {', '.join(gap['packages'])}" if gap else ""
+        if gap and pins is None:
             was = st.get("held_back") or {}
-            if was.get("version") == new_tag and was.get("packages") == gap["packages"]:
+            if was.get("version") == new_tag and was.get("packages") == gap["packages"] \
+                    and was.get("pinned", "") == why[:300]:
                 save_status(paths, st)
-                say(f"{new_tag} still waits for {', '.join(gap['packages'])}; run: {gap['command']}")
+                say(f"{new_tag} still waits for {', '.join(gap['packages'])} ({why}); run: {gap['command']}")
                 return 0
-            return _held(paths, st, new_tag, old_tag,
-                         f"it needs Python packages this install lacks: {', '.join(gap['packages'])}",
-                         packages=gap["packages"], command=gap["command"])
+            return _held(paths, st, new_tag, old_tag, f"{needs} ({why})",
+                         packages=gap["packages"], command=gap["command"], pinned=why)
+        key = install_key(commit, gap) if gap else ""
+        if gap and not tag:
+            # A pinned install that failed for this release, these packages
+            # and this interpreter: one that always fails the same way
+            # waits for a change; any other waits out its backoff.
+            was = st.get("held_back") or {}
+            if was.get("version") == new_tag and was.get("install_key") == key and (
+                    was.get("unsatisfiable") or time.time() < float(was.get("retry_at") or 0)):
+                save_status(paths, st)
+                say(f"{new_tag} still waits for {', '.join(gap['packages'])} ({was.get('pinned')}); "
+                    + ("the same release fails the same way here" if was.get("unsatisfiable")
+                       else f"the next try is after {was.get('retry_after', '?')}")
+                    + f"; run: {gap['command']}")
+                return 0
         staging = paths.releases / f".staging-{new_tag}"
         shutil.rmtree(staging, ignore_errors=True)
         staged = export_tree(paths.cache, commit, staging, new_tag)
+        installed_rows: list[dict] = []
+        if gap:
+            # Into the new release's own folder, before anything switches: a
+            # failure here removes the stage, and the running release, its
+            # packages included, is left as it was.
+            say(f"packages: installing {', '.join(e.label for e in pins)} from the pinned list "
+                f"into {new_tag}/.packages")
+            try:
+                installed_rows = install_pinned(paths, staged, pins, list_text, new_tag, gap["unmet"])
+            except Exception as e:
+                shutil.rmtree(staged, ignore_errors=True)
+                code = getattr(e, "code", "error")
+                say(f"packages: the pinned install failed [{code}]: {str(e)[:400]}")
+                failed = f"the pinned install failed [{code}]: {_plain(e, 200)}"
+                was = st.get("held_back") or {}
+                tries = int(was.get("attempts") or 0) + 1 if was.get("install_key") == key else 1
+                wait_h = PIN_BACKOFF_H[min(tries, len(PIN_BACKOFF_H)) - 1]
+                return _held(paths, st, new_tag, old_tag, f"{needs} ({failed})",
+                             packages=gap["packages"], command=gap["command"], pinned=failed,
+                             retry={"install_key": key, "attempts": tries,
+                                    "unsatisfiable": bool(getattr(e, "final", False)),
+                                    "retry_at": time.time() + wait_h * 3600,
+                                    "retry_after": datetime.fromtimestamp(time.time() + wait_h * 3600,
+                                                                          timezone.utc)
+                                    .strftime("%Y-%m-%dT%H:%M:%SZ")})
+            say(f"packages: installed {', '.join(_labels(installed_rows))}; each imports")
         problems = smoke(staged)
         if problems:
             shutil.rmtree(staged, ignore_errors=True)
@@ -1453,6 +1647,11 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             st.update(installed=new_tag, installed_commit=commit[:7], previous=old_tag or old_current or "")
             st["last_apply"] = {"at": now_iso(), "from": old_tag, "to": new_tag, "result": "ok",
                                 "detail": detail}
+            if installed_rows:
+                st["last_apply"]["packages"] = _labels(installed_rows)
+                st["packages"] = {"version": new_tag, "at": now_iso(), "installed": installed_rows}
+            else:
+                st.pop("packages", None)
             if (st.get("held_back") or {}).get("version") and \
                     us.version_key(st["held_back"]["version"]) and \
                     us.version_key(st["held_back"]["version"]) <= us.version_key(new_tag):
@@ -1490,12 +1689,16 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
 
 
 def _held(paths: Paths, st: dict, tag: str, old: str, reason: str, after: str = "",
-          packages: list[str] | None = None, command: str = "") -> int:
+          packages: list[str] | None = None, command: str = "", pinned: str = "",
+          retry: dict | None = None) -> int:
     """Record `tag` as held back. A hold for `packages` names the command
-    that installs them, and the next run tries the release again."""
-    st["held_back"] = {"version": tag, "at": now_iso(), "reason": reason[:300]}
+    that installs them and why the pinned list did not (`pinned`), and the
+    next run tries the release again; after a failed pinned install,
+    `retry` says when (install_key, attempts, unsatisfiable, retry_at)."""
+    st["held_back"] = {"version": tag, "at": now_iso(), "reason": reason[:600]}
     if packages:
-        st["held_back"].update(packages=packages[:20], command=command[:2000])
+        st["held_back"].update(packages=packages[:20], command=command[:2000], pinned=pinned[:300],
+                               **(retry or {}))
     st["last_apply"] = {"at": now_iso(), "from": old, "to": tag, "result": "rolled-back" if after else "held",
                         "detail": (reason + (f"; {old or 'the old release'} {after}" if after else ""))[:400]}
     save_status(paths, st)
@@ -1796,9 +1999,15 @@ def _print_status(st: dict, as_json: bool) -> None:
     if last:
         print(f"last apply: {last.get('at')} {last.get('from') or '?'} -> {last.get('to')}: "
               f"{last.get('result')}" + (f" ({last['detail']})" if last.get("detail") else ""))
+    pk = st.get("packages") or {}
+    if pk.get("version") and pk["version"] == st.get("installed"):
+        print(f"packages:   {', '.join(_labels(pk.get('installed') or []))} (installed with "
+              f"{pk['version']} from its pinned list)")
     held = st.get("held_back") or {}
     if held:
         print(f"held back:  {held.get('version')} ({held.get('reason')})")
+        if held.get("command"):
+            print(f"owner step: {held['command']}")
     if st.get("last_error"):
         print(f"last error: {st['last_error'].get('at')} {st['last_error'].get('error')}")
 

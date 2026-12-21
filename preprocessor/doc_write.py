@@ -59,6 +59,10 @@ import re
 import sys
 from copy import copy
 from pathlib import Path
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 WRITE_ROOTS = ("docs", "letters", "state", "research")

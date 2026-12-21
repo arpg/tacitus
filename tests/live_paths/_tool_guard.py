@@ -13,7 +13,11 @@ the child starts:
   - a child that is one of those tools and resolves to the host's copy
     (not to a stub in a test's temporary directory, not to the guard),
     save the resident child's `sudo -n -u <resident>`;
-  - `python3 -m pip install` (or uninstall, download);
+  - `python3 -m pip install` (or uninstall, download), with any
+    interpreter flags before `-m`, unless it is a test's sandboxed pip
+    (`sandboxed_pip`): a --target or --dest folder in the test's
+    temporary directory, and an index that is a file:// folder there or
+    none, so it writes nothing of the host's and reaches no network;
   - any other child a test starts with a PATH that reaches a directory
     holding one of those host tools before a guard: the stub-first PATH
     that fell through, or the host's directories alone, from which a
@@ -74,6 +78,141 @@ def resets_path(script: str) -> bool:
 
 
 STATIC_GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard")
+
+# Interpreter options that take a value: glued (-Xdev) or as the next word.
+_PY_VALUE_FLAGS = "XWQ"
+_PY_LONG_VALUE = ("--check-hash-based-pycs",)
+
+
+def pip_args(argv: list) -> list | None:
+    """The words after `-m pip` of a Python command line, past any
+    interpreter options, clustered or not (python3 -E -I -m pip,
+    python3 -Em pip, python3 -Impip, python3 -Xdev -m pip); None when it
+    runs no pip."""
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a.startswith("--"):
+            i += 2 if a in _PY_LONG_VALUE else 1
+            continue
+        if not a.startswith("-") or a == "-":
+            return None
+        j, skip = 1, 1
+        while j < len(a):
+            c = a[j]
+            if c == "m":
+                glued = a[j + 1:]
+                mod = glued or (argv[i + 1] if i + 1 < len(argv) else "")
+                rest = argv[i + 1:] if glued else argv[i + 2:]
+                return rest if mod.split(".")[0] == "pip" else None
+            if c == "c":
+                return None
+            if c in _PY_VALUE_FLAGS:
+                skip = 1 if j + 1 < len(a) else 2
+                break
+            j += 1
+        i += skip
+    return None
+
+
+# pip options that take a value (as the next word, or after `=`), and the
+# short ones, which also take it glued (-ihttps://..., -fdir).
+_PIP_VALUE = ("--target", "--dest", "--index-url", "--extra-index-url", "--find-links", "--requirement",
+              "--constraint", "--cache-dir", "--progress-bar", "--prefix", "--root", "--editable", "--src",
+              "--python-version", "--platform", "--abi", "--implementation", "--trusted-host", "--log",
+              "--proxy", "--cert", "--client-cert", "--timeout", "--retries", "--exists-action",
+              "--upgrade-strategy", "--only-binary", "--no-binary", "--config-settings", "--global-option",
+              "--report", "--root-user-action", "--keyring-provider", "--python", "--use-feature",
+              "--use-deprecated", "--group", "--hash")
+_PIP_SHORT = {"t": "--target", "d": "--dest", "i": "--index-url", "f": "--find-links", "r": "--requirement",
+              "c": "--constraint", "e": "--editable", "b": "--build"}
+
+
+def _plain_requirements(path: str) -> bool:
+    """A requirements file of `name==version` lines with --hash options
+    only: no option line, include, URL or path that reaches past the
+    sandbox."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    for line in text.replace("\\\n", " ").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        words = s.split()
+        if words[0].startswith("-") or "://" in s or "@" in s or "/" in words[0] or "\\" in s:
+            return False
+        if any(w.startswith("-") and not w.startswith("--hash=") for w in words[1:]):
+            return False
+    return True
+
+
+def sandboxed_pip(args: list, inside) -> bool:
+    """A pip download or install that writes only into a test's temporary
+    directory and reads packages only from it: run --isolated (no pip
+    configuration from the environment or the user's files); --target
+    (install) or --dest (download) there; no --user, --prefix, --root,
+    extra index, trusted host or editable; every index or find-links a
+    file:// folder there (or --no-index); its cache, log and report there
+    or none; each requirement or constraint file there and holding plain
+    hashed lines; no positional URL outside it."""
+    if not args or args[0] not in ("install", "download"):
+        return False
+    opts: dict[str, list[str]] = {}
+    positional = []
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--"):
+            k, eq, v = a.partition("=")
+            if eq:
+                opts.setdefault(k, []).append(v)
+            elif k in _PIP_VALUE:
+                opts.setdefault(k, []).append(args[i + 1] if i + 1 < len(args) else "")
+                i += 1
+            else:
+                opts.setdefault(k, []).append("")
+        elif a.startswith("-") and len(a) > 1:
+            if a[1] in _PIP_SHORT:
+                k = _PIP_SHORT[a[1]]
+                if len(a) > 2:
+                    opts.setdefault(k, []).append(a[2:])
+                else:
+                    opts.setdefault(k, []).append(args[i + 1] if i + 1 < len(args) else "")
+                    i += 1
+            elif any(c in _PIP_SHORT for c in a[1:]):
+                return False                      # a value option hidden in a cluster
+            else:
+                opts.setdefault(a, []).append("")
+        else:
+            positional.append(a)
+        i += 1
+    if "--isolated" not in opts:
+        return False
+    if any(k in opts for k in ("--user", "--prefix", "--root", "--extra-index-url", "--editable", "--src",
+                               "--trusted-host", "--build")):
+        return False
+    dests = opts.get("--target" if args[0] == "install" else "--dest", [])
+    if not dests or not all(v and inside(v) for v in dests):
+        return False
+    if "--cache-dir" in opts:
+        if not all(v and inside(v) for v in opts["--cache-dir"]):
+            return False
+    elif "--no-cache-dir" not in opts:
+        return False
+    if not all(v and inside(v) for k in ("--log", "--report") for v in opts.get(k, [])):
+        return False
+    sources = opts.get("--index-url", []) + opts.get("--find-links", [])
+    if not sources and "--no-index" not in opts:
+        return False
+    if not all(v.startswith("file://") and inside(v[len("file://"):]) for v in sources):
+        return False
+    if any("://" in p and not (p.startswith("file://") and inside(p[len("file://"):])) for p in positional):
+        return False
+    return all(inside(f) and _plain_requirements(f)
+               for k in ("--requirement", "--constraint") for f in opts.get(k, []))
 
 
 def install() -> None:
@@ -169,12 +308,13 @@ def install() -> None:
         path = os.fsdecode(src.get("PATH") or src.get(b"PATH") or os.defpath)
         name = os.path.basename(prog)
         said = " ".join(argv)[:160] or prog
-        if name in TOOLS:
+        if name in TOOLS or (name.startswith("pip") and name[3:].replace(".", "").isdigit()):
             real = resolve(prog, path)
             if real and not ours(real) and not (name == "sudo" and resident_sudo(argv)):
                 refuse(said)
-        if name.startswith("python") and len(argv) > 3 and argv[1:3] == ["-m", "pip"] \
-                and any(a in PIP_WRITES for a in argv[3:]):
+        pip = pip_args(argv) if name.startswith("python") else None
+        if pip is not None and any(a in PIP_WRITES for a in pip) \
+                and not sandboxed_pip(pip, lambda p: bool(sandbox) and realpath(p).startswith(sandbox)):
             refuse(said)
         script = ""
         if prog.endswith(".sh"):

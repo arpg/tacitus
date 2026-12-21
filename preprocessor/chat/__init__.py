@@ -21,12 +21,17 @@ from collections.abc import Mapping
 from pathlib import Path
 
 try:
+    # This release's pinned packages first (docs/updates.md): the platform
+    # modules below and botcore's import the Slack client, requests and
+    # cryptography.
+    from .. import release_packages  # noqa: F401
     from .. import brand as _brand
     from .. import card_text  # noqa: F401  (chat.card_text: the card builders' inert())
     from .. import ea_config
     from .. import owner_trust
     from .. import resident_io as _rio
 except ImportError:
+    import release_packages  # noqa: F401
     import brand as _brand
     import card_text  # noqa: F401
     import ea_config

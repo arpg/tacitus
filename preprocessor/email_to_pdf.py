@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import outbound_log  # noqa: E402
 
 

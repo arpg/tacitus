@@ -55,6 +55,7 @@ if __name__ == "__main__":
     import mail_mediation
     mail_mediation.sandbox_forward("booking_link", sys.argv[1:])
 
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import requests
 
 import outbound_log  # noqa: E402

@@ -82,6 +82,10 @@ from datetime import datetime
 from pathlib import Path
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     import brand as _brand
     import owner_trust as _owner_trust
     import signin_addresses as _addresses

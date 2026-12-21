@@ -343,8 +343,12 @@ when the release does not come up healthy. The morning briefing says
 `Updated to vX.Y.Z` once, the doctor's `updates` row and the `version`
 chat command say what runs, and `python3 /opt/ea-system/scripts/update.py
 status` says the rest. A release that needs a Python package the install
-lacks waits, and the doctor and the briefing name the one command that
-installs it; the next hourly run then installs the release.
+lacks installs it from the release's own signed list of exact versions
+and hashes, into that release's folder; a package the list does not
+cover waits, and the doctor and the briefing name the one command that
+installs it, after which the next hourly run installs the release
+(`"packages": "off"` in `~/.ea-private/update.json` makes every such
+release wait).
 [docs/updates.md](updates.md) is the design, and says how to turn updates
 on for an install made before them.
 

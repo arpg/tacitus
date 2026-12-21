@@ -48,6 +48,10 @@ import time
 from pathlib import Path
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     import brand as _brand
     import drive_client as _drive
     import owner_trust as _owner_trust

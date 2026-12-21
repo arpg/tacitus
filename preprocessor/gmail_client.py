@@ -44,6 +44,10 @@ if __name__ == "__main__":
     from mail_mediation import forward_or_none
     forward_or_none("gmail_client", sys.argv[1:])  # ea-bot: mediate SAFE, refuse gated
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow

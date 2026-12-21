@@ -51,6 +51,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import preferences as _prefs  # the personalization store (rules per scope)
 import atomic_io as _atomic  # noqa: E402
 import resident_io as _rio  # noqa: E402
