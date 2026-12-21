@@ -753,3 +753,13 @@ def test_a_relayed_file_is_a_raster_image_or_plain_bytes():
     assert "const RASTER = /^image\\/(png|jpeg|gif|webp)$/;" in js
     assert "RASTER.test(type) ? type : 'application/octet-stream'" in body
     assert "a.setAttribute('download', f.name || 'file');" in body and "a.removeAttribute('target');" in body
+
+
+def test_the_apps_gated_card_kinds_are_the_bots():
+    """A card whose press passes the confirmation gate shows a lock; the app
+    keeps its own list of those kinds, and it is the one in
+    botcore/chat/action_requests.py."""
+    sys.path.insert(0, str(TESTS.parent / "botcore"))
+    from botcore.chat import action_requests
+    line = re.search(r"^const GATED = new Set\(\[(.*?)\]\);", read("app.js"), re.M).group(1)
+    assert set(re.findall(r"'([a-z_]+)'", line)) == set(action_requests.GATED)
