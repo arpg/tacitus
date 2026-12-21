@@ -35,8 +35,11 @@ from test_pdf_utils import _pdf_with_text  # noqa: E402
 
 CALL = _pdf_with_text("Submit your application to apply@grants.example.org no later than March 3, 2027.")
 LINUX = sys.platform.startswith("linux")
-PY = "/usr/bin/python3"
-needs_py = pytest.mark.skipif(not os.path.exists(PY), reason="no /usr/bin/python3 for a Python stand-in")
+# The Python stand-ins run this interpreter: macOS's /usr/bin/python3 is a
+# launcher that starts the real one, which the process limit refuses.
+PY = sys.executable or ""
+needs_py = pytest.mark.skipif(not PY or " " in PY or len(PY) > 120,
+                              reason="no interpreter path a script's first line can name")
 needs_tool = pytest.mark.skipif(not F.tool(), reason="no pdftotext on this host")
 
 
@@ -63,7 +66,7 @@ def test_pdftotext_reads_a_pdf_and_says_why_it_could_not():
 
 # ── what the child gets ──────────────────────────────────────────────
 
-SEES = r'''#!/usr/bin/python3 -I
+SEES = r'''#!PYTHON -I
 import json, os, resource, socket, sys
 data = sys.stdin.buffer.read()
 out = {"env": dict(os.environ), "cwd": os.getcwd(), "args": sys.argv[1:], "stdin": len(data)}
@@ -116,7 +119,7 @@ def test_the_child_gets_no_secret_no_token_path_and_no_descriptor_of_the_owner(t
     listen = socket.socket()
     listen.bind(("127.0.0.1", 0))
     listen.listen(1)
-    tool = stand_in(tmp_path, "sees", SEES.replace("PORT", str(listen.getsockname()[1])))
+    tool = stand_in(tmp_path, "sees", SEES.replace("PYTHON", PY).replace("PORT", str(listen.getsockname()[1])))
     try:
         text, status, how = F.read(CALL, 6, tool_path=tool)
         mst = os.fstat(marker)
@@ -279,7 +282,8 @@ def test_a_tool_that_floods_is_ended_at_the_output_bound(tmp_path, monkeypatch):
 @needs_py
 @pytest.mark.skipif(not LINUX, reason="macOS refuses the address-space limit (#847)")
 def test_a_tool_that_grows_past_the_memory_bound_fails(tmp_path):
-    tool = stand_in(tmp_path, "grows", "#!/usr/bin/python3 -I\nimport sys\nsys.stdin.buffer.read()\n"
+    tool = stand_in(tmp_path, "grows", f"#!{PY} -I\n"
+                    "import sys\nsys.stdin.buffer.read()\n"
                     "b = bytearray(3 << 30)\nprint('allocated')\n")
     text, status, _how = F.read(CALL, 6, tool_path=tool)
     assert "allocated" not in text and status.startswith("failed: pdftotext could not read the PDF"), status
@@ -288,7 +292,8 @@ def test_a_tool_that_grows_past_the_memory_bound_fails(tmp_path):
 @needs_py
 @pytest.mark.skipif(os.geteuid() == 0, reason="root is not held to the process limit")
 def test_a_tool_cannot_start_a_process(tmp_path):
-    tool = stand_in(tmp_path, "forks", "#!/usr/bin/python3 -I\nimport os, sys\nsys.stdin.buffer.read()\n"
+    tool = stand_in(tmp_path, "forks", f"#!{PY} -I\n"
+                    "import os, sys\nsys.stdin.buffer.read()\n"
                     "try:\n    pid = os.fork()\n    if pid == 0:\n        os._exit(0)\n"
                     "    os.waitpid(pid, 0)\n    print('forked')\nexcept OSError:\n    print('refused')\n")
     text, status, _how = F.read(CALL, 6, tool_path=tool)
