@@ -373,8 +373,10 @@ steps are done (the service account, the overlay, the Claude login, the
 web chat's address, the hardening, the cron lines); `--plan` lists each
 one as done. Then it runs the
 boundary audit, runs only the root scripts whose checks fail (hardening,
-mail mediation, the auth pin, the network policy, ssh, the process view),
-says in plain words what each one does and why, and checks again.
+mail mediation, the auth pin, the network policy, ssh, the process view;
+on a Mac the auth pin and the process view have no form and are listed as
+not available), says in plain words what each one does and why, and
+checks again.
 `--plan` shows what it would run and changes nothing.
 
 The pull runs the post-merge hook (setup turned it on with

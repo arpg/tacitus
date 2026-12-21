@@ -26,7 +26,8 @@
 # With no ea-bot account it loads nothing and exits 0. Its output goes to
 # the LaunchDaemon's log, /var/log/ea-resident-netpolicy.log.
 set -u
-PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# launchd gives the job its default PATH, and sudo its secure path; with none, the system's.
+export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
 RULES="${1:-/etc/ea/resident-netpolicy.pf}"
 ANCHOR="${2:-com.apple/250.ea-resident}"
 TOKEN_FILE="${3:-/var/run/ea-resident-netpolicy.token}"
@@ -37,7 +38,8 @@ LOCAL4="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0
 LOCAL6="::/127 64:ff9b:1::/48 fc00::/7 fe80::/10 fec0::/10 ff00::/8"
 
 say(){ echo "$(date '+%Y-%m-%dT%H:%M:%S') ea-resident-netpolicy: $*"; }
-quiet(){ grep -v 'ALTQ' || true; }   # pfctl names the missing ALTQ on every call
+# pfctl names the missing ALTQ on every call, and warns about -f on a load
+quiet(){ grep -v -e 'ALTQ' -e 'Use of -f option' -e 'present in the main ruleset' -e 'See /etc/pf.conf' -e '^$' || true; }
 
 uid="$(id -u "$RESIDENT" 2>/dev/null)" || { say "no $RESIDENT account: nothing to load"; exit 0; }
 

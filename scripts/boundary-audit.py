@@ -46,7 +46,9 @@ claims that metadata can show, so drift shows the day it happens:
   netpolicy  the resident's network policy (deploy/enable-resident-netpolicy.sh)
              is loaded at boot and matches this host, and probes made as the
              resident show that this host and local networks refuse it while
-             its allowlist (the resolver, its deck servers) still answers
+             its allowlist (the resolver, its deck servers) still answers; on
+             macOS the policy is pf rules, its boot job a LaunchDaemon whose
+             last run must be clean, and the probes read pf's refusals
 
 The probes read only: lstat and stat, systemctl show, sudo -n -l, crontab -l,
 git in the owner's repo, /etc/fstab and /proc/self/mountinfo, /etc/cron.*
@@ -1697,8 +1699,11 @@ def check_netpolicy(ctx: Ctx, system: str | None = None, job=None) -> list[dict]
                        "sudo bash deploy/enable-resident-netpolicy.sh --status"))
     else:
         noroute = f"; {j['noroute']} had no route" if j["noroute"] else ""
+        # Nothing hidden: on a Mac, pf cannot match these at all.
+        outside = ("; outside pf's reach on macOS: ICMP, and IPv6 link-local (fe80::/10), this "
+                   "Mac's own and the local network's" if mac else "")
         out.append(res("PASS", deny, f"{j['refused']} probe(s) refused: loopback, this host's "
-                       f"addresses and {j['net']} local range(s){noroute}"))
+                       f"addresses and {j['net']} local range(s){noroute}{outside}"))
 
     theirs = NP.other_listeners(live, socks)
     if j["allow_fail"]:

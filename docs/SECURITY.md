@@ -454,8 +454,9 @@ Setup:
 See [SETUP.md](SETUP.md#the-service-account). macOS user management uses
 `dscl` instead of `useradd`, and the account and its file permissions are
 the same on both platforms. What each system gives around the account
-differs: a Mac hides no process from it, cannot pin the token folder and
-has no network policy for it yet. [dev/macos-parity.md](dev/macos-parity.md)
+differs: a Mac hides no process from it and cannot pin the token folder,
+and its network policy is pf rules that leave ICMP and IPv6 link-local
+out. [dev/macos-parity.md](dev/macos-parity.md)
 lists every difference with its state.
 
 ### Layer 2: Tool restriction
@@ -1546,7 +1547,24 @@ Even if a malicious email convinces the LLM to act:
   port. A listener of ea-bot answers loopback clients only. Unix sockets (the
   mediator queue, tailscaled's LocalAPI, D-Bus) are outside it. The
   internet stays open, so this is not an egress control either. The daily
-  boundary audit probes it as ea-bot (`preprocessor/resident_netpolicy.py`)
+  boundary audit probes it as ea-bot (`preprocessor/resident_netpolicy.py`).
+  On macOS the same command loads the same facts and allowlist as pf rules
+  matched on ea-bot's uid, in the anchor `com.apple/250.ea-resident`, which
+  the stock `/etc/pf.conf` evaluates, so no system file is edited
+  (`deploy/macos/resident-netpolicy.sh`). A root LaunchDaemon runs a
+  root-owned loader at boot, every five minutes and when the resolver's
+  file changes: it holds a pf enable reference of its own (another
+  program's `pfctl -d` is undone at the next run), loads the rules again
+  (pf reads this Mac's addresses at each load), and, when the rules file is
+  missing, not root's alone or refused by pf, loads a fallback that refuses
+  every local range with no allowlist and exits 1, which the audit and the
+  doctor report. A TCP connect to this Mac runs to its timeout, one to a
+  local range is reset at once, and UDP there is dropped. Two gaps remain
+  that Linux does not have: pf matches the user of TCP and UDP only, so
+  ICMP is outside it, and pf finds no socket owner for IPv6 link-local
+  (`fe80::/10`), so ea-bot can reach a service of this Mac that listens on
+  every IPv6 address, or a device on the local network, at its link-local
+  address. The audit's line names both
 - **Cannot switch off a gate by editing config**: the send, calendar and
   deferred-send gates are token-checked in code, the deny list lives in
   the repo, and the mediation off-switch counts only when the owner or root
@@ -2367,7 +2385,8 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/rate_limits.py` | Owner-private `claude-rate-limits.json`: the plan's usage windows from each run's `rate_limit_event`, written only by an owner process from the stream-json it parses; window names and statuses must be plain tokens and percentages numbers, so the footer it feeds carries no text from the run |
 | `preprocessor/turn_usage.py` | A reply's usage line from the plan of the provider that ran the turn; Codex's windows from the owner-private `codex-ghost/limits.json` that `codex_harness.limits` writes from `codex app-server` run as the resident: percentages and reset times as numbers, the plan's name only as a plain token, so a reply carries no text of the reading |
 | `deploy/enable-resident-netpolicy.sh` | ea-bot's per-user nftables policy (table `inet ea_resident`, unit `ea-resident-netpolicy.service`): this host and local networks refused, internet open; `--status` / `--rollback` / `--print` |
-| `preprocessor/resident_netpolicy.py` | Renders that ruleset with each range and allowlist entry's reason; the probes the boundary audit runs as ea-bot |
+| `preprocessor/resident_netpolicy.py` | Renders that ruleset (and its pf form for macOS) with each range and allowlist entry's reason; the probes the boundary audit runs as ea-bot |
+| `deploy/macos/resident-netpolicy.sh`, `deploy/macos/resident-netpolicy-load.sh` | The macOS form: pf rules in the anchor `com.apple/250.ea-resident`, loaded by the root LaunchDaemon `<prefix>.ea-resident-netpolicy` at boot and every five minutes, with a fallback that refuses every local range |
 | `scripts/disallowed-tools.txt` | The deny list every Claude invocation loads (Layer 2) |
 | `~/.ea/state/pending-confirmations.json` | One-time token store (30-min TTL); ea-bot-writable, not a trust anchor (Layer 3) |
 | `~/.ea/auth/scheduled-send-hmac.key` | owner-only `0600` signing key for deferred sends |

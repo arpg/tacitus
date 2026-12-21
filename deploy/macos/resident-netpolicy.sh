@@ -22,7 +22,9 @@
 # Persistent: the rules file /etc/ea/resident-netpolicy.pf, the root-owned
 # loader /usr/local/libexec/ea-resident-netpolicy-load.sh and the
 # LaunchDaemon <prefix>.ea-resident-netpolicy, which runs the loader at
-# boot and every five minutes. The loader keeps a pf enable reference of
+# boot, every five minutes and when the resolver's file changes (a network
+# or the tailnet came up, so this Mac may have a new address for pf's
+# `self`). The loader keeps a pf enable reference of
 # its own (so pf is on again within five minutes of another program's
 # `pfctl -d`), loads the rules again (so `self` follows this host's
 # addresses), and fails closed: a rules file that is missing, not root's
@@ -63,7 +65,8 @@ die(){ echo "[netpolicy] $*" >&2; exit 1; }
 need_root(){
     [ "$(id -u)" -eq 0 ] || die "run as root: sudo bash deploy/enable-resident-netpolicy.sh ${1:-}"
 }
-quiet(){ grep -v 'ALTQ' || true; }
+# pfctl names the missing ALTQ on every call, and warns about -f on a load
+quiet(){ grep -v -e 'ALTQ' -e 'Use of -f option' -e 'present in the main ruleset' -e 'See /etc/pf.conf' -e '^$' || true; }
 
 # A python3 of 3.10 or newer with the install's packages (the renderer reads
 # the deck and gateway ports from their modules): the one install.sh chose
@@ -81,7 +84,8 @@ pick_py(){
     done
     return 1
 }
-PY="$(pick_py || true)"
+# EA_NETPOLICY_PY: only a test names it (sudo resets the environment).
+PY="${EA_NETPOLICY_PY:-$(pick_py || true)}"
 policy(){ [ -n "$PY" ] || die "no python3 3.10 or newer: run ./install.sh first"; "$PY" -I "$POLICY_PY" "$@"; }
 
 trusted_repo(){
@@ -90,7 +94,7 @@ trusted_repo(){
     home="$(dscl . -read "/Users/$RESIDENT" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
     [ -n "$home" ] || die "the $RESIDENT user does not exist (run scripts/install/setup-ea-user-macos.sh first)"
     case "$(cd "$REPO_DIR" && pwd -P)/" in
-        "$(cd "$home" 2>/dev/null && pwd -P)"/*)
+        "$(cd "$home" 2>/dev/null && pwd -P || echo "$home")"/*)
             die "refusing to run code from $REPO_DIR, which is in the resident's home;" \
                 "run the script from the owner's checkout or /opt/ea-system" ;;
     esac
@@ -114,6 +118,10 @@ write_plist(){
     </array>
     <key>RunAtLoad</key><true/>
     <key>StartInterval</key><integer>$INTERVAL</integer>
+    <key>WatchPaths</key>
+    <array>
+        <string>/private/var/run/resolv.conf</string>
+    </array>
     <key>StandardOutPath</key><string>$LOG</string>
     <key>StandardErrorPath</key><string>$LOG</string>
 </dict>

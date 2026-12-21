@@ -59,6 +59,13 @@ if audit is None:
 SCRIPT = ROOT / "deploy" / "enable-resident-netpolicy.sh"
 STRANGER = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
 
+
+@pytest.fixture(autouse=True)
+def _linux_form(monkeypatch):
+    """These cases pin the Linux form on every host, the macOS wall's too;
+    tests/test_resident_netpolicy_macos.py pins the macOS one."""
+    monkeypatch.setattr(NP, "SYSTEM", "Linux")
+
 FACTS = {
     "user": "ea-bot", "uid": 997,
     "nameservers": ["127.0.0.53"],

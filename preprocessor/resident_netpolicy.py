@@ -71,18 +71,27 @@ UDP only) and every other user passes:
            replies pass; a listener's answer to any other address is
            refused.
   refuse   this host's addresses (`self`, read when the rules load, which
-           the boot job does again every five minutes), DENY4, DENY6, the
-           on-link prefixes and the NAT64 and 6to4 forms. A TCP connect to
-           another host is reset at once (`block return`, ECONNREFUSED); to
-           this host the reset is not delivered, so the connect runs to its
-           timeout. A UDP datagram is dropped: the send returns and no
-           answer comes.
+           the boot job does again every five minutes) silently (`block
+           drop`), so a connect there runs to its timeout; then DENY4,
+           DENY6, the on-link prefixes and the NAT64 and 6to4 forms, where
+           a TCP connect is reset at once (`block return`: ECONNREFUSED, or
+           on IPv6 an error of 0, which the probe names ERRNO0). A UDP
+           datagram is dropped: the send returns and no answer comes.
   pass     everything else.
 
-pf's refusal sets no error on the socket, so the probes read it as macOS
-gives it: on this host a timeout where the stack would answer at once,
-and on a local range a reset where no host answers (DARWIN_NET_PROBES, in
-place of the tailnet service address, which tailscaled itself answers).
+Two gaps that Linux does not have: pf matches `user` for TCP and UDP only,
+so ICMP (ping) is outside the policy; and pf finds no socket owner for a
+packet to an IPv6 link-local address (fe80::/10, this host's own or a
+neighbour's), so the resident's connections there are outside it too: a
+service of this host that listens on every IPv6 address, or a device on
+the local network, answers it there. The probes leave link-local out on
+macOS, and the boundary audit's line says so.
+
+pf's refusal sets no error of its own on the socket, so the probes read it
+as macOS gives it: on this host a timeout where the stack would answer at
+once, and on a local range a reset where no host answers
+(DARWIN_NET_PROBES, in place of the tailnet service address, which
+tailscaled itself answers).
 macOS keeps no /proc/net, so the probes there know no listener: they use
 the first free port of FREE_PORTS, and the warning about another user on
 an allowed port is not made. ICMP is outside pf's `user` match.
@@ -406,8 +415,11 @@ def _pf_list(nets) -> str:
 def render_pf(facts: dict) -> str:
     """The pf rules for these facts (macOS), for the anchor PF_ANCHOR. The
     anchor is the policy's own: loading it replaces its rules in one step
-    and touches nothing else in pf. TCP to a refused address is reset
-    (`block return`), UDP dropped."""
+    and touches nothing else in pf. TCP to a refused range is reset (`block
+    return`); TCP to this host and UDP anywhere refused are dropped, so a
+    probe of this host reads the policy as silence where the stack answers
+    at once (pf's reset reaches the socket on some of this host's paths and
+    not on others)."""
     stored = _stored(facts)
     uid = stored["uid"]
     d4, d6 = deny_sets(facts)
@@ -421,7 +433,9 @@ def render_pf(facts: dict) -> str:
         "# networks are refused, except the allowlist; its internet access stays open.",
         f"# Loaded into the pf anchor {PF_ANCHOR} (evaluated by /etc/pf.conf's",
         "# anchor \"com.apple/*\") at boot and every five minutes by the LaunchDaemon",
-        f"# <prefix>.{PF_JOB}; nothing else in pf changes.",
+        f"# <prefix>.{PF_JOB}; nothing else in pf changes. pf matches the user of TCP",
+        "# and UDP only, and finds no socket owner for IPv6 link-local (fe80::/10):",
+        "# those stay outside the policy.",
         "#",
         "# allow:",
     ]
@@ -429,7 +443,7 @@ def render_pf(facts: dict) -> str:
         why = REASONS.get(e["name"]) or f"an endpoint the {e['name'][len('plugin:'):]} plugin declares"
         head.append(f"#   {e['name']:<6} {e['proto']} {e['daddr']} port {e['ports']}: {why}")
     head += ["#   answer replies to loopback clients of the resident's listeners",
-             "# refuse (tcp reset, udp dropped):",
+             "# refuse (tcp reset, but dropped to this host; udp dropped):",
              "#   this host's own addresses (self, read when the rules load)"]
     head += [f"#   {n:<16} {why}" for n, why in DENY4 + DENY6]
     head += [f"#   {n:<16} on-link here" for n in stored["onlink"]]
@@ -447,8 +461,7 @@ def render_pf(facts: dict) -> str:
         "  # answers to loopback clients",
         f"pass in quick on lo0 inet6 proto {{ tcp udp }} from any to ::1 user {uid} keep state"
         "  # answers to loopback clients",
-        f"block return out quick proto tcp from any to self user {uid}  # this host's own addresses",
-        f"block drop out quick proto udp from any to self user {uid}",
+        f"block drop out quick proto {{ tcp udp }} from any to self user {uid}  # this host's own addresses",
         f"block return out quick inet proto tcp from any to <ea_deny4> user {uid}  # local IPv4 ranges",
         f"block drop out quick inet proto udp from any to <ea_deny4> user {uid}",
         f"block return out quick inet6 proto tcp from any to <ea_deny6> user {uid}  # local IPv6 ranges",
@@ -784,7 +797,7 @@ def one(t):
     except socket.gaierror:
         result = "EINVAL"
     except OSError as e:
-        result = errno.errorcode.get(e.errno, "OSError")
+        result = errno.errorcode.get(e.errno, "OSError") if e.errno else "ERRNO0"
     finally:
         s.close()
     return {"id": t["id"], "result": result}
@@ -823,12 +836,14 @@ def probe_targets(facts: dict, socks: dict, system: str | None = None) -> list[d
     add("127.0.0.1", udp_free, "udp", "refused", "host", "loopback over UDP")
     # Every address of this host; of the IPv6 link-local ones, which every
     # container's veth carries, only the first on an interface that is up.
+    # On macOS pf cannot match the resident's packets to a link-local
+    # address (its socket lookup finds none), so those are no target there.
     seen, link_local = {"127.0.0.1", "::1"}, False
     for a in facts.get("addresses", []):
         if a["addr"] in seen:
             continue
         if "%" in a["addr"]:
-            if link_local or not a.get("up", True):
+            if link_local or not a.get("up", True) or mac:
                 continue
             link_local = True
         seen.add(a["addr"])
@@ -898,7 +913,11 @@ def run_probes(targets: list[dict], prefix: list[str]) -> list[str]:
     return [got[i] for i in range(len(targets))]
 
 
-def verdict(expect: str, result: str, kind: str = "net", system: str | None = None) -> str:
+LOOPBACK_PROBES = frozenset({"127.0.0.1", "::1", "0.0.0.0", "::"})
+
+
+def verdict(expect: str, result: str, kind: str = "net", system: str | None = None,
+            host: str = "") -> str:
     """"pass", "fail" or "unknown" for one probe; a refused target that has
     no route passes as "noroute" (it is not reached, and not evidence).
     For one of this host's own addresses (kind "host"), a timeout is a
@@ -907,16 +926,24 @@ def verdict(expect: str, result: str, kind: str = "net", system: str | None = No
     delivered back to the socket, so the policy's drop shows as a timeout.
     On macOS pf's refusal of a local range (kind "net") is the reset it
     sends (ECONNREFUSED): the probe addresses are hosts nobody holds, which
-    without the policy give no answer."""
+    without the policy give no answer. Its reset of an IPv6 connect leaves
+    an error of 0 (ERRNO0), which no stack gives."""
+    mac = darwin(system)
     if expect == "refused":
-        if result in REFUSED:
+        if result in REFUSED or (mac and result == "ERRNO0"):
             return "pass"
         if result in NO_ROUTE:
             return "noroute"
         if result == "timeout" and kind == "host":
             return "pass"
-        if result == "ECONNREFUSED" and kind == "net" and darwin(system):
+        if result == "ECONNREFUSED" and kind == "net" and mac:
             return "pass"
+        if result == "ECONNREFUSED" and kind == "host" and mac and host not in LOOPBACK_PROBES:
+            # An address this Mac gained since the rules last loaded is not
+            # in pf's `self` yet, so the range it falls in resets the
+            # connect, as the stack would: no evidence either way. Loopback
+            # is in `self` from the first load.
+            return "unknown"
         if result in REACHED or result == "timeout":
             return "fail"
         return "unknown"
@@ -943,9 +970,9 @@ def judge(targets: list[dict], results: list[str], system: str | None = None) ->
     out = {"deny_fail": [], "allow_fail": [], "deny_unknown": [], "allow_unknown": [],
            "noroute": 0, "host": 0, "net": 0, "allow": 0, "refused": 0}
     loopback, host_failed = [], False
-    refusal = {"timeout"} if darwin(system) else REFUSED
+    refusal = {"timeout", "ERRNO0"} if darwin(system) else REFUSED
     for t, r in zip(targets, results):
-        v = verdict(t["expect"], r, t.get("kind", "net"), system)
+        v = verdict(t["expect"], r, t.get("kind", "net"), system, t["host"])
         side = "allow" if t["expect"] == "reached" else "deny"
         out[t["kind"]] += 1
         out["refused"] += v == "pass" and side == "deny"
@@ -1017,7 +1044,7 @@ def main(argv=None) -> int:
         return 1
     bad = 0
     for t, r in zip(targets, results):
-        v = verdict(t["expect"], r, t.get("kind", "net"))
+        v = verdict(t["expect"], r, t.get("kind", "net"), host=t["host"])
         bad += v == "fail"
         print(f"{v:<8} expect {t['expect']:<8} {describe(t, r)}")
     for line in other_listeners(facts, socks):
