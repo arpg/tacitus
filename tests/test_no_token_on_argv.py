@@ -268,6 +268,7 @@ PLUGIN_SUDO = """#!/bin/sh
 for a in "$@"; do printf '%s\\000' "$a"; done >> "$SUDO_ARGV"
 printf '\\036' >> "$SUDO_ARGV"
 env >> "$SUDO_ENV"
+pwd >> "$SUDO_CWD"
 while [ $# -gt 0 ]; do
     case "$1" in
         -n) shift ;;
@@ -373,7 +374,8 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
         f"EA_BOT_PYTHON3={q(sys.executable)}\nPLUGIN_NAME=demo\nCHANNEL_KEY=demo\n"
         "PLUGIN_RUN_ID=cron-plugin-demo-20261120-090000\nLEDGER_SCOPE=read=own,write=none\n"
         f"LOG_FILE={q(str(log_file))}\nLOG_DIR={q(str(tmp_path))}\nCOLLECT_EXTRA_ARGS=()\n"
-        'log() { echo "[t] $*" >> "$LOG_FILE"; }\n')
+        'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
+        + next(ln for ln in RUN_PLUGIN.read_text().splitlines() if ln.startswith("sudo() {")) + "\n")
     model_prelude = (
         'PROMPT="Begin now."\nTIMEOUT=60\nMODEL=sonnet\nALLOWED_TOOLS=Read\n'
         "DISALLOWED_TOOLS=WebFetch\nCLAUDE_FLAGS=()\nMCP_ENV=(ENABLE_CLAUDEAI_MCP_SERVERS=false)\n"
@@ -382,12 +384,14 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
               + model_prelude + _plugin_model_block() + 'printf "OUT<%s>" "$CLAUDE_OUTPUT"\n')
     env = {"PATH": host_tools.stub_path(tools), "HOME": str(tmp_path),
            "SUDO_ARGV": str(out / "sudo-argv"), "SUDO_ENV": str(out / "sudo-env"),
-           "OWNER_LOGGER_ENV": str(out / "logger-env")}
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=180)
+           "SUDO_CWD": str(out / "sudo-cwd"), "OWNER_LOGGER_ENV": str(out / "logger-env")}
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=180,
+                       cwd=str(tmp_path))
     assert r.returncode == 0 and "OUT<:sparkles: the digest>" in r.stdout, (
         r.stdout[-600:], r.stderr[-800:], log_file.read_text()[-800:] if log_file.exists() else "")
     calls = [c.split("\0")[:-1] for c in (out / "sudo-argv").read_text().split("\x1e") if c]
     return {"calls": calls, "sudo_env": (out / "sudo-env").read_text(),
+            "sudo_cwd": (out / "sudo-cwd").read_text().split("\n")[:-1],
             "collect_env": json.loads((out / "collect-env.json").read_text()),
             "claude_env": dict(ln.split("=", 1) for ln in (out / "claude-env").read_text().splitlines()
                                if "=" in ln),
@@ -423,6 +427,10 @@ def test_a_plugins_secrets_reach_its_commands_and_no_argument_list(tmp_path):
     assert len(runs) == 2, got["calls"]
     for cmd in runs:
         assert str(tmp_path / "bot-home" / ".ea" / "plugins" / "demo" / ".env.secrets") in cmd
+    # Every hop starts from /, which the assistant's account can read (on a
+    # Mac a Python started in the owner's directory stops at its first
+    # import), never from the directory the runner was started in.
+    assert got["sudo_cwd"] and set(got["sudo_cwd"]) == {"/"}, got["sudo_cwd"]
     # No argument list holds a value or a name: not sudo's, not claude's.
     for cmd in got["calls"] + [got["claude_argv"].splitlines()]:
         for a in cmd:

@@ -23,6 +23,11 @@ export EA_GRAPH_LANE=background
 # -------------------------------------------------------------------
 EA_DIR="${EA_DIR:-$HOME/.ea}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Every hop to the assistant's account starts from /, as run-agent.sh's do:
+# it cannot read the directory cron starts this script in, and on a Mac a
+# shell started there prints getcwd errors and a Python stops at its first
+# import. Every path a hop carries is absolute.
+sudo() { ( cd / && command sudo "$@" ); }
 # Every file under EA_DIR is ea-bot space: this script reads and writes it
 # through scripts/owner-io.sh, which does so as ea-bot. EA_DIR resolves
 # through the owner's own symlinks only.
@@ -757,7 +762,7 @@ if command -v timeout >/dev/null 2>&1; then
 else
     BOUNDED=("$PYTHON3" "$SCRIPT_DIR/scripts/run-bounded.py")
 fi
-CLAUDE_OUTPUT=$("${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
+CLAUDE_OUTPUT=$(cd / && "${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
     EA_RUN_ID="$PLUGIN_RUN_ID" \

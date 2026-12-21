@@ -313,7 +313,7 @@ def test_a_plugin_run_loads_connectors_only_when_its_manifest_grants_one():
     assert 'if [[ "$ALLOWED_TOOLS" != *mcp__* ]]; then' in src
     assert "MCP_ENV=(ENABLE_CLAUDEAI_MCP_SERVERS=false)" in src
     assert "MCP_FLAGS=(--strict-mcp-config)" in src
-    run = src[src.index("CLAUDE_OUTPUT=$(\"${BOUNDED[@]}\""):]
+    run = src[src.index("CLAUDE_OUTPUT=$(cd / && \"${BOUNDED[@]}\""):]
     assert '${MCP_ENV[@]+"${MCP_ENV[@]}"}' in run and '${MCP_FLAGS[@]+"${MCP_FLAGS[@]}"}' in run
 
 
