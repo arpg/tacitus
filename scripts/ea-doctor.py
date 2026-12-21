@@ -2411,6 +2411,57 @@ def check_reports(ea_dir: Path) -> None:
 
 
 CRON_BLOCK_BEGIN = "# >>> EA System setup.sh"
+# cron starts every job with this PATH (Vixie cron, macOS's too).
+CRON_DEFAULT_PATH = "/usr/bin:/bin"
+
+
+def _cron_block_path(text: str) -> str:
+    """The PATH cron gives the first job of the EA block: the default, as
+    changed by the last PATH= line above that job (cron hands an assignment
+    to the lines below it)."""
+    path, inside = CRON_DEFAULT_PATH, False
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith(CRON_BLOCK_BEGIN):
+            inside = True
+            continue
+        m = re.match(r"PATH\s*=\s*(.*)$", s)
+        if m:
+            path = m.group(1).strip().strip('"').strip("'")
+        elif inside and s and not s.startswith("#"):
+            break
+    return path
+
+
+def _python_version(py: str) -> tuple[int, int] | None:
+    try:
+        r = subprocess.run([py, "-I", "-c", "import sys; print('%d %d' % sys.version_info[:2])"],
+                           capture_output=True, text=True, timeout=20)
+        major, minor = r.stdout.split()
+        return int(major), int(minor)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def check_cron_python(text: str, system: str | None = None, version_of=_python_version) -> None:
+    """macOS: cron starts each job with PATH=/usr/bin:/bin, where python3 is
+    Apple's 3.9, below the floor, so every python3 line and run-agent.sh's
+    Python failed under cron on the test Mac until setup.sh named a python3
+    in its block. Linux's /usr/bin/python3 is the one the install uses."""
+    import platform
+    if (system or platform.system()) != "Darwin":
+        return
+    name = "crontab: python3 for the jobs"
+    py = shutil.which("python3", path=_cron_block_path(text))
+    ver = version_of(py) if py else None
+    if ver is None or not (3, 10) <= ver <= (3, 14):
+        shown = f"{py} ({ver[0]}.{ver[1]})" if py and ver else (py or "no python3")
+        fail(name, f"cron runs the EA's python3 lines with {shown}, which cannot run them: "
+                   "no scheduled job works",
+             "./scripts/install/setup.sh --install-cron (its block names the python3 install.sh "
+             "recorded), or sudo bash deploy/apply-host.sh")
+        return
+    ok(name, f"{py} ({ver[0]}.{ver[1]})")
 
 
 def check_cron():
@@ -2432,10 +2483,13 @@ def check_cron():
                      "sudo bash deploy/apply-host.sh (it installs the lines), or "
                      "./scripts/install/setup.sh --install-cron")
                 return
+            check_cron_python(r.stdout)
         warn("crontab.master", f"{master} missing (the cron schedule the sentinel compares against)",
              f"crontab -l > {master}")
         return
     r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    if r.returncode == 0:
+        check_cron_python(r.stdout)
     if r.returncode != 0:
         fail("crontab", "no crontab installed", f"crontab {master}")
         return

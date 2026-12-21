@@ -120,7 +120,8 @@ skipped`.
 `--reset --disposable` removes what a run installed, so a machine without
 snapshots can be used again: the Tacitus cron lines, the services and
 their launcher, the web chat's `tailscale serve` line, the sudoers rules,
-`/opt/ea-system`, the `ea-bot` account, group and home, `~/.ea`,
+on a Mac ssh's `DenyUsers` drop-in and ea-bot's lines in the cron and `at`
+deny files, `/opt/ea-system`, the `ea-bot` account, group and home, `~/.ea`,
 `~/.ea-private`, the checkout, the Python shim and the Claude Code that
 `install.sh` installed. Then it checks that nothing of Tacitus is left.
 

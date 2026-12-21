@@ -96,6 +96,10 @@ FAMILIES = {
             "/Library/LaunchDaemons/org.ea-system.tacitus-update.plist",
             "/etc/sudoers.d/ea-bot", "/etc/sudoers.d/ea-services",
             "/usr/local/libexec/ea-service-run.sh",
+            # The root step's audit fixes on a Mac: ssh's drop-in and the
+            # cron and at deny lines for ea-bot.
+            "/etc/ssh/sshd_config.d/01-ea-deny-resident.conf",
+            "/usr/lib/cron/cron.deny", "/usr/lib/cron/at.deny",
         ],
         "account": "dscl . -read /Users/ea-bot UniqueID PrimaryGroupID NFSHomeDirectory 2>/dev/null | tr '\\n' ' '",
         "has_expect": "test -x /usr/bin/expect",
@@ -104,6 +108,8 @@ FAMILIES = {
             "sudo -n bash ~/ea-system/deploy/macos/install-services.sh --remove 2>/dev/null || true",
             "for t in /Applications/Tailscale.app/Contents/MacOS/Tailscale /opt/homebrew/bin/tailscale /usr/local/bin/tailscale; do [ -x \"$t\" ] && { sudo -n \"$t\" serve --https=8444 off 2>/dev/null; break; }; done; true",
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-services",
+            "sudo -n rm -f /etc/ssh/sshd_config.d/01-ea-deny-resident.conf",
+            "for f in /usr/lib/cron/cron.deny /usr/lib/cron/at.deny; do [ -f \"$f\" ] && sudo -n sed -i '' '/^ea-bot$/d' \"$f\"; done; true",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
             "sudo -n dscl . -delete /Users/ea-bot 2>/dev/null; sudo -n dscl . -delete /Groups/ea 2>/dev/null; sudo -n rm -rf /Users/ea-bot; true",
             "rm -rf ~/.ea ~/.ea-private ~/ea-system ~/.local/share/ea-system ~/crontab.master",
@@ -455,7 +461,8 @@ PRESENCE = r"""
 for p in ~/.ea ~/.ea-private /opt/ea-system /Users/ea-bot /home/ea-bot; do [ -e "$p" ] && echo "found: $p"; done
 id ea-bot >/dev/null 2>&1 && echo "found: the ea-bot account"
 crontab -l 2>/dev/null | grep -q 'EA System' && echo "found: Tacitus cron lines"
-for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service; do [ -e "$f" ] && echo "found: $f"; done
+for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service /etc/ssh/sshd_config.d/01-ea-deny-resident.conf; do [ -e "$f" ] && echo "found: $f"; done
+grep -qx ea-bot /usr/lib/cron/cron.deny /usr/lib/cron/at.deny 2>/dev/null && echo "found: ea-bot in a cron or at deny file"
 true
 """
 
