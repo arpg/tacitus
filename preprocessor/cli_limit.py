@@ -12,7 +12,7 @@ where the CLI gives them, and in the CLI's own limit line otherwise:
     `error` / `error.type` of `rate_limit_error` or `rate_limit`;
   * the CLI's limit line as the answer's first words: "You've hit your
     session limit · resets 11am" (the five-hour window), "You've hit your
-    weekly limit · resets 2am (America/Denver)", "You've hit your usage
+    weekly limit · resets 2am (Europe/Paris)", "You've hit your usage
     limit", and the older "Claude AI usage limit reached|<epoch>".
 
 The line is read only at the start of the answer (or of stderr), so a
@@ -186,7 +186,7 @@ def resets_text(limit: dict | None, tz=None) -> str:
 
 def words(limit: dict | None) -> str:
     """The run's one line: "the weekly usage limit was reached, resets
-    2am (America/Denver)"; '' for no limit."""
+    2am (Europe/Paris)"; '' for no limit."""
     if not limit:
         return ""
     if limit.get("kind") == RATE and not limit.get("window"):

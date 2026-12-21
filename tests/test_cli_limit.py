@@ -19,9 +19,9 @@ def _envelope(result: str, **extra) -> dict:
 
 
 def test_the_weekly_and_the_five_hour_lines_name_their_window_and_reset():
-    week = C.classify(parsed=_envelope("You've hit your weekly limit · resets 2am (America/Denver)"))
-    assert (week["kind"], week["window"], week["resets"]) == ("usage", "seven_day", "2am (America/Denver)")
-    assert C.words(week) == "the weekly usage limit was reached, resets 2am (America/Denver)"
+    week = C.classify(parsed=_envelope("You've hit your weekly limit · resets 2am (Europe/Paris)"))
+    assert (week["kind"], week["window"], week["resets"]) == ("usage", "seven_day", "2am (Europe/Paris)")
+    assert C.words(week) == "the weekly usage limit was reached, resets 2am (Europe/Paris)"
     session = C.classify(parsed=_envelope("You’ve hit your session limit · resets 11am"))
     assert (session["window"], session["resets"]) == ("five_hour", "11am")
     assert C.words(session) == "the five-hour usage limit was reached, resets 11am"
