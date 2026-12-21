@@ -271,6 +271,18 @@ def test_a_mac_crontab_without_the_path_line_is_a_step_again(tmp_path):
     assert "  done   the hardened services" in section
 
 
+def test_a_mediator_with_no_sandbox_makes_the_services_a_step_again(tmp_path):
+    """#846: the mediator's LaunchDaemon names its sandbox profile. One
+    written before the sandbox existed runs it unconfined, so the root step
+    counts the services as not done and writes them again."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    (tmp_path / "LaunchDaemons" / "org.ea-system.ea-mail-mediator.plist").write_text("<plist/>\n")
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+    assert re.findall(r"^  to do  (the hardened services):", section, re.M) == ["the hardened services"], section
+
+
 def test_a_value_not_typed_back_changes_nothing_on_a_mac(tmp_path):
     script, env, log, state, owner = _host(tmp_path)
     rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\nsomeone.else@example.test\nyes\n")
