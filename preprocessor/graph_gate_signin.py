@@ -45,6 +45,11 @@ import warnings
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+
 # How long a link's flow waits for its pasted address. Microsoft's code
 # lives about ten minutes after the owner approves.
 LINK_TTL_S = 15 * 60
