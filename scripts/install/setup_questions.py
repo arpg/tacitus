@@ -529,6 +529,7 @@ PHASES: list[dict] = [
                default=[_lit("17:00")]),
             _q("google-calendars", "Google Calendar email(s) that block availability", "list",
                check="emails", example="you@gmail.com",
+               default=[["ctx", "recorded_google_calendars"]],
                note=["\n  Calendar configuration:",
                      "  Your Outlook calendar is always included (via Graph API)."]),
         ],

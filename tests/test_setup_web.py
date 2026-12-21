@@ -896,3 +896,30 @@ def test_the_terminal_asks_the_first_run_questions_and_all_with_a_flag(monkeypat
         assert json.loads((cfg / "preprocessor-config.json").read_text())["stale_thread_days"] == 3
         assert json.loads((cfg / "user-profile.json").read_text())["institution"]["domains"] == \
             ["uni.example"]
+
+
+def test_the_scheduling_phase_posted_again_keeps_the_google_calendars_other_phases_wrote(start, tmp_path):
+    """The Gmail choice and a picked Google account write their calendars into
+    scheduling-preferences.json; the scheduling phase posted again offers them
+    as its answer, keeps an entry it still names as it is (a hand-set
+    blocks_availability too), and drops one the answer leaves out."""
+    c, _srv, _ = start()
+    path = tmp_path / "web" / "config" / "scheduling-preferences.json"
+    assert c.post("scheduling", answers_for("scheduling"))[0] == 200
+    sched = json.loads(path.read_text())
+    sched["calendars"]["gmail"] = {"type": "google_calendar_mcp", "email": "robin.home@gmail.example",
+                                   "blocks_availability": False}
+    sched["calendars"]["gmail_2"] = {"type": "google_calendar_mcp", "email": "robin.lab@gmail.example",
+                                     "blocks_availability": True}
+    sched["calendars"]["family"] = {"type": "ics_url", "note": "made-up"}
+    path.write_text(json.dumps(sched))
+    assert c.post("scheduling", {"timezone": "America/Chicago"})[0] == 200
+    cals = json.loads(path.read_text())["calendars"]
+    assert cals["gmail"]["blocks_availability"] is False and cals["gmail_2"]["email"] == "robin.lab@gmail.example"
+    assert cals["google_primary"]["email"] == "pat.example.cal@gmail.com" and "family" in cals and "outlook" in cals
+    # An answer that names two of the three drops the third and adds a new one.
+    assert c.post("scheduling", {"google-calendars": ["robin.home@gmail.example", "new.cal@gmail.example"]})[0] == 200
+    cals = json.loads(path.read_text())["calendars"]
+    assert sorted(v["email"] for v in cals.values() if v.get("type") == "google_calendar_mcp") == \
+        ["new.cal@gmail.example", "robin.home@gmail.example"]
+    assert cals["gmail"]["blocks_availability"] is False
