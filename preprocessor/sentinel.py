@@ -128,6 +128,8 @@ REALERT_HOURS = 24
 HEARTBEAT_MAX_AGE_MIN = 45      # ledger_sync runs every 15 min
 DEFERRED_MAX_AGE_H = 12
 WEEKLY_MAX_AGE_DAYS = 8
+# The start of a hit for a failed-attempt file in check_recent_failures' detail.
+FAILED_ATTEMPT = "failed-attempt file:"
 FAILURE_PATTERNS = ("FATAL", "RETRY ALSO FAILED", "OUTPUT VALIDATION FAILED")
 MONITORED_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
 EA_BOT_CREDENTIALS = "/home/ea-bot/.claude/.credentials.json"
@@ -491,7 +493,7 @@ def check_recent_failures() -> tuple[bool, str]:
                 continue
             name = f.name
             if name.endswith(".txt") and "-failed-attempt-" in name:
-                hits.append(f"failed-attempt file: {name}")
+                hits.append(f"{FAILED_ATTEMPT} {name}")
                 continue
             if not (name.endswith(".log")
                     and name.startswith(MONITORED_AGENTS)):
@@ -507,6 +509,7 @@ def check_recent_failures() -> tuple[bool, str]:
     except Exception as e:
         return (True, f"log scan skipped ({e})")
     if hits:
+        hits.sort(key=lambda h: not h.startswith(FAILED_ATTEMPT))  # the status light shows only these; keep them in the first five
         return (False, "agent failures in last 24h: " + "; ".join(hits[:5]))
     return (True, "no hard failures in agent logs (24h)")
 

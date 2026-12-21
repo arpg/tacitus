@@ -1,0 +1,3 @@
+# A load that fails while the bot restarts waits and tries again before it shows an error.
+
++27  patiently: a read tried again for 30 seconds on a network error or a 502, 503 or 504, a neutral Reconnecting line, and a Retry button on the error

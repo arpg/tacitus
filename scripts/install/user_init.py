@@ -508,6 +508,9 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
            machine knows (setup_accounts.found, read on first use, with
            `ask_mac` on a Mac), what Enter picks from them, and the pick
            whose mail an earlier setup chose;
+    recorded_google_calendars: the addresses of the Google calendars the
+           scheduling file counts toward free time, whichever phase wrote
+           them (what the scheduling phase offers as its answer);
     recorded_gmail_labels: the label answer the Gmail choice records (True,
            False, or None when none was asked);
     gmail_labels_ask: whether a Gmail install's first sign-in asks for
@@ -554,6 +557,7 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
         "graph_method": recorded_graph_method(),
         "recorded_mail_source": "gmail" if mail.get("backend") == "gmail" else None,
         "recorded_gmail_account": str(mail.get("account") or "") or None,
+        "recorded_google_calendars": google_calendar_addresses(files[Q.SCHED_FILE]),
         "recorded_gmail_labels": mail.get("labels") if isinstance(mail.get("labels"), bool)
         else None,
         "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
@@ -902,11 +906,29 @@ def adopt_role_vocabulary(earlier: bool = False) -> dict:
     return res
 
 
+def _google_entries(prefs: dict) -> list[tuple[str, dict]]:
+    """The (key, entry) pairs of the Google calendars in `prefs["calendars"]`."""
+    cals = prefs.get("calendars") if isinstance(prefs.get("calendars"), dict) else {}
+    return [(k, c) for k, c in cals.items()
+            if isinstance(c, dict) and c.get("type") == "google_calendar_mcp" and c.get("email")]
+
+
+def google_calendar_addresses(prefs: dict) -> list[str]:
+    """The addresses of the Google calendars in `prefs`, each once, in file order."""
+    seen: dict[str, None] = {}
+    for _k, c in _google_entries(prefs):
+        seen.setdefault(str(c["email"]), None)
+    return list(seen)
+
+
 def write_scheduling(values: dict, ctx: dict) -> dict:
     """scheduling-preferences.json. The reply styles (the style phase) and
     the VIP contacts the EA learned stay as the file has them, so this
     phase can run again; so do the keys it does not ask about
-    (ea_managed_calendar, the family calendars, their notes)."""
+    (ea_managed_calendar, the family calendars, their notes). A Google
+    calendar the answer still names stays as the file has it (its key and
+    fields, a hand-set `blocks_availability` among them), one the answer
+    adds is new, and one the answer leaves out is removed."""
     kept = ctx["files"][Q.SCHED_FILE]
     vip_end = values["vip-end-time"]
     style = kept.get("response_style")
@@ -936,8 +958,25 @@ def write_scheduling(values: dict, ctx: dict) -> dict:
             "addresses": [],
         },
     }
-    for i, acct in enumerate(values["google-calendars"]):
-        key = "google_primary" if i == 0 else f"google_{i+1}"
+    held = {}
+    for k, c in _google_entries(kept):
+        held.setdefault(str(c["email"]).lower(), (k, c))
+    old_cals = kept.get("calendars") if isinstance(kept.get("calendars"), dict) else {}
+    # Calendars of another kind that another phase or the owner wrote stay.
+    for k, c in old_cals.items():
+        if k not in prefs["calendars"] and not (isinstance(c, dict) and c.get("type") == "google_calendar_mcp"):
+            prefs["calendars"][k] = c
+    fresh = 0
+    for acct in values["google-calendars"]:
+        if acct.lower() in held:
+            key, entry = held[acct.lower()]
+            prefs["calendars"][key] = entry
+            continue
+        while True:
+            key = "google_primary" if fresh == 0 else f"google_{fresh + 1}"
+            fresh += 1
+            if key not in prefs["calendars"]:
+                break
         prefs["calendars"][key] = {
             "email": acct,
             "type": "google_calendar_mcp",

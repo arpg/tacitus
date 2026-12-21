@@ -388,9 +388,19 @@ def _harness_error_for(stdout: str, stderr: str, returncode: int,
                   or parsed.get("subtype") or f"exit {returncode}")
         return f"claude CLI reported an error: {str(detail)[:200]}"
 
+    # A successful envelope's `result` is the model's reply, which may mention
+    # a rate limit or an error in its own words (a briefing about mail reads,
+    # say). Stdout is read only for a short reply that starts with one of the
+    # CLI's own failure lines (they open the reply: "You've hit your limit",
+    # "Invalid API key", "API Error: ... Internal server error"); stderr is
+    # read whole.
+    reply = str(parsed.get("result") or "").strip().lower()
+    own_line = reply[:200] if len(reply) < 300 else ""
+    api_line = own_line.startswith("api error")  # its words come after the status and the error type
+    opening = re.sub(r"^(?:you'?ve |you have )", "", own_line)
     for marker in _CLI_FAILURE_MARKERS:
-        if marker in head or marker in err:
-            return f"claude CLI failure message: {(head or err)[:200]}"
+        if marker in err or opening.startswith(marker) or (api_line and marker in own_line):
+            return f"claude CLI failure message: {(own_line or err)[:200]}"
 
     if returncode != 0:
         return f"claude exited {returncode}: {(err or head)[:200]}"
