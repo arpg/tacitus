@@ -15,6 +15,7 @@ from preprocessor.chatbot.cases import _post_letter_cards
 from preprocessor.chatbot.replies import (
     _post_reply_queue, _reply_taps_only, _reply_watch_tick, _settle_for_home,
 )
+from preprocessor.chatbot.rooms import _sweep_outlook_links
 from preprocessor.chatbot.send_cards import _resolve_dm_channel
 from preprocessor.chatbot.close_cards import (
     _expire_close_cards, _note_promoted_closes, _post_close_proposals,
@@ -193,6 +194,10 @@ def resident_router_loop():
                 _sweep_invite_offers()
             except Exception as e:
                 log.warning(f"invite offer sweep failed: {e}")
+            try:
+                _sweep_outlook_links()
+            except Exception as e:
+                log.warning(f"outlook link sweep failed: {e}")
             try:
                 _settle_for_home()
             except Exception as e:

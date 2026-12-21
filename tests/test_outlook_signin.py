@@ -1621,3 +1621,38 @@ def test_the_marker_override_is_the_owners_alone_and_fails_closed(ms, tmp_path, 
     with pytest.raises(O.Refused) as e:
         O.check()
     assert O.FIRST_STEP in e.value.text and ms["fake"].calls == []
+
+
+def _age(state, seconds):
+    """A link's record made `seconds` ago."""
+    path = O._dir() / f"{state}.json"
+    rec = json.loads(path.read_text())
+    rec["created"] = time.time() - seconds
+    path.write_text(json.dumps(rec))
+
+
+def test_a_link_past_its_time_is_dropped_with_its_card_after_a_restart(ms):
+    old = _tap({"channel": "C-card", "id": "card-old"})
+    fresh = _tap({"channel": "C-card", "id": "card-fresh"})
+    _age(old["state"], 16 * 60)
+    _age(fresh["state"], 5 * 60)
+    assert O.drop_expired_links() == [{"channel": "C-card", "id": "card-old"}]
+    assert O.drop_expired_links() == []                    # each link ends once
+    late = O.finish(ms["fake"].authorize(_link(old["text"])))
+    assert late["status"] == "error" and "card" not in late
+    assert O.finish(ms["fake"].authorize(_link(fresh["text"])))["status"] == "ok"   # a link still in time works
+
+
+def test_the_bots_sweep_takes_an_old_link_off_its_card(bot):
+    bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+    _press(bot, bot["cards"][0][2])
+    link = bot["statuses"][-1]
+    assert "login.microsoftonline.com" in link[2]
+    [state] = [p.stem for p in O._dir().glob(O.STATE_PREFIX + "*.json")]
+    bot["ns"]["_LAST_LINK_SWEEP"][0] = 0.0
+    bot["ns"]["_sweep_outlook_links"]()
+    assert bot["statuses"][-1] == link                      # still in time: the card keeps its link
+    _age(state, 16 * 60)
+    bot["ns"]["_LAST_LINK_SWEEP"][0] = 0.0
+    bot["ns"]["_sweep_outlook_links"]()
+    assert bot["statuses"][-1] == ("C-dm", "card-9", O.expired_text())

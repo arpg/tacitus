@@ -1392,7 +1392,7 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
     OUTLOOK_SIGNED_IN, OUTLOOK_NOT_SIGNED_IN, _outlook_signin_mod, _run_outlook_signin,
     _mint_outlook_token, _post_outlook_signin_card, _handle_outlook_signin,
     _handle_unmatched_signin, _leave_out_signin_address,
-    on_outlook_signin_start, _begin_outlook_signin, _expire_outlook_link,
+    on_outlook_signin_start, _begin_outlook_signin, _expire_outlook_link, _sweep_outlook_links,
     on_outlook_signin_cancel, _open_channel_action, _rename_project,
     _project_renamed, _rename_project_action, _finish_project_renames,
     _open_rooms_for_new_projects,
