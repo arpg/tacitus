@@ -211,9 +211,38 @@ def _check_db_entry(dfd: int, name: str, shown: str, required: bool):
     return st
 
 
+def _held_inodes_darwin(target: str) -> set[tuple[int, int]] | None:
+    """macOS has no /proc: its /dev/fd lists this process's descriptors, and
+    fcntl F_GETPATH names the file each is open on. The names are compared
+    without case, as the default macOS volume compares them."""
+    import fcntl
+    getpath = getattr(fcntl, "F_GETPATH", None)
+    if getpath is None:
+        return None
+    try:
+        names = os.listdir("/dev/fd")
+    except OSError:
+        return None
+    want = target.casefold()
+    out = set()
+    for n in names:
+        try:
+            fd = int(n)
+            raw = fcntl.fcntl(fd, getpath, bytes(1024))
+            if raw.split(b"\0", 1)[0].decode("utf-8").casefold() == want:
+                st = os.fstat(fd)
+                out.add((st.st_dev, st.st_ino))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 def _held_inodes(target: str) -> set[tuple[int, int]] | None:
     """(st_dev, st_ino) of every descriptor this process holds on `target`;
-    None when /proc/self/fd cannot be read."""
+    None when the descriptors cannot be read (no /proc/self/fd off Linux and
+    macOS), and then the check that uses it does not run."""
+    if sys.platform == "darwin":
+        return _held_inodes_darwin(target)
     out = set()
     try:
         names = os.listdir("/proc/self/fd")

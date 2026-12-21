@@ -197,8 +197,8 @@ def test_the_auth_dir_and_the_tree_above_it_are_pinned(base):
     got = audit.check_auth_pinned(ctx, ismount=lambda p: p == str(tree / "auth"), system="Linux")
     assert got[0]["status"] == "WARN" and str(tree) in got[0]["detail"]
     assert audit.check_auth_pinned(ctx, ismount=lambda p: True, system="Linux")[0]["status"] == "PASS"
-    assert audit.check_auth_pinned(ctx, ismount=lambda p: False, system="Darwin")[0]["status"] == "PASS"
     assert audit.check_auth_pinned in audit.CHECKS
+    # macOS: tests/test_macos_parity.py (this file does not run on a Mac).
 
 
 def test_the_pin_check_reads_the_kernel_mount_table():

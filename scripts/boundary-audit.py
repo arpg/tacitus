@@ -1322,7 +1322,16 @@ def check_env_secrets(ctx: Ctx) -> list[dict]:
 
 CRON_FILES = {"cron": (Path("/etc/cron.allow"), Path("/etc/cron.deny")),
               "at": (Path("/etc/at.allow"), Path("/etc/at.deny"))}
+# macOS keeps them in /usr/lib/cron (crontab(1), at(1)).
+CRON_FILES_DARWIN = {"cron": (Path("/usr/lib/cron/cron.allow"), Path("/usr/lib/cron/cron.deny")),
+                     "at": (Path("/usr/lib/cron/at.allow"), Path("/usr/lib/cron/at.deny"))}
 HARDEN_FIX = "sudo bash deploy/harden-permissions.sh"
+# The Mac form of the hardening's scheduling step, which apply-host.sh runs there.
+CRON_FIX_DARWIN = "sudo bash deploy/deny-resident-cron.sh"
+
+
+def cron_files(system: str | None = None) -> dict:
+    return CRON_FILES_DARWIN if (system or platform.system()) == "Darwin" else CRON_FILES
 
 
 def _listed(path: Path, user: str) -> bool | None:
@@ -1337,7 +1346,7 @@ def scheduler_allows(kind: str, files=None, user: str = RESIDENT_USER) -> bool:
     """Whether `user` may install a `kind` job (cron or at): with an allow
     file only a user it names may; otherwise any user the deny file does not
     name may."""
-    allow, deny = (files or CRON_FILES)[kind]
+    allow, deny = (files or cron_files())[kind]
     listed = _listed(allow, user)
     if listed is not None:
         return listed
@@ -1368,22 +1377,26 @@ def _resident_crontab() -> tuple[str, list[str]]:
     return "unknown", []
 
 
-def check_resident_cron(ctx: Ctx, probe=None, files=None, kinds=None) -> list[dict]:
+def check_resident_cron(ctx: Ctx, probe=None, files=None, kinds=None, system=None) -> list[dict]:
     """The resident has no crontab or at job of its own, and may not install
-    one. Every EA job is the owner's (crontab.master)."""
+    one. Every EA job is the owner's (crontab.master). On Linux the hardening
+    writes the deny lines; on macOS deploy/deny-resident-cron.sh does, in
+    /usr/lib/cron, whose shipped cron.deny does not name ea-bot."""
     name = "resident cron: no jobs of its own"
+    system = system or platform.system()
+    fix = CRON_FIX_DARWIN if system == "Darwin" else HARDEN_FIX
     state, jobs = (probe or _resident_crontab)()
     if kinds is None:
         kinds = ["cron"] + (["at"] if shutil.which("at") else [])
-    open_to = [k for k in kinds if scheduler_allows(k, files)]
+    open_to = [k for k in kinds if scheduler_allows(k, files or cron_files(system))]
     if state == "entries":
         return [res("FAIL", name, f"ea-bot has a crontab with {len(jobs)} job(s) "
-                    f"(first: {_brief(jobs[0])}); nothing in the install writes one", HARDEN_FIX)]
+                    f"(first: {_brief(jobs[0])}); nothing in the install writes one", fix)]
     detail = {"none": "ea-bot has no crontab", "denied": "ea-bot may not run crontab",
               "unknown": "ea-bot's crontab could not be read"}[state]
     if open_to:
         return [res("WARN", name, f"{detail}; {' and '.join(open_to)} would accept one from it "
-                    "(no deny line)", HARDEN_FIX)]
+                    "(no deny line)", fix)]
     if state == "unknown":
         return [res("WARN", name, f"{detail}; {' and '.join(kinds)} refuse it")]
     return [res("PASS", name, f"{detail}; {' and '.join(kinds)} refuse it")]
@@ -1438,17 +1451,36 @@ def _running_units(uid: int, root: Path) -> list[str] | None:
     return sorted(set(names))
 
 
+def _resident_agents(ctx: Ctx, name: str, lister) -> list[dict]:
+    """macOS: launchd keeps no job for the resident, which has no login
+    session (a bootstrap, load or submit from it is refused), and loads the
+    agents in its ~/Library/LaunchAgents only at a login it never has. An
+    agent file there is still a sign of a steered session: nothing in the
+    install writes one."""
+    top = f"{ctx.eabot_home.rstrip('/')}/Library/LaunchAgents"
+    names = sorted(n for kind, n in (lister(top) or []) if kind != "d")
+    if names:
+        return [res("WARN", name, f"{len(names)} file(s) in {top}: {', '.join(names[:SHOWN])}"
+                    f"{' …' if len(names) > SHOWN else ''}; nothing in the install writes one",
+                    f"review and remove them as {RESIDENT_USER}: cd / && sudo -u {RESIDENT_USER} ls -l {top}")]
+    return [res("PASS", name, f"macOS: launchd keeps no job for {RESIDENT_USER}, which has no login "
+                "session, and its LaunchAgents folder holds no file")]
+
+
 def check_resident_units(ctx: Ctx, lister=None, cgroup_root: Path | None = None,
-                         linger_dir: Path | None = None, fstab: Path | None = None) -> list[dict]:
+                         linger_dir: Path | None = None, fstab: Path | None = None,
+                         system: str | None = None) -> list[dict]:
     """The resident's systemd user units and its linger. Linger keeps its
     user manager, and so any unit it enables, running with no login; only
-    the deck builder needs it."""
+    the deck builder needs it. On macOS, its launchd agents."""
     name = "resident units: none of its own, linger only for decks"
     if ctx.eabot_home is None:
         return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
     if lister is None:
         import resident_io
         lister = resident_io.list_dir
+    if (system or platform.system()) == "Darwin":
+        return _resident_agents(ctx, name, lister)
     uid = pwd.getpwnam(RESIDENT_USER).pw_uid if ctx.resident is None else ctx.resident.uid
     lingers = (linger_dir or LINGER_DIR).joinpath(RESIDENT_USER).exists()
     try:
@@ -1499,7 +1531,8 @@ def check_ssh(ctx: Ctx) -> list[dict]:
         main = SSHD_CONFIG.read_text()
     except OSError as e:
         return [res("WARN", name, f"could not read {SSHD_CONFIG} ({type(e).__name__})")]
-    if not re.search(r"(?m)^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf", main):
+    # Linux includes sshd_config.d/*.conf, macOS sshd_config.d/*.
+    if not re.search(r"(?m)^\s*Include\s+/etc/ssh/sshd_config\.d/\*(\.conf)?(\s|$)", main):
         # ssh-deny-resident.sh stops on this too: the line goes in by hand.
         return [res("FAIL", name, f"{SSHD_CONFIG} does not include sshd_config.d, so the drop-in is ignored",
                     f"add the line \"DenyUsers {RESIDENT_USER}\" to {SSHD_CONFIG} by hand, then reload sshd")]
@@ -1637,13 +1670,26 @@ def check_auth_pinned(ctx: Ctx, ismount=_is_mount, system=None) -> list[dict]:
     """On Linux, the auth directory and the EA tree above it are mount points
     (deploy/pin-auth-dir.sh), which no one can rename. The EA tree is the
     resident's directory, so without them the resident can move auth/ aside;
-    the owner checks then refuse it and mail stops."""
+    the owner checks then refuse it and mail stops.
+
+    macOS has no bind mount, so the resident can rename either there. The
+    line stays a WARN that says so, as the process view's does, and its fix
+    names the Linux step, so that apply-host.sh prints it as not available
+    on this system. What the rename costs is mail, never a planted token:
+    the owner checks refuse an auth/ the owner does not own. (A deny-delete
+    ACL on auth/ stops its own rename on a Mac, but not one of ~/.ea above
+    it, whose owner, the resident, may change its ACL.)"""
     name = "auth: pinned (the resident cannot rename it away)"
-    if (system or platform.system()) != "Linux":
-        return [res("PASS", name, "not Linux; bind mounts are not used here")]
+    system = system or platform.system()
     auth = ctx.ea_dir / "auth"
     if _lstat(str(auth)) is None:
         return [res("PASS", name, "no auth directory yet")]
+    if system != "Linux":
+        label = "macOS" if system == "Darwin" else system
+        return [res("WARN", name, f"{label} has no bind mount to pin them: {RESIDENT_USER} can rename "
+                    "auth/ or ~/.ea aside, and mail then stops (the owner checks refuse what it "
+                    "leaves; no token is planted)",
+                    f"none on {label} yet (deploy/pin-auth-dir.sh is the Linux step and does not run here)")]
     # The EA tree is often reached through a link (~/.ea -> ~ea-bot/.ea), and
     # ismount() is false for a link: judge the real paths.
     real = [os.path.realpath(str(p)) for p in (ctx.ea_dir, auth)]

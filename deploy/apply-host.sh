@@ -56,24 +56,27 @@ esac
 
 # The root scripts, in the order they run, each with what it does in plain
 # words. Only these run; any other fix is printed for you to do by hand.
-ORDER="harden-permissions enable-mail-mediation pin-auth-dir enable-resident-netpolicy ssh-deny-resident stage-proc-hidepid enable-graph-gate"
+ORDER="harden-permissions deny-resident-cron enable-mail-mediation pin-auth-dir enable-resident-netpolicy ssh-deny-resident stage-proc-hidepid enable-graph-gate"
 
 # On macOS the services are LaunchDaemons that deploy/macos/install-services.sh
-# writes, and five of the six scripts have no macOS form: they call systemctl,
-# nft, bind mounts, the sshd drop-in directory or /proc, and stop part-way or
-# change the wrong thing. Here only mail mediation runs; the audit's findings
-# for the others are printed as not available, not as steps, except a
-# hardening line about the services, whose macOS fix is printed to do by
-# hand. The install's own root steps have a macOS order of their own
-# (deploy/apply-host-macos.sh), whose services step is the macOS form of the
-# hardening.
+# writes. Three scripts run there as on Linux: mail mediation, ssh's DenyUsers
+# drop-in (macOS includes sshd_config.d too) and the cron and at deny lines
+# (deny-resident-cron.sh, the Mac form of the hardening's scheduling step;
+# on Linux the hardening does it and the audit names that). The others have
+# no macOS form: they call systemctl, nft, bind mounts or /proc, and would
+# stop part-way or change the wrong thing, so the audit's findings for them
+# are printed as not available, not as steps, except a hardening line about
+# the services, whose macOS fix is printed to do by hand. The install's own
+# root steps have a macOS order of their own (deploy/apply-host-macos.sh),
+# whose services step is the macOS form of the hardening.
 OS="$(uname -s)"
 OS_LABEL="$OS"
 RUNNABLE="$ORDER"
-[ "$OS" = Darwin ] && { RUNNABLE="enable-mail-mediation"; OS_LABEL=macOS; }
+[ "$OS" = Darwin ] && { RUNNABLE="deny-resident-cron enable-mail-mediation ssh-deny-resident"; OS_LABEL=macOS; }
 what(){
   case "$1" in
     harden-permissions)        echo "runs your services from /opt with your private settings files, and denies cron to $PRODUCT's user, ea-bot" ;;
+    deny-resident-cron)        echo "denies cron and at to $PRODUCT's user, ea-bot, so it cannot schedule a job of its own" ;;
     enable-mail-mediation)     echo "keeps the mail tokens yours: $PRODUCT reads and drafts mail only through your mediator" ;;
     pin-auth-dir)              echo "makes the token folder and the folder above it mount points, so $PRODUCT's user, ea-bot, cannot rename them" ;;
     enable-resident-netpolicy) echo "blocks $PRODUCT's user, ea-bot, from this machine's own services and your local network" ;;
@@ -382,9 +385,10 @@ if [ -z "$before" ]; then
   finish 0
 fi
 # On macOS, deploy/macos/install-services.sh is the Mac form of the hardening
-# for the services and the settings they trust; only ea-bot's own scheduling
-# (its cron jobs, its user units) has no Mac form. So a line that names
-# harden-permissions for anything else is a step by hand there, with that fix.
+# for the services and the settings they trust, and the audit names the Mac
+# forms of its scheduling lines there (deny-resident-cron.sh; the launchd
+# agents by hand). So a line that names harden-permissions is a step by hand
+# there, with that fix; an older audit's resident lines stay not available.
 if [ "$OS" = Darwin ]; then
   before="$(printf '%s\n' "$before" | awk -F'\t' -v OFS='\t' '
     $2 == "harden-permissions" && $3 !~ /^resident (cron|units):/ {
@@ -450,5 +454,10 @@ else
   printf '%s\n' "$after" | awk -F'\t' "$BY_HAND"
 fi
 [ -z "$failed" ] || { red "failed:$failed"; exit 1; }
-[ -z "$after" ] || finish 1
+# A line whose script has no form on this system (on macOS: the network
+# policy, the process view, the auth pin) stays after every run there, as
+# it does before one, and does not fail this command either way.
+left="$(printf '%s\n' "$after" | awk -F'\t' -v order=" $ORDER " -v runnable=" $RUNNABLE " '
+  NF && !(index(order, " " $2 " ") && !index(runnable, " " $2 " "))')"
+[ -z "$left" ] || finish 1
 finish 0

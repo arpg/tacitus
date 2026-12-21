@@ -48,6 +48,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CONTAINER` | `scripts/ea-doctor.py` |  |
 | `EA_CORE_DIR` | `preprocessor/plugin_install.py`, `preprocessor/plugin_registry.py` |  |
 | `EA_CRONTAB_MASTER` | `preprocessor/sentinel.py` |  |
+| `EA_CRON_DIR` | `deploy/deny-resident-cron.sh` | `/usr/lib/cron` |
 | `EA_DASH_BIND` | `deploy/enable-dashboard.sh`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `''` |
 | `EA_DASH_PORT` | `deploy/enable-dashboard.sh`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `8377` |
 | `EA_DASH_TOKEN` | `deploy/enable-dashboard.sh`, `preprocessor/owner_trust.py`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `''` |
@@ -111,7 +112,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_RESIDENT_DIRECT` | `preprocessor/mail_mediation.py` |  |
 | `EA_RESIDENT_MODEL` | `preprocessor/ea_config.py`, `scripts/ea-doctor.py`, `scripts/ea-resident-inner.sh` | `claude-opus-5-5[1m]` |
 | `EA_RESIDENT_ROTATE_THRESHOLD` | `scripts/ea-resident-pane.sh` | `300000` |
-| `EA_RESIDENT_USER` | `deploy/ssh-deny-resident.sh`, `preprocessor/model_routing.py`, `preprocessor/owner_trust.py` | `ea-bot` |
+| `EA_RESIDENT_USER` | `deploy/deny-resident-cron.sh`, `deploy/ssh-deny-resident.sh`, `preprocessor/model_routing.py`, `preprocessor/owner_trust.py` | `ea-bot` |
 | `EA_ROOM_PROJECT` | `preprocessor/chatbot/turns.py`, `preprocessor/project_store.py` |  |
 | `EA_RUN_ID` | `preprocessor/antigravity_turn.py`, `preprocessor/arm_backtest.py`, `preprocessor/calendar_people.py`, `preprocessor/chatbot/arms.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/drafts.py`, and 28 more | `''` |
 | `EA_SCHEDULED_RUN_START` | `preprocessor/chat_notify.py`, `run-agent.sh` |  |
@@ -121,6 +122,8 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_SLACK_CHANNEL_NAME` | `botcore/botcore/chat/slack_frontend.py`, `deploy/docker/entrypoint.sh`, `ea-chat-bot.py`, `preprocessor/chat_upload.py`, `scripts/ea-doctor.py`, `scripts/install/user_init.py`, and 1 more |  |
 | `EA_SLACK_OWNER_ID` | `botcore/botcore/chat/slack_frontend.py`, `deploy/docker/entrypoint.sh`, `preprocessor/chat/__init__.py`, `preprocessor/chat_upload.py`, `preprocessor/owner_trust.py`, `scripts/dev/rename_names.py`, and 3 more | `''` |
 | `EA_SRC` | `install.sh` |  |
+| `EA_SSHD_CONFIG` | `deploy/ssh-deny-resident.sh` | `/etc/ssh/sshd_config` |
+| `EA_SSHD_DROPIN_DIR` | `deploy/ssh-deny-resident.sh` | `/etc/ssh/sshd_config.d` |
 | `EA_STATE_FILE` | `scripts/ea-resident-inner.sh` | `/home/ea-bot/.ea/state/resident-pane.json` |
 | `EA_TOOL_GATEWAY_CONTEXT` | `preprocessor/tool_gateway.py` |  |
 | `EA_TOOL_GATEWAY_DUMP` | `preprocessor/tool_gateway.py` |  |
