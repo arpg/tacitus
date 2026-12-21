@@ -40,6 +40,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 READ_ROOTS = ("state", "docs", "uploads", "letters", "research")

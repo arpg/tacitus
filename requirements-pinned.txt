@@ -1,0 +1,17 @@
+# The Python packages an update may install, each at one exact version with
+# the sha256 of every file that version may come as (docs/updates.md, "New
+# packages"). When a release needs a package the install lacks, the updater
+# installs it from this list only, as the owner, into the new release's own
+# folder before it switches; a package this list does not cover waits for
+# the owner's one command, as it did before the list.
+#
+# A pull request that adds a line to requirements.txt (or
+# requirements-slack.txt), or raises a floor there, adds the package's entry
+# here, and an entry for each dependency an install may lack. The entry from
+# PyPI's hashes, with the dependencies that version declares:
+#
+#   python3 scripts/pinned_packages.py line NAME==VERSION
+#
+# Only `name==version`, an optional marker after `;` and `--hash=sha256:`
+# values are read; any other line refuses the whole list
+# (python3 scripts/pinned_packages.py check).

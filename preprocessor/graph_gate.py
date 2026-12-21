@@ -51,6 +51,10 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     import graph_gate_policy as policy
     import graph_gate_passkey as passkey
 except ModuleNotFoundError:  # imported as preprocessor.graph_gate

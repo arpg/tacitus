@@ -27,6 +27,7 @@ from pathlib import Path
 
 # Ensure the preprocessor package is importable
 sys.path.insert(0, str(Path(__file__).parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 # The mail and calendar clients of the configured backend (accounts.py):
 # graph_client itself for the graph backend, imported here as before.
 if __name__ == "__main__":

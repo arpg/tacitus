@@ -77,6 +77,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402

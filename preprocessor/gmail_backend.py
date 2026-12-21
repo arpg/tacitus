@@ -133,6 +133,10 @@ import time
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 import requests
 
 INBOX, SENT, DRAFT, TRASH, SPAM, ARCHIVE = "INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "ARCHIVE"

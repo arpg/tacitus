@@ -96,6 +96,10 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 import requests
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))

@@ -27,6 +27,10 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     import atomic_io
     import graph_gate_client as gate
     import graph_gate_passkey as passkey

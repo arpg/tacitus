@@ -75,6 +75,7 @@ if __name__ == "__main__":
     # caller (a cron, the mediator for a background lane) set the lane.
     import retry_policy as _retry_policy
     _retry_policy.set_graph_lane(_retry_policy.INTERACTIVE, only_if_unset=True)
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import graph_client as graph
 import draft_events as _draft_events  # structured journal for the bot
 try:

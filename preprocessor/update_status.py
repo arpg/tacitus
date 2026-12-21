@@ -204,6 +204,17 @@ def load_status(private: Path) -> dict:
     return read_owner_json(status_file(private)) or {}
 
 
+def release_packages(live: Path) -> list[str]:
+    """"name version" of each package the updater installed into the
+    installed release's own folder from its pinned list, as the release's
+    record says (<live>/.packages.json, scripts/pinned_packages.py); []
+    when it installed none."""
+    doc = read_owner_json(live / ".packages.json") or {}
+    rows = doc.get("installed") if doc.get("release") == installed(live).get("version") else None
+    return [f"{r.get('name')} {r.get('version')}" for r in rows or []
+            if isinstance(r, dict) and r.get("name") and r.get("version")][:20]
+
+
 # ── release notes ────────────────────────────────────────────────────
 
 def _notes_entries(st: dict) -> list[dict]:
@@ -366,6 +377,9 @@ def doctor_row(live: Path, private: Path, ea: Path,
     if last.get("at"):
         parts.append(f"last apply {_when(last['at'])} ({last.get('result', '?')}"
                      + (f" {last['to']}" if last.get("to") else "") + ")")
+    pkgs = release_packages(live)
+    if pkgs:
+        parts.append("Python packages from its pinned list: " + ", ".join(pkgs))
     held = st.get("held_back") or {}
     detail = "; ".join(parts)
     if last.get("result") == "failed":
@@ -386,7 +400,8 @@ def doctor_row(live: Path, private: Path, ea: Path,
                 "release_key in ~/.ea-private/update.json (docs/updates.md, Supply chain)")
     if held.get("version") and held.get("packages"):
         return ("WARN", f"{detail}; {held['version']} waits for Python packages: "
-                        f"{', '.join(held['packages'])}",
+                        f"{', '.join(held['packages'])}"
+                        + (f" ({held['pinned']})" if held.get("pinned") else ""),
                 f"run: {held.get('command', '?')}; the next hourly run then installs "
                 f"{held['version']} (docs/updates.md, \"New packages\")")
     if held.get("version"):
@@ -439,10 +454,15 @@ def version_text(live: Path, private: Path, ea: Path, running: Path | None = Non
             line += f" Last update: {_when(last['at'])} ({last.get('result', '?')})."
         lines.append(line)
     lines += notes_lines(installed_notes(live, private))
+    pkgs = release_packages(live)
+    if pkgs:
+        lines.append("Python packages the update installed from the release's signed list: "
+                     + ", ".join(pkgs) + ".")
     hold = st.get("held_back") or {}
     held = hold.get("version")
     if held and hold.get("packages"):
-        lines.append(f"Update {held} waits for Python packages ({', '.join(hold['packages'])}). "
+        lines.append(f"Update {held} waits for Python packages ({', '.join(hold['packages'])})"
+                     + (f": {hold['pinned']}" if hold.get("pinned") else "") + ". "
                      f"To install it, run this on the computer the install is on: `{hold.get('command', '?')}`")
     elif held:
         lines.append(f"Update {held} is held back: {hold.get('reason', '?')}.")
@@ -473,6 +493,10 @@ def briefing_line(live: Path, private: Path) -> str:
             parts.append(f"Updated to {inst} ({change_summary(changes, n)}).")
         else:
             parts.append(f"Updated to {inst}" + (f" (from {before})." if before else "."))
+        pkgs = release_packages(live)
+        if pkgs:
+            parts.append("It installed Python packages from the release's signed list: "
+                         + ", ".join(pkgs[:3]) + ("…" if len(pkgs) > 3 else "") + ".")
         texts = [_short(s.get("step"), 120) for s in steps if s.get("step")]
         if texts:
             parts.append(("Owner step: " if len(texts) == 1 else "Owner steps: ")

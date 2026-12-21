@@ -46,6 +46,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 
 DB_NAME = "sent-index.db"
 EMBED_ENDPOINT = "http://127.0.0.1:11434/v1"

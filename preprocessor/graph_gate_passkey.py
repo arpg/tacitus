@@ -23,6 +23,10 @@ import base64
 import hashlib
 import json
 from typing import Optional
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 
 FLAG_USER_PRESENT = 0x01
 FLAG_USER_VERIFIED = 0x04

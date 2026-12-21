@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import mail_mediation as M
 # Forward before fetch_url, which imports requests: a forward from main()
 # came after an ImportError on an interpreter without it. The direct flag

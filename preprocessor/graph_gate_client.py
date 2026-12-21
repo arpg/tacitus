@@ -23,6 +23,10 @@ import threading
 import time
 from typing import Optional
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 import requests
 
 try:

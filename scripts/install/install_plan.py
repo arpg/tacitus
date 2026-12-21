@@ -11,11 +11,13 @@ Slack install lacks. The chat platform is read where the bot reads it:
 the owner's chat.json once the seed step wrote it, else the chat block of
 ea-config.json, else (no ea-config.json yet) the template's, the web chat.
 No step removes a package, so an install that had the Slack packages
-keeps them. The updater (scripts/update.py) runs no pip: before it stages
-a release it checks the release's lists against its own interpreter
-(`requirement_lines`, `unmet`: a package absent or below its `>=` floor;
-a line marked `# optional` never counts) and holds the release with the
-one command to run (`install_words`), the line setup.sh runs.
+keeps them. The updater (scripts/update.py) never runs this pip: before
+it stages a release it checks the release's lists against its own
+interpreter (`requirement_lines`, `unmet`: a package absent or below its
+`>=` floor; a line marked `# optional` never counts). What it lacks
+installs only from the release's signed pinned list, into that release's
+own folder (scripts/pinned_packages.py); else the release is held with
+the one command to run (`install_words`), the line setup.sh runs.
 
 scripts/install/setup.sh prints its fenced crontab block from `setup_block`,
 and deploy/docker/crontab.py writes the same jobs from `wanted_jobs` in its
