@@ -53,8 +53,15 @@ except ModuleNotFoundError:  # imported as preprocessor.<module>
 # How long a link's flow waits for its pasted address. Microsoft's code
 # lives about ten minutes after the owner approves.
 LINK_TTL_S = 15 * 60
-# Links open at once: a tap makes one, and the owner taps once.
+# Links open at once: a tap makes one, and the owner taps once. A new link
+# for a card replaces that card's older one.
 MAX_LINKS = 4
+# A finish gives up on its trade after this many seconds, and keeps nothing
+# it got later: well under the owner's wait for the answer
+# (graph_gate_client.SIGNIN_WAIT_S), so when the owner hears that nothing
+# changed, nothing will. Each request to Microsoft gives up sooner
+# (graph_client.IDENTITY_TIMEOUT_S).
+FINISH_DEADLINE_S = 40
 # A link's state starts with this, the prefix the owner's side answers
 # (outlook_signin.STATE_PREFIX): a pasted address goes to the sign-in
 # that made it, never to a model.
@@ -80,7 +87,7 @@ REASONS = (
     "redirect",         # the redirect is not a loopback address
     "provider",         # Microsoft refused (with `error` and `detail`)
     "access_denied",    # the owner did not allow the access
-    "trade_failed",     # the trade failed on this machine (`detail`: the kind)
+    "trade_failed",     # the trade failed or took too long (`detail`: the kind, or "timeout")
     "another_account",  # a sign-in as another account (`got`)
     "unknown",          # no link of the gate's: used, never made, or the gate restarted
     "expired",          # the link is older than LINK_TTL_S
@@ -202,9 +209,10 @@ class SignIn:
         for state in [s for s, v in self._links.items() if now - v["created"] > LINK_TTL_S]:
             del self._links[state]
 
-    def begin(self) -> dict:
-        """A link for the held account: {"state", "auth_uri", "account",
-        "expires_at"}, or Refusal. The flow stays here."""
+    def begin(self, card: str = "") -> dict:
+        """A link for the held account, for the card `card`: {"state",
+        "auth_uri", "account", "expires_at"}, or Refusal. The flow stays
+        here; an older link for the same card ends."""
         want = self.held()
         if not want:
             raise Refusal("no_account")
@@ -215,9 +223,11 @@ class SignIn:
         state = new_state()
         with self._lock:
             self._prune(now)
+            for old in [s for s, v in self._links.items() if card and v.get("card") == card]:
+                del self._links[old]
             if len(self._links) >= MAX_LINKS:
                 raise Refusal("busy")
-            self._links[state] = {"flow": None, "created": now, **want}   # the place, held
+            self._links[state] = {"flow": None, "created": now, "card": card, **want}   # the place, held
         try:
             import msal
             with warnings.catch_warnings():
@@ -280,12 +290,17 @@ class SignIn:
         # The code is traded into a cache of its own, with no lock held while
         # Microsoft answers; the gate merges it into its own cache after.
         fresh = msal.SerializableTokenCache()
+        started = time.monotonic()
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)
                 result = self._app(fresh).acquire_token_by_auth_code_flow(rec["flow"], q)
         except Exception as e:  # noqa: BLE001 - a state MSAL refuses, the network
             return {**out, "reason": "trade_failed", "detail": type(e).__name__}, None
+        if time.monotonic() - started > FINISH_DEADLINE_S:
+            # Too late to be told: the owner may have heard that nothing
+            # changed. The link is spent, and what came back is dropped.
+            return {**out, "reason": "trade_failed", "detail": "timeout"}, None
         if not isinstance(result, dict) or "access_token" not in result:
             result = result if isinstance(result, dict) else {}
             return {**out, "reason": "provider", "error": plain(result.get("error") or "no token", 40),
@@ -297,14 +312,36 @@ class SignIn:
         return {**out, "reason": "signed_in", "hash": account_hash(result)}, fresh.serialize()
 
 
+def merged(current: str, new: str) -> str:
+    """`new`'s entries over `current`'s, section by section, as MSAL
+    replaces an entry of the same key (graph_client.merge_cache_file)."""
+    out = json.loads(current or "{}")
+    for section, entries in json.loads(new).items():
+        if isinstance(entries, dict):
+            if not isinstance(out.get(section), dict):
+                out[section] = {}
+            out[section].update(entries)
+    return json.dumps(out)
+
+
 def save_into(gc) -> Callable[[str], None]:
     """How the gate keeps a sign-in from the chat, given graph_client as
-    the gate loads it: the cache file merged under its lock (a refresh
-    written a moment before stays), then the gate's cache in memory read
-    again from the file, so the next request uses the new sign-in and no
-    later save writes the old one back. The gate calls it under its token
-    lock, the lock every refresh of its cache holds."""
+    the gate loads it. The gate calls it under its token lock, the lock
+    every refresh it makes for a request holds.
+
+    Its cache in memory takes the new entries first, from the merged object
+    in hand (nothing is read back), so any save after this one, of any
+    thread, writes the new sign-in. Then the file is merged under its lock
+    (graph_client.merge_cache_file: a refresh written a moment before
+    stays). When the file cannot be written, memory goes back to what it
+    was and the error goes up: the sign-in is kept in both or in neither."""
     def save(serialized: str) -> None:
-        gc.merge_cache_file(serialized)
-        gc._cache.deserialize(gc._read_auth_text(gc.CACHE_FILE))
+        before = gc._cache.serialize()
+        after = merged(before, serialized)
+        gc._cache.deserialize(after)
+        try:
+            gc.merge_cache_file(after)
+        except BaseException:
+            gc._cache.deserialize(before)
+            raise
     return save

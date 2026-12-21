@@ -2143,10 +2143,10 @@ tokens, the deck builder) is the normal state of a new install.
   docs/AUTHENTICATION.md, "Signing in again from the chat"), or in a
   terminal (`python3 preprocessor/graph_client.py`), or re-run
   `python3 scripts/install/user_init.py --phase auth`. With the Graph
-  gate on, `connect Outlook` signs the gate in again; a gate installed
-  before that needs `sudo bash deploy/enable-graph-gate.sh --update` once,
-  or sign in again as the gate at the computer
-  (`sudo bash deploy/enable-graph-gate.sh --sign-in`).
+  gate on, sign in again as the gate at the computer
+  (`sudo bash deploy/enable-graph-gate.sh --sign-in`), or with `connect
+  Outlook` where root turned the gate's sign-in from the chat on
+  (docs/AUTHENTICATION.md, "Signing in again from the chat").
 - **Google "No credentials"**: `python3 preprocessor/google_calendar_client.py --setup`
   for the account named.
 - **A connector fails**: `claude mcp list` as ea-bot names it; enable

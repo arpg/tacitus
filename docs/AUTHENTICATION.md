@@ -227,24 +227,28 @@ through the MSAL cache (Option A with its secret and its registered
 redirect, Option B with `http://localhost` registered, the published
 app).
 
-**Where the Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6,
-"A sign-in from the chat"), the same three steps sign the gate in again:
-the gate makes the tap's token, the link and the code trade itself, and
-keeps the token in its own home; the chat only passes the link and the
-address you paste. A gate installed before this needs one root step at
-the computer, once, from the repo's checkout:
+**Where the Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6),
+the gate is signed in again at the computer, as root:
+`sudo bash deploy/enable-graph-gate.sh --sign-in`; the chat names that
+step. Root can let the same three steps above sign the gate in again from
+the chat instead: the gate then makes the tap's token, the link and the
+code trade itself, and keeps the token in its own home; the chat only
+passes the link and the address you paste. It is off by default, because
+it makes pasting a sign-in address into the chat the routine way back,
+and a program running as your user that is set against you could post a
+look-alike link and use the address you paste ("A sign-in from the chat"
+in docs/SECURITY.md says what that trades). To turn it on, at the
+computer, from the repo's checkout:
 
 ```bash
-sudo bash deploy/enable-graph-gate.sh --update
+sudo bash deploy/enable-graph-gate.sh --update            # once, on a gate installed before it
+sudo bash deploy/enable-graph-gate.sh --chat-sign-in on   # says what it trades and asks first
 ```
 
-It installs the repo's gate again and restarts it; it is safe to run
-again, and works while the gate's sign-in is gone. Until then the chat
-names the gate's own step, `sudo bash deploy/enable-graph-gate.sh
---sign-in`, done at the computer. The boundary audit warns while the
-installed gate differs from the repo's. The gate is Linux only: on a Mac
-there is no gate (docs/dev/macos-parity.md), and the chat signs in owner
-side as above.
+`--chat-sign-in off` turns it off again; `--update` and a repair keep
+what is set. `--status` shows it. The gate is Linux only: on a Mac there
+is no gate (docs/dev/macos-parity.md), and the chat signs in owner side
+as above.
 
 It does not apply in these cases, and the chat says what does:
 

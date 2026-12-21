@@ -42,6 +42,11 @@ except ModuleNotFoundError:  # imported as preprocessor.graph_gate_client
 
 MARKER = "/etc/ea-gate/enabled"
 _INFO_FOR_S = 60.0
+# How long the owner's side waits for the gate's answer to a sign-in step:
+# longer than the gate takes before it gives up on a trade
+# (graph_gate_signin.FINISH_DEADLINE_S), so a step the owner hears failed
+# keeps nothing later.
+SIGNIN_WAIT_S = 60
 
 _local = threading.local()
 _info: dict = {"at": 0.0, "value": None}
@@ -212,13 +217,13 @@ def signin_begin(token: str, identifier: str, action: str) -> dict:
     """Spend the tap's token at the gate and get the link: {"ok": True,
     "state", "auth_uri", "account", "expires_at"}, or {"ok": False,
     "reason", ...}. A connection error raises requests' own."""
-    return _ask({"op": "signin_begin", "token": token, "id": identifier, "action": action}, 60)
+    return _ask({"op": "signin_begin", "token": token, "id": identifier, "action": action}, SIGNIN_WAIT_S)
 
 
 def signin_finish(query: dict) -> dict:
     """Hand the gate a pasted address's query: {"ok": True, "reason":
     "signed_in", "account"}, or {"ok": False, "reason", ...}."""
-    return _ask({"op": "signin_finish", "query": query}, 60)
+    return _ask({"op": "signin_finish", "query": query}, SIGNIN_WAIT_S)
 
 
 def use_pass(challenge_text: str, value: str) -> dict:

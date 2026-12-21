@@ -49,21 +49,20 @@ hands chat text to a model keeps a pasted address's code
 (signin_addresses.py).
 
 Where the Graph gate holds the sign-in (graph_gate_client.on()), the
-owner holds no Microsoft token, so the gate makes the sign-in
-(graph_gate_signin.py) and this module only relays: the card names the
-account the gate's cache holds, the tap's token is minted and kept by the
-gate (request-confirm asks it, gate_token), `begin` spends it at the gate
-and puts the gate's link on the card, and `finish` hands the pasted
-address's query to the gate, which claims the link, trades the code with
-the verifier it kept, checks the account and keeps the sign-in. The link
-records here hold the card and the time, never a flow. A gate older than
-that (its `info` names no "signin") keeps the computer's step, and the
-reply names it with the update that brings the chat's.
+owner holds no Microsoft token. Where root turned the gate's sign-in from
+the chat on (its `info` names "signin"; off by default), the gate makes
+the sign-in (graph_gate_signin.py) and this module only relays: the card
+names the account the gate's cache holds, the tap's token is minted and
+kept by the gate (request-confirm asks it, gate_token), `begin` spends it
+at the gate and puts the gate's link on the card, and `finish` hands the
+pasted address's query to the gate, which claims the link, trades the
+code with the verifier it kept, checks the account and keeps the sign-in.
+The link records here hold the card and the time, never a flow.
 
 Where it does not apply, the reply says what does:
-  - the Graph gate holds the sign-in and is older than its sign-in from
-    the chat: the gate's own step on the computer (docs/SECURITY.md, The
-    Graph gate), or its update;
+  - the Graph gate holds the sign-in and makes none from the chat (off, or
+    a gate older than that): the gate's own step on the computer
+    (docs/SECURITY.md, The Graph gate);
   - the cache (the owner's, or the gate's) holds no account yet: the
     first sign-in is done at the computer, so there is an account to bind
     the chat sign-in to.
@@ -122,9 +121,6 @@ SIGNED_IN_FILE = "signed-in.json"
 AUDIT_LOG = "outlook-signin.log"
 STATE_PREFIX = _gs.STATE_PREFIX
 GATE_STEP = "sudo bash deploy/enable-graph-gate.sh --sign-in"
-# The owner's one step that gives an installed gate its sign-in from the
-# chat (it installs the repo's gate again, as root).
-GATE_UPDATE = "sudo bash deploy/enable-graph-gate.sh --update"
 FIRST_STEP = "python3 preprocessor/graph_client.py"
 
 # The owner's command: "connect Outlook", "reconnect my Outlook", "sign in
@@ -297,8 +293,8 @@ def gate_on() -> bool:
 
 def gate_signin() -> dict | None:
     """Where the gate holds the sign-in: its sign-in from the chat
-    ({"version", "account"}), or None for a gate older than that or one
-    that does not answer."""
+    ({"version", "account"}), or None where root has not turned it on, the
+    gate is older than that, or it does not answer."""
     try:
         return _gate().signin()
     except Exception:  # noqa: BLE001 - a gate that cannot say has none
@@ -306,10 +302,9 @@ def gate_signin() -> dict | None:
 
 
 def _gate_line() -> str:
-    return (f"On this computer the Graph gate holds the Outlook sign-in, and its installed copy "
-            f"is older than its sign-in from the chat, so it is renewed on the computer: "
-            f"`{GATE_STEP}` (docs/SECURITY.md, The Graph gate). After `{GATE_UPDATE}` once, it "
-            f"renews from the chat too. If someone set {_product()} up for you, ask them.")
+    return (f"On this computer the Graph gate holds the Outlook sign-in, so it is renewed on the "
+            f"computer: `{GATE_STEP}` (docs/SECURITY.md, The Graph gate). If someone set "
+            f"{_product()} up for you, ask them.")
 
 
 def _gate_first_line() -> str:
@@ -728,11 +723,19 @@ def _gate_finish(q: dict, out: dict, refused) -> dict:
     if not gate_on():
         return refused("The Graph gate no longer holds the Outlook sign-in, so this link saves "
                        "nothing, and nothing changed. " + _again(), "gate off")
+    gate = _gate()
     try:
-        ans = _gate().signin_finish(_gs.clean_query(q))
+        ans = gate.signin_finish(_gs.clean_query(q))
     except Exception as e:  # noqa: BLE001 - requests' connection errors
-        return refused("The Graph gate did not answer, so the sign-in did not finish, and nothing "
-                       "changed. " + _again(), f"gate: {type(e).__name__}")
+        import requests
+        if isinstance(e, requests.exceptions.Timeout):
+            # The gate gives up on a trade, and keeps nothing after, well
+            # before this wait ends (graph_gate_signin.FINISH_DEADLINE_S).
+            return refused("The Graph gate did not answer in time, so the sign-in did not finish, "
+                           "and nothing changed. " + _again(), "gate: timeout")
+        return refused("The Graph gate stopped answering, so I cannot tell whether the sign-in "
+                       "finished. If mail still fails, say `connect Outlook` for a new link.",
+                       f"gate: {type(e).__name__}")
     reason = str(ans.get("reason") or "")
     if ans.get("ok") and reason == "signed_in":
         return _signed_in(out, gate=True)

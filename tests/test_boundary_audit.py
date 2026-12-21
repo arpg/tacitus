@@ -694,13 +694,13 @@ def test_graph_gate_no_line_without_the_gate(tmp_path):
     assert audit.check_graph_gate(_gate_ctx(tmp_path), marker=tmp_path / "none") == []
 
 
-def test_graph_gate_compares_every_module_of_the_gates_own():
-    """Each module the gate itself runs (graph_gate*.py, not its owner-side
-    client) is one the audit compares with HEAD, so an installed gate older
-    than the repo's is named until --update."""
-    own = {f"preprocessor/{p.name}" for p in (ROOT / "preprocessor").glob("graph_gate*.py")
-           if p.name != "graph_gate_client.py"}
-    assert own == set(audit.GATE_FILES)
+def test_graph_gate_compares_the_gates_modules_and_graph_client():
+    """The gate's own modules and graph_client (its sign-in, its cache, its
+    authority) are among those the audit compares with HEAD; the whole list
+    is derived from the gate's imports in tests/test_graph_gate.py."""
+    own = {f"preprocessor/{p.name}" for p in (ROOT / "preprocessor").glob("graph_gate*.py")}
+    assert own | {"preprocessor/graph_client.py"} <= set(audit.GATE_FILES)
+    assert all((ROOT / rel).is_file() for rel in audit.GATE_FILES)
 
 
 def test_graph_gate_no_sign_in_names_the_chat_where_the_gate_has_it(tmp_path):

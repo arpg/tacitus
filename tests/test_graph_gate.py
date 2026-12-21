@@ -126,8 +126,9 @@ def json_bytes(obj) -> bytes:
 
 def make(mode=gate_mod.ENFORCE, **kw):
     up, lines = Upstream(), []
+    kw.setdefault("account", lambda: {"account": "owner@example.org"})
     g = gate_mod.Gate(token_for=lambda kind: f"tok-{kind}", send=up, api_base=lambda: G,
-                      log=lines.append, mode=mode, account=lambda: {"account": "owner@example.org"}, **kw)
+                      log=lines.append, mode=mode, **kw)
     return g, up, lines
 
 
@@ -234,6 +235,71 @@ def test_the_chat_sign_in_only_reads_chats():
     assert up.calls[-1]["headers"]["Authorization"] == "Bearer tok-chat"
     assert ask(g, "GET", f"{G}/me/messages", kind="chat")["refused"]
     assert ask(g, "POST", f"{G}/me/chats", kind="chat", json={})["refused"]
+
+
+def test_a_hung_identity_endpoint_stalls_neither_info_nor_a_request():
+    """`info` answers from its snapshot and makes the next one on a thread
+    of its own, outside the token lock: while that thread waits on a
+    provider that does not answer, `info` answers at once and a request
+    whose token is good goes out."""
+    import time
+    hung, release = threading.Event(), threading.Event()
+    calls = {"n": 0}
+
+    def account():
+        calls["n"] += 1
+        if calls["n"] > 1:                 # the first snapshot is made; the next one hangs
+            hung.set()
+            release.wait(30)
+        return {"account": "owner@example.org"}
+    now = [1000.0]
+    g, up, _ = make(account=account, clock=lambda: now[0])
+    try:
+        assert g.handle({"op": "info"}, (1000, 1))["signed_in"] is True
+        now[0] += gate_mod.FACTS_FOR_S + 1                 # stale: the next info starts a refresh
+        t0 = time.monotonic()
+        got = g.handle({"op": "info"}, (1000, 1))
+        assert hung.wait(5) and got["signed_in"] is True and got["account"] == "owner@example.org"
+        assert time.monotonic() - t0 < 1
+        t0 = time.monotonic()
+        assert ask(g, "GET", f"{G}/me/messages")["ok"]
+        assert g.handle({"op": "info"}, (1000, 1))["ok"]    # no second refresh while one waits
+        assert time.monotonic() - t0 < 1 and calls["n"] == 2
+    finally:
+        release.set()
+
+
+def test_the_first_info_waits_a_little_never_long(monkeypatch):
+    import time
+    release = threading.Event()
+    monkeypatch.setattr(gate_mod, "FACTS_FIRST_WAIT_S", 0.3)
+    g, _up, _ = make(account=lambda: release.wait(30) and {})
+    try:
+        t0 = time.monotonic()
+        got = g.handle({"op": "info"}, (1000, 1))
+        assert time.monotonic() - t0 < 2
+        assert got["ok"] and got["signed_in"] is False and "still reading" in got["why"]
+    finally:
+        release.set()
+
+
+def test_every_msal_app_the_gate_builds_has_a_timeout():
+    """graph_client builds the gate's MSAL apps (its own at import, and the
+    sign-in's): each gets IDENTITY_TIMEOUT_S, which MSAL puts on the HTTP
+    session it makes, so no call to the provider waits for ever."""
+    import msal
+
+    import graph_client as gc
+    seen = []
+    real = msal.PublicClientApplication
+    try:
+        msal.PublicClientApplication = lambda *a, **kw: seen.append(kw) or object()
+        gc._build_app("made-up-client-id")
+        gc._build_app("made-up-client-id", timeout=3)
+    finally:
+        msal.PublicClientApplication = real
+    assert [kw["timeout"] for kw in seen] == [gc.IDENTITY_TIMEOUT_S, 3]
+    assert 0 < gc.IDENTITY_TIMEOUT_S * 2 < __import__("graph_gate_signin").FINISH_DEADLINE_S
 
 
 def test_no_sign_in_is_said_plainly():
@@ -379,14 +445,46 @@ def test_the_tree_the_installer_copies_holds_every_import(tmp_path):
         shutil.copytree(root / name, tree / name, ignore=shutil.ignore_patterns("__pycache__"))
     ea = tmp_path / "ea"
     (ea / "auth").mkdir(parents=True)
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); import graph_gate, graph_client; "
-            "print(graph_client.__file__)")
+    # What main() loads, then the calls the gate makes for a request and
+    # for `info` (a token, the chat token, the API base, the account), so
+    # the modules those load on their first call count too.
+    code = """
+import json, os, sys
+tree = sys.argv[1]
+sys.path.insert(0, os.path.join(tree, "preprocessor"))
+import graph_gate, graph_client, graph_gate_signin
+for call in (graph_client.authenticate, graph_client._chat_token, graph_client._api_base,
+             graph_client._effective_scopes):
+    try:
+        call()
+    except Exception:
+        pass
+graph_gate.chat_signin({"EA_GATE_CHAT_SIGNIN": "on"}, graph_client)["signin"].held()
+root = os.path.realpath(tree)
+print(json.dumps(sorted({os.path.relpath(os.path.realpath(m.__file__), root)
+                         for m in list(sys.modules.values())
+                         if getattr(m, "__file__", None)
+                         and os.path.realpath(m.__file__).startswith(root + os.sep)})))
+"""
     # -I drops PYTHONPATH and the user's own packages; PATH stays the wall's.
     env = dict(os.environ, EA_GRAPH_GATE="server", EA_DIR=str(ea), HOME=str(tmp_path))
-    got = subprocess.run([sys.executable, "-I", "-c", code, str(tree / "preprocessor")],
-                         capture_output=True, text=True, cwd="/", env=env, timeout=60)
+    got = subprocess.run([sys.executable, "-I", "-c", code, str(tree)],
+                         capture_output=True, text=True, cwd="/", env=env, timeout=120)
     assert got.returncode == 0, got.stderr[-800:]
-    assert got.stdout.strip().startswith(str(tree))
+    loaded = json.loads(got.stdout.strip().splitlines()[-1])
+    assert "preprocessor/graph_client.py" in loaded
+    if not sys.platform.startswith("linux"):
+        return      # the gate is installed on Linux alone; its imports are Linux's
+    # The boundary audit compares each of these with the repo's HEAD, so an
+    # installed gate older than the code it runs is named until --update.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("boundary_audit_gate", root / "scripts" / "boundary-audit.py")
+    audit = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("boundary_audit_gate", audit)   # its dataclasses look their module up
+    spec.loader.exec_module(sys.modules["boundary_audit_gate"])
+    audit = sys.modules["boundary_audit_gate"]
+    assert sorted(audit.GATE_FILES) == loaded, (
+        "set boundary-audit.py GATE_FILES to the modules the gate runs: " + json.dumps(loaded))
 
 
 def test_no_test_sees_the_machines_gate():

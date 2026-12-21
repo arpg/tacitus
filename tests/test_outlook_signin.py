@@ -1005,13 +1005,18 @@ def gated(ms, tmp_path, monkeypatch, sock_path):
     gate_fake = FakeMicrosoft()
     gate_fake.issued = 100                                  # its tokens differ from the first sign-in's
     monkeypatch.setattr(GS, "_HTTP_CLIENT", gate_fake)
+    # The gate is no owner process: its cache goes through graph_client's
+    # plain branch (a temp file renamed over the old), as in production.
+    monkeypatch.setattr(gc, "_checked_token_io", lambda: False)
     monkeypatch.setattr(gc, "_cache", gc._load_cache())     # the gate's cache, in its memory
     clock = [time.time()]
-    signin = GS.SignIn(gc=gc, cache=lambda: gc._cache, clock=lambda: clock[0])
     lines: list = []
+    turned_on = gate_mod.chat_signin({"EA_GATE_CHAT_SIGNIN": "on"}, gc)   # root's setting, as main reads it
+    signin = turned_on["signin"]
+    signin._clock = lambda: clock[0]
     g = gate_mod.Gate(token_for=lambda kind: "made-up-gate-token", send=lambda *a, **k: (200, {}, b"{}"),
                       api_base=lambda: G, log=lines.append, account=lambda: {"account": OWNER},
-                      clock=lambda: clock[0], signin=signin, save_signin=GS.save_into(gc))
+                      clock=lambda: clock[0], **turned_on)
     server = _serve(g, sock_path, tmp_path, monkeypatch)
     yield {**ms, "gate": g, "signin": signin, "lines": lines, "gate_fake": gate_fake, "clock": clock,
            "owner_fake": ms["fake"]}
@@ -1221,19 +1226,49 @@ def test_two_pastes_at_once_trade_the_code_once_at_the_gate(gated):
     assert len(gated["gate_fake"].token_posts()) == 2
 
 
-def test_an_older_gate_keeps_the_computers_step(bot, ms, tmp_path, monkeypatch, sock_path):
-    """A gate installed before its sign-in from the chat: its `info` names
-    no "signin", so the chat names the computer's step and the update, no
-    card is posted, request-confirm mints the owner store's token alone,
-    and the light keeps the computer's step."""
+@pytest.mark.parametrize("setting", [None, "", "off", "yes", "ON "])
+def test_the_chat_sign_in_is_on_only_where_root_said_on(setting):
+    env = {} if setting is None else {"EA_GATE_CHAT_SIGNIN": setting}
+    got = gate_mod.chat_signin(env, gc)
+    assert ("signin" in got) is (setting == "ON ")      # "on", any case, trimmed
+    g = gate_mod.Gate(token_for=lambda k: "t", send=lambda *a, **k: (200, {}, b"{}"), api_base=lambda: G,
+                      log=lambda line: None, **got)
+    assert ("signin" in g.handle({"op": "info"}, (1000, 1))) is (setting == "ON ")
+    if "signin" not in got:
+        refused = g.handle({"op": "signin_confirm", "action": O.TOKEN_ACTION, "id": CARD_ID}, (1000, 1))
+        assert refused["refused"] and "no sign-in from the chat" in refused["why"]
+
+
+def test_only_the_root_flag_turns_the_chat_sign_in_on():
+    """The setting lives in the root-owned gate.env. The installer's repair
+    keeps what is set, --update leaves gate.env alone, and the one line that
+    writes the setting is the --chat-sign-in flag's."""
+    script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
+
+    def body(name):
+        return re.search(rf"^{name}\(\)\{{\n(.*?)^\}}", script, re.M | re.S).group(1)
+    assert "EA_GATE_CHAT_SIGNIN" not in body("update")
+    assert "EA_GATE_CHAT_SIGNIN)=" in body("write_env")                # kept on a repair, never added
+    writers = [ln for ln in script.splitlines() if "EA_GATE_CHAT_SIGNIN=%s" in ln]
+    assert len(writers) == 1 and writers[0].strip() in body("chat_sign_in")
+    assert "--chat-sign-in) chat_sign_in" in script and "--chat-sign-in on|off" in script
+
+
+def test_an_older_gate_or_one_with_the_chat_sign_in_off_keeps_the_computers_step(
+        bot, ms, tmp_path, monkeypatch, sock_path):
+    """A gate installed before its sign-in from the chat, or one where root
+    left it off: its `info` names no "signin", so the chat names the
+    computer's step as before, no card is posted, request-confirm mints
+    the owner store's token alone, and the light keeps the computer's step."""
     lines: list = []
     old = gate_mod.Gate(token_for=lambda k: "t", send=lambda *a, **k: (200, {}, b"{}"), api_base=lambda: G,
-                        log=lines.append, account=lambda: {"account": OWNER})
+                        log=lines.append, account=lambda: {"account": OWNER},
+                        **gate_mod.chat_signin({"EA_GATE_CHAT_SIGNIN": "off"}, gc))
     server = _serve(old, sock_path, tmp_path, monkeypatch)
     try:
         assert gate_client.info(fresh=True)["ok"] and "signin" not in gate_client.info()
         ok, why = O.available()
-        assert not ok and O.GATE_STEP in why and O.GATE_UPDATE in why
+        assert not ok and O.GATE_STEP in why and why == ":information_source: " + O._gate_line()
         nonce = O.new_card()
         O.claim_card(nonce)
         token = _mint(nonce)
@@ -1418,3 +1453,171 @@ def test_a_pasted_gate_address_reaches_no_model_and_a_lookalike_gets_the_warning
     assert O.finish(landed)["status"] == "ok"
     for text in (json.dumps(gated["lines"]), gated["log"].read_text(), _owner_private_text(gated)):
         assert code not in text
+
+
+# ── the review's cases: time limits, the save, denial, the link's host ──
+
+def test_a_slow_trade_keeps_nothing_and_its_link_is_spent(gated, monkeypatch):
+    """A trade that takes longer than the gate's deadline is dropped, and
+    the link with it: the owner hears that nothing changed, and nothing
+    does, now or later. The owner's wait is longer than the deadline."""
+    assert gate_client.SIGNIN_WAIT_S >= GS.FINISH_DEADLINE_S + 15
+    monkeypatch.setattr(GS, "FINISH_DEADLINE_S", 0.2)
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    real_post = gated["gate_fake"].post
+
+    def slow(*a, **kw):
+        time.sleep(0.5)
+        return real_post(*a, **kw)
+    monkeypatch.setattr(gated["gate_fake"], "post", slow)
+    got = gate_client.signin_finish(_query(landed))
+    assert got["refused"] and (got["reason"], got["detail"]) == ("trade_failed", "timeout")
+    assert gated["cache"].read_bytes() == before
+    # Dropped as it came back: the log never says it was kept.
+    assert [ln["verdict"] for ln in gated["lines"] if ln["op"] == "signin_finish"] == ["refused"]
+    assert gate_client.signin_finish(_query(landed))["reason"] == "unknown"   # the link is spent
+
+
+def test_a_save_that_waits_past_the_deadline_keeps_nothing(gated, monkeypatch):
+    """The trade came back in time, but the token lock was held past the
+    deadline: the gate keeps nothing and says so."""
+    monkeypatch.setattr(GS, "FINISH_DEADLINE_S", 0.3)
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    results = []
+    with gated["gate"]._lock:                                  # a refresh that does not end
+        t = threading.Thread(target=lambda: results.append(gate_client.signin_finish(_query(landed))))
+        t.start()
+        for _ in range(100):
+            if gated["gate_fake"].token_posts():
+                break
+            time.sleep(0.02)
+        time.sleep(0.5)
+    t.join(timeout=30)
+    assert results[0]["refused"] and results[0]["detail"] == "timeout"
+    assert gated["cache"].read_bytes() == before
+    assert ("signin_finish", "refused") == (gated["lines"][-1]["op"], gated["lines"][-1]["verdict"])
+
+
+def test_a_save_the_file_refuses_changes_neither_file_nor_memory(gated, monkeypatch):
+    before_file, before_memory = gated["cache"].read_bytes(), gc._cache.serialize()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+
+    def refuse(_serialized):
+        raise OSError("made-up read-only disk")
+    monkeypatch.setattr(gc, "merge_cache_file", refuse)
+    res = O.finish(landed)
+    assert res["status"] == "error" and "could not record or keep" in res["text"]
+    assert gated["cache"].read_bytes() == before_file and gc._cache.serialize() == before_memory
+
+
+def test_the_save_takes_memory_from_the_merged_object_not_a_read_back(gated, monkeypatch):
+    """Memory gets the new sign-in from the object in hand; a read of the
+    file after the merge, which could fail or differ, is never made."""
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+
+    def no_read_back(_path):
+        raise AssertionError("the save read the cache file back")
+    monkeypatch.setattr(gc, "_read_auth_text", no_read_back)
+    # merge_cache_file reads the file it merges into; here it writes what it
+    # is given, so the only reads left would be the save's own.
+    monkeypatch.setattr(gc, "merge_cache_file", gc._write_cache_file)
+    assert O.finish(landed)["status"] == "ok"
+    memory = json.loads(gc._cache.serialize())
+    assert "made-up-refresh-101" in {v["secret"] for v in memory["RefreshToken"].values()}
+
+
+def test_minting_is_limited_and_a_card_keeps_one_token_and_one_link(gated):
+    """An owner process with no tap can take the taps' tokens for a while:
+    denial only. Each card holds one token and one link; a new one ends the
+    old; minting stops after SIGNIN_MINTS in its window."""
+    a = O.TOKEN_ACTION
+    first = gate_client.signin_confirm(a, CARD_ID)
+    second = gate_client.signin_confirm(a, CARD_ID)              # the card's newer token
+    assert gate_client.signin_begin(first, CARD_ID, a)["reason"] == "no_confirmation"
+    assert gate_client.signin_begin(second, CARD_ID, a)["ok"] is True
+    third = gate_client.signin_confirm(a, CARD_ID)
+    assert gate_client.signin_begin(third, CARD_ID, a)["ok"] is True
+    assert gated["signin"].open_links() == 1                     # the card's older link ended
+    for n in range(gate_mod.SIGNIN_MINTS - 3):
+        gate_client.signin_confirm(a, f"made-up-card-nonce-01{n:02d}")
+    with pytest.raises(gate_client.GateRefused) as e:
+        gate_client.signin_confirm(a, "made-up-card-nonce-0999")
+    assert "too many sign-in taps" in str(e.value)
+    gated["clock"][0] += gate_mod.SIGNIN_MINT_WINDOW_S + 1
+    assert gate_client.signin_confirm(a, "made-up-card-nonce-0999")
+
+
+class _ElsewhereMicrosoft(FakeMicrosoft):
+    """A discovery document whose sign-in page is on another host."""
+
+    def get(self, url, params=None, headers=None, **kw):
+        resp = super().get(url, params=params, headers=headers, **kw)
+        if "openid-configuration" in url:
+            doc = json.loads(resp.text)
+            doc["authorization_endpoint"] = "https://login.example.test/oauth2/v2.0/authorize"
+            resp = _Resp(200, doc)
+        return resp
+
+
+def test_a_link_to_another_host_is_never_given(gated, monkeypatch):
+    """The gate checks the link it made: a sign-in page anywhere but
+    Microsoft's login host is refused, whatever the discovery said."""
+    elsewhere = _ElsewhereMicrosoft()
+    monkeypatch.setattr(GS, "_HTTP_CLIENT", elsewhere)
+    with pytest.raises(O.Refused) as e:
+        _gate_tap()
+    assert "authority" in e.value.text
+    assert gated["signin"].open_links() == 0
+    assert gated["lines"][-1]["why"] == "authority"
+
+
+def _with_owner_client_info(landed: str) -> str:
+    """The landed address with the owner's client_info in place of the one
+    the provider put there."""
+    owner_info = base64.urlsafe_b64encode(
+        json.dumps({"uid": OWNER_OID, "utid": TENANT}).encode()).decode().rstrip("=")
+    return re.sub(r"client_info=[^&]+", f"client_info={owner_info}", landed)
+
+
+def test_the_owners_client_info_in_the_address_does_not_pass_another_account(gated):
+    """The account is the token answer's own, never the address's: a
+    sign-in as someone else with the owner's client_info pasted in is
+    refused at the gate."""
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = _with_owner_client_info(gated["gate_fake"].authorize(_link(out["text"]), OTHER, OTHER_OID))
+    res = O.finish(landed)
+    assert res["status"] == "error" and f"You signed in as {OTHER}" in res["text"]
+    assert gated["cache"].read_bytes() == before
+
+
+def test_the_owners_client_info_in_the_address_does_not_pass_another_account_owner_side(ms):
+    before = ms["cache"].read_bytes()
+    out = _tap()
+    landed = _with_owner_client_info(ms["fake"].authorize(_link(out["text"]), OTHER, OTHER_OID))
+    res = O.finish(landed)
+    assert res["status"] == "error" and f"You signed in as {OTHER}" in res["text"]
+    assert ms["cache"].read_bytes() == before
+
+
+def test_the_marker_override_is_the_owners_alone_and_fails_closed(ms, tmp_path, monkeypatch):
+    """EA_GRAPH_GATE_MARKER (a test hook) can send an owner process past the
+    gate to the owner's own sign-in. Nothing the resident writes sets it:
+    the bot's units read owner-private env files, the mediator builds its
+    children's environment, and ~/.ea/.env is read through an allowlist
+    that does not name it. And on a gate install the owner's own sign-in
+    has no account to renew (the installer took the owner's token files),
+    so it refuses."""
+    assert "EA_GRAPH_GATE_MARKER" not in owner_trust.DOTENV_SETTING_KEYS
+    assert "EA_GRAPH_GATE_MARKER" not in owner_trust.SECRET_KEYS
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "pointed-elsewhere"))
+    ms["cache"].unlink()                                         # a gate install: no owner token file
+    with pytest.raises(O.Refused) as e:
+        O.check()
+    assert O.FIRST_STEP in e.value.text and ms["fake"].calls == []

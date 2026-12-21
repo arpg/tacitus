@@ -654,10 +654,24 @@ GATE_TREE = Path("/opt/ea-gate")
 GATE_HOME = Path("/var/lib/ea-keys")
 GATE_ENV = Path("/etc/ea-gate/gate.env")
 GATE_LOG = Path("/var/log/ea-gate/gate.log")
-# The gate's own code: a change to one of these in the repo reaches the gate
-# only by the installer's --update, run with sudo.
-GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py",
-              "preprocessor/graph_gate_passkey.py", "preprocessor/graph_gate_signin.py")
+# Every repo module the gate runs: its own, and graph_client with what it
+# imports (the sign-in, the cache, the authority). A change to one of these
+# in the repo reaches the gate only by the installer's --update, run with
+# sudo. tests/test_graph_gate.py derives the list from the gate's imports
+# in a copy of its tree and fails when this one differs.
+GATE_FILES = (
+    "botcore/botcore/__init__.py", "botcore/botcore/chat/__init__.py",
+    "botcore/botcore/chat/base.py", "botcore/botcore/chat/card_text.py",
+    "botcore/botcore/chat/cards.py", "botcore/botcore/chat/files.py",
+    "botcore/botcore/chat/text.py", "botcore/botcore/chat/types.py",
+    "preprocessor/atomic_io.py", "preprocessor/graph_client.py", "preprocessor/graph_gate.py",
+    "preprocessor/graph_gate_client.py", "preprocessor/graph_gate_passkey.py",
+    "preprocessor/graph_gate_policy.py", "preprocessor/graph_gate_signin.py",
+    "preprocessor/house_style.py", "preprocessor/mail_links.py", "preprocessor/owner_trust.py",
+    "preprocessor/packs.py", "preprocessor/plugin_manifest.py", "preprocessor/plugin_registry.py",
+    "preprocessor/published_apps.py", "preprocessor/release_packages.py",
+    "preprocessor/resident_io.py", "preprocessor/retry_policy.py", "preprocessor/role_vocabulary.py",
+)
 GATE_FIX = "sudo bash deploy/enable-graph-gate.sh"
 MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 
