@@ -605,7 +605,24 @@ CRONTAB_ENTRIES="${CRONTAB_ENTRIES}${PLUGIN_ENTRIES}"
 # and leaves every other line of the crontab as it is.
 CRON_BEGIN="# >>> EA System setup.sh (begin: setup.sh replaces everything to the end line)"
 CRON_END="# <<< EA System setup.sh (end)"
-CRONTAB_ENTRIES="${CRON_BEGIN}${CRONTAB_ENTRIES}
+# On a Mac, cron gives each job PATH=/usr/bin:/bin, where python3 is Apple's
+# 3.9, below the floor, so every python3 line and run-agent.sh's Python
+# failed under cron there (the deferred sends among them). The block names
+# the python3 install.sh recorded (else a supported one on this PATH) first.
+# cron hands an assignment to the lines below it only, so the lines before
+# the block keep their own.
+CRON_PATH=""
+if [[ "$(uname -s)" == Darwin ]]; then
+    for _py in "$HOME/.local/share/ea-system/bin/python3" "$(command -v python3 2>/dev/null || true)"; do
+        if [[ -n "$_py" && -x "$_py" ]] && "$_py" -I -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)' 2>/dev/null; then
+            CRON_PATH="PATH=$(dirname "$_py"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            break
+        fi
+    done
+    [[ -n "$CRON_PATH" ]] || echo "WARNING: no python3 3.10 to 3.14 found for the cron lines; run ./install.sh, then this again." >&2
+fi
+CRONTAB_ENTRIES="${CRON_BEGIN}${CRON_PATH:+
+$CRON_PATH}${CRONTAB_ENTRIES}
 ${CRON_END}"
 
 echo "$CRONTAB_ENTRIES"

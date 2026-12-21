@@ -57,10 +57,10 @@ request that closed the gap.
 
 | Feature | Linux | macOS | State | Issue |
 |---|---|---|---|---|
-| The cron lines' Python | `/usr/bin/python3`, the install's | cron's PATH finds Apple's 3.9: every python3 line and run-agent.sh's Python fail (the deferred sends failed every five minutes) | missing | #865 |
-| Scheduled plugins | coreutils `timeout` bounds the run | no `timeout`: every run ends 127 | missing | #866 |
-| Log rotation and the state tidy | the persistence digest's tick | the same Python | proven by hand; under cron with #865 | |
-| Briefings and lanes | `run-agent.sh` from cron | the same; by hand they stop at the Outlook sign-in (no account) | test | #865 |
+| The cron lines' Python | `/usr/bin/python3`, the install's | cron's own PATH finds Apple's 3.9, so setup.sh's block starts with a PATH line naming the python3 `install.sh` recorded; the root step writes it where missing, the doctor checks it | proven: the deferred-send line failed every five minutes, then ran after the root step's plan named the block and setup.sh wrote it | #865, PR #869 |
+| Scheduled plugins | coreutils `timeout` bounds the run | no `timeout`: `scripts/run-bounded.py` stands in, 124 when the time runs out | test: the stand-in bounded `sudo -u ea-bot sleep 30` to its limit on the test Mac; a plugin's model run needs a Claude login | #866, PR #869 |
+| Log rotation and the state tidy | the persistence digest's tick | the same Python | proven (by hand; its cron line with #865 fixed) | |
+| Briefings and lanes | `run-agent.sh` from cron | the same; by hand they stop at the Outlook sign-in (no account) | test | |
 | The sentinel | reads systemd; no install schedules it | the same | missing (an owner tool, Linux only) | |
 
 ## Accounts and features
@@ -76,7 +76,7 @@ request that closed the gap.
 
 ## Counts
 
-Of the 36 rows: 14 proven, 8 test, 3 degraded, 10 missing, 1 not
+Of the 36 rows: 15 proven, 9 test, 3 degraded, 8 missing, 1 not
 applicable.
 
 ## How the test Mac showed it

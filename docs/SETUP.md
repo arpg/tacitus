@@ -1306,6 +1306,15 @@ SHELL=/bin/bash
 PATH=/home/<you>/ea-system/.venv/bin:/usr/local/bin:/usr/bin:/bin
 ```
 
+On a Mac, setup.sh writes such a line itself, first in its block: cron's
+own PATH there is `/usr/bin:/bin`, whose `python3` is Apple's 3.9, so it
+names the python3 `install.sh` recorded
+(`PATH=/Users/<you>/.local/share/ea-system/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`).
+cron hands an assignment to the lines below it only, so your own lines
+above the block keep theirs. The doctor's `crontab: python3 for the jobs`
+check says which python3 the block's jobs get, and the root step writes
+the block again when that line is missing.
+
 ### The deferred-send signing key
 
 A one-time confirmation token lives 30 minutes; a scheduled send may fire

@@ -228,7 +228,13 @@ mac_done(){
       mac_bot_exists && mac_label ea-mail-mediator >/dev/null \
         && [ ! -e "$EA_BOT_HOME/.ea/auth/mediation-disabled" ] \
         && as_bot "$BOT_PY" -I -c "$MEDIATION_PROBE" "$EA_BOT_HOME/.ea/config/ea-config.json" 2>/dev/null ;;
-    cron) crontab -l -u "$REAL_USER" 2>/dev/null | grep -v '^[[:space:]]*#' | grep -qF "$LIVE/" ;;
+    # Lines pointed at $LIVE, and the PATH line setup.sh writes first in its
+    # block: cron's own PATH finds Apple's python3 3.9, which runs none of
+    # them, so a crontab from before that line is installed again.
+    cron) crontab -l -u "$REAL_USER" 2>/dev/null | awk -v live="$LIVE/" '
+            /^# >>> EA System setup.sh/ { getline nxt; if (nxt ~ /^PATH=/) path = 1 }
+            !/^[[:space:]]*#/ && index($0, live) { jobs = 1 }
+            END { exit !(jobs && path) }' ;;
   esac
 }
 mac_run(){
