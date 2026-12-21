@@ -83,7 +83,8 @@ def _host(tmp_path, chat=None):
         f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} python3 {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
         f'mkdir -p {live} && touch {live}/.deployed-commit\n'
-        f'touch {launchd}/org.ea-system.ea-mail-mediator.plist {launchd}/org.ea-system.ea-chat-bot.plist\n')
+        f'echo "<string>--sandbox</string>" > {launchd}/org.ea-system.ea-mail-mediator.plist\n'
+        f'touch {launchd}/org.ea-system.ea-chat-bot.plist\n')
     _sh(code / "deploy" / "enable-mail-mediation.sh",
         f'echo "enable-mail-mediation $*" >> {log}\n'
         f'python3 -c \'import json, sys; p = sys.argv[1]; d = json.load(open(p)); '

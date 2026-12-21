@@ -170,10 +170,33 @@ def _sbpl(paths: list[str], brew_prefixes: tuple[str, ...] = BREW_PREFIXES) -> s
             "(deny network*)\n")
 
 
-def command(max_pages: int) -> list[str]:
-    """The child's command line."""
-    argv = [sys.executable or "/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve()), CHILD_FLAG,
-            str(max(1, int(max_pages)))]
+# macOS: inside the mail mediator's sandbox (deploy/macos/mediator-sandbox.sh)
+# no process may apply a sandbox of its own, so sandbox-exec cannot start the
+# child there. The root-owned wrapper install-services.sh writes starts it
+# instead, under this same profile (written beside it): the owner runs it
+# through sudo, the one program the mediator's sandbox starts outside itself,
+# and it takes a page count or --confined and nothing else.
+PDF_READ_WRAPPER = "/usr/local/libexec/ea-pdf-read"
+# The folders of the live tree's releases (scripts/update.py), which the
+# wrapper's profile reads beside the Python folders, so a release swap keeps
+# the child's own code readable.
+LIVE_DIRS = ("/opt/ea-system", "/opt/ea-system.releases")
+
+
+def _wrapped() -> bool:
+    """Whether this process starts the child through PDF_READ_WRAPPER: on
+    macOS, inside a sandbox, with the wrapper installed."""
+    return sys.platform == "darwin" and os.path.exists(PDF_READ_WRAPPER) and _sandboxed_darwin()
+
+
+def command(max_pages: int, confined: bool = False) -> list[str]:
+    """The child's command line (with `confined`, the level probe's)."""
+    last = ["--confined"] if confined else [CHILD_FLAG, str(max(1, int(max_pages)))]
+    if _wrapped():
+        import pwd
+        me = pwd.getpwuid(os.geteuid()).pw_name
+        return ["/usr/bin/sudo", "-n", "-u", me, PDF_READ_WRAPPER, last[-1]]
+    argv = [sys.executable or "/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve())] + last
     if sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC):
         return [SANDBOX_EXEC, "-p", _sbpl(_python_dirs())] + argv
     return argv
@@ -200,7 +223,7 @@ def _probe() -> str:
     which confines itself, answers its confinement word and reads no PDF.
     ProbeError when it gives no clean answer."""
     try:
-        r = subprocess.run(command(1)[:-2] + ["--confined"], capture_output=True, timeout=PROBE_TIMEOUT_S,
+        r = subprocess.run(command(1, confined=True), capture_output=True, timeout=PROBE_TIMEOUT_S,
                            cwd="/", env=dict(ENV), close_fds=True, start_new_session=True)
     except subprocess.TimeoutExpired:
         raise ProbeError(f"the sandbox check ran past {PROBE_TIMEOUT_S} s") from None
@@ -652,6 +675,10 @@ def main(argv: list[str]) -> int:
     if argv == ["--confined"]:
         sys.path.insert(0, str(HERE))
         print(confine())
+        return 0
+    if argv == ["--profile"]:
+        # The profile of PDF_READ_WRAPPER (macOS), for this interpreter and tree.
+        print(_sbpl(_python_dirs() + [d for d in LIVE_DIRS if os.path.isdir(d)]), end="")
         return 0
     print("\n".join(ln.strip() for ln in __doc__.strip().splitlines()[-2:]), file=sys.stderr)
     return 2

@@ -1944,8 +1944,33 @@ def check_launchd_hardening():
                 bad.append(f)
         if bad:
             warn(f"hardening: {label}", f"loads env files ea-bot could rewrite: {', '.join(bad)}", fix)
-        else:
+            continue
+        if "mediator" not in label:
             ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env")
+            continue
+        sandbox = _launchd_sandbox(args)
+        if sandbox.startswith("/"):
+            ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env, "
+                                      f"its writes confined by the sandbox {sandbox}")
+        else:
+            warn(f"hardening: {label}", sandbox, fix)
+
+
+def _launchd_sandbox(args: list) -> str:
+    """The mail mediator's sandbox profile from its launcher arguments
+    (deploy/macos/mediator-sandbox.sh): its path when it is a regular file
+    root owns and no one else may write, else what is wrong."""
+    if "--sandbox" not in args[:-1]:
+        return ("runs with no sandbox: a fault in the mediator, or in a tool it runs, can write "
+                "wherever you can (deploy/macos/mediator-sandbox.sh confines it)")
+    profile = args[args.index("--sandbox") + 1]
+    try:
+        st = os.lstat(profile)
+    except OSError:
+        return f"its sandbox profile {profile} is missing, so the mediator does not start"
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        return f"its sandbox profile {profile} is not root's alone, so the mediator does not start"
+    return profile
 
 
 def check_services():

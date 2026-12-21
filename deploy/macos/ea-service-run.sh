@@ -6,7 +6,7 @@
 # /usr/local/libexec/ea-service-run.sh by deploy/macos/install-services.sh.
 # It loads the owner-private environment files, then execs the service.
 #
-#   ea-service-run.sh [--env FILE]... -- PROGRAM [ARG]...
+#   ea-service-run.sh [--env FILE]... [--sandbox PROFILE] -- PROGRAM [ARG]...
 #
 # Each --env file is read as KEY=VALUE lines, the subset systemd accepts:
 # blank lines and '#'/';' comments skipped, one pair of matching outer quotes
@@ -14,12 +14,22 @@
 # `EnvironmentFile=-` does. A present file must be a regular file owned by
 # this process's user and writable by no one else, in a directory that is
 # the same; otherwise the service does not start. ea-bot can write neither.
+#
+# --sandbox runs the program under /usr/bin/sandbox-exec with PROFILE, the
+# macOS stand-in for the systemd sandbox lines (deploy/macos/mediator-sandbox.sh
+# writes the mail mediator's). The profile must be a regular file root owns
+# and no one else may write, in a directory that is the same; a missing or
+# loose profile stops the service rather than run it unconfined.
 set -euo pipefail
 
 die() { echo "ea-service-run: $*" >&2; exit 78; }   # 78: EX_CONFIG
 
 owner_only() {   # $1: path; true when owned by us and not group/world-writable
     [ -O "$1" ] && [ ! -L "$1" ] && [ $(( 0$(stat -f %Lp "$1") & 022 )) -eq 0 ]
+}
+
+root_only() {    # $1: path; true when owned by root and not group/world-writable
+    [ ! -L "$1" ] && [ "$(stat -f %u "$1")" = 0 ] && [ $(( 0$(stat -f %Lp "$1") & 022 )) -eq 0 ]
 }
 
 load_env() {
@@ -48,12 +58,20 @@ load_env() {
     done < "$f"
 }
 
+SANDBOX=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --env) [ $# -ge 2 ] || die "--env needs a file"; load_env "$2"; shift 2 ;;
+        --sandbox) [ $# -ge 2 ] || die "--sandbox needs a profile"; SANDBOX="$2"; shift 2 ;;
         --) shift; break ;;
         *) die "unexpected argument: $1" ;;
     esac
 done
 [ $# -gt 0 ] || die "no program given"
+if [ -n "$SANDBOX" ]; then
+    [ -f "$SANDBOX" ] || die "the sandbox profile $SANDBOX is missing; re-run deploy/macos/install-services.sh"
+    root_only "$SANDBOX" && root_only "$(dirname "$SANDBOX")" \
+        || die "the sandbox profile $SANDBOX and its folder must be root's and writable by no one else"
+    exec /usr/bin/sandbox-exec -f "$SANDBOX" "$@"
+fi
 exec "$@"
