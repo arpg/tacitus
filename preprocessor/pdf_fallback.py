@@ -48,6 +48,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 TIMEOUT_S = 60
@@ -264,14 +265,42 @@ def _stop(p) -> None:
             continue
 
 
+def _wait(p, timeout: float, watch, every: float) -> str:
+    """Wait for the child up to `timeout`: '' when it ended, "timeout"
+    when the time ran out. With `watch`, ask it every `every` seconds
+    while the child runs; a non-empty answer ends the wait and is the
+    problem."""
+    if watch is None:
+        try:
+            p.wait(timeout=timeout)
+            return ""
+        except subprocess.TimeoutExpired:
+            return "timeout"
+    deadline = time.monotonic() + timeout
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return "timeout"
+        try:
+            p.wait(timeout=min(every, left))
+            return ""
+        except subprocess.TimeoutExpired:
+            pass
+        why = watch(p.pid)
+        if why:
+            return str(why)
+
+
 def run_capped(cmd: list[str], *, input: bytes, timeout: float, cap: int, env: dict,
                cwd: str = "/", close_fds: bool = True, start_new_session: bool = True,
-               err_cap: int = MAX_ERR_BYTES):
+               err_cap: int = MAX_ERR_BYTES, watch=None, watch_every: float = 0.1):
     """Run `cmd` with `input` on its stdin and pipes only. Its stdout is
     taken up to `cap` bytes: one byte more ends the child (`problem`
     "flood"), as does the end of `timeout` ("timeout"); stderr is kept up
-    to `err_cap`. Returns returncode, stdout, stderr and problem ('' for a
-    clean run, "start: <kind>" for a child that did not start)."""
+    to `err_cap`. `watch`, when given, is asked with the child's pid every
+    `watch_every` seconds while it runs; a non-empty answer ends the child
+    and is the problem. Returns returncode, stdout, stderr and problem (''
+    for a clean run, "start: <kind>" for a child that did not start)."""
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, cwd=cwd, env=env, close_fds=close_fds,
@@ -312,11 +341,8 @@ def run_capped(cmd: list[str], *, input: bytes, timeout: float, cap: int, env: d
                threading.Thread(target=take, args=(p.stderr, err, err_cap, False), daemon=True)]
     for t in threads:
         t.start()
-    problem = ""
-    try:
-        p.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        problem = "timeout"
+    problem = _wait(p, timeout, watch, watch_every)
+    if problem:
         _stop(p)
     for t in threads:
         t.join(timeout=5)

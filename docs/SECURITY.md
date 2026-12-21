@@ -1042,6 +1042,15 @@ what the platform gives any user, with no install step:
 | Writes | nothing | nothing |
 | Network | no socket at all (seccomp), so neither TCP nor the mail gate's Unix socket | none |
 | Other processes | no ptrace; no signal outside its domain (Landlock 6 and later) | signals to itself only |
+| Memory | the kernel's address-space limit | the owner's watch, below |
+
+macOS refuses the memory limit (`setrlimit` of `RLIMIT_AS` and of
+`RLIMIT_DATA` both fail there), so the owner holds it: every 100 ms it
+adds up the memory of the child's process group (each process's resident
+size or physical footprint, whichever is larger, read with libproc), and
+past 1 GB it ends the group and the read fails ("the PDF reader went past
+its memory bound"). The bound is at most one interval late. `--check`
+names it `rss-watch`. The CPU time limit holds on both.
 
 The owner takes back only a clean frame from a child that says it is
 fully confined: the status, the text's length, how it was confined, then
