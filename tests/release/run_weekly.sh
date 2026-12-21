@@ -13,6 +13,10 @@
 # Usage:
 #   tests/release/run_weekly.sh            # cron: skip when unchanged
 #   tests/release/run_weekly.sh --force    # run regardless
+#   tests/release/run_weekly.sh --if-limited   # hourly cron: run again only when
+#                                              # the last run met a usage limit
+#                                              # and that limit has reset; it
+#                                              # says nothing otherwise
 #
 set -uo pipefail
 
@@ -31,8 +35,14 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 # off.
 ENABLED=$(python3 "$REPO_ROOT/tests/evals/eval_gates.py" enabled release || echo "False")
 if [[ "$ENABLED" != "True" ]]; then
-    log "Release tests disabled (release_tests_enabled in the owner's evals.json, or an unreadable gate). Skipping."
+    [[ "${1:-}" == "--if-limited" ]] || log "Release tests disabled (release_tests_enabled in the owner's evals.json, or an unreadable gate). Skipping."
     exit 0
+fi
+
+# The hourly retry of a run a usage limit stopped: nothing to do (and nothing
+# logged) until that run's limit has reset; then one run, as the retry.
+if [[ "${1:-}" == "--if-limited" ]]; then
+    python3 "$SCRIPT_DIR/run_release.py" --retry-due || exit 0
 fi
 
 # The bot's Claude default, so the suite tests the model the chat lanes run on.
@@ -42,7 +52,9 @@ if [[ -z "${EA_MODEL:-}" && -f "$PRIVATE_DIR/bot.env" ]]; then
 fi
 
 ARGS=(--alert)
-if [[ "${1:-}" != "--force" ]]; then
+if [[ "${1:-}" == "--if-limited" ]]; then
+    ARGS+=(--retry)
+elif [[ "${1:-}" != "--force" ]]; then
     ARGS+=(--skip-if-unchanged)
 fi
 
@@ -98,7 +110,7 @@ case $RC in
            log "Release tests: run_release.py exited 1 with no verdict (not recorded)."
        fi ;;
     2) log "Release tests: harness failure (not a regression; alert sent)." ;;
-    3) log "Release tests: skipped." ;;
+    3) [[ "${1:-}" == "--if-limited" ]] || log "Release tests: skipped." ;;
     4) log "Release tests: could not run, a Claude usage or rate limit stopped them (not recorded; the next run tries again)." ;;
     *) log "Release tests: run_release.py exited $RC." ;;
 esac

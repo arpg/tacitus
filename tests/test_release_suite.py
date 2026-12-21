@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -645,3 +646,67 @@ def test_a_limit_stops_the_run_lists_the_rest_and_posts_one_quiet_line(harness, 
     assert kind == "could-not-run" and ":rotating_light:" not in text and "could not run" in text
     # a limited run is never a baseline
     assert rr.pick_baseline([run], run_id="other") is None
+
+
+def _limited_run(**kw):
+    return {"run_id": "v-1", "verdict": "limited", "partial": False,
+            "run_at": "2026-01-10T23:00:00", "limit": {"resets_at": None, "resets": "2am (Zone/Made)"}, **kw}
+
+
+def test_a_limited_run_is_due_again_only_after_its_limit_has_reset():
+    import datetime as dt
+    ran = dt.datetime(2026, 1, 10, 23, 0).timestamp()
+    run = _limited_run()
+    assert rr.retry_due([], ran + 99999) is False
+    assert rr.retry_due([{**run, "verdict": "green"}], ran + 99999) is False
+    # only words for the reset: RETRY_AFTER_S after the run
+    assert rr.retry_due([run], ran + rr.RETRY_AFTER_S - 60) is False
+    assert rr.retry_due([run], ran + rr.RETRY_AFTER_S + 60) is True
+    # an epoch reset rules, early or late
+    soon = _limited_run(limit={"resets_at": ran + 600})
+    assert rr.retry_due([soon], ran + 300) is False and rr.retry_due([soon], ran + 700) is True
+    # a partial run, or any later run, ends the wait
+    assert rr.retry_due([{**run, "partial": True}], ran + 99999) is False
+    assert rr.retry_due([run, {**run, "verdict": "red"}], ran + 99999) is False
+
+
+def test_the_retry_check_says_nothing_and_a_second_limit_posts_no_line(harness, capsys, monkeypatch):
+    tmp, calls = harness
+    store = tmp / "release-tests"
+    store.mkdir(mode=0o700, exist_ok=True)
+    (store / "runs.jsonl").write_text(json.dumps(_limited_run(limit={"resets_at": time.time() - 60})) + "\n")
+    assert rr.main(["--retry-due"]) == rr.EXIT_GREEN
+    (store / "runs.jsonl").write_text(json.dumps(_limited_run(limit={"resets_at": time.time() + 3600})) + "\n")
+    assert rr.main(["--retry-due"]) == rr.EXIT_SKIPPED and capsys.readouterr().out == ""
+    assert rr.main(["--retry", "--lane", "drafting", "--alert"]) == rr.EXIT_SKIPPED and calls == []
+    # the limit has reset: the retry runs, meets a limit again and posts nothing
+    (store / "runs.jsonl").write_text(json.dumps(_limited_run(limit={"resets_at": time.time() - 60})) + "\n")
+    lim = {"kind": "usage", "window": "seven_day", "resets_at": None, "resets": "2am (Zone/Made)", "how": "line"}
+
+    def limited(case, owner, model, writer=None, claude=None, judge=None):
+        calls.append(case["id"])
+        return _res("drafting", case["id"], case["category"], 0.0, False, "judge: claude stopped at a limit") \
+            | {"checks": [], "duration_s": 0.5, "limit": lim}
+
+    monkeypatch.setattr(rr, "run_drafting_case", limited)
+    posted = []
+    monkeypatch.setattr(rr, "_alert", lambda text, kind="release-tests": posted.append((kind, text)))
+    assert rr.main(["--retry", "--lane", "drafting", "--tag", "vretry", "--alert"]) == rr.EXIT_LIMITED
+    assert len(calls) == 1 and posted == []
+    last = [json.loads(line) for line in (store / "runs.jsonl").read_text().splitlines()][-1]
+    assert last["verdict"] == "limited" and last["run_id"].startswith("vretry")
+
+
+def test_a_run_that_meets_the_stores_lock_stops_at_once(tmp_path):
+    first = rr.hold_store(tmp_path / "store")
+    assert first is not None and rr.hold_store(tmp_path / "store") is None
+    first.close()
+    again = rr.hold_store(tmp_path / "store")
+    assert again is not None
+    again.close()
+
+
+def test_the_weekly_script_runs_the_retry_quietly_and_never_skips_it_as_unchanged():
+    weekly = (REPO / "tests" / "release" / "run_weekly.sh").read_text()
+    assert 'run_release.py" --retry-due || exit 0' in weekly and "ARGS+=(--retry)" in weekly
+    assert weekly.index("--retry-due") < weekly.index("Release tests starting")
