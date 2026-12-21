@@ -13,7 +13,7 @@ from such a release and:
     user or to root, no one else can write them, and neither of the last
     two is a link;
   - the record names this interpreter: its cache tag (cpython-312), its
-    platform and its machine.
+    platform, its machine and its environment (sys.prefix).
 
 Otherwise it changes nothing. A checkout, the resident's copy and a tree
 the post-commit hook deploys have no `.packages`. Each process takes the
@@ -41,9 +41,13 @@ ACTIVE = ""
 
 def interpreter() -> dict:
     """The values the record must hold (scripts/pinned_packages.py
-    interpreter())."""
+    interpreter()): the Python version, platform and machine the files
+    suit, and the environment (sys.prefix) the updater checked the
+    requirements against. A process on another environment, such as a
+    cron job on the system Python while the services run on a venv, does
+    not take the folder: what it lacks is not what the updater installed."""
     return {"python": sys.implementation.cache_tag, "platform": sys.platform,
-            "machine": os.uname().machine}
+            "machine": os.uname().machine, "prefix": os.path.realpath(sys.prefix)}
 
 
 def _owned(st: os.stat_result) -> bool:

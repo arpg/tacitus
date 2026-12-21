@@ -47,18 +47,23 @@ def _record_hash(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
-def make_wheel(dest: Path, name: str, version: str, body: str = "", module: str = "") -> Path:
+def make_wheel(dest: Path, name: str, version: str, body: str = "", module: str = "",
+               requires=(), tag: str = "py3-none-any", files: dict | None = None) -> Path:
     """A pure-Python wheel of `name` at `version`, its module `module`
-    holding `body`."""
+    holding `body`, declaring `requires` (Requires-Dist lines), its WHEEL
+    file giving `tag`; `files` replaces the module with other files."""
     dist = name.replace("-", "_")
     module = module or dist
     info = f"{dist}-{version}.dist-info"
-    files = {
-        f"{module}/__init__.py": (body or f"VERSION = {version!r}\n").encode(),
-        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n".encode(),
-        f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: made-up\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    meta = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n" + \
+        "".join(f"Requires-Dist: {r}\n" for r in requires)
+    files = {p: d.encode() for p, d in files.items()} if files is not None else \
+        {f"{module}/__init__.py": (body or f"VERSION = {version!r}\n").encode()}
+    files.update({
+        f"{info}/METADATA": meta.encode(),
+        f"{info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: made-up\nRoot-Is-Purelib: true\nTag: {tag}\n".encode(),
         f"{info}/top_level.txt": f"{module}\n".encode(),
-    }
+    })
     record = "".join(f"{p},{_record_hash(d)},{len(d)}\n" for p, d in files.items()) + f"{info}/RECORD,,\n"
     files[f"{info}/RECORD"] = record.encode()
     dest.mkdir(parents=True, exist_ok=True)
@@ -156,52 +161,57 @@ def test_a_name_twice_or_a_dangling_continuation_refuses_the_list():
         pp.parse("made-up-client==1.0 \\\n# a comment\n    --hash=sha256:" + H + "\n")
 
 
-def test_the_plan_needs_every_missing_package_covered_and_adds_what_the_list_holds():
-    entries = pp.parse(entry("made-up-client", "1.2.3", H) + entry("made-up-dep", "0.4.0", H)
-                       + entry("made-up-old", "2.0", H) + entry("made-up-mac", "1.0", H, marker="sys_platform == 'darwin'"))
-    have = {"made-up-old": "2.1", "made-up-dep": "0.3"}
+def _have(have: dict):
     import importlib.metadata as md
 
     def version(name):
         if name not in have:
             raise md.PackageNotFoundError(name)
         return have[name]
+    return version
+
+
+def test_the_plan_takes_only_the_missing_packages_and_needs_each_covered():
+    entries = pp.parse(entry("made-up-client", "1.2.3", H) + entry("made-up-dep", "0.4.0", H)
+                       + entry("made-up-mac", "1.0", H, marker="sys_platform == 'darwin'"))
     env = {"sys_platform": "linux"}
-    todo, uncovered = pp.plan(entries, [("made-up-client", "1.2", "")], version, env)
-    # the missing one, and the dependency the install holds older; never a
-    # newer one the install has, nor an entry for another platform
-    assert [e.label for e in todo] == ["made-up-client==1.2.3", "made-up-dep==0.4.0"] and uncovered == []
-    todo, uncovered = pp.plan(entries, [("made-up-client", "1.3", ""), ("made-up-other", "", "")], version, env)
+    todo, uncovered = pp.plan(entries, [("made-up-client", "1.2", "")], _have({}), env)
+    # only what the check names: a dependency comes in only when a wheel
+    # declares it (install), never because the list holds it
+    assert [e.label for e in todo] == ["made-up-client==1.2.3"] and uncovered == []
+    todo, uncovered = pp.plan(entries, [("made-up-client", "1.3", ""), ("made-up-other", "", "")],
+                              _have({}), env)
     assert todo == [] and uncovered == ["made-up-client (the pinned list has 1.2.3, below 1.3)",
                                         "made-up-other (not in the pinned list)"]
-    todo, uncovered = pp.plan(entries, [("made-up-mac", "", "")], version, env)
+    todo, uncovered = pp.plan(entries, [("made-up-mac", "", "")], _have({}), env)
     assert todo == [] and uncovered == ["made-up-mac (not in the pinned list)"]
 
 
-def test_pip_resolves_nothing_builds_nothing_and_reads_no_configuration():
-    down = pp.pip_download_words("/x/python3", "https://pypi.org/simple/", "/w/dl", "/w/req.txt", "/w/c")
-    inst = pp.pip_install_words("/x/python3", "/t/.packages", ["/w/dl/a.whl"])
-    for words in (down, inst):
-        assert words[:4] == ["/x/python3", "-E", "-m", "pip"]
-        for flag in ("--isolated", "--no-deps", "--only-binary=:all:", "--no-input"):
-            assert flag in words
-        for never in ("--user", "--break-system-packages", "--pre", "--extra-index-url", "--trusted-host",
-                      "-e", "--editable", "--upgrade-strategy"):
-            assert never not in words
-    assert "--require-hashes" in down and down[down.index("--index-url") + 1] == "https://pypi.org/simple/"
-    assert "--no-index" in inst and inst[inst.index("--target") + 1] == "/t/.packages"
-    env = pp.child_env({"HOME": "/h", "PATH": "/bin", "PIP_INDEX_URL": "https://evil.invalid/",
-                        "PYTHONPATH": "/evil", "PIP_CONFIG_FILE": "/evil.conf", "HTTPS_PROXY": "http://p:3128"})
-    assert env == {"HOME": "/h", "PATH": "/bin", "HTTPS_PROXY": "http://p:3128", "PIP_CONFIG_FILE": os.devnull}
-    assert pp.index_ok("https://pypi.org/simple/") and pp.index_ok("file:///srv/mirror/simple/")
-    assert not pp.index_ok("http://pypi.org/simple/") and not pp.index_ok("git+https://x.invalid/y")
+def test_ranges_and_the_markers_a_wheel_declares():
+    assert pp.spec_ok("2.5", ">=2,<4") and not pp.spec_ok("4.0", ">=2,<4") and not pp.spec_ok("1.9", ">=2")
+    assert pp.spec_ok("5.29.3", "<6.0.0.dev0,>=3.19.5,!=4.21.0") and not pp.spec_ok("6.0.0", "<6.0.0.dev0")
+    assert not pp.spec_ok("4.21.0", "!=4.21.0") and pp.spec_ok("1.4.7", "~=1.4.2") and not pp.spec_ok("1.5", "~=1.4.2")
+    assert pp.spec_ok("2.3.1", "==2.*") and not pp.spec_ok("3.0", "==2.*") and pp.spec_ok("9", "(>=1)")
+    assert pp.spec_ok("1.0", "") and pp.spec_ok("1.0", ">=weird")
+    assert pp.requirement('made-up-dep (<2,>=0.4) ; python_version >= "3.8"') == \
+        ("made-up-dep", "(<2,>=0.4)", 'python_version >= "3.8"')
+    assert pp.requirement("made-up-dep[fast]>=1") == ("made-up-dep", ">=1", "")
+    assert pp.requirement("made-up-dep @ https://example.invalid/x.whl") == ("made-up-dep", "", "")
+    env = dict(pp.environment(), sys_platform="linux", python_version="3.12", platform_system="Linux")
+    t = pp.dist_marker_true
+    assert not t('extra == "socks"', env) and t('python_version >= "3.8"', env)
+    assert not t('sys_platform == "win32" or platform_system == "Windows"', env)
+    assert t('(python_version < "3.11" or sys_platform == "linux") and extra != "x"', env)
+    assert not t('python_version < "3.11" and (sys_platform == "linux")', env)
+    assert t('"linux" in sys_platform', env) and not t('"win" in sys_platform', env)
+    assert t("a marker ((( this cannot read", env), "an unreadable marker keeps the dependency"
 
 
-def _fake_pip(index_dir: Path, *, install_ok=True, drop: str = ""):
+def _fake_pip(index_dir: Path, *, install_ok=True, drop: str = "", plant: dict | None = None):
     """A stand-in for pip that checks no hash: download copies the named
     files from the index folder, install unpacks the wheels (leaving out
-    `drop`). It lets a test hand the updater's own checks a file pip
-    would have refused, or a target pip left half written."""
+    `drop`, adding `plant`). It lets a test hand the updater's own checks
+    a file pip would have refused, or a target pip left half written."""
     calls = []
 
     def run(argv, **kw):
@@ -223,10 +233,21 @@ def _fake_pip(index_dir: Path, *, install_ok=True, drop: str = ""):
                     if drop and n.endswith(drop):
                         continue
                     z.extract(n, target)
+        for rel, text in (plant or {}).items():
+            (target / rel).parent.mkdir(parents=True, exist_ok=True)
+            (target / rel).write_bytes(text.encode())
         return subprocess.CompletedProcess(argv, 0 if install_ok else 1, "", "" if install_ok else
                                            "ERROR: made-up failure half way")
     run.calls = calls
     return run
+
+
+def _install(entries, needed, target, work, run, **kw):
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    return pp.install(entries, needed, target, work, index="file:///unused/", run=run,
+                      version=kw.pop("version", _have({})), owners=kw.pop("owners", {}), **kw)
 
 
 def test_the_updater_checks_each_file_and_the_target_itself(tmp_path):
@@ -234,29 +255,27 @@ def test_the_updater_checks_each_file_and_the_target_itself(tmp_path):
     index_dir = tmp_path / "idx"
     make_index(index_dir, [good])
     work = tmp_path / "work"
-    work.mkdir()
     # a file whose hash the list does not name: refused before any install
     wrong = pp.parse(entry("made-up-client", "1.2.3", H))
     run = _fake_pip(index_dir)
-    with pytest.raises(pp.InstallError, match="is not one the pinned list names"):
-        pp.install(wrong, tmp_path / "t1", work, index="file:///unused/", run=run)
+    with pytest.raises(pp.InstallError, match="is not one the pinned list names") as e:
+        _install(wrong, wrong, tmp_path / "t1", work, run)
+    assert e.value.code == "hash" and e.value.final
     assert [c[4] for c in run.calls] == ["download"] and not (tmp_path / "t1").exists()
     # a half-written target: a file its RECORD names is not there
     right = pp.parse(entry("made-up-client", "1.2.3", sha(good)))
-    shutil.rmtree(work)
-    work.mkdir()
     with pytest.raises(pp.InstallError, match="missing"):
-        pp.install(right, tmp_path / "t2", work, index="file:///unused/",
-                   run=_fake_pip(index_dir, drop="__init__.py"))
-    # pip's own failure half way
-    shutil.rmtree(work)
-    work.mkdir()
-    with pytest.raises(pp.InstallError, match="pip install failed: ERROR: made-up failure"):
-        pp.install(right, tmp_path / "t3", work, index="file:///unused/", run=_fake_pip(index_dir, install_ok=False))
+        _install(right, right, tmp_path / "t2", work, _fake_pip(index_dir, drop="__init__.py"))
+    # pip's own failure half way: a reason code, and worth another try later
+    with pytest.raises(pp.InstallError, match="pip install failed: ERROR: made-up failure") as e:
+        _install(right, right, tmp_path / "t3", work, _fake_pip(index_dir, install_ok=False))
+    assert e.value.code == "install" and not e.value.final
+    # bytecode pip never writes, at the top or in __pycache__: refused, not skipped
+    for rel in ("planted.pyc", "made_up_client/__pycache__/x.cpython-312.pyc"):
+        with pytest.raises(pp.InstallError, match="in no RECORD"):
+            _install(right, right, tmp_path / f"t-{len(rel)}", work, _fake_pip(index_dir, plant={rel: "x"}))
     # a file in the target that no RECORD names, and one that differs
-    shutil.rmtree(work)
-    work.mkdir()
-    rows = pp.install(right, tmp_path / "t4", work, index="file:///unused/", run=_fake_pip(index_dir))
+    rows = _install(right, right, tmp_path / "t4", work, _fake_pip(index_dir))
     assert rows == [{"name": "made-up-client", "version": "1.2.3", "sha256": sha(good)}]
     (tmp_path / "t4" / "planted.py").write_text("x = 1\n")
     with pytest.raises(pp.InstallError, match="in no RECORD"):
@@ -267,19 +286,121 @@ def test_the_updater_checks_each_file_and_the_target_itself(tmp_path):
         pp.verify_target(tmp_path / "t4", right)
 
 
-def test_a_downloaded_file_not_on_the_list_is_refused(tmp_path):
-    a = make_wheel(tmp_path / "w", "made-up-client", "1.2.3")
-    b = make_wheel(tmp_path / "w", "made-up-extra", "9.9")
+def test_only_what_this_machine_needs_is_fetched(tmp_path):
+    """The client declares a dependency the interpreter lacks, one it holds
+    in range, one for another platform and one behind an extra; the list
+    also names a package nothing needs here, with no wheel in the index.
+    Only the client and the missing dependency are fetched and installed."""
+    client = make_wheel(tmp_path / "w", "made-up-client", "1.2.3", requires=[
+        "made-up-dep>=0.4", "made-up-held>=1.0", 'made-up-win>=1 ; sys_platform == "win32"',
+        'made-up-socks>=1 ; extra == "socks"'])
+    dep = make_wheel(tmp_path / "w", "made-up-dep", "0.4.0")
+    index_dir = tmp_path / "idx"
+    make_index(index_dir, [client, dep])
+    entries = pp.parse(entry("made-up-client", "1.2.3", sha(client)) + entry("made-up-dep", "0.4.0", sha(dep))
+                       + entry("made-up-nowheel", "1.0", H) + entry("made-up-held", "1.5", H))
+    run = _fake_pip(index_dir)
+    rows = _install(entries, entries[:1], tmp_path / "t", tmp_path / "work", run,
+                    version=_have({"made-up-held": "1.2"}))
+    assert [r["name"] for r in rows] == ["made-up-client", "made-up-dep"]
+    downloads = [Path(c[c.index("-r") + 1]).read_text().split("==")[0] for c in run.calls if c[4] == "download"]
+    assert downloads == ["made-up-client", "made-up-dep"], "one round per level, nothing unneeded"
+    # a dependency the list lacks, or holds outside the declared range, stops it
+    for lst in (entries[:1], entries[:1] + [entries[1]._replace(version="0.3.0")]):
+        with pytest.raises(pp.InstallError, match="is not in the pinned list") as e:
+            _install(lst, entries[:1], tmp_path / "t2", tmp_path / "work", _fake_pip(index_dir))
+        assert e.value.code == "not-listed" and e.value.final
+    # an entry with no wheel here stops the install only once it is needed:
+    # with the interpreter's made-up-held below the client's range it is
+    with pytest.raises(pp.InstallError, match="pip downloaded no file of made-up-held") as e:
+        _install(entries, entries[:1], tmp_path / "t3", tmp_path / "work", _fake_pip(index_dir),
+                 version=_have({"made-up-held": "0.9"}))
+    assert e.value.code == "download"
+
+
+def test_a_renamed_wheel_is_refused(tmp_path):
+    """The tags in a wheel's name must be the ones its WHEEL file gives, and
+    its metadata must name the entry: a wheel built for one platform cannot
+    pass as another's by its file name."""
+    real = make_wheel(tmp_path / "w", "made-up-client", "1.2.3", tag="cp312-cp312-made_up_platform")
     dl = tmp_path / "dl"
     dl.mkdir()
-    shutil.copy(a, dl)
-    shutil.copy(b, dl)
-    with pytest.raises(pp.InstallError, match="not in the pinned list"):
-        pp.check_wheels(pp.parse(entry("made-up-client", "1.2.3", sha(a))), dl)
-    (dl / b.name).unlink()
-    (dl / "made_up_client-1.2.3.tar.gz").write_text("sdist")
-    with pytest.raises(pp.InstallError, match="not a wheel"):
-        pp.check_wheels(pp.parse(entry("made-up-client", "1.2.3", sha(a))), dl)
+    shutil.copy(real, dl / "made_up_client-1.2.3-py3-none-any.whl")
+    with pytest.raises(pp.InstallError, match="other tags") as e:
+        pp.check_wheels(pp.parse(entry("made-up-client", "1.2.3", sha(real))), dl)
+    assert e.value.code == "tags"
+    other = make_wheel(tmp_path / "w2", "made-up-other", "1.2.3")
+    shutil.rmtree(dl)
+    dl.mkdir()
+    shutil.copy(other, dl / "made_up_client-1.2.3-py3-none-any.whl")
+    with pytest.raises(pp.InstallError) as e:
+        pp.check_wheels(pp.parse(entry("made-up-client", "1.2.3", sha(other))), dl)
+    assert e.value.code == "metadata"
+
+
+def test_a_wheel_that_would_hide_a_namespace_is_refused(tmp_path):
+    """A regular package goes first on the path and ends the search for its
+    name: a wheel shipping made_up_ns/__init__.py would hide every
+    made_up_ns.* portion another distribution provides (the google/ case).
+    A namespace portion of its own (no __init__.py) merges, and passes."""
+    bad = make_wheel(tmp_path / "w", "made-up-nsclient", "1.0",
+                     files={"made_up_ns/__init__.py": "", "made_up_ns/client/__init__.py": "X = 1\n"})
+    good = make_wheel(tmp_path / "w", "made-up-nsgood", "1.0",
+                      files={"made_up_ns/good/__init__.py": "X = 1\n"})
+    index_dir = tmp_path / "idx"
+    make_index(index_dir, [bad, good])
+    owners = {"made_up_ns": ["made-up-auth", "made-up-api-core"]}
+    lst = pp.parse(entry("made-up-nsclient", "1.0", sha(bad)))
+    with pytest.raises(pp.InstallError, match="made_up_ns .which made-up-api-core, made-up-auth provide") as e:
+        _install(lst, lst, tmp_path / "t", tmp_path / "work", _fake_pip(index_dir), owners=owners)
+    assert e.value.code == "hidden"
+    lst = pp.parse(entry("made-up-nsgood", "1.0", sha(good)))
+    assert _install(lst, lst, tmp_path / "t2", tmp_path / "work", _fake_pip(index_dir), owners=owners)
+    # the same name from the same distribution (a newer copy of it) is no hiding
+    assert pp.hidden(tmp_path / "t2", {"made-up-auth"}, {"made_up_ns": ["made-up-auth"]}) == []
+
+
+def _staged(tmp_path: Path, wheels: list[Path], code: dict | None = None) -> Path:
+    """A release-like tree whose .packages holds `wheels` (unpacked) and a
+    record for this interpreter, with `code` (relative path: text)."""
+    tree = tmp_path / "stage"
+    target = tree / pp.TARGET
+    target.mkdir(parents=True)
+    for w in wheels:
+        with zipfile.ZipFile(w) as z:
+            z.extractall(target)
+    for rel, text in (code or {}).items():
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(text)
+    os.chmod(tree, 0o750)
+    os.chmod(target, 0o755)
+    pp.write_manifest(tree, pp.manifest([], "v0.1.3", ""))
+    return tree
+
+
+def test_the_import_check_imports_each_package_and_each_import_the_code_makes(tmp_path):
+    ok = make_wheel(tmp_path / "w", "made-up-client", "1.2.3", body="VERSION = '1.2.3'\nGOOD = 1\n")
+    broken = make_wheel(tmp_path / "w", "made-up-broken", "1.0", body="import made_up_never_installed\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    hook = REPO / "preprocessor" / "release_packages.py"
+    tree = _staged(tmp_path, [ok], {"preprocessor/uses.py": "from made_up_client import GOOD\n"})
+    assert pp.import_check(tree, hook, work) == ["made_up_client"]
+    assert pp.release_imports(tree, ["made_up_client"]) == [["made_up_client", ["GOOD"]]]
+    # a name the release imports that the installed version lacks
+    (tree / "preprocessor" / "uses.py").write_text("from made_up_client import MISSING\n")
+    with pytest.raises(pp.InstallError, match="made_up_client.MISSING: ModuleNotFoundError") as e:
+        pp.import_check(tree, hook, work)
+    assert e.value.code == "import"
+    # an import inside a try that runs without it is not the release's need
+    (tree / "preprocessor" / "uses.py").write_text(
+        "try:\n    from made_up_client import MISSING\nexcept ImportError:\n    MISSING = None\n")
+    assert pp.import_check(tree, hook, work)
+    # a package that does not import (a dependency it never declared)
+    shutil.rmtree(tmp_path / "stage")
+    tree = _staged(tmp_path, [broken])
+    with pytest.raises(pp.InstallError, match="made_up_broken: ModuleNotFoundError"):
+        pp.import_check(tree, hook, work)
 
 
 @needs_pip
@@ -288,16 +409,37 @@ def test_real_pip_installs_from_a_local_index_and_refuses_a_wrong_hash(tmp_path)
     url = make_index(tmp_path / "idx", [good])
     work = tmp_path / "work"
     work.mkdir()
-    rows = pp.install(pp.parse(entry("made-up-client", "1.2.3", sha(good))), tmp_path / "t", work,
-                      index=url, cache=tmp_path / "cache")
+    lst = pp.parse(entry("made-up-client", "1.2.3", sha(good)))
+    rows = pp.install(lst, lst, tmp_path / "t", work, index=url, cache=tmp_path / "cache", version=_have({}))
     assert rows[0]["sha256"] == sha(good)
     assert (tmp_path / "t" / "made_up_client" / "__init__.py").read_text() == "VERSION = '1.2.3'\n"
     assert not (os.stat(tmp_path / "t").st_mode & 0o022)
     shutil.rmtree(work)
     work.mkdir()
-    with pytest.raises(pp.InstallError, match="pip download failed"):
-        pp.install(pp.parse(entry("made-up-client", "1.2.3", H)), tmp_path / "t2", work, index=url)
+    wrong = pp.parse(entry("made-up-client", "1.2.3", H))
+    with pytest.raises(pp.InstallError, match="pip download failed") as e:
+        pp.install(wrong, wrong, tmp_path / "t2", work, index=url, version=_have({}))
+    assert e.value.final, "pip's own hash refusal is the same next hour"
     assert not (tmp_path / "t2").exists()
+
+
+def test_pip_resolves_nothing_builds_nothing_and_reads_no_configuration():
+    down = pp.pip_download_words("/x/python3", "https://pypi.org/simple/", "/w/dl", "/w/req.txt", "/w/c")
+    inst = pp.pip_install_words("/x/python3", "/t/.packages", ["/w/dl/a.whl"])
+    for words in (down, inst):
+        assert words[:4] == ["/x/python3", "-I", "-m", "pip"]
+        for flag in ("--isolated", "--no-deps", "--only-binary=:all:", "--no-input"):
+            assert flag in words
+        for never in ("--user", "--break-system-packages", "--pre", "--extra-index-url", "--trusted-host",
+                      "-e", "--editable", "--upgrade-strategy"):
+            assert never not in words
+    assert "--require-hashes" in down and down[down.index("--index-url") + 1] == "https://pypi.org/simple/"
+    assert "--no-index" in inst and inst[inst.index("--target") + 1] == "/t/.packages"
+    env = pp.child_env({"HOME": "/h", "PATH": "/bin", "PIP_INDEX_URL": "https://evil.invalid/",
+                        "PYTHONPATH": "/evil", "PIP_CONFIG_FILE": "/evil.conf", "HTTPS_PROXY": "http://p:3128"})
+    assert env == {"HOME": "/h", "PATH": "/bin", "HTTPS_PROXY": "http://p:3128", "PIP_CONFIG_FILE": os.devnull}
+    assert pp.index_ok("https://pypi.org/simple/") and pp.index_ok("file:///srv/mirror/simple/")
+    assert not pp.index_ok("http://pypi.org/simple/") and not pp.index_ok("git+https://x.invalid/y")
 
 
 def test_the_maintainer_line_takes_every_wheel_hash_from_pypi():
@@ -352,11 +494,12 @@ def pkg(install, tmp_path, monkeypatch):
     no made-up package."""
     w1 = make_wheel(tmp_path / "wheels", "made-up-client", "1.2.3")
     w2 = make_wheel(tmp_path / "wheels", "made-up-client", "1.3.0")
+    wd = make_wheel(tmp_path / "wheels", "made-up-client", "1.2.5", requires=["made-up-dep>=0.4"])
     dep = make_wheel(tmp_path / "wheels", "made-up-dep", "0.4.0")
-    url = make_index(tmp_path / "index", [w1, w2, dep])
+    url = make_index(tmp_path / "index", [w1, w2, wd, dep])
     _set_update(install, package_index=url)
     _versions(monkeypatch, {})
-    return dict(install, w1=w1, w2=w2, dep=dep, url=url, index_dir=tmp_path / "index")
+    return dict(install, w1=w1, w2=w2, wd=wd, dep=dep, url=url, index_dir=tmp_path / "index")
 
 
 def _apply(install, host=None, **kw) -> int:
@@ -379,7 +522,10 @@ def _spy_runs(monkeypatch) -> list:
 
 @needs_pip
 def test_a_release_that_needs_a_package_installs_it_from_its_list_into_its_own_folder(pkg, monkeypatch, capsys):
-    pinned = entry("made-up-client", "1.2.3", sha(pkg["w1"])) + entry("made-up-dep", "0.4.0", sha(pkg["dep"]))
+    # the client declares the dependency; the list also names a package
+    # nothing needs here, with no wheel in the index: it is never fetched
+    pinned = (entry("made-up-client", "1.2.5", sha(pkg["wd"])) + entry("made-up-dep", "0.4.0", sha(pkg["dep"]))
+              + entry("made-up-nowheel", "1.0", H))
     _release(pkg, "v0.1.3", "made-up-client>=1.2\n", pinned)
     # the hook ships in the release, so the test can run it from there
     commit(pkg["origin"], "preprocessor/release_packages.py",
@@ -388,7 +534,7 @@ def test_a_release_that_needs_a_package_installs_it_from_its_list_into_its_own_f
     host = FakeHost()
     assert _apply(pkg, host) == 0
     out = capsys.readouterr().out
-    assert "packages: installed made-up-client==1.2.3, made-up-dep==0.4.0" in out
+    assert "packages: installed made-up-client==1.2.5, made-up-dep==0.4.0; each imports" in out
     releases = pkg["opt"] / "ea-system.releases"
     assert os.readlink(releases / "current") == "v0.1.4" and host.restarts == ["ea-chat-bot"]
     live = pkg["live"]
@@ -396,16 +542,17 @@ def test_a_release_that_needs_a_package_installs_it_from_its_list_into_its_own_f
     assert not (releases / "v0.1.1" / ".packages").exists(), "the release before keeps its own folder"
     doc = json.loads((live / ".packages.json").read_text())
     assert doc["release"] == "v0.1.4" and doc["python"] == sys.implementation.cache_tag
+    assert doc["prefix"] == os.path.realpath(sys.prefix) and doc["interpreter"] == sys.executable
     assert [r["name"] for r in doc["installed"]] == ["made-up-client", "made-up-dep"]
     assert doc["list_sha256"] == hashlib.sha256(pinned.encode()).hexdigest()
     st = us.load_status(pkg["paths"].private)
-    assert st["last_apply"]["packages"] == ["made-up-client==1.2.3", "made-up-dep==0.4.0"]
+    assert st["last_apply"]["packages"] == ["made-up-client==1.2.5", "made-up-dep==0.4.0"]
     assert st["packages"]["version"] == "v0.1.4" and "held_back" not in st
     assert not list(pkg["paths"].dir.glob(".pinned-*")), "pip's files are removed"
     # the owner sees it: the doctor, version and the briefing line
     status, detail, _fix = us.doctor_row(live, pkg["priv"], pkg["ea"])
-    assert status == "PASS" and "Python packages from its pinned list: made-up-client 1.2.3, made-up-dep 0.4.0" in detail
-    assert "made-up-client 1.2.3" in us.version_text(live, pkg["priv"], pkg["ea"])
+    assert status == "PASS" and "Python packages from its pinned list: made-up-client 1.2.5, made-up-dep 0.4.0" in detail
+    assert "made-up-client 1.2.5" in us.version_text(live, pkg["priv"], pkg["ea"])
     # the release's own processes take the folder; the services' tree runs it
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import release_packages, made_up_client; "
             "print(release_packages.ACTIVE); print(made_up_client.__file__)")
@@ -413,6 +560,36 @@ def test_a_release_that_needs_a_package_installs_it_from_its_list_into_its_own_f
                        text=True, cwd=str(pkg["tmp"]))
     active, where = r.stdout.split()
     assert active == str(releases / "v0.1.4" / ".packages") and where.startswith(active), r.stderr
+
+
+@needs_pip
+def test_a_process_on_another_environment_takes_no_folder_and_the_doctor_names_its_floors(pkg):
+    """The record names the environment the updater checked and installed
+    for (sys.prefix). A process on another one, such as a cron job on the
+    system Python while the services run on a venv, does not take the
+    folder; the doctor, run there, names the floors it lacks and the one
+    command for it."""
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    for rel in ("preprocessor/release_packages.py", "scripts/install/install_plan.py"):
+        commit(pkg["origin"], rel, (REPO / rel).read_text(), f"add {rel}")
+    sign_tag(pkg["origin"], "v0.1.4", pkg["key"])
+    assert _apply(pkg) == 0
+    live, real = pkg["live"], Path(os.path.realpath(pkg["live"]))
+    spec = importlib.util.spec_from_file_location("rp_here", live / "preprocessor" / "release_packages.py")
+    rp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rp)
+    assert rp.packages_dir(str(real)) == str(real / ".packages")
+    assert us.packages_elsewhere(live) == ""
+    record = live / ".packages.json"
+    doc = json.loads(record.read_text())
+    record.write_text(json.dumps(dict(doc, prefix="/made-up/venv", interpreter="/made-up/venv/bin/python3")))
+    assert rp.packages_dir(str(real)) == "", "the folder is not used"
+    assert us.packages_elsewhere(live) == "/made-up/venv/bin/python3"
+    status, detail, fix = us.doctor_row(live, pkg["priv"], pkg["ea"])
+    assert status == "WARN" and "its Python packages are for /made-up/venv/bin/python3" in detail
+    assert "lacks made-up-client>=1.2 (not installed)" in detail
+    assert fix.startswith("run the jobs on /made-up/venv/bin/python3, or install them for this Python: ")
+    assert "'made-up-client>=1.2'" in fix
 
 
 @needs_pip
@@ -434,10 +611,18 @@ def test_a_wrong_hash_holds_the_release_and_leaves_the_running_one(pkg, monkeypa
     assert not list((pkg["opt"] / "ea-system.releases").glob(".staging-*"))
     assert not (pkg["opt"] / "ea-system.releases" / "v0.1.3").exists()
     held = us.load_status(pkg["priv"])["held_back"]
-    assert held["version"] == "v0.1.3" and held["pinned"].startswith("the pinned install failed: pip download failed")
+    assert held["version"] == "v0.1.3"
+    assert held["pinned"].startswith("the pinned install failed [download]: pip download failed")
+    assert held["unsatisfiable"] is True, "the same list and index fail the same way next hour"
     assert [c[4] for c in calls] == ["download"], "nothing installs after a refused download"
     status, detail, fix = us.doctor_row(pkg["live"], pkg["priv"], pkg["ea"])
     assert status == "WARN" and "the pinned install failed" in detail and fix.startswith("run: ")
+    # the next runs export and download nothing for this release here
+    calls.clear()
+    assert _apply(pkg, host) == 0 and calls == []
+    assert not list((pkg["opt"] / "ea-system.releases").glob(".staging-*"))
+    # the owner can still name it
+    assert _apply(pkg, host, tag="v0.1.3") == 1 and [c[4] for c in calls] == ["download"]
 
 
 def test_a_package_the_list_does_not_cover_waits_for_the_owner_and_runs_no_pip(pkg, monkeypatch, capsys):
@@ -518,26 +703,67 @@ def test_a_failed_gate_after_an_install_switches_back_to_the_old_release_and_its
     assert st["packages"]["version"] == "v0.1.3" and st["installed"] == "v0.1.3"
 
 
-def test_an_install_that_fails_half_way_leaves_nothing_staged(pkg, monkeypatch):
-    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+def _half_way(pkg, monkeypatch, said: str = "ERROR: made-up failure half way"):
+    """The updater's install runs a pip that fails half way, saying `said`."""
     real = pp.install
+    fake = _fake_pip(pkg["index_dir"], install_ok=False)
 
-    def half(entries, target, work, **kw):
-        return real(entries, target, work, **dict(kw, run=_fake_pip(pkg["index_dir"], install_ok=False)))
+    def run(argv, **kw):
+        r = fake(argv, **kw)
+        return r if r.returncode == 0 else subprocess.CompletedProcess(argv, 1, "", said)
+
+    def half(entries, needed, target, work, **kw):
+        return real(entries, needed, target, work, **dict(kw, run=run))
     loaded = update._pinned()
     monkeypatch.setattr(loaded, "install", half)
     monkeypatch.setattr(update, "_pinned", lambda: loaded)
+    return loaded, real
+
+
+def test_an_install_that_fails_half_way_leaves_nothing_staged_and_waits_its_backoff(pkg, monkeypatch, capsys):
+    import time as _time
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    loaded, real = _half_way(pkg, monkeypatch)
     host = FakeHost()
     assert _apply(pkg, host) == 1 and host.restarts == []
     releases = pkg["opt"] / "ea-system.releases"
     assert os.readlink(releases / "current") == "v0.1.1"
     assert not list(releases.glob(".staging-*")) and not (releases / "v0.1.3").exists()
     held = us.load_status(pkg["priv"])["held_back"]
-    assert "pip install failed: ERROR: made-up failure half way" in held["pinned"]
-    # the next run tries the release again
+    assert held["pinned"].startswith("the pinned install failed [install]: pip install failed: ERROR: made-up")
+    assert held["attempts"] == 1 and not held["unsatisfiable"] and held["retry_at"] > _time.time() + 3000
+    # inside the hour nothing is exported or fetched again
+    monkeypatch.setattr(loaded, "install", lambda *a, **kw: pytest.fail("tried inside the backoff"))
+    capsys.readouterr()
+    assert _apply(pkg, host) == 0 and "the next try is after" in capsys.readouterr().out
+    # the second failure waits two hours
+    now = _time.time()
+    monkeypatch.setattr(_time, "time", lambda: now + 3700)
+    _half_way(pkg, monkeypatch)
+    assert _apply(pkg, host) == 1
+    held = us.load_status(pkg["priv"])["held_back"]
+    assert held["attempts"] == 2 and held["retry_at"] > now + 3700 + 7000
+    # once it is due, the next run tries again, and a working pip installs it
+    monkeypatch.setattr(_time, "time", lambda: now + 3700 + 7300)
     monkeypatch.setattr(loaded, "install", real)
     if _pip_ok():
         assert _apply(pkg, host) == 0 and us.installed(pkg["live"])["version"] == "v0.1.3"
+
+
+def test_the_status_keeps_a_reason_code_and_plain_words_of_what_pip_said(pkg, monkeypatch):
+    """pip's message can carry what an index sent: the status file, which
+    the EA reads its copy of, keeps a fixed reason code and letters, digits
+    and plain punctuation only; the owner's log keeps the whole line."""
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    _half_way(pkg, monkeypatch, said='ERROR: <a href="https://made-up.invalid/x">read me</a> '
+                                     "[link](https://made-up.invalid) `run this` @someone #channel")
+    assert _apply(pkg) == 1
+    shared = json.loads((pkg["ea"] / "state" / "update-status.json").read_text())
+    for text in (shared["held_back"]["pinned"], shared["held_back"]["reason"], shared["last_apply"]["detail"]):
+        for gone in ('"', "`", "@", "#", "://", "<a", "</a"):
+            assert gone not in text, (gone, text)
+        assert "read me" in text
+    assert shared["held_back"]["pinned"].startswith("the pinned install failed [install]: ")
 
 
 def test_with_installs_off_the_release_waits_as_before(pkg, monkeypatch):
@@ -603,7 +829,7 @@ def test_on_macos_the_install_and_the_hook_take_this_interpreter(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     entries = pp.parse(entry("made-up-client", "1.2.3", sha(good)))
-    rows = pp.install(entries, tree / pp.TARGET, work, index=url)
+    rows = pp.install(entries, entries, tree / pp.TARGET, work, index=url)
     pp.write_manifest(tree, pp.manifest(rows, "v0.1.3", "x"))
     doc = json.loads((tree / pp.MANIFEST).read_text())
     assert doc["platform"] == "darwin" and doc["machine"] == os.uname().machine

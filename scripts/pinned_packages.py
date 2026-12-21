@@ -21,25 +21,38 @@ python_full_version with a quoted value, the terms joined by `and` or `or`
 
 scripts/update.py reads the list from the verified commit, after the tag's
 signature checks. When the release needs a package the interpreter lacks
-(its requirement lists' check), every package the check names must have an
-entry at or above the list's floor, or nothing is installed. Then, as the
-owner and into the new release's own directory `<release>/.packages`, it
-installs each entry the interpreter lacks or holds older (`plan`):
+or holds below its floor (its requirement lists' check), each such package
+must have an entry at or above that floor, or nothing is installed (`plan`).
+Then, as the owner and into the new release's own folder
+`<release>/.packages`, `install` installs what this machine needs and
+nothing else:
 
-  1. pip download of exactly those entries, `--no-deps --require-hashes
+  1. pip download of those entries only, `--no-deps --require-hashes
      --only-binary=:all:`, from the index on the command line, pip's own
      configuration and environment ignored, into an owner-private folder;
-  2. its own check that each file is a wheel of one entry whose sha256 the
-     entry names, one file per entry and nothing else (`check_wheels`);
-  3. pip install of those files offline (`--no-index --no-deps`) into the
-     target;
-  4. its own check of the target: the distributions are exactly those
-     entries at their versions, every file their RECORD names is there with
-     its hash, and no other file is (`verify_target`).
+  2. its own check of each file (`check_wheels`): a wheel of one entry, at
+     its version, with a sha256 the entry names and the tags its WHEEL file
+     gives; one file per entry and nothing else;
+  3. the dependencies each wheel declares (Requires-Dist, with the markers
+     of this machine, no extras): one this interpreter lacks, or holds
+     outside the wheel's range, needs an entry in the range, and rounds 1
+     and 2 fetch it; an entry nothing needs here is never fetched, so an
+     entry with no wheel for this machine stops only an install that needs
+     it;
+  4. pip install of the checked files offline (`--no-index --no-deps`) into
+     the target;
+  5. its own check of the target (`verify_target`): exactly those
+     distributions at their versions, every file their RECORD names there
+     with its hash, no other file; and none of their top-level packages
+     would hide one another installed distribution also provides
+     (`hidden`, the `google/__init__.py` case).
 
-There is no dependency resolution, and a wheel runs no code as it
-installs. preprocessor/release_packages.py puts the target on the path of
-the release's own processes.
+There is no dependency resolution against the index, and a wheel runs no
+code as it installs. `import_check` then imports, in a child of the same
+interpreter with the stage's folder taken, every top-level name installed
+and every import the release's code makes of them.
+preprocessor/release_packages.py puts the target on the path of the
+release's own processes on the interpreter the record names.
 
     python3 scripts/pinned_packages.py check [FILE]        the list parses (default: this tree's)
     python3 scripts/pinned_packages.py line NAME==VERSION  the maintainer's entry: the sha256 of
@@ -50,6 +63,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import csv
 import hashlib
@@ -59,6 +73,7 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -73,7 +88,9 @@ MANIFEST = ".packages.json"
 MAX_TEXT = 512_000
 MAX_ENTRIES = 200
 MAX_HASHES = 256
+MAX_ROUNDS = 20
 PIP_TIMEOUT_S = 900
+IMPORT_TIMEOUT_S = 180
 
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 # A normalized public version (PEP 440): no local part, no wildcard.
@@ -84,11 +101,12 @@ _ENTRY = re.compile(rf"^(?P<name>{_NAME})==(?P<version>{_VERSION})"
 _HASH = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 MARKER_VARS = ("sys_platform", "platform_machine", "platform_system", "os_name",
                "implementation_name", "python_version", "python_full_version")
-_ORDERED_VARS = ("python_version", "python_full_version")
+_ORDERED_VARS = ("python_version", "python_full_version", "implementation_version")
 _TERM = re.compile(r"^(?P<var>[a-z_]+) ?(?P<op>==|!=|<=|>=|<|>) ?"
                    r"(?P<q>[\"'])(?P<val>[A-Za-z0-9._+-]*)(?P=q)$")
 _WHEEL = re.compile(r"^(?P<dist>[A-Za-z0-9_.]+)-(?P<version>[A-Za-z0-9_.!+]+)"
-                    r"(?:-(?P<build>[0-9][A-Za-z0-9_.]*))?-[^-]+-[^-]+-[^-]+\.whl$")
+                    r"(?:-(?P<build>[0-9][A-Za-z0-9_.]*))?"
+                    r"-(?P<py>[^-]+)-(?P<abi>[^-]+)-(?P<plat>[^-]+)\.whl$")
 # What the pip child keeps of this environment: where it is and who, the
 # locale, and the proxy and certificate settings a network may need. No
 # PYTHON* or PIP_* variable reaches it.
@@ -102,7 +120,14 @@ class ListError(ValueError):
 
 
 class InstallError(RuntimeError):
-    """An install from the pinned list did not finish verified."""
+    """An install from the pinned list did not finish verified. `code` is a
+    fixed reason (what the status file keeps); `final` says that trying the
+    same release again on the same interpreter gives the same answer."""
+
+    def __init__(self, code: str, detail: str, final: bool = False):
+        super().__init__(detail)
+        self.code = code
+        self.final = final
 
 
 class Entry(NamedTuple):
@@ -138,11 +163,17 @@ def _vkey(version: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def below(have: str, floor: str) -> bool:
-    a, b = _vkey(have), _vkey(floor)
+def _pad(a: tuple, b: tuple) -> tuple[tuple, tuple]:
     n = max(len(a), len(b))
-    return a + (0,) * (n - len(a)) < b + (0,) * (n - len(b))
+    return a + (0,) * (n - len(a)), b + (0,) * (n - len(b))
 
+
+def below(have: str, floor: str) -> bool:
+    a, b = _pad(_vkey(have), _vkey(floor))
+    return a < b
+
+
+# ── the list ─────────────────────────────────────────────────────────
 
 def _logical_lines(text: str):
     """(line number, text) of each entry, a backslash continuing it; whole
@@ -213,25 +244,36 @@ def parse(text: str) -> list[Entry]:
 
 
 def environment() -> dict:
-    """The marker values of this interpreter."""
+    """The marker values of this interpreter (PEP 508), `extra` empty."""
     import platform
+    impl = sys.implementation.version
     return {"sys_platform": sys.platform, "platform_machine": platform.machine(),
-            "platform_system": platform.system(), "os_name": os.name,
-            "implementation_name": sys.implementation.name,
+            "platform_system": platform.system(), "platform_release": platform.release(),
+            "platform_version": platform.version(),
+            "platform_python_implementation": platform.python_implementation(),
+            "os_name": os.name, "implementation_name": sys.implementation.name,
+            "implementation_version": f"{impl.major}.{impl.minor}.{impl.micro}",
             "python_version": "%d.%d" % sys.version_info[:2],
-            "python_full_version": "%d.%d.%d" % sys.version_info[:3]}
+            "python_full_version": "%d.%d.%d" % sys.version_info[:3], "extra": ""}
 
 
 def _compare(have: str, op: str, want: str, ordered: bool) -> bool:
-    if not ordered:
-        return (have == want) == (op == "==")
-    a, b = _vkey(have), _vkey(want)
-    n = max(len(a), len(b))
-    a, b = a + (0,) * (n - len(a)), b + (0,) * (n - len(b))
+    if op in ("in", "not in"):
+        return (have in want) == (op == "in")
+    if not ordered or op == "===":
+        if op in ("==", "==="):
+            return have == want
+        if op == "!=":
+            return have != want
+        raise ValueError(f"{op} on a value that is no version")
+    if op == "~=":
+        return spec_ok(have, f"~={want}")
+    a, b = _pad(_vkey(have), _vkey(want))
     return {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
 
 
 def marker_true(marker: str, env: dict | None = None) -> bool:
+    """A marker of the list (its own narrow form)."""
     if not marker:
         return True
     env = env or environment()
@@ -245,35 +287,222 @@ def applicable(entries: list[Entry], env: dict | None = None) -> list[Entry]:
 
 
 def plan(entries: list[Entry], unmet, version=None, env=None) -> tuple[list[Entry], list[str]]:
-    """(the entries to install, what the list does not cover) for the
-    requirement check's `unmet` rows (name, floor, installed version or '').
-    Each unmet package needs an entry at or above its floor; when one has
-    none the install list is empty and the second names each. Else every
-    entry of the list that applies here and that the interpreter lacks or
-    holds below the entry's version is installed: the packages the release
-    needs and the dependencies the list holds for them."""
-    version = version or importlib.metadata.version
+    """(the entries for the requirement check's `unmet` rows (name, floor,
+    installed version or ''), what the list does not cover). Each unmet
+    package needs an entry that applies here at or above its floor; when
+    one has none, the first is empty and the second names each. The
+    dependencies they need on this machine come in `install`, from the
+    wheels themselves."""
     here = {e.key: e for e in applicable(entries, env)}
-    uncovered = []
+    out, uncovered = [], []
     for name, floor, _have in unmet:
         e = here.get(normalize(name))
         if e is None:
             uncovered.append(f"{name} (not in the pinned list)")
         elif floor and below(e.version, floor):
             uncovered.append(f"{name} (the pinned list has {e.version}, below {floor})")
-    if uncovered:
-        return [], uncovered
-    out = []
-    for e in here.values():
-        try:
-            have = version(e.name)
-        except importlib.metadata.PackageNotFoundError:
+        elif e not in out:
             out.append(e)
-            continue
-        if below(have, e.version):
-            out.append(e)
-    return out, []
+    return ([], uncovered) if uncovered else (out, [])
 
+
+# ── what a wheel declares ────────────────────────────────────────────
+
+_CLAUSE = re.compile(r"^\s*(===|~=|==|!=|<=|>=|<|>)\s*([A-Za-z0-9_.*!+-]+)\s*$")
+
+
+def spec_ok(have: str, spec: str) -> bool:
+    """`have` is in the version range `spec` ('>=2,<4', '~=1.4', '==2.*').
+    A clause this does not read counts as met: the import check decides."""
+    spec = spec.strip()
+    if spec.startswith("(") and spec.endswith(")"):
+        spec = spec[1:-1]
+    for clause in (c for c in spec.split(",") if c.strip()):
+        m = _CLAUSE.match(clause)
+        if not m:
+            continue
+        op, v = m.groups()
+        if op == "===":
+            if have != v:
+                return False
+            continue
+        if v.endswith(".*"):
+            pre = _vkey(v[:-2])
+            got = (_vkey(have) + (0,) * len(pre))[:len(pre)]
+            if (got == pre) != (op == "=="):
+                return False
+            continue
+        if op == "~=":
+            pre = _vkey(v)[:-1]
+            if below(have, v) or (_vkey(have) + (0,) * len(pre))[:len(pre)] != pre:
+                return False
+            continue
+        a, b = _pad(_vkey(have), _vkey(v))
+        if not {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]:
+            return False
+    return True
+
+
+_REQ = re.compile(r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?P<spec>[^;]*?)\s*"
+                  r"(?:;\s*(?P<marker>.*?))?\s*$")
+_MTOK = re.compile(r"\s*(?:(?P<str>'[^']*'|\"[^\"]*\")|(?P<op>===|==|!=|<=|>=|~=|<|>|not\s+in\b|in\b)"
+                   r"|(?P<paren>[()])|(?P<word>[A-Za-z_][A-Za-z0-9_.]*))")
+
+
+def requirement(text: str) -> tuple[str, str, str] | None:
+    """(name, range, marker) of a Requires-Dist value; a direct reference
+    (`name @ url`) has no range."""
+    m = _REQ.match(text or "")
+    if not m:
+        return None
+    spec = m.group("spec")
+    return m.group("name"), ("" if spec.startswith("@") else spec), (m.group("marker") or "")
+
+
+def dist_marker_true(marker: str, env: dict) -> bool:
+    """A Requires-Dist marker (PEP 508: and, or, parentheses, the version
+    and string comparisons, in), with `extra` empty. A marker this cannot
+    read counts as true, so a dependency is never left out on its say."""
+    toks, pos = [], 0
+    text = marker.strip()
+    while pos < len(text):
+        m = _MTOK.match(text, pos)
+        if not m or m.end() == pos:
+            return True
+        pos = m.end()
+        kind = m.lastgroup
+        val = m.group(kind)
+        toks.append((kind, " ".join(val.split()) if kind == "op" else val))
+    i = 0
+
+    def value():
+        nonlocal i
+        kind, v = toks[i]
+        i += 1
+        if kind == "str":
+            return v[1:-1], False
+        if kind == "word" and v in env:
+            return str(env[v]), v in _ORDERED_VARS
+        raise ValueError(v)
+
+    def atom():
+        nonlocal i
+        if toks[i] == ("paren", "("):
+            i += 1
+            r = expr()
+            if toks[i] != ("paren", ")"):
+                raise ValueError("(")
+            i += 1
+            return r
+        left, lv = value()
+        kind, op = toks[i]
+        if kind != "op":
+            raise ValueError(op)
+        i += 1
+        right, rv = value()
+        return _compare(left, op, right, lv or rv)
+
+    def conj():
+        nonlocal i
+        r = atom()
+        while i < len(toks) and toks[i] == ("word", "and"):
+            i += 1
+            r = atom() and r
+        return r
+
+    def expr():
+        nonlocal i
+        r = conj()
+        while i < len(toks) and toks[i] == ("word", "or"):
+            i += 1
+            r = conj() or r
+        return r
+
+    try:
+        result = expr()
+        return result if i == len(toks) else True
+    except (ValueError, IndexError, KeyError):
+        return True
+
+
+def _headers(text: str, name: str) -> list[str]:
+    out = []
+    for line in text.splitlines():
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        if key.strip().lower() == name:
+            out.append(value.strip())
+    return out
+
+
+def _header(text: str, name: str) -> str:
+    got = _headers(text, name)
+    return got[0] if got else ""
+
+
+def _tags(py: str, abi: str, plat: str) -> set[str]:
+    return {f"{a}-{b}-{c}" for a in py.split(".") for b in abi.split(".") for c in plat.split(".")}
+
+
+def wheel_info(path: Path) -> dict:
+    """{"dist", "name", "version", "tags", "requires"} of a wheel, from its
+    one .dist-info folder (its METADATA and WHEEL files)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = {n.split("/", 1)[0] for n in z.namelist() if "/" in n}
+            infos = {d for d in infos if d.endswith(".dist-info")}
+            if len(infos) != 1:
+                raise InstallError("metadata", f"{path.name} holds {len(infos)} .dist-info folders", final=True)
+            info = infos.pop()
+            meta = z.read(f"{info}/METADATA").decode("utf-8", "replace")
+            wheel = z.read(f"{info}/WHEEL").decode("utf-8", "replace")
+    except (zipfile.BadZipFile, KeyError, OSError) as e:
+        raise InstallError("metadata", f"{path.name} is no readable wheel: {type(e).__name__}", final=True) from None
+    return {"dist": info[:-len(".dist-info")], "name": _header(meta, "name"),
+            "version": _header(meta, "version"), "tags": set(_headers(wheel, "tag")),
+            "requires": _headers(meta, "requires-dist")}
+
+
+def check_wheels(entries: list[Entry], folder: Path) -> list[tuple[Entry, Path, str, dict]]:
+    """Each file pip downloaded: a wheel of one entry, at its version, with
+    a sha256 the entry names, its .dist-info folder, METADATA and the tags
+    of its WHEEL file agreeing with its name; one per entry, nothing else."""
+    want = {e.key: e for e in entries}
+    got: dict[str, tuple[Entry, Path, str, dict]] = {}
+    for f in sorted(Path(folder).iterdir()):
+        if f.is_symlink() or not f.is_file():
+            raise InstallError("not-a-wheel", f"pip left {f.name}, which is not a file", final=True)
+        m = _WHEEL.match(f.name)
+        if not m:
+            raise InstallError("not-a-wheel", f"pip left {f.name}, which is not a wheel", final=True)
+        e = want.get(normalize(m.group("dist")))
+        if e is None:
+            raise InstallError("not-listed", f"{f.name} is not in the pinned list", final=True)
+        if m.group("version").replace("_", "-") != e.version:
+            raise InstallError("version", f"{f.name} is not version {e.version} of {e.name}", final=True)
+        if e.key in got:
+            raise InstallError("not-listed", f"pip left two files of {e.name}", final=True)
+        digest = sha256_file(f)
+        if digest not in e.hashes:
+            raise InstallError("hash", f"{f.name}: its sha256 {digest[:16]}... is not one the pinned list names",
+                               final=True)
+        info = wheel_info(f)
+        dist, _, ver = info["dist"].rpartition("-")
+        if normalize(dist) != e.key or ver != e.version or normalize(info["name"]) != e.key \
+                or info["version"] != e.version:
+            raise InstallError("metadata", f"{f.name}: its metadata names {info['name']} {info['version']}",
+                               final=True)
+        if info["tags"] != _tags(m.group("py"), m.group("abi"), m.group("plat")):
+            raise InstallError("tags", f"{f.name}: its name and its WHEEL file give other tags", final=True)
+        got[e.key] = (e, f, digest, info)
+    missing = [e.name for e in entries if e.key not in got]
+    if missing:
+        raise InstallError("download", "pip downloaded no file of " + ", ".join(missing))
+    return [got[e.key] for e in entries]
+
+
+# ── the pip steps ────────────────────────────────────────────────────
 
 def requirement_text(entries: list[Entry]) -> str:
     """The file pip reads, written from the parsed entries only."""
@@ -288,8 +517,9 @@ def _cache_words(cache) -> list[str]:
 def pip_download_words(python: str, index: str, dest, requirements, cache=None) -> list[str]:
     """pip download of exactly the entries in `requirements`: no
     dependencies, every file checked against its hashes, wheels only, from
-    `index` alone."""
-    return [python, "-E", "-m", "pip", "download", "--isolated", "--disable-pip-version-check",
+    `index` alone; `-I` keeps the interpreter's environment, the current
+    folder and the user's site-packages out of pip's own start."""
+    return [python, "-I", "-m", "pip", "download", "--isolated", "--disable-pip-version-check",
             "--no-input", "--progress-bar", "off", *_cache_words(cache), "--no-deps",
             "--require-hashes", "--only-binary=:all:", "--index-url", index, "--dest", str(dest),
             "-r", str(requirements)]
@@ -298,7 +528,7 @@ def pip_download_words(python: str, index: str, dest, requirements, cache=None) 
 def pip_install_words(python: str, target, wheels) -> list[str]:
     """pip install of the checked wheel files into `target`: offline, no
     dependencies, no bytecode written with the stage's path in it."""
-    return [python, "-E", "-m", "pip", "install", "--isolated", "--disable-pip-version-check",
+    return [python, "-I", "-m", "pip", "install", "--isolated", "--disable-pip-version-check",
             "--no-input", "--progress-bar", "off", "--no-cache-dir", "--no-deps", "--no-index",
             "--only-binary=:all:", "--no-compile", "--no-warn-script-location", "--target", str(target),
             *(str(w) for w in wheels)]
@@ -317,47 +547,39 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def check_wheels(entries: list[Entry], folder: Path) -> list[tuple[Entry, Path, str]]:
-    """Each file pip downloaded: a wheel of one entry, at its version, with
-    a sha256 the entry names; one per entry and nothing else."""
-    want = {e.key: e for e in entries}
-    got: dict[str, tuple[Entry, Path, str]] = {}
-    for f in sorted(Path(folder).iterdir()):
-        if f.is_symlink() or not f.is_file():
-            raise InstallError(f"pip left {f.name}, which is not a file")
-        m = _WHEEL.match(f.name)
-        if not m:
-            raise InstallError(f"pip left {f.name}, which is not a wheel")
-        e = want.get(normalize(m.group("dist")))
-        if e is None:
-            raise InstallError(f"{f.name} is not in the pinned list")
-        if m.group("version").replace("_", "-") != e.version:
-            raise InstallError(f"{f.name} is not version {e.version} of {e.name}")
-        if e.key in got:
-            raise InstallError(f"pip left two files of {e.name}")
-        digest = sha256_file(f)
-        if digest not in e.hashes:
-            raise InstallError(f"{f.name}: its sha256 {digest[:16]}... is not one the pinned list names")
-        got[e.key] = (e, f, digest)
-    missing = [e.name for e in entries if e.key not in got]
-    if missing:
-        raise InstallError("pip downloaded no file of " + ", ".join(missing))
-    return [got[e.key] for e in entries]
+def child_env(environ=None) -> dict:
+    """The pip child's environment: what _KEEP_ENV names, and
+    PIP_CONFIG_FILE set to the null device, which makes pip read no
+    configuration file at all (--isolated alone still reads the global and
+    the site files)."""
+    environ = os.environ if environ is None else environ
+    return dict({k: v for k, v in environ.items() if k in _KEEP_ENV}, PIP_CONFIG_FILE=os.devnull)
 
+
+def _pip_said(r) -> str:
+    lines = [ln.strip() for ln in ((r.stderr or "") + "\n" + (r.stdout or "")).splitlines() if ln.strip()]
+    errors = [ln for ln in lines if ln.startswith("ERROR")]
+    return " ".join((errors or lines)[-2:])[:300] or f"exit {r.returncode}"
+
+
+def _run_pip(run, words, common, step: str):
+    try:
+        r = run(words, **common)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise InstallError(step, f"pip {step} did not run: {type(e).__name__}") from None
+    if r.returncode != 0:
+        said = _pip_said(r)
+        if "No module named pip" in said:
+            raise InstallError("no-pip", f"this interpreter has no pip: {said}")
+        raise InstallError(step, f"pip {step} failed: {said}", final="DO NOT MATCH THE HASHES" in said)
+    return r
+
+
+# ── the target ───────────────────────────────────────────────────────
 
 def _record_hash(path: Path) -> str:
     digest = hashlib.sha256(path.read_bytes()).digest()
     return "sha256=" + base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
-
-
-def _header(text: str, name: str) -> str:
-    for line in text.splitlines():
-        if not line.strip():
-            break
-        key, _, value = line.partition(":")
-        if key.strip().lower() == name:
-            return value.strip()
-    return ""
 
 
 def _in_target(rel: str) -> str:
@@ -375,10 +597,14 @@ def _in_target(rel: str) -> str:
     return str(Path(*parts))
 
 
+def _record_rows(d: Path) -> list[list[str]]:
+    return [r for r in csv.reader((d / "RECORD").read_text(encoding="utf-8").splitlines()) if r and r[0]]
+
+
 def verify_target(target: Path, entries: list[Entry]) -> None:
     """The target holds exactly `entries` at their versions: each one's
-    RECORD names files that are there with the hash it gives, and no file
-    outside the RECORDs is there (but the bytecode Python writes later)."""
+    RECORD names files that are there with the hash it gives, and no other
+    file is there, bytecode included (pip writes none with --no-compile)."""
     target = Path(target)
     want = {e.key: e for e in entries}
     listed: set[str] = set()
@@ -387,40 +613,67 @@ def verify_target(target: Path, entries: list[Entry]) -> None:
         if not d.name.endswith(".dist-info"):
             continue
         if d.is_symlink() or not d.is_dir():
-            raise InstallError(f"{d.name} is not a folder")
+            raise InstallError("record", f"{d.name} is not a folder", final=True)
         meta = (d / "METADATA").read_text(encoding="utf-8", errors="replace")
         name, ver = _header(meta, "name"), _header(meta, "version")
         e = want.get(normalize(name))
         if e is None or ver != e.version:
-            raise InstallError(f"{name} {ver} is in the target and not in the pinned list")
+            raise InstallError("record", f"{name} {ver} is in the target and not in the pinned list", final=True)
         if e.key in found:
-            raise InstallError(f"{name} is in the target twice")
+            raise InstallError("record", f"{name} is in the target twice", final=True)
         found.add(e.key)
-        rows = list(csv.reader((d / "RECORD").read_text(encoding="utf-8").splitlines()))
-        for row in rows:
-            if not row or not row[0]:
-                continue
+        for row in _record_rows(d):
             rel = _in_target(row[0])
             if not rel:
-                raise InstallError(f"the RECORD of {name} names a file outside the target: {row[0][:80]}")
+                raise InstallError("record", f"the RECORD of {name} names a file outside the target: "
+                                             f"{row[0][:80]}", final=True)
             p = target / rel
             if p.is_symlink() or not p.is_file():
-                raise InstallError(f"{rel} of {name} is missing")
+                raise InstallError("record", f"{rel} of {name} is missing")
             listed.add(rel)
             h = row[1] if len(row) > 1 else ""
             if h and h != _record_hash(p):
-                raise InstallError(f"{rel} of {name} does not match its RECORD")
+                raise InstallError("record", f"{rel} of {name} does not match its RECORD")
     missing = [e.name for e in entries if e.key not in found]
     if missing:
-        raise InstallError("the target lacks " + ", ".join(missing))
+        raise InstallError("record", "the target lacks " + ", ".join(missing))
     for dirpath, dirs, files in os.walk(target):
         rel_dir = Path(dirpath).relative_to(target)
-        if "__pycache__" in rel_dir.parts:
-            continue
         for n in files:
             rel = str(rel_dir / n) if rel_dir.parts else n
-            if rel not in listed and not n.endswith(".pyc"):
-                raise InstallError(f"{rel} is in the target and in no RECORD")
+            if rel not in listed:
+                raise InstallError("record", f"{rel} is in the target and in no RECORD")
+
+
+def _top_level(target: Path) -> list[tuple[str, bool]]:
+    """(name, regular) of each top-level package or module the target
+    holds: a folder with an __init__.py is regular, one without is a
+    namespace portion (which merges with the others of its name)."""
+    out = []
+    for p in sorted(Path(target).iterdir()):
+        if p.name.endswith((".dist-info", ".data")) or p.name in ("bin", "__pycache__"):
+            continue
+        if p.is_dir():
+            out.append((p.name, (p / "__init__.py").is_file()))
+        elif p.suffix == ".py" or p.suffix in (".so", ".pyd"):
+            out.append((p.name.split(".")[0], True))
+    return out
+
+
+def hidden(target: Path, installed: set[str], owners: dict | None = None) -> list[str]:
+    """Top-level names in the target that would hide a package another
+    distribution of the interpreter provides: a regular package or module
+    goes first on the path and ends the search for its name, so a wheel
+    with `google/__init__.py` would hide every `google.*` portion the
+    interpreter holds. `owners` maps a top-level name to the distributions
+    that provide it (importlib.metadata.packages_distributions())."""
+    owners = importlib.metadata.packages_distributions() if owners is None else owners
+    out = []
+    for name, regular in _top_level(target):
+        others = {normalize(d) for d in owners.get(name, [])} - set(installed)
+        if regular and others:
+            out.append(f"{name} (which {', '.join(sorted(others))} provide)")
+    return out
 
 
 def _tidy_modes(top: Path) -> None:
@@ -435,70 +688,235 @@ def _tidy_modes(top: Path) -> None:
     os.chmod(top, (st.st_mode & ~0o022) | 0o755)
 
 
-def child_env(environ=None) -> dict:
-    """The pip child's environment: what _KEEP_ENV names, and
-    PIP_CONFIG_FILE set to the null device, which makes pip read no
-    configuration file at all (--isolated alone still reads the global and
-    the site files)."""
-    environ = os.environ if environ is None else environ
-    return dict({k: v for k, v in environ.items() if k in _KEEP_ENV}, PIP_CONFIG_FILE=os.devnull)
+# ── one install ──────────────────────────────────────────────────────
 
-
-def _pip_said(r) -> str:
-    lines = [ln.strip() for ln in ((r.stderr or "") + "\n" + (r.stdout or "")).splitlines() if ln.strip()]
-    errors = [ln for ln in lines if ln.startswith("ERROR")]
-    return " ".join((errors or lines)[-2:])[:300] or f"exit {r.returncode}"
-
-
-def install(entries: list[Entry], target: Path, work: Path, *, index: str = DEFAULT_INDEX,
-            python: str | None = None, cache=None, run=None,
-            timeout: float = PIP_TIMEOUT_S) -> list[dict]:
-    """Install `entries` into `target` (which must not exist yet) as the
-    four steps of the module's docstring, with `work` (an owner-private
-    folder) for the files pip reads and downloads and `cache` (another, or
-    None for none) for pip's download cache. [{"name", "version",
+def install(entries: list[Entry], needed: list[Entry], target: Path, work: Path, *,
+            index: str = DEFAULT_INDEX, python: str | None = None, cache=None, run=None,
+            timeout: float = PIP_TIMEOUT_S, version=None, env: dict | None = None,
+            owners: dict | None = None) -> list[dict]:
+    """Install `needed` (plan's answer) and the dependencies they need on
+    this machine, from `entries` (the whole list), into `target` (which
+    must not exist yet), as the module's docstring says, with `work` (an
+    owner-private folder) for what pip reads and downloads and `cache`
+    (another, or None) for pip's download cache. [{"name", "version",
     "sha256"}] of what went in; InstallError when any step fails, and the
     caller removes the target."""
-    if not entries:
+    if not needed:
         return []
     if not index_ok(index):
-        raise InstallError(f"the package index {index!r} is neither https:// nor file:///")
+        raise InstallError("index", "the package index is neither https:// nor file:///", final=True)
     python = python or sys.executable
     run = run or subprocess.run
+    version = version or importlib.metadata.version
+    denv = dict(environment(), **(env or {}))
+    here = {e.key: e for e in applicable(entries, env)}
     work, target = Path(work), Path(target)
-    req = work / "pinned.txt"
-    req.write_text(requirement_text(entries))
-    wheels = work / "wheels"
-    wheels.mkdir(mode=0o700)
     common = dict(cwd=str(work), env=child_env(), capture_output=True, text=True, timeout=timeout,
                   stdin=subprocess.DEVNULL)
-    try:
-        r = run(pip_download_words(python, index, wheels, req, cache), **common)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise InstallError(f"pip download did not run: {e}") from None
-    if r.returncode != 0:
-        raise InstallError(f"pip download failed: {_pip_said(r)}")
-    got = check_wheels(entries, wheels)
+    got: dict[str, tuple[Entry, Path, str, dict]] = {}
+    todo, rounds = list(needed), 0
+    while todo:
+        rounds += 1
+        if rounds > MAX_ROUNDS:
+            raise InstallError("closure", f"the dependencies go more than {MAX_ROUNDS} levels deep", final=True)
+        step = work / f"round-{rounds}"
+        (step / "wheels").mkdir(parents=True, mode=0o700)
+        (step / "pinned.txt").write_text(requirement_text(todo))
+        _run_pip(run, pip_download_words(python, index, step / "wheels", step / "pinned.txt", cache),
+                 common, "download")
+        files = check_wheels(todo, step / "wheels")
+        for row in files:
+            got[row[0].key] = row
+        nxt: dict[str, Entry] = {}
+        for e, _f, _h, info in files:
+            for line in info["requires"]:
+                req = requirement(line)
+                if req is None:
+                    continue
+                dname, spec, marker = req
+                if marker and not dist_marker_true(marker, denv):
+                    continue
+                k = normalize(dname)
+                chosen = got.get(k, (nxt.get(k),))[0]
+                if chosen is not None:
+                    if not spec_ok(chosen.version, spec):
+                        raise InstallError("conflict", f"{e.name} needs {dname}{spec}, and the pinned list "
+                                                       f"has {chosen.version}", final=True)
+                    continue
+                try:
+                    have = version(dname)
+                except importlib.metadata.PackageNotFoundError:
+                    have = ""
+                if have and spec_ok(have, spec):
+                    continue
+                d = here.get(k)
+                if d is None or not spec_ok(d.version, spec):
+                    raise InstallError("not-listed", f"{dname}{spec}, which {e.name} needs here, is not in the "
+                                                     "pinned list" + (f" (installed {have})" if have else ""),
+                                       final=True)
+                nxt[k] = d
+        todo = list(nxt.values())
     if target.exists() or target.is_symlink():
-        raise InstallError(f"{target} is there already")
-    try:
-        r = run(pip_install_words(python, target, [f for _e, f, _h in got]), **common)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise InstallError(f"pip install did not run: {e}") from None
-    if r.returncode != 0:
-        raise InstallError(f"pip install failed: {_pip_said(r)}")
+        raise InstallError("install", f"{target} is there already")
+    rows = list(got.values())
+    _run_pip(run, pip_install_words(python, target, [f for _e, f, _h, _i in rows]), common, "install")
     if not target.is_dir() or target.is_symlink():
-        raise InstallError("pip install made no target folder")
+        raise InstallError("install", "pip install made no target folder")
     _tidy_modes(target)
-    verify_target(target, entries)
-    return [{"name": e.name, "version": e.version, "sha256": h} for e, _f, h in got]
+    chosen = [e for e, _f, _h, _i in rows]
+    verify_target(target, chosen)
+    hides = hidden(target, {e.key for e in chosen}, owners)
+    if hides:
+        raise InstallError("hidden", "it would hide what the interpreter holds: " + ", ".join(hides), final=True)
+    return [{"name": e.name, "version": e.version, "sha256": h} for e, _f, h, _i in rows]
 
+
+# ── the import check ─────────────────────────────────────────────────
+
+def import_names(target: Path) -> list[str]:
+    """What to import to load each installed distribution: each top-level
+    regular package or module, and for a namespace portion (google/) each
+    package or module under it; private names (a leading _) left out."""
+    target = Path(target)
+    names = set()
+    for d in target.glob("*.dist-info"):
+        for row in _record_rows(d):
+            parts = Path(_in_target(row[0]) or "..").parts
+            if not parts or parts[0].endswith((".dist-info", ".data")) or parts[0] in ("bin", "..", "__pycache__"):
+                continue
+            top = parts[0]
+            if len(parts) == 1:
+                if top.endswith(".py") or top.endswith((".so", ".pyd")):
+                    names.add(top.split(".")[0])
+            elif (target / top / "__init__.py").is_file():
+                names.add(top)
+            elif len(parts) == 2 and parts[1].endswith(".py") and parts[1] != "__init__.py":
+                names.add(f"{top}.{parts[1][:-3]}")
+            elif len(parts) >= 3 and (target / top / parts[1] / "__init__.py").is_file():
+                names.add(f"{top}.{parts[1]}")
+    return sorted(n for n in names if all(p.isidentifier() and not p.startswith("_") for p in n.split(".")))
+
+
+def _guarded(tree: ast.AST) -> set[int]:
+    """The ids of import nodes inside a try that catches ImportError (or
+    wider): code that runs without them."""
+    out = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        names = set()
+        for h in node.handlers:
+            t = h.type
+            for x in (t.elts if isinstance(t, ast.Tuple) else [t]):
+                names.add(getattr(x, "id", None) or getattr(x, "attr", None) if x is not None else "*")
+        if names & {"ImportError", "ModuleNotFoundError", "Exception", "BaseException", "*"}:
+            for stmt in node.body:
+                out.update(id(n) for n in ast.walk(stmt))
+    return out
+
+
+def release_imports(tree: Path, names: list[str], limit: int = 300) -> list[list]:
+    """[module, [names]] of each import the release's code (ea-chat-bot.py,
+    preprocessor/, botcore/, scripts/; not tests) makes of an installed
+    name, outside a try that runs without it."""
+    tree = Path(tree)
+    tops = set(names)
+
+    def ours(mod: str) -> bool:
+        return any(mod == n or mod.startswith(n + ".") or n.startswith(mod + ".") for n in tops)
+
+    files = [tree / "ea-chat-bot.py"]
+    for sub in ("preprocessor", "botcore", "scripts"):
+        files += sorted((tree / sub).rglob("*.py")) if (tree / sub).is_dir() else []
+    out: dict[str, set[str]] = {}
+    for f in files:
+        if not f.is_file() or "tests" in f.relative_to(tree).parts:
+            continue
+        try:
+            t = ast.parse(f.read_text(encoding="utf-8", errors="replace"))
+        except (SyntaxError, ValueError):
+            continue
+        skip = _guarded(t)
+        for node in ast.walk(t):
+            if id(node) in skip:
+                continue
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if ours(a.name):
+                        out.setdefault(a.name, set())
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module and ours(node.module):
+                out.setdefault(node.module, set()).update(a.name for a in node.names)
+    return [[m, sorted(a)] for m, a in sorted(out.items())][:limit]
+
+
+_IMPORT_CHILD = r"""
+import importlib, importlib.util, json, os, sys
+hook, tree, names, froms = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4])
+spec = importlib.util.spec_from_file_location("release_packages_check", hook)
+rp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rp)
+want = os.path.join(tree, rp.TARGET)
+if rp.activate(tree) != want:
+    print(json.dumps(["the hook did not take the folder"]))
+    sys.exit(1)
+bad = []
+for n in names:
+    try:
+        importlib.import_module(n)
+    except BaseException as e:
+        bad.append(f"{n}: {type(e).__name__}")
+for mod, attrs in froms:
+    try:
+        m = importlib.import_module(mod)
+    except BaseException as e:
+        bad.append(f"{mod}: {type(e).__name__}")
+        continue
+    for a in attrs:
+        if a != "*" and not hasattr(m, a):
+            try:
+                importlib.import_module(mod + "." + a)
+            except BaseException as e:
+                bad.append(f"{mod}.{a}: {type(e).__name__}")
+print(json.dumps(bad[:20]))
+sys.exit(1 if bad else 0)
+"""
+
+
+def import_check(tree: Path, hook: Path, work: Path, *, python: str | None = None, run=None,
+                 timeout: float = IMPORT_TIMEOUT_S) -> list[str]:
+    """Import, in a child of `python` (the services' interpreter: its own
+    site-packages and the user's, PYTHON* variables ignored, no bytecode
+    written) with `hook` taking `<tree>/.packages`, each installed name and
+    each import the release's code makes of them. The names it imported;
+    InstallError("import") naming what did not."""
+    tree = Path(os.path.realpath(tree))
+    names = import_names(tree / TARGET)
+    froms = release_imports(tree, names)
+    run = run or subprocess.run
+    try:
+        r = run([python or sys.executable, "-E", "-B", "-c", _IMPORT_CHILD, str(hook), str(tree),
+                 json.dumps(names), json.dumps(froms)], cwd=str(work), env=child_env(), capture_output=True,
+                text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise InstallError("import", f"the import check did not run: {type(e).__name__}") from None
+    if r.returncode != 0:
+        try:
+            bad = json.loads((r.stdout or "").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            bad = [((r.stderr or "").strip().splitlines() or [f"exit {r.returncode}"])[-1][:120]]
+        raise InstallError("import", "these do not import with the release's packages: " + "; ".join(bad))
+    return names
+
+
+# ── the record ───────────────────────────────────────────────────────
 
 def interpreter() -> dict:
-    """What the installed files suit: preprocessor/release_packages.py
-    takes the folder only for an interpreter with these values."""
+    """What the installed files suit, and what the updater checked the
+    requirements against: preprocessor/release_packages.py takes the
+    folder only in a process with these values (the same environment,
+    sys.prefix, not only the same Python version)."""
     return {"python": sys.implementation.cache_tag, "platform": sys.platform,
-            "machine": os.uname().machine}
+            "machine": os.uname().machine, "prefix": os.path.realpath(sys.prefix)}
 
 
 def manifest(rows: list[dict], release: str, list_text: str) -> dict:

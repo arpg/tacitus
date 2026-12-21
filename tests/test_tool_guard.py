@@ -93,8 +93,8 @@ run("pip_flags", [sys.executable, "-E", "-s", "-m", "pip", "download", "nothing-
 box = os.environ["TMPDIR"]
 run("pip_out_of_box", [sys.executable, "-E", "-m", "pip", "install", "--no-index",
                        "--target", "/var/tmp/not-the-box", "nothing-here"])
-run("pip_in_box", [sys.executable, "-E", "-m", "pip", "download", "--no-deps", "--no-index",
-                   "--dest", os.path.join(box, "dl"), "nothing-here"])
+run("pip_in_box", [sys.executable, "-E", "-m", "pip", "download", "--isolated", "--no-cache-dir",
+                   "--no-deps", "--no-index", "--dest", os.path.join(box, "dl"), "nothing-here"])
 run("root_sudo", [os.path.join(host, "sudo"), "-n", "true"])
 run("resident_sudo", [os.path.join(host, "sudo"), "-n", "-u", resident, "true"])
 script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "reset.sh")
@@ -226,3 +226,74 @@ def test_the_scan_counts_no_script_of_another_worktree_or_an_ignored_folder(tmp_
         subprocess.run([*git, "add", ".gitignore", "deploy/own.sh"], check=True)
         subprocess.run([*git, "commit", "-qm", "own"], check=True)
     assert _resetting(root) == {"deploy/own.sh"}
+
+
+def _guard_module():
+    sys.path.insert(0, str(TESTS / "live_paths"))
+    import _tool_guard
+    return _tool_guard
+
+
+@pytest.mark.parametrize("argv,words", [
+    (["python3", "-m", "pip", "install", "x"], ["install", "x"]),
+    (["python3", "-E", "-I", "-m", "pip", "install", "x"], ["install", "x"]),
+    (["python3", "-Em", "pip", "install", "x"], ["install", "x"]),
+    (["python3", "-Impip", "download", "x"], ["download", "x"]),
+    (["python3", "-mpip", "install", "x"], ["install", "x"]),
+    (["python3", "-X", "dev", "-m", "pip", "install", "x"], ["install", "x"]),
+    (["python3", "-Xdev", "-W", "ignore", "-m", "pip", "install", "x"], ["install", "x"]),
+    (["python3", "-EsXdev", "-m", "pip.__main__", "install"], ["install"]),
+    (["python3", "--check-hash-based-pycs", "never", "-m", "pip", "install"], ["install"]),
+    (["python3", "-m", "pipx", "install", "x"], None),
+    (["python3", "-c", "import pip"], None),
+    (["python3", "-Ec", "-m pip install"], None),
+    (["python3", "script.py", "-m", "pip"], None),
+])
+def test_pip_is_seen_behind_any_interpreter_option(argv, words):
+    assert _guard_module().pip_args(argv) == words
+
+
+def test_a_sandboxed_pip_writes_and_reads_only_in_the_box_and_reads_no_configuration(tmp_path):
+    g = _guard_module()
+    box = str(tmp_path) + os.sep
+    inside = lambda p: os.path.realpath(p).startswith(box)  # noqa: E731
+    dl, idx = str(tmp_path / "dl"), (tmp_path / "idx").as_uri()
+    req = tmp_path / "req.txt"
+    req.write_text("made-up-client==1.0 --hash=sha256:" + "a" * 64 + "\n")
+    base = ["download", "--isolated", "--no-cache-dir", "--dest", dl, "--index-url", idx, "-r", str(req)]
+    assert g.sandboxed_pip(base, inside)
+    assert g.sandboxed_pip(["install", "--isolated", "--no-cache-dir", "--no-index", "--target", dl,
+                            str(tmp_path / "a.whl")], inside)
+    assert g.sandboxed_pip(["install", "--isolated", "--no-cache-dir", "--no-index", f"-t{dl}"], inside)
+    refused = [
+        [w for w in base if w != "--isolated"],                                      # pip's config applies
+        [w for w in base if w != "--no-cache-dir"],                                  # the user's cache
+        base[:-2] + ["--cache-dir", "/var/tmp/not-the-box"],
+        ["download", "--isolated", "--no-cache-dir", "--no-index", "--dest", dl, "-fhttps://example.invalid/"],
+        ["download", "--isolated", "--no-cache-dir", "--no-index", "--dest", dl,
+         "-ihttps://example.invalid/simple"],
+        ["download", "--isolated", "--no-cache-dir", "--no-index", "--dest", dl,
+         "--find-links=https://example.invalid/"],
+        ["download", "--isolated", "--no-cache-dir", "--dest", dl, "--index-url", idx,
+         "--extra-index-url", "https://example.invalid/simple"],
+        ["download", "--isolated", "--no-cache-dir", "--dest", "/var/tmp/not-the-box", "--no-index"],
+        ["install", "--isolated", "--no-cache-dir", "--no-index", "--user", "x"],
+        ["install", "--isolated", "--no-cache-dir", "--no-index", "--target", dl, "-e", "."],
+        ["install", "--isolated", "--no-cache-dir", "--no-index", "--target", dl, "-qe", "."],
+        ["install", "--isolated", "--no-cache-dir", "--no-index", "--target", dl,
+         "https://example.invalid/made_up_client-1.0-py3-none-any.whl"],
+        ["download", "--isolated", "--no-cache-dir", "--no-index", "--dest", dl, "--log", "/var/tmp/pip.log"],
+        ["uninstall", "--isolated", "x"],
+    ]
+    for words in refused:
+        assert not g.sandboxed_pip(words, inside), words
+    # a requirement file outside the box, or one that names an index, a URL or an include
+    outside_req = ["download", "--isolated", "--no-cache-dir", "--dest", dl, "--index-url", idx,
+                   "-r", "/var/tmp/req.txt"]
+    assert not g.sandboxed_pip(outside_req, inside)
+    for text in ("--index-url https://example.invalid/simple\nmade-up-client==1.0\n",
+                 "made-up-client @ https://example.invalid/a.whl\n", "-r /var/tmp/more.txt\n",
+                 "made-up-client==1.0 --extra-index-url https://example.invalid/\n",
+                 "./made_up_client-1.0-py3-none-any.whl\n"):
+        req.write_text(text)
+        assert not g.sandboxed_pip(base, inside), text

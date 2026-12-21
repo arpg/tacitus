@@ -215,6 +215,52 @@ def release_packages(live: Path) -> list[str]:
             if isinstance(r, dict) and r.get("name") and r.get("version")][:20]
 
 
+def _this_interpreter() -> dict:
+    """preprocessor/release_packages.py interpreter(), spelled here so this
+    module imports nothing."""
+    return {"python": sys.implementation.cache_tag, "platform": sys.platform,
+            "machine": os.uname().machine, "prefix": os.path.realpath(sys.prefix)}
+
+
+def packages_elsewhere(live: Path) -> str:
+    """The interpreter the installed release's packages were installed for,
+    when that is not this process's ("" when it is, or none were): a
+    process here does not take them (release_packages.py)."""
+    doc = read_owner_json(live / ".packages.json") or {}
+    if doc.get("release") != installed(live).get("version") or not doc.get("installed"):
+        return ""
+    if all(doc.get(k) == v for k, v in _this_interpreter().items()):
+        return ""
+    return str(doc.get("interpreter") or doc.get("prefix") or "another Python")[:200]
+
+
+def floors_here(live: Path, private: Path) -> tuple[list[str], str]:
+    """(each requirement of the installed release this interpreter lacks or
+    holds below its floor, the one command that installs them here), read
+    with the installed release's scripts/install/install_plan.py; ([], "")
+    when it meets them all or the lists cannot be read."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "tacitus_install_plan_here", live / "scripts" / "install" / "install_plan.py")
+        ip = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ip)
+        files = [ip.BASE_FILE] + ([ip.SLACK_FILE] if ip.owner_uses_slack(private) else [])
+        reqs = []
+        for name in files:
+            if (live / name).is_file():
+                reqs += ip.requirement_lines((live / name).read_text(encoding="utf-8"))
+        gone = ip.unmet(reqs)
+    except Exception:
+        return [], ""
+    specs = [f"{n}>={f}" if f else n for n, f, _h in gone]
+    if not specs:
+        return [], ""
+    import shlex
+    return ([s + (f" (installed {h})" if h else " (not installed)") for s, (_n, _f, h) in zip(specs, gone)],
+            shlex.join(ip.install_words(specs)))
+
+
 # ── release notes ────────────────────────────────────────────────────
 
 def _notes_entries(st: dict) -> list[dict]:
@@ -401,13 +447,23 @@ def doctor_row(live: Path, private: Path, ea: Path,
     if held.get("version") and held.get("packages"):
         return ("WARN", f"{detail}; {held['version']} waits for Python packages: "
                         f"{', '.join(held['packages'])}"
-                        + (f" ({held['pinned']})" if held.get("pinned") else ""),
+                        + (f" ({held['pinned']})" if held.get("pinned") else "")
+                        + (f"; the next try is after {held['retry_after']}"
+                           if held.get("retry_after") and not held.get("unsatisfiable") else ""),
                 f"run: {held.get('command', '?')}; the next hourly run then installs "
                 f"{held['version']} (docs/updates.md, \"New packages\")")
     if held.get("version"):
         return ("WARN", f"{detail}; {held['version']} held back: {held.get('reason', '?')}",
                 "it installs with the next newer release, or by hand: python3 "
                 f"{live}/scripts/update.py apply --tag {held['version']}")
+    elsewhere = packages_elsewhere(live)
+    if elsewhere:
+        short, cmd = floors_here(live, private)
+        note = f"its Python packages are for {elsewhere}, not this Python ({sys.executable})"
+        if short:
+            return ("WARN", f"{detail}; {note}, which lacks {', '.join(short)}",
+                    f"run the jobs on {elsewhere}, or install them for this Python: {cmd}")
+        detail = f"{detail}; {note}"
     age = _age_s(st.get("checked_at", ""), now)
     if age is None or age > STALE_CHECK_S:
         return ("WARN", f"{detail}; " + ("no check yet" if age is None

@@ -37,6 +37,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
+# This release's pinned packages first (docs/updates.md, "New packages"): the
+# package rows (slack: packages) then see what the services import.
+import release_packages  # noqa: E402,F401
 RESULTS: list[dict] = []
 # Chat-dependent checks are required only when the mode has a chat.
 NEEDS_CHAT = True

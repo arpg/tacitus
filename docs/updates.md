@@ -357,53 +357,94 @@ marker after `;` may compare `sys_platform`, `platform_machine`,
 `platform_system`, `os_name`, `implementation_name`, `python_version` or
 `python_full_version` with a quoted value, joined by `and` or `or`.
 
-**What installs.** Every missing package must have an entry at or above
-its floor, or nothing installs. Then the updater installs each entry
-that applies on this machine and that the interpreter lacks or holds
-older than the entry's version: the missing packages and the
-dependencies the list holds for them. It runs as the owner (never as
-root; a run as root installs nothing), with the interpreter the check
-used, into the new release's own folder, `<stage>/.packages`, before
-anything switches:
+**What installs.** Every missing package must have an entry that applies
+on this machine at or above its floor, or nothing installs. Then the
+updater installs what this machine needs and nothing else, as the owner
+(never as root; a run as root installs nothing), with the interpreter
+the check used, into the new release's own folder, `<stage>/.packages`,
+before anything switches:
 
-1. `pip download --no-deps --require-hashes --only-binary=:all:` of
-   exactly those entries, from the index named on the command line, into
-   a fresh owner-private folder. pip reads no configuration file and no
-   `PIP_*` or `PYTHON*` variable (`--isolated`, `PIP_CONFIG_FILE` set to
-   the null device, `python3 -E`), and its download cache is the
+1. `pip download --no-deps --require-hashes --only-binary=:all:` of the
+   missing packages' entries, from the index named on the command line,
+   into a fresh owner-private folder. pip reads no configuration file and
+   no `PIP_*` or `PYTHON*` variable (`--isolated`, `PIP_CONFIG_FILE` set
+   to the null device, `python3 -I`), and its download cache is the
    updater's own, `~/.ea-private/update/pip-cache`.
 2. The updater's own check of each file: a wheel of one entry, at its
-   version, whose sha256 the entry names; one file per entry and no other.
-3. `pip install --no-index --no-deps --target <stage>/.packages` of those
-   files, offline. A wheel runs no code as it installs, and there is no
-   dependency resolution: nothing outside the list is ever fetched.
-4. The updater's own check of the folder: the distributions are exactly
+   version, whose sha256 the entry names; its `.dist-info` folder and
+   METADATA name that entry, and the tags in its file name are the tags
+   its WHEEL file gives, so a wheel renamed for another platform is
+   refused; one file per entry and no other.
+3. The dependencies each wheel declares (its `Requires-Dist` lines, with
+   this machine's markers and no extras): one the interpreter lacks, or
+   holds outside the declared range, needs an entry in that range, and
+   steps 1 and 2 fetch it; a dependency the list does not hold stops the
+   install. An entry nothing needs on this machine is never fetched, so
+   an entry with no wheel for this machine stops only an install that
+   needs it.
+4. `pip install --no-index --no-deps --target <stage>/.packages` of the
+   checked files, offline. A wheel runs no code as it installs, and there
+   is no dependency resolution: nothing outside the list is ever fetched.
+5. The updater's own check of the folder: the distributions are exactly
    those entries at their versions, each file their `RECORD` names is
-   there with its hash, and no other file is. No one but the owner can
-   write what went in.
-5. The record, `<stage>/.packages.json`: what went in, and the
-   interpreter it suits (its cache tag, platform and machine).
+   there with its hash, and no other file is, bytecode included. No one
+   but the owner can write what went in. A wheel whose regular package
+   (an `__init__.py` at the top) would hide a package another installed
+   distribution provides is refused: `google/__init__.py` first on the
+   path would hide every `google.*` package of the interpreter. A
+   namespace portion of its own (no `__init__.py`) merges and passes.
+6. The record, `<stage>/.packages.json`: what went in, and the
+   interpreter it suits (its cache tag, platform, machine and
+   environment, `sys.prefix`).
+7. The import check: a child of the same interpreter, with the stage's
+   folder taken through the hook, imports each installed package and
+   each import the release's code (`ea-chat-bot.py`, `preprocessor/`,
+   `botcore/`, `scripts/`) makes of them, except one in a `try` that runs
+   without it. A failure holds the release.
 
 The release is then smoked, swapped and gated as any other. A failed
 download, a hash that does not match, a network failure, a failed or
 partial install, or any check above removes the stage: the running
 release, its packages included, is left as it was, and the new one is
-held as below and tried again next hour. A failed health gate switches
-back to the release before, whose own folder is untouched, so the
-rollback takes the packages back with the code. Older releases go with
-their folders.
+held as below. A failed health gate switches back to the release before,
+whose own folder is untouched, so the rollback takes the packages back
+with the code. Older releases go with their folders.
+
+**Trying again.** The hold keeps a key of the release's commit, the
+packages the check names and the interpreter. A failure that the same
+release always gives on this interpreter (a hash, a file that is not on
+the list, a dependency the list lacks, a renamed wheel, a package that
+would hide another) is not tried again until the key changes: a newer
+release, a package the owner installs by hand, or another interpreter.
+Any other failure (the network, pip, the import check) is tried again
+after 1, 2, 4, 8, 16, then every 24 hours, with no export or download in
+between. `update.py apply --tag vX.Y.Z` tries at once. What the status
+file keeps of a failure is a fixed reason code (`download`, `hash`,
+`not-listed`, `tags`, `hidden`, `import`, ...) and pip's words with
+letters, digits and plain punctuation only: the EA reads its copy of the
+status, and an index's error text is no instruction. The update log
+keeps the whole line.
 
 **How the code finds them.** `preprocessor/release_packages.py` puts
 `<release>/.packages` on `sys.path`, before the interpreter's own
 site-packages, in a process that runs that release's code, when the
 folder and its record belong to the owner (or root), no one else can
-write them, and the record names that process's interpreter; otherwise
-it changes nothing. Each process takes the folder of the release it
-started from (the hook's real path), so the packages move with the code
-at the next start. Every module that imports a package from outside the
-standard library imports the hook first (tests/test_release_packages.py
-holds it). The updater itself never imports it, so its check reads the
-interpreter's own packages.
+write them, and the record names that process's interpreter and
+environment; otherwise it changes nothing. A process on another
+environment, such as a cron job on the system Python while the services
+run on a venv, does not take the folder, since the updater checked and
+installed for the services' environment; the doctor, run on such a
+Python, names the floors it lacks there and the one command for it. Each
+process takes the folder of the release it started from (the hook's
+real path), so the packages move with the code at the next start. Every
+module that imports a package from outside the standard library, a
+string that names one (`importlib.import_module("pypdf")`) or a botcore
+module that does, imports the hook first, itself, through a module that
+does, or through its package's `__init__.py`
+(tests/test_release_packages.py holds it); the doctor imports it before
+any row, so `slack: packages` sees what the services take. The updater
+itself never imports it, so its check reads the interpreter's own
+packages.
 
 **The settings.** Both are in the owner-private `update.json`, the only
 place that counts; nothing in the EA user's space, no mail and no chat
@@ -418,7 +459,8 @@ text can add to the list, start an install or turn installs on:
 
 **When nothing installs**, because the list does not cover a package,
 the release has no list, the list is refused, installs are off or the
-install failed, the release is held. The hold names each package, why
+install failed, the release is held ("Trying again" above for a failed
+install). The hold names each package, why
 the list did not install it, and one command, the pip line
 `scripts/install/setup.sh` runs: that interpreter's own pip, with
 `--break-system-packages` only when the Python is externally managed
