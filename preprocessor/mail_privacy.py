@@ -102,6 +102,13 @@ TICK_CAP = 40
 RETRY_LIMIT = 3
 # The weekly report's reload line covers this many days.
 RELOAD_DAYS = 7
+# The daily report is a diagnostic: its reader is the health room, in debug
+# mode. These numbers warn on the status light in any mode (breaches): the
+# share of mail whose extraction failed, from WARN_ERRORS_MIN errors up,
+# and the minutes the own model's reloads cost on the last whole day.
+WARN_ERROR_SHARE = 0.05
+WARN_ERRORS_MIN = 20
+WARN_RELOAD_MIN_A_DAY = 60
 SEEN_TTL = timedelta(days=40)
 REPLY_WINDOW = timedelta(days=3)
 COLD_MS = 60_000
@@ -3227,15 +3234,68 @@ def _shadow_last_day(cfg: dict) -> bool:
     return datetime.now().astimezone().date() == until
 
 
+def warn_numbers() -> dict:
+    """The numbers breaches() reads, without the rest of measure(): the
+    messages, their extraction errors (after a freeze, the test window's
+    only) and the own model's reloads."""
+    recs = list(load_index()["by_key"].values())
+    fz = _frozen_setup()
+    if fz and fz.get("frozen_at"):
+        recs = [r for r in recs if str(r.get("received") or "") >= fz["frozen_at"]]
+    out = {"messages": len(recs), "errors": sum(1 for r in recs if r.get("status") == "error")}
+    try:
+        out["reloads"] = remote_llm.reload_stats(days=RELOAD_DAYS)
+    except Exception as e:
+        out["reloads"] = {"error": type(e).__name__}
+    return out
+
+
+def breaches(m: dict, today: date | None = None) -> list[str]:
+    """The report's numbers past a limit, each one plain line; [] for a
+    routine day. Counts and minutes only."""
+    out = []
+    n, err = int(m.get("messages") or 0), int(m.get("errors") or 0)
+    if n and err >= WARN_ERRORS_MIN and err / n >= WARN_ERROR_SHARE:
+        out.append(f"Mail extraction failed on {err} of {n} messages ({err / n:.0%}). "
+                   f"The limit is {WARN_ERROR_SHARE:.0%}.")
+    r = m.get("reloads") if isinstance(m.get("reloads"), dict) else {}
+    day = ((today or datetime.now().astimezone().date()) - timedelta(days=1)).isoformat()
+    lost = round(int(((r.get("by_day") or {}).get(day) or {}).get("lost_s") or 0) / 60)
+    if lost >= WARN_RELOAD_MIN_A_DAY:
+        out.append(f"Own model reloads cost {lost} minutes on {day}. The limit is "
+                   f"{WARN_RELOAD_MIN_A_DAY} minutes a day.")
+    return out
+
+
+def warn_if_breached(m: dict | None = None, cfg: dict | None = None) -> list[str]:
+    """Post the numbers past a limit as one warning the status light keeps
+    in any mode (`remote-warning`, not a diagnostic), while the own model
+    reads mail or scheduling. The lines posted; [] for none."""
+    cfg = cfg if cfg is not None else remote_llm.config()
+    if not (remote_llm.reading("mail", cfg) or remote_llm.reading("scheduling", cfg)):
+        return []
+    lines = breaches(m if m is not None else warn_numbers())
+    if lines:
+        try:
+            import chat_alerts
+            chat_alerts.post_to_chat(chat_alerts.health_channel_key(),
+                                     "Your own AI model's numbers passed a limit:\n"
+                                     + "\n".join(f"- {x}" for x in lines), light="remote-warning")
+        except Exception as e:
+            print(f"mail_privacy: warning post failed: {e}", file=sys.stderr)
+    return lines
+
+
 def report(post: bool = False) -> dict:
     cfg = remote_llm.config()
     if post and not _shadow_last_day(cfg):
         # The posted report's one reader is the health room. With debug
         # mode off nothing posts there, so it is not built. The shadow
-        # run's last day still writes its final report.
+        # run's last day still writes its final report. Numbers past a
+        # limit warn either way.
         import chat_notify
         if chat_notify.diagnostic_muted(chat_notify.health_channel_key(), "the remote model's report"):
-            return {"skipped": "debug mode is off", "text": ""}
+            return {"skipped": "debug mode is off", "text": "", "warned": warn_if_breached(cfg=cfg)}
     m = measure()
     s = _sched_report()
     day_n, _days = _day_numbers(cfg)
@@ -3291,6 +3351,7 @@ def report(post: bool = False) -> dict:
                                              diagnostic=True, light="remote-report")
             except Exception as e:
                 print(f"mail_privacy: post failed: {e}", file=sys.stderr)
+        warn_if_breached(m, cfg)
         if last_day:
             path = final_report(m, s)
             try:

@@ -841,16 +841,18 @@ ROUTES = {  # docs/webchat.md, Status light: each alert kind on the web chat, in
     "sentinel": "light", "boundary": "light", "plugin-integrity": "light",
     "tripwire": "light with read", "persistence": "light with read", "outbound": "light with read",
     "outbound-check": "light with read", "preferences": "light with read",
-    "eval": "history", "release-tests": "history", "reconcile": "history", "closure-signals": "history",
-    "remote-report": "history", "invite-eval": "history", "housekeeping": "history", "tidy": "history",
+    "eval": "history", "eval-flake": "history", "could-not-run": "history", "release-tests": "history",
+    "reconcile": "history", "closure-signals": "history", "remote-report": "history",
+    "remote-warning": "history", "invite-eval": "history", "housekeeping": "history", "tidy": "history",
 }
 POSTERS = {
     "preprocessor/sentinel.py": "sentinel", "scripts/boundary-audit.py": "boundary",
     "preprocessor/plugin_registry.py": "plugin-integrity", "preprocessor/ghost_week.py": "tripwire",
     "preprocessor/persistence_digest.py": "persistence", "scripts/outbound-review.py": "outbound",
-    "scripts/preferences-digest.py": "preferences", "tests/release/run_release.py": "release-tests",
+    "scripts/preferences-digest.py": "preferences",
+    "tests/release/run_release.py": ("release-tests", "could-not-run"),
     "preprocessor/ledger_reconcile.py": "reconcile", "preprocessor/closure_policy.py": "closure-signals",
-    "preprocessor/mail_privacy.py": "remote-report", "preprocessor/invite_eval.py": "invite-eval",
+    "preprocessor/mail_privacy.py": ("remote-report", "remote-warning"), "preprocessor/invite_eval.py": "invite-eval",
     "preprocessor/row_housekeeping.py": "housekeeping", "preprocessor/state_tidy.py": "tidy",
 }
 # The security alerts the owner must read and mark seen (docs/SECURITY.md:
@@ -868,7 +870,9 @@ def test_the_routing_table_names_every_kind():
     assert {k for k in MUST_READ if L.NOTICE_WORDS[k][4]} == PUSHES
     assert all(L.NOTICE_WORDS[k][0] == "problem" for k in PUSHES)
     assert set(L.EVENT_WORDS) == set(chat_notify.LIGHT_EVENT_KINDS)
-    assert "eval" in (REPO / "tests" / "evals" / "run_full_if_changed.sh").read_text().split("light=")[1][:8]
+    nightly = (REPO / "tests" / "evals" / "run_full_if_changed.sh").read_text()
+    assert "light=sys.argv[1]" in nightly and '"${2:-eval}"' in nightly
+    assert "eval-flake" in nightly and "could-not-run" in nightly
 
 
 @pytest.mark.parametrize("path,kind", sorted(POSTERS.items()))
@@ -880,7 +884,8 @@ def test_each_alert_poster_names_its_kind(path, kind):
             for kw in node.keywords:
                 if kw.arg == "light":
                     found.add(ast.get_source_segment(src, kw.value))
-    assert found and all(kind in f for f in found), found
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    assert found and all(any(k in f for k in kinds) for f in found), found
 
 
 @pytest.fixture
@@ -959,16 +964,23 @@ def test_an_alert_posts_when_the_light_is_not_running(web):
 
 def test_with_debug_mode_on_the_light_carries_each_alert_and_the_health_room_logs_it(web):
     """Debug mode no longer turns the light off: each alert is on the light
-    (a notice still waits for Got it), a report is an entry, and the
-    health room gets each one as written, the log; Ask Tacitus gets none."""
+    (a notice still waits for Got it), and the health room gets each one
+    as written, the log; Ask Tacitus gets none. A diagnostic report goes
+    to the health room alone: on the light it was a second copy beside
+    the warnings. A report that is no diagnostic (housekeeping) is an
+    entry, as before."""
     web.block(debug=True)
     web.store.light_mark()
     assert chat_notify.post("health", "A safety check failed.", light="boundary", _bypass_quiet=True)
     assert chat_notify.post("health", "A web check failed.", light="outbound", _bypass_quiet=True)
     assert chat_notify.post("health", "Reconcile: 3 rows.", diagnostic=True, light="reconcile")
-    assert sorted(_texts(web.store, "r5")) == ["A safety check failed.", "A web check failed.", "Reconcile: 3 rows."]
+    assert chat_notify.post("health", "Self-test: 1 case missed once.", diagnostic=True, light="eval-flake")
+    assert chat_notify.post("personal", "Housekeeping: 2 notes rewritten.", light="housekeeping")
+    assert sorted(_texts(web.store, "r5")) == ["A safety check failed.", "A web check failed.",
+                                               "Housekeeping: 2 notes rewritten.", "Reconcile: 3 rows.",
+                                               "Self-test: 1 case missed once."]
     assert [n["kind"] for n in web.store.light_notices()] == ["outbound"]
-    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:reconcile"]
+    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:housekeeping"]
     assert _texts(web.store, "main") == []
     # the must-read alert still notifies: red, one push, on top, and it stays until Got it
     fe = FakeFE(web.store)
@@ -990,6 +1002,11 @@ def test_the_ea_channel_named_for_health_gets_no_log_in_debug_mode(web):
     web.store.light_mark()
     assert chat_notify.post("health", "A safety check failed.", light="boundary", _bypass_quiet=True)
     assert _texts(web.store, "main") == []
+    # with no health room of its own, a diagnostic report stays a history
+    # entry on the light: no report is lost
+    assert chat_notify.post("health", "Reconcile: 3 rows.", diagnostic=True, light="reconcile")
+    assert _texts(web.store, "main") == []
+    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:reconcile"]
 
 
 def test_on_slack_nothing_changes(web, monkeypatch):
