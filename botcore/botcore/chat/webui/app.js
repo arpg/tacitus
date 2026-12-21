@@ -258,6 +258,28 @@ async function request(method, path, body) {
   return data;
 }
 
+// A read that waits out a restart of the bot (a deploy takes the server away for a few seconds): a network error or a
+// 502, 503 or 504 is tried again, 0.5 s, 1 s, then every 2 s, for RECONNECT_MS before the error reaches the caller.
+// `waiting` runs once, at the first retry, to draw a neutral "Reconnecting" state; `stale` ends the wait when the
+// person has moved on.
+const RECONNECT_MS = 30000;
+const restarting = (e) => e instanceof TypeError || [502, 503, 504].includes(e.status);
+async function patiently(path, { waiting, stale } = {}) {
+  const t0 = Date.now();
+  for (let i = 0; ; i++) {
+    try { return await call('GET', path); } catch (e) {
+      const pause = Math.min(2000, 500 * 2 ** i);
+      if (!restarting(e) || S.halted || (stale && stale()) || Date.now() - t0 + pause > RECONNECT_MS) throw e;
+      if (!i && waiting) waiting();
+      await new Promise((resolve) => { setTimeout(resolve, pause); });
+    }
+  }
+}
+
+// An error line in place of a view, with a Retry button.
+const failed = (text, retry) => [h('p', { class: 'empty' }, text),
+  h('button', { type: 'button', class: 'btn small retry-load', onclick: retry }, 'Retry')];
+
 function toast(text) {
   const el = $('toast');
   el.textContent = text;
@@ -1118,8 +1140,8 @@ const passed = (ch, seq) => { if (seq > (S.counted.get(ch) || 0)) S.counted.set(
 
 // The places and every count from the bot: at the start, back on the screen, and when the stream opens again
 // (an iPhone's home-screen app loses its stream while it is away).
-async function loadChannels() {
-  S.channels = (await call('GET', '/channels')) || [];
+async function loadChannels(waiting) {
+  S.channels = (await (waiting ? patiently('/channels', { waiting }) : call('GET', '/channels'))) || [];
   S.channels.forEach((c) => takeCounts(c.id, c));
 }
 const redraw = () => { renderChannels(); renderThreads(); };
@@ -2503,7 +2525,7 @@ async function loadThreads(ch, older) {
   if (older && oldest) q += `&before=${oldest}`;
   const asked = S.stateSeq;
   try {
-    const got = await call('GET', ch === EVERY ? `/everything${q}` : `/channels/${enc(ch)}/threads${q}`);
+    const got = await patiently(ch === EVERY ? `/everything${q}` : `/channels/${enc(ch)}/threads${q}`, { waiting: () => toast('Reconnecting...') });
     const rows = ch === EVERY ? got.threads : got, extra = ch === EVERY ? got.active || [] : [];
     noteNames([...rows, ...extra]);
     const all = [...rows, ...extra.filter((a) => !rows.some((r) => sameRow(r, a.channel, threadOf(a))))];
@@ -2606,8 +2628,12 @@ async function openThread(ch, tk, token) {
     $('thread-title').textContent = 'Conversation';
     box.replaceChildren(h('p', { class: 'empty' }, 'Loading...'));
   }
+  const cached = S.msgs.get(key).length > 0;
   try {
-    const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
+    const rows = await patiently(`/channels/${enc(ch)}/threads/${enc(tk)}`, {
+      stale: () => token !== S.route,
+      waiting: () => { if (!cached) box.replaceChildren(h('p', { class: 'empty reconnecting' }, 'Reconnecting...')); },
+    });
     rows.forEach(remember);
     // The read wins, except where the stream brought a newer copy or a
     // message the read did not see yet.
@@ -2622,7 +2648,7 @@ async function openThread(ch, tk, token) {
     renderThread();
     place();
   } catch (e) {
-    if (token === S.route) box.replaceChildren(h('p', { class: 'empty' }, `Could not load the conversation: ${e.message}`));
+    if (token === S.route) box.replaceChildren(...failed(`Could not load the conversation: ${e.message}`, () => openThread(ch, tk, token)));
   }
 }
 
@@ -5859,9 +5885,10 @@ async function boot() {
   // Wait for the stream before the first reads, so no event falls between them.
   await Promise.race([es.ready, new Promise((resolve) => { setTimeout(resolve, 3000); })]);
   try {
-    await loadChannels();
+    await loadChannels(() => toast('Reconnecting...'));
   } catch (e) {
     toast(`Could not load your projects: ${e.message}`);
+    $('messages').replaceChildren(...failed(`Could not load your projects: ${e.message}`, boot));
     return;
   }
   S.ready = true;
