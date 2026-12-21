@@ -205,6 +205,39 @@ published app (always a public client) signs in instead. The bot's
 first, then the auth sources of enabled owner-zone plugins, then the
 configured interactive seeding method.
 
+### Signing in again from the chat
+
+When the refresh token stops working (a password change, an admin
+revocation, months unused), the owner signs in again from the chat, on a
+phone if need be, with no terminal:
+
+1. Say `connect Outlook` in the chat, or tap **Sign in again** on the
+   status light's "Mail sign-in needs you". The bot posts a :lock: card
+   that names the account. Nothing starts yet.
+2. Tap **Sign in**. A Microsoft link takes the card's place. Open it and
+   sign in as that account.
+3. The browser then opens a page that does not load (the app's loopback
+   redirect). Copy the whole address from the address bar and paste it
+   in the chat within 15 minutes.
+
+The bot trades the code owner side and saves the token in
+`~/.ea/auth/msal_token_cache.json` with the owner checks, the file the
+terminal sign-in writes. It works for every option above that signs in
+through the MSAL cache (Option A with its secret and its registered
+redirect, Option B with `http://localhost` registered, the published
+app). It does not apply in three cases, and the chat says what does:
+
+- **The Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6): sign
+  in again as the gate, `sudo bash deploy/enable-graph-gate.sh --sign-in`.
+- **No account in the cache yet:** the first sign-in is at the computer
+  (`python3 preprocessor/graph_client.py`); the chat only renews it.
+- **Another account:** a sign-in as any account but the cache's is
+  refused and saves nothing.
+
+Why a tap and not a message: a sign-in is the owner's to make, so only
+the owner's tap on the bot's card starts one, through the one-time token
+the Send buttons use (docs/SECURITY.md, "Outlook sign-in from the chat").
+
 ### Token Sources From Owner Plugins
 
 An owner-zone plugin can declare `owner_hooks.auth_sources`
@@ -546,4 +579,5 @@ Graph token.
 | `~/.claude/.credentials.json` | Claude Code MCP connector credentials |
 | `~/.ea/state/pending-confirmations.json` | One-time confirmation tokens |
 | `preprocessor/graph_client.py` | Graph API auth logic (MSAL silent, then owner plugin auth sources, then interactive seed) |
+| `preprocessor/outlook_signin.py` | Outlook signs in again from the chat (the card, the link, the pasted address) |
 | `preprocessor/google_calendar_client.py` | Google Calendar OAuth client |

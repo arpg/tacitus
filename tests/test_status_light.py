@@ -1136,7 +1136,20 @@ def test_two_calendars_that_cannot_be_read_are_one_condition(ctx):
     CR.note("google", [], now=NOW + 1200)
     [c] = L.src_calendars(ctx)
     assert "your Outlook calendar" in c.line and "sign in to Outlook" in c.todo
-    assert c.action is None                      # Outlook signs in on the computer only
+    # Outlook signs in again from the chat (outlook_signin.py), with no Graph gate here.
+    assert c.action == {"label": "Sign in again", "say": "connect Outlook"}
+    assert c.todo == L.OUTLOOK_CHAT_TODO and "connect Outlook" in c.detail
+
+
+def test_an_outlook_calendar_signs_in_on_the_computer_where_the_gate_holds_the_sign_in(ctx, tmp_path,
+                                                                                         monkeypatch):
+    import calendar_reads as CR
+    marker = tmp_path / "gate-enabled"
+    marker.write_text("")
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(marker))
+    CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW)
+    [c] = L.src_calendars(ctx)
+    assert c.action is None and "sign in to Outlook again on its computer" in c.todo
 
 
 def test_google_and_outlook_signed_out_offer_connect_for_google_and_say_outlook(ctx):
@@ -1146,7 +1159,7 @@ def test_google_and_outlook_signed_out_offer_connect_for_google_and_say_outlook(
     [c] = L.src_calendars(ctx)
     assert c.action == {"label": "Connect", "say": "connect Google Calendar"}
     assert c.todo.startswith("Tap Connect, and Tacitus sends you a link to sign in to Google again.")
-    assert "sign in to Outlook again on its computer" in c.todo
+    assert c.todo.endswith("To sign in to Outlook again too, say connect Outlook.")
     for words in (c.title, c.line, c.todo):
         assert GOOGLE_A not in words and not JARGON.search(words) and "\u2014" not in words
 

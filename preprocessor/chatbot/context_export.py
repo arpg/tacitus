@@ -86,9 +86,10 @@ def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
 
         # Format messages for the manifest
         thread_msgs = []
+        from preprocessor import signin_addresses as _addresses
         for msg in raw_messages:
             sender = "EA" if msg.is_self or msg.is_bot else "User"
-            text = msg.text.strip()
+            text = _addresses.redact(msg.text.strip())
             if text and text != "Working on it...":
                 thread_msgs.append({"sender": sender, "text": text})
 

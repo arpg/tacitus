@@ -164,6 +164,14 @@ Bash(git config *alias.*)
 Bash(*git config *alias.*)
 Bash(*git * config *alias.*)
 
+# --- outlook_signin.py: the owner's Outlook sign-in from the chat ----
+# Every step refuses a process that is not the owner's, and `begin` needs
+# the one-time token only the owner's tap mints; this keeps a model lane
+# from even trying, however it names the module: the script's path, with
+# or without arguments, `python3 -m preprocessor.outlook_signin`, an
+# import in `-c`. No lane has a use for the name.
+Bash(*outlook_signin*)
+
 # --- Plugin verbs ----------------------------------------------------
 # A plugin's own gated verbs are denied by its manifest
 # (capabilities.denied_tools, docs/plugins.md). Every lane adds the
