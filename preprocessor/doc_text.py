@@ -329,7 +329,7 @@ def pdf_text(path: Path) -> str:
     data = path.read_bytes()
     text, status = pdf_utils.extract_text_from_pdf(data, max_pages=200)
     if status != pdf_utils.OK:
-        raise DocError(f"{path.name}: no text ({status})")
+        raise DocError(f"{path.name}: no text ({pdf_utils.unread_reason(status)})")
     tex = letter_source(data)
     built = f"Built by compile_letter.py from {tex}; edit that file and compile again.\n\n" if tex else ""
     return f"# {path.name} (pdf)\n\n{built}{text}"

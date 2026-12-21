@@ -215,7 +215,7 @@ class Parser:
         self.ran = []
         monkeypatch.setattr(pdf_utils, "extract_text_from_pdf", self)
 
-    def __call__(self, data, max_pages=10):
+    def __call__(self, data, max_pages=10, *, resident_ok=False):
         if self.owner:
             raise AssertionError("a PDF parser ran owner-side")
         self.ran.append(data)
