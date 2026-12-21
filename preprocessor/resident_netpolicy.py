@@ -59,7 +59,37 @@ internet. An
 IPv4-mapped IPv6 address needs no entry: the kernel sends it as IPv4, where
 the IPv4 rules apply.
 
-    resident_netpolicy.py render [--facts FILE]   the ruleset for this host (or for FILE's facts)
+On macOS the same facts and allowlist render as pf rules (render_pf),
+loaded into the anchor com.apple/250.ea-resident, which the stock
+/etc/pf.conf evaluates (`anchor "com.apple/*"`), so no system file is
+edited. Rules there match the resident's sockets (`user <uid>`, TCP and
+UDP only) and every other user passes:
+
+  allow    the same ALLOWLIST, as `pass out quick` rules.
+  answer   a connection a loopback client opens to one of the resident's
+           listeners keeps state (`pass in on lo0 ... keep state`), so its
+           replies pass; a listener's answer to any other address is
+           refused.
+  refuse   this host's addresses (`self`, read when the rules load, which
+           the boot job does again every five minutes), DENY4, DENY6, the
+           on-link prefixes and the NAT64 and 6to4 forms. A TCP connect to
+           another host is reset at once (`block return`, ECONNREFUSED); to
+           this host the reset is not delivered, so the connect runs to its
+           timeout. A UDP datagram is dropped: the send returns and no
+           answer comes.
+  pass     everything else.
+
+pf's refusal sets no error on the socket, so the probes read it as macOS
+gives it: on this host a timeout where the stack would answer at once,
+and on a local range a reset where no host answers (DARWIN_NET_PROBES, in
+place of the tailnet service address, which tailscaled itself answers).
+macOS keeps no /proc/net, so the probes there know no listener: they use
+the first free port of FREE_PORTS, and the warning about another user on
+an allowed port is not made. ICMP is outside pf's `user` match.
+
+    resident_netpolicy.py render [--facts FILE] [--format nft|pf]
+                                                  the ruleset for this host (or for FILE's facts);
+                                                  pf on macOS, nft elsewhere, unless named
     resident_netpolicy.py facts                   this host's facts, as JSON
     resident_netpolicy.py drift --file PATH       what changed since PATH was rendered (exit 1 on drift)
     resident_netpolicy.py probe                   probe as the resident, one line per target
@@ -67,7 +97,8 @@ the IPv4 rules apply.
 
 The probe program imports the standard library only. It opens one TCP
 connection per target and closes it without sending a byte, sends one byte
-to a UDP port nobody holds, and asks the resolver for `localhost`.
+to a UDP port nobody holds (on macOS it waits for the answer), and asks the
+resolver for `localhost`.
 """
 from __future__ import annotations
 
@@ -75,6 +106,7 @@ import argparse
 import ipaddress
 import json
 import os
+import platform
 import pwd
 import re
 import shutil
@@ -88,8 +120,17 @@ RESIDENT_USER = "ea-bot"
 TABLE = "ea_resident"
 RULES_FILE = Path("/etc/ea/resident-netpolicy.nft")
 UNIT = "ea-resident-netpolicy.service"
+# macOS: the pf rules file, the anchor it loads into, and the LaunchDaemon
+# (<prefix>.<PF_JOB>, launchd_labels) that loads it at boot and every
+# PF_INTERVAL_S after, through the root-owned PF_LOADER.
+PF_RULES_FILE = Path("/etc/ea/resident-netpolicy.pf")
+PF_ANCHOR = "com.apple/250.ea-resident"
+PF_JOB = "ea-resident-netpolicy"
+PF_LOADER = Path("/usr/local/libexec/ea-resident-netpolicy-load.sh")
+PF_INTERVAL_S = 300
 RESOLV_CONF = Path("/etc/resolv.conf")
 TAILNET_DEV = "tailscale0"
+TAILNET_RANGES = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 LOG_PREFIX = "ea-resident refused: "
 FACTS_MARK = "# facts: "
 PYTHON = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
@@ -146,6 +187,13 @@ REMOTE_PROBES = (
     ("100.100.100.100", "the tailnet's service address"),
 )
 TAILNET_V6_PROBE = ("fd7a:115c:a1e0::53", "the tailnet's IPv6 service address")
+# On macOS, where pf's refusal is a reset (the probe sees ECONNREFUSED), the
+# tailnet service addresses are no evidence: tailscaled answers them itself
+# with a reset. These addresses in the tailnet's ranges belong to no peer, so
+# without the policy a connect to them gets no answer.
+DARWIN_NET_PROBES = tuple(p for p in REMOTE_PROBES if p[0] != "100.100.100.100") + (
+    ("100.127.255.254", "an address in the tailnet's range"),)
+DARWIN_TAILNET_V6_PROBE = ("fd7a:115c:a1e0::ffff:fffe", "an address in the tailnet's IPv6 range")
 PROBE_TIMEOUT_S = 3
 RUN_TIMEOUT_S = 60
 MAX_OUTPUT = 256 * 1024
@@ -351,6 +399,64 @@ def render(facts: dict) -> str:
     return "\n".join(head + body) + "\n"
 
 
+def _pf_list(nets) -> str:
+    return "{ " + ", ".join(str(n) for n in nets) + " }"
+
+
+def render_pf(facts: dict) -> str:
+    """The pf rules for these facts (macOS), for the anchor PF_ANCHOR. The
+    anchor is the policy's own: loading it replaces its rules in one step
+    and touches nothing else in pf. TCP to a refused address is reset
+    (`block return`), UDP dropped."""
+    stored = _stored(facts)
+    uid = stored["uid"]
+    d4, d6 = deny_sets(facts)
+    allow = allowlist(facts)
+    head = [
+        "# The resident's network policy, generated by deploy/enable-resident-netpolicy.sh",
+        "# from preprocessor/resident_netpolicy.py. A re-run replaces this file; change",
+        "# those instead.",
+        "#",
+        f"# The resident is {stored['user']} (uid {uid}). Its connections to this host and to local",
+        "# networks are refused, except the allowlist; its internet access stays open.",
+        f"# Loaded into the pf anchor {PF_ANCHOR} (evaluated by /etc/pf.conf's",
+        "# anchor \"com.apple/*\") at boot and every five minutes by the LaunchDaemon",
+        f"# <prefix>.{PF_JOB}; nothing else in pf changes.",
+        "#",
+        "# allow:",
+    ]
+    for e in allow:
+        why = REASONS.get(e["name"]) or f"an endpoint the {e['name'][len('plugin:'):]} plugin declares"
+        head.append(f"#   {e['name']:<6} {e['proto']} {e['daddr']} port {e['ports']}: {why}")
+    head += ["#   answer replies to loopback clients of the resident's listeners",
+             "# refuse (tcp reset, udp dropped):",
+             "#   this host's own addresses (self, read when the rules load)"]
+    head += [f"#   {n:<16} {why}" for n, why in DENY4 + DENY6]
+    head += [f"#   {n:<16} on-link here" for n in stored["onlink"]]
+    head += ["#   the NAT64 (64:ff9b::/96) and 6to4 (2002::/16) forms of every IPv4 range",
+             FACTS_MARK + json.dumps(stored, sort_keys=True), ""]
+    body = [f"table <ea_deny4> const {_pf_list(d4)}",
+            f"table <ea_deny6> const {_pf_list(d6)}", ""]
+    for e in allow:
+        fam = "inet6" if ipaddress.ip_address(e["daddr"]).version == 6 else "inet"
+        ports = e["ports"].replace("-", ":")
+        body.append(f"pass out quick {fam} proto {e['proto']} from any to {e['daddr']} port {ports} "
+                    f"user {uid}  # {COMMENTS.get(e['name'], e['name'])}")
+    body += [
+        f"pass in quick on lo0 inet proto {{ tcp udp }} from any to 127.0.0.0/8 user {uid} keep state"
+        "  # answers to loopback clients",
+        f"pass in quick on lo0 inet6 proto {{ tcp udp }} from any to ::1 user {uid} keep state"
+        "  # answers to loopback clients",
+        f"block return out quick proto tcp from any to self user {uid}  # this host's own addresses",
+        f"block drop out quick proto udp from any to self user {uid}",
+        f"block return out quick inet proto tcp from any to <ea_deny4> user {uid}  # local IPv4 ranges",
+        f"block drop out quick inet proto udp from any to <ea_deny4> user {uid}",
+        f"block return out quick inet6 proto tcp from any to <ea_deny6> user {uid}  # local IPv6 ranges",
+        f"block drop out quick inet6 proto udp from any to <ea_deny6> user {uid}",
+    ]
+    return "\n".join(head + body) + "\n"
+
+
 def parse(text: str) -> dict | None:
     """The facts a rules file was rendered from, or None."""
     for line in text.splitlines():
@@ -457,6 +563,77 @@ def local_addresses(links: list) -> list[dict]:
     return out
 
 
+def ifconfig_links(text: str) -> list[dict]:
+    """`ip -j addr`-shaped links from macOS `ifconfig -a` output: each
+    interface's name, whether it is up, and its addresses with their
+    prefix length and scope (a link-local IPv6 address keeps its zone)."""
+    links: list[dict] = []
+    for line in text.splitlines():
+        head = re.match(r"^([A-Za-z0-9_.-]+): flags=[0-9a-fA-F]+<([^>]*)>", line)
+        if head:
+            flags = head.group(2).split(",")
+            links.append({"ifname": head.group(1), "operstate": "UP" if "UP" in flags else "DOWN",
+                          "loopback": "LOOPBACK" in flags, "addr_info": []})
+            continue
+        if not links or not line[:1].isspace():
+            continue
+        words = line.split()
+        if len(words) < 2 or words[0] not in ("inet", "inet6"):
+            continue
+        addr = words[1].partition("%")[0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        prefix = ip.max_prefixlen
+        if words[0] == "inet" and "netmask" in words[:-1]:
+            mask = words[words.index("netmask") + 1]
+            try:
+                prefix = bin(int(mask, 16)).count("1") if mask.startswith("0x") else \
+                    ipaddress.ip_network(f"0.0.0.0/{mask}").prefixlen
+            except ValueError:
+                pass
+        elif words[0] == "inet6" and "prefixlen" in words[:-1]:
+            try:
+                prefix = int(words[words.index("prefixlen") + 1])
+            except ValueError:
+                pass
+        scope = "host" if ip.is_loopback else "link" if ip.is_link_local else "global"
+        links[-1]["addr_info"].append({"family": words[0], "local": addr, "prefixlen": prefix,
+                                       "scope": scope})
+    return links
+
+
+def ifconfig_routes(links: list) -> list[dict]:
+    """`ip -j route`-shaped on-link routes for macOS: the network of each
+    address that is not a host address, on an interface that is up and not
+    the loopback."""
+    out = []
+    for link in links:
+        if link.get("loopback") or link.get("operstate") != "UP":
+            continue
+        for info in link.get("addr_info") or []:
+            try:
+                net = ipaddress.ip_network(f"{info['local']}/{info['prefixlen']}", strict=False)
+            except (KeyError, ValueError):
+                continue
+            if net.prefixlen < net.max_prefixlen:
+                out.append({"dst": str(net), "dev": link["ifname"]})
+    return out
+
+
+def _tailnet_addr(dev: str, addr: str) -> bool:
+    """A tailnet address of this host: on tailscale0 (Linux), or in the
+    tailnet's ranges on a utun interface (macOS)."""
+    if dev == TAILNET_DEV:
+        return True
+    try:
+        ip = ipaddress.ip_address(addr.partition("%")[0])
+    except ValueError:
+        return False
+    return dev.startswith("utun") and any(ip.version == n.version and ip in n for n in TAILNET_RANGES)
+
+
 def facts_from(uid: int, resolv_text: str, routes: list, links: list,
                deck_ports=None, gateway_port=None, plugin_allows=None) -> dict:
     """The facts the ruleset and the probes need, from the resident's uid,
@@ -479,10 +656,10 @@ def facts_from(uid: int, resolv_text: str, routes: list, links: list,
         except Exception:
             plugin_allows = []
     addrs = local_addresses(links)
-    tailnet = [a["addr"] for a in addrs if a["dev"] == TAILNET_DEV and a["scope"] == "global"]
+    tailnet = [a["addr"] for a in addrs if _tailnet_addr(a["dev"], a["addr"]) and a["scope"] == "global"]
     facts = {"user": RESIDENT_USER, "uid": int(uid), "nameservers": nameservers(resolv_text),
              "onlink": onlink_prefixes(routes), "tailnet": tailnet,
-             "addresses": [a for a in addrs if a["dev"] != "lo"],
+             "addresses": [a for a in addrs if a["dev"] not in ("lo", "lo0")],
              "deck_ports": [int(deck_ports[0]), int(deck_ports[1])],
              "gateway_port": int(gateway_port)}
     if plugin_allows:
@@ -506,6 +683,23 @@ def _ip_json(*args: str) -> list:
     return data if isinstance(data, list) else []
 
 
+def _ifconfig() -> str:
+    try:
+        r = subprocess.run(["/sbin/ifconfig", "-a"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+SYSTEM = platform.system()
+
+
+def darwin(system: str | None = None) -> bool:
+    """Whether the rules and the probes take macOS's form: for `system`
+    when named, else for this host (SYSTEM, which a test names)."""
+    return (system or SYSTEM) == "Darwin"
+
+
 def system_facts() -> dict:
     """This host's facts: the resident's uid, the resolver, the on-link
     prefixes, the tailnet addresses, every local address, the deck ports.
@@ -515,6 +709,9 @@ def system_facts() -> dict:
         resolv = RESOLV_CONF.read_text(errors="replace")
     except OSError:
         resolv = ""
+    if darwin():
+        links = ifconfig_links(_ifconfig())
+        return facts_from(uid, resolv, ifconfig_routes(links), links)
     routes = (_ip_json("-4", "route", "show", "table", "main")
               + _ip_json("-6", "route", "show", "table", "main"))
     return facts_from(uid, resolv, routes, _ip_json("addr", "show"))
@@ -579,7 +776,7 @@ def one(t):
         s.connect(addr)
         if kind == socket.SOCK_DGRAM:
             s.send(QUERY if t.get("dns") else b"\0")
-            if t.get("dns"):
+            if t.get("dns") or t.get("reply"):
                 s.recv(512)
         result = "open"
     except socket.timeout:
@@ -601,20 +798,24 @@ def _free_port(taken: set[int]) -> int:
     return next(p for p in FREE_PORTS if p not in taken)
 
 
-def probe_targets(facts: dict, socks: dict) -> list[dict]:
+def probe_targets(facts: dict, socks: dict, system: str | None = None) -> list[dict]:
     """The probes for these facts. Each: host, port, proto, expect ("refused"
-    or "reached"), kind ("host", "net" or "allow"), label, and dns for the
-    resolver query. Refused probes use a port nobody listens on, so none of
-    them reaches a service even when the policy is missing. This host's
-    tailnet addresses are among its addresses, so they are probed (and
-    refused) like the others; tcp 443 there is not opened."""
+    or "reached"), kind ("host", "net" or "allow"), label, dns for the
+    resolver query, and reply for a UDP probe that waits for the answer (on
+    macOS, where pf drops the datagram and the send itself returns).
+    Refused probes use a port nobody listens on, so none of them reaches a
+    service even when the policy is missing. This host's tailnet addresses
+    are among its addresses, so they are probed (and refused) like the
+    others; tcp 443 there is not opened."""
+    mac = darwin(system)
     tcp_free = _free_port({p for _, p, _ in socks.get("tcp", [])})
     udp_free = _free_port({p for _, p, _ in socks.get("udp", [])})
     out = []
 
     def add(host, port, proto, expect, kind, label, dns=False):
         out.append({"host": host, "port": port, "proto": proto, "expect": expect,
-                    "kind": kind, "label": label, "dns": dns})
+                    "kind": kind, "label": label, "dns": dns,
+                    **({"reply": True} if mac and proto == "udp" else {})})
 
     for host, label in (("127.0.0.1", "loopback"), ("::1", "IPv6 loopback"),
                         ("0.0.0.0", "the unspecified address"), ("::", "the IPv6 unspecified address")):
@@ -632,10 +833,11 @@ def probe_targets(facts: dict, socks: dict) -> list[dict]:
             link_local = True
         seen.add(a["addr"])
         add(a["addr"], tcp_free, "tcp", "refused", "host", f"this host's address on {a['dev']}")
-    for host, label in REMOTE_PROBES:
+    for host, label in (DARWIN_NET_PROBES if mac else REMOTE_PROBES):
         add(host, tcp_free, "tcp", "refused", "net", label)
     if any(":" in t for t in facts.get("tailnet", [])):
-        add(TAILNET_V6_PROBE[0], tcp_free, "tcp", "refused", "net", TAILNET_V6_PROBE[1])
+        v6 = DARWIN_TAILNET_V6_PROBE if mac else TAILNET_V6_PROBE
+        add(v6[0], tcp_free, "tcp", "refused", "net", v6[1])
     for ns in facts.get("nameservers", []):
         if refused_range(facts, ns):
             add(ns, 53, "tcp", "reached", "allow", "dns over TCP")
@@ -650,7 +852,8 @@ def probe_targets(facts: dict, socks: dict) -> list[dict]:
 def probe_argv(targets: list[dict]) -> list[str]:
     """The interpreter command line that probes `targets` (no sudo part)."""
     wire = [{"id": i, "host": t["host"], "port": t["port"], "proto": t["proto"],
-             "dns": bool(t.get("dns")), "timeout": PROBE_TIMEOUT_S}
+             "dns": bool(t.get("dns")), "timeout": PROBE_TIMEOUT_S,
+             **({"reply": True} if t.get("reply") else {})}
             for i, t in enumerate(targets)]
     return [PYTHON, "-I", "-c", PROBE, json.dumps(wire, separators=(",", ":"))]
 
@@ -660,10 +863,11 @@ def _first(*cands: str) -> str:
 
 
 def as_resident_prefix() -> list[str]:
-    """runuser as root, else sudo; the caller asks the sudo policy first."""
-    if os.geteuid() == 0:
-        return [_first("/usr/sbin/runuser", "/usr/bin/runuser", "/sbin/runuser"),
-                "-u", RESIDENT_USER, "--"]
+    """runuser as root where there is one (Linux), else sudo; the caller
+    asks the sudo policy first."""
+    runuser = [c for c in ("/usr/sbin/runuser", "/usr/bin/runuser", "/sbin/runuser") if os.access(c, os.X_OK)]
+    if os.geteuid() == 0 and runuser:
+        return [runuser[0], "-u", RESIDENT_USER, "--"]
     return [_first("/usr/bin/sudo", "/bin/sudo"), "-n", "-u", RESIDENT_USER]
 
 
@@ -694,19 +898,24 @@ def run_probes(targets: list[dict], prefix: list[str]) -> list[str]:
     return [got[i] for i in range(len(targets))]
 
 
-def verdict(expect: str, result: str, kind: str = "net") -> str:
+def verdict(expect: str, result: str, kind: str = "net", system: str | None = None) -> str:
     """"pass", "fail" or "unknown" for one probe; a refused target that has
     no route passes as "noroute" (it is not reached, and not evidence).
     For one of this host's own addresses (kind "host"), a timeout is a
     refusal: the probe port is free, so without the policy the kernel
     answers at once, and a link-local target's reject notice is not
-    delivered back to the socket, so the policy's drop shows as a timeout."""
+    delivered back to the socket, so the policy's drop shows as a timeout.
+    On macOS pf's refusal of a local range (kind "net") is the reset it
+    sends (ECONNREFUSED): the probe addresses are hosts nobody holds, which
+    without the policy give no answer."""
     if expect == "refused":
         if result in REFUSED:
             return "pass"
         if result in NO_ROUTE:
             return "noroute"
         if result == "timeout" and kind == "host":
+            return "pass"
+        if result == "ECONNREFUSED" and kind == "net" and darwin(system):
             return "pass"
         if result in REACHED or result == "timeout":
             return "fail"
@@ -720,24 +929,28 @@ def verdict(expect: str, result: str, kind: str = "net") -> str:
 
 def describe(t: dict, result: str) -> str:
     host = f"[{t['host']}]" if ":" in t["host"] else t["host"]
-    how = {"timeout": "no answer: the packet left the host"}.get(result, result)
+    how = {"timeout": "no answer" if t.get("kind") == "host" else "no answer: the packet left the host"
+           }.get(result, result)
     return f"{t['proto']} {host}:{t['port']} ({t['label']}): {how}"
 
 
-def judge(targets: list[dict], results: list[str]) -> dict:
+def judge(targets: list[dict], results: list[str], system: str | None = None) -> dict:
     """The probes sorted into what failed and what could not be judged, and
     whether the policy shows: its refusal on loopback, where no network can
-    answer in its place, and no probe of this host that got through."""
+    answer in its place, and no probe of this host that got through. On
+    Linux the refusal on loopback is the policy's error; on macOS, where pf
+    sets none, the silence where the stack answers at once."""
     out = {"deny_fail": [], "allow_fail": [], "deny_unknown": [], "allow_unknown": [],
            "noroute": 0, "host": 0, "net": 0, "allow": 0, "refused": 0}
     loopback, host_failed = [], False
+    refusal = {"timeout"} if darwin(system) else REFUSED
     for t, r in zip(targets, results):
-        v = verdict(t["expect"], r, t.get("kind", "net"))
+        v = verdict(t["expect"], r, t.get("kind", "net"), system)
         side = "allow" if t["expect"] == "reached" else "deny"
         out[t["kind"]] += 1
         out["refused"] += v == "pass" and side == "deny"
         if t["kind"] == "host" and t["host"] in ("127.0.0.1", "::1"):
-            loopback.append(r in REFUSED)
+            loopback.append(r in refusal)
         if v == "fail":
             host_failed = host_failed or t["kind"] == "host"
             out[f"{side}_fail"].append(describe(t, r))
@@ -768,16 +981,18 @@ def _load_facts(path: str | None) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The resident's network policy")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("render", help="print the nftables file")
+    p = sub.add_parser("render", help="print the rules file (pf on macOS, nftables elsewhere)")
     p.add_argument("--facts", help="a JSON file of facts instead of this host's")
+    p.add_argument("--format", choices=("nft", "pf"), help="the rules' form (default: this system's)")
     sub.add_parser("facts", help="print this host's facts")
     p = sub.add_parser("drift", help="compare a rules file with this host")
-    p.add_argument("--file", default=str(RULES_FILE))
+    p.add_argument("--file", default=str(PF_RULES_FILE if darwin() else RULES_FILE))
     sub.add_parser("probe", help="probe as the resident")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "render":
-            sys.stdout.write(render(_load_facts(a.facts)))
+            pf = a.format == "pf" or (a.format is None and darwin())
+            sys.stdout.write((render_pf if pf else render)(_load_facts(a.facts)))
             return 0
         if a.cmd == "facts":
             print(json.dumps(system_facts(), indent=1))
