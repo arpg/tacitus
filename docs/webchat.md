@@ -2582,7 +2582,11 @@ coming. There is no New topic and no Earlier: the channel's scroll is the
 history. Show earlier at the top, or the scroll reaching it, reads the
 threads before (50 at a time), the rows on screen kept where they were.
 The magnifier in the header opens a field that narrows the rows by their
-words (Escape puts the name back); Find or ask searches everything. A
+words (Escape puts the name back): a row's title, first message and
+newest reply at once, and any message in the thread, a card among them,
+once the bot's index answers (`GET /api/search` for the place, or every
+place for Everything, a quarter second after the typing stops). Find or
+ask searches everything. A
 reply in an old thread moves no row: the row stays at its first
 message's time, and its line and count change. A row whole on screen (a
 thread with no replies) is read once seen; a thread with replies is read
