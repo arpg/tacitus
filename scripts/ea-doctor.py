@@ -2177,6 +2177,34 @@ def check_privacy_rules():
     {"PASS": ok, "WARN": warn}[status]("privacy rules", detail, fix)
 
 
+def check_pdf_reader():
+    """The level the owner's processes read a sender's PDF at
+    (preprocessor/pdf_child.py, docs/SECURITY.md "Mail attachments"):
+    PASS in the sandbox; WARN in the separated fallback, with what holds
+    there, and WARN when no PDF is read. An error in the choice reads as
+    not read, as it does for the reads."""
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    name = "PDF reader"
+    try:
+        import pdf_child
+        c = pdf_child.choose(refresh=True)
+        how = pdf_child._fallback().probe() if c["level"] == pdf_child.SEPARATED else ""
+        line = pdf_child.describe(c, how)
+    except Exception as e:
+        warn(name, f"not read: the level could not be chosen ({type(e).__name__})",
+             "python3 preprocessor/pdf_child.py --check")
+        return
+    if c["level"] == pdf_child.SANDBOXED:
+        ok(name, line)
+    elif c["level"] == pdf_child.SEPARATED:
+        warn(name, line + ". A parser exploit there could read what that account can read",
+             "a Linux kernel with Landlock (5.13 or later, landlock in the lsm list) and seccomp, or "
+             "sandbox-exec on macOS (docs/SECURITY.md, Mail attachments)")
+    else:
+        warn(name, line, "install poppler-utils (pdftotext), or run on a Linux kernel with Landlock "
+                         "and seccomp (docs/SECURITY.md, Mail attachments)")
+
+
 def check_chat_reads():
     """Which rule decides how far a chat turn reads mail kept from hosted
     models (item_context.reads, the owner's `chat_reads` in the private
@@ -2568,6 +2596,7 @@ def main() -> int:
         check_plugins(ea_dir)
         check_remote_llm()
         check_privacy_rules()
+        check_pdf_reader()
         check_chat_reads()
         check_model_routing()
         if not NEEDS_CHAT:

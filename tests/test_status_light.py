@@ -1302,3 +1302,42 @@ def test_gmail_sign_in_offers_connect_and_the_tagger_warns_without_a_push(ctx):
     tg = got["sentinel:tagger_heartbeat"]
     assert (tg.level, tg.title, tg.push, tg.action) == ("warn", "Mail sorting stopped", False, None)
     assert tg.todo == "Tacitus's schedule needs a look on its computer. If someone set Tacitus up for you, ask them."
+
+
+# ── the level the owner's PDF reads used ──────────────────────────────
+
+def test_a_pdf_level_below_the_sandbox_shows_and_the_sandbox_clears_it(ctx):
+    """The owner's PDF reads record the level they used (pdf_child.record,
+    #662): the separated fallback and no read at all are warnings, the
+    sandbox and no record are nothing."""
+    import pdf_child as PC
+    assert L.src_pdf(ctx) == []
+    assert PC.record(PC.SEPARATED, "owner:nnp+seccomp", now=NOW - 3600)
+    [c] = L.src_pdf(ctx)
+    assert (c.id, c.level, c.title, c.push, c.since) == ("pdf", "warn", "PDFs read with less protection",
+                                                        False, NOW - 3600)
+    assert c.line == ("Tacitus reads the PDFs in your mail with a separate, limited program, because this "
+                      "computer has no sandbox for them.")
+    assert "owner:nnp+seccomp" in c.detail and "pdf_child.py --check" in c.detail and "Landlock" in c.detail
+    assert PC.record(PC.NOT_READ, "none", now=NOW)
+    [c] = L.src_pdf(ctx)
+    assert (c.title, c.since) == ("PDFs in mail are not read", NOW)
+    assert c.todo == ("Someone needs to install a PDF reader on Tacitus's computer. If someone set Tacitus "
+                      "up for you, ask them.")
+    assert "poppler-utils" in c.detail
+    for words in (c.title, c.line, c.todo):
+        assert not JARGON.search(words) and "—" not in words, words
+    assert PC.record(PC.SANDBOXED, "landlock-8+seccomp", now=NOW + 60)
+    assert L.src_pdf(ctx) == []
+    assert ("pdf", L.src_pdf) in L.SOURCES
+
+
+def test_the_pdf_record_is_read_only_as_an_owner_file(ctx):
+    import pdf_child as PC
+    _write(ctx.private / PC.RECORD, {"version": 1, "level": "not-read", "how": "none",
+                                     "since": NOW, "last": NOW}, mode=0o666)
+    [c] = L.conditions(ctx, [("pdf", L.src_pdf)])
+    assert (c.id, c.title) == ("source:pdf", "A check could not run")
+    _write(ctx.private / PC.RECORD, {"version": 1, "level": "not-read", "how": "<b>made up</b>",
+                                     "since": NOW, "last": NOW})
+    assert L.src_pdf(ctx) == []

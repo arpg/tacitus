@@ -564,6 +564,51 @@ def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_pat
     assert mod.RESULTS == []
 
 
+def _pdf_level(monkeypatch, choice):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_pdf", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import pdf_child
+    import pdf_fallback
+
+    def choose(refresh=False):
+        if isinstance(choice, BaseException):
+            raise choice
+        return choice
+    monkeypatch.setattr(pdf_child, "choose", choose)
+    monkeypatch.setattr(pdf_fallback, "probe", lambda user="", runner=None: "nnp+seccomp")
+    mod.RESULTS.clear()
+    mod.check_pdf_reader()
+    [r] = mod.RESULTS
+    assert r["name"] == "PDF reader"
+    return r
+
+
+def test_the_doctor_names_the_level_a_sender_s_pdf_is_read_at(monkeypatch):
+    """The sandbox passes; the separated fallback and no read at all are
+    warnings that say what holds and what to change; an error in the
+    choice reads as not read (#662)."""
+    r = _pdf_level(monkeypatch, {"level": "sandboxed", "confined": "landlock-8+seccomp", "tool": "",
+                                 "user": "", "why": ""})
+    assert (r["status"], r["detail"]) == ("PASS", "sandboxed (landlock-8+seccomp)")
+    r = _pdf_level(monkeypatch, {"level": "separated", "confined": "no-landlock+seccomp",
+                                 "tool": "/usr/bin/pdftotext", "user": "made-up-assistant", "why": "no sandbox here"})
+    assert r["status"] == "WARN" and r["detail"].startswith("separated fallback: no sandbox here")
+    assert "as the assistant account (made-up-assistant)" in r["detail"] and "nnp+seccomp" in r["detail"]
+    assert "could read what that account can read" in r["detail"] and "Landlock" in r["fix"]
+    r = _pdf_level(monkeypatch, {"level": "separated", "confined": "no-sandbox-exec",
+                                 "tool": "/usr/bin/pdftotext", "user": "", "why": "no sandbox here"})
+    assert "reads in a separate, limited process as you" in r["detail"]
+    r = _pdf_level(monkeypatch, {"level": "not-read", "confined": "no-landlock+no-seccomp", "tool": "",
+                                 "user": "", "why": "no sandbox here and no pdftotext"})
+    assert r["status"] == "WARN" and r["detail"].startswith("not read: no sandbox here and no pdftotext")
+    assert "poppler-utils" in r["fix"]
+    r = _pdf_level(monkeypatch, RuntimeError("made up"))
+    assert r["status"] == "WARN" and r["detail"] == "not read: the level could not be chosen (RuntimeError)"
+
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))

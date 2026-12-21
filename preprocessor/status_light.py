@@ -38,6 +38,8 @@ The sources:
   calendars   the record of calendars the owner's last calendar read could
               not read (calendar_reads.py, written by the preprocess), and
               of an EA-Managed calendar it read that holds no working hours
+  pdf         the level the owner's last PDF read used (pdf_child.RECORD,
+              written by the read): a warning when it was below the sandbox
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -1050,12 +1052,50 @@ def _no_working_hours(wh: dict) -> Condition:
         since=wh["since"])
 
 
+# ── the level the owner's PDF reads used ─────────────────────────────
+
+PDF_CHECK = ("Run python3 preprocessor/pdf_child.py --check on the computer; docs/SECURITY.md, "
+             "Mail attachments, says what each level protects.")
+
+
+def src_pdf(ctx: Ctx) -> list[Condition]:
+    """The level the owner's last PDF read used (pdf_child.record, an
+    owner file): nothing for the sandbox or no record; a warning for the
+    separated fallback and for no read at all. Checked fields only."""
+    try:
+        import pdf_child
+    except ModuleNotFoundError:
+        from preprocessor import pdf_child
+    rec = pdf_child.recorded(_owner_json(ctx.private / pdf_child.RECORD))
+    if rec is None or rec["level"] == pdf_child.SANDBOXED:
+        return []
+    detail = (f"Level: {rec['level']} ({rec['how']}) since {_iso(rec['since'])}; last read "
+              f"{_iso(rec['last'])} (pdf-reader.json, preprocessor/pdf_child.py).\n")
+    if rec["level"] == pdf_child.SEPARATED:
+        return [Condition(
+            "pdf", "warn", "PDFs read with less protection",
+            f"{_brand.product()} reads the PDFs in your mail with a separate, limited program, because "
+            "this computer has no sandbox for them.",
+            f"Nothing to do now. For the full protection, {_brand.product()}'s computer needs a newer "
+            "system. " + ASK, "pdf",
+            detail + "Fix: a Linux kernel with Landlock (5.13 or later, landlock in the lsm list) and "
+            "seccomp, or sandbox-exec on macOS. " + PDF_CHECK, since=rec["since"])]
+    return [Condition(
+        "pdf", "warn", "PDFs in mail are not read",
+        f"{_brand.product()} skips the text of the PDFs in your mail, because this computer can neither "
+        "sandbox nor separately read them.",
+        f"Someone needs to install a PDF reader on {_brand.product()}'s computer. " + ASK, "pdf",
+        detail + "Fix: install poppler-utils (pdftotext), or run on a Linux kernel with Landlock and "
+        "seccomp. " + PDF_CHECK, since=rec["since"])]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("resident-packages", src_resident_packages),
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
+    ("pdf", src_pdf),
 ]
 
 

@@ -187,7 +187,7 @@ def test_scan_reports_a_pdf_it_could_not_read():
 
 def test_scan_stays_quiet_about_a_pdf_that_is_simply_empty():
     graph = _FakeGraph([_attachment("scan.pdf", _pdf_with_text(" "))])
-    with patch.object(P, "extract_text_from_pdf", lambda b, *a: ("", P.EMPTY)):
+    with patch.object(P, "extract_text_from_pdf", lambda b, *a, **k: ("", P.EMPTY)):
         assert P.scan_message_pdf_attachments("m1", graph) is None
 
 

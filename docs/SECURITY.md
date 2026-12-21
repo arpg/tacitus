@@ -1015,8 +1015,9 @@ docs/remote-llm.md "Not built"). With no child (no resident account, or
 a sudoers policy that refuses it) nothing is decoded owner-side: an image
 of a type the model takes goes as it is, and any other is not read.
 
-The owner's own PDF reads run in a confined child (`pdf_child.py`). The
-remote model's extraction reads the text of up to two PDFs of each
+The owner's own PDF reads run in a confined child (`pdf_child.py`) where
+the platform gives one, and otherwise at a weaker level that shows (the
+level, below). The remote model's extraction reads the text of up to two PDFs of each
 message for its record (`mail_privacy.attachments_of`, which `mail_actions.py
 ask` and a sealed read's inline extraction run too), and the
 preprocessor reads its attachment hints (`preprocess.py`,
@@ -1036,16 +1037,66 @@ what the platform gives any user, with no install step:
 | Network | no socket at all (seccomp), so neither TCP nor the mail gate's Unix socket | none |
 | Other processes | no ptrace; no signal outside its domain (Landlock 6 and later) | signals to itself only |
 
-The owner takes back only a clean frame: the status, the text's length,
-how it was confined, then the text, which must be UTF-8, match that
-length and stay under 4 MB. Anything else is a failed read, never text.
-No owner process imports the PDF library. Where the platform gives no
-confinement (a kernel without Landlock, an architecture the filter does
-not know, a Mac without sandbox-exec), the child still runs bounded with
-an empty environment and says so, and the owner process logs one line;
-`python3 preprocessor/pdf_child.py --check` prints how a child is
-confined on this host. Whether such a host should read no PDF text, or
-read it under an account of its own, is the owner's choice (issue #662).
+The owner takes back only a clean frame from a child that says it is
+fully confined: the status, the text's length, how it was confined, then
+the text, which must be UTF-8, match that length and stay under 4 MB.
+Anything else is a failed read, never text. A child that cannot confine
+itself fully reads nothing. No owner process imports the PDF library or
+starts a PDF tool itself.
+
+**The level, and a host with no sandbox.** Each owner process chooses
+once, before a byte of mail leaves it, the level it reads at
+(`pdf_child.choose`): a probe child, started as the reader is, confines
+itself and answers how; it never sees a PDF, so no PDF can pick a weaker
+level for itself. Any error in the choice (a probe that does not answer
+cleanly, a check that fails) is the last level, and nothing is read.
+
+| Level | When | What reads the PDF |
+|---|---|---|
+| sandboxed | the probe holds Landlock and seccomp (Linux) or sandbox-exec (macOS) | the confined child above |
+| separated | no sandbox (a kernel without Landlock or with Landlock off, a container whose seccomp profile refuses the Landlock calls, an architecture the filter does not know, a Mac without sandbox-exec), and poppler's `pdftotext` is installed | `pdftotext` in a separate child (`pdf_fallback.py`), below |
+| not read | neither | nothing; the record's attachment and the briefing's hints say "the PDF was not read on this computer", never that it held no text |
+
+The separated child is a short program (`python3 -I -S -c`) that starts
+`pdftotext` with the PDF on its stdin. Before `pdftotext` starts it has a
+fixed environment with no owner variable (a path, the locale, and a home
+and temporary folder that are a private folder, mode 0700, removed when
+the read ends), no descriptor but its three pipes, and limits on memory
+(1 GB), CPU time (60 s), file size (none), open files (64), processes (it
+can start none) and core files; a time bound ends it in the program and
+again in the owner. On Linux it sets no_new_privs and refuses every new
+socket with seccomp, or, where seccomp is not there, takes a network
+namespace of its own (no network, but a Unix socket at a path, such as the
+mail gate's, stays reachable); macOS gives neither without root, and the
+child says so. It runs as the assistant account, through the sudo rule
+the install already has (`sudo -n -u ea-bot env -i ...`, checked first in
+list mode), for a file the keep gate would hand that account anyway (the
+gate is off, or the message's keep decision keeps no file:
+`mail_privacy.files_reach_resident`); kept mail's files never go there,
+and the child runs as the owner for them, or where no such rule exists.
+The owner takes its stdout as mail content: untrusted text, UTF-8 with
+replacement, control characters removed, at most 4 MB, then the same caps
+as a body; a read past the size or the time, or with a non-zero exit, is
+a failed read. The program's own first line on stderr names what held
+(for example `nnp+seccomp`).
+
+What the separated level does not protect against: `pdftotext` there is
+not confined to a set of files. As the owner, a parser exploit can read
+every file the owner can read, the token cache and the owner-private
+folder included, and, where no seccomp or network namespace holds (any
+Mac without sandbox-exec), reach the network and the mail gate's socket.
+As the assistant account it can read what that account reads, never a
+mail token, and the PDF's bytes are in that account's process while the
+read lasts, which is why only files the gate would give it go there. The
+limits bound how long and how large such an attack runs, not what it
+reads.
+
+The level shows: each owner process logs one line for a read below the
+sandbox, and records the level used in the owner-private folder
+(`pdf-reader.json`), which the status light shows as a warning ("PDFs
+read with less protection", "PDFs in mail are not read");
+`python3 preprocessor/pdf_child.py --check` and the doctor's "PDF reader"
+row print the level on this host and what holds there.
 
 Mail mediation is installed by the mandatory hardening (`scripts/install/setup-ea-user.sh`
 runs `deploy/enable-mail-mediation.sh`); that same enabler is the ops tool

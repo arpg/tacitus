@@ -695,6 +695,33 @@ def decision_of(rec: dict | None, *, index: dict | None = None, ctx: dict | None
                                 conv=conv, own=own, ctx=ctx)
 
 
+def files_reach_resident(dec: dict | None, cfg: dict | None = None) -> bool:
+    """Whether the keep gate hands a lane (the assistant account) the
+    files of a message with this keep decision: the gate is off, or the
+    decision keeps no file. False on any error. The owner's PDF reads on a
+    host with no sandbox run as that account only for such files
+    (pdf_child.extract)."""
+    try:
+        return not remote_llm.enforcing("mail", cfg) or not (dec or {}).get("files_kept", True)
+    except Exception:
+        return False
+
+
+def message_files_reach_resident(message_id: str, *, index: dict | None = None,
+                                 cfg: dict | None = None) -> bool:
+    """files_reach_resident for a message by its id, as the gate decides a
+    lane's file read (release_precheck): the gate is off, no record names
+    the message yet, or its record keeps no file. False on any error."""
+    try:
+        if not remote_llm.enforcing("mail", cfg):
+            return True
+        index = index if index is not None else load_index()
+        rec = index["by_id"].get(message_id) if message_id else None
+        return rec is None or not decision_of(rec, index=index)["files_kept"]
+    except Exception:
+        return False
+
+
 def level_of(rec: dict | None, *, index: dict | None = None, ctx: dict | None = None) -> str:
     return decision_of(rec, index=index, ctx=ctx)["level"]
 
@@ -761,14 +788,20 @@ def _verbatim_times(times: list[str], text: str) -> list[str]:
     return out
 
 
-def attachments_of(msg: dict, graph, html: str = "") -> tuple[list[dict], str]:
+def attachments_of(msg: dict, graph, html: str = "", *, resident_ok: bool = False) -> tuple[list[dict], str]:
     """(attachment list, text) for a message with attachments: name, type,
     size, inline (the body shows it) and image for each, and the text of up
     to two PDFs of 2 MB or less, for the model to read beside the body.
     Graph's hasAttachments leaves inline images out, so a body that shows
     one of its own (`cid:` in `html`) is read for its attachments too: a
     schedule pasted into the body is then on the record, and a lane knows
-    to read it (mail_actions.py describe-attachment)."""
+    to read it (mail_actions.py describe-attachment).
+
+    A PDF is read as pdf_utils reads it for an owner process (pdf_child
+    chooses the level); `resident_ok` says the keep gate would hand the
+    assistant account these files (files_reach_resident). A PDF this
+    computer does not read carries pdf_utils.NOT_READ_LINE as its error,
+    and the text says so in its place."""
     import mail_images
     if not msg.get("id") or not (msg.get("hasAttachments") or mail_images.has_cid_images(html)):
         return [], ""
@@ -792,11 +825,15 @@ def attachments_of(msg: dict, graph, html: str = "") -> tuple[list[dict], str]:
                 import pdf_utils
                 raw = a.get("contentBytes")
                 data = base64.b64decode(raw) if raw else graph.download_attachment(msg["id"], a.get("id"))
-                text = " ".join((pdf_utils.extract_text_from_pdf_bytes(data, max_pages=6) or "").split())
+                text, status = pdf_utils.extract_text_from_pdf(data, max_pages=6, resident_ok=resident_ok)
+                text = " ".join((text or "").split())
                 if text:
                     item["text_chars"] = len(text)
                     texts.append(f"[Attachment {name}]\n{text[:ATTACH_TEXT_CHARS]}")
                     pdfs += 1
+                elif status == pdf_utils.NOT_READ:
+                    item["error"] = pdf_utils.NOT_READ_LINE
+                    texts.append(f"[Attachment {name}]\n({pdf_utils.NOT_READ_LINE})")
             except Exception as e:
                 item["error"] = str(e)[:80]
         out.append(item)
@@ -897,7 +934,7 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     fb = (fetched or {}).get("body") if isinstance(fetched, dict) else None
     html = (fb.get("content") or "") if isinstance(fb, dict) and \
         str(fb.get("contentType") or "").lower() == "html" else ""
-    attachments, att_text = attachments_of(msg, graph, html=html)
+    attachments, att_text = attachments_of(msg, graph, html=html, resident_ok=files_reach_resident(dec, cfg))
     model_body = body + ("\n\n" + att_text if att_text else "")
     if own:
         model_body = OWN_NOTE + "\n\n" + model_body
