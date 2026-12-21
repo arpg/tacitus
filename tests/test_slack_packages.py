@@ -272,16 +272,18 @@ def test_the_doctor_names_a_missing_slack_package_with_its_command(monkeypatch):
             assert f"-m pip install -r {ROOT / 'requirements-slack.txt'}" in row["fix"]
 
 
-def test_no_update_path_runs_pip():
-    """An update never installs or removes a package: the signed-release
-    updater and the deploy hooks run no pip, so the Slack packages an
-    install has stay, and the run of setup.sh an upgrade asks for
-    (docs/INSTALL.md, Upgrade; the root step's cron step) is what adds
-    them (tests/test_setup_crontab.py). A release whose lists name a
-    package the interpreter lacks is held, with the one command to run
-    (install_plan.install_words), which the updater only names
-    (tests/test_update.py)."""
-    for path in (ROOT / "scripts" / "update.py", *sorted((ROOT / ".githooks").glob("*"))):
+def test_an_update_runs_pip_only_on_the_release_s_pinned_list():
+    """An update never removes a package and never runs setup.sh's pip
+    line: the deploy hooks run no pip, so the Slack packages an install
+    has stay, and the run of setup.sh an upgrade asks for (docs/INSTALL.md,
+    Upgrade; the root step's cron step) is what adds them
+    (tests/test_setup_crontab.py). The signed-release updater's one pip is
+    scripts/pinned_packages.py's, on the release's signed pinned list into
+    that release's own folder (tests/test_update_packages.py). A release
+    whose lists name a package that list does not cover is held, with the
+    one command to run (install_plan.install_words), which the updater
+    only names (tests/test_update.py)."""
+    for path in sorted((ROOT / ".githooks").glob("*")):
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
@@ -289,6 +291,11 @@ def test_no_update_path_runs_pip():
     text = (ROOT / "scripts" / "update.py").read_text(encoding="utf-8")
     assert not re.search(r"\b(?:pip_run|pip_command|ensure|ensure_slack)\(", text)
     assert "ip.install_words(specs)" in text and "shlex.join(" in text
+    assert not re.search(r"""["']-m["'],\s*["']pip["']""", text), "update.py starts no pip of its own"
+    pinned = (ROOT / "scripts" / "pinned_packages.py").read_text(encoding="utf-8")
+    assert len(re.findall(r"""["']-m["'],\s*["']pip["']""", pinned)) == 2, \
+        "one download and one install, each with --no-deps"
+    assert "uninstall" not in pinned
 
 
 def test_the_bot_start_up_prints_the_one_line_when_the_front_end_cannot_be_built(capsys):

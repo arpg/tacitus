@@ -17,6 +17,7 @@ This page is the design and the operator's reference. The pieces:
 | The trust root: the public half of the signing key, pinned on each install | `.release-key.pub`, then `release_key` in `~/.ea-private/update.json` |
 | The `stable` channel: a tag the maintainer moves | `scripts/cut-tag.sh --stable` |
 | The updater on an install | `scripts/update.py` |
+| The Python packages a release may install: its signed pinned list, the install, the path | `requirements-pinned.txt`, `scripts/pinned_packages.py`, `preprocessor/release_packages.py` |
 | The release layout under `/opt` (made once, as root) | `deploy/harden-permissions.sh`, `deploy/macos/install-services.sh` |
 | The timer | `tacitus-update.timer` (Linux), `<prefix>.tacitus-update` LaunchDaemon (macOS) |
 | What the user sees | the doctor's `updates` row, one briefing line, the `version` chat command |
@@ -206,8 +207,10 @@ ea-config.json.
 
 ## The updater
 
-`scripts/update.py` uses the standard library and git only. It runs as the
-owner, never as root and never as the EA user.
+`scripts/update.py` uses the standard library and git, and pip for one
+step: a package a release needs, from the release's signed pinned list
+("New packages"). It runs as the owner, never as root and never as the
+EA user.
 
 ```
 python3 /opt/ea-system/scripts/update.py status            # what is installed, what the channel offers
@@ -227,6 +230,8 @@ python3 /opt/ea-system/scripts/update.py rollback          # back to the previou
     current -> v0.1.7           the owner's link, switched with rename()
     previous -> v0.1.6
     v0.1.6/  v0.1.7/            each a `git archive` of a verified tag, with .version and .deployed-commit
+        .packages/              only when the release needed a package: what the updater installed
+        .packages.json          from the release's pinned list, and the record of it ("New packages")
 ```
 
 `/opt` belongs to root, so the owner can create nothing beside
@@ -263,11 +268,14 @@ EA user's copy alone ("deploy skipped: managed by the updater").
    covers. A tag that fails is skipped and the next older one is tried.
    Then the **packages**: the release's requirement lists, read from the
    verified cache, against the interpreter the updater runs on ("New
-   packages", below). A package missing holds the release before
+   packages", below). A package missing that the release's pinned list
+   does not cover (or with installs off) holds the release before
    anything is staged.
 5. **Stage.** `git archive` of the tag's commit into
    `/opt/ea-system.releases/.staging-<tag>`, with `.version` (the tag) and
-   `.deployed-commit` (the short commit) beside the code.
+   `.deployed-commit` (the short commit) beside the code. When a package
+   is missing, the pinned install into the stage's own `.packages`
+   follows; a failure removes the stage and holds the release.
 6. **Smoke.** `python3 tests/validate_config.py --ci` in the staged tree,
    and every entry point compiles: `ea-chat-bot.py`, `run-agent.sh`
    (`bash -n`), `scripts/update.py`, `scripts/ea-doctor.py`,
@@ -306,9 +314,10 @@ EA user's copy alone ("deploy skipped: managed by the updater").
     a process that stays up 20 seconds passes. On an install with no
     service to restart the gate is the smoke alone.
 12. **Rollback**, when the gate fails: `current` goes back to the old
-    release, the EA user's copy back to its old commit, the services
-    restart again, and the version is recorded as held back. It stays
-    held back until a newer release appears or `apply --tag` names it.
+    release (with its own packages folder, untouched), the EA user's copy
+    back to its old commit, the services restart again, and the version
+    is recorded as held back. It stays held back until a newer release
+    appears or `apply --tag` names it.
 13. **Record.** `~/.ea-private/update/status.json` (the owner's copy) and
     `~/.ea/state/update-status.json` (the copy the EA reads, written as
     the EA user), with the new release's notes ("Release notes", above).
@@ -316,17 +325,101 @@ EA user's copy alone ("deploy skipped: managed by the updater").
 
 ### New packages
 
-The updater runs no pip. Before it stages a release it reads the
-release's `requirements.txt` from the verified cache, and
-`requirements-slack.txt` too when the owner-private `chat.json` names
-Slack, and checks each line against the interpreter it runs on (the
-timer runs it on the services' interpreter, on Linux and macOS): a
-package that is not installed, or older than the line's `>=` floor,
-holds the release. A line that ends in `# optional` (pypdf, which the
-code can do without) never holds one. Only owner-side facts decide what
-is checked, so nothing in the EA user's space can hold an update.
+Before it stages a release the updater reads the release's
+`requirements.txt` from the verified cache, and `requirements-slack.txt`
+too when the owner-private `chat.json` names Slack, and checks each line
+against the interpreter it runs on (the timer runs it on the services'
+interpreter, on Linux and macOS): a package that is not installed, or
+older than the line's `>=` floor, is missing. A line that ends in
+`# optional` (pypdf, which the code can do without) never is. Only
+owner-side facts decide what is checked, so nothing in the EA user's
+space can hold an update.
 
-The hold names each package and one command, the pip line
+**The pinned list.** A missing package installs only from the release's
+own `requirements-pinned.txt`, a file of the signed release: the tag's
+signature covers the commit, and the updater reads the file from that
+verified commit in its owner-private cache (`git show <commit>:...`),
+after every check in "The trust root", never from a tree on disk. Each
+entry pins one exact version and the sha256 of every file that version
+may come as, in pip's `--require-hashes` form:
+
+```
+made-up-client==1.2.3 \
+    --hash=sha256:<64 hex digits> \
+    --hash=sha256:<64 hex digits>
+made-up-helper==0.4.0 ; sys_platform == "darwin" --hash=sha256:<64 hex digits>
+```
+
+Nothing else is read (`scripts/pinned_packages.py parse`): a URL, a path,
+a VCS reference, an extra, a range, an option such as `--index-url`, an
+include (`-r`) or a comment on an entry's line refuses the whole list. A
+marker after `;` may compare `sys_platform`, `platform_machine`,
+`platform_system`, `os_name`, `implementation_name`, `python_version` or
+`python_full_version` with a quoted value, joined by `and` or `or`.
+
+**What installs.** Every missing package must have an entry at or above
+its floor, or nothing installs. Then the updater installs each entry
+that applies on this machine and that the interpreter lacks or holds
+older than the entry's version: the missing packages and the
+dependencies the list holds for them. It runs as the owner (never as
+root; a run as root installs nothing), with the interpreter the check
+used, into the new release's own folder, `<stage>/.packages`, before
+anything switches:
+
+1. `pip download --no-deps --require-hashes --only-binary=:all:` of
+   exactly those entries, from the index named on the command line, into
+   a fresh owner-private folder. pip reads no configuration file and no
+   `PIP_*` or `PYTHON*` variable (`--isolated`, `PIP_CONFIG_FILE` set to
+   the null device, `python3 -E`), and its download cache is the
+   updater's own, `~/.ea-private/update/pip-cache`.
+2. The updater's own check of each file: a wheel of one entry, at its
+   version, whose sha256 the entry names; one file per entry and no other.
+3. `pip install --no-index --no-deps --target <stage>/.packages` of those
+   files, offline. A wheel runs no code as it installs, and there is no
+   dependency resolution: nothing outside the list is ever fetched.
+4. The updater's own check of the folder: the distributions are exactly
+   those entries at their versions, each file their `RECORD` names is
+   there with its hash, and no other file is. No one but the owner can
+   write what went in.
+5. The record, `<stage>/.packages.json`: what went in, and the
+   interpreter it suits (its cache tag, platform and machine).
+
+The release is then smoked, swapped and gated as any other. A failed
+download, a hash that does not match, a network failure, a failed or
+partial install, or any check above removes the stage: the running
+release, its packages included, is left as it was, and the new one is
+held as below and tried again next hour. A failed health gate switches
+back to the release before, whose own folder is untouched, so the
+rollback takes the packages back with the code. Older releases go with
+their folders.
+
+**How the code finds them.** `preprocessor/release_packages.py` puts
+`<release>/.packages` on `sys.path`, before the interpreter's own
+site-packages, in a process that runs that release's code, when the
+folder and its record belong to the owner (or root), no one else can
+write them, and the record names that process's interpreter; otherwise
+it changes nothing. Each process takes the folder of the release it
+started from (the hook's real path), so the packages move with the code
+at the next start. Every module that imports a package from outside the
+standard library imports the hook first (tests/test_release_packages.py
+holds it). The updater itself never imports it, so its check reads the
+interpreter's own packages.
+
+**The settings.** Both are in the owner-private `update.json`, the only
+place that counts; nothing in the EA user's space, no mail and no chat
+text can add to the list, start an install or turn installs on:
+
+- `"packages": "install"` (the default) or `"off"`. With `off`, or any
+  other value, a release that needs a package waits for the owner's
+  command, as below, and pip never runs.
+- `"package_index": "<url>"`: the index pip downloads from, `https://`
+  or a `file:///` folder for a mirror on disk; PyPI when unset. The
+  hashes decide what installs, never the index.
+
+**When nothing installs**, because the list does not cover a package,
+the release has no list, the list is refused, installs are off or the
+install failed, the release is held. The hold names each package, why
+the list did not install it, and one command, the pip line
 `scripts/install/setup.sh` runs: that interpreter's own pip, with
 `--break-system-packages` only when the Python is externally managed
 (Debian, Ubuntu, Homebrew), for example
@@ -343,17 +436,39 @@ it does not wait for a newer release. On macOS the command writes into
 Homebrew's Python, where `brew upgrade` can replace the packages; the
 next release's check then names them again.
 
-The assistant's account has its own environment
-(`<its home>/ea-system/.venv`), which the hold does not check. The
-doctor's `ea-bot: packages` row and a status light notice read the names
-of that environment's installed packages (never running its Python or
-pip) and, for a package of `requirements.txt` it lacks, name
-`sudo -u ea-bot <venv>/bin/python3 -m pip install -r requirements.txt`.
-It never holds an update: a resident could fake that listing.
+**What the owner sees** of an install: the update log names each package
+as it installs (`journalctl -u tacitus-update`, macOS
+`~/.ea-private/logs/update.log`); the status file keeps them
+(`packages`, and `last_apply.packages`); and the doctor's `updates` row,
+`version`, `update.py status` and the briefing line after the update
+("It installed Python packages from the release's signed list: ...")
+name them.
 
-Whether the updater should run that command itself is open: issue #665
-has the options (unattended pip from the package index as the owner, a
-hash-pinned lock in the signed release, an opt-in setting).
+**System packages** (apt, dnf, Homebrew) are never installed by the
+updater: their managers need root or change a prefix every program on
+the machine shares, resolve their own dependencies and run their own
+scripts, and none can be pinned to a hash in the release the way a wheel
+is. The list takes Python packages only. A release that needs a system
+package says so in an `Owner-steps:` line ("Release notes"), which the
+briefing hands to the owner.
+
+**For the maintainer.** A pull request that adds a line to
+`requirements.txt` (or `requirements-slack.txt`), or raises a floor,
+adds the package's entry to `requirements-pinned.txt`, and an entry for
+each dependency an install may lack. `python3 scripts/pinned_packages.py
+line NAME==VERSION` prints the entry with the sha256 of every wheel PyPI
+holds for that version, and the dependencies that version declares on
+standard error; `python3 scripts/pinned_packages.py check` parses the
+list.
+
+The assistant's account has its own environment
+(`<its home>/ea-system/.venv`), which neither the check nor the install
+touches. The doctor's `ea-bot: packages` row and a status light notice
+read the names of that environment's installed packages (never running
+its Python or pip) and, for a package of `requirements.txt` it lacks,
+name `sudo -u ea-bot <venv>/bin/python3 -m pip install -r
+requirements.txt`. It never holds an update: a resident could fake that
+listing.
 
 ### Where it does nothing
 
@@ -405,9 +520,11 @@ delay), output in `~/.ea-private/logs/update.log`.
 - **The doctor**, `updates`: the installed version, the channel, the
   newest release on it, with `N changes behind` when it is newer than the
   installed one (counted in the cache's history at each check), the last
-  apply and its result, and any version held back. It warns when a
-  version is held back (one that waits for a Python package names the
-  command that installs it), when the last apply failed or the last run
+  apply and its result, the Python packages the update installed for the
+  installed release from its pinned list, and any version held back. It
+  warns when a version is held back (one that waits for a Python package
+  names why the pinned list did not install it and the command that
+  does), when the last apply failed or the last run
   stopped on an error (no trust root yet, no network), when a release
   changes the release key, when the timer has not checked in two days, or
   when a channel is set on a tree that still needs the root step. It
@@ -416,7 +533,9 @@ delay), output in `~/.ea-private/logs/update.log`.
   since the last briefing, with the number of changes since then and the
   first two subjects, `Updated to v0.1.7 (3 changes: <first>; <second>…).`,
   and `Owner step: <step>.` when a release names one (`Updated to v0.1.7
-  (from v0.1.5).` when no notes were recorded); or a version was held
+  (from v0.1.5).` when no notes were recorded), and `It installed Python
+  packages from the release's signed list: <name> <version>.` when the
+  update installed any; or a version was held
   back, `Update v0.1.8 held back; running v0.1.7.` (for a missing package,
   `Update v0.1.8 waits for a Python package; running v0.1.7. Owner step:
   run <the command>.`)
@@ -512,6 +631,13 @@ code onto it:
   and git, a 0600 key file deleted before the step ends, nothing exported.
   The Python steps (the next version, the allowed signers, the verify, the
   notes) run without it.
+- **Packages from the signed list only.** A Python package a release
+  needs installs from its `requirements-pinned.txt`, read from the
+  verified commit after the tag's checks: exact versions and sha256
+  hashes, which pip and then the updater check on each file, no
+  dependency resolution, wheels only, offline once downloaded, as the
+  owner, into the new release's own folder ("New packages"). The index
+  can make an install fail; it cannot change what installs.
 - **Owner steps from signed history.** The briefing passes each owner
   step to the owner as an instruction, so the steps come only from commit
   messages in the verified range and the signed tag's message. A Release

@@ -13,7 +13,11 @@ the child starts:
   - a child that is one of those tools and resolves to the host's copy
     (not to a stub in a test's temporary directory, not to the guard),
     save the resident child's `sudo -n -u <resident>`;
-  - `python3 -m pip install` (or uninstall, download);
+  - `python3 -m pip install` (or uninstall, download), with any
+    interpreter flags before `-m`, unless it is a test's sandboxed pip
+    (`sandboxed_pip`): a --target or --dest folder in the test's
+    temporary directory, and an index that is a file:// folder there or
+    none, so it writes nothing of the host's and reaches no network;
   - any other child a test starts with a PATH that reaches a directory
     holding one of those host tools before a guard: the stub-first PATH
     that fell through, or the host's directories alone, from which a
@@ -74,6 +78,60 @@ def resets_path(script: str) -> bool:
 
 
 STATIC_GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard")
+
+# Interpreter options that take a value as the next word.
+_PY_VALUE_FLAGS = ("-X", "-W", "-Q")
+
+
+def pip_args(argv: list) -> list | None:
+    """The words after `-m pip` of a Python command line, past any
+    interpreter flags (python3 -E -I -m pip ...); None when it runs no pip."""
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "-m":
+            return argv[i + 2:] if argv[i + 1:i + 2] == ["pip"] else None
+        if a in _PY_VALUE_FLAGS:
+            i += 2
+            continue
+        if a.startswith("-m") and len(a) > 2:
+            return argv[i + 1:] if a[2:] == "pip" else None
+        if not a.startswith("-") or a in ("-c", "-"):
+            return None
+        i += 1
+    return None
+
+
+def sandboxed_pip(args: list, inside) -> bool:
+    """A pip download or install that writes only into a test's temporary
+    directory and reads packages only from it: --target (install) or
+    --dest (download) there, no --user, --prefix, --root or extra index,
+    and every index or find-links a file:// folder there (or --no-index)."""
+    if not args or args[0] not in ("install", "download"):
+        return False
+    opts, i, dest = {}, 1, ""
+    while i < len(args):
+        a = args[i]
+        if "=" in a and a.startswith("--"):
+            k, v = a.split("=", 1)
+            opts.setdefault(k, []).append(v)
+        elif a in ("--target", "-t", "--dest", "-d", "--index-url", "-i", "--find-links", "-f",
+                   "--extra-index-url", "--prefix", "--root", "-r", "--requirement"):
+            opts.setdefault(a, []).append(args[i + 1] if i + 1 < len(args) else "")
+            i += 1
+        else:
+            opts.setdefault(a, []).append("")
+        i += 1
+    if any(k in opts for k in ("--user", "--prefix", "--root", "--extra-index-url", "--editable", "-e")):
+        return False
+    key = ("--target", "-t") if args[0] == "install" else ("--dest", "-d")
+    dests = [v for k in key for v in opts.get(k, [])]
+    if not dests or not all(inside(v) for v in dests):
+        return False
+    sources = [v for k in ("--index-url", "-i", "--find-links", "-f") for v in opts.get(k, [])]
+    if not sources and "--no-index" not in opts:
+        return False
+    return all(v.startswith("file://") and inside(v[len("file://"):]) for v in sources)
 
 
 def install() -> None:
@@ -173,8 +231,9 @@ def install() -> None:
             real = resolve(prog, path)
             if real and not ours(real) and not (name == "sudo" and resident_sudo(argv)):
                 refuse(said)
-        if name.startswith("python") and len(argv) > 3 and argv[1:3] == ["-m", "pip"] \
-                and any(a in PIP_WRITES for a in argv[3:]):
+        pip = pip_args(argv) if name.startswith("python") else None
+        if pip is not None and any(a in PIP_WRITES for a in pip) \
+                and not sandboxed_pip(pip, lambda p: bool(sandbox) and realpath(p).startswith(sandbox)):
             refuse(said)
         script = ""
         if prog.endswith(".sh"):
