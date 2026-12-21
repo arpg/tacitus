@@ -4346,6 +4346,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
 | `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
 | `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
+| `preprocessor/graph_gate_signin.py` | The gate's own sign-in from the chat: the link, the claim of a pasted address, the code trade and the account check, inside the gate (docs/SECURITY.md, Layer 6) |
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/plugin_run.py` | `plugin_run.py <script.py> <args>`: a plugin's own script from a Codex turn, run by the mediator as the resident outside the sandbox when the plugin tool grants allow that command line and no deny rule matches (`plugin_registry.script_call_error`); everywhere else the script runs in place |

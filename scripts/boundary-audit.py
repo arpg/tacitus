@@ -657,7 +657,7 @@ GATE_LOG = Path("/var/log/ea-gate/gate.log")
 # The gate's own code: a change to one of these in the repo reaches the gate
 # only by the installer's --update, run with sudo.
 GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py",
-              "preprocessor/graph_gate_passkey.py")
+              "preprocessor/graph_gate_passkey.py", "preprocessor/graph_gate_signin.py")
 GATE_FIX = "sudo bash deploy/enable-graph-gate.sh"
 MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 
@@ -721,7 +721,10 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
         out.append(res("FAIL", name, "the gate does not answer; no process has mail",
                        "systemctl status ea-graph-gate; " + GATE_FIX))
     elif not info.get("signed_in"):
-        out.append(res("FAIL", name, "the gate has no Microsoft sign-in", GATE_FIX + " --sign-in"))
+        # A gate with its sign-in from the chat (`info`'s "signin") is
+        # signed in again from there too.
+        chat = "say connect Outlook in the chat, or " if isinstance(info.get("signin"), dict) else ""
+        out.append(res("FAIL", name, "the gate has no Microsoft sign-in", chat + GATE_FIX + " --sign-in"))
     elif info.get("mode") != "enforce" or (text and mode != "enforce"):
         out.append(res("WARN", name, "observe mode: the gate sends what its list would refuse and "
                        "marks the log line", GATE_FIX + " --enforce"))

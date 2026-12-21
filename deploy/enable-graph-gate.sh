@@ -12,8 +12,9 @@
 #     sudo bash deploy/enable-graph-gate.sh              # install, in observe mode (again: repair, the mode stays)
 #     sudo bash deploy/enable-graph-gate.sh --enforce    # refuse what the list refuses
 #     sudo bash deploy/enable-graph-gate.sh --observe    # back to observe mode
-#     sudo bash deploy/enable-graph-gate.sh --update     # install the repo's gate and list again
-#     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate
+#     sudo bash deploy/enable-graph-gate.sh --update     # install the repo's gate and list again (this also brings
+#                                                        #   the gate's sign-in from the chat: connect Outlook)
+#     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate, at this terminal
 #     sudo bash deploy/enable-graph-gate.sh --passkey    # install the passkey you made in the web app (Settings)
 #     sudo bash deploy/enable-graph-gate.sh --passkey-remove CODE|all   # a lost device: take its passkey out
 #     sudo bash deploy/enable-graph-gate.sh --pass-hours N   # how long one confirmed send covers the next ones (0: never)
@@ -251,6 +252,7 @@ restart_gate(){
 }
 
 signed_in(){ [ "$(info_field "$(gate_info)" signed_in)" = True ]; }
+answers(){ [ "$(info_field "$(gate_info)" ok)" = True ]; }
 
 restart_clients(){
     # Processes that started before the move still hold the old token in
@@ -338,11 +340,18 @@ set_mode(){
 }
 
 update(){
+    # Safe to run again: each run installs the committed tree and restarts
+    # the gate. A gate that answers with its sign-in gone is updated all
+    # the same: the chat can then sign it in again (connect Outlook).
     need_root; preflight
     [ -e "$MARKER" ] || die "The Graph gate is not installed."
     install_tree
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && answers || die "The gate did not come back. See: journalctl -u ea-graph-gate"
     grn "The gate runs the repo's gate and list."
+    if ! signed_in; then
+        say "Its Microsoft sign-in is gone. Say connect Outlook in the chat and tap Sign in,"
+        say "or sign in here: sudo bash deploy/enable-graph-gate.sh --sign-in"
+    fi
 }
 
 sign_in(){

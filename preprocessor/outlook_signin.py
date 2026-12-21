@@ -48,11 +48,25 @@ made gets a warning not to go on with that link, and no reader that
 hands chat text to a model keeps a pasted address's code
 (signin_addresses.py).
 
+Where the Graph gate holds the sign-in (graph_gate_client.on()), the
+owner holds no Microsoft token, so the gate makes the sign-in
+(graph_gate_signin.py) and this module only relays: the card names the
+account the gate's cache holds, the tap's token is minted and kept by the
+gate (request-confirm asks it, gate_token), `begin` spends it at the gate
+and puts the gate's link on the card, and `finish` hands the pasted
+address's query to the gate, which claims the link, trades the code with
+the verifier it kept, checks the account and keeps the sign-in. The link
+records here hold the card and the time, never a flow. A gate older than
+that (its `info` names no "signin") keeps the computer's step, and the
+reply names it with the update that brings the chat's.
+
 Where it does not apply, the reply says what does:
-  - the Graph gate holds the sign-in (graph_gate_client.on()): the gate's
-    own step on the computer (docs/SECURITY.md, The Graph gate);
-  - the owner's cache holds no account yet: the first sign-in is done at
-    the computer, so there is an account to bind the chat sign-in to.
+  - the Graph gate holds the sign-in and is older than its sign-in from
+    the chat: the gate's own step on the computer (docs/SECURITY.md, The
+    Graph gate), or its update;
+  - the cache (the owner's, or the gate's) holds no account yet: the
+    first sign-in is done at the computer, so there is an account to bind
+    the chat sign-in to.
 
 What never leaves the owner's side: the token and the cache (written by
 graph_client.merge_cache_file with the owner checks), the PKCE verifier
@@ -69,8 +83,6 @@ Each prints one JSON object: {"status": ..., "text": <the chat line>, ...}.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import os
 import re
@@ -80,6 +92,7 @@ import time
 import warnings
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
@@ -87,10 +100,12 @@ except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
 try:
     import brand as _brand
+    import graph_gate_signin as _gs
     import owner_trust as _owner_trust
     import signin_addresses as _addresses
 except ModuleNotFoundError:  # imported as preprocessor.outlook_signin
     from preprocessor import brand as _brand
+    from preprocessor import graph_gate_signin as _gs
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import signin_addresses as _addresses
 
@@ -105,8 +120,11 @@ SUBDIR = "outlook-signin"
 CARDS_FILE = "cards.json"
 SIGNED_IN_FILE = "signed-in.json"
 AUDIT_LOG = "outlook-signin.log"
-STATE_PREFIX = "outlook-"
+STATE_PREFIX = _gs.STATE_PREFIX
 GATE_STEP = "sudo bash deploy/enable-graph-gate.sh --sign-in"
+# The owner's one step that gives an installed gate its sign-in from the
+# chat (it installs the repo's gate again, as root).
+GATE_UPDATE = "sudo bash deploy/enable-graph-gate.sh --update"
 FIRST_STEP = "python3 preprocessor/graph_client.py"
 
 # The owner's command: "connect Outlook", "reconnect my Outlook", "sign in
@@ -265,26 +283,60 @@ def drop_card(nonce: str) -> str:
 
 # ── the light and the sentinel ───────────────────────────────────────
 
-def gate_on() -> bool:
+def _gate():
     try:
         import graph_gate_client as gate
     except ModuleNotFoundError:
         from preprocessor import graph_gate_client as gate
-    return gate.on()
+    return gate
+
+
+def gate_on() -> bool:
+    return _gate().on()
+
+
+def gate_signin() -> dict | None:
+    """Where the gate holds the sign-in: its sign-in from the chat
+    ({"version", "account"}), or None for a gate older than that or one
+    that does not answer."""
+    try:
+        return _gate().signin()
+    except Exception:  # noqa: BLE001 - a gate that cannot say has none
+        return None
 
 
 def _gate_line() -> str:
-    return (f"On this computer the Graph gate holds the Outlook sign-in, so it is renewed on the "
-            f"computer: `{GATE_STEP}` (docs/SECURITY.md, The Graph gate). If someone set "
-            f"{_product()} up for you, ask them.")
+    return (f"On this computer the Graph gate holds the Outlook sign-in, and its installed copy "
+            f"is older than its sign-in from the chat, so it is renewed on the computer: "
+            f"`{GATE_STEP}` (docs/SECURITY.md, The Graph gate). After `{GATE_UPDATE}` once, it "
+            f"renews from the chat too. If someone set {_product()} up for you, ask them.")
+
+
+def _gate_first_line() -> str:
+    return (f":information_source: The Graph gate holds no Outlook sign-in to renew yet. The first "
+            f"one is done on the computer: `{GATE_STEP}` (docs/SECURITY.md, The Graph gate). If "
+            f"someone set {_product()} up for you, ask them.")
 
 
 def available() -> tuple[bool, str]:
     """(whether this install signs in to Outlook again from the chat, the
-    chat line when it does not). Cheap: no cache is read."""
-    if gate_on():
+    chat line when it does not). Cheap: no cache is read; where the gate
+    holds the sign-in, its `info` (kept a minute) says whether it makes
+    one."""
+    if gate_on() and gate_signin() is None:
         return False, ":information_source: " + _gate_line()
     return True, ""
+
+
+def gate_token(nonce: str) -> str:
+    """The tap's one-time token where the gate makes the sign-in: minted
+    and kept by the gate, bound to the card's nonce and the action, and
+    stored by request-confirm in the owner's store too, so `begin` checks
+    it on both sides. "" where no gate makes it (the owner's store alone
+    mints it then)."""
+    if not (_NONCE_RE.fullmatch(nonce or "") and gate_on() and gate_signin() is not None):
+        return ""
+    return _gate().signin_confirm(TOKEN_ACTION, nonce)
 
 
 def signed_in_at(private: Path | None = None) -> float | None:
@@ -355,6 +407,11 @@ def check() -> dict:
     ok, why = available()
     if not ok:
         raise Refused(why)
+    if gate_on():
+        account = str((gate_signin() or {}).get("account") or "")
+        if not account:
+            raise Refused(_gate_first_line())
+        return {"status": "ok", "account": account}
     return {"status": "ok", "account": _expected(_graph()._load_cache())["username"]}
 
 
@@ -412,6 +469,8 @@ def begin(request: dict) -> dict:
     if _move(nonce, "claimed", "begun") != "ok":
         audit("refused", step="begin", why="card not claimed")
         raise Refused(":x: This card was used already, so no second sign-in started. " + _again())
+    if gate_on():
+        return _gate_begin(token, nonce, request)
     gc = _graph()
     cache = gc._load_cache()
     want = _expected(cache)
@@ -431,15 +490,65 @@ def begin(request: dict) -> dict:
                       "Try again in a minute.") from None
     if "auth_uri" not in flow or flow.get("state") != state:
         raise Refused(":x: Microsoft did not give a sign-in link. Try again in a minute.")
-    now = time.time()
-    card = request.get("card") if isinstance(request.get("card"), dict) else {}
-    record = {"state": state, "flow": flow, "created": now, "nonce": nonce, **want,
-              "card": {"channel": str(card.get("channel") or ""), "id": str(card.get("id") or "")}}
-    _owner_trust.write_owner_file(_dir() / f"{state}.json", json.dumps(record))
-    _prune()
+    now = _link_record(state, nonce, want["username"], request, flow=flow,
+                       home_account_id=want["home_account_id"])
     audit("link", nonce=nonce[:6])
     return {"status": "link", "state": state, "account": want["username"],
             "expires_at": now + LINK_TTL_S, "text": link_text(want["username"], flow["auth_uri"])}
+
+
+def _link_record(state: str, nonce: str, account: str, request: dict, **extra) -> float:
+    """Write a link's owner-private record (the card it sits on, its time,
+    its account, and `extra`); returns the time."""
+    now = time.time()
+    card = request.get("card") if isinstance(request.get("card"), dict) else {}
+    record = {"state": state, "created": now, "nonce": nonce, "username": account, **extra,
+              "card": {"channel": str(card.get("channel") or ""), "id": str(card.get("id") or "")}}
+    _owner_trust.write_owner_file(_dir() / f"{state}.json", json.dumps(record))
+    _prune()
+    return now
+
+
+def _gate_begin_words(reason: str) -> str:
+    """The chat's line for the gate's refusal of a begin."""
+    if reason == "no_account":
+        return _gate_first_line()
+    if reason == "no_confirmation":
+        return ":x: This tap could not be confirmed, so no sign-in started. " + _again()
+    if reason == "busy":
+        return (f":x: Too many Outlook sign-in links are open, so no new one started. Try again in "
+                f"{LINK_TTL_S // 60} minutes.")
+    if reason == "provider":
+        return ":x: Microsoft did not give a sign-in link. Try again in a minute."
+    return (f":x: The Graph gate did not make a sign-in link ({_gs.plain(reason or 'no reason', 40)}), "
+            f"and nothing changed. On the computer: `{GATE_STEP}`.")
+
+
+def _gate_begin(token: str, nonce: str, request: dict) -> dict:
+    """begin where the gate holds the sign-in: the gate spends the tap's
+    token (its own, minted at the tap) and makes the link; the record here
+    keeps the card and the time, never a flow."""
+    gate = _gate()
+    try:
+        ans = gate.signin_begin(token, nonce, TOKEN_ACTION)
+    except Exception as e:  # noqa: BLE001 - requests' connection errors
+        audit("refused", step="begin", why=f"gate: {type(e).__name__}", gate=True)
+        raise Refused(":x: The Graph gate did not answer, so no sign-in started. Try again in a "
+                      "minute.") from None
+    if not ans.get("ok"):
+        reason = str(ans.get("reason") or "")
+        audit("refused", step="begin", why=_gs.plain(reason or ans.get("why") or "gate", 40), gate=True)
+        raise Refused(_gate_begin_words(reason))
+    state, uri = str(ans.get("state") or ""), str(ans.get("auth_uri") or "")
+    account = re.sub(r"[^A-Za-z0-9@._+-]", "", str(ans.get("account") or ""))[:120]
+    parts = urlsplit(uri)
+    if not (_STATE_RE.fullmatch(state) and parts.scheme == "https" and parts.hostname == _gs.LOGIN_HOST):
+        audit("refused", step="begin", why="gate link", gate=True)
+        raise Refused(":x: The Graph gate gave no usable sign-in link. Try again in a minute.")
+    now = _link_record(state, nonce, account, request, gate=True)
+    audit("link", nonce=nonce[:6], gate=True)
+    return {"status": "link", "state": state, "account": account,
+            "expires_at": now + LINK_TTL_S, "text": link_text(account, uri)}
 
 
 def _take(state: str, mark: str) -> dict | None:
@@ -448,7 +557,8 @@ def _take(state: str, mark: str) -> dict | None:
     so of two pastes (or a paste and the expiry) one rename wins and the
     other finds the file gone. The winner gets the record, read from its
     new name, which then keeps only the end it came to (no flow, no
-    verifier). None when the link was not waiting."""
+    verifier). None when the link was not waiting. A gate's link
+    (`"gate": true`) has no flow here: the gate holds it."""
     if not _STATE_RE.fullmatch(state or "") or mark not in ("used", "expired"):
         return None
     d = _dir()
@@ -459,7 +569,8 @@ def _take(state: str, mark: str) -> dict | None:
         return None
     rec = _read_json(d / f"{state}.{mark}")
     _owner_trust.write_owner_file(d / f"{state}.{mark}", json.dumps({"state": state, mark: time.time()}))
-    if not rec or rec.get("state") != state or not isinstance(rec.get("flow"), dict):
+    if not rec or rec.get("state") != state or not (isinstance(rec.get("flow"), dict)
+                                                    or rec.get("gate") is True):
         return {}
     return rec
 
@@ -498,26 +609,9 @@ def _prune() -> None:
         pass
 
 
-def _home_id(result: dict) -> str:
-    """The account a token answer is for, as MSAL names it in the cache:
-    uid.utid from client_info, else oid.tid from the ID token."""
-    raw = str(result.get("client_info") or "")
-    try:
-        info = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
-        if info.get("uid") and info.get("utid"):
-            return f"{info['uid']}.{info['utid']}"
-    except Exception:  # noqa: BLE001 - fall back to the ID token's claims
-        pass
-    claims = result.get("id_token_claims") or {}
-    return f"{claims['oid']}.{claims['tid']}" if claims.get("oid") and claims.get("tid") else ""
-
-
-def _same_account(rec: dict, result: dict) -> bool:
-    got, want = _home_id(result), str(rec.get("home_account_id") or "")
-    if got and want:
-        return got == want
-    name = str((result.get("id_token_claims") or {}).get("preferred_username") or "").lower()
-    return bool(name) and name == str(rec.get("username") or "").lower()
+# The account checks the gate makes too (graph_gate_signin.py).
+_home_id = _gs.home_id
+_same_account = _gs.same_account
 
 
 def _refusal(result: dict) -> str:
@@ -576,6 +670,8 @@ def finish(text: str) -> dict:
     if not rec or not 0 <= age <= LINK_TTL_S:
         return refused(f"That sign-in link is more than {LINK_TTL_S // 60} minutes old, so its "
                        "address no longer works, and nothing changed. " + _again(), "expired")
+    if rec.get("gate") is True:
+        return _gate_finish(q, out, refused)
 
     if q.get("error") or not q.get("code"):
         if q.get("error") == "access_denied":
@@ -585,7 +681,8 @@ def finish(text: str) -> dict:
                                  "error_description": q.get("error_description") or ""}),
                        str(q.get("error") or "no code")[:40])
     if gate_on():
-        return refused(_gate_line(), "gate on")
+        return refused("The Graph gate holds the Outlook sign-in now, so this link saves nothing, and "
+                       "nothing changed. " + _again(), "gate on")
     gc = _graph()
     import msal
     # The code is traded into a cache of its own, with no lock held while
@@ -610,12 +707,62 @@ def finish(text: str) -> dict:
                        f"Outlook` and sign in as {rec.get('username') or 'that account'}.",
                        "another account")
     gc.merge_cache_file(fresh.serialize())
-    now = time.time()
-    _owner_trust.write_owner_file(_dir() / SIGNED_IN_FILE, json.dumps({"at": now}))
-    audit("signed_in", account=hashlib.sha256(_home_id(result).encode()).hexdigest()[:12])
+    return _signed_in(out, account=_gs.account_hash(result))
+
+
+def _signed_in(out: dict, **fields) -> dict:
+    """The record the status light and the sentinel read, the audit line
+    and the chat's line, once a sign-in is saved."""
+    _owner_trust.write_owner_file(_dir() / SIGNED_IN_FILE, json.dumps({"at": time.time()}))
+    audit("signed_in", **fields)
     return {**out, "status": "ok",
             "text": f":white_check_mark: Outlook is signed in again as {out['account']}. "
                     f"{_product()} reads your mail and writes drafts again."}
+
+
+def _gate_finish(q: dict, out: dict, refused) -> dict:
+    """finish where the gate made the link: the pasted address's query
+    goes to the gate, which claims its link, trades the code with the
+    verifier it kept, checks the account and keeps the sign-in. Each
+    answer is a reason code, said here in plain words."""
+    if not gate_on():
+        return refused("The Graph gate no longer holds the Outlook sign-in, so this link saves "
+                       "nothing, and nothing changed. " + _again(), "gate off")
+    try:
+        ans = _gate().signin_finish(_gs.clean_query(q))
+    except Exception as e:  # noqa: BLE001 - requests' connection errors
+        return refused("The Graph gate did not answer, so the sign-in did not finish, and nothing "
+                       "changed. " + _again(), f"gate: {type(e).__name__}")
+    reason = str(ans.get("reason") or "")
+    if ans.get("ok") and reason == "signed_in":
+        return _signed_in(out, gate=True)
+    account = out["account"] or "the account I use"
+    if reason == "unknown":
+        return refused("That sign-in link is no longer waiting at the Graph gate (it restarted, or "
+                       "the link was used), and nothing changed. " + _again(), "gate: unknown")
+    if reason == "expired":
+        return refused(f"That sign-in link is more than {LINK_TTL_S // 60} minutes old, so its "
+                       "address no longer works, and nothing changed. " + _again(), "expired")
+    if reason == "access_denied":
+        return refused("The sign-in did not finish: you did not allow the access. " + _again(),
+                       "access_denied")
+    if reason == "provider":
+        return refused(_refusal({"error": _gs.plain(ans.get("error"), 40),
+                                 "error_description": _gs.plain(ans.get("detail"))}),
+                       _gs.plain(ans.get("error") or "provider", 40))
+    if reason == "trade_failed":
+        return refused(f"The sign-in did not finish ({_gs.plain(ans.get('detail'), 40) or 'no reason'}). "
+                       + _again(), "trade_failed")
+    if reason == "another_account":
+        got = re.sub(r"[^A-Za-z0-9@._+-]", "", str(ans.get("got") or ""))[:120] or "another account"
+        return refused(f"You signed in as {got}, not {account}. {_product()} keeps the sign-in it "
+                       f"had, and nothing changed. Say `connect Outlook` and sign in as {account}.",
+                       "another account")
+    if reason in ("log", "save_failed"):
+        return refused("The Graph gate could not record or keep the sign-in, so nothing changed. "
+                       "Try again in a minute.", f"gate: {reason}")
+    return refused(f"The Graph gate did not finish the sign-in ({_gs.plain(reason or 'no reason', 40)}), "
+                   f"and nothing changed. " + _again(), f"gate: {_gs.plain(reason, 40)}")
 
 
 # ── command line (the bot's subprocess) ──────────────────────────────

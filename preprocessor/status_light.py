@@ -288,11 +288,12 @@ SENTINEL_WORDS = {
 }
 # A sentinel condition a tap can fix: the button's label and the words it sends.
 SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}
-# Outlook signs in again from the chat (outlook_signin.py) where the Graph
-# gate does not hold the sign-in: "Sign in again" says the words that ask
-# the bot for its :lock: sign-in card, and the mail sign-in condition and
-# an Outlook calendar's say so. Where the gate holds it, the words above
-# stand: the gate's step is done on the computer.
+# Outlook signs in again from the chat (outlook_signin.py), the Graph
+# gate's sign-in too where the installed gate makes one: "Sign in again"
+# says the words that ask the bot for its :lock: sign-in card, and the
+# mail sign-in condition and an Outlook calendar's say so. Where a gate
+# older than that holds it, the words above stand: the gate's step is
+# done on the computer.
 OUTLOOK_CHAT_ACTION = {"label": "Sign in again", "say": "connect Outlook"}
 OUTLOOK_CHAT_TODO = (f"Tap Sign in again, and {_brand.product()} sends you a card to sign in to "
                      "Outlook again from your phone.")
@@ -1003,7 +1004,7 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
     signed_out = [r for r in rows if r["reason"] == "sign-in"]
     # A Google calendar signs in again from the chat (google_signin.py):
     # Connect sends the words that ask for the link. Outlook does too
-    # (outlook_signin.py), except where the Graph gate holds its sign-in;
+    # (outlook_signin.py), except where an older Graph gate holds its sign-in;
     # one button per condition, Google's first.
     google_out = any(r["kind"] == "google" for r in signed_out)
     outlook_out = [r for r in signed_out if r["kind"] == "outlook"]

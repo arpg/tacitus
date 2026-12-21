@@ -225,12 +225,33 @@ The bot trades the code owner side and saves the token in
 terminal sign-in writes. It works for every option above that signs in
 through the MSAL cache (Option A with its secret and its registered
 redirect, Option B with `http://localhost` registered, the published
-app). It does not apply in three cases, and the chat says what does:
+app).
 
-- **The Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6): sign
-  in again as the gate, `sudo bash deploy/enable-graph-gate.sh --sign-in`.
-- **No account in the cache yet:** the first sign-in is at the computer
-  (`python3 preprocessor/graph_client.py`); the chat only renews it.
+**Where the Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6,
+"A sign-in from the chat"), the same three steps sign the gate in again:
+the gate makes the tap's token, the link and the code trade itself, and
+keeps the token in its own home; the chat only passes the link and the
+address you paste. A gate installed before this needs one root step at
+the computer, once, from the repo's checkout:
+
+```bash
+sudo bash deploy/enable-graph-gate.sh --update
+```
+
+It installs the repo's gate again and restarts it; it is safe to run
+again, and works while the gate's sign-in is gone. Until then the chat
+names the gate's own step, `sudo bash deploy/enable-graph-gate.sh
+--sign-in`, done at the computer. The boundary audit warns while the
+installed gate differs from the repo's. The gate is Linux only: on a Mac
+there is no gate (docs/dev/macos-parity.md), and the chat signs in owner
+side as above.
+
+It does not apply in these cases, and the chat says what does:
+
+- **No account in the cache yet** (the owner's, or the gate's): the
+  first sign-in is at the computer (`python3 preprocessor/graph_client.py`,
+  or `sudo bash deploy/enable-graph-gate.sh --sign-in` with the gate); the
+  chat only renews it.
 - **Another account:** a sign-in as any account but the cache's is
   refused and saves nothing.
 

@@ -11,6 +11,12 @@ confirming()  names the confirmation the requests inside it carry: a send,
               an event with guests, a delete. graph_client opens it only
               after its own token check passed
 info()        what the gate says of its sign-in (the API base, the account)
+signin()      the gate's sign-in from the chat, where the installed gate has
+              it (`info`'s "signin"): its version and the account it
+              renews; None for an older gate
+signin_confirm(), signin_begin(), signin_finish()
+              the three steps of that sign-in (graph_gate_signin.py); the
+              owner's side relays the link out and the pasted address in
 """
 from __future__ import annotations
 
@@ -178,6 +184,41 @@ def approve(challenge_text: str, assertion: dict) -> dict:
     """Hand the device's signature to the gate. On a yes the gate holds a
     ticket for each draft of the challenge; the send that follows uses it."""
     return _said(_ask({"op": "approve", "challenge": challenge_text, "assertion": assertion}, 30))
+
+
+def signin() -> Optional[dict]:
+    """{"version", "account"} where the gate installed here makes a sign-in
+    from the chat; None where it does not answer or is older than that
+    (then the sign-in stays the computer's step)."""
+    got = info().get("signin")
+    try:
+        return got if isinstance(got, dict) and int(got.get("version") or 0) >= 1 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def signin_confirm(action: str, identifier: str) -> str:
+    """The one-time token of the owner's tap on a sign-in card, minted and
+    kept by the gate, bound to the card (`identifier`) and the action.
+    GateRefused when the gate does not give one."""
+    answer = _said(_ask({"op": "signin_confirm", "action": action, "id": identifier}, 30))
+    token = answer.get("token")
+    if not isinstance(token, str) or not token:
+        raise GateRefused("the Graph gate gave no token")
+    return token
+
+
+def signin_begin(token: str, identifier: str, action: str) -> dict:
+    """Spend the tap's token at the gate and get the link: {"ok": True,
+    "state", "auth_uri", "account", "expires_at"}, or {"ok": False,
+    "reason", ...}. A connection error raises requests' own."""
+    return _ask({"op": "signin_begin", "token": token, "id": identifier, "action": action}, 60)
+
+
+def signin_finish(query: dict) -> dict:
+    """Hand the gate a pasted address's query: {"ok": True, "reason":
+    "signed_in", "account"}, or {"ok": False, "reason", ...}."""
+    return _ask({"op": "signin_finish", "query": query}, 60)
 
 
 def use_pass(challenge_text: str, value: str) -> dict:

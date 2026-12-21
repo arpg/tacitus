@@ -1125,7 +1125,8 @@ def authenticate() -> str:
         raise RuntimeError(
             "The Graph gate holds the Microsoft sign-in on this machine; this "
             "process sends its requests through the gate and has no token. To "
-            "sign in again, run deploy/enable-graph-gate.sh --sign-in with sudo.")
+            "sign in again, say connect Outlook in the chat, or run "
+            "deploy/enable-graph-gate.sh --sign-in with sudo.")
     # 1. MSAL silent path — use cached refresh token
     accounts = _app.get_accounts()
     if accounts:
