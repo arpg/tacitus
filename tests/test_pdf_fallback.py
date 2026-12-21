@@ -135,7 +135,8 @@ def test_the_child_gets_no_secret_no_token_path_and_no_descriptor_of_the_owner(t
         assert set(env) == base, env
     else:
         assert base <= set(env) and not any(k.startswith(("EA_", "MSAL", "GRAPH", "SSH")) for k in env), env
-    assert env["PATH"] == "/usr/bin:/bin" and env["HOME"] == env["TMPDIR"] == seen["cwd"]
+    assert env["PATH"] == "/usr/bin:/bin" and env["HOME"] == env["TMPDIR"]
+    assert os.path.realpath(env["HOME"]) == os.path.realpath(seen["cwd"])     # /tmp is a link on macOS
     assert env["HOME"] != os.environ.get("HOME") and os.path.basename(env["HOME"]).startswith("pdf-read-")
     assert seen["tmp_mode"] == "0o700" and not os.path.exists(env["TMPDIR"])     # private, and gone after
     assert seen["stdin"] == len(CALL) and seen["args"][-2:] == ["-", "-"]
