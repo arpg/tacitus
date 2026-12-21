@@ -35,7 +35,7 @@ request that closed the gap.
 | The token folder pinned | bind mounts (`pin-auth-dir.sh`) | none: ea-bot can rename `auth/` or `~/.ea` aside, which stops mail and plants nothing; the audit says so | missing | #852 |
 | No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | none; pf with `user ea-bot` in a `com.apple/*` anchor works (shown) | missing | #845 |
 | The mediator's writes confined | systemd sandbox (`mediator-sandbox.sh`) | none | missing | #846 |
-| A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); no memory bound (macOS refuses the limit) | degraded | #847, #662 |
+| A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); macOS refuses the memory limit, so the owner watches the child's process group every 100 ms and ends it past 1 GB; the CPU limit holds | proven: a child that wrote 3 GB was ended at 1.2 GB within a second (without the watch it wrote all 3 GB); a CPU-bound child ended at its limit | PR #905 |
 | The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #868 |
 | A second name of a file kept out of `auth/` | `fs.protected_hardlinks` and the link count | the link count (`deploy/tree-custody.sh`) | test | |
 | The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`) | none | missing | #851 |
@@ -76,7 +76,7 @@ request that closed the gap.
 
 ## Counts
 
-Of the 36 rows: 15 proven, 9 test, 3 degraded, 8 missing, 1 not
+Of the 36 rows: 16 proven, 9 test, 2 degraded, 8 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
