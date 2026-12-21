@@ -315,5 +315,6 @@ def test_the_mac_fix_is_wired_where_the_audit_names_it():
     apply = (ROOT / "deploy" / "apply-host.sh").read_text()
     assert "deny-resident-cron" in apply.split('ORDER="', 1)[1].split('"', 1)[0]
     darwin = apply.split('[ "$OS" = Darwin ] && { RUNNABLE="', 1)[1].split('"', 1)[0].split()
-    assert {"deny-resident-cron", "ssh-deny-resident", "enable-mail-mediation"} == set(darwin)
+    assert {"deny-resident-cron", "ssh-deny-resident", "enable-mail-mediation",
+            "enable-resident-netpolicy"} == set(darwin)
     assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0

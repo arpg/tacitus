@@ -3,7 +3,7 @@
 #
 # macOS only. deploy/enable-resident-netpolicy.sh installs it root-owned as
 # /usr/local/libexec/ea-resident-netpolicy-load.sh, and the LaunchDaemon
-# <prefix>.ea-resident-netpolicy runs it as root at boot and every five
+# org.ea-system.ea-resident-netpolicy runs it as root at boot and every five
 # minutes:
 #
 #     ea-resident-netpolicy-load.sh RULES ANCHOR TOKEN_FILE

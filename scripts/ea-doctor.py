@@ -1966,7 +1966,7 @@ def check_launchd_netpolicy(job=None):
         return
     name = "network policy"
     if job is None:
-        label = launchd_labels.label(NP.PF_JOB)
+        label = NP.PF_LABEL
         r = subprocess.run(["launchctl", "print", f"system/{label}"], capture_output=True, text=True)
         job = (label, launchd_labels.plist_path(label), r.stdout if r.returncode == 0 else None)
     label, plist, shown = job

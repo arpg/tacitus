@@ -21,7 +21,7 @@
 #
 # Persistent: the rules file /etc/ea/resident-netpolicy.pf, the root-owned
 # loader /usr/local/libexec/ea-resident-netpolicy-load.sh and the
-# LaunchDaemon <prefix>.ea-resident-netpolicy, which runs the loader at
+# LaunchDaemon org.ea-system.ea-resident-netpolicy, which runs the loader at
 # boot, every five minutes and when the resolver's file changes (a network
 # or the tailnet came up, so this Mac may have a new address for pf's
 # `self`). The loader keeps a pf enable reference of
@@ -49,13 +49,9 @@ TOKEN="${EA_NETPOLICY_RUN:-/var/run}/ea-resident-netpolicy.token"
 LOG=/var/log/ea-resident-netpolicy.log
 ANCHOR=com.apple/250.ea-resident
 INTERVAL=300
-# The label prefix the services have: an install under the legacy prefix
-# keeps it (preprocessor/launchd_labels.py).
-PREFIX=org.ea-system
-for _n in ea-chat-bot ea-mail-mediator; do
-    if [ -f "$LAUNCHD/edu.colorado.$_n.plist" ]; then PREFIX=edu.colorado; fi  # legacy-launchd-label
-done
-LABEL="$PREFIX.ea-resident-netpolicy"
+# A job no install had before the label rename, so it has the neutral
+# prefix on every Mac (preprocessor/launchd_labels.py NEUTRAL_PREFIX).
+LABEL=org.ea-system.ea-resident-netpolicy
 PLIST="$LAUNCHD/$LABEL.plist"
 TMP=""
 trap '[ -z "$TMP" ] || rm -f -- "$TMP"' EXIT

@@ -201,7 +201,8 @@ def test_the_probes_wait_for_udp_answers_and_leave_link_local_out():
     # tailscaled answers its service address itself; an address no peer
     # holds stands in for the tailnet.
     assert "100.100.100.100" not in {t["host"] for t in targets if t["kind"] == "net"}
-    assert {"100.127.255.254", "fd7a:115c:a1e0::ffff:fffe"} <= hosts
+    assert {NP.DARWIN_NET_PROBES[-1][0], "fd7a:115c:a1e0::ffff:fffe"} <= hosts
+    assert ipaddress.ip_address(NP.DARWIN_NET_PROBES[-1][0]) in ipaddress.ip_network("100.64.0.0/10")
     wire = json.loads(NP.probe_argv(udp)[-1])
     assert all(w.get("reply") for w in wire)
 
@@ -271,8 +272,8 @@ def _loader_host(tmp_path, resident=True, refs=""):
         'esac\n'
         f'[ -e {tmp_path}/refuse ] && case "$*" in *-f\\ /*) exit 1 ;; esac\n'
         'exit 0\n'))
-    _stub(fake / "id", f'[ "$1 $2" = "-u ea-bot" ] && {{ {"echo " + str(UID) if resident else "exit 1"}; }}\n'
-                                       'exec /usr/bin/id "$@"\n')
+    _stub(fake / "id", f'[ "$1 $2" = "-u ea-bot" ] && {{ {"echo " + str(UID) + "; exit 0" if resident else "exit 1"}; }}\n'
+                       'exec /usr/bin/id "$@"\n')
     (tmp_path / "refs").write_text(refs)
     return fake, log
 

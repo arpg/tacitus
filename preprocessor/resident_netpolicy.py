@@ -135,6 +135,9 @@ UNIT = "ea-resident-netpolicy.service"
 PF_RULES_FILE = Path("/etc/ea/resident-netpolicy.pf")
 PF_ANCHOR = "com.apple/250.ea-resident"
 PF_JOB = "ea-resident-netpolicy"
+# A job no install had before the launchd label rename: the neutral prefix
+# on every Mac (launchd_labels.NEUTRAL_PREFIX).
+PF_LABEL = f"org.ea-system.{PF_JOB}"
 PF_LOADER = Path("/usr/local/libexec/ea-resident-netpolicy-load.sh")
 PF_INTERVAL_S = 300
 RESOLV_CONF = Path("/etc/resolv.conf")
@@ -201,7 +204,7 @@ TAILNET_V6_PROBE = ("fd7a:115c:a1e0::53", "the tailnet's IPv6 service address")
 # with a reset. These addresses in the tailnet's ranges belong to no peer, so
 # without the policy a connect to them gets no answer.
 DARWIN_NET_PROBES = tuple(p for p in REMOTE_PROBES if p[0] != "100.100.100.100") + (
-    ("100.127.255.254", "an address in the tailnet's range"),)
+    (str(TAILNET_RANGES[0][-2]), "an address in the tailnet's range"),)   # its last host address
 DARWIN_TAILNET_V6_PROBE = ("fd7a:115c:a1e0::ffff:fffe", "an address in the tailnet's IPv6 range")
 PROBE_TIMEOUT_S = 3
 RUN_TIMEOUT_S = 60
@@ -433,7 +436,7 @@ def render_pf(facts: dict) -> str:
         "# networks are refused, except the allowlist; its internet access stays open.",
         f"# Loaded into the pf anchor {PF_ANCHOR} (evaluated by /etc/pf.conf's",
         "# anchor \"com.apple/*\") at boot and every five minutes by the LaunchDaemon",
-        f"# <prefix>.{PF_JOB}; nothing else in pf changes. pf matches the user of TCP",
+        f"# {PF_LABEL}; nothing else in pf changes. pf matches the user of TCP",
         "# and UDP only, and finds no socket owner for IPv6 link-local (fe80::/10):",
         "# those stay outside the policy.",
         "#",

@@ -1591,7 +1591,7 @@ def _pf_job(NP) -> tuple[str, Path, str | None]:
     """macOS: the policy's LaunchDaemon label, its plist, and what
     `launchctl print` says of it (None when the job is not loaded)."""
     import launchd_labels
-    label = launchd_labels.label(NP.PF_JOB)
+    label = NP.PF_LABEL
     try:
         r = subprocess.run(["launchctl", "print", f"system/{label}"], capture_output=True,
                            text=True, timeout=15)
