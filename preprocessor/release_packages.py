@@ -45,9 +45,11 @@ def interpreter() -> dict:
     suit, and the environment (sys.prefix) the updater checked the
     requirements against. A process on another environment, such as a
     cron job on the system Python while the services run on a venv, does
-    not take the folder: what it lacks is not what the updater installed."""
+    not take the folder: what it lacks is not what the updater installed.
+    sys.prefix as Python spells it, not resolved: Homebrew's names its
+    `opt` link, which a patch upgrade (3.12.16 to 3.12.17) keeps."""
     return {"python": sys.implementation.cache_tag, "platform": sys.platform,
-            "machine": os.uname().machine, "prefix": os.path.realpath(sys.prefix)}
+            "machine": os.uname().machine, "prefix": os.path.normpath(sys.prefix)}
 
 
 def _owned(st: os.stat_result) -> bool:

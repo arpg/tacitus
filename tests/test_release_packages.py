@@ -157,7 +157,7 @@ def test_the_record_and_the_hook_agree_on_the_interpreter():
     import pinned_packages as pp
     rp = _hook()
     assert pp.interpreter() == rp.interpreter()
-    assert pp.interpreter()["prefix"] == os.path.realpath(sys.prefix)
+    assert pp.interpreter()["prefix"] == os.path.normpath(sys.prefix)
     assert (pp.TARGET, pp.MANIFEST) == (rp.TARGET, rp.MANIFEST)
 
 

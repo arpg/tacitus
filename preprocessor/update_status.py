@@ -219,7 +219,7 @@ def _this_interpreter() -> dict:
     """preprocessor/release_packages.py interpreter(), spelled here so this
     module imports nothing."""
     return {"python": sys.implementation.cache_tag, "platform": sys.platform,
-            "machine": os.uname().machine, "prefix": os.path.realpath(sys.prefix)}
+            "machine": os.uname().machine, "prefix": os.path.normpath(sys.prefix)}
 
 
 def packages_elsewhere(live: Path) -> str:

@@ -395,7 +395,9 @@ before anything switches:
    namespace portion of its own (no `__init__.py`) merges and passes.
 6. The record, `<stage>/.packages.json`: what went in, and the
    interpreter it suits (its cache tag, platform, machine and
-   environment, `sys.prefix`).
+   environment, `sys.prefix` as Python spells it: `/usr`, a venv's
+   folder, or Homebrew's `opt` link, which a patch upgrade of the same
+   Python keeps).
 7. The import check: a child of the same interpreter, with the stage's
    folder taken through the hook, imports each installed package and
    each import the release's code (`ea-chat-bot.py`, `preprocessor/`,

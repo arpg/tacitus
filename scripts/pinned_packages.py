@@ -916,7 +916,7 @@ def interpreter() -> dict:
     folder only in a process with these values (the same environment,
     sys.prefix, not only the same Python version)."""
     return {"python": sys.implementation.cache_tag, "platform": sys.platform,
-            "machine": os.uname().machine, "prefix": os.path.realpath(sys.prefix)}
+            "machine": os.uname().machine, "prefix": os.path.normpath(sys.prefix)}
 
 
 def manifest(rows: list[dict], release: str, list_text: str) -> dict:

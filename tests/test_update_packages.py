@@ -542,7 +542,7 @@ def test_a_release_that_needs_a_package_installs_it_from_its_list_into_its_own_f
     assert not (releases / "v0.1.1" / ".packages").exists(), "the release before keeps its own folder"
     doc = json.loads((live / ".packages.json").read_text())
     assert doc["release"] == "v0.1.4" and doc["python"] == sys.implementation.cache_tag
-    assert doc["prefix"] == os.path.realpath(sys.prefix) and doc["interpreter"] == sys.executable
+    assert doc["prefix"] == os.path.normpath(sys.prefix) and doc["interpreter"] == sys.executable
     assert [r["name"] for r in doc["installed"]] == ["made-up-client", "made-up-dep"]
     assert doc["list_sha256"] == hashlib.sha256(pinned.encode()).hexdigest()
     st = us.load_status(pkg["paths"].private)
