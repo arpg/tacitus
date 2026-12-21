@@ -114,7 +114,7 @@ FAMILIES = {
             "for f in /usr/lib/cron/cron.deny /usr/lib/cron/at.deny; do [ -f \"$f\" ] && sudo -n sed -i '' '/^ea-bot$/d' \"$f\"; done; true",
             "sudo -n launchctl bootout system/org.ea-system.ea-resident-netpolicy 2>/dev/null; "
             "sudo -n pfctl -a com.apple/250.ea-resident -F all >/dev/null 2>&1; "
-            "t=/var/run/ea-resident-netpolicy.token; [ -s \"$t\" ] && sudo -n pfctl -X \"$(cat \"$t\")\" >/dev/null 2>&1; "
+            "t=/var/run/ea-resident-netpolicy.token; tok=\"$(sudo -n cat \"$t\" 2>/dev/null)\"; [ -n \"$tok\" ] && sudo -n pfctl -X \"$tok\" >/dev/null 2>&1; "
             "sudo -n rm -f /Library/LaunchDaemons/org.ea-system.ea-resident-netpolicy.plist \"$t\" "
             "/etc/ea/resident-netpolicy.pf /usr/local/libexec/ea-resident-netpolicy-load.sh; "
             "sudo -n rmdir /etc/ea 2>/dev/null; true",
