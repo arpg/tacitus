@@ -31,7 +31,7 @@ request that closed the gap.
 | No persistent job of its own | systemd user units, linger off | launchd refuses a bootstrap, load or submit from ea-bot, which has no login session; the audit lists its `~/Library/LaunchAgents` | proven | PR #868 |
 | No ssh login as it | `DenyUsers` drop-in (`ssh-deny-resident.sh`) | the same drop-in (macOS includes `sshd_config.d/*`); PAM also refuses its `/usr/bin/false` shell | proven: with a real shell and the Remote Login group, ea-bot logged in and forwarded a port; with the drop-in, refused | PR #868 |
 | Other users' processes hidden from it | `/proc` with `hidepid=invisible` | none: every account sees every process's arguments (not its environment) | missing (no Mac setting) | #848 |
-| No secret on a command line | the Claude token, the gateway token and the Graph secret go as files | the same; the cron lanes' Graph secret moved to a file; a plugin's secrets still go on the sudo line | degraded | #848 |
+| No secret on a command line | the Claude token, the gateway token and the Graph secret go as files; a plugin's secrets reach its commands through `scripts/env-file-exec.py`, run as the resident | the same; the cron lanes' Graph secret moved to a file | test (`tests/test_no_token_on_argv.py` reads the process list during a plugin run) | #848 |
 | The token folder pinned | bind mounts (`pin-auth-dir.sh`) | none: ea-bot can rename `auth/` or `~/.ea` aside, which stops mail and plants nothing; the audit says so | missing | #852 |
 | No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | none; pf with `user ea-bot` in a `com.apple/*` anchor works (shown) | missing | #845 |
 | The mediator's writes confined | systemd sandbox (`mediator-sandbox.sh`) | none | missing | #846 |

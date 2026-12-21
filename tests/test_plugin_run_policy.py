@@ -97,7 +97,7 @@ def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 
         EA_BOT_PLUGIN_DIR="{tmp_path}/plugin"
         PLUGIN_RUN_ID=cron-plugin-demo-notes-20261120-090000
         LEDGER_SCOPE=read=own,write=own
-        PLUGIN_SECRETS_ENV=(EXAMPLE_TOKEN=x)
+        ENV_FILE_EXEC=(python3 -I env-file-exec.py "{tmp_path}/plugin/.env.secrets" --)
         MCP_ENV=()
         CLAUDE_FLAGS=()
         MCP_FLAGS=()

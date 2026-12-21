@@ -399,16 +399,23 @@ fi
 log "Running collect.py..."
 "$OWNER_IO" mkdir "$EA_BOT_PLUGIN_STATE" 2>/dev/null || true
 
-# Plugin-local secrets from .env.secrets, exposed as env vars to collect.py
-# and Claude. The file is ea-bot space, so it is read as ea-bot and parsed
-# as data (owner-io.sh kv): each KEY=VALUE line becomes one `env` argument,
-# with no word splitting or globbing, and the loader and interpreter
-# variables are refused.
-PLUGIN_SECRETS_ENV=()
-while IFS= read -r -d '' _kv; do
-    PLUGIN_SECRETS_ENV+=("$_kv")
-done < <("$OWNER_IO" kv "$EA_BOT_PLUGIN_DIR/.env.secrets" 2>>"$LOG_FILE")
-unset _kv
+# Plugin-local secrets from .env.secrets reach collect.py and the Claude
+# run as environment variables, set by scripts/env-file-exec.py, which runs
+# as ea-bot in front of each command: it reads the file (ea-bot space) as
+# data, refuses the loader, interpreter and identity variables, sets the
+# rest in its own environment and execs the command. The sudo command
+# lines carry the file's path only, never a name or a value: an argument
+# list shows in the process list to every local account for as long as
+# the run lasts (ps on a Mac, /proc on Linux without hidepid). No owner
+# process reads the file. The helper runs from ea-bot's copy of the code;
+# where that copy lacks it, its program text from this script's own tree
+# goes on the command line instead (code, never a secret).
+PLUGIN_SECRETS_FILE="$EA_BOT_PLUGIN_DIR/.env.secrets"
+if [[ -f "$EA_BOT_SCRIPT_DIR/scripts/env-file-exec.py" ]]; then
+    ENV_FILE_EXEC=("$EA_BOT_PYTHON3" -I "$EA_BOT_SCRIPT_DIR/scripts/env-file-exec.py" "$PLUGIN_SECRETS_FILE" --)
+else
+    ENV_FILE_EXEC=("$EA_BOT_PYTHON3" -I -c "$(cat "$SCRIPT_DIR/scripts/env-file-exec.py")" "$PLUGIN_SECRETS_FILE" --)
+fi
 
 if (( ${#COLLECT_EXTRA_ARGS[@]} )); then
     log "collect.py extra args: ${COLLECT_EXTRA_ARGS[*]}"
@@ -428,7 +435,7 @@ if ! sudo -u ea-bot env \
     EA_GRAPH_LANE=background \
     PYTHONPATH="$EA_BOT_SCRIPT_DIR/preprocessor:$EA_BOT_SCRIPT_DIR" \
     PATH="/usr/local/bin:/usr/bin:/bin" \
-    "${PLUGIN_SECRETS_ENV[@]}" \
+    "${ENV_FILE_EXEC[@]}" \
     "$EA_BOT_PYTHON3" "$EA_BOT_PLUGIN_DIR/collect.py" ${COLLECT_EXTRA_ARGS[@]+"${COLLECT_EXTRA_ARGS[@]}"} \
     2>>"$LOG_FILE" \
     | "$OWNER_IO" write "$EA_BOT_COLLECT_OUT" 2>>"$LOG_FILE"; then
@@ -759,8 +766,8 @@ CLAUDE_OUTPUT=$("${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
     PATH="$EA_BOT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
-    "${PLUGIN_SECRETS_ENV[@]}" \
-    ${MCP_ENV[@]+"${MCP_ENV[@]}"} \
+    "${ENV_FILE_EXEC[@]}" \
+    env ${MCP_ENV[@]+"${MCP_ENV[@]}"} \
     bash -c 'cd "$0" && claude -p "$1" --model "$2" --allowedTools "$3" --disallowedTools "$4" --permission-mode dontAsk --output-format stream-json --verbose "${@:5}"' \
     "$EA_BOT_HOME" "$PROMPT" "$MODEL" "$ALLOWED_TOOLS" "$DISALLOWED_TOOLS" \
     ${CLAUDE_FLAGS[@]+"${CLAUDE_FLAGS[@]}"} \
