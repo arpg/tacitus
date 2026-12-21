@@ -10,9 +10,11 @@ Extracts actionable information from PDF attachments on emails:
 Runs at zero Claude tokens — text extraction + regex, no model call.
 
 No PDF reader runs in an owner process, where the mail tokens are:
-extract_text_from_pdf hands an owner process's read to a confined child
-(pdf_child.py), and the reader's library loads only there or in the
-resident's own process (extract_here).
+extract_text_from_pdf hands an owner process's read to pdf_child.py, which
+reads it in a confined child, or, on a host with no sandbox, in a
+separated pdftotext child (pdf_fallback.py), or not at all (NOT_READ); the
+reader's library loads only in the confined child or in the resident's
+own process (extract_here).
 """
 
 import base64
@@ -61,6 +63,8 @@ HAS_PDF = bool(_PDF_LIB or PDFTOTEXT)
 OK = "ok"                       # an extractor ran and produced text
 EMPTY = "empty"                 # it ran clean; the PDF genuinely has no text
 NO_EXTRACTOR = "no_extractor"   # nothing on this host can read a PDF
+NOT_READ = "not_read"           # an owner process with no sandbox and no pdftotext read nothing
+NOT_READ_LINE = "the PDF was not read on this computer"
 
 
 # Patterns for actionable info buried in PDFs.
@@ -137,23 +141,25 @@ def _owner_process() -> bool:
 
 
 def extract_text_from_pdf(pdf_bytes: bytes,
-                          max_pages: int = 10) -> tuple[str, str]:
+                          max_pages: int = 10, *, resident_ok: bool = False) -> tuple[str, str]:
     """Extract text from PDF bytes. Returns (text, status).
 
-    status is OK, EMPTY, NO_EXTRACTOR, or "failed: <reason>". The split
-    matters: a caller acting on "no text" must be able to tell a scanned
-    image PDF (EMPTY, there really is nothing to read) from an extraction
-    that never happened (NO_EXTRACTOR / failed).
+    status is OK, EMPTY, NO_EXTRACTOR, NOT_READ or "failed: <reason>". The
+    split matters: a caller acting on "no text" must be able to tell a
+    scanned image PDF (EMPTY, there really is nothing to read) from an
+    extraction that never happened (NO_EXTRACTOR / NOT_READ / failed).
 
-    In an owner process the read runs in the confined child
-    (pdf_child.extract); elsewhere here (extract_here).
+    In an owner process the read runs at the level pdf_child chooses
+    (pdf_child.extract); elsewhere here (extract_here). `resident_ok`
+    says the keep gate would hand the assistant account this file, so a
+    host with no sandbox may read it as that account.
     """
     if _owner_process():
         try:
             import pdf_child
         except ModuleNotFoundError:
             from preprocessor import pdf_child
-        return pdf_child.extract(pdf_bytes, max_pages)
+        return pdf_child.extract(pdf_bytes, max_pages, resident_ok=resident_ok)
     return extract_here(pdf_bytes, max_pages)
 
 
@@ -195,13 +201,20 @@ def extract_here(pdf_bytes: bytes, max_pages: int = 10) -> tuple[str, str]:
     return "", NO_EXTRACTOR
 
 
-def extract_text_from_pdf_bytes(pdf_bytes: bytes, max_pages: int = 10) -> str:
+def extract_text_from_pdf_bytes(pdf_bytes: bytes, max_pages: int = 10, *,
+                                resident_ok: bool = False) -> str:
     """Text only, for callers that do not care why it is empty.
 
     Prefer extract_text_from_pdf: this one cannot tell you whether the PDF
     was empty or unreadable.
     """
-    return extract_text_from_pdf(pdf_bytes, max_pages)[0]
+    return extract_text_from_pdf(pdf_bytes, max_pages, resident_ok=resident_ok)[0]
+
+
+def unread_reason(status: str) -> str:
+    """What a caller says of a PDF that gave no text for `status`: the
+    fixed line for NOT_READ, the status itself otherwise."""
+    return NOT_READ_LINE if status == NOT_READ else status
 
 
 def extract_actionable_info(text: str) -> dict:
@@ -309,7 +322,8 @@ def pdfs_to_read(attachments: list, max_pdfs: int = MAX_PDFS,
 
 
 def scan_pdf_attachments(attachments: list, fetch, max_pdfs: int = MAX_PDFS,
-                         max_size_bytes: int = MAX_PDF_BYTES) -> Optional[dict]:
+                         max_size_bytes: int = MAX_PDF_BYTES, *,
+                         resident_ok: bool = False) -> Optional[dict]:
     """The hints of one message's PDF attachments, or None when nothing
     actionable was found and nothing went unread.
 
@@ -318,7 +332,8 @@ def scan_pdf_attachments(attachments: list, fetch, max_pdfs: int = MAX_PDFS,
     file without a word (an attachment with no bytes to read); a string is
     why the file could not be fetched, reported with the files that could
     not be read. The owner-side scan below and the resident's scan
-    (attachment_reads.py) both read through here."""
+    (attachment_reads.py) both read through here; `resident_ok` is
+    extract_text_from_pdf's."""
     if not any(is_pdf(a) for a in attachments):
         return None
 
@@ -335,12 +350,12 @@ def scan_pdf_attachments(attachments: list, fetch, max_pdfs: int = MAX_PDFS,
             unreadable.append({"name": name, "reason": pdf_bytes})
             continue
 
-        text, status = extract_text_from_pdf(pdf_bytes)
+        text, status = extract_text_from_pdf(pdf_bytes, resident_ok=resident_ok)
         if not text:
             # EMPTY means the PDF really holds no text. Any other status
             # means it was never read, which the caller must hear about.
             if status != EMPTY:
-                unreadable.append({"name": name, "reason": status})
+                unreadable.append({"name": name, "reason": unread_reason(status)})
             continue
 
         info = extract_actionable_info(text)
@@ -370,6 +385,8 @@ def scan_message_pdf_attachments(
     graph_module,
     max_pdfs: int = MAX_PDFS,
     max_size_bytes: int = MAX_PDF_BYTES,
+    *,
+    resident_ok: bool = False,
 ) -> Optional[dict]:
     """
     Fetch PDF attachments for a message and extract actionable info, in
@@ -382,6 +399,8 @@ def scan_message_pdf_attachments(
         graph_module: The graph_client module (to avoid circular imports)
         max_pdfs: Max number of PDFs to scan per message
         max_size_bytes: Skip PDFs larger than this (2MB default)
+        resident_ok: the keep gate would hand the assistant account
+            these files (extract_text_from_pdf)
 
     Returns:
         Dict with attachment hints, or None if nothing actionable found.
@@ -401,4 +420,4 @@ def scan_message_pdf_attachments(
             return base64.b64decode(content_b64)
         except Exception:
             return None
-    return scan_pdf_attachments(attachments, fetch, max_pdfs, max_size_bytes)
+    return scan_pdf_attachments(attachments, fetch, max_pdfs, max_size_bytes, resident_ok=resident_ok)

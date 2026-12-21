@@ -267,10 +267,13 @@ def ask(question: str, *, message_id: str = "", conversation_id: str = "", graph
     texts = [message_text(m, whole=bool(message_id) or i == 0) for i, m in enumerate(msgs)]
     if not dec["files_kept"] or read == "full":
         import mail_privacy as mp
+        # A host with no sandbox reads a PDF as the assistant account only
+        # for files the keep gate would hand it (pdf_child.extract).
+        resident_ok = mp.files_reach_resident(dec, cfg)
         for i, m in enumerate(msgs):
             body = (m.get("body") or {})
             html = str(body.get("content") or "") if str(body.get("contentType") or "").lower() == "html" else ""
-            _atts, att_text = mp.attachments_of(m, graph, html=html)
+            _atts, att_text = mp.attachments_of(m, graph, html=html, resident_ok=resident_ok)
             if att_text:
                 texts[i] = f"{texts[i]}\n\n{att_text}"
     email, cut = compose(msgs, texts)
