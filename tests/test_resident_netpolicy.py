@@ -538,7 +538,8 @@ def test_print_renders_the_rules_without_root(tmp_path):
     f.write_text(json.dumps(FACTS))
     r = _run("--print", "--facts", str(f))
     assert r.returncode == 0, r.stderr
-    assert r.stdout == NP.render(FACTS)
+    # On a Mac the same command renders the pf form (deploy/macos/resident-netpolicy.sh).
+    assert r.stdout == (NP.render_pf(FACTS) if sys.platform == "darwin" else NP.render(FACTS))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="runs as root")

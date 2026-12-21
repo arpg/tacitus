@@ -450,7 +450,8 @@ WHO = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
 
 @pytest.fixture
 def mac_installed(monkeypatch, tmp_path):
-    base = Path(tempfile.mkdtemp(dir="/tmp", prefix="ea-test-netpolicy-mac-"))
+    # The real path: on a Mac /tmp is a link the audit reads as one the resident could replace.
+    base = Path(os.path.realpath(tempfile.mkdtemp(dir="/tmp", prefix="ea-test-netpolicy-mac-")))
     base.chmod(0o755)
     facts = dict(FACTS, uid=WHO.uid)
     rules = base / "resident-netpolicy.pf"
