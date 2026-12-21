@@ -19,6 +19,7 @@ Usage:
   python3 tests/evals/run_evals.py --mode full           # invoke Claude
   python3 tests/evals/run_evals.py --category regression # regressions only
   python3 tests/evals/run_evals.py --repeat 3            # 3x for variance
+  python3 tests/evals/run_evals.py --mode full --rerun-failed 1  # a failed case runs again
   python3 tests/evals/run_evals.py --json                # machine-readable
 """
 
@@ -125,6 +126,8 @@ def run_eval(fixture_info: dict, mode: str, model: str,
             "fixture": fixture_info,
             "pass": False,
             "error": harness_error,
+            # A usage or rate limit (cli_limit): main() stops the suite.
+            "limit": metadata.get("limit"),
             "score": 0.0,
             "assertions": [],
             "output_length": 0,
@@ -293,6 +296,9 @@ def main():
                              "separated). Accepts _meta.id or file stem.")
     parser.add_argument("--repeat", type=int, default=1,
                         help="Run each test N times (for variance detection)")
+    parser.add_argument("--rerun-failed", type=int, default=0, metavar="N",
+                        help="In full mode, run a failed case again up to N times: one that "
+                             "passes then is a FLAKE, one that fails every time a FAIL")
     parser.add_argument("--json", action="store_true",
                         help="Output results as JSON")
     parser.add_argument("--verbose", "-v", action="store_true",
@@ -324,24 +330,61 @@ def main():
     total_pass = 0
     total_fail = 0
     total_error = 0
+    total_flaked = 0
     total_hard_success = 0
     total_hard_success_pass = 0
+    # A usage or rate limit (cli_limit) stops the suite at the first case
+    # that meets it: every later case would meet it too, and the run says
+    # it could not run instead of counting errors.
+    limit = None
+    not_run: list[str] = []
+
+    def one(fixture: dict, run_idx: int) -> dict:
+        start = time.time()
+        model = "" if (args.harness == "codex" and args.model in ("sonnet", "default")) else args.model
+        result = run_eval(fixture, args.mode, model, args.timeout, harness=args.harness)
+        result["run_index"] = run_idx
+        result["wall_time_s"] = time.time() - start
+        return result
 
     for fixture in fixtures:
+        if limit:
+            not_run.append(fixture["id"])
+            continue
         run_results = []
         for run_idx in range(args.repeat):
-            start = time.time()
-            model = "" if (args.harness == "codex" and args.model in ("sonnet", "default")) else args.model
-            result = run_eval(fixture, args.mode, model, args.timeout, harness=args.harness)
-            result["run_index"] = run_idx
-            result["wall_time_s"] = time.time() - start
-            run_results.append(result)
+            run_results.append(one(fixture, run_idx))
+            if run_results[-1].get("limit"):
+                break
+        # A case that failed runs again (--rerun-failed): a model answer
+        # can miss once. One that passes then is a FLAKE, which is not a
+        # failure; one that fails every time is a FAIL, a real one.
+        measured = [r for r in run_results if not r.get("error")]
+        reruns = []
+        if (args.mode == "full" and args.rerun_failed > 0 and measured
+                and not any(r.get("limit") for r in run_results)
+                and not all(r["pass"] for r in measured)):
+            for k in range(args.rerun_failed):
+                rr = one(fixture, len(run_results) + k)
+                rr["rerun"] = True
+                reruns.append(rr)
+                if rr.get("limit") or rr["pass"]:
+                    break
+        hit = next((r["limit"] for r in run_results + reruns if r.get("limit")), None)
+        if hit:
+            limit = hit
+            not_run.append(fixture["id"])
+            if not args.json:
+                print(f"\n  \u23f8 [{fixture['category']}] {fixture['name']}: stopped at a limit; "
+                      f"the cases after it did not run")
+            continue
 
         # Aggregate across repeats
         errors = [r for r in run_results if r.get("error")]
         passes = sum(1 for r in run_results if r["pass"])
         pass_rate = passes / len(run_results)
         is_category = fixture["category"]
+        flaked = bool(reruns) and any(r["pass"] and not r.get("error") for r in reruns)
 
         # ERROR is not FAIL. A fixture whose claude invocation never
         # returned says nothing about the system under test, so it is not
@@ -353,12 +396,18 @@ def main():
         else:
             if is_category == "hard-success":
                 total_hard_success += 1
-                if pass_rate == 1.0:
+                if pass_rate == 1.0 or flaked:
                     total_hard_success_pass += 1
 
             if pass_rate == 1.0:
                 total_pass += 1
                 status = "PASS"
+            elif flaked:
+                total_flaked += 1
+                status = "FLAKE"
+            elif reruns:
+                total_fail += 1
+                status = "FAIL"
             elif pass_rate > 0:
                 total_fail += 1
                 status = f"FLAKY ({passes}/{len(run_results)})"
@@ -368,7 +417,7 @@ def main():
 
         tag = ("\u2705" if status == "PASS"
                else "\U0001f6a8" if status == "ERROR"
-               else "\u26a0\ufe0f" if "FLAKY" in status
+               else "\u26a0\ufe0f" if "FLAK" in status
                else "\u274c")
 
         if not args.json:
@@ -379,18 +428,20 @@ def main():
                   f"{sum(r['score'] for r in run_results) / len(run_results):.2f}")
 
             if args.verbose or status != "PASS":
-                for r in run_results:
+                for r in run_results + reruns:
                     if r.get("error"):
                         print(f"       \U0001f6a8 harness: {r['error']}")
                     for a in r["assertions"]:
                         a_tag = "\u2705" if a["pass"] else "\u274c"
-                        print(f"       {a_tag} {a['assertion']}: {a['reason']}")
+                        print(f"       {a_tag} {a['assertion']}{' (rerun)' if r.get('rerun') else ''}: "
+                              f"{a['reason']}")
 
         all_results.append({
             "fixture": fixture,
-            "runs": run_results,
+            "runs": run_results + reruns,
             "pass_rate": pass_rate,
             "status": status,
+            "reruns": len(reruns),
             "error": errors[0]["error"] if errors else "",
         })
 
@@ -399,25 +450,33 @@ def main():
             "total": len(fixtures),
             "passed": total_pass,
             "failed": total_fail,
+            "flaked": total_flaked,
             "errors": total_error,
             "hard_successes": f"{total_hard_success_pass}/{total_hard_success}",
+            "limit": limit,
+            "not_run": not_run,
             "results": all_results,
         }, indent=2, default=str))
     else:
         print("\n" + "=" * 60)
         print(f"  Total: {len(fixtures)} | "
-              f"Pass: {total_pass} | Fail: {total_fail} | "
+              f"Pass: {total_pass} | Fail: {total_fail} | Flake: {total_flaked} | "
               f"Harness errors: {total_error}")
+        if limit:
+            import cli_limit
+            print(f"  Could not run {len(not_run)}: {cli_limit.words(limit)}")
         if total_hard_success:
             print(f"  Hard successes preserved: "
                   f"{total_hard_success_pass}/{total_hard_success}")
         print("=" * 60)
 
-    # Exit codes are three-valued so the nightly wrapper can tell "a fixture
-    # regressed" (fix the system) from "the suite could not run" (fix the
-    # harness / wait for quota). run_full_if_changed.sh routes 2 to its
-    # EVAL HARNESS FAILURE path and un-claims the commit so the next night
-    # retries it.
+    # The exit code tells the nightly wrapper "a fixture failed" (1: fix
+    # the system) from "the suite could not run" (2: fix the harness) and
+    # "the suite stopped at a usage or rate limit" (3: `limit`, `not_run`;
+    # wait for the reset). run_full_if_changed.sh un-claims the commit on 2
+    # and 3, so the next night retries it. A FLAKE alone exits 0.
+    if limit:
+        sys.exit(3)
     if total_error:
         sys.exit(2)
     sys.exit(0 if total_fail == 0 else 1)

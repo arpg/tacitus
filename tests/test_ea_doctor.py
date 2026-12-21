@@ -609,6 +609,22 @@ def test_the_doctor_names_the_level_a_sender_s_pdf_is_read_at(monkeypatch):
     assert r["status"] == "WARN" and r["detail"] == "not read: the level could not be chosen (RuntimeError)"
 
 
+def test_every_run_of_the_host_prints_the_pdf_row_and_ci_skips_it():
+    """A quick run printed no "PDF reader" row: `--ci` checks only the
+    templates, so it skips every check of the host, this row included.
+    Every other run prints it, PASS or WARN, at any level."""
+    import ast
+    tree = ast.parse(DOCTOR.read_text())
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    host = [n for n in ast.walk(main) if isinstance(n, ast.If) and ast.unparse(n.test) == "not a.ci"]
+    called = {c.func.id for n in host for c in ast.walk(n)
+              if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    assert "check_pdf_reader" in called and "check_pdf_reader" in {
+        c.func.id for c in ast.walk(main) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    outside = [c for c in main.body if not isinstance(c, ast.If) and "check_pdf_reader" in ast.unparse(c)]
+    assert outside == []
+
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))

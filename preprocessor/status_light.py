@@ -34,7 +34,7 @@ The sources:
   scheduled   the record of scheduled runs (scheduled_runs.py, written by
               run-agent.sh on each run's way out, and by the self-tests): a
               job that failed three times in a row, the weekly release
-              tests once
+              tests and a confirmed nightly self-test failure once
   calendars   the record of calendars the owner's last calendar read could
               not read (calendar_reads.py, written by the preprocess), and
               of an EA-Managed calendar it read that holds no working hours
@@ -565,11 +565,18 @@ def _notice_words(kind: str) -> tuple:
 
 EVENT_WORDS = {
     "eval": ("warn", "Self-test report", f"The nightly test of {_brand.product()}'s own answers sent a report."),
+    "eval-flake": ("info", "Self-test case missed once",
+                   f"One case of the nightly test of {_brand.product()}'s own answers failed once and "
+                   "passed when it ran again."),
+    "could-not-run": ("info", "A self-test could not run",
+                      "A self-test stopped at a Claude usage limit. It runs again later."),
     "release-tests": ("warn", "Release test report", "The weekly release tests were not all green."),
     "reconcile": ("info", "Nightly look at open items", f"{_brand.product()} went through the open items overnight."),
     "closure-signals": ("info", "How items close changed",
                         "A sign that an item is done now closes it, or asks you first."),
     "remote-report": ("info", "Your own AI's report", "Your own AI model reported on the mail it read."),
+    "remote-warning": ("warn", "Your own AI needs a look",
+                       "Your own AI model's numbers for the mail it read passed a limit."),
     "invite-eval": ("info", "Invite check report", "The nightly check of meeting invites sent a report."),
     "housekeeping": ("info", "Old items tidied", f"{_brand.product()} tidied the notes on old items overnight."),
     "tidy": ("info", "Old scratch files", f"{_brand.product()}'s daily tidy looked at its old scratch files."),
@@ -845,8 +852,10 @@ JOB_AFTER = {
     "install-check": "a step of the clean install did not work",
 }
 # The light's few words, where "A scheduled job keeps failing" is not what
-# a job's record says (a weekly job shows after one failed run).
-JOB_TITLES = {"release-tests": "Weekly release tests failed", "install-check": "Install check failed"}
+# a job's record says (a weekly job shows after one failed run; the nightly
+# self-test records only a failure it confirmed: tests/evals/nightly.py).
+JOB_TITLES = {"release-tests": "Weekly release tests failed", "install-check": "Install check failed",
+              "nightly-eval": "Nightly self-test failed"}
 # A job whose failure leaves the owner without his day's work is a problem;
 # a later update, a weekly review, a digest or the self-tests (a warning for
 # whoever maintains Tacitus) is a warning. A job not named is a problem.
@@ -892,10 +901,13 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
         # nothing of the owner, as the breakers' own condition says. A
         # self-test's line is its verdict (a case's name), never an error.
         service = job not in JOB_AFTER and _error_kind(e.get("error")) != "another error"
+        # A self-test's record names the case that failed (its `case`).
+        case = _plain(e.get("case"), scheduled_runs.CASE_CHARS) if job in JOB_AFTER else ""
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
             JOB_TITLES.get(job, "A scheduled job keeps failing"),
-            f"{what} {failed}: {JOB_AFTER[job]}." if job in JOB_AFTER else
+            f"{what} {failed}: {JOB_AFTER[job]}." + (f" The case: {case}." if case else "")
+            if job in JOB_AFTER else
             f"{what} {failed}, so it does not do its work.",
             "Nothing to do. A service it uses is not answering, and it tries again on its next run."
             if service else

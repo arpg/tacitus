@@ -519,7 +519,9 @@ owner-private `chat.json` alone, so the resident's copy in
 - **Alerts.** A post with no mark goes out in any mode. On the web chat
   an alert or report the status light can carry (`light=`, Status light)
   goes to the light in either mode, and in debug mode the health room
-  gets it as well, as it was written: the room is the log. While the
+  gets it as well, as it was written: the room is the log. A diagnostic
+  report goes to that room alone where it has one: on the light it was a
+  second copy beside the warnings. While the
   health room is hidden, a post under the `health` key that names no kind
   is a notice to read on the light (GENERIC_NOTICE's words), never a post
   in Ask Tacitus; only while the light is not running does it go to the
@@ -542,12 +544,13 @@ when a new poster under the `health` key or a digest is not in it):
 | The mail the gate held back ("Mail your own model held back ...") | `mail_gate.py digest` | diagnostic |
 | A briefing preview | `remote_briefing.py run --dry-run --preview` | diagnostic |
 | The remote model's report, and the line on the shadow run's last day | `mail_privacy.py report --post` | diagnostic |
+| The remote model's numbers past a limit (the share of mail whose extraction failed, the minutes the own model's reloads cost on the last whole day: `mail_privacy.breaches`) | `mail_privacy.py report --post` | alert |
 | The invite eval | `invite_eval.py --post` | diagnostic |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | diagnostic |
 | A closure signal that now closes or proposes | `closure_policy.py` | diagnostic |
 | A watched closure signal (a reply given in another thread) that now closes without a card, or asks again | `closure_policy.py update` | alert, in the EA channel |
-| Full-mode and remote briefing evals that failed or could not run (three full runs in a row with a failed case also show on the status light) | `tests/evals/run_full_if_changed.sh` | diagnostic |
-| Release tests that are not green | `tests/release/run_release.py --alert` | diagnostic |
+| Full-mode and remote briefing evals that failed, flaked (a case that failed once and passed when run again) or could not run (a usage limit, a harness failure); a confirmed failure also shows on the status light | `tests/evals/run_full_if_changed.sh` | diagnostic |
+| Release tests that are not green, or that a usage limit stopped | `tests/release/run_release.py --alert` | diagnostic |
 | The outbound web review: its all-clear, and a first run's missing cursor alone | `scripts/outbound-review.py` | diagnostic |
 | The outbound web review with requests to look at (a blocked fetch, an encoded or long address, a volume spike, a new host's volume) | `scripts/outbound-review.py` | alert |
 | The outbound web review when a protection did not hold (a web tool in a cron lane, an ea-bot log rewritten, a cursor refused) | `scripts/outbound-review.py` | alert |
@@ -623,7 +626,7 @@ carries that button instead.
 |---|---|---|
 | Tacitus stopped (the bot's service); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
-| Claude sign-in needs you; Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where a Graph gate installed before its sign-in from the chat holds it; it clears once a chat sign-in saved, before the sentinel's next run |
+| Claude sign-in needs you; Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
 | Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
 | Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
@@ -641,9 +644,10 @@ carries that button instead.
 | An update did not install, stopped, waits for a new key, is on hold, or was not looked for in two days | the updater's status (`update_status.doctor_row`), on the release layout | warn, with Show version |
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
 | Briefing not checked (the pre-send review failed on three days in a row, with no good check on those days) | `briefing-review-state.json` in the remote-LLM store (docs/llm-lanes.md, "The pre-send review") | warn |
-| A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem for a job that leaves the owner without his day's work (the briefing, the checks for urgent mail, new mail and meeting requests, a job not named); warn for the afternoon update, the weekly review, the digests and the nightly self-test (the maintainer's; it shows only where `eval_full_enabled` in the owner's `evals.json` lets it run), and for any job whose last error is a service that does not answer |
-| Weekly release tests failed (one red or amber run of `tests/release/run_weekly.sh`, with its first reason; a green run clears it; a harness failure or a skipped run records nothing) | the record of scheduled runs, job `release-tests` | warn (the maintainer's; it shows only where `release_tests_enabled` in the owner's `evals.json` lets the tests run) |
-| A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar, or the bot's lookup of meetings with an item's people did not read a calendar twice in a row, an Outlook one only where the calendar is Outlook; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess and by the bot's lookup (`preprocessor/calendar_people.py`) | warn; what to do follows the reason: sign in again for a sign-in that is gone (Connect for a Google calendar, Sign in again for an Outlook one; on the computer where a Graph gate installed before its sign-in from the chat holds Outlook's), nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
+| A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem for a job that leaves the owner without his day's work (the briefing, the checks for urgent mail, new mail and meeting requests, a job not named); warn for the afternoon update, the weekly review, the digests, and for any job whose last error is a service that does not answer |
+| Nightly self-test failed (one run of `tests/evals/run_full_if_changed.sh` with a confirmed failure: a case that failed and failed again when run the same night, or failed on two runs in a row; the line names the case. A case that failed once and passed when run again is a flake: a clean run, never on the light; a usage limit or a harness failure records nothing) | the record of scheduled runs, job `nightly-eval` (`tests/evals/nightly.py`) | warn (the maintainer's; it shows only where `eval_full_enabled` in the owner's `evals.json` lets it run) |
+| Weekly release tests failed (one red or amber run of `tests/release/run_weekly.sh`, with its first reason; a green run clears it; a harness failure, a run a usage limit stopped or a skipped run records nothing) | the record of scheduled runs, job `release-tests` | warn (the maintainer's; it shows only where `release_tests_enabled` in the owner's `evals.json` lets the tests run) |
+| A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar, or the bot's lookup of meetings with an item's people did not read a calendar twice in a row, an Outlook one only where the calendar is Outlook; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess and by the bot's lookup (`preprocessor/calendar_people.py`) | warn; what to do follows the reason: sign in again for a sign-in that is gone (Connect for a Google calendar, Sign in again for an Outlook one; on the computer where the Graph gate holds Outlook's and its sign-in from the chat is off), nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | Working hours are not set (the owner's last read of the EA-Managed calendar found no `wh` event in the days it reads ahead, so no scheduling answer has times; a read that finds one clears it, a read of that calendar that fails leaves it as it was, and an install with no EA-Managed calendar never shows it) | the same record (`no_working_hours`) | warn, no push; what to do: add a repeating `wh Working Hours` event to the EA-Managed calendar (docs/SCHEDULING.md, Change working hours). Each scheduling answer still says availability cannot be computed |
 | No calendar for working hours (the scheduling preferences name no EA-Managed calendar, so no scheduling answer has times; shown only on a mode that creates events, assistant and collaborator, whose mode is the only field read from `ea-config.json`; a reviewer install, where the calendar is optional, shows nothing; a read that finds the calendar set up clears it) | the same record (`no_ea_calendar`) | warn, no push, no chat post; what to do: create the EA-Managed calendar and record its id (docs/SETUP.md, The EA-Managed calendar). Each scheduling answer still says availability cannot be computed |
 | PDFs read with less protection (the owner's last read of a sender's PDF used the separated fallback: this computer has no sandbox for it, so pdftotext read it in a separate, limited process); PDFs in mail are not read (no sandbox and no pdftotext, so the text of each PDF was skipped and its record says so); a read in the sandbox clears either (docs/SECURITY.md, Mail attachments) | the record of the level the reads used (`pdf-reader.json`, `preprocessor/pdf_child.py`), written by the owner's PDF reads | warn, no push; the details name the level, what held and the fix (a Linux kernel with Landlock and seccomp, sandbox-exec on macOS, or poppler-utils), and `python3 preprocessor/pdf_child.py --check` |
@@ -758,12 +762,13 @@ he can answer (the housekeeping's).
 | An outbound review with requests to look at | `scripts/outbound-review.py` | must read: yellow ("Web requests to check"), Got it; no push |
 | The persistence watch | `scripts/persistence-digest.py` | must read: yellow, Got it; no push |
 | A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | must read: yellow ("Your rules changed"), Got it; no push; a setting the learner moved is a line in the script's log |
-| Full-mode and remote briefing evals that failed or could not run | `tests/evals/run_full_if_changed.sh` | a history entry ("Self-test report"), in debug mode only; three failed runs in a row are a yellow condition where the eval switch is on |
-| Release tests that are not green | `tests/release/run_release.py --alert` | a history entry, in debug mode only |
-| The nightly reconcile's summary | `ledger_reconcile.py run` | a history entry, in debug mode only |
-| A closure signal that now closes or proposes | `closure_policy.py` | a history entry, in debug mode only |
-| The remote model's report | `mail_privacy.py report --post` | a history entry, in debug mode only |
-| The invite eval | `invite_eval.py --post` | a history entry, in debug mode only |
+| Full-mode and remote briefing evals that failed, flaked or could not run | `tests/evals/run_full_if_changed.sh` | a diagnostic (below): "Self-test report", "Self-test case missed once" or "A self-test could not run" (a usage limit, informational); a confirmed failure is a yellow condition where the eval switch is on |
+| Release tests that are not green, or that a usage limit stopped | `tests/release/run_release.py --alert` | a diagnostic (below); a run a usage limit stopped is "A self-test could not run", informational |
+| The nightly reconcile's summary | `ledger_reconcile.py run` | a diagnostic (below) |
+| A closure signal that now closes or proposes | `closure_policy.py` | a diagnostic (below) |
+| The remote model's report | `mail_privacy.py report --post` | a diagnostic (below) |
+| The remote model's numbers past a limit | `mail_privacy.py report --post` | a history entry ("Your own AI needs a look"), yellow, in either mode |
+| The invite eval | `invite_eval.py --post` | a diagnostic (below) |
 | The night's housekeeping | `row_housekeeping.py` | a history entry ("Old items tidied") with the list in its Details; only its questions, which want his words, post in Ask Tacitus |
 | The daily tidy of old scratch files | `state_tidy.py` (the persistence digest's tick) | a history entry ("Old scratch files") with the counts in its Details, at most once a week and only when something can go or went |
 | A scheduled run that posted a status line in place of its work | `run-agent.sh`, `run-plugin.sh` (`notice="run:<job>"`) | a history entry ("A scheduled job did not run"); Home carries a briefing's, as before; three in a row are a condition |
@@ -775,8 +780,13 @@ on top of its level, until the owner taps Got it, and ends in the history
 as read; the tripwire and a protection that did not hold are red and push.
 A report (`chat_notify.LIGHT_EVENT_KINDS`) asks nothing: it is an entry in
 the history. In debug mode the health room also gets each one as written,
-the log. On Slack nothing changes: there is no light, and the health
-webhook keeps every alert.
+the log. A diagnostic report posts only in debug mode, and goes to the
+health room alone where the health key names a room of its own: in the
+history it was a second copy beside the warnings, and a fault it reports
+has a condition of its own (the record of scheduled runs). With no such
+room it is a history entry, as before, so no report is lost. On Slack
+nothing changes: there is no light, and the health webhook keeps every
+alert.
 
 **The app.** The light sits in the top bar: beside the name in the
 menu's column from 1000 px wide, in the list's bar below that, and in a

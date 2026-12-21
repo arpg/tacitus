@@ -587,3 +587,61 @@ def test_harness_is_in_the_fingerprint_and_the_run(harness, capsys, monkeypatch)
     assert runs[1]["baseline"] is None and runs[1]["fingerprint"]["harness"] == "codex"
     full = json.loads(next((tmp / "release-tests" / "runs").glob("vcodex-*.json")).read_text())
     assert {r["harness"] for r in full["results"]} == {""}, "remote-owned drafting names no harness"
+
+
+# ── a usage limit stops the run with one quiet line ─────────────────────
+# A weekly run once took every case into the plan's weekly limit and posted
+# an alarm: 24 of 24 cases "errored before reaching a model".
+
+def test_the_judge_meeting_a_limit_carries_it_to_the_case(monkeypatch):
+    monkeypatch.setattr(rr, "draft_body",
+                        lambda case, owner, model, writer=None, claude=None:
+                        {"body": "Thanks, Sam.", "error": "", "model": "m"})
+    lim = {"kind": "usage", "window": "seven_day", "resets_at": None, "resets": "2am", "how": "line"}
+    r = rr.run_drafting_case(CASE, "claude", "m",
+                             judge=lambda p, m: {"text": "", "error": "claude stopped at a limit", "limit": lim})
+    assert r["limit"] == lim and not r["pass"]
+    ok = rr.run_drafting_case(CASE, "claude", "m",
+                              judge=lambda p, m: {"text": '{"score": 9, "problems": [], "note": ""}', "error": ""})
+    assert "limit" not in ok
+
+
+def test_claude_text_names_a_limit_by_its_reason(monkeypatch):
+    class Done:
+        returncode, stderr = 1, ""
+        stdout = json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                             "result": "You've hit your session limit · resets 11am"})
+    monkeypatch.setattr(rr.subprocess, "run", lambda *a, **k: Done())
+    got = rr.claude_text("p", "m")
+    assert got["limit"]["window"] == "five_hour" and "five-hour usage limit" in got["error"]
+
+
+def test_a_limit_stops_the_run_lists_the_rest_and_posts_one_quiet_line(harness, capsys, monkeypatch):
+    tmp, calls = harness
+    lim = {"kind": "usage", "window": "seven_day", "resets_at": None, "resets": "2am (Zone/Made)", "how": "line"}
+
+    def limited(case, owner, model, writer=None, claude=None, judge=None):
+        calls.append(("drafting", case["id"], owner))
+        if len(calls) < 2:
+            return _res("drafting", case["id"], case["category"], 0.9, True) | {"checks": [], "duration_s": 1}
+        return _res("drafting", case["id"], case["category"], 0.0, False, "judge: claude stopped at a limit") \
+            | {"checks": [], "duration_s": 0.5, "limit": lim}
+
+    monkeypatch.setattr(rr, "run_drafting_case", limited)
+    posted = []
+    monkeypatch.setattr(rr, "_alert", lambda text, kind="release-tests": posted.append((kind, text)))
+    cases = rr.load_cases("drafting")
+    assert len(cases) >= 3
+    assert rr.main(["--lane", "drafting", "--tag", "vlim", "--alert"]) == rr.EXIT_LIMITED
+    assert len(calls) == 2  # it stopped at the case that met the limit
+    store = tmp / "release-tests"
+    [run] = [json.loads(line) for line in (store / "runs.jsonl").read_text().splitlines()]
+    assert run["verdict"] == "limited" and run["limit"]["window"] == "seven_day"
+    assert run["not_run"] == [f"drafting/{c['id']}" for c in cases[1:]]
+    assert run["reasons"] == ["could not run: the weekly usage limit was reached, resets 2am (Zone/Made); "
+                              f"{len(cases) - 1} of {len(cases)} cases did not run"]
+    assert not (store / "last-run.json").exists()
+    [(kind, text)] = posted
+    assert kind == "could-not-run" and ":rotating_light:" not in text and "could not run" in text
+    # a limited run is never a baseline
+    assert rr.pick_baseline([run], run_id="other") is None
