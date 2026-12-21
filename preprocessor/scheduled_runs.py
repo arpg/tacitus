@@ -13,6 +13,11 @@ The record is an owner file in the owner-private directory
 (`scheduled-runs.json`); the error line comes from the run's own log in
 the owner-private log directory, masked (log_redact.redact) and cut.
 
+A self-test keeps two more fields (tests/evals/nightly.py): `cases`, the
+ids of the cases that failed at least once on its last run (a flaked case
+too, so the next run can tell a case that fails night after night), and
+`case`, the plain name of the case a failed run names.
+
     scheduled_runs.py record --job <name> --rc <exit status> [--log FILE] [--error TEXT]
     scheduled_runs.py show
 """
@@ -34,9 +39,14 @@ FILE_NAME = "scheduled-runs.json"
 LOCK_NAME = "scheduled-runs.lock"
 FAIL_RUNS = 3
 # A job that runs once a week shows after one failed run: three in a row
-# would take three weeks.
-JOB_FAIL_RUNS = {"release-tests": 1, "install-check": 1}
+# would take three weeks. The nightly self-test records a failed run only
+# for a failure it has confirmed (a case failed its rerun, or failed on two
+# runs in a row: tests/evals/nightly.py), so one shows.
+JOB_FAIL_RUNS = {"release-tests": 1, "install-check": 1, "nightly-eval": 1}
 ERROR_CHARS = 300
+CASE_CHARS = 120
+CASES_MAX = 40
+_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 TAIL_BYTES = 64 * 1024
 MAX_JOBS = 64
 
@@ -102,9 +112,12 @@ def _masked(text: str) -> str:
     return " ".join(str(text).split())[:ERROR_CHARS]
 
 
-def record(job: str, rc: int, *, log: str = "", error: str = "", now: float | None = None) -> dict:
+def record(job: str, rc: int, *, log: str = "", error: str = "", now: float | None = None,
+           cases: list[str] | None = None, case: str = "") -> dict:
     """Add one run's outcome to the record and return the job's entry. A
-    clean run (rc 0) sets the count of failures in a row back to 0."""
+    clean run (rc 0) sets the count of failures in a row back to 0.
+    `cases` (ids) replaces the entry's list when given; `case` (a plain
+    name) is kept for a failed run and dropped by a clean one."""
     if not _JOB_RE.match(job or ""):
         raise ValueError(f"not a job name: {job!r}")
     now = time.time() if now is None else now
@@ -119,11 +132,18 @@ def record(job: str, rc: int, *, log: str = "", error: str = "", now: float | No
         entry["rc"] = int(rc)
         if rc == 0:
             entry.update(fails=0, since=None, last_ok=now)
+            entry.pop("case", None)
         else:
             entry["fails"] = int(entry.get("fails") or 0) + 1
             if not entry.get("since") or entry["fails"] == 1:
                 entry["since"] = now
             entry["error"] = _masked(error or error_line(_log_tail(log)))
+            if case:
+                entry["case"] = _masked(case)[:CASE_CHARS]
+            else:
+                entry.pop("case", None)
+        if cases is not None:
+            entry["cases"] = sorted({str(c) for c in cases if _CASE_ID_RE.match(str(c))})[:CASES_MAX]
         data[job] = entry
         if len(data) > MAX_JOBS:
             keep = sorted(data, key=lambda k: -float((data[k] or {}).get("last_run") or 0))[:MAX_JOBS]
