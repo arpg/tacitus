@@ -449,8 +449,11 @@ Setup:
 - macOS: `sudo bash scripts/install/setup-ea-user-macos.sh`
 
 See [SETUP.md](SETUP.md#the-service-account). macOS user management uses
-`dscl` instead of `useradd`, but the resulting permission model is
-identical — isolation works the same way on both platforms.
+`dscl` instead of `useradd`, and the account and its file permissions are
+the same on both platforms. What each system gives around the account
+differs: a Mac hides no process from it, cannot pin the token folder and
+has no network policy for it yet. [dev/macos-parity.md](dev/macos-parity.md)
+lists every difference with its state.
 
 ### Layer 2: Tool restriction
 

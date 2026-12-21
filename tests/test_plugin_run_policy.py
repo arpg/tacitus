@@ -72,10 +72,11 @@ exit 0
 """
 
 
-def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 600):
+def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 600,
+                     python_sh: str = FAKE_PYTHON, base: str = "/usr/bin:/bin"):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(parents=True)
-    for name, body in (("python3", FAKE_PYTHON), ("timeout", timeout_sh), ("sudo", sudo_sh)):
+    for name, body in (("python3", python_sh), ("timeout", timeout_sh), ("sudo", sudo_sh)):
         if body is None:
             continue
         (bin_dir / name).write_text(body)
@@ -106,7 +107,7 @@ def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 
         CHANNEL_KEY=ea
         """)
     script = prelude + _model_run_block() + '\nprintf "OUT<%s>" "$CLAUDE_OUTPUT"\n'
-    env = {"PATH": host_tools.stub_path(bin_dir, base="/usr/bin:/bin"), "POSTS": str(posts),
+    env = {"PATH": host_tools.stub_path(bin_dir, base=base), "POSTS": str(posts),
            "SUDO_ARGS": str(tmp_path / "sudo-args.txt")}
     r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
     return r, (posts.read_text() if posts.exists() else "")
@@ -122,6 +123,26 @@ def test_a_timed_out_run_says_it_timed_out(tmp_path):
     assert r.returncode == 124, r.stdout + r.stderr
     assert "TIMED OUT after 600s" in r.stdout
     assert "timed out" in posts and "demo-notes" in posts
+
+
+def test_on_a_host_with_no_timeout_the_stand_in_bounds_the_run(tmp_path):
+    """macOS ships no `timeout`, so every plugin's model run ended 127 there
+    (command not found). With none on PATH the block takes
+    scripts/run-bounded.py, whose 124 says the same as timeout's."""
+    tree = tmp_path / "tree" / "scripts"
+    tree.mkdir(parents=True)
+    (tree / "run-bounded.py").write_bytes((ROOT / "scripts" / "run-bounded.py").read_bytes())
+    tools = tmp_path / "tools"   # the host's sleep and shells, and no timeout
+    tools.mkdir()
+    for name in ("sh", "bash", "sleep", "cat", "tee"):
+        tools.joinpath(name).symlink_to(shutil.which(name, path="/usr/bin:/bin"))
+    real = sys.executable
+    fake_python = FAKE_PYTHON.replace('case "$1" in\n', f'case "$1" in\n  *run-bounded.py) exec {real} "$@" ;;\n', 1)
+    r, posts = _run_model_block(tmp_path, timeout_sh=None, seconds=1, python_sh=fake_python,
+                                sudo_sh="#!/bin/sh\nexec sleep 20\n", base=str(tools))
+    assert r.returncode == 124, r.stdout + r.stderr
+    assert "TIMED OUT after 1s" in r.stdout and "timed out" in posts
+    assert "command not found" not in r.stderr
 
 
 def test_a_run_cut_off_by_the_real_timeout_says_so(tmp_path):

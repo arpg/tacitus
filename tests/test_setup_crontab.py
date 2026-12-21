@@ -113,7 +113,7 @@ def _pip_logging_python(log: Path) -> str:
 
 def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assistant",
                extra_env: dict | None = None, extra_args: list[str] | None = None,
-               pip_log: Path | None = None):
+               pip_log: Path | None = None, system: str | None = None):
     """scripts/install/setup.sh with stdin from a pipe, so non-interactive by itself: a
     "y" answer is --install-cron, as the setup skill runs it. With `pip_log`
     each pip call's arguments go there."""
@@ -123,8 +123,13 @@ def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assist
     python = (_pip_logging_python(pip_log) if pip_log
               else host_tools.python_stub(host_tools.host_tool("python3")))
     stubs = dict(STUBS, python3=python)
+    needed = NEEDED
+    if system is not None:
+        # uname answers `system`; never a link to the host's, which a stub would write through.
+        stubs["uname"] = f"#!/bin/sh\necho {system}\n"
+        needed = tuple(n for n in NEEDED if n != "uname")
     env = {
-        "PATH": host_tools.toolbox(base, stubs, NEEDED),
+        "PATH": host_tools.toolbox(base, stubs, needed),
         "HOME": str(home),
         "EA_DIR": str(home / ".ea"),
         "EA_LIVE_DIR": str(live),
@@ -142,7 +147,9 @@ def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assist
 
 
 def _jobs(text: str) -> list[str]:
-    return [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    """The job lines: no comment, and no assignment (the Mac's PATH line)."""
+    return [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+            and not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", ln.strip())]
 
 
 def _in(root: Path):
@@ -732,3 +739,30 @@ def test_setup_installs_slacks_packages_only_where_the_chat_runs_on_slack(
     assert ("requirements-slack.txt" in call) is slack, call
     assert ("Slack's packages too" in r.stdout) is slack
     assert "uninstall" not in log.read_text()
+
+
+def test_on_a_mac_the_block_names_a_supported_python_for_cron(tmp_path):
+    """On the test Mac cron ran every job with PATH=/usr/bin:/bin, where
+    python3 is Apple's 3.9: the deferred-send line failed every five minutes
+    with a TypeError from a 3.10 annotation, and so did every other python3
+    line and run-agent.sh's Python. On a Mac the block starts with a PATH
+    line naming the python3 install.sh recorded; cron gives it to the lines
+    below it only, so the owner's own lines above keep theirs."""
+    live = _live_tree(tmp_path)
+    (tmp_path / "crontab").write_text(EARLIER)
+    shim = tmp_path / "home" / ".local" / "share" / "ea-system" / "bin"
+    shim.mkdir(parents=True)
+    (shim / "python3").symlink_to(sys.executable)
+    _run_setup(tmp_path, live, system="Darwin")
+    lines = (tmp_path / "crontab").read_text().splitlines()
+    begin = lines.index("# >>> EA System setup.sh (begin: setup.sh replaces everything to the end line)")
+    assert lines[begin + 1] == f"PATH={shim}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    assert not any(ln.startswith("PATH=") for ln in lines[:begin])
+    assert "0 1 * * * /usr/bin/true  # the owner's own job" in lines[:begin]
+    assert any("run-agent.sh morning-briefing" in ln for ln in lines[begin + 2:])
+
+
+def test_on_linux_the_block_has_no_path_line(tmp_path):
+    live = _live_tree(tmp_path)
+    _run_setup(tmp_path, live, system="Linux")
+    assert not [ln for ln in (tmp_path / "crontab").read_text().splitlines() if ln.startswith("PATH=")]
