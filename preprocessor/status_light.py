@@ -286,7 +286,45 @@ SENTINEL_WORDS = {
 }
 # A sentinel condition a tap can fix: the button's label and the words it sends.
 SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}
-GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
+# Outlook signs in again from the chat (outlook_signin.py) where the Graph
+# gate does not hold the sign-in: "Sign in again" says the words that ask
+# the bot for its :lock: sign-in card, and the mail sign-in condition and
+# an Outlook calendar's say so. Where the gate holds it, the words above
+# stand: the gate's step is done on the computer.
+OUTLOOK_CHAT_ACTION = {"label": "Sign in again", "say": "connect Outlook"}
+OUTLOOK_CHAT_TODO = (f"Tap Sign in again, and {_brand.product()} sends you a card to sign in to "
+                     "Outlook again from your phone.")
+
+
+def _outlook_signin():
+    try:
+        import outlook_signin
+    except ModuleNotFoundError:
+        from preprocessor import outlook_signin
+    return outlook_signin
+
+
+def _outlook_from_chat() -> bool:
+    """Whether Outlook signs in again from the chat on this install."""
+    try:
+        return _outlook_signin().available()[0]
+    except Exception:
+        return False
+
+
+def _signed_in_since(ctx: Ctx, checked: float | None) -> bool:
+    """A chat sign-in saved the Outlook account after the sentinel's last
+    run: the mail sign-in it found gone is back. The owner-private record
+    (outlook_signin.signed_in_at) says when; the sentinel's next run reads
+    the same record until the next mail check has run."""
+    try:
+        at = _outlook_signin().signed_in_at(ctx.private)
+    except Exception:
+        return False
+    return bool(at and checked and at > checked)
+
+
+GENERIC_CHECK =("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
 # turns do not run there), and the breakers (the breaker source reads them).
@@ -327,12 +365,16 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         check = str(r.get("check") or "")
         if not _NAME_RE.match(check) or check in SENTINEL_NOISE:
             continue
+        if check == "mail_sign_in" and _signed_in_since(ctx, checked):
+            continue
         detail = str(r.get("detail") or "")[:DETAIL_CHARS]
         level, title, line, todo, push = _sentinel_words(check, detail)
+        action = dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None
+        if check == "mail_sign_in" and _outlook_from_chat():
+            todo, action = OUTLOOK_CHAT_TODO, dict(OUTLOOK_CHAT_ACTION)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",
-                             since=_ts(since.get(check)), push=push,
-                             action=dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None))
+                             since=_ts(since.get(check)), push=push, action=action))
     return out
 
 
@@ -868,9 +910,10 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
 # ── calendars that cannot be read, working hours not set ─────────────
 # The record the owner's preprocess writes (calendar_reads.py). Its
 # account names come from the resident's space, so the words name only
-# the calendars' kind and count. There is no chat sign-in for a calendar
-# yet, so no Connect button: signing in again is done on the computer.
-# Working hours are set on the calendar itself, so that warning says how.
+# the calendars' kind and count. A sign-in that is gone signs in again
+# from the chat: Google's with Connect, Outlook's with Sign in again where
+# the Graph gate does not hold it. Working hours are set on the calendar
+# itself, so that warning says how.
 
 CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
 CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
@@ -879,7 +922,8 @@ CALENDAR_FIX = {
     "google": "Sign in again from the chat: connect Google Calendar <account> (google_signin.py), or in a "
               "terminal: python3 preprocessor/google_calendar_client.py --setup, then --test "
               "(docs/SETUP.md, Google OAuth app).",
-    "outlook": "Sign in again: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
+    "outlook": "Sign in again from the chat: connect Outlook, then Sign in on its card (outlook_signin.py), "
+               "or in a terminal: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
 }
 
 
@@ -956,16 +1000,23 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
             "clash with meetings on them.")
     signed_out = [r for r in rows if r["reason"] == "sign-in"]
     # A Google calendar signs in again from the chat (google_signin.py):
-    # Connect sends the words that ask for the link. Outlook still needs
-    # the computer.
+    # Connect sends the words that ask for the link. Outlook does too
+    # (outlook_signin.py), except where the Graph gate holds its sign-in;
+    # one button per condition, Google's first.
     google_out = any(r["kind"] == "google" for r in signed_out)
     outlook_out = [r for r in signed_out if r["kind"] == "outlook"]
-    action = {"label": "Connect", "say": "connect Google Calendar"} if google_out else None
+    outlook_chat = bool(outlook_out) and _outlook_from_chat()
+    action = ({"label": "Connect", "say": "connect Google Calendar"} if google_out
+              else dict(OUTLOOK_CHAT_ACTION) if outlook_chat else None)
     if google_out:
         todo = f"Tap Connect, and {_brand.product()} sends you a link to sign in to Google again."
-        if outlook_out:
+        if outlook_chat:
+            todo += " To sign in to Outlook again too, say connect Outlook."
+        elif outlook_out:
             todo += (f" {_brand.product()} also needs you to sign in to Outlook again on its "
                      "computer. " + ASK)
+    elif outlook_chat:
+        todo = OUTLOOK_CHAT_TODO
     elif signed_out:
         todo = f"{_brand.product()} needs you to sign in to {_kinds(signed_out)} again on its computer. " + ASK
     elif all(r["reason"] == "service" for r in rows):

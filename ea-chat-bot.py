@@ -63,6 +63,7 @@ from preprocessor import owner_trust as _owner_trust
 # The rooms the bot created for the owner, kept owner-private: the room
 # registry (ea-channels.json) is ea-bot space and only asks.
 from preprocessor import owner_rooms as _owner_rooms
+from preprocessor import signin_addresses as _signin_addresses
 for _k, _v in _owner_trust.owner_secrets().items():
     os.environ.setdefault(_k, _v)
 
@@ -857,7 +858,9 @@ def fetch_thread_history(channel: str, thread_ts: str) -> str:
         lines = []
         for msg in messages:
             sender = "EA" if msg.is_self or msg.is_bot else "User"
-            text = msg.text.strip()
+            # A pasted sign-in address reaches no model with its code
+            # (signin_addresses.py).
+            text = _signin_addresses.redact(msg.text.strip())
             if text and text != "Working on it...":
                 lines.append(f"[{sender}]: {text}")
 
@@ -1127,7 +1130,7 @@ from preprocessor.chatbot.event_presses import (  # noqa: E402,F401
 from preprocessor.chatbot import room_scope as _room_scope_part  # noqa: E402
 from preprocessor.chatbot.room_scope import (  # noqa: E402,F401
     _CHANNEL_SCOPE_CACHE, _BOT_COMMAND_RE, _google_signin_mod, _is_google_signin_text,
-    _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
+    _is_outlook_signin_text, _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
     _core_channel, _owned_room, _channel_scope, _adopt_registered_rooms, _record_owner_room,
 )
 
@@ -1385,7 +1388,12 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
     _open_project_channel, _announce_room, _room_back_link, _room_picker,
     _open_project_channel_from_thread, _dispatch_room_create, _room_pick_ctx, _finish_room_pick,
     on_room_open_project, on_room_pick_project, on_room_create_project, _post_google_signin_link,
-    _google_signin_action, _handle_google_signin, _open_channel_action, _rename_project,
+    _google_signin_action, _handle_google_signin, _SIGNIN_SCRIPTS, OUTLOOK_SIGNIN_FAILED,
+    OUTLOOK_SIGNED_IN, OUTLOOK_NOT_SIGNED_IN, _outlook_signin_mod, _run_outlook_signin,
+    _mint_outlook_token, _post_outlook_signin_card, _handle_outlook_signin,
+    _handle_unmatched_signin, _leave_out_signin_address,
+    on_outlook_signin_start, _begin_outlook_signin, _expire_outlook_link,
+    on_outlook_signin_cancel, _open_channel_action, _rename_project,
     _project_renamed, _rename_project_action, _finish_project_renames,
     _open_rooms_for_new_projects,
 )
@@ -1985,12 +1993,11 @@ def on_message(msg: "_chat.InboundMessage"):
     is_thread_reply = msg.is_reply
     thread_ts = msg.thread_key if is_thread_reply else (msg.thread_key or ts)
 
-    # A pasted Google sign-in address carries a one-time code: the log
-    # names it and keeps the code out (google_signin.find_redirect).
-    shown = ("[a Google sign-in address]"
-             if re.search(r"https?://(?:localhost|127\.0\.0\.1)\S*[?&](?:code|state)=",
-                          user_msg, re.I)
-             else user_msg[:80])
+    # A pasted sign-in address (Google's or Outlook's, with or without its
+    # scheme) carries a one-time code: the log keeps the address out. The
+    # same addresses signin_addresses.py finds, and a little more.
+    shown = re.sub(r"(?:https?://)?(?:localhost|127\.0\.0\.1)\S*[?&](?:code|state)=\S*",
+                   "[a sign-in address]", user_msg, flags=re.I)[:80]
     log.info(
         f"Message from {user_id} ({'thread' if is_thread_reply else 'new'}): "
         f"{shown}"

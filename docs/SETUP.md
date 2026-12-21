@@ -2123,9 +2123,13 @@ tokens, the deck builder) is the normal state of a new install.
 - **The bot does not respond**: `systemctl status ea-chat-bot` and
   `journalctl -u ea-chat-bot -n 50`. Usual causes: a wrong channel id or
   owner id, an expired token, a stream the bot is not subscribed to.
-- **Graph errors**: the token may be expired; sign in again
-  (`python3 preprocessor/graph_client.py`), or re-run
-  `python3 scripts/install/user_init.py --phase auth`.
+- **Graph errors**: the token may be expired; sign in again from the
+  chat (say `connect Outlook`, then tap Sign in on its card;
+  docs/AUTHENTICATION.md, "Signing in again from the chat"), or in a
+  terminal (`python3 preprocessor/graph_client.py`), or re-run
+  `python3 scripts/install/user_init.py --phase auth`. With the Graph
+  gate on, sign in again as the gate
+  (`sudo bash deploy/enable-graph-gate.sh --sign-in`).
 - **Google "No credentials"**: `python3 preprocessor/google_calendar_client.py --setup`
   for the account named.
 - **A connector fails**: `claude mcp list` as ea-bot names it; enable

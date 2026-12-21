@@ -498,6 +498,7 @@ RENDERERS = {
     "event_delete": _render_event_delete,
     "plugin": _render_plain,
     "publish": _render_plain,
+    "signin": _render_plain,
     "browser": _render_browser,
     "bulk": _render_plain,
     "close": _render_plain,

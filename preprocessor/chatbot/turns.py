@@ -232,7 +232,9 @@ def _keep_owner_words(ts: str, text: str, raw: dict | None, files: bool = False)
     message only through its note. A hand-off ask reads by the hand-off
     setting, not as a turn he started. Returns what _TURN_WORDS keeps for
     it."""
-    from preprocessor import owner_words as _ow
+    from preprocessor import owner_words as _ow, signin_addresses as _addresses
+    # A pasted sign-in address is kept with its code left out.
+    text = _addresses.redact(text)
     kind, words = _ow.typed_words(text, raw)
     handoff = kind != "order" and _ow.is_handoff_ask(text)
     _owner_staged.remember(ts, words, started=kind != "tap" and not handoff, handoff=handoff)

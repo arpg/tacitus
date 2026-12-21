@@ -75,7 +75,13 @@ LEFT_ALONE = {
         "a text helper (_split_quoted_thread on Outlook's HTML); reads no account",
     ("preprocessor/list_digest.py", "html_to_text"):
         "a text helper (_strip_html); reads no account",
+    ("preprocessor/outlook_signin.py", "_graph"):
+        "Outlook's sign-in again from the chat: its MSAL cache and app are Graph's, "
+        "whatever the mail backend",
 }
+# graph_client imports made after the seam, each listed above: they were
+# no site before it.
+NEW_GRAPH_SITES = {("preprocessor/outlook_signin.py", "_graph")}
 
 
 def _key(site):
@@ -195,7 +201,8 @@ ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE]
 
 def test_every_site_before_the_seam_is_routed_or_listed():
     before = sorted(_key(s) for s in BEFORE)
-    after = sorted([_key(s) for s in NOW_ROUTED] + [_key(s) for s in NOW["graph_client"]])
+    after = sorted([_key(s) for s in NOW_ROUTED] + [_key(s) for s in NOW["graph_client"]
+                                                    if _key(s) not in NEW_GRAPH_SITES])
     assert after == before
     assert sorted(_key(s) for s in NOW["graph_client"]) == sorted(LEFT_ALONE)
 

@@ -108,8 +108,15 @@ def _strip_web_prefix(text: str) -> str:
 
 def _sender_and_text(msg, channel: str, bot_user_id: str, owned) -> tuple[bool, str]:
     """(is the bot's, text) of a message: a bot post whose id the web chat
-    recorded as the owner's input is the owner's, its mark dropped."""
-    text = (msg.text or "").strip()
+    recorded as the owner's input is the owner's, its mark dropped. A
+    pasted sign-in address comes out with its code left out
+    (signin_addresses.py): what this reads goes to the briefing and the
+    lanes."""
+    try:
+        import signin_addresses as _addresses
+    except ImportError:
+        from preprocessor import signin_addresses as _addresses
+    text = _addresses.redact((msg.text or "").strip())
     if _is_bot(msg, bot_user_id) and owned(msg.channel or channel, msg.msg_id or ""):
         return False, _strip_web_prefix(text).strip()
     return _is_bot(msg, bot_user_id), text

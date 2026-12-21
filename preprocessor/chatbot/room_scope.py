@@ -68,8 +68,21 @@ def _is_google_signin_text(text: str) -> bool:
     return bool(gs and (gs.parse_command(text) is not None or gs.is_redirect(text)))
 
 
+def _is_outlook_signin_text(text: str) -> bool:
+    """`connect Outlook`, or any pasted sign-in address (outlook_signin.py,
+    signin_addresses.py): the bot's own to answer, like Google's, and never
+    a model's to read."""
+    try:
+        from preprocessor import outlook_signin, signin_addresses
+    except Exception as e:
+        log.warning(f"outlook sign-in unavailable: {e}")
+        return False
+    return outlook_signin.parse_command(text) or signin_addresses.has_address(text)
+
+
 def _is_bot_command(text: str) -> bool:
-    return bool(_BOT_COMMAND_RE.match(text or "")) or _is_google_signin_text(text)
+    return (bool(_BOT_COMMAND_RE.match(text or "")) or _is_google_signin_text(text)
+            or _is_outlook_signin_text(text))
 
 
 # How long one membership answer for a registered room stands.
