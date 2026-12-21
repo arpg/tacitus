@@ -8,7 +8,8 @@ roots (deploy/macos/mediator-sandbox.sh). On the test Mac (macOS 26) a
 sandboxed process could not start sudo or apply a sandbox of its own, so
 sudo is the one program the profile starts outside itself, and the PDF
 reader's child is reached through a root-owned wrapper the owner runs
-through sudo. These cases pin the profile, the wrapper, the launcher's
+through sudo (shown on the test Mac by hand: the wall runs no sudo). These
+cases pin the profile, the wrapper, the launcher's
 refusals, the PDF reader's command line inside the sandbox and the
 doctor's line; the ones that need sandbox-exec run on the macOS wall.
 Made-up homes and values only.
@@ -110,24 +111,6 @@ def test_on_macos_the_profile_refuses_writes_outside_its_roots(tmp_path):
     assert not ran(f"mkdir {owner}/.gnupg")
     assert ran("echo made-up > /dev/null")
     assert not (owner / "not-a-root").exists() and not (owner / ".ssh" / "planted").exists()
-
-
-@needs_sandbox_exec
-@pytest.mark.skipif(subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0,
-                    reason="needs sudo with no password, as a CI runner has")
-def test_on_macos_sudo_runs_from_inside_the_profile(tmp_path):
-    """A sandboxed process may not start a setuid program; sudo is let out
-    (`with no-sandbox`), so the resident-side copies run."""
-    prof = tmp_path / "mediator.sb"
-    prof.write_text(_profile(os.path.realpath(tmp_path), os.path.realpath(tmp_path)))
-    r = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), "/usr/bin/sudo", "-n", "true"],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    bare = tmp_path / "bare.sb"
-    bare.write_text("(version 1)\n(allow default)\n")
-    r = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(bare), "/usr/bin/sudo", "-n", "true"],
-                       capture_output=True, text=True)
-    assert r.returncode != 0, "without the exception sudo does not start"
 
 
 # ── the PDF reader's wrapper ─────────────────────────────────────────

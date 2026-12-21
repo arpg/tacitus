@@ -157,8 +157,8 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 for p in "$VENV_PY" "$EABOT_HOME/ea-system/ea-chat-bot.py" \
-         "$REPO_DIR/preprocessor/owner_trust.py" "$REPO_DIR/deploy/macos/ea-service-run.sh" "$RELOAD" \
-         "$REPO_DIR/deploy/macos/mediator-sandbox.sh"; do
+         "$REPO_DIR/preprocessor/owner_trust.py" "$REPO_DIR/deploy/macos/ea-service-run.sh" \
+         "$REPO_DIR/deploy/macos/mediator-sandbox.sh" "$RELOAD"; do
     [ -e "$p" ] || { echo "ERROR: missing expected path: $p" >&2; exit 1; }
 done
 [ -d "$PRIV" ] && [ ! -L "$PRIV" ] && [ "$(stat -f %u "$PRIV")" = "$OWNER_UID" ] \
