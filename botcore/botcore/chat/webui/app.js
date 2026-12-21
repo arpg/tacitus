@@ -989,7 +989,7 @@ const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on 
 
 // The lock marks a card whose press passes the bot's confirmation gate (its token or its stale-card check: a send, a
 // meeting, a publish, a plugin's or the browser's write); any other card keeps its own leading emoji.
-const GATED = new Set(['send', 'bulk', 'schedule', 'event', 'event_update', 'event_delete', 'plugin', 'publish', 'browser']);
+const GATED = new Set(['send', 'bulk', 'schedule', 'event', 'event_update', 'event_delete', 'plugin', 'publish', 'browser', 'signin']);
 function renderCard(msg) {
   const c = msg.card || {};
   const box = h('div', { class: 'card', 'data-kind': c.kind || '' });
