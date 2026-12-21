@@ -61,9 +61,12 @@ report, the nightly reconcile, the housekeeping) is kept as a history
 entry. A scheduled run's status line (`notice="run:<job>"`) is an event
 too, and an alert under the health key that names no kind is a notice to
 read while the health room is hidden. In debug mode each one also goes to
-the health room as it was written: the room is the log. Only while the
-bot's light runs (its tick within LIGHT_ALIVE_S); otherwise, and on any
-failure, the alert posts as before. Slack keeps every post.
+the health room as it was written: the room is the log. A diagnostic
+report (an event kind posted with `diagnostic=True`) goes to that room
+alone, where it has one, so the light's history holds no second copy of
+it beside the warnings. Only while the bot's light runs (its tick within
+LIGHT_ALIVE_S); otherwise, and on any failure, the alert posts as before.
+Slack keeps every post.
 
 Home (docs/webchat.md, Home) carries the morning briefing and the
 afternoon update on the web chat: run-agent.sh names the report
@@ -645,8 +648,8 @@ def web_direct(text: str) -> bool:
 
 LIGHT_STATE_KINDS = ("sentinel", "boundary", "plugin-integrity")
 LIGHT_NOTICE_KINDS = ("tripwire", "persistence", "outbound", "outbound-check", "preferences")
-LIGHT_EVENT_KINDS = ("eval", "release-tests", "reconcile", "closure-signals", "remote-report", "invite-eval",
-                     "housekeeping", "tidy")
+LIGHT_EVENT_KINDS = ("eval", "eval-flake", "could-not-run", "release-tests", "reconcile", "closure-signals",
+                     "remote-report", "remote-warning", "invite-eval", "housekeeping", "tidy")
 LIGHT_KINDS = LIGHT_STATE_KINDS + LIGHT_NOTICE_KINDS + LIGHT_EVENT_KINDS
 # The notice an alert under the health key that names no kind becomes
 # while the health room is hidden (status_light.GENERIC_NOTICE's words).
@@ -690,22 +693,24 @@ def _light(kind: str, text: str) -> bool:
         return False
 
 
-def _health_log(text: str) -> None:
+def _health_log(text: str) -> bool:
     """In debug mode, an alert the light carries also goes to the health
     room as it was written: the room is the log (docs/webchat.md, Debug
     mode). Nothing while debug mode is off, or where the health key names
-    no room of its own (the EA channel named for it gets no system post)."""
+    no room of its own (the EA channel named for it gets no system post).
+    True when the room took it."""
     target = _web_target(HEALTH_KEY)
     if not diagnostics_on() or not target:
-        return
+        return False
     try:
         fe = _web_sender()
         rooms = fe.diagnostic_channels() if fe is not None else set()
     except Exception:
-        return
+        return False
     if target in rooms:
         parts = [p.strip() for p in text.split(SPLIT_MARKER) if p.strip()] or [text]
-        _send_web(HEALTH_KEY, parts, channel=target)
+        return bool(_send_web(HEALTH_KEY, parts, channel=target))
+    return False
 
 
 def _health_hidden() -> bool:
@@ -852,8 +857,18 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
     if diagnostic and not diagnostics_on():
         return _withheld(channel_key, text)
     if light and light_carries(light):
+        # A diagnostic report (an event kind) goes where debug mode shows
+        # diagnostics: the health room of its own, the log. On the light it
+        # would be a second copy beside the warnings, and a fault it reports
+        # has a condition of its own (the record of scheduled runs, the
+        # breakers). With no such room it goes to the light, as before, so
+        # no report is lost.
+        routine = diagnostic and light in LIGHT_EVENT_KINDS
+        if routine and _health_log(text):
+            return True
         if _light(light, text):
-            _health_log(text)
+            if not routine:
+                _health_log(text)
             return True
         notice = notice or f"light:{light}"
     place = home_place(home) if home else ""

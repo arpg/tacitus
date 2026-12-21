@@ -167,6 +167,8 @@ if verdict == "skipped":
     sys.exit(3)
 if verdict == "crash":
     sys.exit(1)
+if verdict == "limited":
+    sys.exit(4)
 store = Path(os.environ["EA_PRIVATE_DIR"]) / "release-tests"
 store.mkdir(parents=True, exist_ok=True)
 reasons = {"red": ["regression case failed: scheduling: a-made-up-case"], "amber": ["drafting mean fell 0.90 -> 0.60"],
@@ -211,7 +213,7 @@ def test_the_weekly_release_tests_record_each_measured_verdict(private, tmp_path
         return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True,
                               timeout=120).returncode
 
-    for verdict, rc in (("harness", 2), ("skipped", 3), ("crash", 1)):
+    for verdict, rc in (("harness", 2), ("skipped", 3), ("crash", 1), ("limited", 4)):
         assert run(verdict) == rc
         assert "release-tests" not in R.load(), verdict
     assert run("red", enabled="False") == 0 and R.load() == {}

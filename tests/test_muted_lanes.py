@@ -108,17 +108,19 @@ def _eval_tree(tmp_path: Path) -> Path:
     evals = root / "tests" / "evals"
     evals.mkdir(parents=True)
     shutil.copy(REPO / "tests" / "evals" / "run_full_if_changed.sh", evals)
+    shutil.copy(REPO / "tests" / "evals" / "nightly.py", evals)
     (evals / "eval_gates.py").write_text(GATES)
     (evals / "run_evals.py").write_text(RUN_EVALS)
     (root / "preprocessor").symlink_to(REPO / "preprocessor")
     return evals / "run_full_if_changed.sh"
 
 
-def test_a_failing_eval_case_reaches_the_status_light_after_three_runs(tmp_path, monkeypatch):
+def test_a_failing_eval_case_reaches_the_status_light(tmp_path, monkeypatch):
     """One case failed 21 nights in a row while its alert went to a room
     debug mode hides. The verdict now also goes to the record of scheduled
-    runs: three failed runs in a row show on the light with the case's
-    name, and a clean run clears it."""
+    runs: a failed case the night's rerun confirms (tests/evals/nightly.py)
+    shows on the light at once with the case's name, and a clean run
+    clears it."""
     script = _eval_tree(tmp_path)
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
@@ -139,13 +141,12 @@ def test_a_failing_eval_case_reaches_the_status_light_after_three_runs(tmp_path,
         return subprocess.run(["bash", str(script), "--force"], env=env, capture_output=True,
                               text=True, timeout=120).returncode
 
-    for n in range(3):
+    for n in range(2):
         assert run("FAIL") == 1
-        assert bool(L.src_scheduled(ctx)) == (n == 2)
-    (c,) = L.src_scheduled(ctx)
-    assert c.id == "scheduled:nightly-eval"
-    assert c.line == ("Tacitus's nightly test of its own answers failed 3 times in a row: "
-                      "one of its answers is not the one the test expects.")
-    assert "1 of 1 cases failed; the first: A made-up case" in c.detail
+        (c,) = L.src_scheduled(ctx)
+    assert (c.id, c.title) == ("scheduled:nightly-eval", "Nightly self-test failed")
+    assert c.line == ("Tacitus's nightly test of its own answers failed 2 times in a row: "
+                      "one of its answers is not the one the test expects. The case: A made-up case.")
+    assert "1 of 1 cases failed; the first: A made-up case (failed)" in c.detail
     assert run("PASS") == 0
     assert L.src_scheduled(ctx) == [] and scheduled_runs.load()["nightly-eval"]["fails"] == 0

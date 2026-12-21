@@ -50,8 +50,9 @@ fi
 # (preprocessor/scheduled_runs.py, job release-tests), which the status
 # light reads in any mode: one red or amber run shows there with its first
 # reason, while the post above shows only in debug mode. A green run clears
-# it; a harness failure, a skipped run or a run that stopped before its
-# verdict measured nothing and records nothing.
+# it; a harness failure, a run a usage limit stopped (exit 4: one quiet
+# line, and the next run tries again), a skipped run or a run that stopped
+# before its verdict measured nothing and records nothing.
 record_verdict() {
     python3 "$REPO_ROOT/preprocessor/scheduled_runs.py" record --job release-tests \
         --rc "$1" --error "${2:-}" || true
@@ -98,6 +99,7 @@ case $RC in
        fi ;;
     2) log "Release tests: harness failure (not a regression; alert sent)." ;;
     3) log "Release tests: skipped." ;;
+    4) log "Release tests: could not run, a Claude usage or rate limit stopped them (not recorded; the next run tries again)." ;;
     *) log "Release tests: run_release.py exited $RC." ;;
 esac
 exit $RC

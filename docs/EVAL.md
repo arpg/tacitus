@@ -41,6 +41,24 @@ the last-tested commit in the owner-private
 prompt-affecting changed. Logs go to the owner-private
 `~/.ea-private/logs/eval-full-*.log`.
 
+A model answer can miss once, so the nightly run tells a flake from a
+regression (`tests/evals/nightly.py`):
+
+- A case that fails runs again the same night (`run_evals.py
+  --rerun-failed 1`). One that passes then is a FLAKE: the run exits 0,
+  is recorded as a clean run in the record of scheduled runs, and the
+  case is kept for the next night's comparison. Its report is a
+  diagnostic ("Self-test case missed once").
+- A case that fails its rerun, or fails (once or twice) on two runs in a
+  row, is a regression: the run exits 1 and is recorded as a failed run
+  that names the case, and the status light shows "Nightly self-test
+  failed" at once.
+- The first case that meets a Claude usage or rate limit stops the suite
+  (`preprocessor/cli_limit.py`, by the CLI's reason: the five-hour and the
+  weekly limit). The run exits 3, records nothing, un-claims the commit
+  so the next night tries it, and says "could not run: the ... usage
+  limit was reached, resets ..." in one quiet line, never an alarm.
+
 The toggles:
 - `EA_POSTCOMMIT_TESTS=0` in the committer's environment, or
   `eval_postcommit_enabled: false` in the owner-private
@@ -380,10 +398,14 @@ run (or `--baseline <run id>`):
 - `red`: a `regression` case failed. Fix it before tagging.
 - `amber`: a lane's mean fell more than 0.15 below the baseline.
 - `harness`: half or more of the cases errored before reaching a model
-  (quota, auth, endpoint down). Not a regression; retry.
+  (auth, endpoint down). Not a regression; retry.
+- `limited`: a case met a Claude usage or rate limit
+  (`preprocessor/cli_limit.py`, by the CLI's reason). The run stops at
+  that case, lists the rest as not run, and is never a baseline; the next
+  scheduled run tries again. Not a regression.
 - `green`: everything else.
 
-Exit codes: 0 green, 1 red or amber, 2 harness, 3 skipped.
+Exit codes: 0 green, 1 red or amber, 2 harness, 3 skipped, 4 limited.
 
 **When it runs.**
 
@@ -396,8 +418,9 @@ Exit codes: 0 green, 1 red or amber, 2 harness, 3 skipped.
   runs (`preprocessor/scheduled_runs.py`, job `release-tests`): one red
   or amber run shows on the status light in any mode as "Weekly release
   tests failed", with its first reason, and the next green run clears
-  it; a harness failure, a skipped run or a run that stopped before its
-  verdict records nothing. Toggle: `release_tests_enabled` in the
+  it; a harness failure, a run a usage limit stopped (one quiet "could
+  not run" line, never an alarm), a skipped run or a run that stopped
+  before its verdict records nothing. Toggle: `release_tests_enabled` in the
   owner-private `~/.ea-private/evals.json`; off, the light never shows it.
 - Cutting a tag: `scripts/cut-tag.sh v1.2.0 [-m "..."] [--push]` checks
   the branch, the tree and the CHANGELOG heading, runs the suite on HEAD

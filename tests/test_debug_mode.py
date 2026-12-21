@@ -241,12 +241,13 @@ def test_on_the_web_chat_an_alert_goes_to_the_ea_channel_while_the_health_room_i
 # ── each poster ───────────────────────────────────────────────────────
 # The classification docs/webchat.md (Debug mode) lists. "diagnostic": every
 # post call carries diagnostic=True; "alert" and "content": none does;
-# "both": the call decides by what the run found.
+# "both": the call decides by what the run found; "diagnostic and alert":
+# a file with a diagnostic report and an alert of its own, each call fixed.
 
 POSTERS = {
     "preprocessor/mail_gate.py": "diagnostic",          # the mail held back
     "preprocessor/remote_briefing.py": "diagnostic",    # the briefing preview
-    "preprocessor/mail_privacy.py": "diagnostic",       # the remote model's report
+    "preprocessor/mail_privacy.py": "diagnostic and alert",  # its report; numbers past a limit
     "preprocessor/invite_eval.py": "diagnostic",
     "preprocessor/ledger_reconcile.py": "diagnostic",
     "preprocessor/closure_policy.py": "both",            # a watched signal's move is the owner's
@@ -288,6 +289,8 @@ def test_each_poster_is_classified(name, kind):
     assert calls, name
     if kind == "diagnostic":
         assert all(c is True for c in calls), (name, calls)
+    elif kind == "diagnostic and alert":
+        assert set(calls) == {True, None}, (name, calls)
     elif kind == "both":
         assert calls and all(isinstance(c, str) for c in calls), (name, calls)
     else:

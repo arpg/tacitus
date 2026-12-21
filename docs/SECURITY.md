@@ -1099,7 +1099,8 @@ sandbox, and records the level used in the owner-private folder
 (`pdf-reader.json`), which the status light shows as a warning ("PDFs
 read with less protection", "PDFs in mail are not read");
 `python3 preprocessor/pdf_child.py --check` and the doctor's "PDF reader"
-row print the level on this host and what holds there.
+row (`python3 scripts/ea-doctor.py`, every run but `--ci`, which checks
+only the templates) print the level on this host and what holds there.
 
 Mail mediation is installed by the mandatory hardening (`scripts/install/setup-ea-user.sh`
 runs `deploy/enable-mail-mediation.sh`); that same enabler is the ops tool
