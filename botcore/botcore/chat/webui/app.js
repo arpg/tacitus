@@ -1332,12 +1332,35 @@ function threadRow(p) {
     last && last.text ? h('span', { class: 'r-text' }, plainLine(last.text)) : null,
     draftIn(S.drafts.get(k)) ? h('span', { class: 't-draft' }, 'Draft') : null,
     n ? h('span', { class: 'badge' + (c.muted ? ' muted' : ''), 'aria-label': `${n} unread` }, String(n)) : null);
-  const head = renderMsg(p), named = p.title || S.names.get(k); // a name the owner gave the thread, over its row
+  const head = foldHead(renderMsg(p), p), named = p.title || S.names.get(k); // a name the owner gave the thread, over its row
   [head, ...cards.map(renderMsg)].forEach((el) => { S.nodes.set(el.dataset.id, el); });
   if (listKey() === EVERY && c.kind !== 'main') { // Everything: the row's project, its colour and name, by the time
     head.querySelector('.meta time').after(h('span', { class: 'r-proj' + (c.kind === 'room' ? ' room' : ''), css: c.color ? { '--room-color': c.color } : null }, channelName(c)));
   }
   return h('div', { class: 'trow', 'data-channel': ch, 'data-thread': tk }, named ? h('p', { class: 'r-title' }, named) : null, head, ...cards.map((m) => S.nodes.get(m.id)), line);
+}
+// A long first message on a row (a briefing, an audit, a digest, a pasted transcript) shows its first five lines and
+// Show more, so one post does not take the screen from the rows around it; the open thread shows it whole. Which rows
+// are unfolded lasts through a redraw. Long is more than five lines of text, or more than five lines' worth of words.
+const ROW_LINES = 5;
+const longText = (t) => { const s = String(t || ''); return s.split('\n').filter((l) => l.trim()).length > ROW_LINES || s.length > ROW_LINES * 40; };
+function foldHead(el, p) {
+  const text = el.querySelector(':scope > .text');
+  if (!text || p.deleted || (p.kind && p.kind !== 'message') || !longText(text.textContent)) return el;
+  const more = S.rowMore.has(p.id);
+  if (!more) text.classList.add('r-fold');
+  text.after(h('button', { type: 'button', class: 'btn plain small r-more', 'aria-expanded': String(more),
+    onclick: unfold(S.rowMore, p.id, 'r-fold') }, more ? 'Show less' : 'Show more'));
+  return el;
+}
+// The text guess is by characters; the width decides. A folded text that fits its five lines at this width keeps
+// no fold and no button.
+function unfoldShort(box) {
+  box.querySelectorAll('.text.r-fold').forEach((t) => {
+    if (t.scrollHeight > t.clientHeight + 2) return;
+    t.classList.remove('r-fold');
+    if (t.nextElementSibling && t.nextElementSibling.classList.contains('r-more')) t.nextElementSibling.remove();
+  });
 }
 // The channel on show: its loaded threads in order, filtered by the header's words, a button for earlier ones at the
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
@@ -1371,6 +1394,7 @@ function drawRows() { if (S.halted) return; // the refusal took the page
   const twin = held && S.nodes.get(held.dataset.id); // a card on a row a person is using stays as it is while unchanged
   if (twin && twin !== held && (held.matches(':has([data-acting])') || twin.dataset.at === held.dataset.at)) { twin.replaceWith(held); S.nodes.set(held.dataset.id, held); }
   keepField(box, () => patch(box, kids));
+  unfoldShort(box);
   box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
   if (mark) markBack(box, mark);
   talkHead();
@@ -1456,7 +1480,7 @@ function talkFind(on) {
 // rules. The item's own read carries its card (`req`); the list's copy counts where it is newer (an answer since). A
 // link to a card (the bot's pointer, a notification) opens its item; one Home does not list, or the item already open,
 // opens the card's thread where it is.
-Object.assign(S, { reqs: null, reqMore: new Set() });
+Object.assign(S, { reqs: null, reqMore: new Set(), rowMore: new Set() });
 const URGENT = { overdue: 'Overdue', soon: 'Soon' };
 const reqOf = (href) => { const [, ch, , id] = /^#\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(href || '') || [];
   return ch && S.reqs ? [...S.reqs.waiting, ...S.reqs.done].find((r) => r.id === decodeURIComponent(id) && r.channel === decodeURIComponent(ch)) : null; };
@@ -1518,9 +1542,9 @@ function reqBody(r) {
 
 // Show more and Show less unfold the text just before them in place, so the focus stays on the button (a redraw
 // would take it to the page); `set` keeps which ones are open through a later redraw.
-const unfold = (set, key) => (e) => { const on = !set.has(key), b = e.currentTarget;
+const unfold = (set, key, cls = 'h-fold') => (e) => { const on = !set.has(key), b = e.currentTarget;
   if (on) set.add(key); else set.delete(key);
-  b.previousSibling.classList.toggle('h-fold', !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
+  b.previousSibling.classList.toggle(cls, !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
 // A case's briefing (the bot's, written ahead) above its card, folded past a few lines; Show more unfolds it in place.
 function caseBrief(r) {
   const t = String(r.briefing.text || ''), more = S.reqMore.has(r.id), long = t.length > 320 || t.split('\n').length > 8;
@@ -2926,6 +2950,7 @@ function rowFor(p, mine) {
   if (!old && th.more && (p.seq || 0) < (th.floor || 0)) { talkHead(); drawActive(); return; }
   const stick = nearBottom(), el = threadRow(p);
   if (old) old.replaceWith(el); else box.append(el);
+  unfoldShort(el);
   if (stick || mine) toBottom();
   talkHead();
   drawActive();

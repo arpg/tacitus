@@ -2567,8 +2567,11 @@ top and the newest by the box (`drawRows`, by the first message's time).
 Under each is its reply line (`threadRow`): its mark (Needs you, Working,
 Waiting, Done; a shelved one with its age), how many replies, who wrote
 last and when, one line of the newest reply, a Draft mark and its unread
-count. A card in the thread that waits for a tap (a Send, a Create, a
-question) shows whole on the row with its buttons, on its own route, so
+count. A long first message (a briefing, an audit, a digest: more
+than five lines at the screen's width) shows its first five lines and
+Show more, which unfolds it in place and stays open through a redraw;
+the open thread shows it whole (`foldHead`). A card in the thread that
+waits for a tap (a Send, a Create, a question) shows whole on the row with its buttons, on its own route, so
 nothing that needs the owner hides inside a thread; answered, it leaves
 the row (each row of `GET /api/channels/{ch}/threads` carries `last`, the
 newest reply, and `cards`, the cards that wait: `WebStore.threads`). A
