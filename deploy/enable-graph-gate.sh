@@ -13,7 +13,8 @@
 #     sudo bash deploy/enable-graph-gate.sh --enforce    # refuse what the list refuses
 #     sudo bash deploy/enable-graph-gate.sh --observe    # back to observe mode
 #     sudo bash deploy/enable-graph-gate.sh --update     # install the repo's gate and list again
-#     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate
+#     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate, at this terminal
+#     sudo bash deploy/enable-graph-gate.sh --chat-sign-in on|off   # let the chat sign the gate in again (off by default)
 #     sudo bash deploy/enable-graph-gate.sh --passkey    # install the passkey you made in the web app (Settings)
 #     sudo bash deploy/enable-graph-gate.sh --passkey-remove CODE|all   # a lost device: take its passkey out
 #     sudo bash deploy/enable-graph-gate.sh --pass-hours N   # how long one confirmed send covers the next ones (0: never)
@@ -102,6 +103,8 @@ status(){
     say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
     say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
     say "  passkeys:   $(info_field "$got" passkeys) (with one or more, a send needs your device to confirm it)"
+    if [ -n "$(info_field "$got" signin)" ]; then say "  chat sign-in: on (connect Outlook signs the gate in again)"
+    else say "  chat sign-in: off (the gate is signed in again here: --sign-in)"; fi
     say "  day pass:   $(info_field "$got" pass_hours) hour(s) (after one confirmed send, the same device sends without a prompt for this long; 0: never)"
     local left
     left="$( (tc_enter "$AUTH" && for t in $TOKENS; do [ -e "./$t" ] && printf ' %s' "$t"; done) 2>/dev/null)"
@@ -193,8 +196,8 @@ write_env(){
         printf 'HOME=%s\n' "$GATE_HOME"
         if [ -f "$GATE_ENV" ]; then
             # The owner's own settings stay: the sign-in, the day pass's
-            # hours and the send limits.
-            grep -E '^(GRAPH_[A-Z_]+|EA_GATE_PASS_HOURS|EA_GATE_SEND_PER_HOUR|EA_GATE_SEND_PER_DAY)=' "$GATE_ENV" || true
+            # hours, the send limits and the sign-in from the chat.
+            grep -E '^(GRAPH_[A-Z_]+|EA_GATE_PASS_HOURS|EA_GATE_SEND_PER_HOUR|EA_GATE_SEND_PER_DAY|EA_GATE_CHAT_SIGNIN)=' "$GATE_ENV" || true
         else
             # Only the owner-private files: the resident can write its own
             # .env, and the gate takes no setting from it.
@@ -251,6 +254,7 @@ restart_gate(){
 }
 
 signed_in(){ [ "$(info_field "$(gate_info)" signed_in)" = True ]; }
+answers(){ [ "$(info_field "$(gate_info)" ok)" = True ]; }
 
 restart_clients(){
     # Processes that started before the move still hold the old token in
@@ -338,11 +342,45 @@ set_mode(){
 }
 
 update(){
+    # Safe to run again: each run installs the committed tree and restarts
+    # the gate; its settings (gate.env) stay as they are. A gate that
+    # answers with its sign-in gone is updated all the same.
     need_root; preflight
     [ -e "$MARKER" ] || die "The Graph gate is not installed."
     install_tree
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && answers || die "The gate did not come back. See: journalctl -u ea-graph-gate"
     grn "The gate runs the repo's gate and list."
+    if ! signed_in; then
+        say "Its Microsoft sign-in is gone. Sign in here: sudo bash deploy/enable-graph-gate.sh --sign-in"
+    fi
+}
+
+chat_sign_in(){
+    # $1: on | off. The gate's sign-in from the chat (docs/SECURITY.md,
+    # Layer 6, "A sign-in from the chat"): root's setting in gate.env, which
+    # no process of the owner can write. Off by default; --update and a
+    # repair keep what is set.
+    need_root
+    [ -e "$MARKER" ] || die "The Graph gate is not installed."
+    case "${1:-}" in on|off) ;; *) die "Say on or off: sudo bash deploy/enable-graph-gate.sh --chat-sign-in on" ;; esac
+    if [ "$1" = on ]; then
+        [ -f "$GATE_TREE/preprocessor/graph_gate_signin.py" ] \
+            || die "The installed gate is older than its sign-in from the chat. Run first: sudo bash deploy/enable-graph-gate.sh --update"
+        say "With this on, you sign the gate in again from the chat: a tap on a card, a Microsoft link,"
+        say "and the address your browser lands on, pasted into the chat. The gate keeps the token."
+        say "What it trades: a program running as $REAL_USER that is set against you could post a sign-in"
+        say "link of its own in the chat and use the address you paste to get a Microsoft token of its own."
+        say "The sign-in here (--sign-in) does not depend on that account (docs/SECURITY.md, The Graph gate)."
+        local ans
+        read -r -p "Turn on the sign-in from the chat? [y/N] " ans </dev/tty || ans=""
+        case "$ans" in y|Y|yes|Yes) ;; *) die "Nothing was changed." ;; esac
+    fi
+    local tmp
+    tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
+    { grep -v '^EA_GATE_CHAT_SIGNIN=' "$GATE_ENV"; printf 'EA_GATE_CHAT_SIGNIN=%s\n' "$1"; } > "$tmp"
+    chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"; mv "$tmp" "$GATE_ENV"
+    restart_gate && answers || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "The sign-in from the chat is $1."
 }
 
 sign_in(){
@@ -472,6 +510,7 @@ case "${1:-}" in
     --observe)   if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
     --update)    update ;;
     --sign-in)   sign_in ;;
+    --chat-sign-in) chat_sign_in "${2:-}" ;;
     --passkey)   passkey_add ;;
     --passkey-remove) passkey_remove "${2:-}" ;;
     --pass-hours) pass_hours "${2:-}" ;;

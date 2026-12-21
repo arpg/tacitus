@@ -654,10 +654,24 @@ GATE_TREE = Path("/opt/ea-gate")
 GATE_HOME = Path("/var/lib/ea-keys")
 GATE_ENV = Path("/etc/ea-gate/gate.env")
 GATE_LOG = Path("/var/log/ea-gate/gate.log")
-# The gate's own code: a change to one of these in the repo reaches the gate
-# only by the installer's --update, run with sudo.
-GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py",
-              "preprocessor/graph_gate_passkey.py")
+# Every repo module the gate runs: its own, and graph_client with what it
+# imports (the sign-in, the cache, the authority). A change to one of these
+# in the repo reaches the gate only by the installer's --update, run with
+# sudo. tests/test_graph_gate.py derives the list from the gate's imports
+# in a copy of its tree and fails when this one differs.
+GATE_FILES = (
+    "botcore/botcore/__init__.py", "botcore/botcore/chat/__init__.py",
+    "botcore/botcore/chat/base.py", "botcore/botcore/chat/card_text.py",
+    "botcore/botcore/chat/cards.py", "botcore/botcore/chat/files.py",
+    "botcore/botcore/chat/text.py", "botcore/botcore/chat/types.py",
+    "preprocessor/atomic_io.py", "preprocessor/graph_client.py", "preprocessor/graph_gate.py",
+    "preprocessor/graph_gate_client.py", "preprocessor/graph_gate_passkey.py",
+    "preprocessor/graph_gate_policy.py", "preprocessor/graph_gate_signin.py",
+    "preprocessor/house_style.py", "preprocessor/mail_links.py", "preprocessor/owner_trust.py",
+    "preprocessor/packs.py", "preprocessor/plugin_manifest.py", "preprocessor/plugin_registry.py",
+    "preprocessor/published_apps.py", "preprocessor/release_packages.py",
+    "preprocessor/resident_io.py", "preprocessor/retry_policy.py", "preprocessor/role_vocabulary.py",
+)
 GATE_FIX = "sudo bash deploy/enable-graph-gate.sh"
 MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 
@@ -721,7 +735,10 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
         out.append(res("FAIL", name, "the gate does not answer; no process has mail",
                        "systemctl status ea-graph-gate; " + GATE_FIX))
     elif not info.get("signed_in"):
-        out.append(res("FAIL", name, "the gate has no Microsoft sign-in", GATE_FIX + " --sign-in"))
+        # A gate with its sign-in from the chat (`info`'s "signin") is
+        # signed in again from there too.
+        chat = "say connect Outlook in the chat, or " if isinstance(info.get("signin"), dict) else ""
+        out.append(res("FAIL", name, "the gate has no Microsoft sign-in", chat + GATE_FIX + " --sign-in"))
     elif info.get("mode") != "enforce" or (text and mode != "enforce"):
         out.append(res("WARN", name, "observe mode: the gate sends what its list would refuse and "
                        "marks the log line", GATE_FIX + " --enforce"))

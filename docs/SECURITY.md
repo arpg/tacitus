@@ -61,10 +61,13 @@ injection. The LLM has no mechanism to click Slack buttons.
 
 ### Outlook sign-in from the chat
 
-`preprocessor/outlook_signin.py`, owner side only. Where the Graph gate
-holds the Microsoft sign-in (Layer 6), none of this applies: the chat and
-the status light name the gate's own step, `enable-graph-gate.sh
---sign-in`, done at the computer.
+`preprocessor/outlook_signin.py`, owner side. Where the Graph gate holds
+the Microsoft sign-in (Layer 6), the gate is signed in again at the
+computer: the chat and the status light name `enable-graph-gate.sh
+--sign-in`. Where root turned the gate's sign-in from the chat on, the
+gate makes the sign-in itself and the owner's side only relays the link
+and the pasted address ("A sign-in from the chat" under Layer 6, which
+says what turning it on trades).
 
 - **The trigger is a tap.** `connect Outlook` (the owner's own message,
   or the status light's Sign in again, which says it) only posts a :lock:
@@ -1281,6 +1284,106 @@ It is optional and Linux-only: `sudo bash deploy/enable-graph-gate.sh`.
     user. A process of that user set on it could show one draft and ask
     the device to sign for another. It cannot send with no tap at all:
     each send costs one check of the owner by the device.
+- **A sign-in from the chat** (`preprocessor/graph_gate_signin.py`), off
+  unless root turns it on. With it on, the owner signs the gate in again
+  from a tap in the chat, as on an install without the gate ("Outlook
+  sign-in from the chat", above), and the gate keeps the Microsoft
+  sign-in. With it off (the default, and every gate installed before it),
+  the gate is signed in again at the computer, `sudo bash
+  deploy/enable-graph-gate.sh --sign-in`, and the chat and the status
+  light name that step.
+  - *Turning it on.* `sudo bash deploy/enable-graph-gate.sh --chat-sign-in
+    on` (after `--update` on a gate installed before it) writes
+    `EA_GATE_CHAT_SIGNIN=on` to the root-owned `/etc/ea-gate/gate.env`,
+    which no process of the owner's user can write, says what it trades
+    (below), and asks before it does. `--chat-sign-in off` turns it off.
+    `--update` and a repair keep what is set and never turn it on. Only
+    then does the gate's `info` name `"signin"`, and the owner's side asks
+    for it only where it does.
+  - *What turning it on trades.* The flow below keeps the token, the
+    verifier and the code's worth inside the gate. It does not keep a
+    process of the owner's user that is set against the owner from making
+    a sign-in link of its own: the same public client id, Microsoft's own
+    login host, a loopback redirect, its own PKCE verifier, posted in the
+    chat as the bot (it can read the bot's chat token). The owner cannot
+    tell that link from the gate's. If the owner signs in there and pastes
+    the address, that process reads the address (it can read the chat) and
+    trades the code with its own verifier: a Microsoft token outside the
+    gate, which the gate was installed to prevent. Such a process could
+    always send the owner a sign-in link; what the chat sign-in adds is
+    that pasting an address into the chat becomes the routine way back,
+    where with it off the gate is signed in only at the computer, as
+    root, in a step that does not depend on the owner's account being
+    sound. The warning for an address no link of the bot's made does not
+    help here: that process can read the address before the bot answers.
+    Turn it on where a phone is the only way back and the owner's account
+    is trusted; leave it off where the gate is there to hold the line
+    against that account. The device-signed tap (#887) is the mitigation
+    that removes most of this; it is not built yet.
+  - *A confidential client.* With a client secret, a code is traded only
+    with that secret. The installer copies the secret into the gate's
+    `gate.env` and leaves the owner's copy in `~/.ea-private/secrets.env`,
+    so the owner's account can read it and trade a code for a link of the
+    install's own app: no change to the picture above. With the owner's
+    copy removed (a step of its own, not made by the installer), a code
+    from a look-alike link for the install's app is worth nothing outside
+    the gate; a link for another public client with a loopback redirect
+    still works for that process, and Microsoft's page then names that
+    other app.
+  - *Who may ask.* The socket serves root and the owner's uid alone (the
+    kernel's peer credentials, `EA_GATE_ALLOW_UIDS`); any other uid, the
+    assistant's among them, gets a refusal before its request is read.
+  - *The tap's token is the gate's.* At the owner's tap on the :lock:
+    card, `request-confirm --action outlook_sign_in` asks the gate for the
+    token (`signin_confirm`): the gate makes it, keeps only its SHA-256 in
+    memory, bound to the card's nonce and the action, one per card, for
+    five minutes, and hands the value back once; the owner's store keeps
+    it as well, so `begin` checks it on both sides. `signin_begin` spends
+    it at the gate, used once right or wrong; a token the gate did not
+    issue (the owner store's own, a forged one, one for another card or
+    action, one used or too old) starts nothing. As for a send, the gate
+    cannot see the tap: a process of the owner's user set on it can run
+    `request-confirm` itself and get a link of the gate's, which signs in
+    nothing but the gate's own account into the gate's own cache.
+  - *Denial, and only denial.* Such a process can also take the taps'
+    tokens (six in ten minutes) or the links (four at once, each card one,
+    a newer one for a card ending its older one) and so keep the owner
+    from a sign-in from the chat for a while. It gets no token by it; the
+    step at the computer is not affected.
+  - *What the gate holds, whoever asks.* The link is for the account the
+    gate's cache holds (none: refused, the first sign-in stays at the
+    computer), on Microsoft's own login host (the link the gate made is
+    checked for it), with PKCE on a loopback redirect. The flow, its
+    verifier and nonce stay in the gate's memory for 15 minutes, and a
+    restart ends them. The pasted address's query goes to the gate
+    (`signin_finish`), which claims the link first (of two pastes one
+    wins), trades the code itself, and keeps the result only when the
+    token answer's own account is the one the link was made for (an
+    address that carries the owner's `client_info` does not count). The
+    gate's own links give the owner's processes the link, the account's
+    name and reason codes; never a token, a verifier or a code that can be
+    traded, since such a code works only with the verifier the gate kept.
+    Microsoft's words reach the chat cut to plain characters.
+  - *Time.* Each request to Microsoft gives up after 15 seconds. A finish
+    keeps nothing that took longer than 40 seconds, and the owner's side
+    waits 60, so when the chat says that nothing changed, nothing will.
+    The gate's `info` answers from a snapshot of its sign-in, made again
+    on a thread of its own outside the token lock, so a provider that does
+    not answer slows neither `info` nor a request whose token is good.
+  - *The save.* Under the token lock, the gate's cache in memory takes the
+    merged entries first, from the object in hand, then the file is merged
+    under the cache lock (a refresh saved meanwhile stays). When the file
+    cannot be written, memory goes back as it was: the sign-in is kept in
+    both or in neither.
+  - *The record.* The gate's log has a line for each tap's token, link and
+    sign-in or refusal, with the caller's uid and pid and a hash of the
+    account's id; never a link, a code or a token. A link or a sign-in the
+    log cannot record is not given or kept.
+  - *What it runs.* The gate's sign-in uses graph_client and the modules it
+    imports; the boundary audit compares each module the gate runs with
+    the repo's HEAD (the list is derived from the gate's imports by
+    `tests/test_graph_gate.py`) and names `--update` while one differs.
+    The list of Graph requests does not change.
 - **The record.** `/var/log/ea-gate/gate.log` has one line for every write
   before it leaves: the caller's uid and pid, the request, the verdict, and
   for a send the people and the subject (the gate reads the draft itself).
@@ -1299,7 +1402,10 @@ What it does not cover: the Google tokens stay the owner's; a sign-in that
 an owner plugin supplies (no MSAL cache) is not moved, and the installer
 stops and says so; the refresh token the owner held before the move stays
 valid at Microsoft until the owner signs out everywhere and signs in again
-as the gate (`--sign-in`).
+as the gate (`--sign-in`; or `connect Outlook` in the chat, where root
+turned that on). The gate is
+Linux only; on a Mac no gate is installed (docs/dev/macos-parity.md), so
+the chat's sign-in there is the owner's side above.
 
 ## The MCP server (optional, off by default)
 
@@ -2237,9 +2343,10 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
 | `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
 | `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
+| `preprocessor/graph_gate_signin.py` | The gate's own sign-in from the chat, off unless root turns it on: the link (PKCE, loopback redirect, Microsoft's login host, the gate's account), the claim of a pasted address, the code trade and the account check, inside the gate (Layer 6, "A sign-in from the chat") |
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
-| `preprocessor/outlook_signin.py` | Outlook signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the code traded owner side, the cache saved only for the account it held ("Outlook sign-in from the chat", above) |
+| `preprocessor/outlook_signin.py` | Outlook signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the code traded owner side, the cache saved only for the account it held ("Outlook sign-in from the chat", above); where the Graph gate holds the sign-in and root turned its chat sign-in on, the gate's token, link and trade, relayed |
 | `preprocessor/signin_addresses.py` | A pasted sign-in address (Google's or Outlook's, with or without its scheme): found, its code left out of every reader that hands chat text on, and the warning for one no link of the bot's made |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |

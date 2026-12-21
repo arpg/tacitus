@@ -311,8 +311,11 @@ def _new_token() -> str:
             return token
 
 
+_GIVEN_TOKEN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{19,79}")
+
+
 def _create_confirmation(action: str, message_id: str, description: str = "",
-                         fingerprint: str = "") -> str:
+                         fingerprint: str = "", token: str = "") -> str:
     """Create a one-time confirmation token for a destructive action.
 
     Returns the token. Only callable from the bot's Python code — Claude
@@ -322,9 +325,16 @@ def _create_confirmation(action: str, message_id: str, description: str = "",
     A `send` token carries `fingerprint`, the content fingerprint of the
     draft the owner reviewed on the card (draft_fingerprint.py); the send
     verbs refuse a send token without one.
+
+    `token` is a value another holder minted for the same tap (the Graph
+    gate's, for a sign-in: _mint_confirmation), stored here as is so the
+    owner's side checks it too.
     """
+    if token and not _GIVEN_TOKEN_RE.fullmatch(token):
+        raise ValueError("a given token is 20 to 80 URL-safe characters")
+
     def _inner():
-        token = _new_token()
+        new = token or _new_token()
         pending = _load_pending()
 
         # Prune expired tokens
@@ -334,7 +344,7 @@ def _create_confirmation(action: str, message_id: str, description: str = "",
             if datetime.fromisoformat(v["expires"]) > now
         }
 
-        pending[token] = {
+        pending[new] = {
             "action": action,
             "message_id": message_id,
             "description": description,
@@ -343,8 +353,26 @@ def _create_confirmation(action: str, message_id: str, description: str = "",
             "expires": (now + timedelta(minutes=TOKEN_TTL_MINUTES)).isoformat(),
         }
         _save_pending(pending)
-        return token
+        return new
     return _with_lock(_inner)
+
+
+def _mint_confirmation(action: str, message_id: str, description: str = "",
+                       fingerprint: str = "") -> str:
+    """request-confirm's token. A tap on the Outlook sign-in card, where
+    the Graph gate makes the sign-in, gets the gate's token
+    (outlook_signin.gate_token: minted and kept by the gate, bound to the
+    card and the action), stored here as well; every other action, and a
+    sign-in anywhere else, gets the owner store's own. A gate that makes
+    the sign-in and gives no token raises: the tap then starts nothing."""
+    given = ""
+    if action == "outlook_sign_in":
+        try:
+            import outlook_signin as _osi
+        except ModuleNotFoundError:
+            from preprocessor import outlook_signin as _osi
+        given = _osi.gate_token(message_id)
+    return _create_confirmation(action, message_id, description, fingerprint=fingerprint, token=given)
 
 
 def _validate_and_consume_token(token: str, action: str, message_id: str) -> dict | None:
@@ -2452,8 +2480,14 @@ def cmd_request_confirm(args):
         print(json.dumps({"error": "a send token needs --fingerprint, the content "
                                    "fingerprint of the draft the owner reviewed"}))
         return
-    token = _create_confirmation(args.action, args.message_id, args.description,
-                                 fingerprint=fingerprint)
+    try:
+        token = _mint_confirmation(args.action, args.message_id, args.description,
+                                   fingerprint=fingerprint)
+    except Exception as e:  # noqa: BLE001 - the Graph gate gave no token; nothing starts
+        if args.action != "outlook_sign_in":
+            raise
+        print(json.dumps({"error": f"the Graph gate made no sign-in token ({type(e).__name__})"}))
+        return
     print(json.dumps({
         "token": token,
         "action": args.action,

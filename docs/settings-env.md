@@ -63,6 +63,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_FORCE_MEDIATE` | `preprocessor/email_writer.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py` |  |
 | `EA_GATEWAY_KEY_FILE` | `preprocessor/claude_cli.py` |  |
 | `EA_GATE_ALLOW_UIDS` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py` | `''` |
+| `EA_GATE_CHAT_SIGNIN` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py` |  |
 | `EA_GATE_LOG` | `preprocessor/graph_gate.py` | `LOG_PATH` |
 | `EA_GATE_MODE` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py`, `scripts/boundary-audit.py` | `ENFORCE` |
 | `EA_GATE_PASSKEYS` | `preprocessor/graph_gate.py` | `PASSKEYS_PATH` |

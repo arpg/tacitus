@@ -225,12 +225,37 @@ The bot trades the code owner side and saves the token in
 terminal sign-in writes. It works for every option above that signs in
 through the MSAL cache (Option A with its secret and its registered
 redirect, Option B with `http://localhost` registered, the published
-app). It does not apply in three cases, and the chat says what does:
+app).
 
-- **The Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6): sign
-  in again as the gate, `sudo bash deploy/enable-graph-gate.sh --sign-in`.
-- **No account in the cache yet:** the first sign-in is at the computer
-  (`python3 preprocessor/graph_client.py`); the chat only renews it.
+**Where the Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6),
+the gate is signed in again at the computer, as root:
+`sudo bash deploy/enable-graph-gate.sh --sign-in`; the chat names that
+step. Root can let the same three steps above sign the gate in again from
+the chat instead: the gate then makes the tap's token, the link and the
+code trade itself, and keeps the token in its own home; the chat only
+passes the link and the address you paste. It is off by default, because
+it makes pasting a sign-in address into the chat the routine way back,
+and a program running as your user that is set against you could post a
+look-alike link and use the address you paste ("A sign-in from the chat"
+in docs/SECURITY.md says what that trades). To turn it on, at the
+computer, from the repo's checkout:
+
+```bash
+sudo bash deploy/enable-graph-gate.sh --update            # once, on a gate installed before it
+sudo bash deploy/enable-graph-gate.sh --chat-sign-in on   # says what it trades and asks first
+```
+
+`--chat-sign-in off` turns it off again; `--update` and a repair keep
+what is set. `--status` shows it. The gate is Linux only: on a Mac there
+is no gate (docs/dev/macos-parity.md), and the chat signs in owner side
+as above.
+
+It does not apply in these cases, and the chat says what does:
+
+- **No account in the cache yet** (the owner's, or the gate's): the
+  first sign-in is at the computer (`python3 preprocessor/graph_client.py`,
+  or `sudo bash deploy/enable-graph-gate.sh --sign-in` with the gate); the
+  chat only renews it.
 - **Another account:** a sign-in as any account but the cache's is
   refused and saves nothing.
 

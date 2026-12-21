@@ -12,6 +12,11 @@ tap by someone else, a second tap, a reaction instead of a tap, a model
 turn that tries to stage or mint a sign-in, a process that is not the
 owner's, the Graph gate. And the status light: the mail sign-in condition
 offers Sign in again, and clears once the chat sign-in saved.
+
+The last part holds the Graph gate's own sign-in (graph_gate_signin.py)
+on a real socket: the gate mints and checks the tap's token, keeps the
+verifier and the tokens, trades the code and checks the account; an older
+gate keeps the computer's step.
 """
 from __future__ import annotations
 
@@ -175,8 +180,9 @@ def _query(address: str) -> dict:
 
 
 def _mint(nonce: str, action: str = O.TOKEN_ACTION) -> str:
-    """What the bot's tap does: request-confirm, bound to the card's nonce."""
-    return ga._create_confirmation(action, nonce, "made-up tap")
+    """What the bot's tap does: request-confirm, bound to the card's nonce
+    (the gate's token where a gate makes the sign-in)."""
+    return ga._mint_confirmation(action, nonce, "made-up tap")
 
 
 def _tap(card=None) -> dict:
@@ -943,3 +949,675 @@ def test_the_slack_card_and_the_action_requests_know_the_signin_kind():
     _text, blocks = slack_frontend.render_card(card)
     assert any(b.get("type") == "actions" for b in blocks)
     assert "signin" in action_requests.GATED and action_requests.ACTIONS["signin"] == "Sign in"
+
+
+# ── the Graph gate's own sign-in (graph_gate_signin.py) ──────────────
+# Where the gate holds the Microsoft sign-in, the gate makes the chat's:
+# it mints the tap's token and checks it itself, keeps the verifier and
+# the tokens in its memory and home, trades the code and checks the
+# account. These run a real gate on a real socket, with the gate's own
+# fake identity endpoint; the owner's side never reaches Microsoft.
+
+import shutil  # noqa: E402
+import socket  # noqa: E402
+
+import graph_gate as gate_mod  # noqa: E402
+import graph_gate_client as gate_client  # noqa: E402
+import graph_gate_signin as GS  # noqa: E402
+
+G = "https://graph.microsoft.com/v1.0"
+CARD_ID = "made-up-card-nonce-0001"
+
+
+@pytest.fixture
+def sock_path():
+    """A short socket path (macOS allows 104 bytes); the gate reads its
+    caller's uid with SO_PEERCRED, which Linux alone has."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        pytest.skip("the gate reads its caller's uid with SO_PEERCRED (Linux)")
+    d = tempfile.mkdtemp(prefix="gate-", dir="/tmp")
+    path = os.path.join(d, "g.sock")
+    yield path
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def _serve(g, path, tmp_path, monkeypatch, uids=None):
+    """Serve `g` on `path` to `uids` (this test's own uid), and point the
+    owner's side at it as an installed gate."""
+    server = gate_mod.serve(g, path, {os.geteuid()} if uids is None else uids)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    marker = tmp_path / "gate-enabled"
+    marker.write_text("")
+    monkeypatch.setenv("EA_GRAPH_GATE_SOCKET", path)
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(marker))
+    monkeypatch.delenv("EA_GRAPH_GATE", raising=False)
+    gate_client._info.update(at=0.0, value=None)
+    return server
+
+
+@pytest.fixture
+def gated(ms, tmp_path, monkeypatch, sock_path):
+    """An install whose gate makes the sign-in: the gate's cache holds the
+    owner's account (the one the computer's sign-in made), its links and
+    taps' tokens live in the gate's memory, its log is `lines`, and its
+    own fake endpoint answers MSAL. The owner's fake endpoint stays
+    silent: the owner's side never reaches Microsoft."""
+    gate_fake = FakeMicrosoft()
+    gate_fake.issued = 100                                  # its tokens differ from the first sign-in's
+    monkeypatch.setattr(GS, "_HTTP_CLIENT", gate_fake)
+    # The gate is no owner process: its cache goes through graph_client's
+    # plain branch (a temp file renamed over the old), as in production.
+    monkeypatch.setattr(gc, "_checked_token_io", lambda: False)
+    monkeypatch.setattr(gc, "_cache", gc._load_cache())     # the gate's cache, in its memory
+    clock = [time.time()]
+    lines: list = []
+    turned_on = gate_mod.chat_signin({"EA_GATE_CHAT_SIGNIN": "on"}, gc)   # root's setting, as main reads it
+    signin = turned_on["signin"]
+    signin._clock = lambda: clock[0]
+    g = gate_mod.Gate(token_for=lambda kind: "made-up-gate-token", send=lambda *a, **k: (200, {}, b"{}"),
+                      api_base=lambda: G, log=lines.append, account=lambda: {"account": OWNER},
+                      clock=lambda: clock[0], **turned_on)
+    server = _serve(g, sock_path, tmp_path, monkeypatch)
+    yield {**ms, "gate": g, "signin": signin, "lines": lines, "gate_fake": gate_fake, "clock": clock,
+           "owner_fake": ms["fake"]}
+    server.shutdown()
+    server.server_close()
+    gate_client._info.update(at=0.0, value=None)
+
+
+def _gate_tap(card=None) -> dict:
+    """The owner's tap where the gate makes the sign-in: the card, its
+    claim, request-confirm's token (the gate's) and begin."""
+    nonce = O.new_card()
+    assert O.claim_card(nonce) == "ok"
+    return O.begin({"token": ga._mint_confirmation(O.TOKEN_ACTION, nonce, "made-up tap"), "nonce": nonce,
+                    "card": card or {"channel": "C-card", "id": "card-1"}})
+
+
+def _kept_in_the_gate(gated, out: dict) -> list[str]:
+    """The link's verifier and nonce: values that never leave the gate."""
+    flow = gated["signin"]._links[out["state"]]["flow"]
+    return [flow["code_verifier"], flow["nonce"]]
+
+
+def _owner_private_text(ms) -> str:
+    return "\n".join(p.read_text(errors="replace") for p in ms["priv"].rglob("*") if p.is_file())
+
+
+def test_where_the_gate_makes_the_sign_in_the_chat_signs_it_in_again(gated):
+    assert O.available() == (True, "")
+    assert O.check() == {"status": "ok", "account": OWNER}
+    before = _refresh_tokens()
+    out = _gate_tap()
+    assert out["status"] == "link" and out["account"] == OWNER
+    url = _link(out["text"])
+    q = _query(url)
+    assert urlsplit(url).hostname == "login.microsoftonline.com"
+    assert q["code_challenge_method"] == "S256" and q["code_challenge"]
+    assert q["login_hint"] == OWNER and q["state"] == out["state"]
+    assert q["state"].startswith(O.STATE_PREFIX) and q["redirect_uri"] == "http://localhost:8400"
+    record = json.loads((gated["dir"] / f"{out['state']}.json").read_text())
+    assert record["gate"] is True and "flow" not in record          # the flow is the gate's
+    kept = _kept_in_the_gate(gated, out)
+    for text in (json.dumps(out), _owner_private_text(gated), json.dumps(gated["lines"])):
+        assert not any(s in text for s in kept)
+
+    landed = gated["gate_fake"].authorize(url)
+    res = O.finish(f"here it is <{landed.replace('&', '&amp;')}>")
+    assert res["status"] == "ok" and OWNER in res["text"]
+    assert res["card"] == {"channel": "C-card", "id": "card-1"}
+    after = _refresh_tokens()
+    assert after != before and any(t.startswith("made-up-refresh-") for t in after)
+    held = json.loads(gc._cache.serialize())                    # the gate's memory has it too
+    assert sorted(v["secret"] for v in held["RefreshToken"].values()) == after
+    assert O.signed_in_at() and time.time() - O.signed_in_at() < 60
+    assert gated["owner_fake"].calls == []                       # the owner's side never asked Microsoft
+    assert {urlsplit(c[1]).hostname for c in gated["gate_fake"].calls} == {"login.microsoftonline.com"}
+    ops = [(ln["op"], ln["verdict"]) for ln in gated["lines"]]
+    assert ops == [("signin_confirm", "token"), ("signin_begin", "link"), ("signin_finish", "signed_in")]
+    assert all(ln["uid"] == os.geteuid() for ln in gated["lines"])
+    code = _query(landed)["code"]
+    for text in (json.dumps(gated["lines"]), gated["log"].read_text(), _owner_private_text(gated)):
+        for secret in (code, "made-up-access-", "made-up-refresh-", *kept):
+            assert secret not in text, secret
+    assert out["state"] not in json.dumps(gated["lines"])       # the gate's log names no link
+    assert O.finish(landed)["status"] == "error"                 # once
+    assert len(gated["gate_fake"].token_posts()) == 1
+
+
+def test_the_gate_spends_only_a_token_it_issued_for_that_card(gated):
+    """An owner process that skips the tap: no token, a forged one, the
+    owner store's own (the gate never issued it), one for another card,
+    one for another action, one too old, one used already. Each is
+    refused by the gate, and each token is spent at its first try."""
+    a = O.TOKEN_ACTION
+
+    def begin(token, card=CARD_ID, action=a):
+        return gate_client.signin_begin(token, card, action)
+
+    for token in ("", "forged-made-up-token-value-0001", ga._create_confirmation(a, CARD_ID, "made-up")):
+        got = begin(token)
+        assert got["refused"] and got["reason"] == "no_confirmation"
+    other = gate_client.signin_confirm(a, "made-up-card-nonce-0002")
+    assert begin(other)["reason"] == "no_confirmation"
+    assert begin(other, card="made-up-card-nonce-0002")["reason"] == "no_confirmation"   # spent
+    with pytest.raises(gate_client.GateRefused):
+        gate_client.signin_confirm("send", CARD_ID)              # the gate mints for a sign-in only
+    token = gate_client.signin_confirm(a, CARD_ID)
+    assert begin(token, action="send")["reason"] == "no_confirmation"
+    old = gate_client.signin_confirm(a, CARD_ID)
+    gated["clock"][0] += gate_mod.SIGNIN_TOKEN_FOR_S + 1
+    assert begin(old)["reason"] == "no_confirmation"
+    assert gated["gate_fake"].calls == []
+    token = gate_client.signin_confirm(a, CARD_ID)
+    assert begin(token)["ok"] is True
+    assert begin(token)["reason"] == "no_confirmation"          # once
+    assert gated["gate_fake"].token_posts() == []
+
+
+def test_the_owner_side_needs_the_gates_token_as_well(gated):
+    """begin as the bot runs it, with a token request-confirm would have
+    minted with no gate (the owner store's alone): the owner's check
+    passes, the gate's does not, and nothing reaches Microsoft."""
+    nonce = O.new_card()
+    O.claim_card(nonce)
+    with pytest.raises(O.Refused) as e:
+        O.begin({"token": ga._create_confirmation(O.TOKEN_ACTION, nonce, "made-up"), "nonce": nonce})
+    assert "could not be confirmed" in e.value.text
+    assert gated["gate_fake"].calls == [] and gated["lines"][-1]["verdict"] == "refused"
+
+
+def test_request_confirm_says_so_when_the_gate_gives_no_token(gated, monkeypatch, capsys):
+    import argparse
+
+    def none(*a, **k):
+        raise gate_client.GateRefused("made-up refusal")
+    monkeypatch.setattr(gate_client, "signin_confirm", none)
+    ga.cmd_request_confirm(argparse.Namespace(action=O.TOKEN_ACTION, message_id=CARD_ID,
+                                              description="made-up tap", fingerprint=""))
+    out = json.loads(capsys.readouterr().out)
+    assert "token" not in out and "Graph gate" in out["error"]
+    assert ga._load_pending() == {}
+
+
+def test_the_assistants_account_is_not_served(ms, tmp_path, monkeypatch, sock_path):
+    """The socket serves root and the owner's uid alone: any other uid (the
+    assistant's) is refused before its request is read, for every step;
+    the owner's side then sees no sign-in from the chat and names the
+    computer's step."""
+    gate_fake = FakeMicrosoft()
+    monkeypatch.setattr(GS, "_HTTP_CLIENT", gate_fake)
+    lines: list = []
+    g = gate_mod.Gate(token_for=lambda k: "t", send=lambda *a, **k: (200, {}, b"{}"), api_base=lambda: G,
+                      log=lines.append, signin=GS.SignIn(gc=gc, cache=gc._load_cache),
+                      save_signin=lambda s: None)
+    server = _serve(g, sock_path, tmp_path, monkeypatch, uids={os.geteuid() + 1})
+    try:
+        with pytest.raises(gate_client.GateRefused) as e:
+            gate_client.signin_confirm(O.TOKEN_ACTION, CARD_ID)
+        assert "owner's processes only" in str(e.value)
+        for got in (gate_client.signin_begin("made-up-token-value-0000001", CARD_ID, O.TOKEN_ACTION),
+                    gate_client.signin_finish({"state": "outlook-" + "A" * 32, "code": "made-up"})):
+            assert got["refused"] and "owner's processes only" in got["why"]
+        ok, why = O.available()
+        assert not ok and O.GATE_STEP in why
+        assert lines == [] and gate_fake.calls == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        gate_client._info.update(at=0.0, value=None)
+
+
+def test_a_sign_in_as_another_account_is_refused_by_the_gate(gated):
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]), OTHER, OTHER_OID)
+    res = O.finish(landed)
+    assert res["status"] == "error" and f"You signed in as {OTHER}, not {OWNER}" in res["text"]
+    assert gated["cache"].read_bytes() == before and O.signed_in_at() is None
+    assert OTHER not in gc._cache.serialize()
+    assert (gated["lines"][-1]["verdict"], gated["lines"][-1]["why"]) == ("refused", "another_account")
+
+
+def test_an_expired_link_is_refused_by_the_owner_side_and_by_the_gate(gated, monkeypatch):
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    later = time.time() + O.LINK_TTL_S + 5
+    with monkeypatch.context() as m:
+        m.setattr(O.time, "time", lambda: later)
+        res = O.finish(landed)
+    assert res["status"] == "error" and "more than 15 minutes old" in res["text"]
+    assert not any(ln["op"] == "signin_finish" for ln in gated["lines"])   # the gate was not asked
+    # An owner process that skips the owner's record: the gate's own clock.
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    gated["clock"][0] += GS.LINK_TTL_S + 5
+    got = gate_client.signin_finish(_query(landed))
+    assert got["refused"] and got["reason"] == "expired"
+    assert gated["gate_fake"].token_posts() == []
+
+
+def _race(n, fn):
+    barrier, results = threading.Barrier(n), []
+
+    def run():
+        barrier.wait()
+        results.append(fn())
+    threads = [threading.Thread(target=run) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    return results
+
+
+def test_two_pastes_at_once_trade_the_code_once_at_the_gate(gated):
+    """Six pastes of one address at once, through the owner's side and,
+    skipping it, straight to the gate: one claim wins, one code trade."""
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    results = _race(6, lambda: O.finish(landed))
+    assert sorted(r["status"] for r in results) == ["error"] * 5 + ["ok"]
+    assert len(gated["gate_fake"].token_posts()) == 1
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    results = _race(6, lambda: gate_client.signin_finish(_query(landed)))
+    assert sorted(str(r.get("reason")) for r in results) == ["signed_in"] + ["unknown"] * 5
+    assert len(gated["gate_fake"].token_posts()) == 2
+
+
+@pytest.mark.parametrize("setting", [None, "", "off", "yes", "ON "])
+def test_the_chat_sign_in_is_on_only_where_root_said_on(setting):
+    env = {} if setting is None else {"EA_GATE_CHAT_SIGNIN": setting}
+    got = gate_mod.chat_signin(env, gc)
+    assert ("signin" in got) is (setting == "ON ")      # "on", any case, trimmed
+    g = gate_mod.Gate(token_for=lambda k: "t", send=lambda *a, **k: (200, {}, b"{}"), api_base=lambda: G,
+                      log=lambda line: None, **got)
+    assert ("signin" in g.handle({"op": "info"}, (1000, 1))) is (setting == "ON ")
+    if "signin" not in got:
+        refused = g.handle({"op": "signin_confirm", "action": O.TOKEN_ACTION, "id": CARD_ID}, (1000, 1))
+        assert refused["refused"] and "no sign-in from the chat" in refused["why"]
+
+
+def test_only_the_root_flag_turns_the_chat_sign_in_on():
+    """The setting lives in the root-owned gate.env. The installer's repair
+    keeps what is set, --update leaves gate.env alone, and the one line that
+    writes the setting is the --chat-sign-in flag's."""
+    script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
+
+    def body(name):
+        return re.search(rf"^{name}\(\)\{{\n(.*?)^\}}", script, re.M | re.S).group(1)
+    assert "EA_GATE_CHAT_SIGNIN" not in body("update")
+    assert "EA_GATE_CHAT_SIGNIN)=" in body("write_env")                # kept on a repair, never added
+    writers = [ln for ln in script.splitlines() if "EA_GATE_CHAT_SIGNIN=%s" in ln]
+    assert len(writers) == 1 and writers[0].strip() in body("chat_sign_in")
+    assert "--chat-sign-in) chat_sign_in" in script and "--chat-sign-in on|off" in script
+
+
+def test_an_older_gate_or_one_with_the_chat_sign_in_off_keeps_the_computers_step(
+        bot, ms, tmp_path, monkeypatch, sock_path):
+    """A gate installed before its sign-in from the chat, or one where root
+    left it off: its `info` names no "signin", so the chat names the
+    computer's step as before, no card is posted, request-confirm mints
+    the owner store's token alone, and the light keeps the computer's step."""
+    lines: list = []
+    old = gate_mod.Gate(token_for=lambda k: "t", send=lambda *a, **k: (200, {}, b"{}"), api_base=lambda: G,
+                        log=lines.append, account=lambda: {"account": OWNER},
+                        **gate_mod.chat_signin({"EA_GATE_CHAT_SIGNIN": "off"}, gc))
+    server = _serve(old, sock_path, tmp_path, monkeypatch)
+    try:
+        assert gate_client.info(fresh=True)["ok"] and "signin" not in gate_client.info()
+        ok, why = O.available()
+        assert not ok and O.GATE_STEP in why and why == ":information_source: " + O._gate_line()
+        nonce = O.new_card()
+        O.claim_card(nonce)
+        token = _mint(nonce)
+        assert lines == []                                   # no token asked of the old gate
+        for step in (O.check, lambda: O.begin({"token": token, "nonce": nonce})):
+            with pytest.raises(O.Refused) as e:
+                step()
+            assert O.GATE_STEP in e.value.text
+        assert bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+        assert bot["cards"] == [] and O.GATE_STEP in bot["posts"][-1][2]
+        ctx = _light_ctx(ms, tmp_path)
+        _sentinel_says_signed_out(ctx, NOW - 60)
+        [c] = L.src_sentinel(ctx)
+        assert c.action is None and c.todo == L.SENTINEL_WORDS["mail_sign_in"][3]
+        assert ms["fake"].calls == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        gate_client._info.update(at=0.0, value=None)
+
+
+def test_the_bot_signs_the_gate_in_from_a_tap(bot, gated):
+    bot["ns"]["_mint_outlook_token"] = lambda nonce: ga._mint_confirmation(O.TOKEN_ACTION, nonce, "made-up tap")
+    assert bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+    card = bot["cards"][0][2]
+    assert any(OWNER in line for line in card.lines)
+    _press(bot, card)
+    link = bot["statuses"][-1][2]
+    assert "login.microsoftonline.com" in link and OWNER in link
+    landed = gated["gate_fake"].authorize(_link(link))
+    assert bot["ns"]["_handle_outlook_signin"]("C-dm", None, "m3", landed)
+    assert bot["statuses"][-1] == ("C-dm", "card-9", bot["ns"]["OUTLOOK_SIGNED_IN"])
+    assert "signed in again" in bot["posts"][-1][2] and gated["owner_fake"].calls == []
+
+
+def test_the_light_offers_sign_in_again_and_clears_through_the_gate(gated, tmp_path):
+    ctx = _light_ctx(gated, tmp_path)
+    _sentinel_says_signed_out(ctx, time.time() - 60)
+    [c] = L.src_sentinel(ctx)
+    assert c.action == {"label": "Sign in again", "say": "connect Outlook"} and c.todo == L.OUTLOOK_CHAT_TODO
+    out = _gate_tap()
+    assert O.finish(gated["gate_fake"].authorize(_link(out["text"])))["status"] == "ok"
+    assert L.src_sentinel(ctx) == []
+
+
+def test_a_refresh_the_gate_saved_meanwhile_stays(gated, monkeypatch):
+    """The trade goes into a cache of its own with no lock held; the save
+    merges it into the gate's file under the cache lock and reads the
+    gate's memory again from the file, all under the gate's token lock,
+    so a refresh saved while Microsoft answered stays in both."""
+    import fcntl
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    real_post = gated["gate_fake"].post
+
+    def post_while_the_gate_refreshes(url, *a, **kw):
+        doc = json.loads(gated["cache"].read_text())
+        doc.setdefault("RefreshToken", {})["made-up-chat-client-key"] = {
+            "secret": "made-up-chat-refresh", "credential_type": "RefreshToken"}
+        gc._write_cache_file(json.dumps(doc))
+        gc._cache.deserialize(json.dumps(doc))
+        return real_post(url, *a, **kw)
+
+    monkeypatch.setattr(gated["gate_fake"], "post", post_while_the_gate_refreshes)
+    held = []
+    real_write = gc._write_cache_locked
+
+    def write_and_see_the_locks(serialized):
+        fd = os.open(gc.CACHE_FILE.with_suffix(".lock"), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append("no cache lock")
+        except BlockingIOError:
+            held.append("both" if gated["gate"]._lock.locked() else "no token lock")
+        finally:
+            os.close(fd)
+        return real_write(serialized)
+
+    monkeypatch.setattr(gc, "_write_cache_locked", write_and_see_the_locks)
+    assert O.finish(landed)["status"] == "ok"
+    tokens = _refresh_tokens()
+    assert "made-up-chat-refresh" in tokens and any(t.startswith("made-up-refresh-") for t in tokens)
+    in_memory = json.loads(gc._cache.serialize())
+    assert sorted(v["secret"] for v in in_memory["RefreshToken"].values()) == tokens
+    # The test's own write ran with neither lock of the gate's held; the
+    # save, with both.
+    assert held[-1] == "both"
+
+
+def test_the_gate_gives_no_link_and_keeps_no_sign_in_its_log_cannot_record(gated):
+    lines = gated["lines"]
+
+    def log(line):
+        if line.get("verdict") in ("link", "signed_in"):
+            raise OSError("made-up full disk")
+        lines.append(line)
+    gated["gate"]._log = log
+    with pytest.raises(O.Refused):
+        _gate_tap()
+    assert gated["signin"].open_links() == 0                   # the link was dropped
+    gated["gate"]._log = lines.append
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    before = gated["cache"].read_bytes()
+    gated["gate"]._log = log
+    res = O.finish(landed)
+    assert res["status"] == "error" and "could not record or keep" in res["text"]
+    assert gated["cache"].read_bytes() == before and O.signed_in_at() is None
+
+
+def test_the_gates_sign_in_stays_on_microsofts_host_and_a_loopback_redirect(gated, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(gc, "AUTHORITY", "https://login.example.test/common")
+        with pytest.raises(O.Refused) as e:
+            _gate_tap()
+        assert "authority" in e.value.text and O.GATE_STEP in e.value.text
+    with monkeypatch.context() as m:
+        m.setattr(gc, "_use_confidential", lambda: True)
+        m.setattr(gc, "GRAPH_REDIRECT_URI", "https://redirect.example.test/cb")
+        with pytest.raises(O.Refused) as e:
+            _gate_tap()
+        assert "redirect" in e.value.text
+    assert gated["gate_fake"].calls == []
+    assert [ln["why"] for ln in gated["lines"] if ln["verdict"] == "refused"] == ["authority", "redirect"]
+
+
+def test_the_gates_refusals_are_reason_codes_and_plain_words(gated):
+    out = _gate_tap()
+    res = O.finish(f"http://localhost:8400/?error=access_denied&state={out['state']}")
+    assert res["status"] == "error" and "you did not allow the access" in res["text"]
+    out = _gate_tap()
+    q = {"error": "server_error", "state": out["state"],
+         "error_description": "see <https://example.test|this> [now](x) @here"}
+    got = gate_client.signin_finish(q)
+    assert got["reason"] == "provider" and got["error"] == "server_error"
+    assert not set(got["detail"]) & set("<>[]()|/@") and "here" in got["detail"]
+    out = _gate_tap()
+    res = O.finish(f"http://localhost:8400/?error=server_error&error_description=see+%3Chttps%3A%2F%2F"
+                   f"example.test%7Cthis%3E+%5Bnow%5D%28x%29&state={out['state']}")
+    assert res["status"] == "error" and "<" not in res["text"] and "[" not in res["text"]
+    assert gated["gate_fake"].token_posts() == []
+
+
+def test_no_more_than_four_links_wait_at_the_gate(gated):
+    for _ in range(GS.MAX_LINKS):
+        assert _gate_tap()["status"] == "link"
+    with pytest.raises(O.Refused) as e:
+        _gate_tap()
+    assert "Too many" in e.value.text
+    gated["clock"][0] += GS.LINK_TTL_S + 1
+    assert _gate_tap()["status"] == "link"                     # the old links ended
+
+
+def test_the_gate_names_its_account_while_its_sign_in_is_gone(gated):
+    def gone():
+        raise RuntimeError("Graph token expired and no refresh token available")
+    gated["gate"]._account = gone
+    got = gate_client.info(fresh=True)
+    assert got["signed_in"] is False and got["signin"] == {"version": 1, "account": OWNER}
+    assert O.check() == {"status": "ok", "account": OWNER}
+
+
+def test_a_gate_with_no_account_names_the_first_sign_in(gated):
+    gated["cache"].unlink()
+    gc._cache.deserialize("{}")
+    gate_client._info.update(at=0.0, value=None)
+    with pytest.raises(O.Refused) as e:
+        O.check()
+    assert O.GATE_STEP in e.value.text and "no Outlook sign-in to renew" in e.value.text
+
+
+def test_a_pasted_gate_address_reaches_no_model_and_a_lookalike_gets_the_warning(gated):
+    import signin_addresses as A
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    code = _query(landed)["code"]
+    assert O.owns_redirect(landed) and code not in A.redact(f"here {landed}")
+    lookalike = f"http://localhost:8400/?code=made-up-lookalike&state=outlook-{'L' * 32}"
+    res = O.finish(lookalike)
+    assert "did not come from a link I sent" in res["text"]
+    assert not any(ln["op"] == "signin_finish" for ln in gated["lines"])   # the gate was not asked
+    assert O.finish(landed)["status"] == "ok"
+    for text in (json.dumps(gated["lines"]), gated["log"].read_text(), _owner_private_text(gated)):
+        assert code not in text
+
+
+# ── the review's cases: time limits, the save, denial, the link's host ──
+
+def test_a_slow_trade_keeps_nothing_and_its_link_is_spent(gated, monkeypatch):
+    """A trade that takes longer than the gate's deadline is dropped, and
+    the link with it: the owner hears that nothing changed, and nothing
+    does, now or later. The owner's wait is longer than the deadline."""
+    assert gate_client.SIGNIN_WAIT_S >= GS.FINISH_DEADLINE_S + 15
+    monkeypatch.setattr(GS, "FINISH_DEADLINE_S", 0.2)
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    real_post = gated["gate_fake"].post
+
+    def slow(*a, **kw):
+        time.sleep(0.5)
+        return real_post(*a, **kw)
+    monkeypatch.setattr(gated["gate_fake"], "post", slow)
+    got = gate_client.signin_finish(_query(landed))
+    assert got["refused"] and (got["reason"], got["detail"]) == ("trade_failed", "timeout")
+    assert gated["cache"].read_bytes() == before
+    # Dropped as it came back: the log never says it was kept.
+    assert [ln["verdict"] for ln in gated["lines"] if ln["op"] == "signin_finish"] == ["refused"]
+    assert gate_client.signin_finish(_query(landed))["reason"] == "unknown"   # the link is spent
+
+
+def test_a_save_that_waits_past_the_deadline_keeps_nothing(gated, monkeypatch):
+    """The trade came back in time, but the token lock was held past the
+    deadline: the gate keeps nothing and says so."""
+    monkeypatch.setattr(GS, "FINISH_DEADLINE_S", 0.3)
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+    results = []
+    with gated["gate"]._lock:                                  # a refresh that does not end
+        t = threading.Thread(target=lambda: results.append(gate_client.signin_finish(_query(landed))))
+        t.start()
+        for _ in range(100):
+            if gated["gate_fake"].token_posts():
+                break
+            time.sleep(0.02)
+        time.sleep(0.5)
+    t.join(timeout=30)
+    assert results[0]["refused"] and results[0]["detail"] == "timeout"
+    assert gated["cache"].read_bytes() == before
+    assert ("signin_finish", "refused") == (gated["lines"][-1]["op"], gated["lines"][-1]["verdict"])
+
+
+def test_a_save_the_file_refuses_changes_neither_file_nor_memory(gated, monkeypatch):
+    before_file, before_memory = gated["cache"].read_bytes(), gc._cache.serialize()
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+
+    def refuse(_serialized):
+        raise OSError("made-up read-only disk")
+    monkeypatch.setattr(gc, "merge_cache_file", refuse)
+    res = O.finish(landed)
+    assert res["status"] == "error" and "could not record or keep" in res["text"]
+    assert gated["cache"].read_bytes() == before_file and gc._cache.serialize() == before_memory
+
+
+def test_the_save_takes_memory_from_the_merged_object_not_a_read_back(gated, monkeypatch):
+    """Memory gets the new sign-in from the object in hand; a read of the
+    file after the merge, which could fail or differ, is never made."""
+    out = _gate_tap()
+    landed = gated["gate_fake"].authorize(_link(out["text"]))
+
+    def no_read_back(_path):
+        raise AssertionError("the save read the cache file back")
+    monkeypatch.setattr(gc, "_read_auth_text", no_read_back)
+    # merge_cache_file reads the file it merges into; here it writes what it
+    # is given, so the only reads left would be the save's own.
+    monkeypatch.setattr(gc, "merge_cache_file", gc._write_cache_file)
+    assert O.finish(landed)["status"] == "ok"
+    memory = json.loads(gc._cache.serialize())
+    assert "made-up-refresh-101" in {v["secret"] for v in memory["RefreshToken"].values()}
+
+
+def test_minting_is_limited_and_a_card_keeps_one_token_and_one_link(gated):
+    """An owner process with no tap can take the taps' tokens for a while:
+    denial only. Each card holds one token and one link; a new one ends the
+    old; minting stops after SIGNIN_MINTS in its window."""
+    a = O.TOKEN_ACTION
+    first = gate_client.signin_confirm(a, CARD_ID)
+    second = gate_client.signin_confirm(a, CARD_ID)              # the card's newer token
+    assert gate_client.signin_begin(first, CARD_ID, a)["reason"] == "no_confirmation"
+    assert gate_client.signin_begin(second, CARD_ID, a)["ok"] is True
+    third = gate_client.signin_confirm(a, CARD_ID)
+    assert gate_client.signin_begin(third, CARD_ID, a)["ok"] is True
+    assert gated["signin"].open_links() == 1                     # the card's older link ended
+    for n in range(gate_mod.SIGNIN_MINTS - 3):
+        gate_client.signin_confirm(a, f"made-up-card-nonce-01{n:02d}")
+    with pytest.raises(gate_client.GateRefused) as e:
+        gate_client.signin_confirm(a, "made-up-card-nonce-0999")
+    assert "too many sign-in taps" in str(e.value)
+    gated["clock"][0] += gate_mod.SIGNIN_MINT_WINDOW_S + 1
+    assert gate_client.signin_confirm(a, "made-up-card-nonce-0999")
+
+
+class _ElsewhereMicrosoft(FakeMicrosoft):
+    """A discovery document whose sign-in page is on another host."""
+
+    def get(self, url, params=None, headers=None, **kw):
+        resp = super().get(url, params=params, headers=headers, **kw)
+        if "openid-configuration" in url:
+            doc = json.loads(resp.text)
+            doc["authorization_endpoint"] = "https://login.example.test/oauth2/v2.0/authorize"
+            resp = _Resp(200, doc)
+        return resp
+
+
+def test_a_link_to_another_host_is_never_given(gated, monkeypatch):
+    """The gate checks the link it made: a sign-in page anywhere but
+    Microsoft's login host is refused, whatever the discovery said."""
+    elsewhere = _ElsewhereMicrosoft()
+    monkeypatch.setattr(GS, "_HTTP_CLIENT", elsewhere)
+    with pytest.raises(O.Refused) as e:
+        _gate_tap()
+    assert "authority" in e.value.text
+    assert gated["signin"].open_links() == 0
+    assert gated["lines"][-1]["why"] == "authority"
+
+
+def _with_owner_client_info(landed: str) -> str:
+    """The landed address with the owner's client_info in place of the one
+    the provider put there."""
+    owner_info = base64.urlsafe_b64encode(
+        json.dumps({"uid": OWNER_OID, "utid": TENANT}).encode()).decode().rstrip("=")
+    return re.sub(r"client_info=[^&]+", f"client_info={owner_info}", landed)
+
+
+def test_the_owners_client_info_in_the_address_does_not_pass_another_account(gated):
+    """The account is the token answer's own, never the address's: a
+    sign-in as someone else with the owner's client_info pasted in is
+    refused at the gate."""
+    before = gated["cache"].read_bytes()
+    out = _gate_tap()
+    landed = _with_owner_client_info(gated["gate_fake"].authorize(_link(out["text"]), OTHER, OTHER_OID))
+    res = O.finish(landed)
+    assert res["status"] == "error" and f"You signed in as {OTHER}" in res["text"]
+    assert gated["cache"].read_bytes() == before
+
+
+def test_the_owners_client_info_in_the_address_does_not_pass_another_account_owner_side(ms):
+    before = ms["cache"].read_bytes()
+    out = _tap()
+    landed = _with_owner_client_info(ms["fake"].authorize(_link(out["text"]), OTHER, OTHER_OID))
+    res = O.finish(landed)
+    assert res["status"] == "error" and f"You signed in as {OTHER}" in res["text"]
+    assert ms["cache"].read_bytes() == before
+
+
+def test_the_marker_override_is_the_owners_alone_and_fails_closed(ms, tmp_path, monkeypatch):
+    """EA_GRAPH_GATE_MARKER (a test hook) can send an owner process past the
+    gate to the owner's own sign-in. Nothing the resident writes sets it:
+    the bot's units read owner-private env files, the mediator builds its
+    children's environment, and ~/.ea/.env is read through an allowlist
+    that does not name it. And on a gate install the owner's own sign-in
+    has no account to renew (the installer took the owner's token files),
+    so it refuses."""
+    assert "EA_GRAPH_GATE_MARKER" not in owner_trust.DOTENV_SETTING_KEYS
+    assert "EA_GRAPH_GATE_MARKER" not in owner_trust.SECRET_KEYS
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "pointed-elsewhere"))
+    ms["cache"].unlink()                                         # a gate install: no owner token file
+    with pytest.raises(O.Refused) as e:
+        O.check()
+    assert O.FIRST_STEP in e.value.text and ms["fake"].calls == []

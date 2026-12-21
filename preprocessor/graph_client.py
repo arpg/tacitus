@@ -760,6 +760,12 @@ if CLIENT_PATH == "published":
         AUTHORITY = _published.PUBLISHED_GRAPH_AUTHORITY
 
 
+# Each request MSAL makes to the identity provider (discovery, a token)
+# gives up after this many seconds: a provider that does not answer never
+# holds a caller, or the Graph gate's token lock, for longer.
+IDENTITY_TIMEOUT_S = 15
+
+
 def _build_app(client_id: str, cache=None, **extra):
     """Construct the right MSAL app for the configured auth method.
 
@@ -768,8 +774,11 @@ def _build_app(client_id: str, cache=None, **extra):
     Both share the same on-disk token cache, so silent refresh works
     identically once a refresh token has been seeded. `cache` is another
     cache to hold the tokens (the chat sign-in's, outlook_signin.py, which
-    saves it only for the account it expects); `extra` goes to MSAL as is.
+    saves it only for the account it expects); `extra` goes to MSAL as is,
+    with IDENTITY_TIMEOUT_S as the timeout unless it names one (MSAL
+    applies it to the HTTP session it makes, not to a given http_client).
     """
+    extra.setdefault("timeout", IDENTITY_TIMEOUT_S)
     cache = _cache if cache is None else cache
     if _use_confidential():
         return msal.ConfidentialClientApplication(
