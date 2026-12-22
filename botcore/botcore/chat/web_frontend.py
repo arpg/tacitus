@@ -5077,7 +5077,20 @@ class WebFrontend(ChatFrontend):
         return self._ref(row)
 
     def update(self, ref: MessageRef, text: str) -> bool:
+        """Change a message's text. The bot's text is converted as post()
+        converts it. A message of the owner's (the bot leaves a pasted
+        sign-in address's code out of it) keeps his words as typed, as the
+        host keeps them, and a text the row holds already writes nothing,
+        so the row is not marked edited."""
         ref = self._canon_ref(ref)
+        row = self.store.message(ref.channel, ref.id)
+        if row is None:
+            return False
+        if row["author"] == OWNER:
+            if row["text"] == _owner_text.keep(text or ""):
+                return True
+            return self.store.change_message(ref.channel, ref.id, "update",
+                                             text=text or "") is not None
         return self.store.change_message(ref.channel, ref.id, "update",
                                          text=self._out(text)) is not None
 
@@ -5477,7 +5490,11 @@ class WebFrontend(ChatFrontend):
                 if row is None:
                     raise
         fields: dict[str, Any] = {}
-        if row["text"] != text:
+        # The owner's row holds his words as the host keeps them
+        # (owner_text.keep): the primary's echo of the same message, typed
+        # text and all, is the same row, not an edit.
+        kept = _owner_text.keep(text) if row["author"] == OWNER else text
+        if row["text"] != kept:
             fields["text"] = text
         if set_kind and row["kind"] != kind:
             fields["kind"] = kind

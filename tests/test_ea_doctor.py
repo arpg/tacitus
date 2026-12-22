@@ -625,6 +625,51 @@ def test_every_run_of_the_host_prints_the_pdf_row_and_ci_skips_it():
     assert outside == []
 
 
+def test_a_plugin_whose_secrets_went_on_sudos_line_is_told_to_rotate_them(tmp_path):
+    """Runs before the runner kept a plugin's secrets off the command line
+    put them on sudo's, which the system's sudo log keeps. The doctor
+    names each plugin that ran then (a run log dated before the runner's
+    mark) and still has the same .env.secrets, from names and times only,
+    and the line goes once the file is newer than that run."""
+    import importlib.util
+    import time
+    spec = importlib.util.spec_from_file_location("ea_doctor_rotation", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ea, priv = tmp_path / "ea", tmp_path / "private"
+    now = time.time()
+    day = 86400
+
+    def plugin(name, *, secrets_at, runs, mark_at=None):
+        d = ea / "plugins" / name
+        d.mkdir(parents=True)
+        if secrets_at is not None:
+            (d / ".env.secrets").write_text("MADE_UP_TOKEN=made-up\n")
+            os.utime(d / ".env.secrets", (secrets_at, secrets_at))
+        logs = priv / "logs" / "plugins" / name
+        logs.mkdir(parents=True)
+        for at in runs:
+            f = logs / time.strftime("%Y-%m-%d.log", time.localtime(at))
+            f.write_text("[t] Starting plugin run\n")
+            os.utime(f, (at, at))
+        if mark_at is not None:
+            (logs / mod.SECRETS_OFF_ARGV_MARK).write_text("")
+            os.utime(logs / mod.SECRETS_OFF_ARGV_MARK, (mark_at, mark_at))
+
+    plugin("old-runs", secrets_at=now - 30 * day, runs=[now - 10 * day, now - day], mark_at=now - day)
+    plugin("never-switched", secrets_at=now - 30 * day, runs=[now - 10 * day])
+    plugin("rotated", secrets_at=now - 2 * day, runs=[now - 10 * day, now - 5 * day], mark_at=now - day)
+    plugin("new-only", secrets_at=now - 30 * day, runs=[now - 2 * day], mark_at=now - 3 * day)
+    plugin("no-secrets", secrets_at=None, runs=[now - 10 * day], mark_at=now - day)
+    mod.RESULTS.clear()
+    mod.check_plugin_secret_rotation(ea, priv)
+    named = {r["name"]: r for r in mod.RESULTS}
+    assert set(named) == {"plugin old-runs: rotate its secrets",
+                          "plugin never-switched: rotate its secrets"}, named
+    row = named["plugin old-runs: rotate its secrets"]
+    assert row["status"] == "WARN" and "sudo" in row["detail"] and "made-up" not in json.dumps(row)
+
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))

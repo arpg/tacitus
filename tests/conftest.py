@@ -33,17 +33,47 @@ for _name in [n for n in os.environ if n.startswith("GIT_")]:
 os.environ["EA_GRAPH_GATE_MARKER"] = os.path.join(tempfile.tempdir, "ea-test-no-graph-gate")
 # The owner's own Outlook sign-in also reads root's marker at its fixed
 # path, which no environment variable moves (graph_gate_client.installed,
-# outlook_signin.gate_installed). Its module attribute points at the same
-# missing path, set once here on the module every `import
-# graph_gate_client` then finds, so no test sees that marker either.
+# outlook_signin.gate_installed). As graph_gate_client loads, under either
+# name, its module attribute is pointed at the same missing path, so no
+# test sees that marker either. The hook imports nothing itself: a lane
+# without `requests` (which the module needs) collects as before.
+import importlib.abc as _importlib_abc
 import sys as _sys
-_preprocessor = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "preprocessor")
-_sys.path.insert(0, _preprocessor)
-try:
-    import graph_gate_client as _gate_client
-finally:
-    _sys.path.remove(_preprocessor)
-_gate_client.ROOT_MARKER = os.environ["EA_GRAPH_GATE_MARKER"]
+
+_NO_GATE = os.environ["EA_GRAPH_GATE_MARKER"]
+
+
+class _NoRootGateLoader(_importlib_abc.Loader):
+    """graph_gate_client's own loader, then ROOT_MARKER at _NO_GATE."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def create_module(self, spec):
+        return self.inner.create_module(spec)
+
+    def exec_module(self, module):
+        self.inner.exec_module(module)
+        module.ROOT_MARKER = _NO_GATE
+
+
+class _NoRootGate(_importlib_abc.MetaPathFinder):
+    NAMES = ("graph_gate_client", "preprocessor.graph_gate_client")
+
+    def find_spec(self, name, path=None, target=None):
+        if name not in self.NAMES:
+            return None
+        for finder in _sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(name, path, target)
+            if spec is not None and spec.loader is not None:
+                spec.loader = _NoRootGateLoader(spec.loader)
+                return spec
+        return None
+
+
+_sys.meta_path.insert(0, _NoRootGate())
 
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in

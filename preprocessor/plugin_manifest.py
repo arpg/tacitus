@@ -142,6 +142,27 @@ def _int(value, default: int, lo: int = 1, hi: int = 86400) -> int:
         return default
 
 
+def _secret_names(raw, errors: list, where: str = "secrets") -> list[str]:
+    """The declared secret names: each must match SECRET_RE and be a name a
+    plugin's secrets may set at all (plugin_env.allowed), so no declaration
+    of a loader, shell, proxy, interpreter, Claude or EA_* name is accepted."""
+    # Imported here, so a process that never reads a declaration (the
+    # Graph gate loads this module) does not load it.
+    try:
+        import plugin_env as _plugin_env
+    except ImportError:  # imported as preprocessor.plugin_manifest
+        from preprocessor import plugin_env as _plugin_env  # type: ignore
+    names = _strs(raw)
+    for name in names:
+        if not SECRET_RE.match(name):
+            errors.append(f"{where}: bad name {name!r}")
+        elif not _plugin_env.allowed(name):
+            errors.append(f"{where}: {name!r} is a name a plugin's secrets never set (it steers "
+                          "the loader, a shell, a proxy, an interpreter, the Claude CLI or Tacitus "
+                          "itself; docs/plugins.md)")
+    return names
+
+
 # ── v1 ────────────────────────────────────────────────────────────────
 
 def _normalize_v1(raw: dict, dir_name: str, errors: list) -> dict:
@@ -166,6 +187,9 @@ def _normalize_v1(raw: dict, dir_name: str, errors: list) -> dict:
     caps = _empty_capabilities()
     caps["schedules"] = schedules
     caps["chat"] = chat
+    # A v1 manifest may name its secrets too (top-level "secrets"); once the
+    # owner adopts it, its runs load only those (plugin_env.mode).
+    caps["secrets"] = _secret_names(raw.get("secrets"), errors)
     if chat:
         caps["tools"] = ["Bash(python3 {plugin_dir}/*.py *)"]
     return {"manifest_version": 1, "name": name, "version": str(raw.get("version") or ""),
@@ -598,11 +622,7 @@ def _normalize_v2(raw: dict, dir_name: str, errors: list) -> dict:
     caps["ledger_types"] = _norm_ledger_types(caps_raw.get("ledger_types"), errors)
     caps["case_kinds"] = _norm_case_kinds(caps_raw.get("case_kinds"), errors)
     caps["network"] = _norm_network(caps_raw.get("network"), errors)
-    secrets = _strs(caps_raw.get("secrets"))
-    for s in secrets:
-        if not SECRET_RE.match(s):
-            errors.append(f"capabilities.secrets: bad name {s!r}")
-    caps["secrets"] = secrets
+    caps["secrets"] = _secret_names(caps_raw.get("secrets"), errors, "capabilities.secrets")
     caps["owner_hooks"] = _norm_owner_hooks(caps_raw.get("owner_hooks"), zone, errors)
     cp = str(caps_raw.get("claude_plugin") or "")
     caps["claude_plugin"] = _check_relpath(cp, "capabilities.claude_plugin", errors) if cp else ""

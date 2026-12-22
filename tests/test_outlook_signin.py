@@ -288,6 +288,23 @@ def test_the_same_address_twice_is_refused_the_second_time_and_leaves_the_card(m
     assert len(ms["fake"].token_posts()) == 1
 
 
+def test_a_claim_whose_mark_cannot_be_written_leaves_no_flow_on_disk(ms, monkeypatch):
+    """The claimed record (its flow and verifier) gives way to a mark; when
+    the mark cannot be written, the file goes, and the paste goes on with
+    what it read."""
+    out = _tap()
+    landed = ms["fake"].authorize(_link(out["text"]))
+    real = owner_trust.write_owner_file
+
+    def failing(path, data, **kw):
+        if str(path).endswith(".used"):
+            raise OSError("made-up full disk")
+        return real(path, data, **kw)
+    monkeypatch.setattr(owner_trust, "write_owner_file", failing)
+    assert O.finish(landed)["status"] == "ok"
+    assert not list(ms["dir"].glob(out["state"] + ".*"))
+
+
 def test_two_pastes_at_once_trade_the_code_once(ms):
     """The claim is a rename of the link's record: of pastes that race,
     one wins the link and every other finds it gone, whatever the timing."""

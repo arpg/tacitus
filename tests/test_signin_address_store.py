@@ -100,5 +100,101 @@ def test_without_a_host_filter_botcore_keeps_every_word():
     assert CODE not in owner_text.keep(ADDRESS)
 
 
+ENCODED = [ADDRESS.replace("?", "&#63;"), ADDRESS.replace("&", "&amp;"),
+           ADDRESS.replace("localhost", "&#108;ocalhost").replace("?", "&#x3f;")]
+
+
+@pytest.mark.parametrize("pasted", ENCODED)
+def test_an_address_written_with_html_entities_is_left_out_as_the_sign_in_reads_it(web, pasted):
+    """The sign-ins read a pasted address with its HTML entities decoded
+    (queries), so `redact` reads it the same way: what a sign-in would
+    trade is what the store and every reader leave out."""
+    assert A.queries(pasted) and A.queries(pasted)[0]["code"] == CODE
+    assert CODE not in A.redact(f"see {pasted}") and A.LEFT_OUT in A.redact(pasted)
+    row, _dispatch = web.web_message("main", f"here: {pasted}", None)
+    assert CODE not in _everything(web)
+    # Text with no sign-in address keeps its entities as written.
+    assert A.redact("a &amp; b at localhost:3000?tab=2") == "a &amp; b at localhost:3000?tab=2"
+
+
+class _Boom(Exception):
+    pass
+
+
+def _failing(_text):
+    raise _Boom("made-up failure")
+
+
+def test_a_failing_filter_keeps_a_placeholder_and_the_message_still_goes(web, caplog):
+    """A filter that raises keeps none of the text: the row holds the
+    placeholder, the log names the error's kind and never the text, and
+    the bot still gets the message as typed."""
+    got = []
+    web.registry.event("message")(got.append)
+    before = owner_text._filter[:]
+    owner_text.use(_failing)
+    try:
+        with caplog.at_level("ERROR"):
+            row, dispatch = web.web_message("main", f"here: {ADDRESS}", None)
+    finally:
+        owner_text._filter[:] = before
+    assert web.store.message("main", row["id"])["text"] == owner_text.PLACEHOLDER
+    assert "_Boom" in caplog.text and CODE not in caplog.text and CODE not in _everything(web)
+    dispatch()
+    assert got and CODE in got[-1].text
+
+
+def test_in_shadow_mode_a_failing_filter_hands_the_message_on_once(web):
+    """Shadow mode hands the owner's words to the primary before they are
+    stored; a filter that raises does not fail the request, so the browser
+    does not send the message again."""
+    handed = []
+
+    def inbound(ev):
+        handed.append(ev.text)
+        return MessageRef("main", "1700000000.000200", "1700000000.000200")
+    web.inbound = inbound
+    before = owner_text._filter[:]
+    owner_text.use(_failing)
+    try:
+        row, dispatch = web.web_message("main", f"here: {ADDRESS}", None)
+    finally:
+        owner_text._filter[:] = before
+        web.inbound = None
+    assert len(handed) == 1 and dispatch is None
+    assert web.store.message("main", "1700000000.000200")["text"] == owner_text.PLACEHOLDER
+
+
+def test_the_primarys_echo_of_a_pasted_address_is_not_an_edit(web):
+    """In shadow mode the primary's echo carries the owner's words as typed;
+    the row holds them with the code left out, and the echo is the same
+    message, so it writes nothing and the row is not marked edited."""
+    ref = MessageRef("C-main", "1700000000.000300", "1700000000.000300")
+    first = web.mirror_post(ref, f"here: {ADDRESS}", OWNER)
+    seq = web.store.events_since(0, limit=5000)[-1][0]
+    again = web.mirror_post(ref, f"here: {ADDRESS}", OWNER)
+    web.mirror_update(ref, f"here: {ADDRESS}")
+    row = web.store.message("C-main", ref.id)
+    assert row["updated_at"] == row["posted_at"] == first["posted_at"] and again["text"] == row["text"]
+    assert not [e for e in web.store.events_since(seq, limit=5000) if e[1] == "update"]
+
+
+def test_the_bots_rewrite_of_a_pasted_address_leaves_the_owners_row_alone(web):
+    """The bot's rewrite after it answered (the sign-in handler's update)
+    finds the row holding that text already: nothing is written, the row is
+    not marked edited, and the owner's words get none of the bot's own
+    Markdown conversion (#908)."""
+    typed = f"see *this* {ADDRESS}"
+    row, _dispatch = web.web_message("main", typed, None)
+    ref = MessageRef("main", row["id"], row["thread_key"])
+    assert web.update(ref, A.redact(typed)) is True
+    stored = web.store.message("main", row["id"])
+    assert stored["text"] == A.redact(typed) and "**this**" not in stored["text"]
+    assert stored["updated_at"] == stored["posted_at"]
+    assert web.update(ref, "see *this* and more") is True
+    assert web.store.message("main", row["id"])["text"] == "see *this* and more"
+    assert web.update(MessageRef("main", "w-none", "w-none"), "x") is False
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

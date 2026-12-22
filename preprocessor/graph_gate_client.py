@@ -83,8 +83,17 @@ def on() -> bool:
 
 def installed() -> bool:
     """True when root installed the gate on this machine: its marker at the
-    fixed path (ROOT_MARKER), whatever EA_GRAPH_GATE_MARKER says."""
-    return os.path.exists(ROOT_MARKER)
+    fixed path (ROOT_MARKER), whatever EA_GRAPH_GATE_MARKER says. Only a
+    marker that is not there reads as no gate; one this process cannot
+    look at (a permission error, a path that is not a folder) reads as
+    installed, so the owner's own sign-in refuses rather than guesses."""
+    try:
+        os.stat(ROOT_MARKER)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 @contextlib.contextmanager

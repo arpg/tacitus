@@ -49,7 +49,7 @@
 # never prints a value.
 #
 # A plugin's own secrets never pass through here: run-plugin.sh names the
-# plugin's .env.secrets to scripts/env-file-exec.py, which the resident
+# plugin's .env.secrets to preprocessor/plugin_env.py, which the resident
 # runs and which parses the same line format (tests/test_owner_boundary.py
 # holds the two parsers to the same answers).
 set -uo pipefail

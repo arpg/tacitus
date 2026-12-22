@@ -583,7 +583,14 @@ def _take(state: str, mark: str) -> dict | None:
     except (FileNotFoundError, _owner_trust.OwnerTrustError):
         return None
     rec = _read_json(d / f"{state}.{mark}")
-    _owner_trust.write_owner_file(d / f"{state}.{mark}", json.dumps({"state": state, mark: time.time()}))
+    try:
+        _owner_trust.write_owner_file(d / f"{state}.{mark}", json.dumps({"state": state, mark: time.time()}))
+    except (OSError, _owner_trust.OwnerTrustError):
+        # No flow or verifier stays on disk: the mark goes with it.
+        try:
+            (d / f"{state}.{mark}").unlink()
+        except OSError:
+            pass
     if not rec or rec.get("state") != state or not (isinstance(rec.get("flow"), dict)
                                                     or rec.get("gate") is True):
         return {}
