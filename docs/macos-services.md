@@ -1,15 +1,15 @@
 # macOS: the EA's services under launchd
 
-*Written 2026-10-16 during a macOS `/setup`.
-Companion to [macos-claude-binary.md](macos-claude-binary.md).*
+*Written 2026-10-16 during a macOS `/setup`.* *Companion
+document: [macos-claude-binary.md](macos-claude-binary.md).*
 
 ## Why this exists
 
 The `assistant` and `collaborator` modes run two long-lived services as the **owner** (not
-ea-bot): the chat bot and the mail mediator. On Linux they are systemd units,
-hardened by `deploy/harden-permissions.sh` (SETUP.md "Hardening"). Neither
-systemd nor that script exists on macOS, so they are ported to launchd here.
-The port keeps the hardened behaviour, not the mechanism:
+ea-bot): the chat bot and the mail mediator. On Linux, these services run as systemd
+units. The script `deploy/harden-permissions.sh` hardens them (SETUP.md "Hardening").
+Neither systemd nor that script exists on macOS. So the services are ported to launchd
+here. The port keeps the hardened behaviour, not the mechanism:
 
 | Guarantee (Linux, after 9b) | macOS |
 |---|---|
@@ -23,12 +23,14 @@ The port keeps the hardened behaviour, not the mechanism:
 
 ## What is installed
 
-`sudo bash deploy/macos/install-services.sh` (after the chat platform is
-configured; see "Order" below). Re-runnable. `--status` reports, `--remove`
-undoes (it leaves `/opt/ea-system` and `~/.ea-private`). Run it from the
-owner's checkout (`~/ea-system`), never from `/opt/ea-system`: the script
-takes the repository from its own location, and the deployed copy has no
-`.git` and no venv. It refuses to run from there.
+Run `sudo bash deploy/macos/install-services.sh` after the chat platform is
+configured (see "Order" below). The script is re-runnable. `--status`
+reports the current state. `--remove` undoes the install, but it leaves
+`/opt/ea-system` and `~/.ea-private` in place. Run the script from the
+owner's checkout (`~/ea-system`), never from `/opt/ea-system`. The script
+determines the repository from its own location. The deployed copy has no
+`.git` directory and no venv. The script refuses to run from
+`/opt/ea-system`.
 
 | Path | Owner, mode | Role |
 |---|---|---|
@@ -45,40 +47,44 @@ takes the repository from its own location, and the deployed copy has no
 | `/etc/sudoers.d/ea-services` | root 440 | owner may run `launchctl kickstart -k` for these two labels only, and `ea-pdf-read` as the owner |
 | `/Library/LaunchDaemons/org.ea-system.tacitus-update.plist` | root:wheel 644 | with an update channel on: runs `/opt/ea-system/scripts/update.py run --jitter 900` as the owner every hour; output in `~/.ea-private/logs/update.log` ([updates.md](updates.md)) |
 
-The labels start with `org.ea-system` on a new install. An install that
-was deployed under the legacy prefix keeps its labels: the installers and
-`preprocessor/launchd_labels.py` use whichever plist is installed. Read
-`org.ea-system` in the commands below as that prefix.
+On a new install, the labels start with `org.ea-system`. An install that
+was deployed under the legacy prefix keeps its original labels. The
+installers and `preprocessor/launchd_labels.py` use whichever plist is
+already installed. In the commands below, read `org.ea-system` as the
+prefix that applies to your install.
 
-Both plists set `KeepAlive` (restart on exit; throttled to 10 s for the bot,
-5 s for the mediator) and `RunAtLoad` (start at boot, no login needed).
+Both plists set `KeepAlive`, which restarts the service on exit. The restart
+is throttled to 10 s for the bot and 5 s for the mediator. Both plists also
+set `RunAtLoad`, which starts the service at boot without requiring a login.
 
-The launcher refuses to start a service (exit 78, logged) if an env file, or
-the directory it is in, is not owned by the owner or is group- or
-world-writable, or is a symlink. It reads `KEY=VALUE` lines only and never
-evaluates them as shell. For the mediator it then runs
-`/usr/bin/sandbox-exec -f /usr/local/libexec/ea-mail-mediator.sb`, and it
-refuses to start the mediator when that profile is missing, or it or
-`/usr/local/libexec` is not root's alone. It exports only the keys a service takes from the env
-files and names any other on stderr.
+The launcher refuses to start a service if an env file, or the directory it is in, is not owned
+by the owner, is group-writable or world-writable, or is a symlink. The launcher logs the
+refusal and exits with code 78. The launcher reads `KEY=VALUE` lines only. It never evaluates
+them as shell commands. For the mediator, the launcher then runs
+`/usr/bin/sandbox-exec -f /usr/local/libexec/ea-mail-mediator.sb`. The launcher refuses to
+start the mediator when that profile is missing, or when the profile or `/usr/local/libexec` is
+not owned solely by root. The launcher exports only the keys that a service takes from the env
+files. It prints any other key to stderr.
 
-**The mediator's sandbox.** The Linux unit's sandbox in macOS's terms
-(docs/security-model.md, "The mediator's sandbox"). macOS starts no setuid
-program from inside a sandbox, so `sudo` (the resident-side file copies run
-through `sudo -u ea-bot`) is the one program the profile starts outside
-itself. A sandboxed process also cannot apply a sandbox of its own, so the
-PDF reader's child, which applies a stricter one, is started from inside
-through `sudo -n -u <you> /usr/local/libexec/ea-pdf-read`, a root-owned
-wrapper that takes a page count and nothing else and runs the child under
+**The mediator's sandbox.** This is the macOS equivalent of the Linux
+unit's sandbox (see docs/security-model.md, "The mediator's sandbox"). macOS does
+not start any setuid program from inside a sandbox. Because of this, `sudo`
+(the resident-side file copies run through `sudo -u ea-bot`) is the one
+program the profile starts outside the sandbox. A sandboxed process also
+cannot apply a sandbox of its own. The PDF reader's child process applies a
+stricter sandbox. It is started from inside the mediator's sandbox through
+`sudo -n -u <you> /usr/local/libexec/ea-pdf-read`. This is a root-owned
+wrapper. It takes a page count and nothing else. It runs the child under
 the PDF reader's profile.
 
 ## Order
 
-The one root step, `sudo bash deploy/apply-host.sh` from the checkout,
-runs these in this order, each only when its check finds it missing, with
-the values its one screen confirmed (`deploy/apply-host-macos.sh`; the
-overlay, ea-bot's token login and the `tailscale serve` line sit between
-steps 1 and 3, and the cron lines come last). Each also runs alone:
+The single root step, `sudo bash deploy/apply-host.sh` from the checkout,
+runs these steps in this order. Each step runs only when its check finds
+it missing. Each step uses the values its one screen confirmed. See
+`deploy/apply-host-macos.sh`. The overlay, ea-bot's token login, and the
+`tailscale serve` line sit between steps 1 and 3. The cron lines come
+last. Each step also runs alone:
 
 1. `sudo bash scripts/install/setup-ea-user-macos.sh` (the service account and its own
    Claude Code).
@@ -106,23 +112,26 @@ steps 1 and 3, and the cron lines come last). Each also runs alone:
 
 ## Deploys
 
-`.githooks/post-commit` (active once `git config core.hooksPath .githooks`),
-on a commit to `main` in the main checkout, hands off on macOS to
-`deploy/macos/deploy.sh`. That script can also be run by hand, as the owner:
+`.githooks/post-commit` becomes active after you run
+`git config core.hooksPath .githooks`. When a commit lands on `main` in the
+main checkout, this hook calls `deploy/macos/deploy.sh` on macOS. You can
+also run that script by hand, as the owner:
 
 1. fetches HEAD into ea-bot's clone (`/Users/ea-bot/ea-system`), after
-   checking that directory is real, owner-owned and not writable by others;
+   checking that the directory exists, is owned by the owner, and is not
+   writable by others;
 2. mirrors HEAD into `/opt/ea-system` with `git archive`;
-3. if bot code changed, waits up to 1200 s for in-flight turns
-   (`~/.ea-private/bot-inflight.json`), then `sudo -n launchctl kickstart -k`;
+3. if bot code changed, waits up to 1200 s for in-flight turns (tracked in
+   `~/.ea-private/bot-inflight.json`), then runs
+   `sudo -n launchctl kickstart -k`;
 4. if mediation code changed, restarts the mediator the same way.
 
-Commits on another branch (such as an install branch) do not deploy.
-Run `bash deploy/macos/deploy.sh` to deploy them.
+Commits on another branch (such as an install branch) do not trigger
+a deploy. Run `bash deploy/macos/deploy.sh` to deploy them.
 
 ## Python environments
 
-Three interpreters are in play, and each must have `requirements.txt`:
+Three interpreters are in use. Each one must have a `requirements.txt`:
 
 | Who | Interpreter | Made by |
 |---|---|---|
@@ -130,7 +139,7 @@ Three interpreters are in play, and each must have `requirements.txt`:
 | ea-bot's Claude and its tool calls | `/Users/ea-bot/ea-system/.venv` (the bot puts it first on PATH when it holds every package of `requirements.txt`) | the owner, in the deployed clone, which the owner owns |
 | cron (`/opt/ea-system/run-agent.sh` and bare `python3` lines) | the owner's venv, through a `PATH=` line at the top of the crontab | `scripts/install/setup.sh` / SETUP.md "The venv on the cron PATH" |
 
-`/opt/ea-system/.venv` never exists: every deploy mirrors git, and the venv is
+`/opt/ea-system/.venv` never exists. Every deploy mirrors git, and the venv is
 not in git.
 
 ## Troubleshooting
@@ -191,11 +200,12 @@ System Settings > General > Login Items & Extensions lists them under
 
 With FileVault on, after an unplanned reboot (power loss, crash) the Mac
 waits at the FileVault password screen and **nothing runs**: no
-LaunchDaemon and no cron. That is FileVault working; keep it on, since
-this machine holds the mail tokens.
+LaunchDaemon and no cron. This is FileVault working as intended. Keep
+FileVault on, since this machine holds the mail tokens.
 
-- Planned restarts (macOS updates): `sudo fdesetup authrestart` unlocks once
-  and comes back unattended.
+- For planned restarts, such as macOS updates, run
+  `sudo fdesetup authrestart`. This command stores the unlock credential for
+  one restart, so the Mac comes back without needing a password.
 - Once the Mac is unlocked, the LaunchDaemons start the mediator and the
-  chat bot, and the bot serves the web chat again. The `tailscale serve`
-  route is Tailscale's own setting and survives the restart.
+  chat bot. The bot then serves the web chat again. The `tailscale serve`
+  route is a Tailscale setting and is not affected by the restart.

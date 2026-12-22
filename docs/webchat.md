@@ -123,6 +123,10 @@ proxy's address).
 
 ## Identity and auth
 
+docs/security-model.md, "Web chat", has the design and its Figure 4,
+the sign-in decision as a picture; docs/security-owner-steps.md, step
+3, has the switch to the private socket.
+
 One owner, one bot. Standalone, `owner_id = "owner"` and
 `bot_user_id = "bot"`. A request is the owner when either holds:
 
@@ -647,6 +651,41 @@ right now. It is green while it is, yellow when something is degraded or
 will fix itself, red when something needs the owner, and never a debug
 surface: plain words first, the technical detail only when the owner
 opens it. It replaces the alerts that told of a state in Ask Tacitus.
+
+```mermaid
+flowchart LR
+    subgraph ownerrec["Owner records, read through the owner checks"]
+        sentinel["The sentinel's results, every 10 minutes"]
+        audit["The boundary audit's state, daily"]
+        upd["The updater's status"]
+        runs["The record of scheduled runs"]
+        pdfrec["The PDF reads' level"]
+        notices["Notices: the outbound review, the persistence watch,<br/>the preference digest, the sealed-mail tripwire"]
+    end
+    subgraph resrec["From the resident's space: fixed words only"]
+        breakers["Circuit breakers"]
+        profile["user-profile.json"]
+    end
+    own["The bot's own readings: the Tailscale sign-in,<br/>the relay client, the plugins, the local model"]
+    tick["A tick every 30 seconds:<br/>the conditions now, each warn or problem"]
+    ownerrec --> tick
+    resrec --> tick
+    own --> tick
+    tick --> grace{"Past its grace, where it has one?<br/>the local model: as long as its loads last here, 10 to 20 minutes"}
+    grace -->|yes| light["The light: green, yellow for warn, red for problem;<br/>a push for the conditions that push"]
+    grace -->|"not yet"| quiet["Not shown yet"]
+    light --> app["The web app's top bar;<br/>the plain words, what to do, the detail on a tap"]
+    notices -.->|"stay until you mark each one read"| light
+```
+
+*Figure 1. Where the status light's conditions come from and what
+raises it. The bot reads what the system already records, every 30
+seconds, with no probe of its own. An owner record counts only after
+the owner checks; what comes from the resident's space adds a condition
+in fixed words, never its text. A condition with a grace, such as the
+local model's reload, waits that long before it shows. A security notice
+stays on the light until you read it. The table below lists every
+condition, its source and its level.*
 
 **The bot's side** (`preprocessor/status_light.py`, the bot's
 `WebFrontend.light`). A tick every 30 seconds (`LIGHT_TICK_S`) reads the
