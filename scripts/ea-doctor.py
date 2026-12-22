@@ -2149,7 +2149,8 @@ def check_plugin_secret_rotation(ea_dir: Path, private: Path | None = None) -> N
     never the file, never a system log."""
     import time as _time
     plugins = ea_dir / "plugins"
-    logs = (private or _private_dir()) / "logs" / "plugins"
+    # The owner-private run logs run-plugin.sh writes (never the shared folder).
+    logs = (private or _private_dir()).joinpath("logs", "plugins")
     try:
         dirs = sorted(p for p in plugins.iterdir() if p.is_dir() and not p.is_symlink())
     except OSError:
