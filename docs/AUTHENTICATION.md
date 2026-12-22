@@ -151,6 +151,14 @@ GRAPH_AUTH_METHOD=interactive      # or device_code over SSH, with no display
 python3 preprocessor/graph_client.py
 ```
 
+**Renewing from the chat.** `connect Outlook` signs in through the
+authorization-code flow on the `http://localhost` redirect above. A
+registration made for `device_code` alone may lack that redirect: with
+`GRAPH_AUTH_METHOD=device_code` the sign-in link's card says so, and when
+Microsoft answers AADSTS50011 the chat says the registration cannot sign
+in from the chat. Add the redirect, or sign in on the computer with
+`python3 preprocessor/graph_client.py`.
+
 **Scopes:** without `GRAPH_SCOPES` the public-client sign-in requests the
 full `SCOPES` list in `graph_client.py` (mail, calendar, mailbox settings,
 tasks, people), and every one of them must be granted on the app, or the
