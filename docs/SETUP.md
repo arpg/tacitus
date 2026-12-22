@@ -461,7 +461,7 @@ message out of the inbox) and making labels. Google's scope would also
 allow moving a message to Trash; no Tacitus command does that, and none
 deletes mail. Nothing else changes. The token stays in the owner-private
 auth directory, which the assistant's own user cannot read, and every
-send still waits for your click on Send (docs/SECURITY.md, "Gmail label
+send still waits for your click on Send (docs/security-model.md, "Gmail label
 changes").
 
 Setup asks the question only when the Google client may ask for the
@@ -673,7 +673,7 @@ phone you add it to the Home Screen, where it runs as an app (a PWA). A
 phone off the tailnet can pair through a relay that sees only ciphertext
 ([docs/webchat-relay.md](webchat-relay.md)). The contract and the API
 are in [docs/webchat.md](webchat.md), the security rules in
-docs/SECURITY.md "Web chat". The table in
+docs/security-model.md "Web chat". The table in
 [INSTALL.md](INSTALL.md#choosing-a-chat-platform) compares it with
 Slack.
 
@@ -949,7 +949,7 @@ hardened install; the template is in `config/`.
 
 The EA runs its Claude subprocesses as a dedicated `ea-bot` Unix user
 that can read the code and the config but cannot change them. This is
-Layer 1 of the security model (`docs/SECURITY.md`), the mechanism that
+Layer 1 of the security model (`docs/security-model.md`), the mechanism that
 keeps a prompt-injected EA from tampering with the bot, and it is
 mandatory on every host: the bot and `run-agent.sh` refuse to start
 without the user, and there is no opt-out variable.
@@ -1185,7 +1185,7 @@ the steps to turn it on for an existing install:
 
 ## Cron schedule
 
-The cron jobs are owner processes (`docs/SECURITY.md`, "Owner trust
+The cron jobs are owner processes (`docs/security-model.md`, "Owner trust
 rules"). `scripts/install/setup.sh` prints the entries for the mode and installs them
 when you confirm, or with `--install-cron`; a non-interactive run
 (`EA_NONINTERACTIVE=1`, `--non-interactive`, or no terminal on standard
@@ -1591,7 +1591,7 @@ Revert by removing
 `/etc/systemd/system/*.service.d/harden.conf` and reloading. Afterwards
 run `./scripts/install/setup.sh --profile <name> --install-cron` once more so the cron
 lines run `/opt/ea-system`. The doctor's `hardening:` checks warn until the script
-has run. The full model is `docs/SECURITY.md`.
+has run. The full model is `docs/security-model.md`.
 
 Invariants that hold on every host, and that no install step may weaken:
 ea-bot isolation (no opt-out, no platform-conditional bypass), source
@@ -1898,7 +1898,7 @@ draft file after. `house_style.py show` prints the signature in use.
   Save puts it back once.
 
 The assistant cannot change the signature: it is read only from your
-private folder, and only by the parts that run as you (docs/SECURITY.md,
+private folder, and only by the parts that run as you (docs/security-model.md,
 "Owner trust rules").
 
 ## Optional features

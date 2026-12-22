@@ -175,7 +175,7 @@ The patterns are the web chat's (`botcore/botcore/chat/web_frontend.py`):
   tokens go to the owner-private `~/.ea-private/secrets.env` (0600 in a
   0700 directory) and the push settings to `~/.ea-private/push.json`,
   by the same writer as the terminal; ea-bot never reads either
-  (docs/SECURITY.md, `preprocessor/owner_trust.py`).
+  (docs/security-model.md, `preprocessor/owner_trust.py`).
 - It refuses to run as root or as `ea-bot`, and it writes `~/.ea` as the
   invoking user, so it belongs before the service account, as the
   `user_init.py` phases do. After `setup-ea-user.sh` the config belongs

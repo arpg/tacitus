@@ -1,6 +1,6 @@
 """scripts/install/setup.sh installs a crontab that keeps the owner's jobs off ea-bot space.
 
-The cron jobs are owner processes (docs/SECURITY.md, "Owner trust rules").
+The cron jobs are owner processes (docs/security-model.md, "Owner trust rules").
 The crontab scripts/install/setup.sh writes sends their output to the owner-private log
 directory (~/.ea-private/logs, mode 700), runs them from the deployed tree
 (/opt/ea-system, EA_LIVE_DIR here) when it holds the job scripts and from

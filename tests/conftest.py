@@ -25,7 +25,7 @@ tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 for _name in [n for n in os.environ if n.startswith("GIT_")]:
     del os.environ[_name]
 
-# A machine with the Graph gate installed (docs/SECURITY.md, The Graph gate)
+# A machine with the Graph gate installed (docs/security-model.md, The Graph gate)
 # sends graph_client's requests to the gate, which holds the real sign-in.
 # A test's stub of `requests` is never reached there, so a test would ask
 # the live gate. No test sees the machine's gate: the marker it reads is a

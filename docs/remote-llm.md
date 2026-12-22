@@ -174,7 +174,7 @@ shadow` (and moves `shadow_until` for the latter).
   verb answers `{"need": "no image model"}` and, outside sealed mail,
   saves the picture for the lane to open. The resize or conversion before
   the model call runs in a child as the resident, never in the owner's
-  process (docs/SECURITY.md, "Mail attachments").
+  process (docs/security-model.md, "Mail attachments").
 - **The remote endpoint receives every message.** Nothing gates what goes
   to it.
 - **`keep_from_frontier`** (read under its old name `keep_from_anthropic`

@@ -3,7 +3,7 @@
 
 circuit-breakers.json is in the resident's space, and every write carries
 the entries it read back into that file. These pin the read side of that
-read-modify-write (docs/SECURITY.md, "Owner trust rules"):
+read-modify-write (docs/security-model.md, "Owner trust rules"):
 
   * a symlink or a hard link at the state name is refused on the read, so
     the owner-only file behind it is neither changed nor copied into the

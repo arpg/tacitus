@@ -68,7 +68,7 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import reply_check as _rc
 
-# The bot writes these to the owner-private dir (docs/SECURITY.md).
+# The bot writes these to the owner-private dir (docs/security-model.md).
 LOG = _owner_log("reply-check.jsonl")
 BOT_LOG = _bot_log_path()
 OUTCOMES = ("catch", "no read", "unchanged", "held in code", "failed")

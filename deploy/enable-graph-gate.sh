@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # enable-graph-gate.sh: move the Microsoft sign-in to the Graph gate
-# (docs/SECURITY.md, The Graph gate).
+# (docs/security-model.md, The Graph gate).
 #
 # After this, no process of the owner holds a Microsoft token: not the bot,
 # not a scheduled job, not a coding session at the owner's terminal. Each
@@ -356,7 +356,7 @@ update(){
 }
 
 chat_sign_in(){
-    # $1: on | off. The gate's sign-in from the chat (docs/SECURITY.md,
+    # $1: on | off. The gate's sign-in from the chat (docs/security-model.md,
     # Layer 6, "A sign-in from the chat"): root's setting in gate.env, which
     # no process of the owner can write. Off by default; --update and a
     # repair keep what is set.
@@ -370,7 +370,7 @@ chat_sign_in(){
         say "and the address your browser lands on, pasted into the chat. The gate keeps the token."
         say "What it trades: a program running as $REAL_USER that is set against you could post a sign-in"
         say "link of its own in the chat and use the address you paste to get a Microsoft token of its own."
-        say "The sign-in here (--sign-in) does not depend on that account (docs/SECURITY.md, The Graph gate)."
+        say "The sign-in here (--sign-in) does not depend on that account (docs/security-model.md, The Graph gate)."
         local ans
         read -r -p "Turn on the sign-in from the chat? [y/N] " ans </dev/tty || ans=""
         case "$ans" in y|Y|yes|Yes) ;; *) die "Nothing was changed." ;; esac

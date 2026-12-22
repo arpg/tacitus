@@ -2,11 +2,11 @@
 
   * CLAUDE.md does not tell the EA that ~/.ea/config is read-only: ea-bot
     owns it, and the persistence digest reports each change;
-  * SECURITY.md describes the OAuth token files as the code accepts them:
+  * docs/security-model.md describes the OAuth token files as the code accepts them:
     0600, or 0660 in the owner's own group, which the owner checks accept
     only while that group holds no other user; the owner writes them with
     token_file_mode(), never group write;
-  * SECURITY.md names the scoped file-tool grants and the persistence
+  * docs/security-model.md names the scoped file-tool grants and the persistence
     digest, which exist.
 """
 import re
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLAUDE = (ROOT / "CLAUDE.md").read_text()
-SEC = (ROOT / "docs" / "SECURITY.md").read_text()
+SEC = (ROOT / "docs" / "security-model.md").read_text()
 
 
 def test_claude_md_does_not_call_the_config_read_only():
