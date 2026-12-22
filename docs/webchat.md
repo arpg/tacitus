@@ -920,6 +920,26 @@ not shown: "Budget memo has waited 123 days; 518 items made after it have
 closed." A figure about all items names none: "Small items close in about
 a day; important ones wait about 9 days." No nudge, no cheer.
 
+**Closed without asking** (Settings, Closed without asking;
+`closed_unasked_page.WebSettings`, `/api/settings/closed`, registered
+beside Home's page). One page for what the closure policy's quiet and
+promoted tiers did (docs/ARCHITECTURE.md, the closure hill climb). GET is
+`{"days": 30, "closes": [{"id", "title", "at", "why", "state", "undo"}],
+"more", "signals": [{"signal", "name", "hand", "now", "lines"}], "on"}`:
+every close made without a card in the last 30 days, the ones that still
+stand first, each by the title Today gives it (a kept item by its fixed
+name), with its evidence in plain words; then each kind of evidence with
+the owner's hand (`ask`, `quiet` or `auto`), what it does now and what it
+still needs before it closes without asking. POST makes one change:
+`{"undo": "<row id>"}` is Not done on a close that stands (Home's own
+reopen: the row opens, the signal is vetoed for it, the row is held), and
+`{"signal", "hand"}` is `closure_policy.set_hand`. Both run in the bot's
+process, which is the owner's, and only from the owner's own web chat: a
+copy that reaches the bot through the relay reads the page and shows no
+control. No chat turn and no tool of the assistant's sets a hand: the page
+takes no staged request, and `closure_policy.py hand` refuses a process
+that is not the owner's.
+
 **The deeper briefing** (`preprocessor/home_deeper.py`). Each open
 ledger row has a briefing written ahead of the tap and stored, so an
 opened item shows it at once: what happened, what is at stake, what

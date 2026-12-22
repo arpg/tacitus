@@ -138,6 +138,10 @@ def _cli_reopen(ea: Path):
     return reopen
 
 
+def _by(got: dict) -> dict:
+    return {s["signal"]: s for s in got["signals"]}
+
+
 def _words(got: dict) -> list[str]:
     out = [c[k] for c in got["closes"] for k in ("title", "why", "state")]
     for s in got["signals"]:
@@ -197,15 +201,34 @@ def test_when_the_keep_check_cannot_run_a_mail_item_reads_kept(monkeypatch):
     assert rows[0]["keep_level"] == "local" and "keep_level" not in rows[1]
 
 
-def test_with_nothing_closed_and_no_record_the_page_is_empty_and_the_watched_kind_shows(ea):
+def test_with_nothing_closed_the_page_shows_the_watched_kind_and_the_ones_that_start_quiet(ea):
     _db(ea)
     _policy(ea)
     got = page_mod.WebSettings(_fe()[0]).get()
     assert got["closes"] == []
-    assert [(s["signal"], s["hand"], s["now"]) for s in got["signals"]] == [(SIG, "auto", "Asks you first")]
-    assert got["signals"][0]["lines"] == [
+    by = _by(got)
+    assert (by[SIG]["hand"], by[SIG]["now"]) == ("auto", "Asks you first")
+    assert by[SIG]["lines"] == [
         "Asks you first. You have answered none yet. It needs 10 more Done answers in a row "
         "before it closes without asking."]
+    # the kinds that start out closing without asking are listed, and first
+    quiet = [s["signal"] for s in got["signals"] if s["now"] == "Closes without asking"]
+    assert sorted(quiet) == sorted(cp.SEEDED) and [s["signal"] for s in got["signals"][:len(quiet)]] == quiet
+    assert by["user_archived"]["now"] == "Closes some without asking"
+    assert by["user_archived"]["lines"] == [
+        "On other mail: Asks you first. You have answered none yet. It needs 10 more Done answers in a row "
+        "before it closes without asking.",
+        "After a new message opened the item again: Closes without asking now. You have answered none yet."]
+    assert set(by) == {SIG} | set(cp.SEEDED) | {b for b in cp.SEEDED_RENEWED if cp.in_loop(b)}
+    for text in _words(got):
+        assert not JARGON.search(text), text
+        assert "llm:" not in text and "_" not in text and "Other evidence" not in text, text
+
+
+def test_with_no_policy_yet_only_the_watched_kind_shows(ea):
+    _db(ea)
+    got = page_mod.WebSettings(_fe()[0]).get()
+    assert [(s["signal"], s["now"]) for s in got["signals"]] == [(SIG, "Asks you first")]
 
 
 # ── 2. Not done ───────────────────────────────────────────────────────
@@ -269,14 +292,14 @@ def test_a_hand_set_on_the_page_lands_in_the_owners_file(ea):
     page = page_mod.WebSettings(_fe()[0])
     out = page.save({"signal": SIG, "hand": "quiet"}, who={"credential": "cookie"})
     assert out["saved"] is True and out["said"] == "Saved."
-    s = out["signals"][0]
-    assert (s["signal"], s["hand"], s["now"]) == (SIG, "quiet", "Closes without asking")
+    s = _by(out)[SIG]
+    assert (s["hand"], s["now"]) == ("quiet", "Closes without asking")
     assert s["lines"] == ["Closes without asking now. You have answered none yet."]
     assert json.loads(cp.owner_path().read_text())["hand"][SIG]["to"] == "quiet"
-    s = page.save({"signal": SIG, "hand": "ask"})["signals"][0]
+    s = _by(page.save({"signal": SIG, "hand": "ask"}))[SIG]
     assert (s["hand"], s["now"]) == ("ask", "Asks you first")
     assert s["lines"] == ["Asks you first, because you set it. You have answered none yet."]
-    s = page.save({"signal": SIG, "hand": "auto"})["signals"][0]
+    s = _by(page.save({"signal": SIG, "hand": "auto"}))[SIG]
     assert (s["hand"], s["now"]) == ("auto", "Asks you first")
     assert SIG not in json.loads(cp.owner_path().read_text())["hand"]
 
@@ -300,8 +323,9 @@ def test_each_kind_of_item_says_what_it_still_needs(ea):
         _ev(conn, f"task-AbCdEfGhIjK{i}", "confirm", at + timedelta(minutes=1), signal=SIG, tier=closure.PROPOSAL)
     conn.commit()
     got = page_mod.WebSettings(_fe()[0]).get()
-    by = {s["signal"]: s for s in got["signals"]}
-    assert [s["signal"] for s in got["signals"]] == ["quiet_week", SIG]   # what closes without asking comes first
+    by = _by(got)
+    order = [s["now"] for s in got["signals"]]   # what closes without asking comes first
+    assert order == sorted(order, key=["Closes without asking", "Closes some without asking", "Asks you first"].index)
     assert by["quiet_week"]["now"] == "Closes without asking"
     assert by[SIG]["now"] == "Asks you first"
     assert by[SIG]["lines"][0].startswith("On other mail: Asks you first. You have answered none yet.")
@@ -338,11 +362,12 @@ def test_a_quiet_hand_in_the_residents_copy_is_not_taken(ea):
     _db(ea)
     _policy(ea)
     (ea / "state" / cp.POLICY_FILE).write_text(json.dumps(
-        {"version": 1, "signals": {"quiet_week": {"state": "promoted"}},
+        {"version": 1, "signals": {"calendar_event_match": {"state": "promoted"}},
          "hand": {SIG: {"to": "quiet", "at": "2026-09-01T00:00:00Z"}}}))
     cp.forget()
-    got = page_mod.WebSettings(_fe()[0]).get()
-    assert [(s["signal"], s["hand"], s["now"]) for s in got["signals"]] == [(SIG, "auto", "Asks you first")]
+    by = _by(page_mod.WebSettings(_fe()[0]).get())
+    assert (by[SIG]["hand"], by[SIG]["now"]) == ("auto", "Asks you first")
+    assert "calendar_event_match" not in by
 
 
 def test_the_route_needs_the_owner_and_the_apps_own_origin_and_refuses_a_relayed_save(ea, tmp_path):
@@ -369,7 +394,7 @@ def test_the_route_needs_the_owner_and_the_apps_own_origin_and_refuses_a_relayed
         status, _h, raw = owner(fe, "POST", path, {"signal": "user_stated", "hand": "quiet"})
         assert status == 400 and "no such kind of evidence" in json.loads(raw)["error"]
         status, _h, raw = owner(fe, "POST", path, body)
-        assert status == 200 and json.loads(raw)["signals"][0]["hand"] == "quiet"
+        assert status == 200 and _by(json.loads(raw))[SIG]["hand"] == "quiet"
         assert json.loads(cp.owner_path().read_text())["hand"][SIG]["to"] == "quiet"
     finally:
         fe.stop()

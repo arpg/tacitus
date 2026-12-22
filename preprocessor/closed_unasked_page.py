@@ -218,7 +218,8 @@ def closes(found: list[dict], rows: dict) -> list[dict]:
 
 def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
     """Each kind of evidence the page shows: one the owner set by hand, one
-    with a state in the policy, one he has answered a card of, one that
+    with a state in the policy, one that starts out closing without asking
+    (closure_policy.seeded), one he has answered a card of, one that
     closed something in the list, and the watched ones. The ones that
     close without asking now come first, then the ones with the most
     answers."""
@@ -226,17 +227,25 @@ def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
     bases |= {_cp.base_signal(k) for k, rec in (data.get("signals") or {}).items() if rec.get("state")}
     bases |= {_cp.base_signal(d.signal) for d in ds if d.track in _cp.PROPOSING}
     bases |= {_cp.base_signal(r["signal"]) for r in found}
+    if data:
+        bases |= set(_cp.SEEDED) | set(_cp.SEEDED_RENEWED)
     out = []
     for base in sorted(b for b in bases if _cp.in_loop(b)):
         p = _cp.progress(base, ds, now=now, data=data)
         hand = p["hand"] or AUTO
-        does = {k["key"]: _cp.recorded(k["key"]) for k in p["keys"]}
-        quiet = [k for k in p["keys"] if does[k["key"]] in _cp.AT_ONCE]
-        now_words = ("Closes without asking" if len(quiet) == len(p["keys"])
+        keys = list(p["keys"])
+        again = base + _cp.RENEWED_SUFFIX
+        if base in _cp.SEEDED_RENEWED and again not in {k["key"] for k in keys}:
+            # its reopened items start out closing without asking, before any answer
+            keys.append({"key": again, "decisions": 0, "confirmed": 0, "kept_open": 0,
+                         "needs": _cp.needed([]), "per_week": 0, "weeks": None})
+        does = {k["key"]: _cp.recorded(k["key"]) for k in keys}
+        quiet = [k for k in keys if does[k["key"]] in _cp.AT_ONCE]
+        now_words = ("Closes without asking" if len(quiet) == len(keys)
                      else "Closes some without asking" if quiet else "Asks you first")
         out.append({"signal": base, "name": name(base), "hand": hand, "now": now_words,
-                    "lines": [_key_line(k, p["hand"], does[k["key"]], len(p["keys"]) == 1) for k in p["keys"]],
-                    "_rank": (0 if quiet else 1, -sum(k["decisions"] for k in p["keys"]))})
+                    "lines": [_key_line(k, p["hand"], does[k["key"]], len(keys) == 1) for k in keys],
+                    "_rank": (0 if quiet else 1, -sum(k["decisions"] for k in keys))})
     out.sort(key=lambda s: (s["_rank"], s["name"]))
     return [{k: v for k, v in s.items() if k != "_rank"} for s in out]
 

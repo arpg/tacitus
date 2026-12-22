@@ -126,7 +126,11 @@ seconds later). With `transcripts` ({"folders": [{"path", "problem"}],
 and POST makes one change (transcripts_change), each body in
 `transcript_posts`. With `tidy` ({"mode", "last"}), GET /api/settings/tidy
 answers the scratch-file tidy's switch and POST {"mode"} sets it, each body
-in `tidy_posts`; POST /api/home/here
+in `tidy_posts`. With `unasked` ({"closes": [{"id", "title", "at", "why",
+"state", "undo"}], "signals": [{"signal", "name", "hand", "now", "lines"}]}),
+GET /api/settings/closed answers the Closed without asking page and POST
+makes one change (unasked_change: {"undo": id} or {"signal", "hand"}), each
+body in `unasked_posts`; POST /api/home/here
 (the tile's "Where am I?") records each body in `heres`. POST
 /api/home/commute (the commute card's prepare, start and Not today)
 records each body in `commute_posts` and answers `commute_delay` seconds
@@ -481,7 +485,7 @@ class Stub:
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
                  cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None,
-                 tidy: dict | None = None):
+                 tidy: dict | None = None, unasked: dict | None = None):
         self.cond = threading.Condition()
         # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
         # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
@@ -591,6 +595,11 @@ class Stub:
         self.tidy_posts: list[dict] = []
         if tidy is not None:
             self.settings.append("tidy")
+        # Closed without asking (/api/settings/closed): None, a bot without it.
+        self.unasked = json.loads(json.dumps(unasked)) if unasked is not None else None
+        self.unasked_posts: list[dict] = []
+        if unasked is not None:
+            self.settings.append("closed")
         self.push = push
         self.subscriptions = list(subscriptions or [])
         self.routing = json.loads(json.dumps(ROUTING))
@@ -769,6 +778,31 @@ class Stub:
         waiting = ({"waiting": sum(self.waiting(cid).values()) + sum(1 for j in self.elsewhere() if j["waiting"])}
                    if self.channels[cid]["kind"] == "dm" else {})
         return {**self.channels[cid], "last_at": last, **self.counts(cid), **hidden, **waiting}
+
+    def unasked_page(self) -> dict:
+        return {"days": 30, "more": 0, "on": True, **self.unasked}
+
+    def unasked_change(self, body: dict) -> tuple[int, dict]:
+        """One change on the Closed without asking page, as the bot's page
+        answers it: Not done on a close that stands, or a hand on one kind."""
+        c = self.unasked
+        if set(body) == {"undo"}:
+            hit = next((x for x in c["closes"] if x["id"] == body["undo"] and x["undo"]), None)
+            if hit is None:
+                return 400, {"error": "It changed since you opened this page. Nothing was done."}
+            hit.update(undo=False, state="You opened it again")
+            c["closes"].sort(key=lambda x: not x["undo"])
+            return 200, {**self.unasked_page(), "saved": True,
+                         "said": "Not done. Tacitus holds it for a week, or until something changes."}
+        sig = next((x for x in c["signals"] if x["signal"] == body.get("signal")), None)
+        if set(body) == {"signal", "hand"} and sig is not None and body["hand"] in ("ask", "quiet", "auto"):
+            quiet = body["hand"] == "quiet"
+            sig.update(hand=body["hand"], now="Closes without asking" if quiet else "Asks you first",
+                       lines=["Closes without asking now. You agreed with 4 of its last 4." if quiet
+                              else "Asks you first, because you set it. You agreed with 4 of its last 4."
+                              if body["hand"] == "ask" else sig["lines"][0]])
+            return 200, {**self.unasked_page(), "saved": True, "said": "Saved."}
+        return 400, {"error": "Tacitus knows no such kind of evidence to set."}
 
     def transcripts_change(self, body: dict) -> tuple[int, dict]:
         """One change to the watched folders, as transcript_watch.WebSettings
@@ -1918,6 +1952,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.sky)
         if parts == ["settings", "transcripts"] and s.transcripts is not None:
             return self._json(200, {**s.transcripts, "max": 10})
+        if parts == ["settings", "closed"] and s.unasked is not None:
+            return self._json(200, s.unasked_page())
         if parts == ["settings", "tidy"] and s.tidy is not None:
             return self._json(200, s.tidy)
         if parts == ["settings", "passkey"] and "passkey" in s.settings:
@@ -2142,6 +2178,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self._json(400, {"error": f"The sky has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
+        if parts == ["settings", "closed"] and s.unasked is not None:
+            body = json.loads(self._body() or b"{}")
+            s.unasked_posts.append(body)
+            return self._json(*s.unasked_change(body))
         if parts == ["settings", "tidy"] and s.tidy is not None:
             body = json.loads(self._body() or b"{}")
             s.tidy_posts.append(body)
