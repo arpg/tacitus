@@ -23,8 +23,8 @@
 #                    keychain (scripts/install/ea-bot-token.sh)
 #   web-serve        tailscale serve lists the web chat, on a web chat install
 #   services         /opt/ea-system is deployed and the LaunchDaemons are loaded: the
-#                    mediator, and the bot in a chat mode (deploy/macos/install-services.sh,
-#                    the macOS form of the hardening)
+#                    mediator, in its sandbox, and the bot in a chat mode
+#                    (deploy/macos/install-services.sh, the macOS form of the hardening)
 #   trust            a value to trust is new since the services step (owner_trust.py seed)
 #   mediation        mail_mediation.enabled is on and no kill file is set
 #                    (deploy/enable-mail-mediation.sh)
@@ -217,8 +217,11 @@ mac_done(){
       [ -n "$(plan_get port)" ] || return 1
       ts="$(mac_tailscale)" || return 1
       "$ts" serve status 2>/dev/null | grep -qF "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
+    # The mediator's LaunchDaemon names its sandbox (deploy/macos/
+    # mediator-sandbox.sh): one written before the sandbox is written again.
     services)
       { [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ]; } && mac_loaded ea-mail-mediator || return 1
+      grep -q '<string>--sandbox</string>' "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null || return 1
       case "$(plan_get profile)" in
         assistant|collaborator) mac_loaded ea-chat-bot ;;
         *) return 0 ;;

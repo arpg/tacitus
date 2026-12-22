@@ -173,7 +173,9 @@ RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-sh
              "deploy/enable-deck-builder.sh", "deploy/enable-mail-mediation.sh",
              "deploy/enable-codex.sh", "deploy/harden-permissions.sh",
              "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh",
-             "deploy/enable-graph-gate.sh", "deploy/apply-host.sh", "deploy/apply-host-macos.sh"}
+             "deploy/enable-graph-gate.sh", "deploy/apply-host.sh", "deploy/apply-host-macos.sh",
+             # It prints the PDF reader's wrapper, which starts the child with env -i.
+             "deploy/macos/mediator-sandbox.sh"}
 
 
 def _resetting(root) -> set:

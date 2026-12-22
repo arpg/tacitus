@@ -1,0 +1,174 @@
+# mediator-sandbox.sh: the mail mediator's sandbox on macOS.
+# Sourced, not run: deploy/macos/install-services.sh writes what these
+# functions print, root-owned, next to the launcher, and the mediator's
+# LaunchDaemon starts it through the launcher with --sandbox, so
+# /usr/bin/sandbox-exec confines the mediator and every tool it runs.
+#
+#     mediator_sandbox_profile <owner home> <ea-bot home> [<temp dir> <cache dir>]
+#                                     # the mediator's profile (ea-mail-mediator.sb)
+#     pdf_read_wrapper <python> <live tree> <pdf profile>
+#                                     # the PDF reader's door out of it (ea-pdf-read)
+#
+# The Linux unit's sandbox (deploy/mediator-sandbox.sh) in macOS's terms,
+# narrowed further. The mediator runs as the owner and holds the mail
+# tokens, so a fault in it, or in a tool it runs, reaches whatever the owner
+# may reach. The profile lets it write only to:
+#   * the resident's home: the request queue, the token files, and every
+#     root a mediated file may be delivered to;
+#   * /private/tmp (/tmp), an allowed root the resident shares with it;
+#   * the owner-private directory and the mediator's staging root, but not
+#     what an owner process outside the sandbox loads from there as code,
+#     environment, settings or gate state (PRIVATE_READONLY): the services'
+#     env files, the chat settings, the plugin lock and the owner's plugins,
+#     the card and confirmation stores, the web chat's store and keys;
+#   * the owner's own temporary and cache folders (`getconf
+#     DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`);
+#   * /dev (the terminal, /dev/null), which Linux leaves writable too.
+# It reads as before, except the owner's credential stores (HIDDEN): the
+# keychains, ~/.ssh, ~/.gnupg, browser profiles, cloud and developer tool
+# logins, the owner's own Claude login. Nor may it create a launchd job,
+# write a preference, send an Apple Event, reach the keychain's services
+# or start launchctl, osascript, open, defaults or security. Its network
+# stays open, as the Linux unit's: a profile names a remote address only as
+# localhost or any, so the hosts it calls cannot be listed.
+#
+# A sandboxed process may not start a setuid program, so sudo, which the
+# resident-side file copies run through (`sudo -u ea-bot`), is the one
+# program it starts outside the sandbox (`with no-sandbox`); a profile
+# cannot narrow which sudo command that is. sudo runs only what the owner's
+# sudoers rules allow without a password: commands as ea-bot, with ea-bot's
+# own rights, outside this sandbox; the restart of the two services; and,
+# as the owner, the PDF reader's wrapper below. A sandboxed process also may
+# not apply a sandbox of its own, so the PDF reader's child, which applies
+# its own stricter one (no write, no network, reads only the system and
+# Python folders), is started from in here through that wrapper. A later
+# rule wins over an earlier one, so each denial follows the grant it
+# narrows.
+
+# Under the owner-private directory: what owner processes outside the
+# sandbox trust, one a line. "name/" is a folder, "name*" every name it
+# begins; the Linux unit's list (deploy/mediator-sandbox.sh) is the same.
+PRIVATE_READONLY="bot.env
+secrets.env
+chat.json
+routing.json
+calendars.json
+profile.json
+policy.json
+autonomy-tiers.json
+owner-rules.json
+privacy-rules.json
+remote-llm.json
+apply-host-confirmed.json
+button-payloads.json
+draft-confirmations.json
+pending-confirmations.json
+tool-gateway.token
+gate-passkey-origins.json
+plugin*
+webchat*
+release-signing/
+update/"
+# Under the owner's home: credential stores, neither read nor written.
+HIDDEN=".ssh/
+.gnupg/
+.aws/
+.azure/
+.config/gcloud/
+.config/gh/
+.config/op/
+.docker/
+.kube/
+.netrc
+.git-credentials
+.npmrc
+.pypirc
+.claude/
+.claude.json
+Library/Keychains/
+Library/Cookies/
+Library/Safari/
+Library/Mail/
+Library/Messages/
+Library/Containers/
+Library/Group Containers/
+Library/Application Support/Google/
+Library/Application Support/Firefox/
+Library/Application Support/Microsoft Edge/
+Library/Application Support/BraveSoftware/
+Library/Application Support/Arc/
+Library/Application Support/com.apple.TCC/"
+
+_sbpl_quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# _sbpl_paths <base> <list, one a line>: one filter a line for each entry.
+_sbpl_paths() {
+    local base="$1" w
+    printf '%s\n' "$2" | while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        case "$w" in
+            */) printf '    (subpath %s)\n' "$(_sbpl_quote "$base/${w%/}")" ;;
+            *\*) printf '    (prefix %s)\n' "$(_sbpl_quote "$base/${w%\*}")" ;;
+            *) printf '    (literal %s)\n' "$(_sbpl_quote "$base/$w")" ;;
+        esac
+    done
+}
+
+mediator_sandbox_profile() {
+    local owner="$1" bot="$2" tmp="${3:-}" cache="${4:-}" p roots=""
+    for p in "$bot" /private/tmp "$owner/.ea-private" "$owner/.ea-mediator-staging" ${tmp:+"$tmp"} ${cache:+"$cache"}; do
+        roots="$roots
+    (subpath $(_sbpl_quote "$p"))"
+    done
+    cat <<EOF
+(version 1)
+; The mail mediator's sandbox, written by deploy/macos/install-services.sh
+; from deploy/macos/mediator-sandbox.sh. Do not edit; re-run it.
+(allow default)
+(deny file-write* (subpath "/"))
+(allow file-write*$roots
+    (subpath "/dev"))
+(deny file-write*
+$(_sbpl_paths "$owner/.ea-private" "$PRIVATE_READONLY"))
+(deny file-read* file-write*
+$(_sbpl_paths "$owner" "$HIDDEN"))
+(deny job-creation)
+(deny user-preference-write)
+(deny appleevent-send)
+(deny mach-lookup
+    (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent")
+    (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
+    (global-name "com.apple.security.agent") (global-name "com.apple.security.authhost")
+    (global-name "com.apple.coreservices.appleevents"))
+(deny process-exec
+    (literal "/bin/launchctl") (literal "/usr/bin/osascript") (literal "/usr/bin/osacompile")
+    (literal "/usr/bin/automator") (literal "/usr/bin/open") (literal "/usr/bin/defaults")
+    (literal "/usr/bin/security"))
+(allow process-exec (literal "/usr/bin/sudo") (with no-sandbox))
+EOF
+}
+
+# The wrapper takes a page count (or --confined, the level probe) and
+# nothing else: whatever calls it, through sudo as the owner, gets the PDF
+# reader's child under the PDF reader's own profile, with an empty
+# environment. bash -p reads no startup file and no function or option
+# from the environment.
+pdf_read_wrapper() {
+    local py="$1" live="$2" profile="$3"
+    cat <<EOF
+#!/bin/bash -p
+# ea-pdf-read: the PDF reader's child for an owner process inside the mail
+# mediator's sandbox. Written by deploy/macos/install-services.sh; do not
+# edit. preprocessor/pdf_child.py starts it as
+#     sudo -n -u <owner> $(dirname "$profile")/ea-pdf-read <max pages>|--confined
+# (the sudoers rule names this file alone), with the PDF on stdin.
+case "\${1:-}" in
+    --confined) flag=--confined; pages="" ;;
+    [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) flag=--child; pages="\$1" ;;
+    *) echo "usage: ea-pdf-read <max pages>|--confined" >&2; exit 2 ;;
+esac
+cd / || exit 1
+exec /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \\
+    /usr/bin/sandbox-exec -f $(printf "%q" "$profile") $(printf "%q" "$py") -I -B $(printf "%q" "$live/preprocessor/pdf_child.py") \$flag \$pages
+EOF
+}

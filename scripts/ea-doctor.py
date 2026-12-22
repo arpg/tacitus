@@ -1911,9 +1911,16 @@ def check_launchd_services():
                  if "mediator" in label else "the chat bot; not used by this profile")
 
 
-def check_launchd_hardening():
+def _mediator_ping():
+    import mediator_ping
+    return mediator_ping.ping(timeout=10)
+
+
+def check_launchd_hardening(ping=_mediator_ping):
     """macOS counterpart of check_hardening: each plist root-owned, its
-    program under /opt/ea-system, and no env file it loads writable by ea-bot."""
+    program under /opt/ea-system, and no env file it loads writable by ea-bot;
+    the mail mediator in its sandbox, and answering one harmless request
+    through its queue (mediator_ping; `ping` stands in for it in tests)."""
     import plistlib
     try:
         eabot = pwd.getpwnam("ea-bot")
@@ -1944,8 +1951,40 @@ def check_launchd_hardening():
                 bad.append(f)
         if bad:
             warn(f"hardening: {label}", f"loads env files ea-bot could rewrite: {', '.join(bad)}", fix)
-        else:
+            continue
+        if "mediator" not in label:
             ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env")
+            continue
+        sandbox = _launchd_sandbox(args)
+        if not sandbox.startswith("/"):
+            warn(f"hardening: {label}", sandbox, fix)
+            continue
+        # The profile in place is not enough: the mediator in it must answer.
+        answered, line = ping() if ping else (True, "")
+        if answered:
+            ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env, "
+                                      f"in the sandbox {sandbox}" + (f"; {line}" if line else ""))
+        else:
+            warn(f"hardening: {label}", f"in the sandbox {sandbox}, but {line}",
+                 "sudo bash deploy/macos/install-services.sh (it moves the mediator back out of the "
+                 "sandbox when it does not answer); logs: ~/.ea-private/logs/*.launchd.log")
+
+
+def _launchd_sandbox(args: list) -> str:
+    """The mail mediator's sandbox profile from its launcher arguments
+    (deploy/macos/mediator-sandbox.sh): its path when it is a regular file
+    root owns and no one else may write, else what is wrong."""
+    if "--sandbox" not in args[:-1]:
+        return ("runs with no sandbox: a fault in the mediator, or in a tool it runs, can write "
+                "wherever you can (deploy/macos/mediator-sandbox.sh confines it)")
+    profile = args[args.index("--sandbox") + 1]
+    try:
+        st = os.lstat(profile)
+    except OSError:
+        return f"its sandbox profile {profile} is missing, so the mediator does not start"
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        return f"its sandbox profile {profile} is not root's alone, so the mediator does not start"
+    return profile
 
 
 NETPOLICY_FIX = "sudo bash deploy/apply-host.sh (or sudo bash deploy/enable-resident-netpolicy.sh)"

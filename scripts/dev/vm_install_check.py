@@ -120,7 +120,7 @@ FAMILIES = {
             "sudo -n rmdir /etc/ea 2>/dev/null; true",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
             "sudo -n dscl . -delete /Users/ea-bot 2>/dev/null; sudo -n dscl . -delete /Groups/ea 2>/dev/null; sudo -n rm -rf /Users/ea-bot; true",
-            "rm -rf ~/.ea ~/.ea-private ~/ea-system ~/.local/share/ea-system ~/crontab.master",
+            "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
             "chmod o+x ~ 2>/dev/null; true",
         ],
@@ -156,7 +156,7 @@ FAMILIES = {
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-chat-bot",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
             "sudo -n userdel -r ea-bot 2>/dev/null; sudo -n groupdel ea 2>/dev/null; true",
-            "rm -rf ~/.ea ~/.ea-private ~/ea-system ~/.local/share/ea-system ~/crontab.master",
+            "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
             "chmod o+x ~ 2>/dev/null; true",
         ],
@@ -466,7 +466,7 @@ def refuse_same_machine(facts: dict, local_id: str, local_host: str) -> str:
 
 
 PRESENCE = r"""
-for p in ~/.ea ~/.ea-private /opt/ea-system /Users/ea-bot /home/ea-bot; do [ -e "$p" ] && echo "found: $p"; done
+for p in ~/.ea ~/.ea-private ~/.ea-mediator-staging /opt/ea-system /Users/ea-bot /home/ea-bot; do [ -e "$p" ] && echo "found: $p"; done
 id ea-bot >/dev/null 2>&1 && echo "found: the ea-bot account"
 crontab -l 2>/dev/null | grep -q 'EA System' && echo "found: Tacitus cron lines"
 for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service /etc/ssh/sshd_config.d/01-ea-deny-resident.conf /etc/ea/resident-netpolicy.pf; do [ -e "$f" ] && echo "found: $f"; done

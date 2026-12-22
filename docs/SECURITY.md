@@ -977,13 +977,60 @@ only, so no Gmail send or calendar write rests on the verb check alone.
 `build_parser()`.
 
 **The mediator's sandbox.** `ea-mail-mediator.service` runs with
-`ProtectSystem=strict` and `ProtectHome=read-only`. It writes only to
-ea-bot's home (the queue, the token files and the allowed roots), `/tmp`,
-the owner-private directory and its staging root; the owner's `~/.ssh` and
-`~/.gnupg` are hidden. `NoNewPrivileges=` and the options that imply it stay
-off, because the resident-side file copies run through `sudo -u ea-bot`.
-`deploy/mediator-sandbox.sh` holds the lines; `enable-mail-mediation.sh`
-writes them into the unit and `harden-permissions.sh` into its drop-in.
+`ProtectSystem=strict` and `ProtectHome=read-only`. The file system is
+read-only to it except ea-bot's home (the queue, the token files and the
+allowed roots), `/tmp`, sudo's state, its staging root and the
+owner-private directory, and of that directory what owner processes
+outside the sandbox load and trust stays read-only (`ReadOnlyPaths=`, a
+mount each, so it can be neither written, replaced nor removed): the
+services' env files, the chat settings, the plugin lock and the owner's
+plugins, the card and confirmation stores, the web chat's store and keys
+(#920). A name on that list that does not exist yet is skipped, so the
+mediator could create it. The owner's credential stores are hidden
+(`InaccessiblePaths=`: `~/.ssh`, `~/.gnupg`, cloud and developer tool
+logins, browser profiles, the keyring, the owner's own Claude login). Its
+network is not limited. `NoNewPrivileges=` and the options that imply it
+stay off, because the resident-side file copies run through `sudo -u
+ea-bot`. `deploy/mediator-sandbox.sh` holds the lines;
+`enable-mail-mediation.sh` writes them into the unit and
+`harden-permissions.sh` into its drop-in.
+
+On macOS the mediator's LaunchDaemon starts it through the root-owned
+launcher with `--sandbox`, which runs it under `sandbox-exec` with a
+root-owned profile (`deploy/macos/mediator-sandbox.sh`, written by
+`deploy/macos/install-services.sh`). The profile allows by default and
+denies what it names: writes outside the same roots (plus the owner's own
+temporary and cache folders, which macOS keeps per user, and `/dev`), the
+same read-only owner-private files, reads and writes of the owner's
+credential stores (the keychains, `~/.ssh`, `~/.gnupg`, browser profiles,
+cloud and developer tool logins), launchd job creation, preference
+writes, Apple Events, the keychain's services and starting `launchctl`,
+`osascript`, `open`, `defaults` or `security`. What it does not name stays
+open, its network included: a profile names a remote address only as
+localhost or any. On the test Mac the Apple Events denial did not stop
+`osascript` itself, which the profile refuses to start; code of the
+mediator's own could still send one (#921 is the move to a deny-default
+profile). The launcher exports only the keys a service takes from its env
+files. A missing or loose profile stops the mediator rather than run it
+unconfined. After the switch the root step requires the same pid twice
+and one harmless request answered through the queue
+(`preprocessor/mediator_ping.py`), else the mediator goes back to the
+launcher without the sandbox and the step fails and says so; the
+doctor's `hardening:` line names the profile and asks the same question.
+
+macOS starts no setuid program from inside a sandbox, so `sudo` is the one
+program the profile lets out (`with no-sandbox`), and a profile cannot
+narrow which sudo command that is. sudo runs only what the owner's sudoers
+rules allow without a password: commands as ea-bot, the two service
+restarts, and the PDF reader's wrapper. Those commands run outside the
+mediator's sandbox, unlike the Linux unit's: a command as ea-bot has
+ea-bot's own rights and no more, the wrapper runs the PDF reader's child
+under the PDF reader's own sandbox, and a restart starts a service under
+its own launcher. A sandboxed process cannot apply a sandbox of its own,
+so an owner-side PDF read inside the mediator's tree starts its child
+through that wrapper (`sudo -n -u <owner> /usr/local/libexec/ea-pdf-read
+<pages>`), which takes a page count and nothing else and runs the child
+under the PDF reader's profile (`pdf_child.py --profile`).
 
 **File transfer with the resident's own access (audit B2-03, closed).**
 The mediator stages every file argument through an owner-private
