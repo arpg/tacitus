@@ -122,10 +122,13 @@ Mac a job refreshes the rules every minute from the live interfaces.
 **What it does.** The assistant's account cannot connect to this
 computer's own services, to your local networks or to your tailnet. It
 still reaches the resolver, its own deck servers, the tool gateway and
-the internet. On Linux the same step also keeps the assistant's
-account away from the Tailscale daemon's local controls, from before
-the daemon starts each time. The web chat's Tailscale sign-in counts on
-that over loopback TCP (step 3).
+the internet. The same step also keeps the assistant's account away
+from the Tailscale daemon's local controls. On Linux it does so from
+before the daemon starts each time, and the web chat's Tailscale
+sign-in counts on that over loopback TCP (step 3). On a Mac the job that
+keeps the rules loaded denies the assistant's direct access to those
+controls every minute and checks that it holds; that is defence in
+depth, and the sign-in does not count on it.
 
 **What it restarts.** On Linux, the Tailscale daemon, once, when it
 started before the deny was in place. Your tailnet drops for a few
@@ -139,8 +142,8 @@ line checks that a connection made as the assistant fails. The doctor's
 when the policy is not in effect.
 
 **How to undo.** `sudo bash /opt/ea-system/deploy/enable-resident-netpolicy.sh
---rollback` removes the rules, their unit and the deny on the daemon's
-controls.
+--rollback` removes the rules, their unit (on a Mac, their job) and the
+deny on the daemon's controls.
 
 ## 3. The web chat on its private socket
 
@@ -154,8 +157,10 @@ your install's own port, path and socket. Use the row's line.
 **When.** On a Linux install with the web chat, when that row warns
 that the sign-in runs over loopback TCP. A new install can take it at
 setup (docs/SETUP.md, "Web chat", step 2) once the bot has run and made
-the socket. macOS has no socket: there every browser pairs once with
-the token.
+the socket. macOS has no socket (the standalone app's extension cannot
+reach one): there the login counts only on a Tailscale release the chat
+lists as safe, and until then every browser pairs once with a one-time
+code (`python3 scripts/webchat-pair.py`).
 
 **What it does.** The bot listens on `webchat-serve.sock` in your
 private directory, which no other account can open, as well as on its

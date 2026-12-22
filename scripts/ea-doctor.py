@@ -1586,6 +1586,50 @@ def _web_private_problem(path: Path, kind: str) -> str | None:
     return None
 
 
+def _mac_peer():
+    """botcore/botcore/chat/mac_peer.py from this checkout, loaded by path
+    (standard library only)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "_doctor_mac_peer", REPO / "botcore" / "botcore" / "chat" / "mac_peer.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _mac_tailscale_note() -> str:
+    """On a Mac, the sign-in row's last words: which Tailscale runs, and
+    whether the root step denies the assistant's account direct access to
+    its local API (defence in depth; the `web chat: Tailscale sign-in` row
+    says whether the login counts, which on a Mac needs a listed release,
+    docs/macos-compat.md D)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        mp = _mac_peer()
+        daemons = mp.tailscale_daemons()
+    except Exception as e:  # a note, never a failed row
+        return f"; which Tailscale runs here could not be read ({e})"
+    if not daemons:
+        return "; no Tailscale runs on this Mac: start it, or pair each browser with a code"
+    if mp.root_daemon_uid(daemons) != 0:
+        return (f"; Tailscale here: {mp.variant(daemons)}, which does not run as root, so each "
+                f"browser pairs once with a code")
+    try:
+        ts = _tailnet_source()
+        try:
+            resident = _owner_trust().resident_user()
+        except Exception:
+            resident = "ea-bot"
+        denied = ts.resident_direct_access_denied_mac(resident)
+    except Exception:
+        denied = False
+    direct = ("the assistant's direct access to its local API is denied" if denied else
+              "the assistant's direct access to its local API is not denied: run "
+              "sudo bash deploy/enable-resident-netpolicy.sh")
+    return f"; Tailscale here: {mp.variant(daemons)}; {direct}"
+
+
 def _tailnet_source():
     """botcore/botcore/chat/tailnet_source.py from this checkout, loaded by
     path (standard library only)."""
@@ -1625,8 +1669,9 @@ WEB_GRACE_S = 7 * 86400
 def web_tcp_grace_until(store: Path | None) -> float | None:
     """When this install's grace for the header over TCP ends, from the
     store's meta (web_frontend.TCP_GRACE_KEY), read through a read-only
-    connection; None for none or no store."""
-    if store is None or not store.exists():
+    connection; None for none or no store, and on a Mac, where no grace
+    applies (web_frontend.tcp_grace_until)."""
+    if store is None or not store.exists() or sys.platform == "darwin":
         return None
     import sqlite3
     import urllib.parse
@@ -1785,7 +1830,8 @@ def check_web(wcfg: dict) -> None:
              f"of {WEB_MIN_TOKEN} or more characters, mode 600, yours; {restart}")
     elif login and header_on:
         ok("web chat: sign-in", f"Tailscale login {login}"
-           + (f"; pairing token at {token}" if os.path.lexists(token) else ""))
+           + (f"; pairing token at {token}" if os.path.lexists(token) else "")
+           + _mac_tailscale_note())
     elif os.path.lexists(token):
         ok("web chat: sign-in", f"pairing token at {token}")
     elif container:

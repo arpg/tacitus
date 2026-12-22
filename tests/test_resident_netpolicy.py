@@ -854,10 +854,44 @@ def test_the_audit_has_nothing_to_say_off_linux_or_without_a_socket(api_ctx, mon
     ctx = audit.Ctx(ea_dir=Path("/x"), private=Path("/x"), owner_home=Path("/x"),
                     owner_logs=Path("/x"), live_tree=Path("/x"), lanes_tree=None, eabot_home=None,
                     resident=STRANGER, repo=ROOT)
-    assert audit.check_tailscaled_api(ctx, system="Darwin") == []
+    assert audit.check_tailscaled_api(ctx, system="FreeBSD") == []
+    got = audit.check_tailscaled_api_mac(ctx, endpoints=[])
+    assert got[0]["status"] == "PASS" and "no Tailscale local API endpoint" in got[0]["detail"]
     monkeypatch.setattr(audit._tailnet_source(), "DAEMON_SOCKETS", ("/nonexistent/x.sock",))
     got = audit.check_tailscaled_api(ctx, system="Linux", probe=lambda p: {}, blocked=True)
     assert got[0]["status"] == "PASS" and "no tailscaled socket" in got[0]["detail"]
+
+
+def test_on_a_mac_the_audit_reads_the_loaders_proof_and_connects_as_the_resident(tmp_path):
+    """The same audit line on a Mac (check_tailscaled_api_mac): PASS when
+    the loader's proof holds (tailnet_source.resident_blocked_mac) and a
+    connect to each daemon socket as the resident is refused; WARN with the
+    loader's reason, a socket that answered, or a probe that could not run."""
+    ctx = audit.Ctx(ea_dir=tmp_path / "ea", private=tmp_path / "priv", owner_home=tmp_path,
+                    owner_logs=tmp_path / "logs", live_tree=tmp_path / "no-live", lanes_tree=None,
+                    eabot_home=None, resident=STRANGER, repo=ROOT)
+    token, sock = "/made/up/sameuserproof-1", "/made/up/tailscaled.socket"
+    eps = [(token, "token"), (sock, "socket")]
+    assert audit.check_tailscaled_api(ctx, system="Darwin")[0]["name"].startswith("tailscaled:")
+
+    def run(blocked=True, probe=None, state=None):
+        return audit.check_tailscaled_api_mac(ctx, probe=lambda paths: probe, blocked=blocked,
+                                              endpoints=eps, state=state)[0]
+    got = run(probe={sock: "EACCES"})
+    assert got["status"] == "PASS" and "EACCES" in got["detail"] and "deny entry" in got["detail"]
+    assert got["name"] == audit.MAC_API_LINE and "direct access" in got["name"]
+    assert "Defence in depth" in got["detail"]
+    got = run(blocked=False, probe={sock: "EACCES"},
+              state={"api_direct_why": "ea-bot holds a connection to the socket from before its deny"})
+    assert got["status"] == "WARN" and "from before its deny" in got["detail"]
+    assert "direct access is not denied" in got["detail"]
+    assert got["fix"] == "sudo bash deploy/enable-resident-netpolicy.sh"
+    assert "state is missing" in run(blocked=False, probe={sock: "EACCES"}, state={})["detail"]
+    assert "was not refused" in run(probe={sock: "open"})["detail"]
+    assert "could not run" in run(probe=None)["detail"]
+    nobody = audit.Ctx(ea_dir=tmp_path, private=tmp_path, owner_home=tmp_path, owner_logs=tmp_path,
+                       live_tree=tmp_path, lanes_tree=None, eabot_home=None, resident=None, repo=ROOT)
+    assert audit.check_tailscaled_api_mac(nobody)[0]["status"] == "WARN"
 
 
 def test_the_deny_is_on_the_directory_before_the_daemon_starts_and_ends_with_a_restart():

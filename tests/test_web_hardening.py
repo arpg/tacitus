@@ -157,6 +157,7 @@ def test_every_answer_is_same_origin_only(fe):
 
 
 def test_the_header_is_ignored_from_a_peer_that_is_not_tailscaled(tmp_path, monkeypatch):
+    monkeypatch.setattr(wf, "DARWIN", False)       # the uid check; a Mac's is below
     f = make(tmp_path, tailscaled=False)
     f.header_refusal = lambda forwarded, **kw: ""      # another device's request (tests below)
     if not wf.PROC_NET[0].exists():
@@ -198,8 +199,8 @@ def test_trust_tailscale_header_reads_from_the_block(tmp_path):
 
 
 def test_peer_uid_reads_the_client_socket_of_a_live_connection():
-    if not wf.PROC_NET[0].exists():
-        pytest.skip("no /proc/net/tcp here: the header path is off")
+    if not wf.PROC_NET[0].exists() and not wf.DARWIN:
+        pytest.skip("no /proc/net/tcp and no Mac socket list here: the header path is off")
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
@@ -223,6 +224,7 @@ def test_peer_uid_skips_dead_and_ambiguous_entries(tmp_path, monkeypatch):
         return (f"   0: {local} {remote} {st} 00000000:00000000 00:00000000 00000000 "
                 f"{uid:>5}        0 {inode} 1 0000000000000000 100 0 0 10 0\n")
     v4, v6 = tmp_path / "tcp", tmp_path / "tcp6"
+    monkeypatch.setattr(wf, "DARWIN", False)       # the /proc reader, on a Mac too
     monkeypatch.setattr(wf, "PROC_NET", (v4, v6))
     peer, local = ("127.0.0.1", 50000), ("127.0.0.1", 8470)
     a, b = "0100007F:C350", "0100007F:2116"
@@ -250,6 +252,112 @@ def test_tailscaled_uid_is_kept_and_looked_up_again_on_request(monkeypatch):
     assert wf.tailscaled_uid(refresh=True) == 0 and len(calls) == 2   # rate-limited
 
 
+STANDALONE_BIN = ("/Library/SystemExtensions/0F0F0F0F-0000-4000-8000-000000000000/"
+                  "io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/"
+                  "io.tailscale.ipn.macsys.network-extension")
+
+
+@pytest.fixture
+def mac(tmp_path, monkeypatch):
+    """A frontend as on a Mac (mac_peer): no /proc; the client socket in
+    place of the kernel's list is `now["sock"]`, and the process table is
+    `procs` ({pid: (euid, path)}), with the standalone app's extension
+    running as root (pid 495) until a test says otherwise."""
+    mp = wf.mac_peer
+    monkeypatch.setattr(wf, "DARWIN", True)
+    monkeypatch.setattr(mp, "DARWIN", True)
+    monkeypatch.setattr(wf, "PROC_NET", (tmp_path / "no" / "tcp", tmp_path / "no" / "tcp6"))
+    procs = {495: (0, STANDALONE_BIN), 32550: (497, "/usr/bin/python3"),
+             77: (0, "/usr/sbin/cupsd"), os.getpid(): (os.geteuid(), "/usr/bin/python3")}
+    now = {"sock": mp.Sock(True, b"", 0, b"", 0, mp.TCPS_ESTABLISHED, 0, 495, 0)}
+    monkeypatch.setattr(mp, "client_socket", lambda peer, local, socks=None: now["sock"])
+    monkeypatch.setattr(mp, "proc_uid", lambda pid: procs.get(pid, (None, ""))[0])
+    monkeypatch.setattr(mp, "pid_path", lambda pid: procs.get(pid, (None, ""))[1])
+    monkeypatch.setattr(mp, "signed_by_tailscale", lambda path: True)
+    monkeypatch.setattr(mp, "warm", lambda: None)
+    f = make(tmp_path, tailscaled=False)
+    # the peer check alone; the shared checks after it have their own test
+    f.header_refusal = lambda forwarded, **kw: ""
+    f.start()
+    yield f, now, procs
+    f.stop()
+
+
+def _client(uid, pid, epid=0):
+    return wf.mac_peer.Sock(True, b"", 0, b"", 0, wf.mac_peer.TCPS_ESTABLISHED, uid, pid, epid)
+
+
+def test_on_a_mac_the_header_counts_only_on_tailscales_root_daemons_connection(mac, monkeypatch):
+    """tailscale serve's connection is the owner's. A root-made socket
+    another process used last, another root process's, the owner's own
+    processes', a delegate's, a socket whose daemon stopped and a
+    connection gone before the lookup are refused, each with the hint to
+    pair; the cookie still signs in."""
+    f, now, procs = mac
+    assert owner(f, "GET", "/api/me")[0] == 200
+    for client in (_client(0, 32550), _client(0, 77), _client(os.geteuid(), os.getpid()),
+                   _client(497, 495), _client(0, 495, epid=32550), None):
+        now["sock"] = client
+        status, _h, body = owner(f, "GET", "/api/me")
+        assert status == 401 and json.loads(body)["hint"] == wf.MAC_HINT, client
+    now["sock"] = _client(0, 495)
+    del procs[495]
+    assert owner(f, "GET", "/api/me")[0] == 401
+    procs[495] = (0, STANDALONE_BIN)
+    assert owner(f, "GET", "/api/me")[0] == 200
+    monkeypatch.setattr(wf, "connection_up", lambda conn: False)
+    status, _h, body = owner(f, "GET", "/api/me")
+    assert status == 401 and json.loads(body)["hint"] == wf.MAC_HINT
+    assert call(f, "GET", "/api/me", headers={"Cookie": f"ea_web={f.pair_token()}"})[0] == 200
+    status, _h, body = call(f, "GET", "/api/me", headers={"Tailscale-User-Login": "x@example.test"})
+    assert status == 401 and json.loads(body) == {"error": "not the owner"}
+
+
+def test_on_a_mac_a_request_whose_connection_resets_before_the_lookup_is_refused(mac, monkeypatch):
+    """The race (mac_peer): a client sends the owner's login, then resets
+    its connection, which frees the address pair; a socket that takes the
+    pair before the lookup would answer for it. Here the lookup waits for
+    the reset and then answers Tailscale's own socket: the check that the
+    connection is still up refuses the request, and nothing is posted.
+    The same request on a connection that stays up is the owner's."""
+    from test_web_frontend import catcher
+    f, now, _procs = mac
+    got, ev = catcher(f)
+    in_lookup, reset, decided = threading.Event(), threading.Event(), []
+
+    def lookup(peer, local, socks=None):
+        in_lookup.set()
+        reset.wait(5)
+        time.sleep(0.2)                       # the reset has reached this end
+        return _client(0, 495)
+    real_up = wf.connection_up
+
+    def up(conn):
+        decided.append(real_up(conn))
+        return decided[-1]
+    monkeypatch.setattr(wf.mac_peer, "client_socket", lookup)
+    monkeypatch.setattr(wf, "connection_up", up)
+    body = json.dumps({"text": "a forged post"}).encode()
+    head = _post_head(f, "/api/channels/main/messages",
+                      f"Content-Length: {len(body)}\n").replace("\n", "\r\n") + "\r\n"
+    s = socket.create_connection(("127.0.0.1", f.port), timeout=5)
+    s.sendall(head.encode() + body)
+    assert in_lookup.wait(5)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    s.close()
+    reset.set()
+    for _ in range(100):
+        if decided:
+            break
+        time.sleep(0.05)
+    assert decided == [False]
+    assert not ev.wait(0.5) and not got
+    # the same request on a connection that stays up
+    status, _answer = raw(f, _post_head(f, "/api/channels/main/messages",
+                                        f"Content-Length: {len(body)}\n"), body)
+    assert status == 200 and decided[-1] is True and ev.wait(5)
+
+
 # S0-2b: and only for a request from another device of the tailnet
 # (tailnet_source). Every address here is made up: this node's and another
 # device's in the tailnet's ranges, the rest in the documentation ranges.
@@ -272,6 +380,8 @@ def serve(tmp_path, monkeypatch):
     check as on the host), with the real checks of the forwarded source,
     and the daemon's answer from `daemon["facts"]`, read on every request.
     The assistant's account is one tailscaled's local API is open to."""
+    monkeypatch.setattr(wf, "DARWIN", False)             # the Linux path, on a Mac too
+    monkeypatch.setattr(ts, "DARWIN", False)
     daemon = {"facts": FACTS}
     monkeypatch.setattr(ts, "read_facts", lambda run=None: (
         daemon["facts"], "" if daemon["facts"] is not None else "test: unreadable"))
@@ -453,11 +563,14 @@ def test_a_refused_header_is_logged_once_per_reason(serve, caplog, monkeypatch):
 # The grace for an install that ran the header over TCP before the release
 # table and the local API proof.
 
-def _grace_install(tmp_path, monkeypatch, *, old: bool):
+def _grace_install(tmp_path, monkeypatch, *, old: bool, mac: bool = False):
     """A frontend on an UNLISTED release whose local API is open to the
     assistant and whose serve route is TCP. `old`: the store was there
     before this code first started (its grace key is absent), as on an
-    install that ran the header over TCP; else a new install."""
+    install that ran the header over TCP; else a new install. `mac`: as
+    on a Mac (else as on Linux, wherever the test runs)."""
+    monkeypatch.setattr(wf, "DARWIN", mac)
+    monkeypatch.setattr(ts, "DARWIN", mac)
     monkeypatch.setattr(ts, "read_facts", lambda run=None: (UNLISTED, ""))
     monkeypatch.setattr(ts, "TTL_S", 0.0)
     monkeypatch.setattr(ts, "RETRY_S", 0.0)
@@ -544,9 +657,47 @@ def test_a_store_a_sender_made_first_gets_no_grace(tmp_path, monkeypatch):
         f.stop()
 
 
+def test_on_a_mac_only_a_listed_release_counts_and_no_grace_applies(tmp_path, monkeypatch):
+    """A Mac goes through the same checks as Linux over TCP, with one rule
+    narrower: only a release on the shared list counts there, whatever the
+    root step did for the assistant's account (resident_blocked is False on
+    a Mac). Then the TUN device and the forwarded source. A Mac install
+    never took the header before, so even a store with messages, or a mark
+    brought over from Linux, gets no grace."""
+    # the Mac's peer check has its own tests: here this process stands in
+    monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
+    f = _grace_install(tmp_path, monkeypatch, old=True, mac=True)
+    try:
+        assert f.store._meta_get(wf.TCP_GRACE_KEY) == "none" and f.tcp_grace_until() is None
+        f.store._meta_set(wf.TCP_GRACE_KEY, str(time.time()))      # a store from Linux
+        assert f.tcp_grace_until() is None and not f._in_grace()
+        status, _h, body = via(f, PEER4)                          # 1.106: not listed
+        hint = json.loads(body)["hint"]
+        assert status == 401 and "release it lists as safe" in hint and "webchat-pair.py" in hint
+        monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: True)
+        f._blocked_seen = (0.0, False)
+        assert via(f, PEER4)[0] == 401                            # no proof lifts it
+        monkeypatch.setattr(ts, "read_facts", lambda run=None: (FACTS, ""))   # 1.98: listed
+        assert via(f, PEER4)[0] == 200 and via(f, PEER6)[0] == 200
+        for source in (OWN4, "127.0.0.1", None, "192.0.2.10"):
+            assert via(f, source)[0] == 401, source
+        monkeypatch.setattr(ts, "read_facts", lambda run=None: (FACTS._replace(tun=False), ""))
+        status, _h, body = via(f, PEER4)
+        assert status == 401 and "userspace networking" in json.loads(body)["hint"]
+        monkeypatch.setattr(ts, "read_facts", lambda run=None: (ts.NodeFacts(ADDRS, "1.96.2"), ""))
+        assert via(f, PEER4)[0] == 401
+        assert via(f, PEER4, **cookie_of(f))[0] == 200
+        level, detail, _fix = f.signin_posture()
+        assert level == "warn"
+    finally:
+        f.stop()
+
+
 def test_the_grace_mark_is_written_before_the_tcp_listener_serves(tmp_path, monkeypatch):
     """A phone of an install in its grace never meets the listener before
     the mark: start() writes it before it opens the TCP server."""
+    monkeypatch.setattr(wf, "DARWIN", False)             # the Linux path, on a Mac too
+    monkeypatch.setattr(ts, "DARWIN", False)
     seen = []
     real = wf._Server.__init__
 
@@ -618,6 +769,7 @@ def test_the_tcp_peer_check_takes_only_a_root_daemon(monkeypatch):
 
 
 def test_the_grace_posture_and_its_end(monkeypatch):
+    monkeypatch.setattr(ts, "DARWIN", False)             # the Linux posture, on a Mac too
     until = 2_000_000_000.0
     level, detail, fix = ts.posture(UNLISTED, socket_path="/s.sock", serve_line="LINE",
                                     blocked=False, grace_until=until, now=until - 10)
@@ -807,6 +959,8 @@ def test_whether_the_assistant_is_kept_out_of_the_local_api(tmp_path, monkeypatc
     or ACL on the socket alone is not enough: a connection made before it
     may still be open), the daemon started after the root step's drop-in
     was in place, and the daemon opens no proxy listener."""
+    monkeypatch.setattr(wf, "DARWIN", False)             # the Linux path, on a Mac too
+    monkeypatch.setattr(ts, "DARWIN", False)
     me = os.geteuid()
     other = SimpleNamespace(pw_uid=me + 4242, pw_gid=me + 4242)
     monkeypatch.setattr(ts.pwd, "getpwnam", lambda u: other if u == "assistant" else
@@ -1095,7 +1249,8 @@ def test_with_nonlocal_binds_the_interface_table_decides(tmp_path):
     assert ts.interface_addresses(str(tmp_path / "missing"), str(v6)) is None
 
 
-def test_the_posture_for_the_doctor_and_the_status_light():
+def test_the_posture_for_the_doctor_and_the_status_light(monkeypatch):
+    monkeypatch.setattr(ts, "DARWIN", False)             # the Linux posture, on a Mac too
     sock = "/home/owner/.ea-private/webchat-serve.sock"
     line = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{sock}"
     level, detail, fix = ts.posture(None, ts.NO_CLI)
@@ -1168,6 +1323,8 @@ def test_on_linux_a_request_whose_connection_resets_before_the_lookup_is_refused
     the reset and then answers tailscaled's uid: the check that the
     connection is still up refuses the request, and nothing is posted. The
     same request on a connection that stays up is the owner's."""
+    monkeypatch.setattr(wf, "DARWIN", False)             # the Linux path, on a Mac too
+    monkeypatch.setattr(ts, "DARWIN", False)
     from test_web_frontend import catcher
     f = make(tmp_path, tailscaled=False)
     f.header_refusal = lambda forwarded, **kw: ""

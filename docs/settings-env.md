@@ -136,6 +136,8 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_TOOL_GATEWAY_PORT` | `preprocessor/resident_netpolicy.py`, `preprocessor/tool_gateway.py` |  |
 | `EA_TOOL_GATEWAY_THINKING` | `preprocessor/tool_gateway.py` | `''` |
 | `EA_TREE` | `deploy/harden-permissions.sh`, `deploy/macos/install-services.sh` |  |
+| `EA_TS_DIR` | `deploy/macos/resident-netpolicy-load.sh` | `/Library/Tailscale` |
+| `EA_TS_SOCKETS` | `deploy/macos/resident-netpolicy-load.sh` | `/var/run/tailscaled.socket` |
 | `EA_TURN_MODEL` | `preprocessor/antigravity_turn.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/codex_harness.py`, `preprocessor/codex_turn.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py`, and 4 more | `''` |
 | `EA_TZ` | `preprocessor/sched_thread_state.py` |  |
 | `EA_USAGE_USER` | `preprocessor/claude_usage.py` | `'ea-bot'` |

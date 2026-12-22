@@ -20,7 +20,11 @@ tailscale serve reaches the chat one of two ways.
   proof that the assistant's account cannot use tailscaled's local API at
   all (resident_blocked: the socket directory's ACL or mode, a daemon
   started after the root step's drop-in denied it, and no proxy listener
-  of the daemon's own; read as the owner).
+  of the daemon's own; read as the owner). A Mac has no such proof: there
+  only a listed release counts (resident_blocked is False on a Mac). The
+  root step still denies the assistant's account direct access to the
+  daemon's local API there, as defence in depth
+  (resident_direct_access_denied_mac, for the audit and the doctor).
 
 Either way the request must come from another device of the tailnet:
 
@@ -57,10 +61,14 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import threading
 import time
 from typing import Any, Callable, NamedTuple
 
+# A Mac: only a listed release counts (no proof lifts the release rule
+# there), and there is no Unix socket to switch tailscale serve to.
+DARWIN = sys.platform == "darwin"
 # The oldest tailscaled the header counts from at all.
 MIN_VERSION = (1, 98)
 MIN_VERSION_TEXT = "1.98"
@@ -110,6 +118,12 @@ TUN_FIX = ("run tailscaled with its TUN device (without --tun=userspace-networki
 # assistant's account (docs/security-model.md, Web chat).
 LOCAL_API_STEP = "sudo bash deploy/enable-resident-netpolicy.sh"
 NO_CLI = "no Tailscale command at a fixed place on this computer"
+# The owner's command that prints a one-time pairing code (link and QR).
+PAIR_STEP = "python3 scripts/webchat-pair.py"
+# What a Mac does until a listed release runs there.
+MAC_WAIT = ("each browser pairs once with a one-time code (Settings, then Pair a browser, or "
+            f"{PAIR_STEP} on this computer); the Tailscale sign-in starts to count with no "
+            "step once a release the chat lists as safe runs here")
 TCP_WEAK = ("header sign-in runs over loopback TCP, the weaker mode: it rests on tailscaled "
             "carrying no other program's bytes to the chat's port")
 
@@ -319,6 +333,11 @@ def daemon_problem(facts: NodeFacts | None, *, transport: str = "tcp",
         return "", ""
     if facts.tun is not True:
         return "Tailscale runs in userspace networking mode here", TUN_FIX
+    if DARWIN and not dial_safe(got):
+        # A Mac has no Unix socket for tailscale serve and no proof that
+        # lifts the release rule: only a listed release counts there.
+        return (f"on a Mac the chat trusts the Tailscale sign-in only on a release it lists as "
+                f"safe, and Tailscale {got[0]}.{got[1]} is not one", MAC_WAIT)
     if not dial_safe(got) and not blocked:
         return (f"over loopback TCP the chat trusts Tailscale {got[0]}.{got[1]} only while the "
                 "assistant's account cannot use tailscaled's local API",
@@ -631,7 +650,11 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = _UNSET,
     connection from before it survives), and the daemon opens no proxy
     listener of its own. False when anything of that does not hold or
     cannot be read; None with no such account or no socket. `unit` and
-    `proxies` stand in for daemon_unit() and daemon_proxies()."""
+    `proxies` stand in for daemon_unit() and daemon_proxies(). False on a
+    Mac: what the root step does there (resident_direct_access_denied_mac)
+    denies the account's direct access only, and lifts nothing."""
+    if DARWIN:
+        return False
     if not user:
         return None
     try:
@@ -660,6 +683,198 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = _UNSET,
     if not got or not deny_started(got[0], got[1]):
         return False
     return (proxies or daemon_proxies)(int(got[1]["MainPID"])) is False
+
+
+# ── macOS: the assistant account's direct access to the local API ────
+#
+# Defence in depth, never a proof for the header. A Mac's Tailscale
+# daemons have two kinds of local API endpoint: the standalone app's (a
+# loopback TCP port whose requests need the token in a root-owned file,
+# /Library/Tailscale/sameuserproof-<port>) and the open-source daemon's
+# Unix socket. The root step's loader (deploy/macos/
+# resident-netpolicy-load.sh, run as root every minute) denies the
+# assistant's account the standalone app's folder, with entries new files
+# there inherit, and the daemon's socket (after the daemon makes it: it
+# lives in a shared folder no deny can cover); checks as that account that
+# a read and a connect fail; looks, as a best effort, for a connection of
+# that account's to a daemon socket left from before the deny; and writes
+# what it found to its state file. pf, which the same loader keeps in
+# effect, refuses that account every address of this Mac, so the token's
+# port and any listener of the daemon's are closed to it as well. This
+# covers the account's own reach; it does not cover a socket some other
+# root process makes, which is why it lifts no rule.
+
+MAC_TS_DIR = "/Library/Tailscale"
+MAC_SOCKETS = ("/var/run/tailscaled.socket",)
+MAC_STATE = "/var/run/ea-resident-netpolicy.state"
+# How old the loader's last word may be (it runs every minute).
+MAC_STATE_MAX_AGE_S = 180.0
+_MAC_ACL_EXTENDED = 0x00000100
+
+
+def mac_endpoints(ts_dir: str = MAC_TS_DIR, sockets=MAC_SOCKETS) -> list[tuple[str, str]]:
+    """(path, "token" or "socket") for each local API endpoint of a
+    Tailscale daemon on this Mac."""
+    out = []
+    try:
+        names = sorted(os.listdir(ts_dir))
+    except OSError:
+        names = []
+    for name in names:
+        p = os.path.join(ts_dir, name)
+        try:
+            if name.startswith("sameuserproof-") and name[len("sameuserproof-"):].isdigit() \
+                    and stat.S_ISREG(os.lstat(p).st_mode):
+                out.append((p, "token"))
+        except OSError:
+            continue
+    for p in sockets:
+        try:
+            if stat.S_ISSOCK(os.lstat(p).st_mode):
+                out.append((p, "socket"))
+        except OSError:
+            continue
+    return out
+
+
+def parse_mac_acl(text: str) -> list[tuple[str, int, str, frozenset]]:
+    """acl_to_text's form of a macOS ACL as (kind, id, "allow" or "deny",
+    rights) entries, in order. ValueError for a line it does not read (an
+    entry for a uuid with no account, for one)."""
+    lines = (text or "").splitlines()
+    if not lines or not lines[0].startswith("!#acl"):
+        raise ValueError("not an ACL text")
+    out = []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        f = line.split(":")
+        # kind:uuid:name:id:allow|deny[,flags]:rights
+        verdict = f[4].split(",", 1)[0] if len(f) == 6 else ""
+        if len(f) != 6 or f[0] not in ("user", "group") or verdict not in ("allow", "deny") \
+                or not f[3].isdigit():
+            raise ValueError(f"an ACL entry this check does not read: {line!r}")
+        out.append((f[0], int(f[3]), verdict, frozenset(f[5].split(","))))
+    return out
+
+
+def mac_acl(path: str) -> list[tuple[str, int, str, frozenset]] | None:
+    """The extended ACL of `path` (acl_get_file), None when it has none."""
+    import ctypes
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    lib.acl_get_file.restype = ctypes.c_void_p
+    lib.acl_get_file.argtypes = (ctypes.c_char_p, ctypes.c_int)
+    lib.acl_to_text.restype = ctypes.c_void_p
+    lib.acl_to_text.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ssize_t))
+    lib.acl_free.argtypes = (ctypes.c_void_p,)
+    acl = lib.acl_get_file(os.fsencode(path), _MAC_ACL_EXTENDED)
+    if not acl:
+        if ctypes.get_errno() == errno.ENOENT:
+            return None
+        raise OSError(ctypes.get_errno(), f"no ACL read for {path}")
+    try:
+        n = ctypes.c_ssize_t(0)
+        txt = lib.acl_to_text(acl, ctypes.byref(n))
+        if not txt:
+            raise OSError(ctypes.get_errno(), f"no ACL text for {path}")
+        try:
+            return parse_mac_acl(ctypes.string_at(txt, n.value).decode("utf-8", "replace"))
+        finally:
+            lib.acl_free(txt)
+    finally:
+        lib.acl_free(acl)
+
+
+def mac_grants(st: os.stat_result, acl: list | None, uid: int, gids: set, right: str) -> bool:
+    """Whether a process of `uid` with groups `gids` gets `right` ("read"
+    or "write") on a file with stat `st` and macOS ACL `acl`: the first
+    entry for that user or one of those groups that names the right
+    decides; with none, the mode."""
+    if uid == 0:
+        return True
+    for kind, ident, verdict, rights in acl or ():
+        if right in rights and ((kind == "user" and ident == uid)
+                                or (kind == "group" and ident in gids)):
+            return verdict == "allow"
+    bit = 4 if right == "read" else 2
+    if uid == st.st_uid:
+        return bool((st.st_mode >> 6) & bit)
+    if st.st_gid in gids:
+        return bool((st.st_mode >> 3) & bit)
+    return bool(st.st_mode & bit)
+
+
+def _root_file(st: os.stat_result) -> bool:
+    return st.st_uid == _ROOT_UID and not st.st_mode & 0o022
+
+
+def mac_state(path: str = MAC_STATE, trusted: Callable[[os.stat_result], bool] = _root_file,
+              ) -> dict | None:
+    """The loader's key=value lines, from a regular file root alone can
+    change in a directory root owns (only root, or the daemon group whose
+    one member is root, may write it); None otherwise."""
+    try:
+        st = os.lstat(path)
+        dst = os.stat(os.path.dirname(path) or "/")
+        if not stat.S_ISREG(st.st_mode) or not trusted(st):
+            return None
+        if not (trusted(dst) or (dst.st_uid == st.st_uid and dst.st_gid in (0, 1)
+                                 and not dst.st_mode & 0o002)):
+            return None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read(65536)
+    except OSError:
+        return None
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def resident_direct_access_denied_mac(user: str, *, now: float | None = None,
+                                      state: dict | None = None,
+                                      endpoints: list[tuple[str, str]] | None = None,
+                                      acl: Callable[[str], list | None] = mac_acl) -> bool | None:
+    """True when the account `user`'s direct access to the local API of
+    every Tailscale daemon on this Mac is denied: the loader's state is at
+    most MAC_STATE_MAX_AGE_S old, says pf's policy is in effect and the
+    direct access denied, and names every endpoint there is now by its
+    inode; and, read again as the owner, each endpoint's mode and ACL
+    refuse the account (a read of a token, a write, which a connect needs,
+    to a socket). Defence in depth for the audit and the doctor, never a
+    proof for the header. False when anything of that does not hold or
+    cannot be read; None with no such account or no endpoint. `state`,
+    `endpoints` and `acl` stand in for mac_state(), mac_endpoints() and
+    mac_acl()."""
+    if not user:
+        return None
+    try:
+        pw = pwd.getpwnam(user)
+        gids = set(os.getgrouplist(user, pw.pw_gid))
+    except (KeyError, OSError):
+        return None
+    eps = mac_endpoints() if endpoints is None else endpoints
+    if not eps:
+        return None
+    got = mac_state() if state is None else state
+    if not got:
+        return False
+    try:
+        age = (time.time() if now is None else now) - float(got.get("time", ""))
+    except ValueError:
+        return False
+    if not -5.0 <= age <= MAC_STATE_MAX_AGE_S:
+        return False
+    if got.get("in_effect") != "1" or got.get("api_direct") != "denied":
+        return False
+    judged = set(got.get("api_direct_judged", "").split())
+    for path, kind in eps:
+        try:
+            st = os.lstat(path)
+            if f"{path}@{st.st_ino}" not in judged:
+                return False
+            if mac_grants(st, acl(path), pw.pw_uid, gids, "read" if kind == "token" else "write"):
+                return False
+        except (OSError, ValueError):
+            return False
+    return True
 
 
 # ── the sign-in's standing, for the doctor and the status light ───────
@@ -711,6 +926,8 @@ def posture(facts: NodeFacts | None, why: str = "", *, socket_path: str = "",
         return ("problem", f"{v}: header sign-in over loopback TCP still works on this install's "
                 f"old checks until {grace_date(grace_until)} only; from then the web chat takes the "
                 "pairing token only, unless one of the two steps is done", both)
+    if problem and DARWIN:
+        return ("warn", f"{problem}, so {MAC_WAIT}", "")
     if problem:
         return ("warn", f"{problem}, so the web chat takes the pairing token only", both)
     basis = ("the assistant's account cannot use tailscaled's local API" if blocked

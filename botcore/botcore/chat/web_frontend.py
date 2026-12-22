@@ -270,6 +270,7 @@ from typing import Any
 
 from . import files as _files
 from . import find as _find
+from . import mac_peer
 from . import names as _names
 from . import owner_text as _owner_text
 from . import relay_crypto, tailnet_source, web_bundle, web_push, web_push_policy
@@ -317,6 +318,12 @@ SCHED_ID, SCHED_NAME = "sched", "Scheduling"
 STORE_FILE = "webchat.sqlite"
 FILES_DIR = "webchat-files"
 PAIR_FILE = "webchat-pair.token"
+# A one-time pairing code (docs/webchat.md, Pairing): how long it lives,
+# and the link fragment that carries it to the app.
+PAIR_CODE_TTL_S = 600
+PAIR_CODE_FRAGMENT = "tp"
+PAIR_CODE_AGAIN = ("open Settings, then Pair a browser, in the chat on the computer, or run "
+                   "python3 scripts/webchat-pair.py there, for a new code")
 # The Unix socket tailscale serve may reach the chat on (Linux), beside the
 # store in the owner-private directory (docs/security-model.md, Web chat).
 UNIX_SOCKET_FILE = "webchat-serve.sock"
@@ -656,6 +663,7 @@ CREATE TABLE IF NOT EXISTS nudges(
     channel TEXT, thread_key TEXT, msg_id TEXT, at REAL, PRIMARY KEY (channel, thread_key));
 CREATE TABLE IF NOT EXISTS light_notices(
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, text TEXT, at REAL, read_at REAL);
+CREATE TABLE IF NOT EXISTS pair_codes(hash TEXT PRIMARY KEY, expires REAL, used REAL);
 """
 
 
@@ -880,6 +888,11 @@ def _disk_name(name: str) -> str:
     return n[:120] or "file"
 
 
+def _code_hash(code: str) -> str:
+    """The kept form of a one-time pairing code."""
+    return hashlib.sha256(("pair-code:" + str(code)).encode("utf-8")).hexdigest()
+
+
 def _write_private(path: Path, data: bytes) -> None:
     """Write data at path, mode 0600, through a temp file and a rename."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
@@ -899,13 +912,20 @@ def _write_private(path: Path, data: bytes) -> None:
         raise
 
 
-# who is on the other end of a loopback connection (Linux)
+# who is on the other end of a loopback connection (Linux; macOS in mac_peer)
 
 PROC_NET = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))
+# A Mac: the client socket and Tailscale's daemon come from mac_peer.
+DARWIN = mac_peer.DARWIN
 # The 401 body's hint when the owner's Tailscale login arrives on a host
-# without /proc, where the header can never be trusted.
-HEADER_OFF_HINT = ("the Tailscale sign-in header is trusted on Linux only (it needs /proc); "
+# that is neither Linux nor macOS, where the header can never be trusted.
+HEADER_OFF_HINT = ("the Tailscale sign-in header is trusted on Linux and macOS only; "
                    "on this host pair this browser once with the pairing token")
+# The hint on a Mac, where only a Tailscale daemon that runs as root can
+# open a trusted connection (mac_peer).
+MAC_HINT = ("on a Mac the Tailscale sign-in header is trusted only from Tailscale running as "
+            "root (the standalone app, or tailscaled started with sudo); with the App Store "
+            "app pair this browser once with the pairing token")
 TAILSCALED_SOCKETS = tailnet_source.DAEMON_SOCKETS
 # Seconds between two lookups of tailscaled's uid after a mismatch.
 TAILSCALED_RECHECK_S = 5.0
@@ -938,8 +958,11 @@ def _proc_hex(ip: str) -> list[tuple[int, str]]:
 def peer_uid(peer: tuple, local: tuple) -> int | None:
     """The uid owning the client socket of a TCP connection, from
     /proc/net/tcp and /proc/net/tcp6: the entry whose local end is `peer`
-    and whose remote end is `local` (this server's end). None off Linux,
+    and whose remote end is `local` (this server's end). None on a host
+    with neither /proc nor the Mac's socket list (mac_peer.peer_uid),
     when no live entry matches, or when the matches disagree."""
+    if DARWIN:
+        return mac_peer.peer_uid(peer, local)
     try:
         pip, pport = str(peer[0]), int(peer[1])
         lip, lport = str(local[0]), int(local[1])
@@ -1009,7 +1032,7 @@ def _lookup_tailscaled_uid() -> int | None:
 def tailscaled_uid(refresh: bool = False) -> int | None:
     """tailscaled's uid, looked up once and kept; `refresh` looks again
     (at most once in TAILSCALED_RECHECK_S), for a mismatch that a restarted
-    daemon may explain. None off Linux or when it cannot be found."""
+    daemon may explain. None when it cannot be found."""
     now = time.monotonic()
     with _ts_lock:
         have = _ts_cache["at"] > 0
@@ -1020,6 +1043,16 @@ def tailscaled_uid(refresh: bool = False) -> int | None:
         _ts_cache["uid"] = _lookup_tailscaled_uid()
         _ts_cache["at"] = now
         return _ts_cache["uid"]
+
+
+def header_off_hint() -> str:
+    """The 401 body's hint when the owner's login came on a connection the
+    peer check refused: none on Linux, where the check ran and said no;
+    MAC_HINT on a Mac; HEADER_OFF_HINT on any other host, where no check
+    can run."""
+    if any(p.exists() for p in PROC_NET):
+        return ""
+    return MAC_HINT if DARWIN else HEADER_OFF_HINT
 
 
 def connection_up(conn: socket.socket) -> bool:
@@ -1038,7 +1071,11 @@ def connection_up(conn: socket.socket) -> bool:
 def peer_is_tailscaled(peer: tuple, local: tuple) -> bool:
     """True when the client end of a loopback TCP connection belongs to
     tailscaled's uid (Linux): only then is the identity header the
-    proxy's. A mismatch looks tailscaled up again (rate-limited)."""
+    proxy's. A mismatch looks tailscaled up again (rate-limited). On a Mac
+    the socket must be root's and last used by Tailscale's daemon running
+    as root, read at each request (mac_peer.opened_by_tailscale)."""
+    if DARWIN:
+        return mac_peer.opened_by_tailscale(peer, local)
     uid = peer_uid(peer, local)
     if uid is None:
         return False
@@ -1122,9 +1159,9 @@ def login_refusal(conn: Any, client_address: Any, headers: Any, login: str, *,
             and connection_up(conn):
         why = judge(forwarded, transport="tcp")
         return not why, why
-    # The owner's own login on a host with no /proc: the peer check cannot
-    # run, so the header is never trusted here; the 401 says what to do.
-    return False, ("" if any(p.exists() for p in PROC_NET) else HEADER_OFF_HINT)
+    # The owner's own login, refused by the peer check: off Linux the 401
+    # says what to do (header_off_hint).
+    return False, header_off_hint()
 
 
 def serve_login_refusal(handler: Any, login: str, *, resident_user: str = "",
@@ -2548,6 +2585,32 @@ class WebStore:
     # the status light (docs/webchat.md, Status light): the host's record of
     # what the light showed, the notices a poster left for it, the tick's
     # mark, and its `light` event
+
+    # one-time pairing codes (docs/webchat.md, Pairing): only each code's
+    # hash is kept, never the code
+
+    def add_pair_code(self, code: str, ttl_s: float = PAIR_CODE_TTL_S) -> float:
+        """Keep the hash of a new one-time code; when it expires."""
+        now = time.time()
+        expires = now + ttl_s
+        with self._lock:
+            with self._conn:
+                self._conn.execute("DELETE FROM pair_codes WHERE expires < ?", (now - 86400,))
+                self._conn.execute("INSERT INTO pair_codes(hash, expires, used) VALUES (?, ?, NULL)",
+                                   (_code_hash(code), expires))
+        return expires
+
+    def spend_pair_code(self, code: str) -> bool:
+        """True once for a code that is kept, unused and unexpired, which
+        this marks used in the same step; False after that, or for any
+        other code."""
+        now = time.time()
+        with self._lock:
+            with self._conn:
+                cur = self._conn.execute(
+                    "UPDATE pair_codes SET used=? WHERE hash=? AND used IS NULL AND expires>?",
+                    (now, _code_hash(code), now))
+                return cur.rowcount == 1
 
     def _meta_get(self, key: str) -> str | None:
         row = self._one("SELECT value FROM meta WHERE key=?", (key,))
@@ -4161,6 +4224,11 @@ class WebFrontend(ChatFrontend):
             self._tail = threading.Thread(target=self._tail_events, name="webchat-tail",
                                           daemon=True)
             self._tail.start()
+            if DARWIN and self.tailscale_login and self.trust_tailscale_header:
+                # The standalone app's code signature takes seconds to check;
+                # check it now, not on the first request (mac_peer.warm).
+                threading.Thread(target=mac_peer.warm, name="webchat-mac-peer",
+                                 daemon=True).start()
             if web_push.AVAILABLE:
                 self.push.prune()
                 self.push.start()
@@ -4678,14 +4746,20 @@ class WebFrontend(ChatFrontend):
         grace."""
         try:
             if self.store._meta_get(TCP_GRACE_KEY) is None:
+                # A Mac took no header before this code, so no phone signed
+                # in with it there and its installs get no grace.
                 old = bool(self.tailscale_login) and self.trust_tailscale_header \
-                    and self.store.any_message()
+                    and not DARWIN and self.store.any_message()
                 self.store._meta_set(TCP_GRACE_KEY, str(time.time()) if old else "none")
         except Exception as e:  # the grace is a convenience; never stop the start for it
             log.warning("web chat: the TCP grace was not recorded: %s", e)
 
     def tcp_grace_until(self) -> float | None:
-        """When this install's TCP grace ends; None for none."""
+        """When this install's TCP grace ends; None for none, and always on
+        a Mac, which never took the header before (a store brought over
+        from Linux carries a mark that does not apply there)."""
+        if DARWIN:
+            return None
         try:
             return float(self.store._meta_get(TCP_GRACE_KEY) or "") + TCP_GRACE_S
         except (TypeError, ValueError, ChatError, sqlite3.Error):
@@ -4728,14 +4802,18 @@ class WebFrontend(ChatFrontend):
         return seen
 
     def pair_text(self) -> str:
-        """The pairing step, saying where the token is on the bot's computer
-        (under the owner's home as ~/..., never the account's name)."""
+        """The pairing step: a one-time code from Settings or the owner's
+        command on the bot's computer, or the long-lived token, saying
+        where it is (under the owner's home as ~/..., never the account's
+        name)."""
         p = self.pair_token_file
         try:
             where = "~/" + str(p.resolve().relative_to(Path.home().resolve()))
         except (OSError, ValueError, RuntimeError):
             where = f"{p.name} in the bot's private folder"
-        return f"pair this browser once with the pairing token in {where} on the bot's computer"
+        return ("pair this browser once with a one-time code: on the bot's computer open "
+                "Settings, then Pair a browser, or run python3 scripts/webchat-pair.py "
+                f"(the pairing token in {where} works as well)")
 
     def signin_posture(self) -> tuple[str, str, str]:
         """(level, detail, fix) of the Tailscale sign-in as it stands
@@ -4891,6 +4969,20 @@ class WebFrontend(ChatFrontend):
                                 self.pair_token_file, MIN_PAIR_TOKEN)
             return ""
         return token
+
+    def new_pair_code(self) -> tuple[str, str, float]:
+        """(code, link, expiry) for a one-time pairing: a random code whose
+        hash the store keeps for PAIR_CODE_TTL_S, and the link that opens
+        the app with it (the code in the fragment, so no server or proxy
+        log holds it). For the owner alone: the owner's own web chat
+        (`POST /api/pair/code`) and the owner's command
+        (scripts/webchat-pair.py) call it; the store is owner-private, so
+        the assistant's account can neither make nor read one. Never
+        logged."""
+        code = secrets.token_urlsafe(24)
+        expires = self.store.add_pair_code(code)
+        base = self.public_url or self.url
+        return code, f"{base.rstrip('/')}/#{PAIR_CODE_FRAGMENT}={code}", expires
 
     def pair_hash(self) -> str:
         """A hash of the pairing token now; "" when there is none. Push
@@ -6700,6 +6792,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return None
         if not self._is_owner():
             raise _HttpError(401, "not the owner", self._denied_hint)
+        if method == "POST" and segs == ["pair", "code"]:
+            self._pair_code()
+            return None
         fe, store = self.fe, self.fe.store
         n = len(segs)
         if n >= 2 and segs[0] in ("channels", "cards", "threads", "messages"):
@@ -7287,7 +7382,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         `owner_routes` "all" in the owner's own web chat, "handoff" through
         the relay from an approved phone paired on the bot's own origin
         (RELAYED_OWNER_ROUTES), "none" from any other device; `handoff`,
-        whether "A computer" works from here now."""
+        whether "A computer" works from here now; `pair_codes`, whether
+        Settings may offer Pair a browser (one-time codes, made in the
+        owner's own web chat only)."""
         rec = self._relayed_device()
         if rec is None:
             routes = "all"
@@ -7295,7 +7392,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             routes = "handoff"
         else:
             routes = "none"
-        return {"owner_routes": routes,
+        return {"owner_routes": routes, "pair_codes": routes == "all",
                 "handoff": routes != "none" and self._handoff_refusal(self.fe.relay) == ""}
 
     def _handoff_refusal(self, relay: Any) -> str:
@@ -7558,7 +7655,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._credential = "header"
                 return True
             self._denied_hint = why
-            if why and why != HEADER_OFF_HINT and why not in _HEADER_REFUSALS_LOGGED:
+            if why and why not in (HEADER_OFF_HINT, MAC_HINT) and why not in _HEADER_REFUSALS_LOGGED:
                 _HEADER_REFUSALS_LOGGED.add(why)
                 log.warning("web chat: the Tailscale login header did not count: %s", why)
         token = fe.pair_token()
@@ -7757,8 +7854,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pusher.store.push_subscribe(endpoint, {"p256dh": keys["p256dh"], "auth": keys["auth"]},
                                     device=device if device and _DEVICE_RE.match(device) else None)
 
+    def _pair_code(self) -> None:
+        """`POST /api/pair/code`, `{}`, the owner's own web chat only (a
+        relayed request never reaches it): a one-time pairing code for
+        another browser, as a link and the same link for a QR code
+        (WebFrontend.new_pair_code). No store write but the code's hash; no
+        log line names the code."""
+        self._read_json(MAX_PAIR_BYTES)
+        _code, link, expires = self.fe.new_pair_code()
+        self._json(200, {"link": link, "qr": link, "expires": expires},
+                   (("Cache-Control", "no-store"),))
+
     def _pair(self) -> None:
-        """Set the cookie for the right token. The body is read only up to
+        """Set the cookie for the right token, or for a one-time code. The body is read only up to
         MAX_PAIR_BYTES, and one attempt runs at a time, with a pause after a
         wrong token, so guesses come at most one per pause."""
         body = self._read_json(MAX_PAIR_BYTES)
@@ -7767,8 +7875,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _HttpError(429, "too many pairing attempts; try again later")
         try:
             token = fe.pair_token()
-            got = body.get("token")
-            if not token or not isinstance(got, str) or not hmac.compare_digest(
+            got, code = body.get("token"), body.get("code")
+            if isinstance(code, str) and code.strip():
+                # A one-time code: good once, for ten minutes, then burnt.
+                if not token or len(code) > 128 or not fe.store.spend_pair_code(code.strip()):
+                    time.sleep(fe.pair_delay_s)
+                    raise _HttpError(401, "this pairing code was used or has expired",
+                                     PAIR_CODE_AGAIN)
+            elif not token or not isinstance(got, str) or not hmac.compare_digest(
                     got.strip().encode("utf-8"), token.encode("utf-8")):
                 time.sleep(fe.pair_delay_s)
                 raise _HttpError(401, "not the owner")

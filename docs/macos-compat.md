@@ -140,14 +140,59 @@ Without this configuration, the bot connects but receives zero message events.
 The symptom is that logs show "Bolt app is running" but no "RAW message event"
 lines appear.
 
-### D. Web chat: every browser pairs by token
+### D. Web chat: every browser pairs with a one-time code, until a listed Tailscale release
 
-The web chat reads the `Tailscale-User-Login` header only when the
-connection's client end belongs to tailscaled. It performs this check by
-reading `/proc/net/tcp`. macOS has no `/proc` filesystem. As a result, the
-header is never accepted on macOS. A tailnet device receives
-`401 {"error": "not the owner", "hint": ...}` until it is paired. Pair
-each browser once using the token at `~/.ea-private/webchat-pair.token`
-(see SETUP.md "Web chat", step 4). The `ea_web` cookie keeps the browser
-signed in after pairing. Issue #850 discusses a way to trust the header on
-macOS.
+The web chat takes the `Tailscale-User-Login` header only when the
+connection's client end belongs to Tailscale's own daemon. Linux reads
+`/proc/net/tcp`; a Mac has no `/proc`, so the bot reads the kernel's TCP
+socket list (`net.inet.tcp.pcblist_n`) for the client socket's record:
+root must have made it, and the process that last used it must be
+Tailscale's daemon itself, running as root from where it is installed
+(`botcore/botcore/chat/mac_peer.py`; docs/security-model.md "Web chat"
+has the whole rule). A socket made by root is no proof of who asked for
+it, so the record's last user decides.
+
+That peer check is not enough on its own. On a Mac the header also
+counts only on a Tailscale release the chat lists as safe (the same list
+as Linux, `DIAL_SAFE` in `tailnet_source.py`), with the shared source
+checks (a request from another device of the tailnet, Tailscale 1.98 or
+newer on its TUN device). No other proof lifts that rule on a Mac. So
+on today's releases every browser on a Mac pairs once with a one-time
+code: run `python3 scripts/webchat-pair.py` in a terminal, which prints a
+QR code and a link that work once, for ten minutes, or open Settings,
+then Pair a browser, in a browser already paired. When a release joins
+the list, the sign-in starts to count with no further step. The doctor's
+`web chat: Tailscale sign-in` row says which applies, and why.
+
+Which Tailscale you run decides whether the header can count at all,
+once a listed release runs:
+
+- **The standalone app** (from tailscale.com): its network extension
+  `io.tailscale.ipn.macsys.network-extension` runs as root, its bundle
+  signed by Tailscale. It can.
+- **`tailscaled` started with sudo** from folders only root may change
+  (`/usr/local/bin` when root owns it): it can. Homebrew's `tailscaled`
+  lives in folders that belong to the person who installed Homebrew, so
+  it cannot.
+- **The App Store app**: its extension runs as you, so its sockets carry
+  the uid every process of yours has. It cannot.
+
+The `tailscale serve` line is the same for all three, and only its
+HTTP(S) proxy form is supported: a raw TCP forward (`tailscale serve
+--tcp`) to the chat's port would let any tailnet peer send the sign-in
+header. A Unix socket target (`tailscale serve unix:<path>`) is no way
+round this: the standalone app's extension runs in Apple's app sandbox,
+which refuses it a connect to a socket outside its own containers.
+
+As defence in depth, the root step for the network limit (`sudo bash
+deploy/enable-resident-netpolicy.sh`) denies the assistant's account
+direct access to the Tailscale daemons' local API: its job denies it the
+standalone app's folder, with entries that files made there later
+inherit, so a new token file is born denied; denies it the open-source
+daemon's socket, after the daemon makes it (the socket lives in a shared
+folder no deny may cover, so there is a window until the next run);
+looks, as a best effort, for a connection of the assistant's to that
+socket left from before the deny; and keeps pf refusing it the app's
+loopback port. The boundary audit's line and the doctor's `web chat:
+sign-in` row report it. It covers the account's own reach only, which
+is why it lifts no rule of the web chat's.

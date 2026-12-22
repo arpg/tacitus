@@ -160,8 +160,26 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    tailnet's ranges that is none of this machine's (its tailnet addresses
    from `tailscale status --json`, run as the owner and kept a minute;
    loopback; an interface address). A browser on the bot's own machine
-   therefore pairs once with the token. Off Linux, and with
-   `"trust_tailscale_header": false`, this path is off. A request on the
+   therefore pairs once with the token. On macOS there is no Unix socket
+   (the standalone app's extension runs in a sandbox that refuses it one)
+   and no `/proc`: the client socket comes from the kernel's socket list
+   (`net.inet.tcp.pcblist_n`, `mac_peer.client_socket`); root must have
+   made it, and the process that last used it must be, at that moment,
+   Tailscale's daemon running as root from its installed path (the
+   standalone app, its signature checked, or tailscaled started with
+   sudo from folders root alone may change;
+   `mac_peer.opened_by_tailscale`). The checks after that are the same as
+   on Linux over TCP, with one rule narrower: on a Mac only a release on
+   the shared list (`DIAL_SAFE`) counts, and no proof lifts that rule
+   (`resident_blocked` is False there; docs/macos-compat.md, D). So on
+   today's releases a Mac pairs by code, and the header starts to count
+   with no further step once a listed release runs there. A Mac install
+   gets no grace (it never took the header before, and a grace mark from
+   a store brought over from Linux does not apply). With the App Store app, on
+   other systems and with `"trust_tailscale_header": false`, this path is
+   off. Only the HTTP(S) proxy form of `tailscale serve` fronts the chat:
+   a raw TCP forward (`--tcp`) would pass any tailnet peer's header
+   through on tailscaled's own connection. A request on the
    Unix socket may arrive without the base path (tailscale serve's
    `--set-path` can take it off before a `unix:` target); the chat puts it
    back. tailscale serve's proxy sets `X-Forwarded-For` for every target;
@@ -172,14 +190,36 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    that way leaves "auto" on TCP, with its rules and the light's warning.
    Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
-   `{"token": "..."}` matching `pair_token_file` sets the cookie
-   (HttpOnly, SameSite=Strict, Secure when `public_url` is https). A
-   token file shorter than 16 characters is refused with a log line.
+   `{"token": "..."}` matching `pair_token_file`, or with `{"code":
+   "..."}`, a one-time pairing code (below), sets the cookie (HttpOnly,
+   SameSite=Strict, Secure when `public_url` is https). A token file
+   shorter than 16 characters is refused with a log line.
+
+**Pairing.** A one-time pairing code pairs one browser, once, within ten
+minutes (`PAIR_CODE_TTL_S`), and the long-lived token file stays as it
+is. Only the owner makes one: the owner's own web chat (Settings, then
+Pair a browser: `POST /api/pair/code`, which a relayed request never
+reaches) or the owner's command `python3 scripts/webchat-pair.py` in a
+terminal (it refuses any process that is not the owner's, and a run
+whose output is not a terminal). The answer is a link to `public_url`
+with the code in the fragment (`#tp=<code>`, so no server or proxy log
+holds it) and the same link for a QR code (`qr.js`; the command draws it
+with `relay_qr.terminal`). The store keeps only each code's hash
+(`pair_codes`), in the owner-private directory the assistant's account
+cannot open, and no log line names a code. The app takes the code from
+the fragment, drops it from the address, and posts it to `/api/pair`;
+the bot marks it used in the same step it checks it, so a second browser
+with the same link gets 401 with the way to a new code. The pairing
+lock and the pause after a wrong attempt apply as for the token. On a
+Mac, and for a browser on the bot's own computer, this is the usual way
+in.
 
 Anything else: 401 JSON `{"error": "not the owner"}`. When the header
-named the owner's login but the host has no `/proc` (macOS), the body
-adds `"hint"`: the header is trusted on Linux only, pair this browser
-with the token. When tailscaled's connection carried the owner's login
+named the owner's login and the peer check refused it on a Mac, the body
+adds `"hint"`: the header is trusted there only from Tailscale running as
+root, so with the App Store app pair this browser with the token
+(`MAC_HINT`); on a host that is neither Linux nor macOS it says the
+header is trusted on those two only (`HEADER_OFF_HINT`). When tailscaled's connection carried the owner's login
 but the request did not pass the checks of item 1, the hint says which
 (this computer, outside the tailnet, no source device, a daemon that
 could not be read, too old, in userspace networking mode, or a release

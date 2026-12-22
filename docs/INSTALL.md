@@ -194,8 +194,12 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    `/opt/ea-system` and starts them, installs the scheduled jobs and runs
    the root scripts the boundary audit names. Each step says what it does
    and why before it runs.
-7. **Install the app on your phone.** Open the chat's address, add it to
-   the Home Screen, and turn on Notifications in the channel drawer.
+7. **Pair your phone and install the app on it.** Once the bot runs,
+   `python3 scripts/webchat-pair.py` prints a QR code and a link that pair
+   one phone or browser, once, for ten minutes. Scan it with the phone's
+   camera, add the chat to the Home Screen, and turn on Notifications in
+   the channel drawer. Run it again for each phone or browser; a browser
+   already signed in makes codes too (Settings, then Pair a browser).
 
 The count leaves out the IT request, which comes before the install,
 and the questions you answer, since setup writes the files. Picking

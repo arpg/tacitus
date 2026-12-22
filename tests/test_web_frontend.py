@@ -37,14 +37,14 @@ PUBLIC_ORIGIN = "https://host.example.test:8444"
 
 def as_tailscaled(f: WebFrontend) -> WebFrontend:
     """Take this test process's own connections as tailscaled's: the
-    client's uid still comes from /proc/net/tcp, as on the host. Without
-    /proc (macOS, where the header path is off) every loopback peer is
-    taken as tailscaled's, so the routes are tested there too. Each request
-    is taken as one from another device of the tailnet; the checks of the
-    forwarded source and the daemon's version have their own tests
-    (test_web_hardening)."""
+    client's uid still comes from /proc/net/tcp, or on a Mac from the
+    kernel's socket list, as on the host. On a host with neither every
+    loopback peer is taken as tailscaled's, so the routes are tested there
+    too. Each request is taken as one from another device of the tailnet;
+    the checks of the forwarded source and the daemon's version have their
+    own tests (test_web_hardening)."""
     uid = os.geteuid()
-    if wf.PROC_NET[0].exists():
+    if wf.PROC_NET[0].exists() or wf.DARWIN:
         f.peer_is_tailscaled = lambda peer, local: wf.peer_uid(peer, local) == uid
     else:
         f.peer_is_tailscaled = lambda peer, local: True
@@ -802,11 +802,13 @@ def test_pairing_sets_the_cookie(tmp_path):
 
 
 def test_the_owners_header_on_a_host_without_proc_gets_a_401_that_says_to_pair(tmp_path, monkeypatch):
-    """peer_uid reads /proc/net/tcp*; a host without /proc (macOS) can never
-    take the Tailscale header, so the owner's own login from tailscale serve
-    was a bare 401 "not the owner" (2026-11-09). The body now carries a hint
-    to pair by token; a request with no header, or on a host with /proc,
-    gets the bare 401 as before, and pairing still signs the browser in."""
+    """peer_uid reads /proc/net/tcp* (on a Mac, the kernel's socket list); a
+    host with neither can never take the Tailscale header, so the owner's
+    own login from tailscale serve was a bare 401 "not the owner". The body
+    now carries a hint to pair by token; a request with no header, or on a
+    host with /proc, gets the bare 401 as before, and pairing still signs
+    the browser in."""
+    monkeypatch.setattr(wf, "DARWIN", False)
     monkeypatch.setattr(wf, "PROC_NET", (tmp_path / "no" / "tcp", tmp_path / "no" / "tcp6"))
     f = make(tmp_path, tailscaled=False)
     f.start()
@@ -814,7 +816,7 @@ def test_the_owners_header_on_a_host_without_proc_gets_a_401_that_says_to_pair(t
         status, _h, body = owner(f, "GET", "/api/me")
         got = json.loads(body)
         assert status == 401 and got["error"] == "not the owner"
-        assert "Linux only" in got.get("hint", "") and "pairing token" in got["hint"]
+        assert "Linux and macOS only" in got.get("hint", "") and "pairing token" in got["hint"]
         assert got["hint"] == wf.HEADER_OFF_HINT
         # no header: no hint (nothing was refused that a pairing would fix differently)
         status, _h, body = call(f, "GET", "/api/me")

@@ -58,13 +58,17 @@ class _NoRootGateLoader(_importlib_abc.Loader):
 
 
 class _NoRootGate(_importlib_abc.MetaPathFinder):
+    # A test file that imports conftest itself loads a second copy of this
+    # file: each copy skips every finder of this kind, or two would call
+    # each other without end.
+    KIND = "_NoRootGate"
     NAMES = ("graph_gate_client", "preprocessor.graph_gate_client")
 
     def find_spec(self, name, path=None, target=None):
         if name not in self.NAMES:
             return None
         for finder in _sys.meta_path:
-            if finder is self or not hasattr(finder, "find_spec"):
+            if getattr(finder, "KIND", None) == self.KIND or not hasattr(finder, "find_spec"):
                 continue
             spec = finder.find_spec(name, path, target)
             if spec is not None and spec.loader is not None:
@@ -73,7 +77,8 @@ class _NoRootGate(_importlib_abc.MetaPathFinder):
         return None
 
 
-_sys.meta_path.insert(0, _NoRootGate())
+if not any(getattr(f, "KIND", None) == "_NoRootGate" for f in _sys.meta_path):
+    _sys.meta_path.insert(0, _NoRootGate())
 
 # The web chat asks the host's Tailscale daemon and systemd about the
 # daemon (botcore.chat.tailnet_source: `tailscale status`, `systemctl show`).
@@ -106,13 +111,17 @@ class _NoDaemonLoader(_importlib_abc.Loader):
 
 
 class _NoDaemon(_importlib_abc.MetaPathFinder):
+    # A test file that imports conftest itself loads a second copy of this
+    # file: each copy skips every finder of this kind, or two would call
+    # each other without end.
+    KIND = "_NoDaemon"
     NAMES = ("botcore.chat.tailnet_source",)
 
     def find_spec(self, name, path=None, target=None):
         if name not in self.NAMES:
             return None
         for finder in _sys.meta_path:
-            if finder is self or not hasattr(finder, "find_spec"):
+            if getattr(finder, "KIND", None) == self.KIND or not hasattr(finder, "find_spec"):
                 continue
             spec = finder.find_spec(name, path, target)
             if spec is not None and spec.loader is not None:
@@ -121,7 +130,8 @@ class _NoDaemon(_importlib_abc.MetaPathFinder):
         return None
 
 
-_sys.meta_path.insert(0, _NoDaemon())
+if not any(getattr(f, "KIND", None) == "_NoDaemon" for f in _sys.meta_path):
+    _sys.meta_path.insert(0, _NoDaemon())
 
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in

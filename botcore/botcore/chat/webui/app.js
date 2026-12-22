@@ -5038,6 +5038,7 @@ function settingsMenu() {
     if ($('settings').dataset.page !== 'menu') { e.preventDefault(); settingsPage('menu'); }
   });
   $('pair-phone').addEventListener('click', () => { $('settings').close(); addDevice(); });
+  $('pair-once-open').addEventListener('click', () => { $('settings').close(); pairOnce(); });
   $('tour-again').addEventListener('click', () => { $('settings').close(); welcome(0); });
   $('passkey-row').addEventListener('click', passkeyMake);
   $('settings-save').addEventListener('click', saveSettings);
@@ -5870,7 +5871,44 @@ function showPair() {
   if (!$('pair').hidden) return;
   if (S.es) { S.es.close(); S.es = null; }
   $('pair').hidden = false;
+  if (S.pairOnceError) { $('pair-error').textContent = S.pairOnceError; S.pairOnceError = ''; }
   $('pair-token').focus();
+}
+
+// A one-time pairing link (`#tp=`, docs/webchat.md, Pairing): the code goes to the
+// bot once, which spends it and sets the sign-in cookie. The fragment leaves the
+// address at once, so the code stays in no history entry.
+async function pairWithCode(code) {
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const res = await fetch(apiUrl('/pair'), {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      S.pairOnceError = [j.error, j.hint].filter(Boolean).join(': ') || `HTTP ${res.status}`;
+    }
+  } catch (err) {
+    S.pairOnceError = err.message;
+  }
+}
+
+// Settings, Pair a browser: the bot makes a one-time code (POST /api/pair/code), shown
+// as a QR code and a link; it works once, for ten minutes.
+async function pairOnce() {
+  $('once-link').value = '';
+  $('once-qr').width = 0;
+  $('once-note').textContent = 'One moment...';
+  $('pair-once').showModal();
+  try {
+    const out = await call('POST', '/pair/code', {});
+    QR.draw($('once-qr'), out.qr, 4);
+    $('once-link').value = out.link;
+    $('once-note').textContent = `It works once, until ${when(out.expires)}. Never send this link through chat or mail.`;
+  } catch (e) {
+    $('once-note').textContent = `Could not start: ${e.message}`;
+  }
 }
 
 async function pair(e) {
@@ -5978,6 +6016,7 @@ async function boot() {
   // the owner's own phone through the relay too, when the bot lets it (owner_routes, handoff).
   const routes = ownerRoutes(), shown = settingsShown();
   $('pair-phone').hidden = !(routes === 'handoff' ? Boolean(S.me.handoff) : routes === 'all' && Boolean(S.me.relay));
+  $('pair-once-open').hidden = T.relay || routes !== 'all' || !S.me.pair_codes; // the owner's own copy only
   $('go-notify').hidden = !S.me.push;
   $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
   $('go-routing').hidden = T.relay || !shown.routing;
@@ -6134,6 +6173,8 @@ async function init() {
   }
   const pairing = /^#(tr[12])=([A-Za-z0-9_-]+)$/.exec(location.hash);
   if (pairing) await pairFromLink(pairing[1], pairing[2]);
+  const once = /^#tp=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+  if (once) await pairWithCode(once[1]);
   boot();
 }
 

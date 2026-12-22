@@ -1876,7 +1876,10 @@ def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
     this holds (docs/security-model.md, Web chat). `probe` and `blocked` stand in
     for the resident's connect and the ACL reading in tests."""
     name = "tailscaled: the resident cannot use tailscaled's local API"
-    if (system or platform.system()) != "Linux":
+    sysname = system or platform.system()
+    if sysname == "Darwin":
+        return check_tailscaled_api_mac(ctx, probe, blocked)
+    if sysname != "Linux":
         return []
     if ctx.resident is None:
         return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
@@ -1904,6 +1907,52 @@ def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
         return [res("WARN", name, "; ".join(problems), NETPOLICY_FIX)]
     return [res("PASS", name, "each tailscaled socket refuses the resident (" +
                 ", ".join(f"{p}: {got[p]}" for p in paths) + f"); {API_UNIT} keeps it")]
+
+
+MAC_API_LINE = "tailscaled: the resident's direct access to Tailscale's local API is denied"
+
+
+def check_tailscaled_api_mac(ctx: Ctx, probe=None, blocked=None, endpoints=None,
+                             state=None) -> list[dict]:
+    """The Mac's form of the line, defence in depth (the web chat's sign-in
+    does not rest on it): at most three minutes ago, with pf's policy in
+    effect, the root step's loader denied the resident direct access to
+    each Tailscale local API endpoint (the standalone app's folder and
+    token files, the open-source daemon's socket), saw a read and a
+    connect as the resident fail and, as a best effort, found no
+    connection of the resident's left from before the deny
+    (tailnet_source.resident_direct_access_denied_mac, read as the owner);
+    and a connect to each daemon socket made as the resident now fails.
+    `endpoints` and `state` stand in for the Mac's in tests."""
+    name = MAC_API_LINE
+    if ctx.resident is None:
+        return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
+    ts = _tailnet_source()
+    eps = ts.mac_endpoints() if endpoints is None else endpoints
+    if not eps:
+        return [res("PASS", name, "no Tailscale local API endpoint on this Mac")]
+    verdict = blocked if blocked is not None else ts.resident_direct_access_denied_mac(RESIDENT_USER)
+    sockets = [p for p, kind in eps if kind == "socket"]
+    got = (probe or _api_probe)(sockets) if sockets else {}
+    problems = []
+    if verdict is not True:
+        seen = (ts.mac_state() if state is None else state) or {}
+        why = seen.get("api_direct_why") or ("the loader has not judged the endpoints there are now"
+                                             if seen else "the loader's state is missing")
+        problems.append("the resident's direct access is not denied: " + why)
+    if got is None:
+        problems.append("the connect as the resident could not run")
+    else:
+        opened = [p for p in sockets if got.get(p) not in API_REFUSED]
+        if opened:
+            problems.append("a connect as the resident to " + ", ".join(
+                f"{p} ({got.get(p, 'no answer')})" for p in opened) + " was not refused")
+    if problems:
+        return [res("WARN", name, "; ".join(problems), NETPOLICY_FIX)]
+    return [res("PASS", name, "the resident's direct access to each endpoint is denied (" +
+                ", ".join(f"{p}: {'deny entry' if k == 'token' else got.get(p)}" for p, k in eps) +
+                "); the policy's loader keeps the entries and pf closes the loopback port. "
+                "Defence in depth: the web chat's sign-in does not rest on it")]
 
 
 CHECKS = [check_doctor, check_tokens, check_auth_custody, check_auth_pinned, check_private_reach, check_code_trees,

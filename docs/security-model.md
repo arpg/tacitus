@@ -2619,8 +2619,35 @@ machine never counts as the owner's login.*
      end date, and the doctor row says the date. A store made by this code carries the
      no-grace mark from its creation, whoever opens it first, so a new install gets no
      grace. The review pages (`draft_review.py`, `voice_eval.py`) take the same
-     check through one function, with the same hint and the same grace. Off Linux this
-     path is off.
+     check through one function, with the same hint and the same grace.
+   - **Loopback TCP on macOS** (`botcore/botcore/chat/mac_peer.py`). A Mac
+     has no `/proc`, and the standalone app's network extension runs in
+     Apple's app sandbox, which refuses it a connect to a Unix socket
+     outside its own containers, so TCP is the only way there. The
+     kernel's TCP socket list (`net.inet.tcp.pcblist_n`, which any user
+     may read) gives the client socket's record, and at each request the
+     pair must have exactly one established kernel socket (a user-space
+     network stack's flow is listed with no uid and makes the answer no);
+     root made it; the process that last used it is, at that moment,
+     Tailscale's daemon itself, a root process running from the daemon's
+     installed path (the standalone app's extension, whose bundle must
+     carry Tailscale's code signature, or `tailscaled` in folders root
+     alone may change); and it is no other process's delegate. A socket
+     made by root is no proof of who asked for it, so the record's last
+     user decides. Then the up check and the Linux TCP path's checks apply
+     through the same code, with one rule narrower: on a Mac the header
+     counts only on a release on the shared list (`DIAL_SAFE`), and no
+     other proof lifts that rule there (`resident_blocked` is False on a
+     Mac). What the root step does on a Mac denies only the assistant's
+     direct access, and a root-made socket some other process obtains is
+     beyond both a uid-matched firewall rule and a deny entry on the
+     daemon's socket. So on today's releases a Mac pairs with a one-time
+     code (docs/webchat.md, Pairing); when a release joins the list, the
+     header starts to count with no further step. A Mac install gets no
+     grace: the header never counted there before, and a grace mark in a
+     store brought over from Linux does not apply. With the App Store app
+     (its extension runs as the signed-in user, whose uid every process
+     of that user has) and on other systems this path is off.
 
    Either way, the request must come from another device on the tailnet.
    Three conditions must all hold. First, tailscaled must be version 1.98
@@ -2655,7 +2682,7 @@ machine never counts as the owner's login.*
    checks carry the rest. The Unix socket takes TCP out of the proof. The
    root step
    (`deploy/enable-resident-netpolicy.sh`) takes tailscaled's local API
-   away from ea-bot, durably. A drop-in for the daemon's unit runs
+   away from ea-bot, durably. On Linux a drop-in for the daemon's unit runs
    `ExecStartPre=+` to put an ACL entry for ea-bot on the socket's
    directory. It sets the entry the same as the default ACL, which the
    socket inherits. This runs at every start, before the socket exists. A
@@ -2667,6 +2694,23 @@ machine never counts as the owner's login.*
    A boundary audit line (`tailscaled:`) checks the proof and that a
    connect made as ea-bot fails. ea-bot's own reads of tailscaled go
    through the mediated `deck_serve.py read`.
+   On a Mac the root LaunchDaemon that keeps the network policy loaded
+   denies the assistant's account direct access to the daemons' local
+   API, as defence in depth: a deny on the standalone app's folder, which
+   files made there later inherit, so a new token file is born denied; a
+   deny on the open-source daemon's socket, put back after the daemon
+   makes it (the socket lives in a shared folder no deny may cover, so
+   there is a window until the next run); a best-effort look for a
+   connection of the account's to that socket left from before the deny;
+   and pf refusing it the app's loopback port. The audit's Mac line says
+   "the resident's direct access ... is denied", no more, and the web
+   chat's sign-in does not rest on it.
+
+   Only the HTTP(S) proxy form of `tailscale serve` is supported (`--https`
+   or `--http` with an `http://` or `unix:` target). A raw TCP forward to
+   the chat's port (`tailscale serve --tcp`) passes each tailnet peer's
+   bytes through unchanged on tailscaled's own connection, so any peer on
+   the tailnet could send the header.
 
    One more reason to switch to the Unix socket: while the bot is down (a
    restart, a deploy), its loopback TCP port is free. Any local account,
@@ -2975,6 +3019,7 @@ owner's only when it carries the owner's credential (Web chat, above).
 | `preprocessor/chat/` | Chat frontends; the owner check on Slack; the card registry |
 | `botcore/botcore/chat/web_frontend.py` | Web chat: serves only the owner-private block and files; Host, Sec-Fetch-Site and Origin checks; the login header only on tailscaled's connection, still up after the lookup (Web chat, above) |
 | `botcore/botcore/chat/tailnet_source.py` | Web chat: the login header only from tailscaled 1.98 or newer on a TUN device, for a request whose forwarded source is another device of the tailnet; the node's addresses and the daemon's version from `tailscale status` run as the owner (Web chat, above) |
+| `botcore/botcore/chat/mac_peer.py` | On macOS, the client socket's record from the kernel's TCP socket list (its creator's uid and the process that last used it), that process checked as Tailscale's root daemon at each request (path, uid, the standalone app's signature) (Web chat, above) |
 | `/home/<you>/.ea-private/` | owner-only `0700`: card registry, the web chat's store, button stores, Slack webhook file |
 | `preprocessor/graph_actions.py` | CLI-level token validation (defense layer 1) |
 | `preprocessor/graph_client.py` | Library-level token validation (defense layer 2) |

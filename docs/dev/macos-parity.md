@@ -49,7 +49,8 @@ request that closed the gap.
 | The doctor | systemd checks | launchd checks | proven | |
 | Updates | systemd timer | LaunchDaemon, hourly | test: loaded on the test Mac, no release installed there yet | |
 | The web chat on the tailnet | `tailscale serve` | the same | proven (loopback HTTP 200, the serve line) | |
-| The web chat trusts the Tailscale sign-in | `/proc/net/tcp` names the client | no `/proc`: each browser pairs once with the token | degraded | #850 |
+| The web chat trusts the Tailscale sign-in | `/proc/net/tcp` names the client; then the source, version, TUN and local API checks | the kernel's socket list (`net.inet.tcp.pcblist_n`) gives the client socket's record: root must have made it and Tailscale's daemon itself (the standalone app, its signature checked, or `tailscaled` in folders root alone may change) must have used it last, read at each request; then the Linux TCP checks, but only a release on the shared safe list counts and no proof lifts that; no grace. On today's releases each browser pairs once with a one-time code (`scripts/webchat-pair.py`, or Settings, then Pair a browser) | degraded: the peer check proven (the tailnet front's socket was root's, last used by the extension; a forged login on the loopback port from a second account and from the bot's own account refused; a root-made socket another account's process used last refused; a client that reset its connection while a root socket took its address pair refused); on release 1.106, not on the list, the login refused with the pairing step named | PR #938 |
+| The assistant's direct access to Tailscale's local API denied | an ACL on the daemon socket's directory before the daemon starts (`enable-resident-netpolicy.sh`), a path unit, the audit | the same root step, as defence in depth: its job denies ea-bot the standalone app's folder with entries new files inherit, and the open-source daemon's socket after the daemon makes it (a window until the next run), looks as a best effort for an earlier connection of ea-bot's, probes as ea-bot and records it; pf refuses ea-bot the app's loopback API port; the audit's line, the doctor's sign-in row; the web chat's sign-in does not rest on it | proven: with a throwaway account as ea-bot, the folder and the token refused (EACCES), the socket connect refused (EACCES), the loopback API port refused by pf, before any request; a file made in the folder after the deny was born denied; `--rollback` removed the entries | PR #938 |
 | The bot reaps runs a restart orphaned | `ps -axo pid=,ppid=,command=` (`preprocessor/orphan_reap.py`) | the same listing (BSD `pgrep -a` prints ids only and there is no `/proc`) | test | PR #922 |
 | The web chat backup | the script | the same, launchd restore lines | proven (backup written) | |
 
@@ -76,7 +77,7 @@ request that closed the gap.
 
 ## Counts
 
-Of the 36 rows: 17 proven, 10 test, 2 degraded, 6 missing, 1 not
+Of the 37 rows: 18 proven, 11 test, 2 degraded, 5 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
