@@ -343,10 +343,66 @@ python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1  # reads 
 The token cache is `~/.ea/auth/msal_token_cache.json`. A torn file is
 recovered on load (the client keeps its first JSON object).
 
+## Your accounts
+
+The mail step opens on a list of the accounts this computer already
+knows, and the person ticks theirs instead of saying where their mail is
+or typing an address. `scripts/install/setup_accounts.py` makes the list
+(the terminal, the setup page and `/setup` all read it; run it alone to
+see it). It reads, and changes nothing:
+
+- what an earlier setup recorded, the work address and the Gmail
+  accounts in `user-profile.json`;
+- the sign-ins: the Microsoft account in `auth/msal_token_cache.json`, and
+  each address with a Gmail or Google Calendar token;
+- on Linux, GNOME Online Accounts (Settings > Online Accounts) and
+  Thunderbird's identities; on a Mac, the accounts in Mail and the
+  calendar accounts in Calendar.
+
+On a Mac, macOS asks before a program reads Mail or Calendar. Setup reads
+them only where the permission is already given; "Look in this Mac's Mail
+and Calendar" on the page (`mac` typed at the terminal's question,
+`setup_accounts.py --ask-mac` alone) lets macOS ask, on the Mac's screen,
+naming the app setup runs in, which then keeps the permission. Setup says
+which app and why before macOS asks (the app is found from
+`TERM_PROGRAM`; an app it does not know is "the app you run setup in,
+usually Terminal"), and once macOS was asked, the list and the page's last
+steps say where to remove it: System Settings, Privacy & Security,
+Automation (Mail, under that app) and Calendars (that app). Mail is never
+opened by setup: open it first for its accounts.
+
+An Exchange or Microsoft 365 account is Outlook; a Google one is Gmail. A
+work address at the organization's own domain is placed by the domain's
+MX records: `*.mail.protection.outlook.com` is Microsoft 365, and
+`aspmx.l.google.com` or `*.google.com` is Google Workspace. Setup sends
+one DNS query for that MX record to the resolver in `/etc/resolv.conf`,
+carrying only the domain name, with a two-second limit; when every record
+names one service, the address is offered once, in that kind, and its row
+says where that came from and how to add the other kind. A mail filter in
+front of the domain, a mixed answer, an error, no network or no resolver
+leave the address offered both ways. `EA_SETUP_MX=off` skips the query. An account
+only the Mac's own Mail and Calendar read (iCloud, another mail server) is
+listed as "This Mac's Mail and Calendar" and cannot be picked until the
+assistant reads mail through them
+([macos-native-accounts.md](macos-native-accounts.md)). Not listed? Add it
+as `kind:address`. A service that is neither: ask in Discussions.
+
+What the picks write:
+
+- **Outlook alone:** the Graph settings, as before the list.
+- **Gmail alone:** the Gmail choice below.
+- **Outlook and Gmail:** with two or more picked, setup asks whose mail
+  is read (`mail-account`). Both copies of the choice
+  (`preprocessor/accounts.py`) name it. The other Google accounts'
+  calendars count toward free time, and their addresses count as yours
+  (`gmail_accounts`). With Gmail's mail and an Outlook account, the
+  calendar view and colleagues' free/busy are Outlook's.
+
 ## Gmail, with no Microsoft account
 
-A person with no Microsoft account answers `gmail` to the first question
-of the mail step (`mail-source`, then `gmail-account`). Setup then asks no
+A person with no Microsoft account picks only a Gmail account in the
+accounts list (an answers file may still say `"mail-source": "gmail"` and
+`gmail-account`). Setup then asks no
 Microsoft question and writes the choice twice: `mail` and `calendar` in
 `~/.ea/config/ea-config.json` (the assistant's own copy) and
 `~/.ea-private/accounts.json` (the copy intake, the ledger sync and the
@@ -405,7 +461,7 @@ message out of the inbox) and making labels. Google's scope would also
 allow moving a message to Trash; no Tacitus command does that, and none
 deletes mail. Nothing else changes. The token stays in the owner-private
 auth directory, which the assistant's own user cannot read, and every
-send still waits for your click on Send (docs/SECURITY.md, "Gmail label
+send still waits for your click on Send (docs/security-model.md, "Gmail label
 changes").
 
 Setup asks the question only when the Google client may ask for the
@@ -617,7 +673,7 @@ phone you add it to the Home Screen, where it runs as an app (a PWA). A
 phone off the tailnet can pair through a relay that sees only ciphertext
 ([docs/webchat-relay.md](webchat-relay.md)). The contract and the API
 are in [docs/webchat.md](webchat.md), the security rules in
-docs/SECURITY.md "Web chat". The table in
+docs/security-model.md "Web chat". The table in
 [INSTALL.md](INSTALL.md#choosing-a-chat-platform) compares it with
 Slack.
 
@@ -657,11 +713,24 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    `web chat:` rows check the settings, the sign-in, the store (its size,
    its messages, the newest one's age), the nightly backup, the push
    subscriptions and the relay.
-2. **Publish it on your tailnet**, on an HTTPS port of its own:
+2. **Publish it on your tailnet**, on an HTTPS port of its own. On
+   Linux point tailscale serve at the chat's Unix socket, which the bot
+   opens beside its store once it runs (step 3):
 
    ```bash
-   sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat   # the chat's own HTTPS origin on your tailnet
+   sudo tailscale serve --bg --https=8444 --set-path /chat unix:$HOME/.ea-private/webchat-serve.sock   # Linux: the strong way
+   sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat               # macOS, or before the bot has run
    ```
+
+   The doctor's `web chat: Tailscale sign-in` row prints the first line
+   with this install's own path. On the Unix socket the kernel tells the
+   bot which process connected, and only the Tailscale daemon counts;
+   over loopback TCP the bot can tell only that a socket of tailscaled's
+   connected, the weaker mode, which the doctor and the status light name
+   until you switch. Switching is the same command with the `unix:`
+   target: it replaces the route, and the TCP port keeps serving the
+   paired browsers and the relay. Until then the install works as before,
+   with the limits below.
 
    `sudo` is not needed when `tailscale set --operator=<you>` has made
    you this machine's Tailscale operator. The chat needs its own origin:
@@ -674,13 +743,21 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    pairing by token is then the only sign-in). That check reads
    `/proc/net/tcp`, so on macOS the header is never taken: there every
    browser, your laptop's too, pairs by token once (step 4), and the 401
-   a tailnet device gets before that says so.
+   a tailnet device gets before that says so. The header counts only for
+   a request from another device of your tailnet, with Tailscale 1.98 or
+   newer. Over loopback TCP it counts only on a Tailscale release the bot
+   lists as safe for that, or once the assistant's account cannot use
+   tailscaled's local API (`sudo bash deploy/enable-resident-netpolicy.sh`
+   denies it); otherwise each browser pairs once until you switch to the
+   Unix socket. The doctor's `web chat: Tailscale sign-in` row shows the
+   way in use, the version and the fix.
 3. **Start the bot.** On a new install the hardening step starts it. On
    a running install, `sudo systemctl restart ea-chat-bot` makes it read
    the new settings. Then open the `public_url` on your phone and add it
    to the Home Screen.
-4. Without Tailscale on the phone, and for every browser on a macOS
-   install, pairing by token works: the bot
+4. Without Tailscale on the phone, for a browser on the bot's own
+   computer, and for every browser on a macOS install, pairing by token
+   works: the bot
    writes a token to `<private dir>/webchat-pair.token` (the
    `pair_token_file` key moves it; mode 0600, at least 16 characters)
    and you enter it once in the app. Replacing the token signs every
@@ -872,7 +949,7 @@ hardened install; the template is in `config/`.
 
 The EA runs its Claude subprocesses as a dedicated `ea-bot` Unix user
 that can read the code and the config but cannot change them. This is
-Layer 1 of the security model (`docs/SECURITY.md`), the mechanism that
+Layer 1 of the security model (`docs/security-model.md`), the mechanism that
 keeps a prompt-injected EA from tampering with the bot, and it is
 mandatory on every host: the bot and `run-agent.sh` refuse to start
 without the user, and there is no opt-out variable.
@@ -1108,7 +1185,7 @@ the steps to turn it on for an existing install:
 
 ## Cron schedule
 
-The cron jobs are owner processes (`docs/SECURITY.md`, "Owner trust
+The cron jobs are owner processes (`docs/security-model.md`, "Owner trust
 rules"). `scripts/install/setup.sh` prints the entries for the mode and installs them
 when you confirm, or with `--install-cron`; a non-interactive run
 (`EA_NONINTERACTIVE=1`, `--non-interactive`, or no terminal on standard
@@ -1176,9 +1253,11 @@ and the Docker image's schedule writes the same ones (docs/docker.md,
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
 # without a completed run. The same tick rotates the owner's logs
-# (preprocessor/log_rotate.py): an append log past 10 MB is copied to
-# <name>.log.1.gz and truncated in place (four copies kept), and per-run
-# logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
+# (preprocessor/log_rotate.py, "Logs" below): an append log past 10 MB is
+# copied to <name>.log.1.gz and truncated in place (four copies kept),
+# per-run logs a week old go into <agent>-<YYYYMM>.tar.gz and the
+# scheduling dumps a month old into scheduler/<YYYYMM>.tar.gz (twelve
+# months kept); a record is never rotated, and one past 50 MB is named.
 # Then it tidies old scratch files in ~/.ea/state (preprocessor/state_tidy.py,
 # "Old scratch files" below): a report until you turn it on.
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
@@ -1260,6 +1339,15 @@ SHELL=/bin/bash
 PATH=/home/<you>/ea-system/.venv/bin:/usr/local/bin:/usr/bin:/bin
 ```
 
+On a Mac, setup.sh writes such a line itself, first in its block: cron's
+own PATH there is `/usr/bin:/bin`, whose `python3` is Apple's 3.9, so it
+names the python3 `install.sh` recorded
+(`PATH=/Users/<you>/.local/share/ea-system/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`).
+cron hands an assignment to the lines below it only, so your own lines
+above the block keep theirs. The doctor's `crontab: python3 for the jobs`
+check says which python3 the block's jobs get, and the root step writes
+the block again when that line is missing.
+
 ### The deferred-send signing key
 
 A one-time confirmation token lives 30 minutes; a scheduled send may fire
@@ -1340,18 +1428,57 @@ travelling: `python3 preprocessor/quiet_hours.py set-travel --timezone
 Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 `until`, and `clear-travel` ends it early.
 
+### Logs
+
+Two folders hold logs: `~/.ea-private/logs`, which only your processes
+write (the crons, the bot, the mediator), and `~/.ea/logs`, which the
+assistant's own processes write. The daily persistence digest tick
+bounds them (`preprocessor/log_rotate.py`), each kind by its own rule:
+
+| Kind | Files | Bound |
+|---|---|---|
+| append log | `~/.ea-private/logs/<name>.log`: the cron lines above, `slack-bot.log`, `sentinel.log`, `graph-client.log`, `mail-tagger.log`, `ledger-sync.log`, `update.log`, `boundary-audit.log`, `*.launchd.log` and the rest | past 10 MB it is copied to `<name>.log.1.gz` and truncated in place; four copies are kept |
+| per-run log | `<agent>-YYYYMMDD-HHMMSS.log`, `<agent>-failed-attempt-*.txt`; a plugin's `plugins/<name>/YYYY-MM-DD.log` and `<name>-failed-*.txt` | a week after its run it goes into its month's archive; twelve months of archives are kept |
+| dump folder | `~/.ea-private/logs/scheduler/<YYYY-MM-DD>/`, the bot's scheduling dumps (docs/SCHEDULING.md) | a day's folder 30 days old goes into `scheduler/<YYYYMM>.tar.gz`; twelve months are kept |
+| record | `~/.ea-private/logs`: `mail-mediator.log` (the mediator's audit), `claude-cost.log`, `outbound-owner.jsonl`, `web-tools.jsonl`, `reply-check.jsonl`, `mcp.jsonl`, `state-tidy.jsonl` and every other `.jsonl`; `~/.ea/logs`: `missed-closures.log`, `closure-scrubber.log`, `open-claims-audit.jsonl`, `item-feedback.jsonl`, `fetch-url.log`; the Graph gate's `/var/log/ea-gate/gate.log` (the gate's audit, one line per verdict, read whole by the boundary audit) | never rotated or removed |
+
+A record is a log that a measurement, a backtest or an audit reads
+whole: the closure measurements and the closure corpus read the
+missed-closure and auto-close logs, the outbound review reads the fetch
+log and the two owner-side request logs from a byte cursor that reports a
+shrink, and the reply check's report reads its record. Rotating one would
+lose that history or raise a false alarm, so its bound is a warning: past
+50 MB the daily tick names it in `persistence-digest.log` and the doctor's
+`logs: records` row warns. Nothing writes in `~/.ea/logs` or `/var/log/ea-gate` to bound it:
+your tick reads only the size of each record there, and the two old
+near-miss files are the state tidy's ("Old scratch files", below).
+
+`~/.ea-private/logs/pre-move/`, on an install from before the logs moved
+to the private folder, holds the old copies; nothing writes or reads it,
+so remove it when you no longer want it.
+
 ### Old scratch files
 
 Tacitus writes scratch files in `~/.ea/state` while it works: the brief
-for each email, the body file a draft is made from, a poll's answer list.
-Nothing reads them once the step that wrote them is done, and they pile
-up. The daily persistence digest tick, after the log rotation, runs the
-tidy (`preprocessor/state_tidy.py`): a file of a class below goes into a
+for each email, the body file a draft is made from, a poll's answer list,
+and in `~/.ea/state/scratch/` every other file it makes for one step under
+a name it picks (a body text, a preview image, a helper script and its
+output, a folder for one task; CLAUDE.md, "File locations"). Nothing
+reads them once the step that wrote them is done, and they pile up. The
+daily persistence digest tick, after the log rotation, runs the tidy
+(`preprocessor/state_tidy.py`): a file of a class below goes into a
 monthly archive in `~/.ea/state/tidy-archive/` once it has not changed for
 its time, and is then removed. An archive stays six months. A name no
 class holds is never touched: documents, letters, staged files, stores,
 registries and the ledger stay where they are, and so does any folder
-Tacitus made in `state` for one piece of work.
+Tacitus made at the top of `state`. Documents belong in
+`~/.ea/docs/<project>/`, which the tidy never reads.
+
+What the tidy leaves at the top of `~/.ea/state`, it counts by kind
+(documents, images, scripts) in its daily line and its weekly report:
+older installs hold documents and one-off files there from before the
+scratch folder. It moves and removes none of them; move the ones you keep
+to `~/.ea/docs/<project>/` and delete the rest yourself.
 
 It starts in report mode: each day it writes what it would remove in
 `~/.ea-private/logs/persistence-digest.log`, and once a week it tells you
@@ -1380,6 +1507,7 @@ with `sudo -n -u ea-bot` and reads back only its counts.
 | `id-handles` | `state/id-handles/<run>.json` | `id_handles.save`, one table per run | `id_handles.load`, within that run only | 7 days | remove |
 | `near-miss-log` | `logs/closure-scrubber-suppressed.log` | the closure check before this release; it now writes to `~/.ea-private/logs` | nothing | 7 days unchanged | pack |
 | `near-miss-seen` | `logs/closure-scrubber-suppressed-seen.json` | the same | nothing; its keys last 30 days | 31 days unchanged | remove |
+| `scratch` | every file in `state/scratch/` and the folders below it (six levels, never through a link) | the EA (CLAUDE.md, "File locations"; `docs/ea/gmail.md`, `letters.md`, `web-reading.md`); `fetch_url.py --save-image` | the step that wrote it, once | 30 days | pack; an empty folder there unchanged for 30 days is removed |
 
 The times are long against the one read each file gets: a brief or a body
 is read in the same minute it is written, and a revision writes a new one.
@@ -1417,11 +1545,19 @@ order (`deploy/apply-host-macos.sh`, behind the same one screen): the
 service account (`scripts/install/setup-ea-user-macos.sh`), the overlay,
 ea-bot's token login, the `tailscale serve` line, the LaunchDaemons
 (`deploy/macos/install-services.sh --confirmed`, [launchd](#launchd)),
-mail mediation and the cron lines. Of the audit's scripts it runs mail
-mediation only and prints the others as not available (they are
-Linux-only), each with what the audit found; a hardening line about the
-services themselves is printed to do by hand, with its macOS fix,
-`deploy/macos/install-services.sh`. The sections below say what each step does.
+mail mediation and the cron lines. Of the audit's scripts it runs four
+there: mail mediation, the network policy (pf rules in place of
+nftables: `deploy/enable-resident-netpolicy.sh` runs
+`deploy/macos/resident-netpolicy.sh`), ssh's `DenyUsers` drop-in
+(`deploy/ssh-deny-resident.sh`; macOS includes `sshd_config.d` too) and
+the lines that deny cron and `at` to ea-bot (`deploy/deny-resident-cron.sh`,
+in `/usr/lib/cron`, the Mac form of the hardening's scheduling step). It
+prints the others as not available (they are Linux-only: the auth pin,
+the process view), each with what the audit found,
+and they do not fail the command; a hardening line about the services
+themselves is printed to do by hand, with its macOS fix,
+`deploy/macos/install-services.sh`. [macos-parity.md](dev/macos-parity.md)
+lists every difference. The sections below say what each step does.
 
 The bot and the mail mediator run as you, but by default they load their
 environment and run their code from ea-bot's home, which ea-bot can
@@ -1455,7 +1591,7 @@ Revert by removing
 `/etc/systemd/system/*.service.d/harden.conf` and reloading. Afterwards
 run `./scripts/install/setup.sh --profile <name> --install-cron` once more so the cron
 lines run `/opt/ea-system`. The doctor's `hardening:` checks warn until the script
-has run. The full model is `docs/SECURITY.md`.
+has run. The full model is `docs/security-model.md`.
 
 Invariants that hold on every host, and that no install step may weaken:
 ea-bot isolation (no opt-out, no platform-conditional bypass), source
@@ -1760,7 +1896,7 @@ draft file after. `house_style.py show` prints the signature in use.
   Save puts it back once.
 
 The assistant cannot change the signature: it is read only from your
-private folder, and only by the parts that run as you (docs/SECURITY.md,
+private folder, and only by the parts that run as you (docs/security-model.md,
 "Owner trust rules").
 
 ## Optional features
@@ -2037,9 +2173,15 @@ tokens, the deck builder) is the normal state of a new install.
 - **The bot does not respond**: `systemctl status ea-chat-bot` and
   `journalctl -u ea-chat-bot -n 50`. Usual causes: a wrong channel id or
   owner id, an expired token, a stream the bot is not subscribed to.
-- **Graph errors**: the token may be expired; sign in again
-  (`python3 preprocessor/graph_client.py`), or re-run
-  `python3 scripts/install/user_init.py --phase auth`.
+- **Graph errors**: the token may be expired; sign in again from the
+  chat (say `connect Outlook`, then tap Sign in on its card;
+  docs/AUTHENTICATION.md, "Signing in again from the chat"), or in a
+  terminal (`python3 preprocessor/graph_client.py`), or re-run
+  `python3 scripts/install/user_init.py --phase auth`. With the Graph
+  gate on, sign in again as the gate at the computer
+  (`sudo bash deploy/enable-graph-gate.sh --sign-in`), or with `connect
+  Outlook` where root turned the gate's sign-in from the chat on
+  (docs/AUTHENTICATION.md, "Signing in again from the chat").
 - **Google "No credentials"**: `python3 preprocessor/google_calendar_client.py --setup`
   for the account named.
 - **A connector fails**: `claude mcp list` as ea-bot names it; enable

@@ -197,8 +197,8 @@ def test_the_auth_dir_and_the_tree_above_it_are_pinned(base):
     got = audit.check_auth_pinned(ctx, ismount=lambda p: p == str(tree / "auth"), system="Linux")
     assert got[0]["status"] == "WARN" and str(tree) in got[0]["detail"]
     assert audit.check_auth_pinned(ctx, ismount=lambda p: True, system="Linux")[0]["status"] == "PASS"
-    assert audit.check_auth_pinned(ctx, ismount=lambda p: False, system="Darwin")[0]["status"] == "PASS"
     assert audit.check_auth_pinned in audit.CHECKS
+    # macOS: tests/test_macos_parity.py (this file does not run on a Mac).
 
 
 def test_the_pin_check_reads_the_kernel_mount_table():
@@ -692,6 +692,29 @@ def _gate_ctx(tmp_path):
 
 def test_graph_gate_no_line_without_the_gate(tmp_path):
     assert audit.check_graph_gate(_gate_ctx(tmp_path), marker=tmp_path / "none") == []
+
+
+def test_graph_gate_compares_the_gates_modules_and_graph_client():
+    """The gate's own modules and graph_client (its sign-in, its cache, its
+    authority) are among those the audit compares with HEAD; the whole list
+    is derived from the gate's imports in tests/test_graph_gate.py."""
+    own = {f"preprocessor/{p.name}" for p in (ROOT / "preprocessor").glob("graph_gate*.py")}
+    assert own | {"preprocessor/graph_client.py"} <= set(audit.GATE_FILES)
+    assert all((ROOT / rel).is_file() for rel in audit.GATE_FILES)
+
+
+def test_graph_gate_no_sign_in_names_the_chat_where_the_gate_has_it(tmp_path):
+    ctx = _gate_ctx(tmp_path)
+    marker = tmp_path / "enabled"
+    marker.write_text("")
+
+    def fix(info):
+        rows = audit.check_graph_gate(ctx, marker=marker, tree=tmp_path / "gate", home=tmp_path / "keys",
+                                      env_file=tmp_path / "gate.env", info=info)
+        return next(r for r in rows if r["name"] == "graph gate: it enforces and it answers")["fix"]
+    assert "connect Outlook" not in fix({"ok": True, "signed_in": False})
+    assert "connect Outlook" in fix({"ok": True, "signed_in": False, "signin": {"version": 1}})
+    assert "--sign-in" in fix({"ok": True, "signed_in": False, "signin": {"version": 1}})
 
 
 def test_graph_gate_names_each_gap(tmp_path):

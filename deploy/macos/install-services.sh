@@ -91,6 +91,11 @@ if ! "$VENV_PY" -I -c 'import requests' 2>/dev/null; then
     exit 1
 fi
 LAUNCHER=/usr/local/libexec/ea-service-run.sh
+# The mediator's sandbox (deploy/macos/mediator-sandbox.sh): its profile, the
+# PDF reader's wrapper that is its one door out, and that wrapper's profile.
+MED_PROFILE=/usr/local/libexec/ea-mail-mediator.sb
+PDF_WRAPPER=/usr/local/libexec/ea-pdf-read
+PDF_PROFILE=/usr/local/libexec/ea-pdf-child.sb
 RELOAD="$REPO_DIR/deploy/macos/launchd-reload.sh"   # bootout, wait, bootstrap
 SUDOERS=/etc/sudoers.d/ea-services
 # launchd labels: a new install uses the neutral prefix; an install
@@ -123,7 +128,8 @@ status() {
     echo "  live:  $(cat "$LIVE/.version" 2>/dev/null || true) $(cat "$LIVE/.deployed-commit" 2>/dev/null || echo none)  ($LIVE)"
     echo "  repo:  $(sudo -u "$OWNER" git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo ?)  ($REPO_DIR)"
     echo "== files"
-    ls -l "$LAUNCHER" "$(plist_of "$BOT")" "$(plist_of "$MED")" "$(plist_of "$UPD")" "$SUDOERS" 2>&1 | sed 's/^/  /'
+    ls -l "$LAUNCHER" "$MED_PROFILE" "$PDF_WRAPPER" "$PDF_PROFILE" "$(plist_of "$BOT")" "$(plist_of "$MED")" \
+        "$(plist_of "$UPD")" "$SUDOERS" 2>&1 | sed 's/^/  /'
     ls -l "$BOT_ENV" "$SECRETS" "$PRIV/chat.json" 2>&1 | sed 's/^/  /'
 }
 
@@ -144,14 +150,15 @@ if [ "${1:-}" = --remove ]; then
         launchctl bootout "system/$j" 2>/dev/null || true
         rm -f "$(plist_of "$j")"
     done
-    rm -f "$LAUNCHER" "$SUDOERS"
-    echo "Removed the LaunchDaemons, the launcher and $SUDOERS."
+    rm -f "$LAUNCHER" "$MED_PROFILE" "$PDF_WRAPPER" "$PDF_PROFILE" "$SUDOERS"
+    echo "Removed the LaunchDaemons, the launcher, the mediator's sandbox and $SUDOERS."
     echo "Left in place: $LIVE and $PRIV (bot.env, secrets.env, chat.json)."
     exit 0
 fi
 
 for p in "$VENV_PY" "$EABOT_HOME/ea-system/ea-chat-bot.py" \
-         "$REPO_DIR/preprocessor/owner_trust.py" "$REPO_DIR/deploy/macos/ea-service-run.sh" "$RELOAD"; do
+         "$REPO_DIR/preprocessor/owner_trust.py" "$REPO_DIR/deploy/macos/ea-service-run.sh" \
+         "$REPO_DIR/deploy/macos/mediator-sandbox.sh" "$RELOAD"; do
     [ -e "$p" ] || { echo "ERROR: missing expected path: $p" >&2; exit 1; }
 done
 [ -d "$PRIV" ] && [ ! -L "$PRIV" ] && [ "$(stat -f %u "$PRIV")" = "$OWNER_UID" ] \
@@ -256,12 +263,30 @@ echo "[services] 4/7  harvested token file modes"
 as_owner "$VENV_PY" "$REPO_DIR/preprocessor/owner_trust.py" token-modes --ea-dir "$EA_TREE" \
     || echo "[services] WARNING: could not set the mode of a token file (see above)" >&2
 
-echo "[services] 5/7  root-owned launcher ($LAUNCHER)"
+echo "[services] 5/7  root-owned launcher ($LAUNCHER) and the mediator's sandbox ($MED_PROFILE)"
 install -d -o root -g wheel -m 755 /usr/local/libexec
 install -o root -g wheel -m 755 "$REPO_DIR/deploy/macos/ea-service-run.sh" "$LAUNCHER"
+# The mediator writes only to the roots its Linux unit writes to, plus the
+# owner's own temporary and cache folders, which macOS keeps per user.
+. "$REPO_DIR/deploy/macos/mediator-sandbox.sh"
+real_dir() { [ -n "$1" ] && ( cd "$1" 2>/dev/null && pwd -P ); }
+OWNER_TMP="$(real_dir "$(sudo -u "$OWNER" getconf DARWIN_USER_TEMP_DIR 2>/dev/null)")" || OWNER_TMP=""
+OWNER_CACHE="$(real_dir "$(sudo -u "$OWNER" getconf DARWIN_USER_CACHE_DIR 2>/dev/null)")" || OWNER_CACHE=""
+install -d -o "$OWNER" -g "$OWNER_GROUP" -m 700 "$OWNER_HOME/.ea-mediator-staging"
+write_root_file() {   # $1 path, $2 mode; the text on stdin
+    cat > "$1.tmp" && chown root:wheel "$1.tmp" && chmod "$2" "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+mediator_sandbox_profile "$OWNER_HOME" "$(cd "$EABOT_HOME" && pwd -P)" "$OWNER_TMP" "$OWNER_CACHE" \
+    | write_root_file "$MED_PROFILE" 644
+# The PDF reader's profile for the services' interpreter and the live tree,
+# as preprocessor/pdf_child.py builds it, and its wrapper.
+PDF_SBPL="$(as_owner "$VENV_PY" -I "$LIVE/preprocessor/pdf_child.py" --profile)" \
+    && [ -n "$PDF_SBPL" ] || { echo "ERROR: could not build the PDF reader's profile (pdf_child.py --profile)" >&2; exit 1; }
+printf '%s\n' "$PDF_SBPL" | write_root_file "$PDF_PROFILE" 644
+pdf_read_wrapper "$VENV_PY" "$LIVE" "$PDF_PROFILE" | write_root_file "$PDF_WRAPPER" 755
 
 echo "[services] 6/7  LaunchDaemons and the restart grant"
-write_plist() {   # $1 label, $2 program (under $LIVE), $3 extra env XML, $4 throttle
+write_plist() {   # $1 label, $2 program (under $LIVE), $3 extra env XML, $4 throttle, $5 launcher XML
     local plist log
     plist="$(plist_of "$1")"; log="$(log_of "$1")"
     install -d -o "$OWNER" -g "$OWNER_GROUP" -m 700 "$PRIV/logs"
@@ -280,7 +305,7 @@ write_plist() {   # $1 label, $2 program (under $LIVE), $3 extra env XML, $4 thr
         <string>/bin/bash</string>
         <string>$LAUNCHER</string>
         <string>--env</string><string>$BOT_ENV</string>
-        <string>--env</string><string>$SECRETS</string>
+        <string>--env</string><string>$SECRETS</string>${5:-}
         <string>--</string>
         <string>$VENV_PY</string>
         <string>$LIVE/$2</string>
@@ -306,7 +331,8 @@ EOF
 }
 case " $JOBS " in *" $BOT "*) write_plist "$BOT" ea-chat-bot.py "" 10 ;; esac
 write_plist "$MED" preprocessor/mail_mediator.py "
-        <key>EA_DIR</key><string>$EA_TREE</string>" 5
+        <key>EA_DIR</key><string>$EA_TREE</string>" 5 "
+        <string>--sandbox</string><string>$MED_PROFILE</string>"
 
 # The updater: hourly, as the owner, with its own wait of up to 15 minutes
 # first (launchd has no randomized delay). Not KeepAlive: each run ends.
@@ -354,10 +380,15 @@ else
 fi
 
 # The post-commit deploy restarts the two jobs; these exact commands only.
+# The mediator's sandbox reaches the PDF reader's own sandbox through its
+# wrapper, run as the owner (deploy/macos/mediator-sandbox.sh).
 cat > "$SUDOERS.tmp" <<EOF
 # Written by deploy/macos/install-services.sh: the deploy hook restarts the
-# EA services after it syncs $LIVE. These two commands only.
+# EA services after it syncs $LIVE (these two commands only), and an owner
+# process in the mail mediator's sandbox starts the PDF reader's child
+# through its root-owned wrapper.
 $OWNER ALL=(root) NOPASSWD: /bin/launchctl kickstart -k system/$BOT, /bin/launchctl kickstart -k system/$MED
+$OWNER ALL=($OWNER) NOPASSWD: $PDF_WRAPPER
 EOF
 chmod 440 "$SUDOERS.tmp"
 visudo -cf "$SUDOERS.tmp" >/dev/null || { rm -f "$SUDOERS.tmp"; echo "ERROR: sudoers syntax check failed" >&2; exit 1; }
@@ -370,19 +401,32 @@ echo "[services] 7/7  load and verify"
 # leave the job unloaded (2026-11-09). A job the helper cannot load is
 # reported and the other jobs are still loaded; the script exits 1 below.
 ok=1
+MED_FAILED=""
 for j in $JOBS; do
     "$RELOAD" "$j" "$(plist_of "$j")" || ok=0
 done
-for j in $JOBS; do
-    pid=""
+# A job's pid, once it has one and keeps it: KeepAlive restarts a job that
+# crashes at start, so a pid seen once can be a crash loop. The same pid
+# five seconds apart is a job that runs. Prints nothing for a job that
+# does not run.
+steady_pid() {
+    local pid="" again
     for _ in $(seq 1 30); do
-        pid="$(launchctl print "system/$j" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
+        pid="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
         [ -n "$pid" ] && break
         sleep 2
     done
-    if [ -z "$pid" ]; then
+    [ -n "$pid" ] || return 1
+    sleep 5
+    again="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
+    [ "$again" = "$pid" ] || { echo "    $1 restarted (pid $pid, then ${again:-none}): it crashes at start" >&2; return 1; }
+    echo "$pid"
+}
+for j in $JOBS; do
+    if ! pid="$(steady_pid "$j")"; then
         printf '  %-32s NOT RUNNING  %s\n' "$j" "$(job_line "$j")"; ok=0
         tail -5 "$(log_of "$j")" 2>/dev/null | sed 's/^/    /'
+        [ "$j" = "$MED" ] && MED_FAILED="it does not keep running"
         continue
     fi
     user="$(ps -o user= -p "$pid" | tr -d ' ')"
@@ -392,6 +436,27 @@ for j in $JOBS; do
     case "$cmd" in *"$LIVE/"*) ;; *) echo "    not running from $LIVE: $cmd" >&2; ok=0 ;; esac
     case "$cmd" in *"$EABOT_HOME/"*) echo "    command line names ea-bot space: $cmd" >&2; ok=0 ;; esac
 done
+
+# The mediator in its sandbox must still answer: one harmless request
+# through its queue, as ea-bot (preprocessor/mediator_ping.py). When it does
+# not keep running or does not answer, the mediator goes back to the
+# launcher without the sandbox, and this step fails and says so.
+if [ -z "${MED_FAILED:-}" ]; then
+    if ! ping_line="$(as_owner "$VENV_PY" -I "$LIVE/preprocessor/mediator_ping.py" --timeout 20 2>&1)"; then
+        MED_FAILED="${ping_line:-it did not answer a request}"
+    else
+        echo "  $MED: $ping_line, inside its sandbox"
+    fi
+fi
+if [ -n "${MED_FAILED:-}" ]; then
+    echo "[services] the mail mediator failed inside its sandbox: $MED_FAILED." >&2
+    echo "[services] it runs again without the sandbox, as before; the doctor's hardening line says so." >&2
+    write_plist "$MED" preprocessor/mail_mediator.py "
+        <key>EA_DIR</key><string>$EA_TREE</string>" 5
+    "$RELOAD" "$MED" "$(plist_of "$MED")" || true
+    echo "[services] logs: $(log_of "$MED"). Report it with: $VENV_PY $REPO_DIR/scripts/ea-doctor.py --share" >&2
+    ok=0
+fi
 
 if [ "$ok" = 1 ]; then
     echo "[services] done. The jobs ($JOBS) run as $OWNER from $LIVE with owner-private environment files only."

@@ -27,6 +27,7 @@ from pathlib import Path
 
 # Ensure the preprocessor package is importable
 sys.path.insert(0, str(Path(__file__).parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 # The mail and calendar clients of the configured backend (accounts.py):
 # graph_client itself for the graph backend, imported here as before.
 if __name__ == "__main__":
@@ -2657,6 +2658,10 @@ def enrich_with_attachment_hints(email_items: list, label: str = "") -> list:
 
     Only scans PDFs — skips images, Office docs, etc.
     Designed to be cheap: max 3 PDFs per message, max 2MB each.
+
+    The PDFs are read as pdf_utils reads them for an owner process
+    (pdf_child chooses the level); on a host with no sandbox, as the
+    assistant account only for the files the keep gate would hand it.
     """
     scanned = 0
     enriched = 0
@@ -2668,7 +2673,12 @@ def enrich_with_attachment_hints(email_items: list, label: str = "") -> list:
             continue
 
         scanned += 1
-        hints = pdf_utils.scan_message_pdf_attachments(msg_id, graph)
+        try:
+            import mail_privacy
+            resident_ok = mail_privacy.message_files_reach_resident(msg_id)
+        except Exception:
+            resident_ok = False
+        hints = pdf_utils.scan_message_pdf_attachments(msg_id, graph, resident_ok=resident_ok)
         if hints:
             item["attachment_hints"] = hints
             enriched += 1
@@ -3754,3 +3764,8 @@ if __name__ == "__main__":
     # fails the run.
     import project_intake
     project_intake.after_run()
+    # Then a new mail row that may belong with an open row is offered to
+    # the owner beside it (same_matter.py: an annotation and two taps on
+    # Home); off by its switch, never failing the run.
+    import same_matter
+    same_matter.after_run()

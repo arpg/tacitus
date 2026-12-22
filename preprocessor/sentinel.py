@@ -35,7 +35,7 @@ Alerting:
     cron it monitors).
   - If the primary webhook fails: retry once, then fall back to the
     'personal' webhook with a prefix. If both fail, append a JSONL record
-    to ~/.ea/logs/sentinel.log and exit non-zero. Never raises uncaught.
+    to ~/.ea-private/logs/sentinel.log and exit non-zero. Never raises uncaught.
   - Anti-spam: the fingerprint (sorted failing check names, each with a
     digest of its failure detail) is stored in
     ~/.ea/state/sentinel-state.json. An unchanged fingerprint re-alerts at
@@ -93,7 +93,7 @@ BOOTSTRAP_FILE = (Path.home() / ".local" / "state" / "ea-sentinel"
 POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
-from log_paths import owner_log, owner_log_dir  # noqa: E402
+from log_paths import owner_log, owner_log_dir, bot_log_path  # noqa: E402
 # ledger-sync.log and sentinel.log are written only by owner processes (the
 # cron redirect and sentinel itself), so they live in the owner-private log
 # dir, out of ea-bot's reach. LOG_DIR still scans the shared dir, where
@@ -128,6 +128,8 @@ REALERT_HOURS = 24
 HEARTBEAT_MAX_AGE_MIN = 45      # ledger_sync runs every 15 min
 DEFERRED_MAX_AGE_H = 12
 WEEKLY_MAX_AGE_DAYS = 8
+# The start of a hit for a failed-attempt file in check_recent_failures' detail.
+FAILED_ATTEMPT = "failed-attempt file:"
 FAILURE_PATTERNS = ("FATAL", "RETRY ALSO FAILED", "OUTPUT VALIDATION FAILED")
 MONITORED_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
 EA_BOT_CREDENTIALS = "/home/ea-bot/.claude/.credentials.json"
@@ -138,14 +140,16 @@ LOGIN_FIX = (f"cd / && sudo -u ea-bot env HOME={EA_BOT_HOME} "
              f"{EA_BOT_HOME}/.local/bin/claude, then /login, then Ctrl+C")
 # The bot's runner logs this phrase when a turn met a lost login or a
 # refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
-BOT_LOG = "slack-bot.log"
+BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
 LOGIN_LOST_MARKER = "Claude login is gone"
 LOGIN_LOST_WINDOW_MIN = 60
 # graph_client.authenticate's words when a background run finds no token it
 # can renew; the ledger sync prints them in its one JSON line per run.
 GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
-GRAPH_SIGN_IN_FIX = ("sign in again as the owner in a terminal: python3 preprocessor/graph_client.py "
-                     "(docs/AUTHENTICATION.md), or refresh the token an owner plugin's auth source supplies")
+GRAPH_SIGN_IN_FIX = ("sign in again from the chat (say connect Outlook, then tap Sign in on its card; "
+                     "preprocessor/outlook_signin.py), or as the owner in a terminal: python3 "
+                     "preprocessor/graph_client.py (docs/AUTHENTICATION.md), or refresh the token an "
+                     "owner plugin's auth source supplies")
 # The words GmailBackend._svc raises when no Gmail token can be had; the
 # ledger sync prints them in its one JSON error line. The line carries the
 # account's address, so only the words are matched and no detail repeats it.
@@ -345,7 +349,7 @@ def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
     bot's own log line. `claude auth status` reports a stored token as a
     login whatever the server says of it, so a refused token is seen
     here, on the first turn that hits it, and nowhere else."""
-    path = LOG_DIR / BOT_LOG
+    path = bot_log_path(LOG_DIR)
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
@@ -489,7 +493,7 @@ def check_recent_failures() -> tuple[bool, str]:
                 continue
             name = f.name
             if name.endswith(".txt") and "-failed-attempt-" in name:
-                hits.append(f"failed-attempt file: {name}")
+                hits.append(f"{FAILED_ATTEMPT} {name}")
                 continue
             if not (name.endswith(".log")
                     and name.startswith(MONITORED_AGENTS)):
@@ -505,6 +509,7 @@ def check_recent_failures() -> tuple[bool, str]:
     except Exception as e:
         return (True, f"log scan skipped ({e})")
     if hits:
+        hits.sort(key=lambda h: not h.startswith(FAILED_ATTEMPT))  # the status light shows only these; keep them in the first five
         return (False, "agent failures in last 24h: " + "; ".join(hits[:5]))
     return (True, "no hard failures in agent logs (24h)")
 
@@ -909,10 +914,29 @@ def check_mail_sign_in() -> tuple[bool, str]:
     nothing either way."""
     last = _last_line(LEDGER_SYNC_LOG)
     if GRAPH_SIGN_IN_MARKER in last:
+        signed_in = _chat_signed_in_at()
+        try:
+            ran = LEDGER_SYNC_LOG.stat().st_mtime
+        except OSError:
+            ran = None
+        if signed_in and ran and signed_in > ran:
+            return (True, "Outlook signed in again from the chat at "
+                          f"{datetime.fromtimestamp(signed_in, timezone.utc):%Y-%m-%d %H:%M} UTC, after "
+                          "the ledger sync's last run; its next run checks the new sign-in")
         return (False, "Outlook sign-in is GONE: the ledger sync's last run could not get a mail "
                        "token (graph_client: no refresh token it can use); mail reads, drafts and "
                        "sends fail until it is renewed; fix: " + GRAPH_SIGN_IN_FIX)
     return (True, "Outlook sign-in renews (the ledger sync's last run)")
+
+
+def _chat_signed_in_at() -> float | None:
+    """When the last chat sign-in saved the Outlook account (the
+    owner-private record outlook_signin.py writes); None without one."""
+    try:
+        import outlook_signin
+        return outlook_signin.signed_in_at()
+    except Exception:
+        return None
 
 
 def check_gmail_sign_in() -> tuple[bool, str]:

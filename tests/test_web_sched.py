@@ -194,7 +194,7 @@ def bot(tmp_path, monkeypatch):
         posted_cards.append(ref)
         return ref
 
-    ns = {"json": json, "re": re, "time": time, "log": _Log(), "FRONTEND": fe, "_PS": fe.prompt_strings(),
+    ns = {"_signin_addresses": __import__("signin_addresses"), "json": json, "re": re, "time": time, "log": _Log(), "FRONTEND": fe, "_PS": fe.prompt_strings(),
           "CHANNEL_ID": fe.main_channel, "CHANNEL_NAME": fe.main_channel_name,
           "SCHED_CHANNEL_ID": fe.sched_channel, "OWNER_USER_ID": fe.owner_id,
           "BOT_USER_ID_CELL": [fe.bot_user_id], "EA_DIR": tmp_path, "_USER_FIRST_NAME": "Robin",

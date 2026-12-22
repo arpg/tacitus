@@ -40,6 +40,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 READ_ROOTS = ("state", "docs", "uploads", "letters", "research")
@@ -329,7 +330,7 @@ def pdf_text(path: Path) -> str:
     data = path.read_bytes()
     text, status = pdf_utils.extract_text_from_pdf(data, max_pages=200)
     if status != pdf_utils.OK:
-        raise DocError(f"{path.name}: no text ({status})")
+        raise DocError(f"{path.name}: no text ({pdf_utils.unread_reason(status)})")
     tex = letter_source(data)
     built = f"Built by compile_letter.py from {tex}; edit that file and compile again.\n\n" if tex else ""
     return f"# {path.name} (pdf)\n\n{built}{text}"

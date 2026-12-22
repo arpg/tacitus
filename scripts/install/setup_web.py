@@ -158,6 +158,10 @@ class SetupServer(http.server.ThreadingHTTPServer):
         self.idle_s = idle_s
         self.last_seen = time.monotonic()
         self.tz = tz
+        # The page's "Look in this Mac's Mail and Calendar" sets it: from
+        # then on the accounts list is read with macOS's questions asked
+        # (setup_accounts.found, ask_mac).
+        self.ask_mac = False
 
     def process_request(self, request, client_address) -> None:
         if not self._slots.acquire(blocking=False):
@@ -181,7 +185,7 @@ class SetupServer(http.server.ThreadingHTTPServer):
         user_init.use_ea_dir(self.ea_dir)
         if self.tz is None:
             self.tz = user_init.detect_system_timezone()
-        return user_init.context(tz=self.tz)
+        return user_init.context(tz=self.tz, ask_mac=self.ask_mac)
 
     def stop_later(self) -> None:
         threading.Thread(target=self.shutdown, daemon=True).start()
@@ -345,6 +349,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "POST" and route == "doctor":
             self._doctor()
             return
+        if method == "POST" and route == "accounts/mac":
+            # The person pressed the button: macOS may ask on this Mac's
+            # screen, and the list is read again with its answers.
+            if sys.platform != "darwin":
+                raise HttpError(404, "not found")
+            with srv.lock:
+                srv.ask_mac = True
+                self._json(200, Q.account_offer(srv.context(), Q.assistant_name()))
+            return
         if method == "POST" and route == "done":
             self._json(200, {"ok": True, "message": "The setup page has stopped."})
             print("setup_web: Done pressed; the setup page stops.", flush=True)
@@ -363,7 +376,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         questions this phase asks the page."""
         if not isinstance(raw, dict):
             raise HttpError(400, "answers must be a JSON object")
-        known = {q["key"] for q in Q.questions(pid, "web")} if pid != "state" else set()
+        known = {q["key"] for q in Q.asked_on_page(pid)} if pid != "state" else set()
         for key, value in raw.items():
             if not isinstance(key, str) or len(key) > MAX_KEY or key not in known:
                 raise HttpError(400, f"{str(key)[:MAX_KEY]!r} is not a question of {pid}")
@@ -441,9 +454,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise HttpError(502, f"the checklist did not answer: {tail[0][:300]}") from None
         finally:
             srv.doctor_lock.release()
-        count = {s: sum(1 for row in rows if row["status"] == s) for s in ("PASS", "WARN", "FAIL")}
-        self._json(200, {"results": rows, "pass": count["PASS"], "warn": count["WARN"],
-                         "fail": count["FAIL"], "exit": r.returncode})
+        count = {s: sum(1 for row in rows if row["status"] == s) for s in ("PASS", "INFO", "WARN", "FAIL")}
+        self._json(200, {"results": rows, "pass": count["PASS"], "info": count["INFO"],
+                         "warn": count["WARN"], "fail": count["FAIL"], "exit": r.returncode})
 
 
 # -- running it -----------------------------------------------------------

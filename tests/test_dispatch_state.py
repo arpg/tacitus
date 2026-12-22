@@ -170,22 +170,14 @@ def test_run_id_is_exported_to_the_claude_subprocess():
         "are unattributable")
     assert "_sudo_claude_cmd(args, run_id=run_id, extra_env=extra_env)" in BOT_SRC, (
         "_run_claude_streaming must forward the dispatch's run id")
-    assert BOT_SRC.count('label="mono", run_id=run_id') == 4, (
+    assert BOT_SRC.count('label="mono", run_id=st.run_id') == 4, (
         "all four mono spawn sites (fresh, resume, resume-fallback, the "
         "Claude rerun of a remote-arm turn) must pass the run id")
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    raise SystemExit(1 if failed else 0)
+    import sys
+
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

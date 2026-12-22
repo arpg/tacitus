@@ -23,6 +23,11 @@ export EA_GRAPH_LANE=background
 # -------------------------------------------------------------------
 EA_DIR="${EA_DIR:-$HOME/.ea}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Every hop to the assistant's account starts from /, as run-agent.sh's do:
+# it cannot read the directory cron starts this script in, and on a Mac a
+# shell started there prints getcwd errors and a Python stops at its first
+# import. Every path a hop carries is absolute.
+sudo() { ( cd / && command sudo "$@" ); }
 # Every file under EA_DIR is ea-bot space: this script reads and writes it
 # through scripts/owner-io.sh, which does so as ea-bot. EA_DIR resolves
 # through the owner's own symlinks only.
@@ -399,16 +404,52 @@ fi
 log "Running collect.py..."
 "$OWNER_IO" mkdir "$EA_BOT_PLUGIN_STATE" 2>/dev/null || true
 
-# Plugin-local secrets from .env.secrets, exposed as env vars to collect.py
-# and Claude. The file is ea-bot space, so it is read as ea-bot and parsed
-# as data (owner-io.sh kv): each KEY=VALUE line becomes one `env` argument,
-# with no word splitting or globbing, and the loader and interpreter
-# variables are refused.
-PLUGIN_SECRETS_ENV=()
-while IFS= read -r -d '' _kv; do
-    PLUGIN_SECRETS_ENV+=("$_kv")
-done < <("$OWNER_IO" kv "$EA_BOT_PLUGIN_DIR/.env.secrets" 2>>"$LOG_FILE")
-unset _kv
+# Plugin-local secrets from .env.secrets reach collect.py and the Claude
+# run as environment variables, set by preprocessor/plugin_env.py, which
+# runs as ea-bot in front of each command: it reads the file (ea-bot space)
+# as data, sets the names the plugin may set in its own environment and
+# execs the command. No owner process reads the file. The sudo command
+# lines carry the file's path and the names the plugin declared, never a
+# value: an argument list shows in the process list to every local account
+# for as long as the run lasts (ps on a Mac, /proc on Linux without
+# hidepid).
+#
+# Which names: ea-bot can write the plugin's .env.secrets and its
+# plugin.json, so the owner's lock decides. A locked plugin passes the
+# secret names of the manifest the owner accepted (--names), and the
+# helper skips and logs any other name; a v1 plugin that declares none
+# (unadopted, or adopted before v1 manifests could declare them) passes
+# --undeclared (plugin_env.mode). Either way the helper never sets a name
+# on its deny list: the loader's, the shell's, the proxies' and
+# certificates', an interpreter's, the Claude CLI's, and every EA_* name.
+PLUGIN_SECRETS_FILE="$EA_BOT_PLUGIN_DIR/.env.secrets"
+SECRETS_MODE=(--names "")
+_mode=$(printf '%s' "$MANIFEST_JSON" | "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_env.py" mode "$LOCKED" 2>>"$LOG_FILE") \
+    || _mode="names "
+case "$_mode" in
+    undeclared) SECRETS_MODE=(--undeclared) ;;
+    "names "*) SECRETS_MODE=(--names "${_mode#names }") ;;
+esac
+unset _mode
+# The helper runs on the system's python3 with -I -S (standard library
+# only, no site packages), not on ea-bot's own venv, whose files ea-bot can
+# change. It runs from ea-bot's copy of the code; where that copy lacks it,
+# its program text from this script's own tree goes on its standard input
+# (never on the command line, which sudo logs), and the command then reads
+# /dev/null.
+ENV_FILE_PY=/usr/bin/python3
+[[ -x "$ENV_FILE_PY" ]] || ENV_FILE_PY="$EA_BOT_PYTHON3"
+if [[ -f "$EA_BOT_SCRIPT_DIR/preprocessor/plugin_env.py" ]]; then
+    ENV_FILE_EXEC=("$ENV_FILE_PY" -I -S "$EA_BOT_SCRIPT_DIR/preprocessor/plugin_env.py" run "$PLUGIN_SECRETS_FILE" "${SECRETS_MODE[@]}" --)
+    ENV_FILE_STDIN=/dev/null
+else
+    ENV_FILE_EXEC=("$ENV_FILE_PY" -I -S - run "$PLUGIN_SECRETS_FILE" "${SECRETS_MODE[@]}" --)
+    ENV_FILE_STDIN="$SCRIPT_DIR/preprocessor/plugin_env.py"
+fi
+# Runs from here on keep the plugin's secrets off the command line; the
+# doctor reads this mark's time to tell runs before it from runs after
+# (ea-doctor.py, check_plugin_secret_rotation).
+[[ -e "$LOG_DIR/.secrets-off-argv" ]] || : > "$LOG_DIR/.secrets-off-argv" 2>/dev/null || true
 
 if (( ${#COLLECT_EXTRA_ARGS[@]} )); then
     log "collect.py extra args: ${COLLECT_EXTRA_ARGS[*]}"
@@ -428,9 +469,9 @@ if ! sudo -u ea-bot env \
     EA_GRAPH_LANE=background \
     PYTHONPATH="$EA_BOT_SCRIPT_DIR/preprocessor:$EA_BOT_SCRIPT_DIR" \
     PATH="/usr/local/bin:/usr/bin:/bin" \
-    "${PLUGIN_SECRETS_ENV[@]}" \
+    "${ENV_FILE_EXEC[@]}" \
     "$EA_BOT_PYTHON3" "$EA_BOT_PLUGIN_DIR/collect.py" ${COLLECT_EXTRA_ARGS[@]+"${COLLECT_EXTRA_ARGS[@]}"} \
-    2>>"$LOG_FILE" \
+    < "$ENV_FILE_STDIN" 2>>"$LOG_FILE" \
     | "$OWNER_IO" write "$EA_BOT_COLLECT_OUT" 2>>"$LOG_FILE"; then
     log "collect.py FAILED. See log for details. Aborting (no digest posted)."
     # A failed collect posts no digest, so say that it failed, at most once
@@ -452,7 +493,7 @@ alerts.post_to_chat(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'], notice=os
 fi
 "$OWNER_IO" rm "$EA_BOT_PLUGIN_STATE/.collect-failed-alerted" 2>/dev/null || true
 
-COLLECT_SIZE=$(stat -c%s "$EA_BOT_COLLECT_OUT" 2>/dev/null || echo 0)
+COLLECT_SIZE=$(stat -c%s "$EA_BOT_COLLECT_OUT" 2>/dev/null || stat -f%z "$EA_BOT_COLLECT_OUT" 2>/dev/null || echo 0)
 log "collect.py produced ${COLLECT_SIZE} bytes of JSON."
 
 # Deterministic short-circuit: if collect.py emitted `"should_post": false`,
@@ -743,7 +784,14 @@ fi
 # event, as when `timeout` cut it off. So the substitution prints both
 # stages' statuses on a last line of its own, which is split off below: the
 # run's status is the model's (124 for a timeout), else the logger's.
-CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
+# macOS ships no `timeout` (every plugin's model run ended 127 there), so
+# a stand-in with the same contract, 124 when the time runs out, bounds it.
+if command -v timeout >/dev/null 2>&1; then
+    BOUNDED=(timeout)
+else
+    BOUNDED=("$PYTHON3" "$SCRIPT_DIR/scripts/run-bounded.py")
+fi
+CLAUDE_OUTPUT=$(cd / && "${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
     EA_RUN_ID="$PLUGIN_RUN_ID" \
@@ -752,13 +800,13 @@ CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
     PATH="$EA_BOT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
-    "${PLUGIN_SECRETS_ENV[@]}" \
-    ${MCP_ENV[@]+"${MCP_ENV[@]}"} \
+    "${ENV_FILE_EXEC[@]}" \
+    env ${MCP_ENV[@]+"${MCP_ENV[@]}"} \
     bash -c 'cd "$0" && claude -p "$1" --model "$2" --allowedTools "$3" --disallowedTools "$4" --permission-mode dontAsk --output-format stream-json --verbose "${@:5}"' \
     "$EA_BOT_HOME" "$PROMPT" "$MODEL" "$ALLOWED_TOOLS" "$DISALLOWED_TOOLS" \
     ${CLAUDE_FLAGS[@]+"${CLAUDE_FLAGS[@]}"} \
     ${MCP_FLAGS[@]+"${MCP_FLAGS[@]}"} \
-    2>>"$LOG_FILE" \
+    < "$ENV_FILE_STDIN" 2>>"$LOG_FILE" \
   | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/log_claude_cost.py" \
         --agent "plugin:$PLUGIN_NAME" --model "$MODEL" ${WORK_PROMPT:+--prompt-file "$WORK_PROMPT"} 2>>"$LOG_FILE"
   printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
@@ -847,7 +895,7 @@ if [[ "$VALIDATION" != "ok" ]]; then
     log "Failed-attempt output written to: $DEBUG_DUMP"
     log "First 300 chars: $(printf '%s' "$CLAUDE_OUTPUT" | head -c 300 | tr '\n' ' ')"
     log "Skipping chat post of malformed output; posting :warning: instead."
-    WARN_TEXT=":warning: \`plugin:$PLUGIN_NAME\` produced output that failed validation: \`$VALIDATION\`. See \`~/.ea/logs/plugins/$PLUGIN_NAME/\` for details. No content posted."
+    WARN_TEXT=":warning: \`plugin:$PLUGIN_NAME\` produced output that failed validation: \`$VALIDATION\`. See \`~/.ea-private/logs/plugins/$PLUGIN_NAME/\` for details. No content posted."
     POST_KEY="$CHANNEL_KEY" POST_TEXT="$WARN_TEXT" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')

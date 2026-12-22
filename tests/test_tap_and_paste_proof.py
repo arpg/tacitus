@@ -493,7 +493,7 @@ def test_a_close_quoted_from_a_pasted_block_stays_his_to_confirm(tmp_path, monke
     msgs = [types.SimpleNamespace(msg_id="T1", text="Done from the ride, thanks.\n" + BLOCK, user_id="U-OWNER",
                                   is_bot=False, is_self=False),
             types.SimpleNamespace(msg_id="T2", text="Closed it.", user_id="B-BOT", is_bot=True, is_self=True)]
-    fe = types.SimpleNamespace(thread_replies=lambda channel, thread, limit: msgs)
+    fe = types.SimpleNamespace(thread_replies=lambda channel, thread, limit, **kw: msgs)
     ns = {"FRONTEND": fe, "OWNER_USER_ID": "U-OWNER", "_owner_staged": owner_staged,
           "CLAIM_CHECK_MESSAGES": 500, "CLAIM_CHECK_CHARS": 8000,
           "log": types.SimpleNamespace(warning=lambda *a: None)}

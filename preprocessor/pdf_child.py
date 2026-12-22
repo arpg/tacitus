@@ -16,7 +16,9 @@ The child, before it reads a byte:
 - has an empty environment, `/` as its directory and no descriptor but
   its three pipes, so no token, key or path an owner variable names;
 - bounds itself: address space, CPU time, open files, no file it may
-  grow, no core;
+  grow, no core; macOS refuses the address-space limit, so there the
+  owner watches the child's memory and ends it past the same bound
+  (memory_watch);
 - on Linux, confines itself with what the kernel offers any user, with
   no install step: no_new_privs; a Landlock domain in which it may read
   only the system's programs and libraries, the Python install, the
@@ -31,15 +33,31 @@ The child, before it reads a byte:
 It answers one line, `PDFTEXT-OK <json>`, then the text: the status
 pdf_utils gives, the text's length in bytes and how it was confined. The
 owner takes the text only from a clean exit with that frame, at the
-length it names, as UTF-8 and at most MAX_TEXT_BYTES; anything else is a
-failed read, never text. Where the platform offers no confinement (a
-kernel without Landlock, an unknown architecture for the filter, a Mac
-without sandbox-exec) the child still runs bounded with an empty
-environment and says so; the owner process logs that once
-(docs/SECURITY.md, "Mail attachments").
+length it names, as UTF-8, at most MAX_TEXT_BYTES and from a child that
+says it is fully confined; anything else is a failed read, never text. A
+child that cannot confine itself fully reads nothing.
+
+The level an owner process reads at is chosen once per process, before
+a byte of mail leaves it (`choose`), by a probe child that confines
+itself and reads no PDF:
+
+  sandboxed   the probe is fully confined (Landlock and seccomp; macOS:
+              sandbox-exec): the confined child above reads;
+  separated   it is not, and pdftotext is installed: pdftotext reads in a
+              separated, limited child (pdf_fallback.py), as the
+              assistant account for a file the keep gate would hand that
+              account, else as the owner;
+  not-read    neither: no PDF text is read, and each read says so
+              (pdf_utils.NOT_READ, "the PDF was not read on this
+              computer").
+
+Any error in the choice is not-read. A level below sandboxed is logged
+once per process, and every level used is recorded in the owner-private
+folder (RECORD) for the status light; `--check` and the doctor print the
+level (docs/security-model.md, "Mail attachments").
 
     python3 -I -B pdf_child.py --child <max pages>     (the child; bytes on stdin)
-    python3 pdf_child.py --check                       (how a child here is confined)
+    python3 pdf_child.py --check                       (the level this computer reads at)
 """
 from __future__ import annotations
 
@@ -48,6 +66,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -55,16 +74,28 @@ HERE = Path(__file__).resolve().parent
 CHILD_FLAG = "--child"
 FRAME = b"PDFTEXT-OK "
 TIMEOUT_S = 60
+PROBE_TIMEOUT_S = 30
 MAX_TEXT_BYTES = 4_000_000
+MAX_FRAME_BYTES = MAX_TEXT_BYTES + 2100
 MAX_INPUT_BYTES = 64_000_000
 MEMORY_BYTES = 1 << 30
+MEMORY_FAILED = "failed: the PDF reader went past its memory bound"
+WATCH_EVERY_S = 0.1
 CPU_SECONDS = 60
 OPEN_FILES = 64
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", "LANG": "C.UTF-8",
        "LC_ALL": "C.UTF-8"}
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _CONFINED = re.compile(r"[a-z0-9+.:-]{1,80}")
-_NOTED: set[str] = set()
+
+SANDBOXED, SEPARATED, NOT_READ = "sandboxed", "separated", "not-read"
+LEVELS = (SANDBOXED, SEPARATED, NOT_READ)
+RECORD = "pdf-reader.json"
+RECORD_AGAIN_S = 3600
+_CHOICE: dict | None = None
+_CHOICE_AT = 0.0
+CHOICE_TTL_S = 3600
+_USED: set = set()
 
 
 # ── the owner side ───────────────────────────────────────────────────
@@ -106,19 +137,36 @@ def _python_dirs(with_path: bool = False) -> list[str]:
     return out
 
 
-def _sbpl(paths: list[str]) -> str:
+# Homebrew's prefixes (Apple silicon, Intel). Each holds programs and
+# libraries, which the child reads, and, in var/ and etc/, the data and the
+# settings of the services Homebrew runs for the owner (a database, an
+# agent's token), which it never reads: on Linux /etc is read only for the
+# files _read_paths names. Its fonts and poppler settings stay readable, as
+# /etc/fonts and /etc/poppler are on Linux.
+BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+BREW_PRIVATE = ("var", "etc")
+BREW_ETC_READ = ("fonts", "poppler")
+
+
+def _sbpl(paths: list[str], brew_prefixes: tuple[str, ...] = BREW_PREFIXES) -> str:
     """The macOS sandbox profile: deny by default, read the system and the
-    Python folders, run programs from them, no network."""
+    Python folders, run programs from them, no network. Of a Homebrew
+    prefix, var/ and etc/ stay out (but etc/fonts and etc/poppler). A later
+    rule wins over an earlier one, so the denials follow the grants."""
     def q(p: str) -> str:
         return '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    system = ["/usr", "/bin", "/System", "/Library/Frameworks", "/opt/homebrew",
+    system = ["/usr", "/bin", "/System", "/Library/Frameworks", *brew_prefixes,
               "/private/etc", "/private/var/db/dyld", "/private/var/db/timezone"]
     subpaths = " ".join(f"(subpath {q(p)})" for p in system + paths)
+    private = " ".join(f"(subpath {q(f'{b}/{d}')})" for b in brew_prefixes for d in BREW_PRIVATE)
+    etc_read = " ".join(f"(subpath {q(f'{b}/etc/{d}')})" for b in brew_prefixes for d in BREW_ETC_READ)
     return ("(version 1)\n(deny default)\n"
             "(allow process-fork)\n"
             f"(allow process-exec {subpaths})\n"
             f"(allow file-read* {subpaths} (literal \"/dev/null\") (literal \"/dev/urandom\") "
             "(literal \"/dev/random\") (literal \"/\"))\n"
+            f"(deny process-exec file-read* {private})\n"
+            f"(allow file-read* {etc_read})\n"
             "(allow file-read-metadata)\n"
             "(allow file-write-data (literal \"/dev/null\"))\n"
             "(allow sysctl-read)\n"
@@ -126,25 +174,331 @@ def _sbpl(paths: list[str]) -> str:
             "(deny network*)\n")
 
 
-def command(max_pages: int) -> list[str]:
-    """The child's command line."""
-    argv = [sys.executable or "/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve()), CHILD_FLAG,
-            str(max(1, int(max_pages)))]
+# macOS: inside the mail mediator's sandbox (deploy/macos/mediator-sandbox.sh)
+# no process may apply a sandbox of its own, so sandbox-exec cannot start the
+# child there. The root-owned wrapper install-services.sh writes starts it
+# instead, under this same profile (written beside it): the owner runs it
+# through sudo, the one program the mediator's sandbox starts outside itself,
+# and it takes a page count or --confined and nothing else.
+PDF_READ_WRAPPER = "/usr/local/libexec/ea-pdf-read"
+# The folders of the live tree's releases (scripts/update.py), which the
+# wrapper's profile reads beside the Python folders, so a release swap keeps
+# the child's own code readable.
+LIVE_DIRS = ("/opt/ea-system", "/opt/ea-system.releases")
+
+
+def _wrapped() -> bool:
+    """Whether this process starts the child through PDF_READ_WRAPPER: on
+    macOS, inside a sandbox, with the wrapper installed."""
+    return sys.platform == "darwin" and os.path.exists(PDF_READ_WRAPPER) and _sandboxed_darwin()
+
+
+def command(max_pages: int, confined: bool = False) -> list[str]:
+    """The child's command line (with `confined`, the level probe's)."""
+    last = ["--confined"] if confined else [CHILD_FLAG, str(max(1, int(max_pages)))]
+    if _wrapped():
+        import pwd
+        me = pwd.getpwuid(os.geteuid()).pw_name
+        return ["/usr/bin/sudo", "-n", "-u", me, PDF_READ_WRAPPER, last[-1]]
+    argv = [sys.executable or "/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve())] + last
     if sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC):
         return [SANDBOX_EXEC, "-p", _sbpl(_python_dirs())] + argv
     return argv
 
 
-def _note(confined: str) -> None:
-    """One stderr line per process when a child ran with less than the
-    full confinement (a limit the platform refused is not named here)."""
-    if confined.startswith(("landlock-", "sandbox-exec")) and "no-" not in confined:
+def full(confined: str) -> bool:
+    """Whether a child's confinement word is the whole sandbox: Landlock
+    and seccomp (Linux) or sandbox-exec (macOS), nothing refused. A limit
+    the platform refused (`unbounded-as` on macOS) leaves the sandbox
+    whole: the child still reads no owner file and opens no socket."""
+    parts = str(confined or "").split("+")
+    if any(p.startswith("no-") for p in parts):
+        return False
+    linux = any(re.fullmatch(r"landlock-\d{1,3}", p) for p in parts) and "seccomp" in parts
+    return linux or "sandbox-exec" in parts
+
+
+# ── the memory watch (macOS) ─────────────────────────────────────────
+#
+# macOS refuses the address-space limit: setrlimit(RLIMIT_AS), an alias of
+# RLIMIT_RSS there, and setrlimit(RLIMIT_DATA) both fail. So on macOS the
+# owner bounds the child's memory itself: every WATCH_EVERY_S while the
+# child runs it adds up the memory of the child's process group (the child
+# and any program it started, pdftotext included) and ends the group past
+# MEMORY_BYTES, and the read fails (MEMORY_FAILED). A process's memory is
+# the larger of its resident size and its physical footprint; the footprint
+# counts the pages macOS compresses, which the resident size leaves out.
+# libproc (proc_listpids, proc_pid_rusage, in libSystem) reads a process of
+# the same user with no privilege; `ps -o rss=` for the child alone is the
+# fallback. The bound is the watch's interval late at most. Linux keeps
+# RLIMIT_AS, which the kernel holds.
+
+_LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
+_PROC_PGRP_ONLY = 2
+_RUSAGE_INFO_V0 = 0
+_RUSAGE_FIELDS = ("user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups", "pageins",
+                  "wired_size", "resident_size", "phys_footprint", "proc_start_abstime",
+                  "proc_exit_abstime")
+
+
+def _libsystem():
+    import ctypes
+    return ctypes.CDLL(_LIBSYSTEM, use_errno=True)
+
+
+def process_memory(pid: int) -> int | None:
+    """One process's memory in bytes (the larger of its resident size and
+    its physical footprint), or None where libproc cannot read it."""
+    import ctypes
+
+    class RusageInfoV0(ctypes.Structure):
+        _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in _RUSAGE_FIELDS]
+    try:
+        info = RusageInfoV0()
+        if _libsystem().proc_pid_rusage(ctypes.c_int(int(pid)), ctypes.c_int(_RUSAGE_INFO_V0),
+                                        ctypes.byref(info)) != 0:
+            return None
+    except (OSError, AttributeError, ValueError, TypeError):
+        return None
+    return max(int(info.resident_size), int(info.phys_footprint))
+
+
+def group_pids(pgid: int) -> list[int]:
+    """The processes of the process group `pgid` (libproc), else the
+    leader alone."""
+    import ctypes
+    try:
+        lib = _libsystem()
+        need = lib.proc_listpids(ctypes.c_uint32(_PROC_PGRP_ONLY), ctypes.c_uint32(int(pgid)), None, 0)
+        if need <= 0:
+            return [int(pgid)]
+        buf = (ctypes.c_int * (need // ctypes.sizeof(ctypes.c_int) + 32))()
+        got = lib.proc_listpids(ctypes.c_uint32(_PROC_PGRP_ONLY), ctypes.c_uint32(int(pgid)), buf,
+                                ctypes.sizeof(buf))
+    except (OSError, AttributeError, ValueError, TypeError):
+        return [int(pgid)]
+    pids = [p for p in buf[:max(0, got) // ctypes.sizeof(ctypes.c_int)] if p > 0]
+    return pids or [int(pgid)]
+
+
+def _ps_memory(pid: int) -> int | None:
+    try:
+        r = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True,
+                           text=True, timeout=5, env={"PATH": "/usr/bin:/bin"})
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    kib = r.stdout.strip()
+    return int(kib) * 1024 if r.returncode == 0 and kib.isdigit() else None
+
+
+def group_memory(pgid: int) -> int | None:
+    """The memory in bytes of the process group `pgid`: the sum over the
+    processes, each read by libproc, else by ps (another user's process);
+    None when none is read."""
+    seen = []
+    for pid in group_pids(pgid):
+        used = process_memory(pid)
+        if used is None:
+            # libproc reads no other user's process (the separated reader
+            # as the assistant account); ps reads it.
+            used = _ps_memory(pid)
+        if used is not None:
+            seen.append(used)
+    return sum(seen) if seen else None
+
+
+def memory_watch(bound: int | None = None, reader=None):
+    """The watch read_sandboxed hands pdf_fallback.run_capped: "memory"
+    once the group the child leads holds more than `bound` bytes
+    (MEMORY_BYTES), else ''."""
+    limit = MEMORY_BYTES if bound is None else int(bound)
+    read = reader or group_memory
+
+    def check(pid: int) -> str:
+        used = read(pid)
+        return "memory" if used is not None and used > limit else ""
+    return check
+
+
+def watches_memory() -> bool:
+    """Whether the owner bounds the child's memory by watching it: on
+    macOS, where the kernel refuses the limit, when this process can read
+    its own memory that way."""
+    return sys.platform == "darwin" and (process_memory(os.getpid()) is not None
+                                         or _ps_memory(os.getpid()) is not None)
+
+
+def _watch_here() -> bool:
+    """Whether read_sandboxed watches the child's memory: on macOS, where
+    the kernel holds no address-space limit."""
+    return sys.platform == "darwin"
+
+
+def with_watch(confined: str) -> str:
+    """The child's confinement word as the owner reads with it: an
+    address-space limit the platform refused (`unbounded-as`) is held by
+    the owner's watch (`rss-watch`)."""
+    out, held = [], False
+    for part in str(confined or "").split("+"):
+        if part.startswith("unbounded-"):
+            names = part[len("unbounded-"):].split(".")
+            held = held or "as" in names
+            names = [n for n in names if n != "as"]
+            if names:
+                out.append("unbounded-" + ".".join(names))
+        elif part:
+            out.append(part)
+    return "+".join(out + (["rss-watch"] if held else []))
+
+
+class ProbeError(RuntimeError):
+    pass
+
+
+def _probe() -> str:
+    """How a child confines itself here: a child started as the reader is,
+    which confines itself, answers its confinement word and reads no PDF.
+    ProbeError when it gives no clean answer."""
+    try:
+        r = subprocess.run(command(1, confined=True), capture_output=True, timeout=PROBE_TIMEOUT_S,
+                           cwd="/", env=dict(ENV), close_fds=True, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        raise ProbeError(f"the sandbox check ran past {PROBE_TIMEOUT_S} s") from None
+    except OSError as e:
+        raise ProbeError(f"the sandbox check did not start ({type(e).__name__})") from None
+    word = (r.stdout or b"").decode("ascii", "replace").strip()
+    if r.returncode != 0 or not _CONFINED.fullmatch(word):
+        raise ProbeError(f"the sandbox check gave no valid answer ({_said(r.stderr) or f'exit {r.returncode}'})")
+    return word
+
+
+def _fallback():
+    try:
+        import pdf_fallback
+    except ModuleNotFoundError:
+        from preprocessor import pdf_fallback
+    return pdf_fallback
+
+
+def _pdf_utils():
+    try:
+        import pdf_utils
+    except ModuleNotFoundError:
+        from preprocessor import pdf_utils
+    return pdf_utils
+
+
+def _choose() -> dict:
+    confined = _probe()
+    if watches_memory():
+        confined = with_watch(confined)
+    if full(confined):
+        return {"level": SANDBOXED, "confined": confined, "tool": "", "user": "", "why": ""}
+    fb = _fallback()
+    tool = fb.tool()
+    if not tool:
+        return {"level": NOT_READ, "confined": confined, "tool": "", "user": "",
+                "why": "no sandbox here and no pdftotext"}
+    return {"level": SEPARATED, "confined": confined, "tool": tool, "user": fb.resident_user(tool),
+            "why": "no sandbox here"}
+
+
+def choose(*, refresh: bool = False) -> dict:
+    """The level this process reads at, chosen before a byte of mail leaves
+    it, once per process and again after CHOICE_TTL_S (a long-running
+    process sees a host that changed): {"level", "confined", "tool",
+    "user", "why"}. `user` is the assistant account the separated child
+    may run as ('' for none). Any error in the choice is NOT_READ: no PDF
+    is read."""
+    global _CHOICE, _CHOICE_AT
+    if _CHOICE is not None and not refresh and time.monotonic() - _CHOICE_AT < CHOICE_TTL_S:
+        return _CHOICE
+    try:
+        c = _choose()
+        if c.get("level") not in LEVELS:
+            raise ValueError("no such level")
+    except Exception as e:
+        why = str(e) if isinstance(e, ProbeError) else f"the level could not be chosen ({type(e).__name__})"
+        c = {"level": NOT_READ, "confined": "", "tool": "", "user": "", "why": why}
+    _CHOICE, _CHOICE_AT = c, time.monotonic()
+    return c
+
+
+def describe(c: dict, how: str = "") -> str:
+    """The level in one line, as `--check` and the doctor print it."""
+    level = c.get("level")
+    if level == SANDBOXED:
+        return f"sandboxed ({c.get('confined')})"
+    if level == SEPARATED:
+        who = (f"as the assistant account ({c['user']}) for a file it may hold, else as you"
+               if c.get("user") else "as you")
+        held = f"; {how}" if how else ""
+        return (f"separated fallback: no sandbox here ({c.get('confined')}), so {c.get('tool')} reads in a "
+                f"separate, limited process {who}{held}")
+    return f"not read: {c.get('why') or 'no sandbox here and no pdftotext'}; the text of a PDF is skipped"
+
+
+# ── what was used: one log line, the record ─────────────────────────
+
+def _recorded_text(old: str, level: str, how: str, now: float) -> str | None:
+    """The record after a read at `level`, or None to keep it: the same
+    level and the same `how` keep it unless RECORD_AGAIN_S has passed."""
+    try:
+        doc = json.loads(old) if old.strip() else {}
+    except ValueError:
+        doc = {}
+    prev = recorded(doc)
+    if prev and prev["level"] == level and prev["how"] == how and now - prev["last"] < RECORD_AGAIN_S:
+        return None
+    since = prev["since"] if prev and prev["level"] == level else now
+    return json.dumps({"version": 1, "level": level, "how": how, "since": since, "last": now},
+                      sort_keys=True) + "\n"
+
+
+def recorded(doc) -> dict | None:
+    """The record's checked fields ({"level", "how", "since", "last"}),
+    or None for a record that is not one."""
+    if not isinstance(doc, dict) or doc.get("version") != 1 or doc.get("level") not in LEVELS:
+        return None
+    how, since, last = doc.get("how"), doc.get("since"), doc.get("last")
+    if not (isinstance(how, str) and _CONFINED.fullmatch(how)):
+        return None
+    if not all(isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 for t in (since, last)):
+        return None
+    return {"level": doc["level"], "how": how, "since": float(since), "last": float(last)}
+
+
+def record(level: str, how: str, *, now: float | None = None) -> bool:
+    """Note the level a read used in the owner-private folder, for the
+    status light. Never raises; True when the record was written."""
+    try:
+        try:
+            import owner_trust
+        except ModuleNotFoundError:
+            from preprocessor import owner_trust
+        path = owner_trust.private_dir() / RECORD
+        if not path.parent.is_dir():
+            return False
+        now = time.time() if now is None else now
+        return bool(owner_trust.update_owner_file(path, lambda old: _recorded_text(old, level, how, now)))
+    except Exception:
+        return False
+
+
+def _used(c: dict, level: str, how: str) -> None:
+    """One stderr line per process for a read below the sandbox, and the
+    record, once per process for each level and way."""
+    if (level, how) in _USED:
         return
-    if confined in _NOTED:
-        return
-    _NOTED.add(confined)
-    print(f"pdf_child: the PDF reader ran bounded but not fully confined here ({confined}); "
-          "see docs/SECURITY.md, Mail attachments", file=sys.stderr)
+    _USED.add((level, how))
+    if level == SEPARATED:
+        print(f"pdf_child: no sandbox on this computer ({c.get('confined')}); a PDF is read by "
+              f"pdftotext in a separate, limited process ({how}); see docs/security-model.md, Mail attachments",
+              file=sys.stderr)
+    elif level == NOT_READ:
+        print(f"pdf_child: the PDF was not read on this computer ({c.get('why')}); see docs/security-model.md, "
+              "Mail attachments", file=sys.stderr)
+    record(level, how)
 
 
 def _unframe(out: bytes):
@@ -183,30 +537,61 @@ def _said(err: bytes) -> str:
     return re.sub(r"[^\x20-\x7e]", "?", lines[-1])[:200] if lines else ""
 
 
-def extract(pdf_bytes: bytes, max_pages: int = 10, *, runner=None) -> tuple[str, str]:
-    """(text, status) of a PDF, as pdf_utils.extract_text_from_pdf gives
-    them, read in the confined child. Any answer but a clean frame is
-    ("", "failed: ..."): no text from a child that did not answer as one."""
-    if not isinstance(pdf_bytes, (bytes, bytearray)) or len(pdf_bytes) > MAX_INPUT_BYTES:
-        return "", "failed: the PDF is too large to read"
+def read_sandboxed(pdf_bytes: bytes, max_pages: int = 10, *, runner=None) -> tuple[str, str]:
+    """(text, status) of a PDF read in the confined child. Any answer but a
+    clean frame from a fully confined child is ("", "failed: ..."): no
+    text from a child that did not answer as one. The child's stdout is
+    taken up to MAX_FRAME_BYTES; one byte more ends it. On macOS the owner
+    watches the child's memory (memory_watch) and ends it past
+    MEMORY_BYTES."""
+    watch = {"watch": memory_watch(), "watch_every": WATCH_EVERY_S} if _watch_here() else {}
     try:
-        p = (runner or subprocess.run)(
-            command(max_pages), input=bytes(pdf_bytes), capture_output=True,
-            timeout=TIMEOUT_S, cwd="/", env=dict(ENV), close_fds=True, start_new_session=True)
+        p = (runner or _fallback().run_capped)(
+            command(max_pages), input=bytes(pdf_bytes), timeout=TIMEOUT_S, cap=MAX_FRAME_BYTES,
+            env=dict(ENV), cwd="/", close_fds=True, start_new_session=True, **watch)
     except subprocess.TimeoutExpired:
         return "", f"failed: the PDF reader ran past {TIMEOUT_S} s"
     except (OSError, subprocess.SubprocessError) as e:
         return "", f"failed: the PDF reader did not start ({type(e).__name__})"
-    reply = _unframe(p.stdout or b"") if p.returncode == 0 else None
+    problem = getattr(p, "problem", "") or ""
+    if problem == "timeout":
+        return "", f"failed: the PDF reader ran past {TIMEOUT_S} s"
+    if problem == "memory":
+        return "", MEMORY_FAILED
+    if problem.startswith("start"):
+        return "", f"failed: the PDF reader did not start ({problem[len('start: '):] or 'unknown'})"
+    reply = _unframe(p.stdout or b"") if p.returncode == 0 and not problem else None
     if reply is None:
-        why = _said(p.stderr) or f"exit {p.returncode}"
+        why = "its answer ran past the bound" if problem == "flood" else (_said(p.stderr) or f"exit {p.returncode}")
         return "", f"failed: the PDF reader gave no valid answer ({why})"
     status, text, confined = reply
-    _note(confined)
+    if not full(confined):
+        return "", f"failed: the PDF reader was not confined ({confined})"
     said = _said(p.stderr)
     if status != "ok" and said:
         print(f"  {said}", file=sys.stderr)
     return text, status
+
+
+def extract(pdf_bytes: bytes, max_pages: int = 10, *, resident_ok: bool = False) -> tuple[str, str]:
+    """(text, status) of a PDF, as pdf_utils.extract_text_from_pdf gives
+    them, read at this process's level (`choose`). `resident_ok` says the
+    keep gate would hand the assistant account this file: only then may
+    the separated child run as that account. At not-read the status is
+    pdf_utils.NOT_READ."""
+    if not isinstance(pdf_bytes, (bytes, bytearray)) or len(pdf_bytes) > MAX_INPUT_BYTES:
+        return "", "failed: the PDF is too large to read"
+    c = choose()
+    if c.get("level") == SANDBOXED:
+        _used(c, SANDBOXED, c.get("confined") or "sandbox")
+        return read_sandboxed(pdf_bytes, max_pages)
+    if c.get("level") == SEPARATED and c.get("tool"):
+        user = (c.get("user") or "") if resident_ok else ""
+        text, status, how = _fallback().read(pdf_bytes, max_pages, tool_path=c["tool"], user=user)
+        _used(c, SEPARATED, f"{'assistant' if user else 'owner'}:{how or 'unknown'}")
+        return text, status
+    _used(c, NOT_READ, "none")
+    return "", _pdf_utils().NOT_READ
 
 
 # ── the child ────────────────────────────────────────────────────────
@@ -326,7 +711,13 @@ def _landlock() -> str:
 _ARCH = {"x86_64": (0xC000003E, {"socket": 41, "io_uring_setup": 425, "shmget": 29,
                                  "msgget": 68, "semget": 64}),
          "aarch64": (0xC00000B7, {"socket": 198, "io_uring_setup": 425, "shmget": 194,
-                                  "msgget": 186, "semget": 190})}
+                                  "msgget": 186, "semget": 190}),
+         # riscv64 uses the generic table, so aarch64's numbers.
+         "riscv64": (0xC00000F3, {"socket": 198, "io_uring_setup": 425, "shmget": 194,
+                                  "msgget": 186, "semget": 190}),
+         # ppc64le: arch/powerpc/kernel/syscalls/syscall.tbl.
+         "ppc64le": (0xC0000015, {"socket": 326, "io_uring_setup": 425, "shmget": 395,
+                                  "msgget": 399, "semget": 393})}
 
 
 def _seccomp() -> str:
@@ -400,6 +791,11 @@ def child(max_pages: int) -> int:
     import pdf_utils
     pdf_utils.load_readers()
     confined = confine()
+    if not full(confined):
+        # The owner chose this level from a probe that was confined; this
+        # child is not, so it reads nothing.
+        print(f"the PDF reader is not confined here ({confined}); it read nothing", file=sys.stderr)
+        return 3
     data = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
     if len(data) > MAX_INPUT_BYTES:
         print("the PDF is too large to read", file=sys.stderr)
@@ -422,13 +818,17 @@ def main(argv: list[str]) -> int:
         sys.path.insert(0, str(HERE))
         return child(int(argv[1]))
     if argv == ["--check"]:
-        probe = subprocess.run(command(1)[:-2] + ["--confined"], capture_output=True, text=True,
-                               timeout=TIMEOUT_S, cwd="/", env=dict(ENV))
-        print(probe.stdout.strip() or probe.stderr.strip())
-        return probe.returncode
+        c = choose(refresh=True)
+        how = _fallback().probe() if c["level"] == SEPARATED else ""
+        print(describe(c, how))
+        return 0
     if argv == ["--confined"]:
         sys.path.insert(0, str(HERE))
         print(confine())
+        return 0
+    if argv == ["--profile"]:
+        # The profile of PDF_READ_WRAPPER (macOS), for this interpreter and tree.
+        print(_sbpl(_python_dirs() + [d for d in LIVE_DIRS if os.path.isdir(d)]), end="")
         return 0
     print("\n".join(ln.strip() for ln in __doc__.strip().splitlines()[-2:]), file=sys.stderr)
     return 2

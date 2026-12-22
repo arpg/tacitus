@@ -39,7 +39,7 @@ def test_the_workflow_runs_the_install_check_only_on_a_full_run():
     if not workflow.exists():  # an installed tree and the container's copy carry no workflows
         pytest.skip("this copy of the repository has no CI workflow file")
     wf = workflow.read_text()
-    summed = wf.split("needs: [lint-and-validate", 1)[1].split("]", 1)[0]
+    summed = wf.split("needs: [changes, lint-and-validate", 1)[1].split("]", 1)[0]
     for leg, runner in (("linux", "ubuntu-latest"), ("macos", "macos-latest")):
         block = wf.split(f"  install-check-{leg}:\n", 1)[1].split("\n\n  ci:", 1)[0].split("\n\n  install-check-macos:", 1)[0]
         assert "vm_install_check.py --ci" in block and f"runs-on: {runner}" in block

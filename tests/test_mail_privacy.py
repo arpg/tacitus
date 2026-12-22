@@ -341,6 +341,31 @@ def test_reduce_briefing_replaces_previews_and_stubs_confidential(priv):
     assert reduced["todays_events"][0]["title"] == "Lab meeting"
 
 
+def test_the_reports_errors_are_split_by_kind_in_fixed_words():
+    """#882: counts and fixed words only, from the first words of each
+    record's error; no error text reaches the report."""
+    recs = [{"status": "error", "error": "fetch failed: secret subject line"},
+            {"status": "error", "error": "fetch failed: 504"},
+            {"status": "error", "error": "circuit open after repeated failures"},
+            {"status": "error", "error": "HTTP 503: private detail"},
+            {"status": "error", "error": "model is loading", "loading": True},
+            {"status": "error", "error": "frozen setup failed: KeyError"},
+            {"status": "error", "error": "extraction failed: ValueError"},
+            {"status": "error", "error": "response is not JSON"},
+            {"status": "ok"}]
+    assert mp.errors_by_kind(recs) == {"mail read": 2, "breaker open": 1, "endpoint": 2, "frozen setup": 1,
+                                       "extraction code": 1, "model answer": 1}
+    assert mp.errors_by_kind([{"status": "ok"}]) == {}
+    m = {"messages": 9, "ok": 1, "errors": 8, "errors_by_kind": mp.errors_by_kind(recs), "confidential": 0,
+         "tone_flags": 0, "chat_reads": 0, "chat_reads_flagged": 0}
+    text = mp.summary_text(m, {}, 1, cfg={"mail": "enforce", "scheduling": "off", "drafting": "remote"})
+    assert ("1 extracted, 8 errors (mail read 2, breaker open 1, endpoint 2, frozen setup 1, "
+            "extraction code 1, model answer 1).") in text
+    assert "secret" not in text and "private" not in text
+    m["errors"], m["errors_by_kind"] = 0, {}
+    assert "0 errors." in mp.summary_text(m, {}, 1, cfg={"mail": "enforce", "scheduling": "off", "drafting": "remote"})
+
+
 def test_measure_without_mail_reads(priv):
     mp.tick(graph=FakeGraph([_msg(1), _msg(2, cc=["user@army.mil"])]), chat=_chat(), now=NOW)
     m = mp.measure(with_mail=False, now=NOW)
@@ -357,6 +382,54 @@ def test_measure_without_mail_reads(priv):
     assert shadow.startswith("*Remote LLM shadow run, day 3* (mail shadow to 2999-01-01"), shadow
     # The briefing reduction and the drafting A/B lines appear only while they run.
     assert "Briefing:" not in text and "Drafting A/B" not in text
+
+
+# ── the report's numbers past a limit warn in any mode ───────────────
+# The daily report is a routine diagnostic: its reader is the health room.
+# Numbers past a limit are a warning on the status light whatever the
+# debug mode; a routine day posts no warning.
+
+def test_breaches_name_only_numbers_past_a_limit():
+    today = datetime(2026, 10, 9).date()
+    routine = {"messages": 5900, "errors": 25,
+               "reloads": {"reloads": 46, "lost_s": 17355, "by_day": {"2026-10-08": {"lost_s": 41 * 60}}}}
+    assert mp.breaches(routine, today) == []
+    bad = {"messages": 400, "errors": 40,
+           "reloads": {"reloads": 30, "lost_s": 9000, "by_day": {"2026-10-08": {"lost_s": 95 * 60},
+                                                                 "2026-10-07": {"lost_s": 500 * 60}}}}
+    assert mp.breaches(bad, today) == [
+        "Mail extraction failed on 40 of 400 messages (10%). The limit is 5%.",
+        "Own model reloads cost 95 minutes on 2026-10-08. The limit is 60 minutes a day."]
+    # a few errors on little mail are no share worth a warning
+    assert mp.breaches({"messages": 30, "errors": 6}, today) == []
+    assert mp.breaches({"reloads": {"error": "ValueError"}}, today) == []
+
+
+def test_a_breach_posts_one_warning_the_light_keeps_and_a_routine_day_none(priv, monkeypatch):
+    import chat_alerts
+    posted = []
+    monkeypatch.setattr(chat_alerts, "post_to_chat", lambda key, text, **kw: posted.append((text, kw)) or True)
+    bad = {"messages": 100, "errors": 30}
+    cfg = {"mail": "enforce", "scheduling": "off"}
+    assert mp.warn_if_breached(bad, cfg) == ["Mail extraction failed on 30 of 100 messages (30%). The limit is 5%."]
+    [(text, kw)] = posted
+    assert kw == {"light": "remote-warning"} and "diagnostic" not in kw
+    assert text.startswith("Your own AI model's numbers passed a limit:\n- Mail extraction failed")
+    posted.clear()
+    assert mp.warn_if_breached({"messages": 100, "errors": 1}, cfg) == [] and posted == []
+    # the own model reads nothing: its numbers ask nothing
+    assert mp.warn_if_breached(bad, {"mail": "off", "scheduling": "off"}) == [] and posted == []
+
+
+def test_with_debug_mode_off_the_report_is_not_built_and_a_breach_still_warns(priv, monkeypatch):
+    import chat_notify
+    monkeypatch.setattr(chat_notify, "diagnostic_muted", lambda key, what="": True)
+    monkeypatch.setattr(mp, "measure", lambda **kw: pytest.fail("the report was built"))
+    monkeypatch.setattr(mp, "warn_numbers", lambda: {"messages": 100, "errors": 30})
+    seen = []
+    monkeypatch.setattr(mp, "warn_if_breached", lambda m=None, cfg=None: seen.append(m) or ["a line"])
+    out = mp.report(post=True)
+    assert out["skipped"] == "debug mode is off" and out["warned"] == ["a line"] and seen == [None]
 
 
 # ── sealed: the remote model's record in place of the text ───────────

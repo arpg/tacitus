@@ -21,6 +21,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
@@ -153,10 +155,20 @@ def _shim():
 
 def test_shim_plan():
     S = _shim()
-    # Reads pass through untouched.
-    for argv in (["version"], ["status", "--json"], ["serve", "status"],
-                 ["serve", "status", "--json"], ["funnel", "status"], ["ip", "-4"]):
-        assert S.plan(argv) == ("passthrough", argv), argv
+    # Reads go to deck_serve.py's fixed reads, run owner-side: ea-bot needs
+    # no use of tailscaled's local API of its own.
+    for argv, name in ((["version"], "version"), (["status", "--json"], "status-json"),
+                       (["status", "--peers=false", "--json"], "status-json"),
+                       (["status"], "status"), (["serve", "status"], "serve-status"),
+                       (["serve", "status", "--json"], "serve-status-json"),
+                       (["funnel", "status"], "funnel-status"), (["ip", "-4"], "ip4"),
+                       (["dns", "status"], "dns-status")):
+        assert S.plan(argv) == ("deck_serve", ["read", "--what", name]), argv
+        assert name in D.READS
+    for argv in (["status", "--peers=true"], ["status", "--json", "--active"], ["ip", "100.64.0.1"],
+                 ["version", "--daemon"], ["serve", "status", "--verbose"]):
+        kind, reason = S.plan(argv)
+        assert kind == "refuse" and "not one of the reads" in reason, argv
     # The two writes the owner's scripts make.
     assert S.plan(["serve", "--bg", "--https=443", "--set-path=/my-deck",
                    "http://127.0.0.1:3050/my-deck"]) == \
@@ -180,6 +192,28 @@ def test_shim_plan():
         kind, reason = S.plan(argv)
         assert kind == "refuse", (argv, kind, reason)
         assert reason
+
+
+def test_the_owner_side_read_runs_only_its_fixed_commands(monkeypatch):
+    """deck_serve.py read: one of READS, run as the owner through the real
+    CLI; the status reads leave the peer list out; anything else refused."""
+    seen = []
+
+    def run(args, timeout=30):
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="out", stderr="")
+    monkeypatch.setattr(D, "_run", run)
+    got = D.cmd_read("status-json")
+    assert got == {"status": "ok", "verb": "read", "what": "status-json", "rc": 0,
+                   "stdout": "out", "stderr": ""}
+    assert seen == [["status", "--json", "--peers=false"]]
+    assert all("--peers=false" in D.READS[k] for k in ("status", "status-json"))
+    with pytest.raises(D.Refused):
+        D.cmd_read("up")
+    ns = D.build_parser().parse_args(["read", "--what", "serve-status"])
+    assert ns.verb == "read" and ns.what == "serve-status"
+    with pytest.raises(SystemExit):
+        D.build_parser().parse_args(["read", "--what", "funnel"])
 
 
 def test_shim_binary_refuses_funnel_end_to_end():
@@ -268,7 +302,7 @@ def test_deck_serve_cli_refuses_before_touching_tailscale(monkeypatch=None):
 def test_mediation_tables_carry_deck_serve():
     import mail_mediation as M
     import mail_mediator as MM
-    assert M.SAFE["deck_serve"] == {"serve", "off", "status"}
+    assert M.SAFE["deck_serve"] == {"serve", "off", "status", "read"}
     assert M.is_safe("deck_serve", "serve") and M.is_safe("deck_serve", "off")
     assert not M.is_safe("deck_serve", "funnel") and not M.is_safe("deck_serve", "reset")
     assert not M.is_allowed("deck_serve", "funnel", ["funnel"])
@@ -287,14 +321,6 @@ def test_deck_code_names_no_institution_theme():
 
 
 if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"  ok  {name}")
-            except Exception as e:  # noqa: BLE001
-                failed += 1
-                print(f"FAIL  {name}: {e!r}")
-    print(f"{'OVERALL: [FAIL]' if failed else 'OVERALL: [PASS]'} ({failed} failed)")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

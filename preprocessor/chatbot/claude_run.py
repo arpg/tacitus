@@ -3,7 +3,7 @@ ea-bot, the lane's environment), the streamed run with its tool log,
 retries and work record, the result, and stopping a thread's runs; and
 the mediator's checks the command line and the staged ids use. The
 isolation check itself stays in ea-chat-bot.py, which binds the user,
-home and binary it settles at its start (docs/SECURITY.md, Layer 1).
+home and binary it settles at its start (docs/security-model.md, Layer 1).
 
 Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
@@ -129,7 +129,7 @@ def _sudo_claude_cmd(claude_args: list[str], run_id: str = "",
     """Build an isolated claude invocation: sudo -u ea-bot env ... claude.
 
     Isolation is mandatory; there is no non-isolated branch. See the
-    isolation block above and docs/SECURITY.md for why.
+    isolation block above and docs/security-model.md for why.
 
     run_id is exported as EA_RUN_ID so every draft mutation this subprocess
     makes is attributable to THIS dispatch. graph_actions inherits it
@@ -182,14 +182,21 @@ def _sudo_claude_cmd(claude_args: list[str], run_id: str = "",
     # the owner-side mediator holds it (via its systemd EnvironmentFile) and the ea-bot
     # subprocess must never receive it. Pass it through only in the legacy
     # (unmediated) posture where ea-bot authenticates to Graph directly.
-    if not _mediation_enabled():
-        passthrough.append("GRAPH_CLIENT_SECRET")
+    # An argument list shows to every local account, so the secret goes as
+    # a file the resident reads, never as a value.
     for var in passthrough:
         val = os.environ.get(var)
         if val:
             env_vars.append(f"{var}={val}")
+    if not _mediation_enabled():
+        from preprocessor import tool_gateway as _gateway
+        secret_file = _gateway.sync_graph_secret_copy(EA_DIR)
+        if secret_file:
+            env_vars.append(f"GRAPH_CLIENT_SECRET_FILE={secret_file}")
     for k, v in (extra_env or {}).items():
         env_vars.append(f"{k}={v}")
+    # A gateway lane signs in through the resident's copy of the token.
+    claude_args = list(claude_args) + _claude_cli.key_helper_args(extra_env or {})
     if "EA_TURN_MODEL" not in (extra_env or {}):
         # The turn's model, for the mail release log's counts by model
         # (data only; the on-prem arm's gateway env names it `local`).

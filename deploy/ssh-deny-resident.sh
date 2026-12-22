@@ -11,12 +11,25 @@
 # drop-in again. Other accounts, and SSH sessions already open, are not
 # affected. Idempotent; --rollback removes the drop-in.
 #
+# The same on macOS, whose sshd_config includes /etc/ssh/sshd_config.d/*
+# (no .conf). There launchd starts sshd for each connection, which reads the
+# file then, so there is nothing to reload. A Mac whose Remote Login allows
+# only some users already refuses ea-bot (the com.apple.access_ssh group);
+# one that allows all users accepts a key ea-bot plants, and this drop-in
+# refuses it either way. ea-bot's login shell is /usr/bin/false, which stops
+# a command but not a port forward, so the shell is no substitute.
+#
 set -uo pipefail
 
 RESIDENT="${EA_RESIDENT_USER:-ea-bot}"
-SSHD_CONFIG=/etc/ssh/sshd_config
-DROPIN_DIR=/etc/ssh/sshd_config.d
+# The paths: only a test or a root shell sets these (sudo resets the environment).
+SSHD_CONFIG="${EA_SSHD_CONFIG:-/etc/ssh/sshd_config}"
+DROPIN_DIR="${EA_SSHD_DROPIN_DIR:-/etc/ssh/sshd_config.d}"
 DROPIN="$DROPIN_DIR/01-ea-deny-resident.conf"
+DARWIN=0
+[ "$(uname -s)" = Darwin ] && DARWIN=1
+# sshd lives in /usr/sbin, which a Mac's sudo may leave off PATH.
+PATH="$PATH:/usr/sbin:/sbin"
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
@@ -32,12 +45,17 @@ DenyUsers $RESIDENT
 EOF
 }
 
-includes_dropins(){ grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' "$SSHD_CONFIG"; }
+# Linux: Include /etc/ssh/sshd_config.d/*.conf; macOS: Include /etc/ssh/sshd_config.d/*
+includes_dropins(){ grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*(\.conf)?([[:space:]]|$)' "$SSHD_CONFIG"; }
 
 reload_sshd(){
   # Socket-activated sshd reads its configuration per connection; a running
   # listener is reloaded, which keeps open sessions.
   local u
+  if [ "$DARWIN" = 1 ]; then
+    echo "  macOS: launchd starts sshd for each connection, which reads the new file then"
+    return 0
+  fi
   for u in ssh.service sshd.service; do
     if systemctl is-active --quiet "$u" 2>/dev/null; then
       systemctl reload "$u" || fail "systemctl reload $u"
@@ -54,7 +72,7 @@ effective(){  # the DenyUsers sshd applies to the resident, or nothing
 
 stage(){
   need_root
-  getent passwd "$RESIDENT" >/dev/null || fail "no account '$RESIDENT'"
+  id -u "$RESIDENT" >/dev/null 2>&1 || fail "no account '$RESIDENT'"
   command -v sshd >/dev/null || fail "sshd is not installed"
   includes_dropins || fail "$SSHD_CONFIG does not include $DROPIN_DIR/*.conf; add DenyUsers $RESIDENT there by hand"
   if [ -f "$DROPIN" ] && [ "$(cat "$DROPIN")" = "$(dropin_text)" ]; then

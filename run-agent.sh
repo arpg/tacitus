@@ -72,6 +72,17 @@ if [[ -f "$SCRIPT_DIR/.venv/bin/python3" ]]; then
 fi
 PYTHON3="$(command -v python3)"
 
+# With mediation off, the resident's Claude run gets the Graph client secret
+# as a file it reads (its own copy in its state folder, mode 0600, written
+# as the resident by tool_gateway.sync_graph_secret_copy), named in
+# GRAPH_CLIENT_SECRET_FILE: never as a value on the sudo command line, which
+# every local account sees for the run's length (ps on a Mac, /proc on Linux
+# without hidepid). The bot's turns do the same (chatbot/claude_run.py).
+GRAPH_SECRET_FILE=""
+if [[ -n "${GRAPH_CLIENT_SECRET:-}" ]]; then
+    GRAPH_SECRET_FILE="$(EA_DIR="$EA_DIR" "$PYTHON3" -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import tool_gateway; print(tool_gateway.sync_graph_secret_copy(os.environ["EA_DIR"]))' "$SCRIPT_DIR/preprocessor" 2>/dev/null)" || GRAPH_SECRET_FILE=""
+fi
+
 # The install's mode decides where reports go. Without a chat (the
 # reviewer mode) every report is a file under ~/.ea/state/reports/ and
 # nothing is posted.
@@ -406,7 +417,7 @@ fi
 # -------------------------------------------------------------------
 # Claude Code invocation — runs as ea-bot for security isolation.
 # Isolation is MANDATORY. This script refuses to run without the
-# ea-bot Unix user, matching ea-chat-bot.py and docs/SECURITY.md
+# ea-bot Unix user, matching ea-chat-bot.py and docs/security-model.md
 # Layer 1. See scripts/install/setup-ea-user.sh (Linux) or scripts/install/setup-ea-user-macos.sh.
 #
 # --- Notice to Claude Code agents editing this file ---------------
@@ -429,7 +440,7 @@ try: print(pwd.getpwnam("ea-bot").pw_dir)
 except KeyError: sys.exit(1)' 2>/dev/null) || {
     echo "FATAL: Unix user 'ea-bot' does not exist. Isolation is" >&2
     echo "mandatory — see docs/SETUP.md §8b (scripts/install/setup-ea-user.sh on Linux," >&2
-    echo "scripts/install/setup-ea-user-macos.sh on macOS) and docs/SECURITY.md." >&2
+    echo "scripts/install/setup-ea-user-macos.sh on macOS) and docs/security-model.md." >&2
     exit 2
 }
 EA_BOT_SCRIPT_DIR="$EA_BOT_HOME/ea-system"
@@ -909,7 +920,7 @@ CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | sudo -u ea-bot env \
     ${GRAPH_AUTHORITY:+GRAPH_AUTHORITY="$GRAPH_AUTHORITY"} \
     ${GRAPH_AUTH_METHOD:+GRAPH_AUTH_METHOD="$GRAPH_AUTH_METHOD"} \
     ${GRAPH_REDIRECT_URI:+GRAPH_REDIRECT_URI="$GRAPH_REDIRECT_URI"} \
-    ${GRAPH_CLIENT_SECRET:+GRAPH_CLIENT_SECRET="$GRAPH_CLIENT_SECRET"} \
+    ${GRAPH_SECRET_FILE:+GRAPH_CLIENT_SECRET_FILE="$GRAPH_SECRET_FILE"} \
     ${GRAPH_SCOPES:+GRAPH_SCOPES="$GRAPH_SCOPES"} \
     bash -c "cd \"$EA_BOT_HOME\" && claude -p --model \"\$1\" --allowedTools \"\$2\" --disallowedTools \"\$3\" --permission-mode dontAsk --output-format stream-json --verbose \"\${@:4}\"" \
     -- "$MODEL" "$ALLOWED_TOOLS" "$DISALLOWED_TOOLS" \
@@ -1061,7 +1072,7 @@ You MUST write the briefing content as your text output. Start with :sunny: for 
         ${GRAPH_AUTHORITY:+GRAPH_AUTHORITY="$GRAPH_AUTHORITY"} \
         ${GRAPH_AUTH_METHOD:+GRAPH_AUTH_METHOD="$GRAPH_AUTH_METHOD"} \
         ${GRAPH_REDIRECT_URI:+GRAPH_REDIRECT_URI="$GRAPH_REDIRECT_URI"} \
-        ${GRAPH_CLIENT_SECRET:+GRAPH_CLIENT_SECRET="$GRAPH_CLIENT_SECRET"} \
+        ${GRAPH_SECRET_FILE:+GRAPH_CLIENT_SECRET_FILE="$GRAPH_SECRET_FILE"} \
         ${GRAPH_SCOPES:+GRAPH_SCOPES="$GRAPH_SCOPES"} \
         bash -c "cd \"$EA_BOT_HOME\" && claude -p --model \"\$1\" --allowedTools \"\$2\" --disallowedTools \"\$3\" --permission-mode dontAsk --output-format stream-json --verbose \"\${@:4}\"" \
         -- "$MODEL" "$ALLOWED_TOOLS" "$DISALLOWED_TOOLS" \
@@ -1141,7 +1152,7 @@ invoke_claude() {
         ${GRAPH_AUTHORITY:+GRAPH_AUTHORITY="$GRAPH_AUTHORITY"} \
         ${GRAPH_AUTH_METHOD:+GRAPH_AUTH_METHOD="$GRAPH_AUTH_METHOD"} \
         ${GRAPH_REDIRECT_URI:+GRAPH_REDIRECT_URI="$GRAPH_REDIRECT_URI"} \
-        ${GRAPH_CLIENT_SECRET:+GRAPH_CLIENT_SECRET="$GRAPH_CLIENT_SECRET"} \
+        ${GRAPH_SECRET_FILE:+GRAPH_CLIENT_SECRET_FILE="$GRAPH_SECRET_FILE"} \
         ${GRAPH_SCOPES:+GRAPH_SCOPES="$GRAPH_SCOPES"} \
         ${mcp_env[@]+"${mcp_env[@]}"} \
         bash -c "cd \"$EA_BOT_HOME\" && claude -p --model \"\$1\" --allowedTools \"\$2\" --disallowedTools \"\$3\" --permission-mode dontAsk --output-format stream-json --verbose \"\${@:4}\"" \

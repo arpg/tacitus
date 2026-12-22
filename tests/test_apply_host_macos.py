@@ -80,17 +80,21 @@ def _host(tmp_path, chat=None):
     _sh(code / "deploy" / "macos" / "install-services.sh",
         f'echo "install-services $*" >> {log}\n'
         f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
-        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} python3 {code}/preprocessor/owner_trust.py '
+        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
         f'mkdir -p {live} && touch {live}/.deployed-commit\n'
-        f'touch {launchd}/org.ea-system.ea-mail-mediator.plist {launchd}/org.ea-system.ea-chat-bot.plist\n')
+        f'echo "<string>--sandbox</string>" > {launchd}/org.ea-system.ea-mail-mediator.plist\n'
+        f'touch {launchd}/org.ea-system.ea-chat-bot.plist\n')
     _sh(code / "deploy" / "enable-mail-mediation.sh",
         f'echo "enable-mail-mediation $*" >> {log}\n'
         f'python3 -c \'import json, sys; p = sys.argv[1]; d = json.load(open(p)); '
         f'd["mail_mediation"] = {{"enabled": True}}; open(p, "w").write(json.dumps(d))\' '
         f'{bot}/.ea/config/ea-config.json\n')
+    # The block as setup.sh writes it on a Mac: its PATH line first.
     _sh(code / "scripts" / "install" / "setup.sh",
-        f'echo "setup.sh $*" >> {log}\necho "8 * * * 1-5 {live}/run-agent.sh morning-briefing" > {state}/crontab\n')
+        f'echo "setup.sh $*" >> {log}\n'
+        f'printf "%s\\n" "# >>> EA System setup.sh (begin)" "PATH={owner}/.local/share/ea-system/bin:/usr/bin:/bin" '
+        f'"8 * * * 1-5 {live}/run-agent.sh morning-briefing" "# <<< EA System setup.sh (end)" > {state}/crontab\n')
     # The fakes on PATH: macOS's tools, answering for this fake Mac.
     _sh(fake / "uname", "echo Darwin\n")
     _sh(fake / "id", 'case "$1" in -u) echo 0 ;; *) echo 0 ;; esac\n')
@@ -178,13 +182,19 @@ def _installed_mac(tmp_path):
     return script, env, log, state, owner
 
 
+def _every_mac(tmp_path):
+    """The audit's lines every Mac shows once its scripts ran: those whose
+    fix has no macOS form (/proc, the auth pin)."""
+    return [r for r in mac_audit(tmp_path) if not r["name"].startswith(("resident cron", "ssh", "netpolicy"))]
+
+
 def test_a_healthy_mac_full_run_exits_0(tmp_path):
     """#511: on a Mac with every step done, the audit's lines are the ones
-    every Mac shows (ea-bot's cron, the network policy, ssh, /proc). The
-    /proc line had no fix and landed by hand, so a run without --plan ended
-    1; now each one is not available on macOS and the run exits 0."""
+    every Mac shows (/proc, the auth pin). The /proc
+    line had no fix and landed by hand, so a run without --plan ended 1;
+    now each one is not available on macOS and the run exits 0."""
     script, env, log, state, owner = _installed_mac(tmp_path)
-    (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path)}))
+    (state / "audit.json").write_text(json.dumps({"results": _every_mac(tmp_path)}))
     r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
                        stdin=subprocess.DEVNULL)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -195,11 +205,43 @@ def test_a_healthy_mac_full_run_exits_0(tmp_path):
     # A line this command cannot fix and the person can still ends 1.
     by_hand = {"status": "WARN", "name": "private: out of the resident's reach",
                "detail": "the owner's home is searchable by the resident", "fix": "chmod o-x ~"}
-    (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path) + [by_hand]}))
+    (state / "audit.json").write_text(json.dumps({"results": _every_mac(tmp_path) + [by_hand]}))
     r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
                        stdin=subprocess.DEVNULL)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "      found: the owner's home is searchable by the resident" in r.stdout
+
+
+def test_a_new_mac_runs_its_cron_netpolicy_and_ssh_scripts_then_audits_again(tmp_path):
+    """On a Mac, ea-bot's cron and at lines (deploy/deny-resident-cron.sh),
+    its network policy (deploy/enable-resident-netpolicy.sh, pf rules there)
+    and ssh's DenyUsers drop-in (deploy/ssh-deny-resident.sh) have a Mac
+    form: on the test Mac ea-bot installed a crontab before it, reached the
+    web chat's loopback port, and logged in with a key it planted once its
+    shell and group allowed. All three run here; the stubs clear their own
+    line from the audit, so the second audit shows only what every Mac
+    shows, and the run exits 0."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    code = script.parent.parent
+    drop = ("import json, sys; p = sys.argv[1]; d = json.load(open(p)); "
+            "d['results'] = [r for r in d['results'] if not r['name'].startswith(sys.argv[2])]; "
+            "json.dump(d, open(p, 'w'))")
+    for name, line in (("deny-resident-cron", "resident cron"), ("enable-resident-netpolicy", "netpolicy"),
+                       ("ssh-deny-resident", "ssh")):
+        _sh(code / "deploy" / f"{name}.sh",
+            f'echo "{name} $*" >> {log}\npython3 -c "{drop}" {state}/audit.json "{line}"\n')
+    (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path)}))
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    ran = _logged(log)[8:]
+    assert ran == ["deny-resident-cron ", "enable-resident-netpolicy ", "ssh-deny-resident "], ran
+    steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
+    assert "deny-resident-cron" in steps and "ssh-deny-resident" in steps
+    assert "enable-resident-netpolicy" in steps
+    again = r.stdout.split("Checking again", 1)[1]
+    assert "resident cron" not in again and "ssh:" not in again and "netpolicy:" not in again
+    assert "proc:" in again
 
 
 def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):
@@ -215,6 +257,35 @@ def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):
     assert re.findall(r"^  done   (.+)$", section, re.M) == TITLES, section
     assert "to do" not in section and "  Every step is done." in section
     assert "(--plan: nothing changed)" in r.stdout and len(_logged(log)) == 8
+
+
+def test_a_mac_crontab_without_the_path_line_is_a_step_again(tmp_path):
+    """On the test Mac every python3 cron line failed: cron's PATH found
+    Apple's 3.9. setup.sh's block now starts with a PATH line, and the root
+    step counts a block without it as not done, so an existing Mac gets the
+    lines again from this one command."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    live = tmp_path / "live"
+    (state / "crontab").write_text("# >>> EA System setup.sh (begin)\n"
+                                   f"8 * * * 1-5 {live}/run-agent.sh morning-briefing\n"
+                                   "# <<< EA System setup.sh (end)\n")
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+    assert re.findall(r"^  to do  (the cron lines):", section, re.M) == ["the cron lines"], section
+    assert "  done   the hardened services" in section
+
+
+def test_a_mediator_with_no_sandbox_makes_the_services_a_step_again(tmp_path):
+    """#846: the mediator's LaunchDaemon names its sandbox profile. One
+    written before the sandbox existed runs it unconfined, so the root step
+    counts the services as not done and writes them again."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    (tmp_path / "LaunchDaemons" / "org.ea-system.ea-mail-mediator.plist").write_text("<plist/>\n")
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+    assert re.findall(r"^  to do  (the hardened services):", section, re.M) == ["the hardened services"], section
 
 
 def test_a_value_not_typed_back_changes_nothing_on_a_mac(tmp_path):
@@ -347,3 +418,16 @@ def test_an_unsupported_python_names_the_brew_install(tmp_path):
     _sh(old, 'exit 1\n')
     r = subprocess.run(["bash", str(script)], env=env, input="", capture_output=True, text=True)
     assert r.returncode == 1 and "brew install python@3.12" in r.stdout
+
+
+def test_every_host_command_a_mac_check_runs_has_a_stub(tmp_path):
+    """#912: a check that runs a host tool no stub covers reads the Mac the
+    test runs on (its ea-bot account, its crontab, its services)."""
+    from test_apply_host import _commands_a_check_runs
+    _host(tmp_path)
+    stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
+    used = _commands_a_check_runs(
+        MACOS.read_text(), ("mac_done", "mac_home_of", "mac_bot_exists", "mac_bot_home", "mac_as",
+                            "as_bot", "mac_label", "mac_loaded", "mac_tailscale"))
+    assert {"dscl", "sudo", "launchctl", "tailscale", "crontab"} <= used and used <= stubbed, sorted(used - stubbed)
+

@@ -313,7 +313,7 @@ def test_a_plugin_run_loads_connectors_only_when_its_manifest_grants_one():
     assert 'if [[ "$ALLOWED_TOOLS" != *mcp__* ]]; then' in src
     assert "MCP_ENV=(ENABLE_CLAUDEAI_MCP_SERVERS=false)" in src
     assert "MCP_FLAGS=(--strict-mcp-config)" in src
-    run = src[src.index("CLAUDE_OUTPUT=$(timeout"):]
+    run = src[src.index("CLAUDE_OUTPUT=$(cd / && \"${BOUNDED[@]}\""):]
     assert '${MCP_ENV[@]+"${MCP_ENV[@]}"}' in run and '${MCP_FLAGS[@]+"${MCP_FLAGS[@]}"}' in run
 
 
@@ -462,9 +462,10 @@ def test_the_cron_skills_use_absolute_paths():
     for name in ("morning-briefing.md", "afternoon-catchup.md", "weekly-audit.md"):
         assert "`python3 preprocessor/" not in (ROOT / "skills" / name).read_text(), name
 
-def test_the_judge_and_tuning_runs_carry_the_bots_claude_login(monkeypatch):
-    """ea-bot's claude signs in with the token the bot holds, as every chat
-    run gets it; a clean sudo env without it answers "Not logged in"."""
+def test_the_judge_and_tuning_runs_sign_in_as_ea_bot_with_no_login_passed(monkeypatch):
+    """ea-bot's claude signs in from its own settings, as chat turns and
+    the cron lanes do: a token in the bot's environment is never passed on
+    (#816; tests/test_no_token_on_argv.py scans every hosted call)."""
     import mail_privacy
     import mail_tuning
     monkeypatch.setattr(mail_privacy, "_claude_bin", lambda: "/x/claude")
@@ -474,9 +475,9 @@ def test_the_judge_and_tuning_runs_carry_the_bots_claude_login(monkeypatch):
         seen = _capture(monkeypatch, module)
         call()
         cmd = seen["cmd"]
-        assert "CLAUDE_CODE_OAUTH_TOKEN=tok-test" in cmd[:cmd.index("/x/claude")], module
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
-    assert claude_cli.login_env() == {}
+        assert cmd[:4] == ["sudo", "-n", "-u", "ea-bot"], module
+        assert not any("CLAUDE_CODE_OAUTH_TOKEN" in a or "tok-test" in a for a in cmd), module
+    assert not hasattr(claude_cli, "login_env")
 
 
 if __name__ == "__main__":

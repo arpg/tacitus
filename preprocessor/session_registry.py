@@ -30,7 +30,7 @@ Registry: ~/.ea/state/slack-sessions.json
                "meta": {"use_mcp": bool, "model": str, "adopted_from": str}}}
 
 The registry is in the resident's space and the bot, an owner process,
-writes it through the resident (docs/SECURITY.md, "Owner trust rules").
+writes it through the resident (docs/security-model.md, "Owner trust rules").
 It is read with the resident's access (resident_io), so a symlink or a
 hard link at its name is refused, never followed. Every write is a
 read-modify-write inside resident_io's exclusive lock (_mutate), so the
@@ -538,8 +538,13 @@ def names() -> dict[str, str]:
 
 def title_from_message(text: str, limit: int = 72) -> str:
     """The default title: the message's first line, minus any bracketed
-    routing prefix the bot prepended, cut at a word boundary."""
-    body = re.sub(r"^\s*\[[^\]]{0,400}\]\s*", "", text or "", count=1)
+    routing prefix the bot prepended, cut at a word boundary. A sign-in
+    address in it comes out with its code left out (signin_addresses.py)."""
+    try:
+        import signin_addresses as _addresses
+    except ImportError:
+        from preprocessor import signin_addresses as _addresses
+    body = re.sub(r"^\s*\[[^\]]{0,400}\]\s*", "", _addresses.redact(text or ""), count=1)
     line = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
     if len(line) <= limit:
         return line

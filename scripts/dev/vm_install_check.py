@@ -96,6 +96,12 @@ FAMILIES = {
             "/Library/LaunchDaemons/org.ea-system.tacitus-update.plist",
             "/etc/sudoers.d/ea-bot", "/etc/sudoers.d/ea-services",
             "/usr/local/libexec/ea-service-run.sh",
+            # The root step's audit fixes on a Mac: ssh's drop-in, the
+            # cron and at deny lines for ea-bot, and its network policy.
+            "/etc/ssh/sshd_config.d/01-ea-deny-resident.conf",
+            "/usr/lib/cron/cron.deny", "/usr/lib/cron/at.deny",
+            "/Library/LaunchDaemons/org.ea-system.ea-resident-netpolicy.plist",
+            "/etc/ea/resident-netpolicy.pf", "/usr/local/libexec/ea-resident-netpolicy-load.sh",
         ],
         "account": "dscl . -read /Users/ea-bot UniqueID PrimaryGroupID NFSHomeDirectory 2>/dev/null | tr '\\n' ' '",
         "has_expect": "test -x /usr/bin/expect",
@@ -104,9 +110,18 @@ FAMILIES = {
             "sudo -n bash ~/ea-system/deploy/macos/install-services.sh --remove 2>/dev/null || true",
             "for t in /Applications/Tailscale.app/Contents/MacOS/Tailscale /opt/homebrew/bin/tailscale /usr/local/bin/tailscale; do [ -x \"$t\" ] && { sudo -n \"$t\" serve --https=8444 off 2>/dev/null; break; }; done; true",
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-services",
+            "sudo -n rm -f /etc/ssh/sshd_config.d/01-ea-deny-resident.conf",
+            "for f in /usr/lib/cron/cron.deny /usr/lib/cron/at.deny; do [ -f \"$f\" ] && sudo -n sed -i '' '/^ea-bot$/d' \"$f\"; done; true",
+            "sudo -n launchctl bootout system/org.ea-system.ea-resident-netpolicy 2>/dev/null; "
+            "sudo -n pfctl -a com.apple/250.ea-resident -F all >/dev/null 2>&1; "
+            "t=/var/run/ea-resident-netpolicy.token; tok=\"$(sudo -n cat \"$t\" 2>/dev/null)\"; [ -n \"$tok\" ] && sudo -n pfctl -X \"$tok\" >/dev/null 2>&1; "
+            "sudo -n rm -f /Library/LaunchDaemons/org.ea-system.ea-resident-netpolicy.plist \"$t\" "
+            "/etc/ea/resident-netpolicy.pf /usr/local/libexec/ea-resident-netpolicy-load.sh; "
+            "sudo -n rmdir /etc/ea 2>/dev/null; true",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
+            "u=$(id -u ea-bot 2>/dev/null); [ -n \"$u\" ] && sudo -n rm -rf \"/tmp/cc-socks-$u\"; sudo -n rm -rf /tmp/cc-socks; true",
             "sudo -n dscl . -delete /Users/ea-bot 2>/dev/null; sudo -n dscl . -delete /Groups/ea 2>/dev/null; sudo -n rm -rf /Users/ea-bot; true",
-            "rm -rf ~/.ea ~/.ea-private ~/ea-system ~/.local/share/ea-system ~/crontab.master",
+            "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
             "chmod o+x ~ 2>/dev/null; true",
         ],
@@ -138,11 +153,14 @@ FAMILIES = {
             "sudo -n systemctl disable --now ea-chat-bot ea-mail-mediator tacitus-update.timer 2>/dev/null; true",
             "sudo -n rm -rf /etc/systemd/system/ea-chat-bot.service* /etc/systemd/system/ea-mail-mediator.service* "
             "/etc/systemd/system/tacitus-update.*; sudo -n systemctl daemon-reload; true",
+            "[ -e /etc/apparmor.d/ea-mail-mediator ] && sudo -n apparmor_parser -R /etc/apparmor.d/ea-mail-mediator "
+            "2>/dev/null; sudo -n rm -f /etc/apparmor.d/ea-mail-mediator; true",
             "command -v tailscale >/dev/null && sudo -n tailscale serve --https=8444 off 2>/dev/null; true",
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-chat-bot",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
+            "u=$(id -u ea-bot 2>/dev/null); [ -n \"$u\" ] && sudo -n rm -rf \"/tmp/cc-socks-$u\"; sudo -n rm -rf /tmp/cc-socks; true",
             "sudo -n userdel -r ea-bot 2>/dev/null; sudo -n groupdel ea 2>/dev/null; true",
-            "rm -rf ~/.ea ~/.ea-private ~/ea-system ~/.local/share/ea-system ~/crontab.master",
+            "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
             "chmod o+x ~ 2>/dev/null; true",
         ],
@@ -452,10 +470,12 @@ def refuse_same_machine(facts: dict, local_id: str, local_host: str) -> str:
 
 
 PRESENCE = r"""
-for p in ~/.ea ~/.ea-private /opt/ea-system /Users/ea-bot /home/ea-bot; do [ -e "$p" ] && echo "found: $p"; done
+for p in ~/.ea ~/.ea-private ~/.ea-mediator-staging /opt/ea-system /Users/ea-bot /home/ea-bot; do [ -e "$p" ] && echo "found: $p"; done
 id ea-bot >/dev/null 2>&1 && echo "found: the ea-bot account"
 crontab -l 2>/dev/null | grep -q 'EA System' && echo "found: Tacitus cron lines"
-for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service; do [ -e "$f" ] && echo "found: $f"; done
+for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service /etc/ssh/sshd_config.d/01-ea-deny-resident.conf /etc/ea/resident-netpolicy.pf; do [ -e "$f" ] && echo "found: $f"; done
+for d in /tmp/cc-socks-*; do [ -e "$d" ] || continue; u=$(ls -nd "$d" | awk "{print \$3}"); [ -n "$u" ] && ! id "$u" >/dev/null 2>&1 && echo "found: $d (its owner has no account)"; done
+grep -qx ea-bot /usr/lib/cron/cron.deny /usr/lib/cron/at.deny 2>/dev/null && echo "found: ea-bot in a cron or at deny file"
 true
 """
 
@@ -739,6 +759,14 @@ def _root_units(out: str) -> tuple[set, set]:
     return todo, failed
 
 
+def _root_ran(out: str) -> list:
+    """The titles of the units the run did for real: each `Step i of n: <title>`
+    that a later `<title>: done` line closes."""
+    out = _clean(out)
+    titles = re.findall(r"^Step \d+ of \d+: (.+?)\s*$", out, re.M)
+    return [t for t in titles if re.search(rf"^\s*{re.escape(t)}: done\s*$", out, re.M)]
+
+
 def _root(again: bool):
     def fn(run: Run, step: Step):
         r = run.runner.put(ROOT_DRIVER.encode(), f"~/{WORK}/root-step.exp", mode="700")
@@ -759,11 +787,13 @@ def _root(again: bool):
             extra = todo - set(PERSON_UNITS)
             if extra:
                 return "fail", "the second run ran again: " + ", ".join(sorted(extra)), r, cmd
+        ran = _root_ran(r.out)
+        ran_note = "; ran for real: " + (", ".join(ran) or "nothing")
         if r.rc == 0 and not failed:
-            return "pass", "every root step done" + ("; nothing changed" if again else ""), r, cmd
+            return "pass", "every root step done" + ("; nothing changed" if again else ran_note), r, cmd
         if failed and failed <= set(PERSON_UNITS):
             return "person", (f"stops only at {', '.join(sorted(failed))}"
-                              + ("; nothing else ran or changed" if again else "")), r, cmd
+                              + ("; nothing else ran or changed" if again else ran_note)), r, cmd
         return "fail", f"exit {r.rc}; failed: {', '.join(sorted(failed)) or '?'}", r, cmd
     return fn
 

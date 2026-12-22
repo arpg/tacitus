@@ -145,7 +145,7 @@ def test_finish_trades_the_code_with_the_stored_verifier_and_saves_the_token(sig
     assert "connected" in res["text"] and "read only" in res["text"]
     assert not (signin["dir"] / f"{out['state']}.json").exists(), "a link is used once"
     again = G.finish(_redirect(out["state"]))
-    assert again["status"] == "error" and "does not match" in again["text"]
+    assert again["status"] == "error" and "used already" in again["text"]
 
 
 def test_a_sign_in_as_another_account_is_filed_under_that_account(signin, monkeypatch):
@@ -189,7 +189,8 @@ def test_a_refusal_on_the_consent_screen(signin, monkeypatch):
 
 
 def test_an_unknown_or_old_link_is_refused(signin, monkeypatch):
-    assert "does not match" in G.finish(_redirect("Z" * 32))["text"]
+    unknown = G.finish(_redirect("Z" * 32))["text"]
+    assert "did not come from a link I sent" in unknown and "Do not go on" in unknown
     out = G.start("you@gmail.com")
     path = signin["dir"] / f"{out['state']}.json"
     record = json.loads(path.read_text())
@@ -197,6 +198,88 @@ def test_an_unknown_or_old_link_is_refused(signin, monkeypatch):
     path.write_text(json.dumps(record))
     assert "two days" in G.finish(_redirect(out["state"]))["text"]
     assert G.finish(_redirect("../../etc/passwd" + "x" * 20))["status"] == "error"
+
+
+def test_six_pastes_at_once_trade_the_code_once(signin, monkeypatch):
+    """A double paste, or the app sending one message twice: each paste
+    claims the link by renaming its record before any trade, so one
+    finishes and the others hear it was used, with one token request."""
+    import threading
+    out = G.start("you@gmail.com")
+    trades, lock = [], threading.Lock()
+
+    class SlowFlow(FakeFlow):
+        def fetch_token(self, code):
+            with lock:
+                trades.append(code)
+            time.sleep(0.05)
+            return {"scope": G.SERVICES["drive"]["scopes"]}
+    monkeypatch.setattr(G, "_flow", lambda scopes, **kw: SlowFlow())
+    gate, results = threading.Barrier(6), []
+
+    def paste():
+        gate.wait()
+        res = G.finish(_redirect(out["state"]))
+        with lock:
+            results.append(res)
+    threads = [threading.Thread(target=paste) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert len(trades) == 1, trades
+    assert sorted(r["status"] for r in results) == ["error"] * 5 + ["ok"]
+    assert all("used already" in r["text"] for r in results if r["status"] == "error")
+    # The record keeps the done mark only: no verifier stays behind.
+    assert set(json.loads((signin["dir"] / f"{out['state']}.used").read_text())) == {"state", "used"}
+    assert not (signin["dir"] / f"{out['state']}.json").exists()
+
+
+def test_a_failed_trade_uses_the_link_up_too(signin, monkeypatch):
+    out = G.start("you@gmail.com")
+    _fake_flow(monkeypatch, error=RuntimeError("(invalid_grant) Bad Request"))
+    assert "only once" in G.finish(_redirect(out["state"]))["text"]
+    _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
+    again = G.finish(_redirect(out["state"]))
+    assert again["status"] == "error" and "used already" in again["text"]
+    assert set(json.loads((signin["dir"] / f"{out['state']}.used").read_text())) == {"state", "used"}
+
+
+def test_a_claim_whose_mark_cannot_be_written_leaves_no_verifier(signin, monkeypatch):
+    """The claim replaces the record with a verifier-free mark; when that
+    write fails, the file goes, and the paste goes on with the record it
+    read."""
+    out = G.start("you@gmail.com")
+    real = G._owner_trust.write_owner_file
+
+    def failing(path, data, **kw):
+        if str(path).endswith(".used"):
+            raise OSError("made-up full disk")
+        return real(path, data, **kw)
+    monkeypatch.setattr(G._owner_trust, "write_owner_file", failing)
+    _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
+    assert G.finish(_redirect(out["state"]))["status"] == "ok"
+    assert not (signin["dir"] / f"{out['state']}.used").exists()
+    assert not (signin["dir"] / f"{out['state']}.json").exists()
+
+
+def test_a_claim_cut_off_after_the_rename_keeps_its_verifier_an_hour_at_most(signin, monkeypatch):
+    """A claim that died between the rename and the mark leaves the whole
+    record under the done name; the next prune past USED_TTL_S takes it,
+    and a fresh mark stays until then."""
+    cut = G.start("you@gmail.com")
+    os.rename(signin["dir"] / f"{cut['state']}.json", signin["dir"] / f"{cut['state']}.used")
+    done = G.start("you@gmail.com")
+    _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
+    G.finish(_redirect(done["state"]))
+    G._prune()
+    assert (signin["dir"] / f"{cut['state']}.used").exists()
+    later = time.time() + G.USED_TTL_S + 60
+    monkeypatch.setattr(G.time, "time", lambda: later)
+    G._prune()
+    assert not (signin["dir"] / f"{cut['state']}.used").exists()
+    assert not (signin["dir"] / f"{done['state']}.used").exists()
+    assert G.USED_TTL_S <= 3600 < G.PENDING_TTL_S
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +315,7 @@ def bot(signin, monkeypatch):
                                 "info": staticmethod(lambda *a: None),
                                 "error": staticmethod(lambda *a: None)})}
     exec(_block("def _google_signin_mod", "def _is_bot_command"), ns)
-    exec(_block("def _post_google_signin_link", "def _open_channel_action"), ns)
+    exec(_block("def _post_google_signin_link", "# ── Outlook signs in again from the chat"), ns)
     ns["_google_signin_mod"] = lambda: G
     return {"ns": ns, "posts": front.posts, "reactions": reactions}
 
@@ -276,17 +359,22 @@ def test_the_bot_wires_the_sign_in_before_the_ea_and_keeps_the_code_out_of_its_l
     assert "+ PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)" in src
     cmd = _block("def _handle_bot_command", "    # \"adopt session <uuid>")
     assert "_handle_google_signin(channel, thread_ts, msg_ts, user_msg)" in cmd
-    assert '"[a Google sign-in address]"' in src
+    assert "shown = _signin_addresses.redact(user_msg)[:80]" in src
     assert "_is_google_signin_text(text)" in _block("def _is_bot_command", "# How long")
 
 
 def test_the_log_redaction_matches_every_address_the_sign_in_accepts():
-    import re as _re
+    import signin_addresses as A
     src = BOT.read_text()
-    pattern = _re.search(r're\.search\(r"(https\?://\(\?:localhost[^"]+)"', src).group(1)
-    for text in (_redirect("S" * 32), "<" + _redirect("S" * 32).replace("localhost", "127.0.0.1") + ">"):
-        assert G.is_redirect(text) and _re.search(pattern, text, _re.I)
-    assert not _re.search(pattern, "see https://docs.google.com/x?code=1", _re.I)
+    line = src[src.index("shown = "):].split("\n", 1)[0]
+    assert line.strip() == "shown = _signin_addresses.redact(user_msg)[:80]"
+    plain = _redirect("S" * 32)
+    for text in (plain, "<" + plain.replace("localhost", "127.0.0.1") + ">", plain.split("://", 1)[1],
+                 plain.replace("?", "&#63;"), plain.replace("&", "&amp;"),
+                 plain.replace("localhost", "&#108;ocalhost").replace("?", "&#x3f;")):
+        assert G.is_redirect(A._normal(text)) and "4/0AbCdEf" not in A.redact(text)
+        assert A.LEFT_OUT in A.redact(text)
+    assert A.redact("see https://docs.google.com/x?code=1") == "see https://docs.google.com/x?code=1"
 
 
 # ---------------------------------------------------------------------------

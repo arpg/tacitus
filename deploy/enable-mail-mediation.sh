@@ -5,7 +5,7 @@
 # and moves the Graph/Google tokens out of the resident (ea-bot) user's reach. After
 # this, ea-bot can no longer read the raw tokens or send mail: SAFE ops (read / draft
 # / search / reversible inbox) are forwarded to the mediator, GATED ops (send /
-# calendar mutate) are refused. See docs/SECURITY.md and docs/mail-mediation-spec.md.
+# calendar mutate) are refused. See docs/security-model.md and docs/mail-mediation-spec.md.
 #
 # This is NOT a "phase" you bolt on afterward. It is the mediation install step:
 #   * scripts/install/setup-ea-user.sh calls it during a fresh hardened install, and
@@ -114,6 +114,9 @@ svc_stop(){ if [ "$DARWIN" = 1 ]; then launchctl bootout "system/$MED_LABEL" 2>/
 
 install_unit(){  # generate the systemd unit for THIS user/paths (no hardcoded user)
   mediator_sandbox_dirs "$REAL_USER" "$REAL_HOME"   # write roots exist before the unit starts
+  # The owner files' guard by path, where AppArmor 4 runs (mediator-sandbox.sh).
+  local aa=""
+  mediator_apparmor_install "$REAL_HOME" && aa=apparmor
   cat > "$UNIT_DST" <<UNIT
 [Unit]
 Description=EA Mail Mediator (${REAL_USER}-side executor for the resident's SAFE mail ops)
@@ -134,7 +137,7 @@ ExecStart=$PYBIN $MEDIATOR_PY
 Restart=always
 RestartSec=5
 # Sandbox: deploy/mediator-sandbox.sh says what each line allows and why.
-$(mediator_sandbox "$REAL_HOME" "$EA_BOT_HOME")
+$(mediator_sandbox "$REAL_HOME" "$EA_BOT_HOME" "$aa")
 
 [Install]
 WantedBy=multi-user.target
@@ -275,7 +278,7 @@ enable(){
   # The tokens are the owner's since [0/3]; a failure here leaves them so, and
   # the resident without mail (fail closed), never with a token.
   if sudo -u ea-bot test -r "$TOKEN_PROBE"; then fail "ea-bot can STILL read $TOKEN_PROBE (an ACL or a group grant?); tokens left ${REAL_USER}-owned"; fi
-  if ! selftest post; then set_flag false; fail "forward path broken; flag disabled, tokens left ${REAL_USER}-only (the resident has no mail until the mediator works)"; fi
+  if ! selftest post; then set_flag false; fail "forward path broken; flag disabled, tokens left ${REAL_USER}-only (the resident has no mail until the mediator works; under its AppArmor profile, journalctl -k -g ea-mail-mediator shows what the profile refused)"; fi
   if send_refused; then grn "  ea-bot: token unreadable, reads/drafts work via mediator, send refused"; else set_flag false; fail "send-draft was NOT refused; flag disabled, tokens left ${REAL_USER}-only"; fi
 
   echo

@@ -109,7 +109,7 @@ def _ns(monkeypatch, *, registry=None, owner="U_OWNER", dm="D_OWNER", owned=None
     reg = {ROOM: {"project": "atlas", "name": "ea-atlas"}} if registry is None else registry
     monkeypatch.setattr(_ea_channels, "scope_of", lambda c: reg.get(c))
     log = _Log()
-    ns = {"json": json, "re": re, "time": time, "threading": threading, "log": log,
+    ns = {"_signin_addresses": __import__("signin_addresses"), "json": json, "re": re, "time": time, "threading": threading, "log": log,
           "FRONTEND": fe, "_chat": _chat, "_brand": _brand, "CHANNEL_ID": fe.main_channel,
           "SCHED_CHANNEL_ID": SCHED, "OWNER_USER_ID": owner, "BOT_USER_ID_CELL": ["U_BOT"],
           "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300, "_ROOM_MEMBERS_CACHE": {},

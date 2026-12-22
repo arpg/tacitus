@@ -271,16 +271,6 @@ def test_a_long_report_is_cut():
 
 
 if __name__ == "__main__":
-    fails = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"ok   {name}")
-            except Exception as e:
-                fails += 1
-                import traceback
-                traceback.print_exc()
-                print(f"FAIL {name}: {e}")
-    print(f"{fails} failed")
-    sys.exit(1 if fails else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

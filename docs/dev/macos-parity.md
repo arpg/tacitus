@@ -1,0 +1,91 @@
+# macOS parity
+
+Each feature and protection of a Linux install, with its form on a Mac and
+how far that form is shown to work. The install path itself is in
+[install-macos.md](../install-macos.md) and its first run in
+[vm-install-check-macos-26.md](vm-install-check-macos-26.md).
+
+States:
+
+- **proven**: works, and shown on the test Mac (macOS 26, arm64, a clean
+  install by `scripts/dev/vm_install_check.py` with made-up answers, no
+  mail, calendar or Claude account, no clicks in its window);
+- **test**: works by the tests that run on the macOS wall, not run on the
+  test Mac for want of an account or a click;
+- **degraded**: works with less than Linux gives, or with a step more;
+- **missing**: does not work on a Mac, or has no Mac form.
+
+The last column names the issue that holds the open work, or the pull
+request that closed the gap.
+
+## The assistant account and its boundary
+
+| Feature | Linux | macOS | State | Issue |
+|---|---|---|---|---|
+| The assistant account | `useradd` system user `ea-bot`, home 0750 | `dscl` hidden user (UID 499), shell `/usr/bin/false`, no password, home 0750 | proven | #773 |
+| The owner's home closed to it | `chmod o-x` | the same | proven (audit) | |
+| The services' code out of its reach | `/opt/ea-system` under root-owned `/opt` | the same | proven (audit) | |
+| The services run as the owner from owner-private settings | systemd units and drop-ins (`harden-permissions.sh`) | root-owned LaunchDaemons and launcher (`deploy/macos/install-services.sh`) | proven | |
+| Mail tokens only in the owner's mediator | `enable-mail-mediation.sh` | the same script, launchd branch | proven (audit; a decoy path refused); no real token, no account | |
+| No crontab or `at` job of its own | `/etc/cron.deny`, `/etc/at.deny` (the hardening) | `/usr/lib/cron/cron.deny`, `at.deny` (`deploy/deny-resident-cron.sh`); before it, ea-bot installed a crontab | proven | PR #868 |
+| No persistent job of its own | systemd user units, linger off | launchd refuses a bootstrap, load or submit from ea-bot, which has no login session; the audit lists its `~/Library/LaunchAgents` | proven | PR #868 |
+| No ssh login as it | `DenyUsers` drop-in (`ssh-deny-resident.sh`) | the same drop-in (macOS includes `sshd_config.d/*`); PAM also refuses its `/usr/bin/false` shell | proven: with a real shell and the Remote Login group, ea-bot logged in and forwarded a port; with the drop-in, refused | PR #868 |
+| Other users' processes hidden from it | `/proc` with `hidepid=invisible` | none: every account sees every process's arguments (not its environment), so no secret goes on a command line | missing (no Mac setting) | PR #903 |
+| No secret on a command line | the Claude token, the gateway token and the Graph secret go as files; a plugin's secrets reach its commands through `preprocessor/plugin_env.py`, run as the resident | the same; the cron lanes' Graph secret moved to a file | test (`tests/test_no_token_on_argv.py` reads the process list during a plugin run) | PR #903 |
+| The token folder pinned | bind mounts (`pin-auth-dir.sh`) | none: ea-bot can rename `auth/` or `~/.ea` aside, which stops mail and plants nothing; the audit says so | missing | #852 |
+| No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | pf rules per uid in the anchor `com.apple/250.ea-resident` (the same script runs `deploy/macos/resident-netpolicy.sh`); a root job every minute refills this Mac's addresses and networks from the live interfaces and checks the policy is in effect; link-local through lo0 refused to every user; ICMP, multicast and a neighbour's IPv6 link-local are outside pf's `user` match | degraded: on the test Mac ea-bot was refused at the web chat's port, the LAN gateway, this Mac's tailnet and link-local addresses and an IPv4-mapped loopback, and reached the tailnet resolver, names and the internet, while the owner reached all of them; a network joined later (an alias on en0) was refused within the job's next run; the same after a reboot; `pfctl -d` was undone at once; a lo0 skip, a main ruleset without the anchor point and an earlier pass quick each made the job report "not in effect" and the doctor warn; multicast from ea-bot reached a listener | PR #910, #909 |
+| The mediator's writes confined | systemd sandbox (`mediator-sandbox.sh`): its write roots, the owner-private files other services trust read-only, credential stores hidden | a sandbox-exec profile with the same roots, read-only files and hidden stores (`deploy/macos/mediator-sandbox.sh`), applied by the launcher, which exports only the keys a service takes; launchd jobs, preference writes, Apple Events and the keychain's services denied; sudo is let out (a sandbox starts no setuid program), and the PDF reader's child is reached through a root-owned wrapper (a sandbox cannot nest); allow-default, so what it does not name stays open, the network included | proven: the mediator ran sandboxed and answered a request; writes outside its roots, to bot.env, the chat settings and the plugin lock, and reads of the keychains, `~/.ssh` and a cloud login were refused; launchctl, osascript, defaults and security did not start; `sudo -u ea-bot` copies, an https call and a PDF read worked inside the profile; a loader variable planted in bot.env was not exported; a mediator that crashed or did not answer in its sandbox went back out of it and the step failed; no mail account, so no real draft | PR #911, #920, #921 |
+| A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); macOS refuses the memory limit, so the owner watches the child's process group every 100 ms and ends it past 1 GB; the CPU limit holds | proven: a child that wrote 3 GB was ended at 1.2 GB within a second (without the watch it wrote all 3 GB); a CPU-bound child ended at its limit | PR #905 |
+| The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #868 |
+| A second name of a file kept out of `auth/` | `fs.protected_hardlinks` and the link count | the link count (`deploy/tree-custody.sh`) | test | |
+| The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`) | none | missing | #851 |
+| The boundary audit | every check | the same checks; the auth pin and the process view say "not available on macOS"; the network policy's probes read pf's refusals | proven | |
+
+## Install, services and the web chat
+
+| Feature | Linux | macOS | State | Issue |
+|---|---|---|---|---|
+| The one root step | `deploy/apply-host.sh` | its macOS order (`apply-host-macos.sh`) plus three of the audit's scripts | proven | #781, #794, PR #868 |
+| The doctor | systemd checks | launchd checks | proven | |
+| Updates | systemd timer | LaunchDaemon, hourly | test: loaded on the test Mac, no release installed there yet | |
+| The web chat on the tailnet | `tailscale serve` | the same | proven (loopback HTTP 200, the serve line) | |
+| The web chat trusts the Tailscale sign-in | `/proc/net/tcp` names the client | no `/proc`: each browser pairs once with the token | degraded | #850 |
+| The bot reaps runs a restart orphaned | `pgrep -af`, `/proc/<pid>/status` | BSD `pgrep -a` prints no command and there is no `/proc`: nothing is reaped | missing | #849 |
+| The web chat backup | the script | the same, launchd restore lines | proven (backup written) | |
+
+## Scheduled work
+
+| Feature | Linux | macOS | State | Issue |
+|---|---|---|---|---|
+| The cron lines' Python | `/usr/bin/python3`, the install's | cron's own PATH finds Apple's 3.9, so setup.sh's block starts with a PATH line naming the python3 `install.sh` recorded; the root step writes it where missing, the doctor checks it | proven: the deferred-send line failed every five minutes, then ran after the root step's plan named the block and setup.sh wrote it | #865, PR #869 |
+| Scheduled plugins | coreutils `timeout` bounds the run | no `timeout`: `scripts/run-bounded.py` stands in, 124 when the time runs out | test: the stand-in bounded `sudo -u ea-bot sleep 30` to its limit on the test Mac; a plugin's model run needs a Claude login | #866, PR #869 |
+| Log rotation and the state tidy | the persistence digest's tick | the same Python | proven (by hand; its cron line with #865 fixed) | |
+| Briefings and lanes | `run-agent.sh` from cron | the same; by hand they stop at the Outlook sign-in (no account) | test | |
+| The sentinel | reads systemd; no install schedules it | the same | missing (an owner tool, Linux only) | |
+
+## Accounts and features
+
+| Feature | Linux | macOS | State | Issue |
+|---|---|---|---|---|
+| Outlook, Gmail, Google Calendar, Drive | Graph and Google clients | the same clients | test (no account on the test Mac) | |
+| Mail and calendar from the Mac's own accounts | none | EventKit and Mail.app | test (needs a click in the Mac's window) | #520 |
+| The transcript folder | read as the owner | the same; a refused folder names Full Disk Access | test | |
+| The browser tools (Playwright) | as the resident | the same | test (no Chromium on the test Mac) | |
+| The tool gateway, the deck builder, the dashboard, Codex | systemd units, bind mounts, `/proc` | none | missing | #851 |
+| The web chat relay | a public Linux host | not a Mac's | not applicable | |
+
+## Counts
+
+Of the 36 rows: 17 proven, 10 test, 2 degraded, 6 missing, 1 not
+applicable.
+
+## How the test Mac showed it
+
+Each probe ran over ssh as the test account, with `sudo -u ea-bot` for the
+assistant's side, against an install from `vm_install_check.py`; every
+change for a probe was put back after it. The pull request that closed a
+row names its probe. What stays unproven needs what the test Mac has not:
+a mail or calendar account (the real tokens under mediation, a briefing
+past the Outlook sign-in), a click in its window (the EventKit and
+Mail.app prompts, #520) and Chromium (the browser tools). A reboot is
+shown for the network policy, which came back at boot.

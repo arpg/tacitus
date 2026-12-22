@@ -1,4 +1,4 @@
-"""The Graph gate (docs/SECURITY.md, The Graph gate): the list, the gate's
+"""The Graph gate (docs/security-model.md, The Graph gate): the list, the gate's
 own checks, the wire, and graph_client with the gate installed. Every name,
 address and id here is made up."""
 import base64
@@ -126,8 +126,9 @@ def json_bytes(obj) -> bytes:
 
 def make(mode=gate_mod.ENFORCE, **kw):
     up, lines = Upstream(), []
+    kw.setdefault("account", lambda: {"account": "owner@example.org"})
     g = gate_mod.Gate(token_for=lambda kind: f"tok-{kind}", send=up, api_base=lambda: G,
-                      log=lines.append, mode=mode, account=lambda: {"account": "owner@example.org"}, **kw)
+                      log=lines.append, mode=mode, **kw)
     return g, up, lines
 
 
@@ -236,6 +237,71 @@ def test_the_chat_sign_in_only_reads_chats():
     assert ask(g, "POST", f"{G}/me/chats", kind="chat", json={})["refused"]
 
 
+def test_a_hung_identity_endpoint_stalls_neither_info_nor_a_request():
+    """`info` answers from its snapshot and makes the next one on a thread
+    of its own, outside the token lock: while that thread waits on a
+    provider that does not answer, `info` answers at once and a request
+    whose token is good goes out."""
+    import time
+    hung, release = threading.Event(), threading.Event()
+    calls = {"n": 0}
+
+    def account():
+        calls["n"] += 1
+        if calls["n"] > 1:                 # the first snapshot is made; the next one hangs
+            hung.set()
+            release.wait(30)
+        return {"account": "owner@example.org"}
+    now = [1000.0]
+    g, up, _ = make(account=account, clock=lambda: now[0])
+    try:
+        assert g.handle({"op": "info"}, (1000, 1))["signed_in"] is True
+        now[0] += gate_mod.FACTS_FOR_S + 1                 # stale: the next info starts a refresh
+        t0 = time.monotonic()
+        got = g.handle({"op": "info"}, (1000, 1))
+        assert hung.wait(5) and got["signed_in"] is True and got["account"] == "owner@example.org"
+        assert time.monotonic() - t0 < 1
+        t0 = time.monotonic()
+        assert ask(g, "GET", f"{G}/me/messages")["ok"]
+        assert g.handle({"op": "info"}, (1000, 1))["ok"]    # no second refresh while one waits
+        assert time.monotonic() - t0 < 1 and calls["n"] == 2
+    finally:
+        release.set()
+
+
+def test_the_first_info_waits_a_little_never_long(monkeypatch):
+    import time
+    release = threading.Event()
+    monkeypatch.setattr(gate_mod, "FACTS_FIRST_WAIT_S", 0.3)
+    g, _up, _ = make(account=lambda: release.wait(30) and {})
+    try:
+        t0 = time.monotonic()
+        got = g.handle({"op": "info"}, (1000, 1))
+        assert time.monotonic() - t0 < 2
+        assert got["ok"] and got["signed_in"] is False and "still reading" in got["why"]
+    finally:
+        release.set()
+
+
+def test_every_msal_app_the_gate_builds_has_a_timeout():
+    """graph_client builds the gate's MSAL apps (its own at import, and the
+    sign-in's): each gets IDENTITY_TIMEOUT_S, which MSAL puts on the HTTP
+    session it makes, so no call to the provider waits for ever."""
+    import msal
+
+    import graph_client as gc
+    seen = []
+    real = msal.PublicClientApplication
+    try:
+        msal.PublicClientApplication = lambda *a, **kw: seen.append(kw) or object()
+        gc._build_app("made-up-client-id")
+        gc._build_app("made-up-client-id", timeout=3)
+    finally:
+        msal.PublicClientApplication = real
+    assert [kw["timeout"] for kw in seen] == [gc.IDENTITY_TIMEOUT_S, 3]
+    assert 0 < gc.IDENTITY_TIMEOUT_S * 2 < __import__("graph_gate_signin").FINISH_DEADLINE_S
+
+
 def test_no_sign_in_is_said_plainly():
     def none(_kind):
         raise RuntimeError("Graph token expired")
@@ -246,7 +312,7 @@ def test_no_sign_in_is_said_plainly():
 
 # -- the wire, and graph_client with the gate installed -------------------------
 # The gate knows its caller by SO_PEERCRED, which Linux alone has: the gate
-# is a Linux feature (docs/SECURITY.md), and so are the tests of its socket.
+# is a Linux feature (docs/security-model.md), and so are the tests of its socket.
 needs_peer_cred = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
                                      reason="the gate reads its caller's uid with SO_PEERCRED (Linux)")
 
@@ -379,21 +445,110 @@ def test_the_tree_the_installer_copies_holds_every_import(tmp_path):
         shutil.copytree(root / name, tree / name, ignore=shutil.ignore_patterns("__pycache__"))
     ea = tmp_path / "ea"
     (ea / "auth").mkdir(parents=True)
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); import graph_gate, graph_client; "
-            "print(graph_client.__file__)")
+    # What main() loads, then the calls the gate makes for a request and
+    # for `info` (a token, the chat token, the API base, the account), so
+    # the modules those load on their first call count too.
+    code = """
+import json, os, sys
+tree = sys.argv[1]
+sys.path.insert(0, os.path.join(tree, "preprocessor"))
+import graph_gate, graph_client, graph_gate_signin
+for call in (graph_client.authenticate, graph_client._chat_token, graph_client._api_base,
+             graph_client._effective_scopes):
+    try:
+        call()
+    except Exception:
+        pass
+graph_gate.chat_signin({"EA_GATE_CHAT_SIGNIN": "on"}, graph_client)["signin"].held()
+root = os.path.realpath(tree)
+print(json.dumps(sorted({os.path.relpath(os.path.realpath(m.__file__), root)
+                         for m in list(sys.modules.values())
+                         if getattr(m, "__file__", None)
+                         and os.path.realpath(m.__file__).startswith(root + os.sep)})))
+"""
     # -I drops PYTHONPATH and the user's own packages; PATH stays the wall's.
     env = dict(os.environ, EA_GRAPH_GATE="server", EA_DIR=str(ea), HOME=str(tmp_path))
-    got = subprocess.run([sys.executable, "-I", "-c", code, str(tree / "preprocessor")],
-                         capture_output=True, text=True, cwd="/", env=env, timeout=60)
+    got = subprocess.run([sys.executable, "-I", "-c", code, str(tree)],
+                         capture_output=True, text=True, cwd="/", env=env, timeout=120)
     assert got.returncode == 0, got.stderr[-800:]
-    assert got.stdout.strip().startswith(str(tree))
+    loaded = json.loads(got.stdout.strip().splitlines()[-1])
+    assert "preprocessor/graph_client.py" in loaded
+    if not sys.platform.startswith("linux"):
+        return      # the gate is installed on Linux alone; its imports are Linux's
+    # The boundary audit compares each of these with the repo's HEAD, so an
+    # installed gate older than the code it runs is named until --update.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("boundary_audit_gate", root / "scripts" / "boundary-audit.py")
+    audit = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("boundary_audit_gate", audit)   # its dataclasses look their module up
+    spec.loader.exec_module(sys.modules["boundary_audit_gate"])
+    audit = sys.modules["boundary_audit_gate"]
+    assert sorted(audit.GATE_FILES) == loaded, (
+        "set boundary-audit.py GATE_FILES to the modules the gate runs: " + json.dumps(loaded))
 
 
 def test_no_test_sees_the_machines_gate():
     """conftest.py points the marker at a path that does not exist, so a
-    test on a machine with the gate installed never asks the live gate."""
+    test on a machine with the gate installed never asks the live gate;
+    and the fixed path the owner's own sign-in reads, through its module
+    attribute, since no environment variable moves it."""
     assert os.environ["EA_GRAPH_GATE_MARKER"] != client.MARKER
     assert not os.path.exists(os.environ["EA_GRAPH_GATE_MARKER"]) and not client.on()
+    assert client.ROOT_MARKER != client.MARKER and not client.installed()
+
+
+def test_the_root_marker_is_read_whatever_the_environment_says(tmp_path, monkeypatch):
+    root = tmp_path / "enabled"
+    root.write_text("")
+    monkeypatch.setattr(client, "ROOT_MARKER", str(root))
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "pointed-elsewhere"))
+    assert client.installed() and not client.on()
+    root.unlink()
+    assert not client.installed()
+
+
+def test_a_marker_that_cannot_be_looked_at_reads_as_installed(tmp_path, monkeypatch):
+    """Only a marker that is not there means no gate: one behind a folder
+    this process cannot search, or under a path that is not a folder, reads
+    as installed, so the owner's own sign-in refuses rather than guesses."""
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "enabled").write_text("")
+    shut.chmod(0)
+    try:
+        monkeypatch.setattr(client, "ROOT_MARKER", str(shut / "enabled"))
+        assert client.installed()          # as root the stat succeeds: installed all the same
+    finally:
+        shut.chmod(0o700)
+    afile = tmp_path / "a-file"
+    afile.write_text("")
+    monkeypatch.setattr(client, "ROOT_MARKER", str(afile / "enabled"))
+    assert client.installed()
+    real_stat = os.stat
+
+    def refused(path, *a, **kw):
+        if str(path) == client.ROOT_MARKER:
+            raise PermissionError(13, "made-up refusal")
+        return real_stat(path, *a, **kw)
+    monkeypatch.setattr(client, "ROOT_MARKER", str(tmp_path / "missing" / "enabled"))
+    assert not client.installed()
+    monkeypatch.setattr(client.os, "stat", refused)
+    assert client.installed()
+
+
+def test_the_test_hook_patches_the_module_as_it_loads_and_imports_nothing_itself(tmp_path):
+    """conftest.py points ROOT_MARKER at a missing path as graph_gate_client
+    loads, under either name, without importing it (or `requests`) itself."""
+    import subprocess
+    here = Path(__file__).resolve().parent
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import conftest; "
+            "assert 'graph_gate_client' not in sys.modules, 'imported at collection'; "
+            "sys.path.insert(0, sys.argv[2]); sys.path.insert(0, sys.argv[3]); "
+            "import graph_gate_client as a; from preprocessor import graph_gate_client as b; "
+            "print(a.ROOT_MARKER == b.ROOT_MARKER == os.environ['EA_GRAPH_GATE_MARKER'] != a.MARKER)")
+    r = subprocess.run([sys.executable, "-c", code, str(here), str(here.parent / "preprocessor"),
+                        str(here.parent)], capture_output=True, text=True, timeout=120, cwd=str(tmp_path))
+    assert r.returncode == 0 and r.stdout.strip().splitlines()[-1] == "True", r.stderr[-800:]
 
 
 # -- the owner's passkey -----------------------------------------------------------
@@ -796,3 +951,29 @@ def test_a_tap_with_the_day_pass_through_the_client_and_the_tap_logic(served):
     assert tap("AAA=", "w1", aid="approve_schedule_send", send_after="2031-05-06T09:00:00+00:00")["ask"]["pass_ok"] is False
     # nothing of the client's or the page's keeps a pass
     assert value not in repr(vars(client)) and value not in repr(vars(page_mod)) and value not in json.dumps(lines)
+
+
+def test_a_marker_that_cannot_be_read_still_sends_the_process_to_the_gate(tmp_path, monkeypatch):
+    """Only a missing marker reads as no gate: a permission error or a path
+    through a file reads as a gate, so the process is refused, not sent to
+    Microsoft with its own token."""
+    monkeypatch.delenv("EA_GRAPH_GATE", raising=False)
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "missing"))
+    assert not client.on()
+    a_file = tmp_path / "file"
+    a_file.write_text("x")
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(a_file / "marker"))
+    assert client.on()
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "marker").write_text("x")
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(shut / "marker"))
+    assert client.on()
+    shut.chmod(0)
+    try:
+        if os.geteuid() != 0:
+            assert client.on()
+    finally:
+        shut.chmod(0o700)
+    monkeypatch.setenv("EA_GRAPH_GATE", "server")
+    assert not client.on()

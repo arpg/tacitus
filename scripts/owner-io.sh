@@ -30,7 +30,6 @@
 #   owner-io.sh rm PATH               rm -f PATH (the entry, never a link target)
 #   owner-io.sh mv SRC DST            rename SRC onto DST (both of one kind)
 #   owner-io.sh env EA_DIR PRIV_DIR   the process environment (below)
-#   owner-io.sh kv PATH               a plugin's own KEY=VALUE secrets (below)
 #
 # Files ea-bot writes get umask 002, so they stay group-shared like the
 # rest of ~/.ea.
@@ -44,12 +43,15 @@
 #                          regular file, not a symlink, owned by the running
 #                          user and writable by no one else
 #   PRIV_DIR/secrets.env   the owner-private secrets file, same checks
-# `kv` prints NUL-terminated NAME=VALUE entries for an `env` argument list;
-# it never takes the loader, interpreter or identity variables.
-# Both parse file content as data: a line is KEY=VALUE, optionally with
-# `export ` in front and quotes around the value, and nothing in a file is
-# ever run as shell. A skipped file or key costs one stderr line, which
-# names keys and never prints a value.
+# File content is data: a line is KEY=VALUE, optionally with `export ` in
+# front and quotes around the value, and nothing in a file is ever run as
+# shell. A skipped file or key costs one stderr line, which names keys and
+# never prints a value.
+#
+# A plugin's own secrets never pass through here: run-plugin.sh names the
+# plugin's .env.secrets to preprocessor/plugin_env.py, which the resident
+# runs and which parses the same line format (tests/test_owner_boundary.py
+# holds the two parsers to the same answers).
 set -uo pipefail
 
 EA_BOT_USER=ea-bot
@@ -83,18 +85,6 @@ ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*")
 # redirection or control character: a value that could mean something to
 # a shell is refused rather than passed on.
 ENV_VALUE = re.compile(r"[A-Za-z0-9 _.,:/@%+=~!?*^()\[\]{}#-]*")
-# A plugin value only ever becomes one `env` argument, so any printable
-# character but whitespace is taken.
-KV_VALUE = re.compile(r"[!-~]*")
-# What a plugin's secrets may never set: the variables that steer the
-# loader, the interpreter, the shell or the process identity, and the ones
-# the plugin runner sets itself.
-RESERVED = re.compile(r"""(?x)
-    PATH|HOME|USER|LOGNAME|SHELL|IFS|ENV|BASH_ENV|TMPDIR
-  | EA_DIR|EA_PRIVATE_DIR|EA_RUN_ID|EA_PLUGIN_\w*
-  | LD_\w*|DYLD_\w*|PYTHON\w*|PERL5?LIB|PERL5OPT|RUBYLIB|RUBYOPT
-  | NODE_OPTIONS|NODE_PATH|BASH_\w*|GIT_\w*|SUDO_\w*
-""")
 
 
 def warn(msg):
@@ -298,21 +288,6 @@ def parse_env(text, label, keys):
     return pairs
 
 
-def parse_kv(text, label):
-    """The NAME=VALUE strings of text, reserved names left out."""
-    out, refused, unsafe = [], set(), set()
-    entries, odd = _entries(text)
-    for key, value in entries:
-        if RESERVED.fullmatch(key):
-            refused.add(key)
-        elif value is None or not KV_VALUE.fullmatch(value):
-            unsafe.add(key)
-        else:
-            out.append(f"{key}={value}")
-    _report(label, refused, unsafe, odd)
-    return out
-
-
 def load_env(ea_dir, priv_dir, dotenv_text):
     """The pairs to export, in load order (a later pair wins)."""
     pairs = parse_env(dotenv_text, os.path.join(ea_dir, ".env"), CONFIG_KEYS)
@@ -341,9 +316,6 @@ def main(argv):
     elif cmd == "env" and len(argv) == 3:
         for key, value in load_env(argv[1], argv[2], sys.stdin.read()):
             out.write(key.encode() + b"\0" + value.encode() + b"\0")
-    elif cmd == "kv" and len(argv) == 2:
-        for entry in parse_kv(sys.stdin.read(), argv[1]):
-            out.write(entry.encode() + b"\0")
     else:
         sys.stderr.write("owner-io: bad internal call\n")
         return 2
@@ -447,9 +419,6 @@ case "$cmd" in
     env)
         [ $# -eq 3 ] || usage
         read_if_present "$2/.env" | _py env "$2" "$3" ;;
-    kv)
-        [ $# -eq 2 ] || usage
-        read_if_present "$2" | _py kv "$2" ;;
     *)
         usage ;;
 esac

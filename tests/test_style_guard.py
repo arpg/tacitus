@@ -104,7 +104,7 @@ def test_scrub_wired_into_all_slack_output_paths():
     for fn, needle in [
         ("_try_resident_dispatch", "strip_em_dashes"),
         ("resident_router_loop", "strip_em_dashes"),
-        ("handle_message_async", "strip_em_dashes"),
+        ("_turn_after", "strip_em_dashes"),
     ]:
         start = BOT_SRC.index(f"def {fn}")
         # the whole function: up to the next column-0 def (nested defs are indented)
@@ -193,22 +193,12 @@ def test_the_bot_scrubs_each_turn_reply_and_keeps_its_words_for_the_promise_chec
     ns["FRONTEND"].dm_takes_text = True                  # Slack's DM: no tool scrub
     assert scrub("dm", said) == f"`create-reply` created the draft. Draft ID: `{DRAFT_ID}`"
     assert scrub("main", "The Send button is in your DM.") == "The Send button is in your DM."  # never empty
-    block = BOT_SRC[BOT_SRC.index("def handle_message_async"):]
-    assert "said_before_scrub = response\n        response = _scrub_turn_reply(channel, response)" in block
+    block = bot_source.turn()
+    assert "said_before_scrub = response\n    response = _scrub_turn_reply(channel, response)" in block
     assert '_warn_if_button_promised(channel, thread_ts, said_before_scrub, "mono")' in block
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

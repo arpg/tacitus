@@ -59,9 +59,22 @@ act.
 
 2. **Answer setup's questions.** Setup offers a page in your browser or
    asks here, one question at a time: the mode, your name and work
-   address, your time zone, the chat and its address, how Outlook signs
-   in. You should see each answer written to a file, and before each step
-   of yours, the exact line to type.
+   address, your time zone, the chat and its address, your accounts, how
+   Outlook signs in. You should see each answer written to a file, and
+   before each step of yours, the exact line to type.
+
+   - The accounts list offers the accounts this Mac's Mail and Calendar
+     have. To list them, open Mail first, then press "Look in this Mac's
+     Mail and Calendar" (in the terminal's questions, type `mac`; `/setup`
+     asks you first, then runs `setup_accounts.py --ask-mac`). Setup says
+     first which app macOS will name and why: the app setup runs in,
+     normally Terminal. macOS then asks once, on this Mac's screen,
+     whether that app may control Mail and read your calendars; the app
+     keeps the answer for any program you run in it. When setup ends it
+     says where to remove the permission: System Settings, Privacy &
+     Security, Automation (Mail, under that app) and Calendars (that
+     app). An iCloud account shows as "Not yet": the assistant does
+     not read mail through the Mac's own Mail yet.
 
    - Keep a second Terminal window open in `~/ea-system` (File, New
      Window, then `cd ~/ea-system`). The steps that need your password go
@@ -120,10 +133,15 @@ act.
    the web chat on your tailnet, the hardened services, mail mediation and
    the cron lines. At ea-bot's Claude login it prints a link: open it,
    approve with the Claude account Tacitus should use, paste the code back,
-   then paste the token it shows. It ends with four lines under `Not
-   available on macOS yet` (the cron deny line, the network policy, ssh
-   and the process view); every Mac shows these, and they do not fail the
-   step.
+   then paste the token it shows. Then it checks the machine and runs three
+   steps a new Mac needs: the lines that deny cron and `at` to ea-bot, the
+   network policy that keeps ea-bot from this Mac's own services and from
+   addresses on your local network (it cannot hold back ping, multicast or
+   a neighbour's IPv6 link-local address), and the ssh line that refuses a
+   login as ea-bot. It ends
+   with two lines under `Not available on macOS yet` (the auth pin and the
+   process view); every Mac shows these, and they do not fail the step
+   ([macos-parity.md](dev/macos-parity.md) says why).
 
    - `failed: bot-login`: the Claude login did not finish. Type
      `bash scripts/install/ea-bot-token.sh` in this terminal, then run

@@ -52,6 +52,10 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import published_apps as _published
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     from googleapiclient.errors import HttpError
 except ImportError:  # the resident's shim forwards before any Google call
     class HttpError(Exception):  # type: ignore[no-redef]

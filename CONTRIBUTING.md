@@ -39,7 +39,7 @@ first; the operating file is read on every turn of every install.
 - The [code of conduct](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1)
   applies in issues, Discussions and pull requests.
 - Open an issue first for a change larger than a small fix.
-- Read `docs/SECURITY.md`. The approval gates (the Send and Create buttons),
+- Read `docs/security-model.md`. The approval gates (the Send and Create buttons),
   the mail mediator and the separate OS user are the core of the design. A
   change that weakens them will not be merged.
 - Read `docs/plugins.md`. A capability for one person or one institution
@@ -110,7 +110,7 @@ ea-system/                     # this repository
 │   └── ...
 ├── ea_plugins/                # helpers a plugin imports: scoped ledger, mediated mail
 ├── skills/                    # instruction sets for the scheduled agents
-├── docs/                      # INSTALL.md, SETUP.md, ARCHITECTURE.md, SECURITY.md, the runbook
+├── docs/                      # INSTALL.md, SETUP.md, ARCHITECTURE.md, security-model.md, the runbook
 ├── docs/ea/                   # topic guides appended to CLAUDE.md when a message needs them
 ├── .claude/agents/            # the email-author subagent
 ├── .claude/skills/setup/      # the /setup install skill
@@ -175,7 +175,10 @@ only when they pass. The other legs (Python 3.10 on Ubuntu 22.04, macOS,
 Docker, the shifted clock, bootstrap and the install smoke) run on pushes
 to `main`, on a pull request with the `full-ci` label and from Run
 workflow; add that label only for a change to install, setup, the CI
-workflows, Docker or macOS paths. The deploy hook's wall (the post-commit
+workflows, Docker or macOS paths. The macOS wall and the Docker wall also
+run on a pull request whose diff touches one of those paths, without the
+label: the `changes` job in `ci.yml` lists them in one place
+(`PLATFORM_PATHS`). The deploy hook's wall (the post-commit
 wall on `main`) runs the full wall too.
 
 Heavy runs share a small pool of slots per machine: only the browser lane
@@ -340,7 +343,8 @@ in a commit message (the squash commit, or a commit on the branch a merge
 brings in); the release notes list it. A pull request body is not read
 for owner steps, since it can change after the merge.
 The full tiers (the wall on Linux and macOS, the Docker wall, the install
-smoke, the browser files under stress) run only when a maintainer adds the `full-ci` label, or with
+smoke, the browser files under stress) run only when a maintainer adds the `full-ci` label, or when the diff
+touches a platform path (the macOS and Docker walls), or with
 Actions > CI > Run workflow on a branch. Run the wall locally
 before you ask for it.
 

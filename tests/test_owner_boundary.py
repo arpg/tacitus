@@ -334,16 +334,152 @@ def test_shared_paths_are_handled_as_ea_bot():
     assert _io(w, "mv", str(w["private"] / "a"), str(s / "b")).returncode != 0
 
 
+PLUGIN_ENV = REPO / "preprocessor" / "plugin_env.py"
+SHOW_ENV = ("import json, os, sys; print(json.dumps(dict({k: os.environ.get(k) for k in "
+            "('API_KEY', 'TOKEN', 'GLOB', 'PATH', 'LD_PRELOAD', 'PYTHONPATH', 'EA_DIR', 'SPACED', "
+            "'SHELLOPTS', 'BASHOPTS', 'PS4', 'GCONV_PATH', 'GLIBC_TUNABLES', 'HTTPS_PROXY', "
+            "'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_BASE_URL', "
+            "'EA_GRAPH_LANE', 'NODE_EXTRA_CA_CERTS')}, STDIN=sys.stdin.read())))")
+# Every one a plugin's secrets never set; made-up, inert values.
+DENIED = {"PATH": "/made/up", "LD_PRELOAD": "/made/up.so", "PYTHONPATH": "/made/up",
+          "EA_DIR": "/made/up", "SHELLOPTS": "xtrace", "BASHOPTS": "extglob", "PS4": "made-up",
+          "GCONV_PATH": "/made/up", "GLIBC_TUNABLES": "glibc.made.up=1",
+          "HTTPS_PROXY": "http://127.0.0.1:9", "SSL_CERT_FILE": "/made/up.pem",
+          "REQUESTS_CA_BUNDLE": "/made/up.pem", "CLAUDE_CONFIG_DIR": "/made/up",
+          "ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "EA_GRAPH_LANE": "foreground",
+          "NODE_EXTRA_CA_CERTS": "/made/up.pem"}
+
+
+def _plugin_env(path: Path, *mode: str, stdin: str = "", program_on_stdin: bool = False,
+                env: dict | None = None) -> subprocess.CompletedProcess:
+    head = ["-"] if program_on_stdin else [str(PLUGIN_ENV)]
+    data = (PLUGIN_ENV.read_text() if program_on_stdin else stdin)
+    return subprocess.run([sys.executable, "-I", "-S", *head, "run", str(path),
+                           *(mode or ("--undeclared",)), "--", sys.executable, "-I", "-c", SHOW_ENV],
+                          input=data, capture_output=True, text=True, timeout=60,
+                          env=env if env is not None else {"PATH": os.environ["PATH"]})
+
+
 def test_plugin_secrets_parse_as_data():
+    """preprocessor/plugin_env.py, which the resident runs in front of a
+    plugin's commands, reads the plugin's secrets as data and never sets a
+    name on its deny list, naming keys only."""
+    w = _world()
+    marker = w["root"] / "ran"
+    f = w["private"] / "plugin.env.secrets"
+    f.write_text("API_KEY=abc$def\nTOKEN=\"quoted\"\nGLOB=*\n"
+                 + "".join(f"{k}={v}\n" for k, v in DENIED.items())
+                 + f"SPACED=a b\nexport X=`touch {marker}`\n")
+    r = _plugin_env(f)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["API_KEY"] == "abc$def" and got["TOKEN"] == "quoted" and got["GLOB"] == "*"
+    assert got["PATH"] == os.environ["PATH"] and got["SPACED"] is None
+    for name in DENIED:
+        if name != "PATH":
+            assert got[name] is None, name
+    for name in DENIED:
+        assert name in r.stderr, name
+    assert "SPACED" in r.stderr and "/made/up" not in r.stderr and "abc$def" not in r.stderr
+    assert not marker.exists()
+
+
+def test_plugin_secrets_load_only_the_declared_names():
+    """With --names (the owner's lock declares them), a name not declared
+    is skipped and named in the log; a declared name on the deny list is
+    never set."""
     w = _world()
     f = w["private"] / "plugin.env.secrets"
-    f.write_text("API_KEY=abc$def\nTOKEN=\"quoted\"\nGLOB=*\nPATH=/evil\n"
-                 "LD_PRELOAD=/evil.so\nPYTHONPATH=/evil\nEA_DIR=/evil\n"
-                 "SPACED=a b\n")
-    r = _io(w, "kv", str(f))
-    entries = r.stdout.split("\0")[:-1]
-    assert entries == ["API_KEY=abc$def", "TOKEN=quoted", "GLOB=*"], entries
-    assert "EA_DIR, LD_PRELOAD, PATH, PYTHONPATH" in r.stderr and "SPACED" in r.stderr
+    f.write_text("API_KEY=made-up-key\nTOKEN=made-up-token\nHTTPS_PROXY=http://127.0.0.1:9\n")
+    r = _plugin_env(f, "--names", "API_KEY,HTTPS_PROXY")
+    got = json.loads(r.stdout)
+    assert got["API_KEY"] == "made-up-key" and got["TOKEN"] is None and got["HTTPS_PROXY"] is None
+    assert "does not declare them as secrets: TOKEN" in r.stderr and "made-up" not in r.stderr
+    none = json.loads(_plugin_env(f, "--names", "").stdout)
+    assert none["API_KEY"] is None and none["TOKEN"] is None
+
+
+def test_plugin_secrets_file_missing_or_not_a_file_still_runs_the_command():
+    w = _world()
+    r = _plugin_env(w["private"] / "absent")
+    assert r.returncode == 0 and r.stderr == "" and json.loads(r.stdout)["API_KEY"] is None
+    fifo = w["private"] / "fifo"
+    os.mkfifo(fifo, 0o600)
+    r = _plugin_env(fifo)
+    assert r.returncode == 0 and "not a regular file" in r.stderr, r.stderr
+    bad = subprocess.run([sys.executable, "-I", "-S", str(PLUGIN_ENV), "run", str(fifo), "--undeclared",
+                          "--", str(w["root"] / "no-such-command")], capture_output=True, text=True,
+                         timeout=60, env={"PATH": os.environ["PATH"]})
+    assert bad.returncode == 127 and "command not found" in bad.stderr
+    for argv in (["run", str(fifo)], ["run", str(fifo), "--", "true"],
+                 ["run", str(fifo), "--names", "--", "true"], ["nothing"]):
+        assert subprocess.run([sys.executable, "-I", "-S", str(PLUGIN_ENV), *argv], capture_output=True,
+                              timeout=60, env={"PATH": os.environ["PATH"]}).returncode == 2, argv
+
+
+def test_a_secrets_file_past_the_size_limit_is_refused_and_nothing_runs():
+    w = _world()
+    marker = w["root"] / "ran"
+    f = w["private"] / "big.env.secrets"
+    f.write_text("API_KEY=made-up\n" + "#" * (1 << 20) + "\n")
+    r = subprocess.run([sys.executable, "-I", "-S", str(PLUGIN_ENV), "run", str(f), "--undeclared",
+                        "--", "touch", str(marker)], capture_output=True, text=True, timeout=60,
+                       env={"PATH": os.environ["PATH"]})
+    assert r.returncode == 2 and "larger than 1 MiB" in r.stderr and "Error" in r.stderr
+    assert not marker.exists()
+
+
+def test_the_program_on_stdin_runs_the_same_and_the_command_reads_nothing():
+    """A resident tree that lacks the helper: run-plugin.sh pipes its text
+    on stdin (never on the command line, which sudo logs); the command then
+    gets /dev/null as its input."""
+    w = _world()
+    f = w["private"] / "plugin.env.secrets"
+    f.write_text("API_KEY=made-up-key\nSHELLOPTS=xtrace\n")
+    r = _plugin_env(f, program_on_stdin=True)
+    got = json.loads(r.stdout)
+    assert r.returncode == 0 and got["API_KEY"] == "made-up-key" and got["SHELLOPTS"] is None
+    assert got["STDIN"] == ""
+
+
+def test_the_owner_side_says_which_names_a_run_loads():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("plugin_env_under_test", PLUGIN_ENV)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    v2 = {"manifest_version": 2, "capabilities": {"secrets": ["API_KEY", "EA_GRAPH_LANE", "CLAUDE_X"]}}
+    assert helper.declared(v2) == ["API_KEY"] and helper.mode(v2, True) == ["API_KEY"]
+    assert helper.mode({"manifest_version": 2, "capabilities": {"secrets": []}}, True) == []
+    v1_adopted = {"manifest_version": 1, "capabilities": {"secrets": []}}
+    assert helper.mode(v1_adopted, True) is None
+    assert helper.mode({"manifest_version": 1, "capabilities": {"secrets": ["TOKEN"]}}, True) == ["TOKEN"]
+    # An unadopted v1 plugin's own plugin.json is the resident's: no declaration.
+    assert helper.mode({"name": "x", "secrets": ["TOKEN"]}, False) is None
+    for name in ("SHELLOPTS", "BASHOPTS", "PS1", "PROMPT_COMMAND", "GCONV_PATH", "GLIBC_TUNABLES",
+                 "HTTP_PROXY", "NO_PROXY", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "NODE_OPTIONS",
+                 "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_API_KEY", "EA_RUN_ID",
+                 "EA_ANYTHING", "XDG_CONFIG_HOME", "lower_case", "1ABC"):
+        assert not helper.allowed(name), name
+    for name in ("API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "TOKEN"):
+        assert helper.allowed(name), name
+
+
+def test_the_plugin_secrets_parser_reads_lines_as_owner_io_does():
+    """Two parsers read the one line format: owner-io.sh's for the owner's
+    env files, plugin_env.py's for a plugin's. Each line splits into the
+    same key and value in both."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("plugin_env_parity", PLUGIN_ENV)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    owner = _owner_io_python()
+    text = "\n".join([
+        "# comment", "", "A=1", "export B=two", "C='single quoted'", 'D="double # kept"',
+        "E=plain # a comment", "F='open", 'G="closed" trailing', "H=", "not a line",
+        "  I = spaced", "J=x=y", "K='q' # note", "lower_case=ok",
+    ])
+    assert helper.entries(text) == owner["_entries"](text)
+    assert helper.unquote(" 'v' ") == owner["_unquote"](" 'v' ")
 
 
 # ── run-agent.sh and run-plugin.sh write ea-bot space as ea-bot ─────────
@@ -430,7 +566,8 @@ def test_run_plugin_collect_passes_secrets_as_data_and_writes_as_ea_bot():
         f"EA_BOT_COLLECT_OUT={shlex.quote(str(plugin / 'state' / 'last-collect.json'))}\n"
         f"EA_BOT_PYTHON3={shlex.quote(sys.executable)}\nPLUGIN_NAME=demo\nCHANNEL_KEY=demo\n"
         "PLUGIN_RUN_ID=cron-plugin-demo-20261120-090000\nLEDGER_SCOPE=read=own,write=none\n"
-        f"LOG_FILE={shlex.quote(str(log_file))}\nCOLLECT_EXTRA_ARGS=()\n"
+        f"LOG_FILE={shlex.quote(str(log_file))}\nLOG_DIR={shlex.quote(str(w['private']))}\n"
+        "COLLECT_EXTRA_ARGS=()\nLOCKED=0\nMANIFEST_JSON='{}'\n"
         'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
         + _collect_block()
     )
@@ -592,16 +729,6 @@ def test_hook_runs_tests_and_evals_without_the_hooks_git_variables():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

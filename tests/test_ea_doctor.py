@@ -17,7 +17,6 @@ import pwd
 import subprocess
 import sys
 import tempfile
-import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -75,6 +74,28 @@ def test_a_bare_ea_dir_reports_misses_with_fixes_and_writes_nothing():
             assert name in fails, (name, sorted(fails))
             assert fails[name]["fix"], f"{name} has no fix line"
         assert sorted(p.name for p in d.iterdir()) == before, "the doctor wrote into EA_DIR"
+
+
+def test_an_optional_setting_at_its_default_is_info_not_a_warning():
+    """#923: an unset optional env name and an absent optional config file
+    are info rows; the warn count, the closing line and the JSON keep them
+    apart; a real warning stays a warning."""
+    with tempfile.TemporaryDirectory(prefix="ea-doctor-") as td:
+        d = Path(td)
+        r = _run("--json", "--profile", "assistant", ea_dir=d)
+        doc = json.loads(r.stdout)
+        rows = {x["name"]: x for x in doc["results"]}
+        optional = [x for n, x in rows.items() if n.startswith(("env (optional)", "config (optional)"))]
+        assert optional and all(x["status"] == "INFO" and not x["fix"] for x in optional), optional
+        assert not [x for x in doc["results"] if x["status"] == "WARN" and "(optional)" in x["name"]
+                    and x["detail"] in ("unset; default applies", "absent; defaults apply")]
+        assert doc["info"] == sum(x["status"] == "INFO" for x in doc["results"]) >= len(optional)
+        assert doc["pass"] + doc["warn"] + doc["fail"] + doc["info"] == len(doc["results"])
+        text = _run("--profile", "assistant", ea_dir=d).stdout
+        assert any(ln.startswith("[ info ] env (optional): ") for ln in text.splitlines()), text
+        assert f", {doc['info']} info" in text and "[ warn ] env (optional)" not in text
+        # the real misses still FAIL, the real warnings still WARN
+        assert rows["config: user-profile.json"]["status"] == "FAIL"
 
 
 def test_private_dir_stores_and_webhooks_are_checked():
@@ -474,17 +495,203 @@ def test_a_gmail_account_in_no_owner_key_is_a_warning_and_a_listed_one_passes():
         assert [r["status"] for r in mod.RESULTS] == ["PASS"]
 
 
+def _token_rows(tmp_path, files: dict[str, str], settings_token: str | None):
+    """The rows check_claude_token_copies() records, with made-up env files
+    in a private dir and a made-up answer from the ea-bot probe."""
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_tokens", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    ea = tmp_path / "ea"
+    ea.mkdir(mode=0o700)
+    for name, text in files.items():
+        d = ea if name == ".env.secrets" else priv
+        (d / name).write_text(text)
+        (d / name).chmod(0o600)
+    answer = ("none" if settings_token is None
+              else hashlib.sha256(settings_token.encode()).hexdigest()[:12])
+    fake = subprocess.CompletedProcess(["probe"], 0, stdout=answer + "\n", stderr="")
+    from unittest.mock import patch
+    with patch.object(mod, "_private_dir", return_value=priv), \
+         patch.object(mod, "_as_ea_bot", return_value=fake):
+        mod.RESULTS.clear()
+        mod.check_claude_token_copies(tmp_path / "home", ea)
+    return mod.RESULTS
+
+
+def test_the_token_copy_check_says_nothing_without_a_copy(tmp_path):
+    assert _token_rows(tmp_path, {"secrets.env": "OTHER=1\n"}, "sk-made-up-a") == []
+
+
+def test_one_copy_warns_by_file_name_and_prints_no_token_or_hash(tmp_path):
+    import hashlib
+    rows = _token_rows(tmp_path, {"secrets.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-b\n"}, None)
+    assert [r["status"] for r in rows] == ["WARN"] and "secrets.env" in rows[0]["name"]
+    text = json.dumps(rows)
+    assert "sk-made-up-b" not in text
+    assert hashlib.sha256(b"sk-made-up-b").hexdigest()[:8] not in text
+    assert "remove the CLAUDE_CODE_OAUTH_TOKEN line" in text
+
+
+def test_two_equal_copies_say_same_and_two_different_say_differs(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    same = _token_rows(tmp_path / "a", {"bot.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-c\n"},
+                       "sk-made-up-c")
+    assert "the same token" in json.dumps(same)
+    diff = _token_rows(tmp_path / "b", {"secrets.env": "CLAUDE_CODE_OAUTH_TOKEN=sk-made-up-d\n"},
+                       "sk-made-up-e")
+    assert "DIFFERS" in json.dumps(diff)
+
+
+def _bot_venv(tmp_path, present):
+    """A made-up ea-bot home with a venv that lists `present` packages, and a requirements file."""
+    home = tmp_path / "bothome"
+    venv = home / "ea-system" / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").write_text("")
+    site = venv / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    for name in present:
+        (site / f"{name}-1.0.dist-info").mkdir()
+    req = tmp_path / "requirements.txt"
+    req.write_text("alpha>=1\nbeta==2\n")
+    return home, venv, req
+
+
+def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_pk", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    home, venv, req = _bot_venv(tmp_path, ["alpha", "beta"])
+    monkeypatch.setattr(mod, "_resident_home", lambda: home)
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    mod.RESULTS.clear()
+    mod.check_resident_packages()
+    assert [(r["name"], r["status"]) for r in mod.RESULTS] == [("ea-bot: packages", "PASS")]
+    (venv / "lib" / "python3.12" / "site-packages" / "beta-1.0.dist-info").rmdir()
+    mod.RESULTS.clear()
+    mod.check_resident_packages()
+    [r] = mod.RESULTS
+    assert r["status"] == "WARN" and "beta" in r["detail"] and "alpha" not in r["detail"]
+    assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r {req}"
+    # no venv: no row
+    monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path / "nowhere")
+    mod.RESULTS.clear()
+    mod.check_resident_packages()
+    assert mod.RESULTS == []
+
+
+def _pdf_level(monkeypatch, choice):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_pdf", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import pdf_child
+    import pdf_fallback
+
+    def choose(refresh=False):
+        if isinstance(choice, BaseException):
+            raise choice
+        return choice
+    monkeypatch.setattr(pdf_child, "choose", choose)
+    monkeypatch.setattr(pdf_fallback, "probe", lambda user="", runner=None: "nnp+seccomp")
+    mod.RESULTS.clear()
+    mod.check_pdf_reader()
+    [r] = mod.RESULTS
+    assert r["name"] == "PDF reader"
+    return r
+
+
+def test_the_doctor_names_the_level_a_sender_s_pdf_is_read_at(monkeypatch):
+    """The sandbox passes; the separated fallback and no read at all are
+    warnings that say what holds and what to change; an error in the
+    choice reads as not read (#662)."""
+    r = _pdf_level(monkeypatch, {"level": "sandboxed", "confined": "landlock-8+seccomp", "tool": "",
+                                 "user": "", "why": ""})
+    assert (r["status"], r["detail"]) == ("PASS", "sandboxed (landlock-8+seccomp)")
+    r = _pdf_level(monkeypatch, {"level": "separated", "confined": "no-landlock+seccomp",
+                                 "tool": "/usr/bin/pdftotext", "user": "made-up-assistant", "why": "no sandbox here"})
+    assert r["status"] == "WARN" and r["detail"].startswith("separated fallback: no sandbox here")
+    assert "as the assistant account (made-up-assistant)" in r["detail"] and "nnp+seccomp" in r["detail"]
+    assert "could read what that account can read" in r["detail"] and "Landlock" in r["fix"]
+    r = _pdf_level(monkeypatch, {"level": "separated", "confined": "no-sandbox-exec",
+                                 "tool": "/usr/bin/pdftotext", "user": "", "why": "no sandbox here"})
+    assert "reads in a separate, limited process as you" in r["detail"]
+    r = _pdf_level(monkeypatch, {"level": "not-read", "confined": "no-landlock+no-seccomp", "tool": "",
+                                 "user": "", "why": "no sandbox here and no pdftotext"})
+    assert r["status"] == "WARN" and r["detail"].startswith("not read: no sandbox here and no pdftotext")
+    assert "poppler-utils" in r["fix"]
+    r = _pdf_level(monkeypatch, RuntimeError("made up"))
+    assert r["status"] == "WARN" and r["detail"] == "not read: the level could not be chosen (RuntimeError)"
+
+
+def test_every_run_of_the_host_prints_the_pdf_row_and_ci_skips_it():
+    """A quick run printed no "PDF reader" row: `--ci` checks only the
+    templates, so it skips every check of the host, this row included.
+    Every other run prints it, PASS or WARN, at any level."""
+    import ast
+    tree = ast.parse(DOCTOR.read_text())
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    host = [n for n in ast.walk(main) if isinstance(n, ast.If) and ast.unparse(n.test) == "not a.ci"]
+    called = {c.func.id for n in host for c in ast.walk(n)
+              if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    assert "check_pdf_reader" in called and "check_pdf_reader" in {
+        c.func.id for c in ast.walk(main) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    outside = [c for c in main.body if not isinstance(c, ast.If) and "check_pdf_reader" in ast.unparse(c)]
+    assert outside == []
+
+
+def test_a_plugin_whose_secrets_went_on_sudos_line_is_told_to_rotate_them(tmp_path):
+    """Runs before the runner kept a plugin's secrets off the command line
+    put them on sudo's, which the system's sudo log keeps. The doctor
+    names each plugin that ran then (a run log dated before the runner's
+    mark) and still has the same .env.secrets, from names and times only,
+    and the line goes once the file is newer than that run."""
+    import importlib.util
+    import time
+    spec = importlib.util.spec_from_file_location("ea_doctor_rotation", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ea, priv = tmp_path / "ea", tmp_path / "private"
+    now = time.time()
+    day = 86400
+
+    def plugin(name, *, secrets_at, runs, mark_at=None):
+        d = ea / "plugins" / name
+        d.mkdir(parents=True)
+        if secrets_at is not None:
+            (d / ".env.secrets").write_text("MADE_UP_TOKEN=made-up\n")
+            os.utime(d / ".env.secrets", (secrets_at, secrets_at))
+        logs = priv / "logs" / "plugins" / name
+        logs.mkdir(parents=True)
+        for at in runs:
+            f = logs / time.strftime("%Y-%m-%d.log", time.localtime(at))
+            f.write_text("[t] Starting plugin run\n")
+            os.utime(f, (at, at))
+        if mark_at is not None:
+            (logs / mod.SECRETS_OFF_ARGV_MARK).write_text("")
+            os.utime(logs / mod.SECRETS_OFF_ARGV_MARK, (mark_at, mark_at))
+
+    plugin("old-runs", secrets_at=now - 30 * day, runs=[now - 10 * day, now - day], mark_at=now - day)
+    plugin("never-switched", secrets_at=now - 30 * day, runs=[now - 10 * day])
+    plugin("rotated", secrets_at=now - 2 * day, runs=[now - 10 * day, now - 5 * day], mark_at=now - day)
+    plugin("new-only", secrets_at=now - 30 * day, runs=[now - 2 * day], mark_at=now - 3 * day)
+    plugin("no-secrets", secrets_at=None, runs=[now - 10 * day], mark_at=now - day)
+    mod.RESULTS.clear()
+    mod.check_plugin_secret_rotation(ea, priv)
+    named = {r["name"]: r for r in mod.RESULTS}
+    assert set(named) == {"plugin old-runs: rotate its secrets",
+                          "plugin never-switched: rotate its secrets"}, named
+    row = named["plugin old-runs: rotate its secrets"]
+    assert row["status"] == "WARN" and "sudo" in row["detail"] and "made-up" not in json.dumps(row)
+
+
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))

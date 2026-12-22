@@ -34,7 +34,8 @@ def source_files() -> list[Path]:
     out = []
     for p in sorted(REPO.rglob("*")):
         rel = p.relative_to(REPO)
-        if any(part in SKIP_DIRS for part in rel.parts[:-1]) or p.suffix not in SUFFIXES or not p.is_file():
+        if (any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts[:-1])
+                or p.suffix not in SUFFIXES or not p.is_file()):
             continue
         out.append(p)
     return out

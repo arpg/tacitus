@@ -78,6 +78,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     import publish_gate as _gate
     import safe_git as _sg
 except ModuleNotFoundError:  # imported as preprocessor.site_tools

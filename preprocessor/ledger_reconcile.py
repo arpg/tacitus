@@ -992,7 +992,12 @@ def reader_up(cfg: dict | None = None, chat=None, sleep=None) -> bool:
 
 def _intake_pass(**kw) -> dict | None:
     import project_intake
-    return project_intake.after_run(**kw)
+    import same_matter
+    got = project_intake.after_run(**kw)
+    # Then the offers of a row that may belong with an open row
+    # (same_matter.py), which read the links just made.
+    same_matter.after_run(conn=kw.get("conn"), now=kw.get("now"))
+    return got
 
 
 def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,

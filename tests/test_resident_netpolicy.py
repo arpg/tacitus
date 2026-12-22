@@ -59,6 +59,13 @@ if audit is None:
 SCRIPT = ROOT / "deploy" / "enable-resident-netpolicy.sh"
 STRANGER = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
 
+
+@pytest.fixture(autouse=True)
+def _linux_form(monkeypatch):
+    """These cases pin the Linux form on every host, the macOS wall's too;
+    tests/test_resident_netpolicy_macos.py pins the macOS one."""
+    monkeypatch.setattr(NP, "SYSTEM", "Linux")
+
 FACTS = {
     "user": "ea-bot", "uid": 997,
     "nameservers": ["127.0.0.53"],
@@ -344,12 +351,15 @@ def test_a_refused_target_is_probed_on_a_port_nobody_holds():
 def test_the_probes_cover_each_class_and_agree_with_the_rules():
     targets = NP.probe_targets(FACTS, SOCKS)
     hosts = [t["host"] for t in targets if t["kind"] == "host"]
-    assert hosts == ["127.0.0.1", "::1", "0.0.0.0", "::", "127.0.0.1", "203.0.113.7",
+    assert hosts == ["127.0.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "127.0.0.1", "203.0.113.7",
                      "fe80::200:ff:fe00:1%eth0", "172.17.0.1", "100.101.102.103",
                      "fd7a:115c:a1e0::1:2"]
     assert not [t for t in targets if t["port"] == 443]
+    # An IPv4-mapped local range and link-scope multicast, which the
+    # kernel sends as IPv4 and the policy refuses (fib type multicast).
     assert [t["host"] for t in targets if t["kind"] == "net"] == \
-        [h for h, _ in NP.REMOTE_PROBES] + [NP.TAILNET_V6_PROBE[0]]
+        [h for h, _ in NP.REMOTE_PROBES] + [h for h, _ in NP.MAPPED_PROBES] + [NP.TAILNET_V6_PROBE[0]] \
+        + [NP.MULTICAST_PROBE[0]]
     allow = [(t["host"], t["proto"], t["port"]) for t in targets if t["kind"] == "allow"]
     assert allow == [("127.0.0.53", "tcp", 53), ("127.0.0.53", "udp", 53), ("127.0.0.1", "tcp", 3052)]
     for t in targets:
@@ -531,7 +541,8 @@ def test_print_renders_the_rules_without_root(tmp_path):
     f.write_text(json.dumps(FACTS))
     r = _run("--print", "--facts", str(f))
     assert r.returncode == 0, r.stderr
-    assert r.stdout == NP.render(FACTS)
+    # On a Mac the same command renders the pf form (deploy/macos/resident-netpolicy.sh).
+    assert r.stdout == (NP.render_pf(FACTS) if sys.platform == "darwin" else NP.render(FACTS))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="runs as root")
@@ -732,3 +743,207 @@ def test_no_resident_is_a_warning():
 
 def test_the_audit_runs_the_check():
     assert audit.check_netpolicy in audit.CHECKS
+
+
+# ── an IPv6 scope id goes into the rules as text ─────────────────────
+
+@pytest.mark.parametrize("daddr, ok", [
+    ("fe80::1%en0", True), ("fe80::1%eth0.100", True), ("fe80::1%br-1a2b3c", True), ("127.0.0.1", True),
+    ("fe80::1%en0\npass out all", False), ("fe80::1%en0 }", False), ("fe80::1%#x", False),
+    ("fe80::1%" + "a" * 16, False), ("fe80::1%", False), ("127.0.0.1%en0", False), ("not-an-ip", False),
+])
+def test_a_scope_id_only_of_an_interface_names_form(daddr, ok):
+    """ipaddress takes any scope id but '%', a line break included, and the
+    rules are text: a manifest's endpoint with one would write a rule of its
+    own into the resident's policy. Both checks refuse it."""
+    import plugin_manifest
+    assert NP.ip_literal(daddr) is ok
+    entry = {"name": "plugin:made-up", "daddr": daddr, "proto": "tcp", "ports": "8123"}
+    facts = dict(FACTS, plugin_allows=[entry])
+    assert bool(NP._plugin_entries(facts)) is ok
+    for text in (NP.render(facts), NP.render_pf(facts)):
+        assert "pass out all" not in text and "#x" not in text
+    errors: list = []
+    plugin_manifest._norm_network({"local": [{"daddr": daddr, "proto": "tcp", "ports": "8123",
+                                              "reason": "made up"}]}, errors)
+    refused = any("is not an IP address" in e for e in errors)
+    assert refused is (not ok)
+
+
+# ── tailscaled's local API, denied to the resident ────────────────────
+
+def test_the_script_denies_the_local_api_and_keeps_it_across_daemon_restarts():
+    """The same root step writes an ACL entry for the resident on each
+    tailscaled socket, a oneshot unit that applies it, and a path unit that
+    runs it again when the daemon makes a new socket; the script changes
+    nothing when the entry is there, so its own change does not loop. The
+    rollback removes all of it."""
+    w = SH[SH.index("write_api_deny(){"):SH.index("deny_local_api(){")]
+    script = w[w.index('cat > "$API_SCRIPT" <<EOF'):w.index("chown root:root")]
+    guard = script.index('grep -qx "user:$RESIDENT:---" && continue')
+    assert guard < script.index('setfacl -m "u:$RESIDENT:-" "\\$s"')
+    assert "PathChanged=/run/tailscale/tailscaled.sock" in w
+    assert "PathChanged=/var/snap/tailscale/common/socket/tailscaled.sock" in w
+    assert "Unit=$API_UNIT.service" in w and "Type=oneshot" in w and "ExecStart=$API_SCRIPT" in w
+    d = SH[SH.index("deny_local_api(){"):SH.index("enable(){")]
+    assert 'systemctl enable --now "$API_UNIT.path"' in d and 'systemctl start "$API_UNIT.service"' in d
+    assert "apt install acl" in d
+    enable = SH[SH.index("enable(){"):SH.index("status(){")]
+    assert enable.index("deny_local_api") < enable.index("policy probe")
+    rb = SH[SH.index("rollback(){"):SH.index("case \"${1:-}\"")]
+    assert 'systemctl disable --now "$API_UNIT.path" "$API_UNIT.service"' in rb
+    assert 'setfacl -x "u:$RESIDENT" "$s"' in rb and '"$API_SCRIPT"' in rb
+    status = SH[SH.index("status(){"):SH.index("rollback(){")]
+    assert "tailscaled's local API" in status
+
+
+@pytest.fixture
+def api_ctx(tmp_path, monkeypatch):
+    """check_tailscaled_api on a made-up daemon socket and a stand-in
+    resident; `state` sets the ACL reading, the probe's answer and the path
+    unit's state."""
+    short = Path(tempfile.mkdtemp(prefix="ea-api-", dir="/tmp"))
+    sock = short / "tailscaled.sock"
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.bind(str(sock))
+    except OSError:
+        shutil.rmtree(short, ignore_errors=True)
+        pytest.skip("no Unix socket here")
+    s.close()
+    ts = audit._tailnet_source()
+    monkeypatch.setattr(ts, "DAEMON_SOCKETS", (str(sock),))
+    state = {"blocked": True, "probe": {str(sock): "EACCES"}, "unit": "enabled"}
+    monkeypatch.setattr(audit, "_systemctl", lambda *a: state["unit"])
+    monkeypatch.setattr(audit.shutil, "which", lambda name, *a, **k: f"/usr/bin/{name}")
+    ctx = audit.Ctx(ea_dir=tmp_path / "ea", private=tmp_path / "priv", owner_home=tmp_path,
+                    owner_logs=tmp_path / "logs", live_tree=tmp_path / "no-live", lanes_tree=None,
+                    eabot_home=None, resident=STRANGER, repo=ROOT)
+
+    def run():
+        return audit.check_tailscaled_api(ctx, system="Linux", probe=lambda paths: state["probe"],
+                                          blocked=state["blocked"])
+    yield run, state, str(sock)
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def test_the_audit_passes_when_the_resident_is_refused_and_the_unit_keeps_it(api_ctx):
+    run, state, sock = api_ctx
+    got = run()
+    assert [r["status"] for r in got] == ["PASS"] and "EACCES" in got[0]["detail"]
+    assert audit.check_tailscaled_api in audit.CHECKS
+
+
+def test_the_audit_warns_on_an_open_socket_a_failed_probe_or_no_unit(api_ctx):
+    run, state, sock = api_ctx
+    state["probe"] = {sock: "open"}
+    got = run()
+    assert got[0]["status"] == "WARN" and "was not refused" in got[0]["detail"]
+    assert got[0]["fix"] == "sudo bash deploy/enable-resident-netpolicy.sh"
+    state["probe"], state["blocked"] = {sock: "EACCES"}, False
+    assert "not provably kept out" in run()[0]["detail"]
+    state["blocked"], state["probe"] = True, None
+    assert "could not run" in run()[0]["detail"]
+    state["probe"], state["unit"] = {sock: "EACCES"}, "disabled"
+    got = run()
+    assert got[0]["status"] == "WARN" and "daemon restart opens the socket again" in got[0]["detail"]
+
+
+def test_the_audit_has_nothing_to_say_off_linux_or_without_a_socket(api_ctx, monkeypatch):
+    run, state, sock = api_ctx
+    ctx = audit.Ctx(ea_dir=Path("/x"), private=Path("/x"), owner_home=Path("/x"),
+                    owner_logs=Path("/x"), live_tree=Path("/x"), lanes_tree=None, eabot_home=None,
+                    resident=STRANGER, repo=ROOT)
+    assert audit.check_tailscaled_api(ctx, system="Darwin") == []
+    monkeypatch.setattr(audit._tailnet_source(), "DAEMON_SOCKETS", ("/nonexistent/x.sock",))
+    got = audit.check_tailscaled_api(ctx, system="Linux", probe=lambda p: {}, blocked=True)
+    assert got[0]["status"] == "PASS" and "no tailscaled socket" in got[0]["detail"]
+
+
+def test_the_deny_is_on_the_directory_before_the_daemon_starts_and_ends_with_a_restart():
+    """The drop-in runs the script with --dir as ExecStartPre=+ (before the
+    daemon makes its socket); an unchanged drop-in keeps its time, the
+    daemon's proof; the step restarts a daemon that started before the deny,
+    last and without waiting, and says the tailnet drops for a few seconds."""
+    w = SH[SH.index("write_api_deny(){"):SH.index("api_restart_needed(){")]
+    assert "ExecStartPre=+$API_SCRIPT --dir" in w and 'cmp -s' in w
+    assert "for u in $API_DAEMONS" in w and "$UNIT_DIR/$u.d/$API_DROPIN" in w
+    r = SH[SH.index("restart_daemon(){"):SH.index("enable(){")]
+    assert 'systemctl --no-block restart "$u"' in r and "drops for a few seconds" in r
+    enable = SH[SH.index("enable(){"):SH.index("status(){")]
+    assert enable.index("policy probe") < enable.index("restart_daemon")
+    need = SH[SH.index("api_restart_needed(){"):SH.index("deny_local_api(){")]
+    assert "ExecMainStartTimestampMonotonic" in need and "time.monotonic()" in need
+    rb = SH[SH.index("rollback(){"):SH.index("case \"${1:-}\"")]
+    assert 'rm -f "$UNIT_DIR/$u.d/$API_DROPIN"' in rb and 'setfacl -d -x "u:$RESIDENT" "$s"' in rb
+
+
+def _rendered_api_script(tmp_path: Path) -> tuple[Path, list[Path], list[Path]]:
+    """The deny script as write_api_deny writes it, with its directories and
+    sockets under tmp_path (the shell's own expansion of the heredoc)."""
+    text = SH[SH.index('cat > "$API_SCRIPT" <<EOF\n') + len('cat > "$API_SCRIPT" <<EOF\n'):]
+    text = text[:text.index("\nEOF\n")] + "\n"
+    dirs = [tmp_path / "run" / "tailscale", tmp_path / "snap" / "socket"]
+    socks = [dirs[0] / "tailscaled.sock", dirs[1] / "tailscaled.sock"]
+    out = (text.replace("$API_DIRS", " ".join(map(str, dirs)))
+           .replace("$API_SOCKETS", " ".join(map(str, socks)))
+           .replace("$API_UNIT", "ea-tailscaled-api-deny").replace("$RESIDENT", "assistant")
+           .replace("\\$", "$"))
+    script = tmp_path / "deny.sh"
+    script.write_text(out)
+    return script, dirs, socks
+
+
+def test_the_deny_script_sets_the_directory_first_and_changes_nothing_twice(tmp_path):
+    """Run with stand-in setfacl and getfacl: --dir puts the entry and the
+    default entry on each directory (making it when missing); the path
+    unit's run adds the socket's entry once; a run with every entry in place
+    changes nothing, so its own change cannot start it again."""
+    script, dirs, socks = _rendered_api_script(tmp_path)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    state = tmp_path / "acl.json"
+    state.write_text("{}")
+    log = tmp_path / "calls.log"
+    (fake / "setfacl").write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+path, entry = args[-1], args[-2]
+kind = "default:" if "-d" in args else ""
+st = json.load(open({str(state)!r}))
+st.setdefault(path, [])
+st[path].append(kind + "user:" + entry.split(":")[1] + ":---")
+json.dump(st, open({str(state)!r}, "w"))
+open({str(log)!r}, "a").write(" ".join(args) + "\\n")
+""")
+    (fake / "getfacl").write_text(f"""#!{sys.executable}
+import json, sys
+st = json.load(open({str(state)!r}))
+print("\\n".join(st.get(sys.argv[-1], [])))
+""")
+    for f in ("setfacl", "getfacl"):
+        (fake / f).chmod(0o755)
+    env = dict(os.environ, PATH=f"{fake}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+
+    def run(*args):
+        r = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, env=env,
+                           timeout=30)
+        assert r.returncode == 0, r.stderr
+        return log.read_text().splitlines() if log.exists() else []
+    calls = run("--dir")
+    assert all(d.is_dir() for d in dirs)
+    st = json.loads(state.read_text())
+    for d in dirs:
+        assert st[str(d)] == ["user:assistant:---", "default:user:assistant:---"], st
+    for p in socks:                                     # the daemon makes its socket
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.bind(str(p))
+        except OSError:
+            pytest.skip("no Unix socket here")
+        s.close()
+    n = len(calls)
+    calls = run()
+    assert len(calls) == n + 2 and all(str(p) in " ".join(calls[n:]) for p in socks)
+    n = len(calls)
+    assert len(run()) == n                              # nothing changes the second time

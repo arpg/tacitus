@@ -243,17 +243,39 @@ def test_force_new_thread_flag_exists_on_the_cli():
     assert "--force-new-thread" in block, block
 
 
+def _reply_args(**kw):
+    base = dict(message_id="STALE_ID", conversation_id=None, force=False, body="Thanks.",
+                content_type="Text", to=None, cc=None, ledger_id=None, owner_allows="")
+    base.update(kw)
+    return types.SimpleNamespace(**base)
+
+
+def test_create_reply_with_a_stale_id_and_no_conversation_id_refuses_in_json(capsys):
+    """The message moved (Graph answers 404) and no conversation id came
+    with it: one JSON answer that says what to pass, and no draft."""
+    import json as _json
+    made = []
+
+    def get_message_full(mid, *a, **k):
+        raise _http_404()
+
+    stub = types.SimpleNamespace(
+        get_message_full=get_message_full,
+        conversation_latest_sender=lambda conv: None,
+        create_draft=lambda *a, **k: made.append(a) or {"id": "D"},
+    )
+    old = ga.graph
+    ga.graph = stub
+    try:
+        ga.cmd_create_reply(_reply_args())
+    finally:
+        ga.graph = old
+    out = _json.loads(capsys.readouterr().out)
+    assert out["status"] == "refused" and "--conversation-id" in out["reason"]
+    assert made == []
+
+
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

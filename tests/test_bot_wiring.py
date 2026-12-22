@@ -151,7 +151,7 @@ def test_codex_fallback_notice_names_the_cause_without_showing_raw_details():
     assert "usage limit" in _hosted_fallback_notice("You have hit your usage limit")
     assert "Antigravity account needs to sign in" in _hosted_fallback_notice("Authentication required", "Antigravity")
     assert _hosted_fallback_notice("request timed out", "Nova").startswith(":warning: Nova timed out.")
-    turn = _fn_body("handle_message_async")
+    turn = bot_source.turn()
     assert "_hosted_fallback_notice(harness_error, provider.name if provider else arm)" in turn
     assert "provider = _routing.for_model(arm)" in turn
 
@@ -213,7 +213,7 @@ def test_gmail_draft_detection_matches_create_draft_output():
     assert de.gmail_ids_in('{"draft_id": "r6253984462940915209"}') == ["r6253984462940915209"]
     assert de.gmail_ids_in('{"draftId": "r-123456789"}') == ["r-123456789"]
     assert de.gmail_ids_in('{"id":"AAMkADY1...=="}') == []
-    for fn in ("_resident_post_run_detection", "handle_message_async"):
+    for fn in ("_resident_post_run_detection", "_turn_after"):
         body = _fn_body(fn)
         assert "_draft_events.gmail_ids_in(" in body and "_post_unjournalled_gmail_drafts(" in body, (
             f"{fn} must find Gmail draft ids through draft_events.gmail_ids_in; "
@@ -271,7 +271,7 @@ def test_adopt_session_command_binds_the_thread_before_claude_runs():
     # the bot's own commands answer adopt (_handle_bot_command), and the
     # turn asks them first
     assert "_adopt = re.match(" in _fn_body("_handle_bot_command")
-    turn = _fn_body("handle_message_async")
+    turn = bot_source.turn()
     i = turn.index("_handle_bot_command(channel, thread_ts, msg_ts, user_msg)")
     assert turn.index("Check master EA switch") > i, "adopt must be answered before the EA switch check"
     assert turn.index("_sessions.lookup(skey)") > i, "adopt must run before a session is minted"
@@ -347,7 +347,7 @@ def test_colleague_rooms_are_wired_owner_only_and_marked():
     assert "mirrors your session" in gate and "From your direct message" in gate
     # commands answered without Claude, before the EA switch
     assert "_colleague_command(channel, thread_ts, msg_ts, user_msg)" in _fn_body("_handle_bot_command")
-    turn = _fn_body("handle_message_async")
+    turn = bot_source.turn()
     assert turn.index("Check master EA switch") > turn.index(
         "_handle_bot_command(channel, thread_ts, msg_ts, user_msg)")
     for cmd in ("_CONVERSATIONS_RE", "_NAME_THREAD_RE", "_OPEN_CHANNEL_RE", "_RESUME_THREAD_RE"):
@@ -447,7 +447,7 @@ def test_lane_models_and_room_hygiene():
     assert 'model=_ea_config.get_models()["room_specialist"]' in body
     assert 'effort=_ea_config.get_efforts()["room_specialist"]' in body
     assert 'effort=room.get("effort", "")' in body
-    hm = _fn_body("handle_message_async")
+    hm = bot_source.turn()
     assert '*_model_flags(run_model, run_effort),' in hm
     assert 'run_effort = room.get("effort", "") or ""' in hm
     # an adopted session keeps its model on its first turn too, before a
@@ -543,7 +543,10 @@ def test_usage_comes_from_the_runs_with_no_api_call_per_reply():
     assert "_turn_usage.turn_footer(provider, elapsed_sec, label=label)" in _fn_body("_record_invocation")
     assert "footer_usage(" not in BOT_SRC
     assert "get_usage(" not in BOT_SRC
-    assert BOT_SRC.count("_usage_refresh_run") == 2
+    # defined once and handed to the usage report once; nothing else calls it
+    # (the turn's gate, in its part, is bound it)
+    assert BOT_SRC.count("_usage_refresh_run(") == 1 and "def _usage_refresh_run(" in BOT_SRC
+    assert BOT_SRC.count("refresh=_usage_refresh_run") == 1
     assert "report_usage(refresh=_usage_refresh_run)" in BOT_SRC
     refresh = _fn_body("_usage_refresh_run")
     for flag in ('"--tools", ""', '"--strict-mcp-config"', '"--no-session-persistence"'):
@@ -592,20 +595,20 @@ def test_scheduling_lane_is_one_session_per_thread():
     """The scheduling channel never uses the resident, a room binding or
     the conversation index: each thread is its own session on
     prompts/CLAUDE-scheduling.md, and a new thread starts from nothing."""
-    hm = _fn_body("handle_message_async")
+    hm = bot_source.turn()
     assert "sched_lane = bool(SCHED_CHANNEL_ID) and channel == SCHED_CHANNEL_ID" in hm
     assert ("if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key\n"
-            "                    and not asked.get(\"handoff\")):") in hm
-    i = hm.index("        with _room_rotate_lock(channel):\n            if not sched_lane and not session_key:\n"
-                 "                try:\n"
-                 "                    _maybe_rotate_room_session(channel, thread_ts, is_thread_reply)")
-    assert "\n                _bind_room_session(channel, thread_ts)" in hm[i:i + 500]
+            "                and not asked.get(\"handoff\")):") in hm
+    i = hm.index("    with _room_rotate_lock(channel):\n        if not sched_lane and not session_key:\n"
+                 "            try:\n"
+                 "                _maybe_rotate_room_session(channel, thread_ts, is_thread_reply)")
+    assert "\n            _bind_room_session(channel, thread_ts)" in hm[i:i + 500]
     assert "session_id, resuming, session_meta = _sessions.lookup(skey)" in hm
-    assert 'SCRIPT_DIR / "prompts/CLAUDE-scheduling.md"' in hm and "{task_block}" in hm
+    assert 'SCRIPT_DIR / "prompts/CLAUDE-scheduling.md"' in hm and "{task_block}" in bot_source.templates()
     assert "scheduling_only = sched_lane or" in hm
     assert 'conv_block = "" if sched_lane else' in hm
     assert 'run_model = _ea_config.get_models().get("scheduler") or MODEL' in hm
-    assert "_record_invocation(\n            run_model, elapsed" in hm, "the footer names the model that ran"
+    assert "_record_invocation(\n        run_model, elapsed" in hm, "the footer names the model that ran"
     assert "act as Kit's" not in hm, "the channel prefix moved into prompts/CLAUDE-scheduling.md"
     ops = (ROOT / "prompts/CLAUDE-scheduling.md").read_text()
     for must in ("no memory", "propose-meeting", "validate-draft", "pending-event.json",
@@ -659,17 +662,17 @@ def test_a_timeout_keeps_the_session_and_surfaces_its_drafts():
     (which unbinds a room thread from the room's session) nor re-run from
     scratch. The drafts and staged events of the cut run still get their
     buttons, since no dispatch will claim them later."""
-    body = _fn_body("handle_message_async")
+    body = bot_source.turn()
     assert "if cr.returncode != -1 and (cr.returncode != 0 or not cr.output):" in body
     assert "cr.returncode != 0 or (not cr.output" not in body
-    assert "journal_offset = None" in body.split("if _DRAINING:")[0]
-    assert ('run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id, "mono",\n'
-            '                                             tool_calls=cr.tool_calls) or []') in body
+    assert "self.journal_offset = None" in bot_source.defs("TurnState", "TurnState")
+    assert ('st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id, "mono",\n'
+            '                                         tool_calls=cr.tool_calls) or []') in body
     handler = body.split('except subprocess.TimeoutExpired as e:\n')[1]
     handler = handler.split("\n    except Exception")[0]
-    assert ('_surface_run_drafts(channel, thread_ts, journal_offset, run_id,\n'
+    assert ('_surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,\n'
             '                                                 "mono-timeout")') in handler
-    assert "_claim_event_actions(newer_than=run_started,\n" in handler and "token=stage_tok)" in handler
+    assert "_claim_event_actions(newer_than=st.run_started,\n" in handler and "token=st.stage_tok)" in handler
     assert "`continue`" in handler and "smaller steps" not in handler
     surface = _fn_body("_surface_run_drafts")
     # a per-thread run claims only its own labelled records
@@ -688,7 +691,7 @@ def test_per_topic_sessions_keep_chat_off_the_resident():
     gate = BOT_SRC[BOT_SRC.rindex("sched_lane = bool(SCHED_CHANNEL_ID)", 0, i):i]
     assert 'get_chat_sessions() == "per-topic"' in gate
     assert ("if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key\n"
-            "                    and not asked.get(\"handoff\")):") in gate
+            "                and not asked.get(\"handoff\")):") in gate
     # a follow-up in a topic gets the topic's full history when its session is new
     pre = BOT_SRC[:BOT_SRC.rindex("sched_lane = bool(SCHED_CHANNEL_ID)", 0, i)]
     assert "history = fetch_thread_history(channel, thread_ts)" in pre[-4000:]
@@ -741,8 +744,9 @@ def test_a_restart_never_silences_a_thread():
     sig = _fn_body("_on_sigterm")
     assert "_DRAINING = True" in sig and "_mono_dispatches_active()" in sig and "os._exit(0)" in sig
     assert "_signal.signal(_signal.SIGTERM, _on_sigterm)" in BOT_SRC
-    hm = _fn_body("handle_message_async")
-    assert "if _DRAINING:" in hm and 'lane="deferred"' in hm and "Restarting for an update" in hm
+    hm = bot_source.turn()
+    assert "if draining:" in hm and "draining=_DRAINING)" in hm
+    assert 'lane="deferred"' in hm and "Restarting for an update" in hm
     assert 'msg_ts=msg_ts, user_msg=user_msg' in hm, "the mono lane registers enough to re-dispatch"
     assert 'lane="resident", msg_ts=msg_ts' in _fn_body("_try_resident_dispatch")
     catchup = BOT_SRC[BOT_SRC.index("def _restart_catchup"):
@@ -762,7 +766,7 @@ def test_queued_messages_wait_under_an_hourglass():
     starts; the resident lane signals the same wait with the reaction and
     no text; leaving eyes also clears a leftover hourglass."""
     assert "_SESSION_LOCKS: dict[str, threading.Lock] = {}" in BOT_SRC
-    hm = _fn_body("handle_message_async")
+    hm = bot_source.turn()
     assert ('ack = ("hourglass_flowing_sand" if not session_key and _thread_busy(channel, thread_ts)\n'
             '           else "eyes")') in hm
     assert "session_lock = _session_lock(session_id)" in hm
@@ -787,7 +791,7 @@ def test_a_side_session_runs_beside_its_thread():
     calls take the key, a room never binds it, and the restart replay
     keeps it. Its posts stay the thread's. A resumed thread session whose
     thread has side sessions reads the thread so far."""
-    hm = _fn_body("handle_message_async")
+    hm = bot_source.turn()
     assert "    session_key: str = \"\",\n):" in hm and "skey = session_key or thread_ts" in hm
     for verb in ("lookup", "remember", "invalidate", "mark_used"):
         assert f"_sessions.{verb}(thread_ts" not in hm, verb
@@ -800,7 +804,7 @@ def test_a_side_session_runs_beside_its_thread():
                       BOT_SRC.index("threading.Thread(target=_restart_catchup")]
     assert 'kwargs={"session_key": d.get("session_key") or ""}' in catchup
     assert "if history and not session_key and _sessions.sides(thread_ts):" in hm
-    assert hm.index("SIDE_HISTORY_NOTE + history") > hm.index("The user replied:")
+    assert hm.index("SIDE_HISTORY_NOTE + history") > hm.index("continuation_prompt(")
     # the thread's drafts, in the fresh prompt and in the continuation
     assert "if not session_key and _sessions.sides(thread_ts) else \"\")" in hm
     assert hm.count('prompt = prompt + "\\n\\n" + side_drafts') == 2
@@ -840,18 +844,18 @@ def test_a_turn_stages_and_claims_under_its_sessions_token():
     takes that token: the end of the turn, a stop, a timeout and the
     remote arm's review, so no tokened file skips that review. The
     sweepers take every token. The token is fixed once per turn."""
-    hm = _fn_body("handle_message_async")
-    assert hm.count("stage_tok = _sessions.stage_token(session_id)") == 1
-    assert hm.index("stage_tok = _sessions.stage_token(session_id)") < hm.index("full_prompt = prompt")
-    assert hm.count('STAGE_TOKEN_NOTE.format(token=stage_tok)') == 2
+    hm = bot_source.turn()
+    assert hm.count("st.stage_tok = _sessions.stage_token(session_id)") == 1
+    assert hm.index("st.stage_tok = _sessions.stage_token(session_id)") < hm.index("full_prompt = prompt")
+    assert hm.count('STAGE_TOKEN_NOTE.format(token=st.stage_tok)') == 2
     assert hm.index("STAGE_TOKEN_NOTE.format") < hm.index("full_prompt = prompt") \
         < hm.rindex("STAGE_TOKEN_NOTE.format")
-    assert "_claim_event_actions(newer_than=run_started)" not in hm
-    assert "_claim_event_actions(newer_than=run_started, token=stage_tok)," in hm
-    assert hm.count("_claim_event_actions(newer_than=run_started,\n"
-                    "                                                           token=stage_tok)") == 2
-    assert "stage_token=stage_tok)" in hm
-    assert "_staged_exists(f, stage_tok)" in hm
+    assert "_claim_event_actions(newer_than=st.run_started)" not in hm
+    assert "_claim_event_actions(newer_than=st.run_started, token=st.stage_tok)," in hm
+    assert hm.count("_claim_event_actions(newer_than=st.run_started,\n"
+                    "                                                           token=st.stage_tok)") == 2
+    assert "stage_token=st.stage_tok)" in hm
+    assert "_staged_exists(f, st.stage_tok)" in hm
     bs = _fn_body("_backstop_remote_turn")
     assert "staged = _claim_event_actions(newer_than=run_started, token=stage_token)" in bs
     note_at = BOT_SRC.index("STAGE_TOKEN_NOTE = (")
@@ -969,12 +973,12 @@ def test_room_reply_check_verifies_before_it_posts():
     # Codex pass a new thread (codex_turn.run_check); every examined turn
     # logged; the first pass's staged cards held through the pass and
     # posted at the claim, or at the end of the turn
-    hm = _fn_body("handle_message_async")
+    hm = bot_source.turn()
     # the harness that answered: a hosted one only when its own turn ran, so
     # a turn the local agent or the pipeline answered stays the local
     # model's (no second pass), whatever the arm reads by then
     assert ("check_harness = _rc.harness_of(\n"
-            '                claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")'
+            '            claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")'
             ) in hm
     assert hm.count("hosted_turn_rec = None") == 1 and hm.count("live_cr, hosted_turn_rec = harness_turn(") == 1
     import reply_check as rc
@@ -985,15 +989,15 @@ def test_room_reply_check_verifies_before_it_posts():
     assert "done = _rcp.examine(" in hm and "reply=response, tool_calls=cr.tool_calls" in hm
     assert 'label="mono-check"' in hm and '["--resume", session_id]' in hm
     assert "timeout=_rc.SECOND_PASS_TIMEOUT_S" in hm
-    assert "runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id," in hm
+    assert "runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=st.run_id," in hm
     import reply_check_pass
     assert reply_check_pass.runner_for("claude", resume=print, run_id="r") is print
-    assert "hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok)" in hm
-    assert 'check_held = done["held"]' in hm and "response = _rcp.merge(cr, done)" in hm
+    assert "hold_staged=lambda: _claim_event_actions(newer_than=st.run_started, token=st.stage_tok)" in hm
+    assert 'st.check_held = done["held"]' in hm and "response = _rcp.merge(cr, done)" in hm
     assert '_reply_check_log(done["record"])' in hm
-    claim = hm.index("held + _claim_event_actions(newer_than=run_started, token=stage_tok)")
-    assert hm.rindex("held, check_held = check_held, []", 0, claim) > hm.index("done = _rcp.examine(")
-    assert '_post_claimed_actions(channel, thread_ts, check_held, "mono-held")' in hm
+    claim = hm.index("held + _claim_event_actions(newer_than=st.run_started, token=st.stage_tok)")
+    assert hm.rindex("held, st.check_held = st.check_held, []", 0, claim) > hm.index("done = _rcp.examine(")
+    assert '_post_claimed_actions(channel, thread_ts, st.check_held, "mono-held")' in hm
     assert hm.index('"mono-held"') > hm.index("    finally:\n")
     # the pack header no longer says to trust it over a read
     assert "trust it before re-searching" not in BOT_SRC
@@ -1241,7 +1245,7 @@ def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
                   "preflight", "script name"):
         assert words in rule, words
     assert "\u2014" not in rule and "\u2013" not in rule
-    turn = _fn_body("handle_message_async")
+    turn = bot_source.templates()
     assert turn.count("{OWNER_TEXT_RULE}") == 4
     for prompt in ('prompt = f"""{sched_core}',
                    'prompt = f"""You are an EA reply assistant.',
@@ -1294,7 +1298,7 @@ def test_the_send_card_lists_the_files_and_a_live_card_rerenders_on_change():
 # ---------------------------------------------------------------------------
 
 def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
-    body = _fn_body("handle_message_async")
+    body = bot_source.turn()
     # The arm is drawn before the prompt is built (the remote arm gets
     # the compact scheduling prompt) and before the allowlist; a remote
     # arm takes the gateway's environment with the slim system prompt,
@@ -1304,7 +1308,7 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     # The compact prompt replaces the lane prompt only AFTER full_prompt
     # has captured the lane prompt: the Claude redo runs on the skill.
     assert body.index("full_prompt = prompt") < body.index("if scheduling_only and arm == \"remote\":")
-    assert body.index("if scheduling_only and arm == \"remote\":") < body.index("if resuming:\n            continuation_skills")
+    assert body.index("if scheduling_only and arm == \"remote\":") < body.index("if resuming:\n        prompt, size_parts = continuation_prompt(")
     # The arm's harness is bare: three tools, no CLAUDE.md or memory.
     assert 'arm_args = list(REMOTE_ARM_ARGS) if arm == "remote" else []' in body
     assert "] + session_flags + arm_args" in body
@@ -1312,7 +1316,7 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     assert body.index("_arms.arm_for(") < body.index("allowed_tools = _build_allowed_tools(use_mcp)")
     assert 'arm_env = _gw.lane_env(variant_name="slim")' in body
     assert 'run_model, run_effort = _arms.remote_model() + "+slim", ""' in body
-    assert "if arm == \"remote\":\n            use_mcp = False" in body
+    assert "if arm == \"remote\":\n        use_mcp = False" in body
     assert "prompt = _rsp.compose(user_profile, user_rules, task_block," in body
     assert (ROOT / "prompts/CLAUDE-scheduling-remote.md").exists()
     # Every Claude run of the turn carries the arm's environment.
@@ -1322,17 +1326,17 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     # The arm's --bare run discovers no CLAUDE.md, so its main prompt
     # embeds the core; the Claude redo runs in the tree without --bare and
     # takes the copy that leaves the core to auto-discovery.
-    assert ('_build_claude_md(\n                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else [], '
+    assert ('_build_claude_md(\n            needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else [], '
             'named=md_named))' in body)
     assert "redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))" in body
     assert "claude_prompt = full_prompt.replace(redo_instructions[0], redo_instructions[1], 1)" in body
-    assert "_claude_args_for(claude_prompt, [\"--session-id\", session_id])" in _fn_body("handle_message_async")
+    assert "_claude_args_for(claude_prompt, [\"--session-id\", session_id])" in bot_source.turn()
     # A remote turn that fails, and one the backstop withholds, go to Claude
     # on the same run id; the backstop runs before any card or reply is posted.
     assert "cr = _rerun_on_claude(\"timeout\" if cr.timed_out else" in body
-    assert body.index("_backstop_remote_turn(") < body.index("if cr.timed_out:\n            raise")
-    assert body.index("_withdraw_remote_turn(run_id, journal_offset)") < body.index("_surface_run_drafts(channel, thread_ts, journal_offset")
-    assert body.index("_backstop_remote_turn(") < body.index("FRONTEND.post(\n                channel=channel,\n                thread_ts=thread_ts,\n                text=chunk,")
+    assert body.index("_backstop_remote_turn(") < body.index("if cr.timed_out:\n        raise")
+    assert body.index("_withdraw_remote_turn(st.run_id, st.journal_offset)") < body.index("_surface_run_drafts(channel, thread_ts, st.journal_offset")
+    assert body.index("_backstop_remote_turn(") < body.index("FRONTEND.post(\n            channel=channel,\n            thread_ts=thread_ts,\n            text=chunk,")
     # The shadow scheduling job runs beside Claude's own turns only, not
     # behind a remote turn Claude redid.
     assert "if live_cr is None and _routing.is_base(arm) and remote_turn is None and (" in body
@@ -1360,8 +1364,8 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     assert "redo=arm_fallback if remote_turn is not None else \"\"" in body
     # A then B: the arm's clock is short, Claude's redo gets the full one,
     # and a text-only scheduling reply is reviewed like a write.
-    assert "run_timeout = min(run_timeout, REMOTE_ARM_TIMEOUT_S)" in body
-    assert "run_timeout = full_timeout" in body
+    assert "st.run_timeout = min(st.run_timeout, REMOTE_ARM_TIMEOUT_S)" in body
+    assert "st.run_timeout = full_timeout" in body
     bs = _fn_body("_backstop_remote_turn")
     assert 'if not created and not revised and not staged and not (cr.output or "").strip():' in bs
     # The turn is noted for the scorecard when the topic has an arm.
@@ -1372,12 +1376,13 @@ def test_a_run_a_restart_cuts_short_stays_in_the_inflight_file():
     """systemd signals the whole cgroup on restart, so the drain cannot
     shield a running turn: the handler leaves the row for the next
     instance's catch-up instead of posting "no output" and unregistering."""
-    body = _fn_body("handle_message_async")
-    assert "keep_inflight = False" in body
-    assert "if not response and _DRAINING and cr.returncode in (143, -15):" in body
-    i = body.index("if not response and _DRAINING")
-    assert "keep_inflight = True" in body[i:i + 900] and "return" in body[i:i + 1000]
-    assert "if run_id and not keep_inflight:\n            _unregister_dispatch(run_id)" in body
+    body = bot_source.turn()
+    assert "self.keep_inflight = False" in body
+    assert "if not response and draining() and cr.returncode in (143, -15):" in body
+    assert "draining=lambda: _DRAINING)" in body, "the run reads the bot's flag as the model returns"
+    i = body.index("if not response and draining()")
+    assert "st.keep_inflight = True" in body[i:i + 900] and "return" in body[i:i + 1000]
+    assert "if st.run_id and not st.keep_inflight:\n            _unregister_dispatch(st.run_id)" in body
     assert "re-dispatching interrupted" in BOT_SRC
     hook = (ROOT / ".githooks" / "post-commit").read_text()
     assert "for _i in $(seq 1 300); do" in hook, "the deploy hook waits up to the room timeout for an idle bot"
@@ -1405,7 +1410,7 @@ def test_the_arm_commands_and_outcome_hooks_are_wired():
 
 
 def test_the_tier_is_picked_after_the_draw_and_named_in_the_footer():
-    hm = _fn_body("handle_message_async")
+    hm = bot_source.turn()
     # the tag comes off right after the bot-answered commands, before any read of the text
     assert "turn_tag, user_msg = _tiers.split_tag(user_msg)" in hm
     assert hm.index("turn_tag, user_msg = _tiers.split_tag(user_msg)") < hm.index("thread_context = ")
@@ -1554,16 +1559,6 @@ def test_the_drafting_prompts_and_the_failure_line_name_the_card_place_by_the_fr
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

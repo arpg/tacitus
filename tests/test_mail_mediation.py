@@ -817,10 +817,11 @@ def test_scheduling_engine_forwards_and_mediator_accepts():
 
 
 def test_deck_serve_is_mediated_and_has_no_funnel_verb():
-    """The deck route tool forwards as a SAFE tool with exactly three verbs.
-    The mediator accepts them and refuses anything else under that tool
-    name, so a raw queue request for a funnel dies at the trust boundary."""
-    assert M.SAFE["deck_serve"] == {"serve", "off", "status"}
+    """The deck route tool forwards as a SAFE tool with exactly four verbs
+    (the fixed reads among them). The mediator accepts them and refuses
+    anything else under that tool name, so a raw queue request for a funnel
+    dies at the trust boundary."""
+    assert M.SAFE["deck_serve"] == {"serve", "off", "status", "read"}
     for verb in ("funnel", "reset", "up", "set"):
         assert not M.is_allowed("deck_serve", verb, [verb])
     with tempfile.TemporaryDirectory() as td:
@@ -1584,18 +1585,6 @@ def test_poll_filler_is_mediated_and_forwards_unless_it_is_the_worker():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            traceback.print_exc()
-            print(f"  ❌ {t.__name__}: {e}")
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
 
-
+    sys.exit(pytest.main([__file__, "-q"]))

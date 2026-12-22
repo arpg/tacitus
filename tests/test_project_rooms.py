@@ -67,8 +67,8 @@ def test_bot_opens_rooms_after_detection_in_both_lanes():
     assert "_room_back_link(channel, thread_ts, res)" in ann
     assert "FRONTEND.permalink(channel, thread_ts)" in _fn_src("_room_back_link")
     # both lanes call it after the staged-action claim, before the promise check
-    mono_claim = BOT_SRC.index('_claim_event_actions(newer_than=run_started, token=stage_tok),\n                "mono")')
-    mono_rooms = BOT_SRC.index('_open_rooms_for_new_projects(channel, thread_ts, run_started, "mono")')
+    mono_claim = BOT_SRC.index('_claim_event_actions(newer_than=st.run_started, token=st.stage_tok),\n            "mono")')
+    mono_rooms = BOT_SRC.index('_open_rooms_for_new_projects(channel, thread_ts, st.run_started, "mono")')
     mono_warn = BOT_SRC.index('_warn_if_button_promised(channel, thread_ts, said_before_scrub, "mono")')
     assert mono_claim < mono_rooms < mono_warn
     resident = _fn_src("_resident_post_run_detection")
@@ -246,16 +246,6 @@ def test_room_context_posts_at_the_channel_top():
 
 
 if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"  ok  {name}")
-            except Exception as e:  # noqa: BLE001
-                failed += 1
-                import traceback
-                traceback.print_exc()
-                print(f"FAIL  {name}: {e!r}")
-    print(f"{'OVERALL: [FAIL]' if failed else 'OVERALL: [PASS]'} ({failed} failed)")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

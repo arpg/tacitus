@@ -1,0 +1,1 @@
++23  the conversation filter asks the server's search index for each word it does not find in a thread's title, first message and latest reply, so a word in any message or card finds the thread

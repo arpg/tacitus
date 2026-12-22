@@ -510,7 +510,7 @@ ACTIONS = {"approve_send", "cancel_send", "approve_schedule_send",
            "review_replies", "reply_draft", "reply_skip", "reply_not_needed", "reply_discuss",
            "reply_choice_two", "letter_submitted", "case_delivered", "case_which",
            "retry_turn", "send_invite", "filedrop_pick", "filedrop_pick_menu", "filedrop_wrong",
-           "transcript_import", "transcript_skip"}
+           "transcript_import", "transcript_skip", "outlook_signin_start", "outlook_signin_cancel"}
 VIEWS = {"edit_draft_modal", "home_ask_modal", "home_journal_modal"}
 
 
@@ -540,30 +540,6 @@ def test_every_handler_is_in_the_registry_and_none_on_bolt():
 
 
 if __name__ == "__main__":
-    if not _ea_bot_present():
-        print("SKIP: ea-bot Unix user not present on this host; test requires "
-              "the isolated runtime account.")
-        sys.exit(0)
-    # This process is throwaway, so mutate os.environ outright. Under
-    # pytest the same setup goes through the _bot_module fixture.
-    _home = Path(tempfile.mkdtemp(prefix="ea_bot_test_home_"))
-    _prepare_home(_home)
-    os.environ.update(_bot_env(_home))
-    os.environ.pop("EA_ISOLATION_MODE", None)
-    _bot = _import_bot()
+    import pytest
 
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for test in tests:
-        try:
-            test()
-            print(f"  ✅ {test.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {test.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
-
-
+    sys.exit(pytest.main([__file__, "-q"]))

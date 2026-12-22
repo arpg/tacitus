@@ -7,7 +7,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 "$REPO_ROOT/tests/secrets_lint.sh" --staged || exit 1
 
 # --- Check 2: Block a new bypass of the owner trust rules ---
-# (docs/SECURITY.md, "Owner trust rules"). Scans the staged content of the
+# (docs/security-model.md, "Owner trust rules"). Scans the staged content of the
 # staged files; an accepted exception goes in tests/boundary_baseline.json.
 python3 "$REPO_ROOT/scripts/boundary_lint.py" --staged || exit 1
 

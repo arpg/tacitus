@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A message's files, fetched and read as the resident.
 
-No document parser runs where the mail token is (docs/SECURITY.md, "Mail
+No document parser runs where the mail token is (docs/security-model.md, "Mail
 attachments"). A verb here runs in the caller's own process, the
 resident's under mail mediation, and fetches each file through the
 provider's own mediated reads: a listing, then `download-attachment` into

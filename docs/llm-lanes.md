@@ -80,6 +80,7 @@ switched.
 | `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row that changed since it was last judged (or a week ago) is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
 | `housekeeping` | `off` `nightly` | `off` | `nightly`: after the night's reconcile, a few old ledger rows whose notes went out of date are read by the hosted model (the one the install runs on), which rewrites the notes, proposes a close or asks you one question (row_housekeeping.py, section 2.19). It needs no remote model. |
 | `project_link` | `intake` `off` | unset: `intake` | `intake`: a new ledger row gets its project soon after it is made, closed rows too: today's placement, else the mail tagger's call when it is also the top project by word similarity, else none (project_intake.py, section 2.19). The link only shows the project; it closes, merges, ranks, drafts and hides nothing. Code alone, no model call, so it needs no remote model. `off`: rows get a project only from the nightly reconcile, a room or you, as before. |
+| `merge_offer` | `on` `off` | unset: `on` | `on`: a new mail row that may be a new chain of an open row's matter (the same sender within a week, or the same project and a person both share) shows that row on Home with Same matter and Not the same (same_matter.py, section 2.19). It closes, merges and ranks nothing until you answer. Code alone, no model call. `off`: no offers. |
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
 | `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
@@ -1829,8 +1830,8 @@ redo was sent. Four causes, four changes: (1) the request reaching the
 model was 117k characters, of which the compact prompt was 10k, the
 harness's 20 tool schemas 49k and the CLAUDE.md and memory it discovers
 55k, so the arm now runs `--tools Bash,Read,Write --bare`
-(`REMOTE_ARM_ARGS`; the token is also exported as `ANTHROPIC_API_KEY`,
-the only name `--bare` reads) and the same request is 4k; (2) five
+(`REMOTE_ARM_ARGS`; the lane signs in through an `apiKeyHelper` that prints the
+resident's copy of the token, the only source `--bare` reads, so no token is on a command line) and the same request is 4k; (2) five
 solver options were five quarter-hour starts of two windows on one
 Monday, so an open proposal's pick now excludes the starts it overlaps
 and N options are N windows (offered times and a poll reply's 999 keep
@@ -2226,6 +2227,25 @@ differs are today's placement declining a dormant project. The 77 rows
 the nightly placement linked get the same project from the rule in 68
 and no project in 9. Mail rows with a project go from 19% to about 43%.
 
+**May belong with** (`merge_offer`, on unless `off`). Right after the
+link pass, `same_matter.py` gives a new open mail row of the last four
+days one offer: an open row on another thread, made at most a week
+before it, from the same sender (not you), or in the same project
+(the guess counts) with a person both rows share; one that matches both
+ways first, then the newest. Home's opened item shows "It may belong
+with ..." and two answers, each with its Undo: Same matter makes the two
+one item (a merge you made: `item_merges`, a `merged` event; Home and
+the briefing then show the older row for both), Not the same keeps them
+apart and the row gets no offer again. Each offer and answer stays on
+the row (`belongs`) and `same_matter.py report` counts them, so your
+taps are the next measurement's truth. Why an offer and not a merge: on
+the reconcile's own record its "duplicate" reading was right on 12 of 19
+decisions, and the structural rules on 0.14 to 0.59 of theirs; in the
+week after the link at intake (2026-12-14 to 12-20, one mailbox) the
+four pairs of rows known to be one matter all shared the sender and none
+shared a project. Replayed on that week the rule makes 6 offers on 52
+new mail rows (one a known pair); on the six weeks before, 60 on 469.
+
 `run --dry-run` decides and writes nothing; the owner-private
 `logs/project-intake.log` has one line per pass that linked a row (ids
 and counts). Kept and sealed mail rules hold: the tagger's call is the
@@ -2429,7 +2449,7 @@ thread brief includes it.
 | Event | What happens | What the user sees |
 |---|---|---|
 | The endpoint is down | New mail is held. After 4 hours it passes as sender and subject. The tagger skips. The digests exit with an error and the mail stays in place. The writer falls back to the subagent. | `held_for_remote_read` above 0 in the lanes' JSON; a late digest |
-| The server is loading the model (3.5 to 5 minutes; docs/remote-llm.md, "When the server reloads the model") | No breaker counts it. One background caller waits for the load and asks again; the other ticks skip and the jobs wait without asking. The inline read stops at its budget; the next run reads the mail, which costs it no attempt. The writer falls back at once. | A draft written by the subagent; nothing on the status light unless it lasts over 10 minutes |
+| The server is loading the model (3.5 to 5 minutes; docs/remote-llm.md, "When the server reloads the model") | No breaker counts it. One background caller waits for the load and asks again; the other ticks skip and the jobs wait without asking. The inline read stops at its budget; the next run reads the mail, which costs it no attempt. The writer falls back at once. | A draft written by the subagent; nothing on the status light unless it lasts longer than this install's loads have (10 to 20 minutes) |
 | The remote model files an actionable message as FYI | Claude never sees it. It is in `mail-digest`. | The item in the digest. Ask in `#ea` to act on it |
 | The gate itself fails | Unread mail is held. Raw text never passes. | `error` in the `mail_gate` block |
 | The mediator's kept check fails for a cron lane | The read is refused. | The lane reports a refused read |

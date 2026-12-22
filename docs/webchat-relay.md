@@ -35,7 +35,7 @@ off the tailnet (on cellular, without Tailscale, or on a managed device
 that cannot run it) reaches it through the relay: a small public service
 that Tacitus runs. The relay must never be able to read a message. An install's mail
 content passes through it only as ciphertext, and the threat model
-(`docs/SECURITY.md`) treats the relay operator as honest but curious at
+(`docs/security-model.md`) treats the relay operator as honest but curious at
 best and possibly compromised.
 
 ## The model

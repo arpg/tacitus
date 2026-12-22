@@ -81,14 +81,95 @@
 
   // -- a phase ----------------------------------------------------------
 
+  // A pick is "kind:address" (setup_accounts.py); the mail is read from
+  // the mail-account answer, else the first pick (setup_questions.mail_pick).
+  const kindOf = (v) => String(v || '').split(':')[0];
+  const picks = (vals) => [].concat(vals.accounts || []);
+  const mailPick = (vals) => (picks(vals).includes(vals['mail-account']) ? vals['mail-account'] : picks(vals)[0]);
+
   function holds(cond, vals) {
     return [].concat(cond || []).every((c) => {
       const got = vals[c.key];
       if ('is' in c) return got === c.is;
       if ('in' in c) return c.in.includes(got);
       if ('not_in' in c) return !c.not_in.includes(got);
+      if ('has' in c) return [].concat(got || []).some((v) => kindOf(v) === c.has);
+      if ('mail' in c) return kindOf(mailPick(vals)) === c.mail;
+      if ('picks_over' in c) return [].concat(got || []).length > c.picks_over;
       return true;
     });
+  }
+
+  // The accounts list: one box per account this computer knows, a row to
+  // add one, and the Mac's line with its button when Mail and Calendar
+  // were not read.
+  function accountsField(q, id, v) {
+    const set = el('fieldset', { class: 'choices accounts' }, el('legend', { class: 'label', text: q.label }));
+    const on = [].concat(v || []);
+    for (const o of q.options) {
+      const box = el('input', { type: 'checkbox', name: id, value: o.value, disabled: !o.pickable });
+      box.checked = o.pickable && on.includes(o.value);
+      set.append(el('label', { class: 'choice' + (o.pickable ? '' : ' off') }, box,
+        el('span', { text: o.label + (o.where ? ` (${o.where})` : '') + (o.note ? `. ${o.note}` : '') })));
+    }
+    const extra = on.find((p) => !q.options.some((o) => o.value === p)) || '';
+    const kind = el('select', { id: id + '-kind', 'aria-label': 'Kind of account' },
+      ...q.kinds.map((k) => el('option', { value: k.value, text: k.label })));
+    kind.value = kindOf(extra) || q.kinds[0].value;
+    const addr = el('input', { id: id + '-add', type: 'text', inputmode: 'email', autocomplete: 'off',
+      autocapitalize: 'off', spellcheck: 'false', placeholder: 'Another account: you@example.edu',
+      'aria-label': 'Another account' });
+    addr.value = extra.split(':').slice(1).join(':');
+    set.append(el('div', { class: 'add' }, kind, addr), el('p', { class: 'help', text: q.more }));
+    if (q.mac) {
+      set.append(el('p', { class: 'help', text: q.mac.say }));
+      if (q.mac.can_ask && q.mac.before) set.append(el('p', { class: 'help', text: q.mac.before }));
+      if (q.mac.can_ask) {
+        const b = el('button', { type: 'button', class: 'link', text: "Look in this Mac's Mail and Calendar (macOS asks on this Mac's screen)" });
+        b.addEventListener('click', () => askMac(q));
+        set.append(b);
+      }
+    }
+    return set;
+  }
+
+  function readAccounts(q) {
+    const id = 'f-' + q.key;
+    const on = [...$('fields').querySelectorAll(`input[name="${id}"]:checked`)].map((b) => b.value);
+    const addr = $(id + '-add').value.trim();
+    return addr ? [...on, `${$(id + '-kind').value}:${addr}`] : on;
+  }
+
+  async function askMac(q) {
+    if (S.busy) return;
+    const ph = list()[S.idx];
+    for (const x of shown(ph)) S.values[x.key] = x.kind === 'accounts' ? readAccounts(x) : readField(x);
+    busy(true);
+    status("Waiting for your answer on this Mac's screen...");
+    const r = await api('POST', 'accounts/mac', {});
+    busy(false);
+    if (!r.ok) { status(r.data.error || 'The Mac was not read.', true); return; }
+    Object.assign(q, r.data);
+    status('');
+    showPhase();
+  }
+
+  // A choice made from the picks (choices_from) gets them as its radios.
+  function pickRadios(q, row, vals) {
+    const id = 'f-' + q.key;
+    const want = picks(vals).join('|');
+    if (row.dataset.picks === want) return;
+    row.dataset.picks = want;
+    const was = (row.querySelector('input:checked') || {}).value || S.values[q.key];
+    const labels = Object.fromEntries((list()[S.idx].questions.find((x) => x.kind === 'accounts') || { options: [] })
+      .options.map((o) => [o.value, o.label]));
+    const set = row.querySelector('fieldset');
+    set.replaceChildren(set.querySelector('legend'), ...picks(vals).map((p) => {
+      const r = el('input', { type: 'radio', name: id, value: p });
+      r.checked = p === was;
+      return el('label', { class: 'choice' }, r, el('span', { text: labels[p] || p }));
+    }));
+    if (!set.querySelector('input:checked') && set.querySelector('input')) set.querySelector('input').checked = true;
   }
 
   function fill(label, vals) {
@@ -112,6 +193,8 @@
       const box = el('input', { type: 'checkbox', id, name: id });
       box.checked = v === true;
       row.append(...help, el('label', { class: 'check' }, box, el('span', { class: 'label', text: q.label })));
+    } else if (q.kind === 'accounts') {
+      row.append(...help, accountsField(q, id, v));
     } else if (q.kind === 'choice') {
       const set = el('fieldset', { class: 'choices' }, el('legend', { class: 'label', text: q.label }));
       for (const c of q.choices) {
@@ -137,6 +220,7 @@
   }
 
   function readField(q) {
+    if (q.kind === 'accounts') return readAccounts(q);
     const item = $('phase').elements.namedItem('f-' + q.key);
     if (!item) return '';
     if (q.kind === 'yesno') return item.checked;
@@ -151,6 +235,7 @@
     for (const q of shown(ph)) {
       const row = $('fields').querySelector(`[data-key="${q.key}"]`);
       row.hidden = !holds(q.when, vals);
+      if (q.choices_from && !row.hidden) pickRadios(q, row, vals);
       const label = row.querySelector('.label');
       if (label && (q.variants || q.label.includes('{'))) {
         // The first variant whose condition holds names the question.
@@ -295,16 +380,16 @@
     $('again').disabled = false;
     if (!r.ok) { $('summary').textContent = r.data.error || 'The checklist did not run.'; return; }
     const d = r.data;
-    $('summary').textContent = `${d.pass} ok, ${d.warn} to look at, ${d.fail} to fix`;
-    const mark = { PASS: 'ok', WARN: 'warn', FAIL: 'fail' };
+    $('summary').textContent = `${d.pass} ok, ${d.warn} to look at, ${d.fail} to fix` + (d.info ? `, ${d.info} left at their defaults` : '');
+    const mark = { PASS: 'ok', INFO: 'ok', WARN: 'warn', FAIL: 'fail' };
     // What to fix first: the FAIL rows, then the warnings, in the doctor's order.
-    const rank = { FAIL: 0, WARN: 1, PASS: 2 };
+    const rank = { FAIL: 0, WARN: 1, INFO: 2, PASS: 3 };
     const rows = d.results.slice().sort((a, b) => (rank[a.status] ?? 1) - (rank[b.status] ?? 1));
     $('rows').replaceChildren(...rows.map((row) => el('li', { class: 'row ' + (mark[row.status] || 'warn') },
-      el('span', { class: 'mark', text: mark[row.status] || row.status }),
+      el('span', { class: 'mark', text: row.status === 'INFO' ? 'info' : mark[row.status] || row.status }),
       el('span', { class: 'name', text: row.name }),
       row.detail ? el('span', { class: 'detail', text: row.detail }) : null,
-      row.status !== 'PASS' && row.fix ? el('span', { class: 'fix', text: 'Fix: ' + row.fix }) : null)));
+      (row.status === 'WARN' || row.status === 'FAIL') && row.fix ? el('span', { class: 'fix', text: 'Fix: ' + row.fix }) : null)));
   }
 
   async function done() {

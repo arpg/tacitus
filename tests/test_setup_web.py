@@ -114,7 +114,7 @@ def test_the_phases_json_is_the_definitions(start):
         ctx = srv.context()
     assert doc["phases"] == Q.describe(ctx)
     for ph in doc["phases"]:
-        want = [q for q in Q.questions(ph["id"], "web")
+        want = [q for q in Q.asked_on_page(ph["id"])
                 if all(Q.holds(c, {}, ctx) for c in
                        ([q["when"]] if isinstance(q.get("when"), dict) else q.get("when") or [])
                        if "ctx" in c)]
@@ -598,11 +598,11 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator("#f-timezone")).to_have_value("America/Denver")
     expect(page.locator('[data-key="cluster-meetings"]')).to_have_count(0)
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Mail and chat")
+    expect(page.locator("#title")).to_have_text("Your accounts")
     page.click("#prev")
     expect(page.locator("#title")).to_have_text("Scheduling")
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Mail and chat")
+    expect(page.locator("#title")).to_have_text("Your accounts")
     page.check("input[name=f-graph-auth-method][value=skip]")
     expect(page.locator('[data-key="graph-client-id"]')).to_be_hidden()
     expect(page.locator('[data-key="slack-bot-token"]')).to_have_count(0)
@@ -633,7 +633,7 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator('[data-key="archive-as-completion"]')).to_be_hidden()
     page.check("input[name=f-inbox-zero]")
     expect(page.locator('[data-key="archive-as-completion"]')).to_be_visible()
-    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Mail and chat"):
+    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Your accounts"):
         page.click("#next")
         expect(page.locator("#title")).to_have_text(title)
     page.check("input[name=f-graph-auth-method][value=skip]")
@@ -783,7 +783,8 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     first = [q["key"] for p in Q.PHASES for q in p["questions"] if Q.first_run(q)]
     assert first == ["profile", "drafting", "reports", "acknowledged", "full-name", "work-email",
                      "work-kind", "timezone", "chat-platform", "web-chat-host", "web-chat-login",
-                     "mail-source", "gmail-account", "gmail-labels", "gmail-sign-in-now",
+                     "accounts", "mail-account", "mail-source", "gmail-account", "gmail-labels",
+                     "gmail-sign-in-now",
                      "graph-auth-method", "graph-client-id", "graph-tenant-id",
                      "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
                      "google-calendar-now", "slack-bot-token", "slack-app-token",
@@ -809,7 +810,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
              if not q.get("later") and not q.get("when")]
     assert asked == ["profile", "acknowledged", "full-name", "work-email", "work-kind",
-                     "timezone", "chat-platform", "mail-source"], asked
+                     "timezone", "chat-platform", "accounts"], asked
 
 
 def test_the_first_run_finishes_with_a_complete_config(start, tmp_path):
@@ -895,3 +896,30 @@ def test_the_terminal_asks_the_first_run_questions_and_all_with_a_flag(monkeypat
         assert json.loads((cfg / "preprocessor-config.json").read_text())["stale_thread_days"] == 3
         assert json.loads((cfg / "user-profile.json").read_text())["institution"]["domains"] == \
             ["uni.example"]
+
+
+def test_the_scheduling_phase_posted_again_keeps_the_google_calendars_other_phases_wrote(start, tmp_path):
+    """The Gmail choice and a picked Google account write their calendars into
+    scheduling-preferences.json; the scheduling phase posted again offers them
+    as its answer, keeps an entry it still names as it is (a hand-set
+    blocks_availability too), and drops one the answer leaves out."""
+    c, _srv, _ = start()
+    path = tmp_path / "web" / "config" / "scheduling-preferences.json"
+    assert c.post("scheduling", answers_for("scheduling"))[0] == 200
+    sched = json.loads(path.read_text())
+    sched["calendars"]["gmail"] = {"type": "google_calendar_mcp", "email": "robin.home@gmail.example",
+                                   "blocks_availability": False}
+    sched["calendars"]["gmail_2"] = {"type": "google_calendar_mcp", "email": "robin.lab@gmail.example",
+                                     "blocks_availability": True}
+    sched["calendars"]["family"] = {"type": "ics_url", "note": "made-up"}
+    path.write_text(json.dumps(sched))
+    assert c.post("scheduling", {"timezone": "America/Chicago"})[0] == 200
+    cals = json.loads(path.read_text())["calendars"]
+    assert cals["gmail"]["blocks_availability"] is False and cals["gmail_2"]["email"] == "robin.lab@gmail.example"
+    assert cals["google_primary"]["email"] == "pat.example.cal@gmail.com" and "family" in cals and "outlook" in cals
+    # An answer that names two of the three drops the third and adds a new one.
+    assert c.post("scheduling", {"google-calendars": ["robin.home@gmail.example", "new.cal@gmail.example"]})[0] == 200
+    cals = json.loads(path.read_text())["calendars"]
+    assert sorted(v["email"] for v in cals.values() if v.get("type") == "google_calendar_mcp") == \
+        ["new.cal@gmail.example", "robin.home@gmail.example"]
+    assert cals["gmail"]["blocks_availability"] is False

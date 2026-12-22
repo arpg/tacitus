@@ -38,6 +38,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 import time
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -486,7 +487,7 @@ def _once(fn):
     return call
 
 
-def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
+def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool = False) -> dict:
     """The facts the questions and the writers read.
 
     files: the existing user-profile.json, scheduling-preferences.json and
@@ -502,6 +503,15 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     detected_timezone: `tz`, else this machine's zone, looked up on use;
     recorded_mail_source, recorded_gmail_account: gmail and its account when
            ea-config.json records the Gmail backend;
+    recorded_outlook: whether an Outlook account is in use (mail or
+           calendar read through Graph, as the template has it);
+    found_accounts, account_picks, recorded_mail_pick: the accounts this
+           machine knows (setup_accounts.found, read on first use, with
+           `ask_mac` on a Mac), what Enter picks from them, and the pick
+           whose mail an earlier setup chose;
+    recorded_google_calendars: the addresses of the Google calendars the
+           scheduling file counts toward free time, whichever phase wrote
+           them (what the scheduling phase offers as its answer);
     recorded_gmail_labels: the label answer the Gmail choice records (True,
            False, or None when none was asked);
     gmail_labels_ask: whether a Gmail install's first sign-in asks for
@@ -524,6 +534,9 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     recorded = mode if cfg.get("profile") else None
     reports = cfg.get("reports") if isinstance(cfg.get("reports"), dict) else {}
     mail = cfg.get("mail") if isinstance(cfg.get("mail"), dict) else {}
+    cal = cfg.get("calendar") if isinstance(cfg.get("calendar"), dict) else {}
+    found = Q.accounts_source()
+    ea_dir = EA_DIR
     return {
         "files": files,
         "ex": ex,
@@ -545,9 +558,15 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
         "graph_method": recorded_graph_method(),
         "recorded_mail_source": "gmail" if mail.get("backend") == "gmail" else None,
         "recorded_gmail_account": str(mail.get("account") or "") or None,
+        "recorded_google_calendars": google_calendar_addresses(files[Q.SCHED_FILE]),
         "recorded_gmail_labels": mail.get("labels") if isinstance(mail.get("labels"), bool)
         else None,
         "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
+        "recorded_outlook": mail.get("backend", "graph") == "graph"
+        or cal.get("backend", "graph") == "graph",
+        "found_accounts": _once(lambda: found.found(ea_dir, ask_mac=ask_mac)),
+        "account_picks": _once(lambda: found.default_picks(ea_dir)),
+        "recorded_mail_pick": _once(lambda: (found.default_picks(ea_dir) or [None])[0]),
         "recorded_pack": recorded_pack(),
         "pack": current_pack(),
     }
@@ -663,6 +682,63 @@ def print_notice() -> None:
         print()
 
 
+def ask_accounts(q: dict, label: str, default: list, ctx: dict) -> list:
+    """The accounts list at the terminal: the accounts this machine knows,
+    numbered, the ones that cannot be picked after them with why, then one
+    answer: numbers, or kind:address for an account not listed. From an
+    answers file, the picks as kind:address."""
+    key = q["key"]
+    if ANSWERS is not None:
+        got = Q.parse("accounts", _scripted(key)[1]) or list(default)
+        err = Q.problem(q, got)
+        if err:
+            raise SystemExit(f"--answers: '{key}' ({label.strip()}): {err}")
+        return Q.typed(q, got)
+    def show() -> tuple[list, bool]:
+        offer = Q.account_offer(ctx)
+        pickable = [o for o in offer["options"] if o["pickable"]]
+        print("  Accounts this computer knows:")
+        for n, o in enumerate(pickable, 1):
+            print(f"    {n}) {o['label']}" + (f" ({o['where']})" if o["where"] else ""))
+        for o in offer["options"]:
+            if not o["pickable"]:
+                print(f"    -  {o['label']} ({o['where']}). {o['note']}")
+        if not pickable:
+            print("    (none found)")
+        can_ask = bool(offer.get("mac") and offer["mac"].get("can_ask"))
+        if offer.get("mac"):
+            print(f"  {offer['mac']['say']}")
+            if can_ask:
+                print("  Type mac to look in Mail and Calendar now: macOS asks on this Mac's screen.")
+                print(textwrap.fill(offer["mac"].get("before") or Q.accounts_source().mac_before(),
+                                    width=72, initial_indent="  ", subsequent_indent="  "))
+        print(f"  Something else? Ask in {Q.accounts_source().DISCUSSIONS}.")
+        return pickable, can_ask
+
+    pickable, can_ask = show()
+    shown = ", ".join(default)
+    while True:
+        raw = _read(f"{label}: numbers, or kind:address such as outlook:you@example.edu "
+                    f"or gmail:you@gmail.com [{shown}]: ").strip()
+        if can_ask and raw.lower() == "mac":
+            print("  Waiting for your answer on this Mac's screen...")
+            found = Q.accounts_source().found(EA_DIR, ask_mac=True)
+            ctx["found_accounts"] = found
+            pickable, can_ask = show()
+            continue
+        items = []
+        for item in Q.parse("accounts", raw):
+            if item.isdigit() and 1 <= int(item) <= len(pickable):
+                items.append(pickable[int(item) - 1]["value"])
+            else:
+                items.append(item)
+        got = items or list(default)
+        err = Q.problem(q, got)
+        if not err:
+            return Q.typed(q, got)
+        print(f"  {err}")
+
+
 def ask_phase(pid: str, ctx: dict) -> dict:
     """The phase's answers, asked at the terminal or taken from the answers
     file: the questions of setup_questions.py, in their order, each with
@@ -676,6 +752,15 @@ def ask_phase(pid: str, ctx: dict) -> dict:
             print_why(q.get("why") or "")
         label = Q.label_of(q, values)
         key, kind = q["key"], q["kind"]
+        if kind == "accounts":
+            return ask_accounts(q, label, default, ctx)
+        if q.get("choices_from"):
+            rows = q["choices"]
+            if len(rows) == 1:
+                return rows[0][0]
+            if ANSWERS is None:
+                for row in rows:
+                    print(f"    {row[2]}) {row[1]}")
         if kind == "yesno":
             got = prompt_yn(label, default=default, key=key)
             err = Q.problem(q, got)
@@ -823,11 +908,29 @@ def adopt_role_vocabulary(earlier: bool = False) -> dict:
     return res
 
 
+def _google_entries(prefs: dict) -> list[tuple[str, dict]]:
+    """The (key, entry) pairs of the Google calendars in `prefs["calendars"]`."""
+    cals = prefs.get("calendars") if isinstance(prefs.get("calendars"), dict) else {}
+    return [(k, c) for k, c in cals.items()
+            if isinstance(c, dict) and c.get("type") == "google_calendar_mcp" and c.get("email")]
+
+
+def google_calendar_addresses(prefs: dict) -> list[str]:
+    """The addresses of the Google calendars in `prefs`, each once, in file order."""
+    seen: dict[str, None] = {}
+    for _k, c in _google_entries(prefs):
+        seen.setdefault(str(c["email"]), None)
+    return list(seen)
+
+
 def write_scheduling(values: dict, ctx: dict) -> dict:
     """scheduling-preferences.json. The reply styles (the style phase) and
     the VIP contacts the EA learned stay as the file has them, so this
     phase can run again; so do the keys it does not ask about
-    (ea_managed_calendar, the family calendars, their notes)."""
+    (ea_managed_calendar, the family calendars, their notes). A Google
+    calendar the answer still names stays as the file has it (its key and
+    fields, a hand-set `blocks_availability` among them), one the answer
+    adds is new, and one the answer leaves out is removed."""
     kept = ctx["files"][Q.SCHED_FILE]
     vip_end = values["vip-end-time"]
     style = kept.get("response_style")
@@ -857,8 +960,25 @@ def write_scheduling(values: dict, ctx: dict) -> dict:
             "addresses": [],
         },
     }
-    for i, acct in enumerate(values["google-calendars"]):
-        key = "google_primary" if i == 0 else f"google_{i+1}"
+    held = {}
+    for k, c in _google_entries(kept):
+        held.setdefault(str(c["email"]).lower(), (k, c))
+    old_cals = kept.get("calendars") if isinstance(kept.get("calendars"), dict) else {}
+    # Calendars of another kind that another phase or the owner wrote stay.
+    for k, c in old_cals.items():
+        if k not in prefs["calendars"] and not (isinstance(c, dict) and c.get("type") == "google_calendar_mcp"):
+            prefs["calendars"][k] = c
+    fresh = 0
+    for acct in values["google-calendars"]:
+        if acct.lower() in held:
+            key, entry = held[acct.lower()]
+            prefs["calendars"][key] = entry
+            continue
+        while True:
+            key = "google_primary" if fresh == 0 else f"google_{fresh + 1}"
+            fresh += 1
+            if key not in prefs["calendars"]:
+                break
         prefs["calendars"][key] = {
             "email": acct,
             "type": "google_calendar_mcp",
@@ -1121,25 +1241,65 @@ def gmail_sign_in_commands(account: str, labels: bool = False) -> list[str]:
             "python3 preprocessor/google_calendar_client.py --setup"]
 
 
-def add_gmail_account_to_profile(account: str) -> None:
+def add_gmail_account_to_profile(account: str, key: str = "gmail_accounts") -> None:
     """The Gmail account into user-profile.json's gmail_accounts, an owner
     address key (institution.OWNER_ADDRESS_KEYS), so the person's own mail
     from it reads as theirs when it differs from the work email. Appended
     once, after any account already listed (the first one is the account
     drafts come from), and only to a profile that exists: no profile means
-    a fresh install, which the identity phase writes."""
+    a fresh install, which the identity phase writes. `key` names another
+    owner address list (alt_emails, for an Outlook account that is not the
+    work address)."""
     if not (CONFIG_DIR / Q.PROFILE_FILE).exists():
         return
     prof = load_existing(Q.PROFILE_FILE)
-    listed = prof.get("gmail_accounts")
+    listed = prof.get(key)
     listed = [a for a in listed if isinstance(a, str)] if isinstance(listed, list) else []
     if account.strip().lower() in {a.strip().lower() for a in listed}:
         return
-    prof["gmail_accounts"] = listed + [account]
+    prof[key] = listed + [account]
     save_config(Q.PROFILE_FILE, prof)
 
 
-def write_gmail_choice(account: str, labels: bool | None = None) -> dict:
+def write_backend_choice(choice: dict, availability: str) -> dict:
+    """Where mail and calendars are read ({kind: {"backend", "account"}}),
+    into both copies: ea-config.json, the resident's, and <private
+    dir>/accounts.json, the one owner processes read (preprocessor/
+    accounts.py); with availability.provider. A Graph block keeps no
+    account. Returns ea-config.json as written."""
+    path = CONFIG_DIR / "ea-config.json"
+    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    for kind, block in choice.items():
+        data[kind] = {"backend": block["backend"]} if block["backend"] == "graph" else dict(block)
+    data["availability"] = {**(data.get("availability") if isinstance(data.get("availability"), dict)
+                               else {}), "provider": availability}
+    save_config("ea-config.json", data)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import accounts
+    owner = accounts.write_owner_choice(choice)
+    print(f"  -> Saved {owner} (the copy {Q.assistant_name()}'s own jobs read)")
+    return data
+
+
+def add_google_calendar(account: str, key: str | None = None) -> None:
+    """One Google account's calendar into scheduling-preferences.json's
+    calendars, counting toward free time, once: under `key`, else the first
+    free name of gmail, gmail_2, ..."""
+    prefs = load_existing(Q.SCHED_FILE)
+    cals = prefs.get("calendars") if isinstance(prefs.get("calendars"), dict) else {}
+    if any(isinstance(c, dict) and str(c.get("email") or "").lower() == account
+           for c in cals.values()):
+        return
+    if key is None:
+        key = next(k for k in ("gmail", *(f"gmail_{n}" for n in range(2, 100))) if k not in cals)
+    cals = {**cals, key: {"type": "google_calendar_mcp", "email": account,
+                          "blocks_availability": True}}
+    prefs["calendars"] = cals
+    save_config(Q.SCHED_FILE, prefs)
+
+
+def write_gmail_choice(account: str, labels: bool | None = None,
+                       calendar: str = "google") -> dict:
     """Mail from Gmail, the calendar from the same Google account, and no
     one else's free/busy read (there is no Microsoft account to ask): into
     ea-config.json, the resident's copy, and <private dir>/accounts.json,
@@ -1149,17 +1309,22 @@ def write_gmail_choice(account: str, labels: bool | None = None) -> dict:
     google_calendar_client.py --setup asks for. `labels`, the answer to
     gmail-labels when it was asked, goes into ea-config.json's mail block
     only: it shapes the sign-in line the setup page and the doctor print,
-    and no sign-in reads it."""
+    and no sign-in reads it. With `calendar` "graph" (an Outlook account
+    picked beside the Gmail one) the calendar view and colleagues'
+    free/busy are Outlook's, and the Gmail calendar counts beside them."""
     account = account.strip().lower()
-    choice = {"mail": {"backend": "gmail", "account": account},
-              "calendar": {"backend": "google", "account": account}}
+    cal = {"backend": "google", "account": account} if calendar == "google" \
+        else {"backend": "graph", "account": ""}
+    choice = {"mail": {"backend": "gmail", "account": account}, "calendar": cal}
     path = CONFIG_DIR / "ea-config.json"
     data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
     data.update({k: dict(v) for k, v in choice.items()})
+    if calendar != "google":
+        data["calendar"] = {"backend": "graph"}
     if isinstance(labels, bool):
         data["mail"]["labels"] = labels
     data["availability"] = {**(data.get("availability") if isinstance(data.get("availability"), dict)
-                               else {}), "provider": "none"}
+                               else {}), "provider": "none" if calendar == "google" else "graph"}
     save_config("ea-config.json", data)
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
     import accounts
@@ -1174,9 +1339,52 @@ def write_gmail_choice(account: str, labels: bool | None = None) -> dict:
                                   "blocks_availability": True}}
         prefs["calendars"] = cals
         save_config(Q.SCHED_FILE, prefs)
-    print(f"  Mail and calendar come from {account}. Colleagues' free time is not read; "
-          f"the people you invite pick from the times offered.")
+    if calendar == "google":
+        print(f"  Mail and calendar come from {account}. Colleagues' free time is not read; "
+              f"the people you invite pick from the times offered.")
+    else:
+        print(f"  Mail comes from {account}; your calendar and colleagues' free time from "
+              f"Outlook, with the calendar of {account} beside it.")
     return data
+
+
+def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
+    """The accounts picked beside the one whose mail is read: each Google
+    account's calendar counts toward free time and its address is yours
+    (gmail_accounts); an Outlook account that is not the work address is
+    yours too (alt_emails). With the mail in Outlook and another account
+    picked, or a choice an earlier setup recorded that read mail or the
+    calendar elsewhere, Outlook's choice goes into both copies, so the
+    owner's copy says which account's mail is read."""
+    src = Q.accounts_source()
+    work = src.work_address(EA_DIR)
+    for kind, addr in picks:
+        if not addr or (mail_kind == "gmail" and kind == "gmail" and addr == gmail):
+            continue
+        if kind == "gmail":
+            add_google_calendar(addr)
+            add_gmail_account_to_profile(addr)
+            print(f"  The calendar of {addr} counts toward your free time.")
+        elif kind == "outlook" and addr != work:
+            add_gmail_account_to_profile(addr, key="alt_emails")
+    if mail_kind != "outlook":
+        return
+    rec = src.recorded(EA_DIR)
+    moved = any((rec.get(k) or {}).get("backend", "graph") != "graph" for k in ("mail", "calendar"))
+    if len(picks) > 1 or moved:
+        write_backend_choice({"mail": {"backend": "graph", "account": ""},
+                              "calendar": {"backend": "graph", "account": ""}}, "graph")
+
+
+def auth_picks(values: dict) -> list[tuple[str, str]]:
+    """The accounts picked, as (kind, address): the accounts answer, else
+    (an answer from before the list) the mail-source answer's one account."""
+    src = Q.accounts_source()
+    if values.get("accounts"):
+        return src.picks_of(values["accounts"])
+    if values.get("mail-source") == "gmail":
+        return [("gmail", str(values.get("gmail-account") or "").strip().lower())]
+    return [("outlook", "")]
 
 
 def gmail_sign_in(account: str, labels: bool = False) -> None:
@@ -1257,19 +1465,28 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
     owner-private secrets.env, never into ~/.ea (ea-bot space once the
     service account exists); the Slack ids into ~/.ea/.env (0640) and the
     Slack tokens into secrets.env. With `sign_in` (the terminal) it also
-    signs in when the answers say now. With mail in Gmail (no Microsoft
-    account) it writes the Gmail choice instead of the Graph settings."""
+    signs in when the answers say now.
+
+    The accounts picked decide what is written. Outlook alone: the Graph
+    settings, as before the list. Gmail alone: the Gmail choice in place
+    of the Graph settings. Both: the Graph settings and the choice in both
+    copies (write_backend_choice), which names the account whose mail is
+    read; each Google account's calendar counts toward free time, and the
+    calendar view is Outlook's while an Outlook account is picked."""
     AUTH_DIR.mkdir(parents=True, exist_ok=True)
-    outlook = values.get("mail-source") != "gmail"
+    picks = auth_picks(values)
+    gmail_mail = values.get("mail-source") == "gmail"
+    outlook = any(k == "outlook" for k, _a in picks)
     method = values.get("graph-auth-method") if outlook else None
-    if not outlook:
-        gmail = values["gmail-account"].strip().lower()
+    gmail = values["gmail-account"].strip().lower() if gmail_mail else ""
+    if gmail_mail:
         # gmail-labels is in values only when it was asked: a new install
         # whose Google client may ask for the scope. Absent, the sign-in
         # asks for what it always has.
         asked = values.get("gmail-labels")
         labels = asked is True
-        write_gmail_choice(gmail, asked if isinstance(asked, bool) else None)
+        write_gmail_choice(gmail, asked if isinstance(asked, bool) else None,
+                           calendar="graph" if outlook else "google")
         if sign_in and values.get("gmail-sign-in-now"):
             gmail_sign_in(gmail, labels)
         else:
@@ -1280,10 +1497,10 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
             print("  Label changes stay off: the mail tagger, the admissions filter and the "
                   "list digests read your mail and change nothing. To allow them later: "
                   f"python3 preprocessor/gmail_client.py setup --email {gmail} --labels")
-    elif method == "skip":
+    if outlook and method == "skip":
         print("  Skipped. You can authenticate later via:")
         print("    python3 preprocessor/graph_client.py")
-    else:
+    elif outlook:
         private_data: dict = {}
         if method == "published":
             # The project's app (docs/published-oauth-apps.md): no client id,
@@ -1312,8 +1529,18 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         else:
             print("  Config saved. Sign in later with:")
             print("    python3 preprocessor/graph_client.py")
+    if values.get("mail-source") == "mac":
+        # This Mac's own Mail and Calendar (once preprocessor/accounts.py
+        # reads them: setup_accounts.pickable); the scope file names what
+        # they may read (docs/macos-native-accounts.md).
+        write_backend_choice({"mail": {"backend": "macos", "account": ""},
+                              "calendar": {"backend": "graph" if outlook else "macos",
+                                           "account": ""}}, "graph" if outlook else "none")
+        print("  Mail comes from this Mac's Mail. Name the accounts, mailboxes and calendars "
+              "it may read: docs/macos-native-accounts.md 'The scope file'.")
+    write_other_accounts(picks, gmail, values.get("mail-source") or "outlook")
 
-    if sign_in and outlook:
+    if sign_in and outlook and not gmail_mail:
         if values.get("google-calendar-now"):
             google_sign_in()
         else:
@@ -1611,7 +1838,13 @@ def phase_chat(ctx: dict) -> dict:
 
 
 def phase_auth(ctx: dict):
-    """Guide user through authentication setup."""
+    """The accounts list, then the questions of each kind of account picked,
+    then the sign-ins. An answers file that names the mail the way setup
+    asked it before the list (mail-source, gmail-account) is read as the
+    same picks (setup_questions.upgrade_answers)."""
+    global ANSWERS
+    if ANSWERS is not None:
+        ANSWERS = Q.upgrade_answers(ANSWERS, ctx)
     print_intro("auth", ctx)
     write_auth(ask_phase("auth", ctx), ctx, sign_in=True)
 

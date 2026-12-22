@@ -197,9 +197,11 @@ class MemoryFrontend(ChatFrontend):
         return f"memory://{channel}/{msg_id}"
 
     def thread_replies(self, channel: str, thread_ts: str,
-                       limit: int = 200) -> list[InboundMessage]:
+                       limit: int = 200, *, newest: bool = False) -> list[InboundMessage]:
         out = [m for m in self.history if m.channel == channel
                and (m.thread_key == thread_ts or m.msg_id == thread_ts)]
+        if newest and len(out) > limit:
+            return out[:1] + out[len(out) - max(limit - 1, 1):]
         return out[:limit]
 
     def recent_messages(self, channel: str, since_s: float,

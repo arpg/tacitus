@@ -97,7 +97,8 @@ def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = Fa
 # Every step, in install order. `when` names the install it belongs to:
 # platform (linux, macos), chat (a chat mode), chat_platform (web, slack),
 # google, codex, drive (Drive accounts named), drafting, mail (outlook,
-# gmail).
+# gmail: where the mail is read), outlook (an Outlook account is in use:
+# the mail, or the calendar beside Gmail's mail).
 STEPS: list[dict] = [
     _step("installer", "Start the installer",
           "It installs Claude Code (unless Codex is here in its place) and the Python "
@@ -116,7 +117,7 @@ STEPS: list[dict] = [
           "write and saves the cron lines without installing them.",
           ["./scripts/install/setup.sh --profile {profile}"]),
     _step("outlook", "Sign in to Outlook", OUTLOOK_WHY, "", owner=True, where=HERE_PROMPT,
-          browser=True, it_wait=True, when={"mail": "outlook"}, variants={
+          browser=True, it_wait=True, when={"outlook": True}, variants={
               "confidential": {
                   "text": "Prints a link, waits for the browser's redirect on localhost:8400 "
                           "and aligns the scopes to what the app grants.",
@@ -253,7 +254,8 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
            google: bool = True, codex: bool = False, drive: bool = False,
            drafting: bool = True, outlook: str = "confidential", accounts=(),
            harness: str = "claude", mail: str = "outlook", gmail: str = "",
-           gmail_labels: bool = False, repo: Path | str = REPO) -> list[dict]:
+           gmail_labels: bool = False, outlook_account: bool | None = None,
+           repo: Path | str = REPO) -> list[dict]:
     """Every step of this install, in order, with its text and commands for
     this platform. Any mode but reviewer has the chat; the mode is written
     into the commands as given. With harness codex, setup runs without
@@ -262,14 +264,18 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
     Microsoft account) the Outlook sign-in drops out and the Google app and
     the Gmail sign-in are steps; `gmail` is the address, and with
     `gmail_labels` (the person allowed label changes at setup) the Gmail
-    sign-in asks for them too."""
+    sign-in asks for them too. `outlook_account` True keeps the Outlook
+    sign-in beside Gmail's mail (an Outlook account picked for its
+    calendar); None means an Outlook account exactly when the mail is
+    Outlook's."""
     plat = platform_name(platform)
     codex = codex or harness == "codex"
     mail = mail if mail in MAIL_SOURCES else "outlook"
     google = google or mail == "gmail"
     facts = {"platform": plat, "chat": mode != "reviewer", "chat_platform": chat_platform,
              "google": google, "codex": codex, "drive": drive, "drafting": drafting,
-             "mail": mail}
+             "mail": mail,
+             "outlook": mail == "outlook" if outlook_account is None else bool(outlook_account)}
     accounts = [a for a in accounts if a] or ["<account>"]
     fill = {"profile": mode, "repo": str(repo), "account": accounts[0],
             "assistant": Q.assistant_name(), "gmail": gmail or "<your Gmail address>",
@@ -338,11 +344,20 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
                    mail=ctx.get("recorded_mail_source") or "outlook",
                    gmail=ctx.get("recorded_gmail_account") or "",
                    gmail_labels=bool(ctx.get("gmail_labels_ask"))
-                   and ctx.get("recorded_gmail_labels") is True, repo=repo)
-    return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
-             "commands": s["commands"] + s["check"], "owner": s["owner"],
-             **{f: s[f] for f in FLAGS}}
-            for s in steps if s["page"]]
+                   and ctx.get("recorded_gmail_labels") is True,
+                   outlook_account=ctx.get("recorded_outlook"), repo=repo)
+    out = [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
+            "commands": s["commands"] + s["check"], "owner": s["owner"],
+            **{f: s[f] for f in FLAGS}}
+           for s in steps if s["page"]]
+    accounts = Q.accounts_source()
+    if platform == "darwin" and accounts.MAC_ASKED:
+        out.append({"id": "mac-permission", "title": "Remove the Mail and Calendar permission when you no longer want it",
+                    "why": "Setup asked macOS to let the app it runs in read Mail's and Calendar's accounts, and "
+                           "that app keeps the answer.",
+                    "text": accounts.mac_removal(), "commands": [], "owner": False,
+                    **{f: False for f in FLAGS}})
+    return out
 
 
 def _plural(n: int, one: str, many: str) -> str:

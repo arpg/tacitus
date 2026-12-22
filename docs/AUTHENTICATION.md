@@ -113,7 +113,7 @@ Re-aligning only adds what is actually granted.
 - Auth logic: `preprocessor/graph_client.py` (`_confidential_auth_code_flow`)
 
 **Mail mediation:** in the hardened deployment (mail mediation on, the default;
-see [SECURITY.md](SECURITY.md) Layer 5), the client secret and the token cache
+see [security-model.md](security-model.md) Layer 5), the client secret and the token cache
 are owned by you, not the `ea-bot` user that runs the LLM. The owner-side
 `ea-mail-mediator` service loads `~/.ea-private/secrets.env` and runs `graph_client` on
 the agent's behalf, so the confidential flow works end-to-end without the secret
@@ -150,6 +150,14 @@ GRAPH_AUTH_METHOD=interactive      # or device_code over SSH, with no display
 
 python3 preprocessor/graph_client.py
 ```
+
+**Renewing from the chat.** `connect Outlook` signs in through the
+authorization-code flow on the `http://localhost` redirect above. A
+registration made for `device_code` alone may lack that redirect: with
+`GRAPH_AUTH_METHOD=device_code` the sign-in link's card says so, and when
+Microsoft answers AADSTS50011 the chat says the registration cannot sign
+in from the chat. Add the redirect, or sign in on the computer with
+`python3 preprocessor/graph_client.py`.
 
 **Scopes:** without `GRAPH_SCOPES` the public-client sign-in requests the
 full `SCOPES` list in `graph_client.py` (mail, calendar, mailbox settings,
@@ -204,6 +212,64 @@ published app (always a public client) signs in instead. The bot's
 `authenticate()` function tries MSAL silent auth (cached refresh token)
 first, then the auth sources of enabled owner-zone plugins, then the
 configured interactive seeding method.
+
+### Signing in again from the chat
+
+When the refresh token stops working (a password change, an admin
+revocation, months unused), the owner signs in again from the chat, on a
+phone if need be, with no terminal:
+
+1. Say `connect Outlook` in the chat, or tap **Sign in again** on the
+   status light's "Mail sign-in needs you". The bot posts a :lock: card
+   that names the account. Nothing starts yet.
+2. Tap **Sign in**. A Microsoft link takes the card's place. Open it and
+   sign in as that account.
+3. The browser then opens a page that does not load (the app's loopback
+   redirect). Copy the whole address from the address bar and paste it
+   in the chat within 15 minutes.
+
+The bot trades the code owner side and saves the token in
+`~/.ea/auth/msal_token_cache.json` with the owner checks, the file the
+terminal sign-in writes. It works for every option above that signs in
+through the MSAL cache (Option A with its secret and its registered
+redirect, Option B with `http://localhost` registered, the published
+app).
+
+**Where the Graph gate holds the sign-in** (docs/security-model.md, Layer 6),
+the gate is signed in again at the computer, as root:
+`sudo bash deploy/enable-graph-gate.sh --sign-in`; the chat names that
+step. Root can let the same three steps above sign the gate in again from
+the chat instead: the gate then makes the tap's token, the link and the
+code trade itself, and keeps the token in its own home; the chat only
+passes the link and the address you paste. It is off by default, because
+it makes pasting a sign-in address into the chat the routine way back,
+and a program running as your user that is set against you could post a
+look-alike link and use the address you paste ("A sign-in from the chat"
+in docs/security-model.md says what that trades). To turn it on, at the
+computer, from the repo's checkout:
+
+```bash
+sudo bash deploy/enable-graph-gate.sh --update            # once, on a gate installed before it
+sudo bash deploy/enable-graph-gate.sh --chat-sign-in on   # says what it trades and asks first
+```
+
+`--chat-sign-in off` turns it off again; `--update` and a repair keep
+what is set. `--status` shows it. The gate is Linux only: on a Mac there
+is no gate (docs/dev/macos-parity.md), and the chat signs in owner side
+as above.
+
+It does not apply in these cases, and the chat says what does:
+
+- **No account in the cache yet** (the owner's, or the gate's): the
+  first sign-in is at the computer (`python3 preprocessor/graph_client.py`,
+  or `sudo bash deploy/enable-graph-gate.sh --sign-in` with the gate); the
+  chat only renews it.
+- **Another account:** a sign-in as any account but the cache's is
+  refused and saves nothing.
+
+Why a tap and not a message: a sign-in is the owner's to make, so only
+the owner's tap on the bot's card starts one, through the one-time token
+the Send buttons use (docs/security-model.md, "Outlook sign-in from the chat").
 
 ### Token Sources From Owner Plugins
 
@@ -525,7 +591,7 @@ buttons.
   process-local approval (`graph_client.issue_inprocess_approval`) for
   the library call. The library approval is a random value that exists
   only in that process's memory, so no file on disk can satisfy the
-  second gate. See SECURITY.md Layer 3 for the one known exception.
+  second gate. See security-model.md Layer 3 for the one known exception.
 
 A deferred send needs a SECOND credential because the 30-minute token is
 long expired by the time it fires: `schedule-send` signs the queue entry
@@ -541,9 +607,10 @@ Graph token.
 | `~/.ea-private/plugins/<name>/` | Owner-zone plugins, such as a Graph token source ([plugins.md](plugins.md)) |
 | `~/.ea/auth/google_client_secret.json` | Google OAuth app credentials |
 | `~/.ea/auth/google_token_*.json` | Per-account Google refresh tokens |
-| `~/.ea/auth/scheduled-send-hmac.key` | owner-only `0600` signing key for deferred sends (see SECURITY.md Layer 3) |
+| `~/.ea/auth/scheduled-send-hmac.key` | owner-only `0600` signing key for deferred sends (see security-model.md Layer 3) |
 | `~/.ea/.env` | Slack tokens, channel config, env overrides |
 | `~/.claude/.credentials.json` | Claude Code MCP connector credentials |
 | `~/.ea/state/pending-confirmations.json` | One-time confirmation tokens |
 | `preprocessor/graph_client.py` | Graph API auth logic (MSAL silent, then owner plugin auth sources, then interactive seed) |
+| `preprocessor/outlook_signin.py` | Outlook signs in again from the chat (the card, the link, the pasted address) |
 | `preprocessor/google_calendar_client.py` | Google Calendar OAuth client |

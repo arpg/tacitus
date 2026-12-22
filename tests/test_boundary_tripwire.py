@@ -112,6 +112,16 @@ def _stage_publish_in(m, ea_dir: Path) -> None:
         m.EA_DIR = keep
 
 
+def _gateway_key(m, p: Path) -> None:
+    """tool_gateway's copy of its token in the resident's state."""
+    keep = m.key_copy_path
+    m.key_copy_path = lambda: p
+    try:
+        assert m.sync_key_copy("made-up-token")
+    finally:
+        m.key_copy_path = keep
+
+
 def _closure_mirror(m, p: Path) -> None:
     """closure_policy's refresh of the resident's copy after an owner's
     write (the owner's file is in the sandbox's private dir)."""
@@ -166,6 +176,7 @@ def _plugin_release() -> Path:
 WRITERS = [
     # resident_io: appends
     W("item_feedback", lambda m, p: m._append({"k": 1}), attr="FEEDBACK_LOG"),
+    W("tool_gateway", lambda m, p: _gateway_key(m, p), name="state/tool-gateway.key"),
     W("web_browser", lambda m, p: m.save_screenshot(p, b"test screenshot"), name="state/browser/preview.png"),
     W("web_browser", lambda m, p: m.stage_plan(p, {"url": "https://forms.example"}), name="state/pending-browser.json"),
     W("open_claims_audit", lambda m, p: m._append({"k": 1}), attr="AUDIT_LOG"),
@@ -316,6 +327,9 @@ UNLISTED = {
     "preprocessor/attachment_reads.py": "runs only as the resident (it refuses an owner process): "
                                         "its one write is a read's own folder, in its own state",
     "preprocessor/resident_io.py": "the mechanism itself (tests/test_resident_io.py)",
+    "preprocessor/fetch_url.py": "its one resident_io write makes the scratch folder (state/scratch) "
+                                 "for --save-image, which runs in the resident's fetch_url CLI; the "
+                                 "owner's review imports only the address checks",
     "preprocessor/sentinel.py": "its one atomic write is its own results file, in the owner's home",
     "scripts/boundary-audit.py": "its one write is its own state file, in the owner's home",
     "scripts/update.py": "its one write in resident space is the EA's copy of the update "

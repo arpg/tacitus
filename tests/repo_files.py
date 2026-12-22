@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHES = {"__pycache__", "node_modules"}
+NOT_PRODUCT = {"tests", "node_modules", "venv", "env", "site-packages"}
 
 
 def files(pattern: str = "*", under: str = "", root: Path = ROOT) -> list[Path]:
@@ -34,6 +35,17 @@ def files(pattern: str = "*", under: str = "", root: Path = ROOT) -> list[Path]:
         names = (n for n in got.stdout.decode("utf-8", "surrogateescape").split("\0") if n)
         return sorted(p for p in (root / n for n in names) if fnmatch.fnmatch(p.name, pattern) and p.is_file())
     return sorted(_walk(root, under, pattern))
+
+
+def product_python(root: Path = ROOT, pattern: str = "*.py") -> list[Path]:
+    """The product's own files that match `pattern` (Python by default),
+    sorted: files() without the tests, virtual environments and any file
+    under a dot-named folder (an agent's worktree, a tool's cache), whether
+    git lists them or the walk finds them."""
+    root = Path(root)
+    return [p for p in files(pattern, root=root)
+            if not any(part in NOT_PRODUCT or part.startswith(".")
+                       for part in p.relative_to(root).parts[:-1])]
 
 
 def _ignored_dirs(root: Path) -> set[str]:

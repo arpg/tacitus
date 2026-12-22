@@ -445,30 +445,6 @@ def test_the_deadline_stops_gmail_reads_not_yet_made():
 
 
 if __name__ == "__main__":
-    import inspect
-    import io
+    import pytest
 
-    class _Capsys:
-        def readouterr(self):
-            return type("Out", (), {"err": sys.stderr.getvalue()})()
-
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        real_err = sys.stderr
-        sys.stderr = io.StringIO()
-        try:
-            params = inspect.signature(t).parameters
-            args = [_Capsys() if p == "capsys" else Path(tempfile.mkdtemp())
-                    for p in params]
-            t(*args)
-            sys.stderr = real_err
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            sys.stderr = real_err
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    sys.exit(pytest.main([__file__, "-q"]))

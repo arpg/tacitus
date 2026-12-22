@@ -39,6 +39,8 @@ SECRET_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 VERB_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}$")
 PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?$")
+# An IPv6 scope id: an interface name's form only (resident_netpolicy.SCOPE_ID).
+SCOPE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
 CRON_RE = re.compile(r"^(@(daily|hourly|weekly|monthly|yearly|annually|reboot)|(\S+\s+){4}\S+)$")
 FIELD_RE = re.compile(r"\{([^{}]*)\}")
 
@@ -140,6 +142,27 @@ def _int(value, default: int, lo: int = 1, hi: int = 86400) -> int:
         return default
 
 
+def _secret_names(raw, errors: list, where: str = "secrets") -> list[str]:
+    """The declared secret names: each must match SECRET_RE and be a name a
+    plugin's secrets may set at all (plugin_env.allowed), so no declaration
+    of a loader, shell, proxy, interpreter, Claude or EA_* name is accepted."""
+    # Imported here, so a process that never reads a declaration (the
+    # Graph gate loads this module) does not load it.
+    try:
+        import plugin_env as _plugin_env
+    except ImportError:  # imported as preprocessor.plugin_manifest
+        from preprocessor import plugin_env as _plugin_env  # type: ignore
+    names = _strs(raw)
+    for name in names:
+        if not SECRET_RE.match(name):
+            errors.append(f"{where}: bad name {name!r}")
+        elif not _plugin_env.allowed(name):
+            errors.append(f"{where}: {name!r} is a name a plugin's secrets never set (it steers "
+                          "the loader, a shell, a proxy, an interpreter, the Claude CLI or Tacitus "
+                          "itself; docs/plugins.md)")
+    return names
+
+
 # ── v1 ────────────────────────────────────────────────────────────────
 
 def _normalize_v1(raw: dict, dir_name: str, errors: list) -> dict:
@@ -164,6 +187,9 @@ def _normalize_v1(raw: dict, dir_name: str, errors: list) -> dict:
     caps = _empty_capabilities()
     caps["schedules"] = schedules
     caps["chat"] = chat
+    # A v1 manifest may name its secrets too (top-level "secrets"); once the
+    # owner adopts it, its runs load only those (plugin_env.mode).
+    caps["secrets"] = _secret_names(raw.get("secrets"), errors)
     if chat:
         caps["tools"] = ["Bash(python3 {plugin_dir}/*.py *)"]
     return {"manifest_version": 1, "name": name, "version": str(raw.get("version") or ""),
@@ -469,8 +495,13 @@ def _norm_network(n, errors: list) -> dict:
             errors.append(f"{where}: must be an object")
             continue
         daddr, proto, ports = str(e.get("daddr") or ""), str(e.get("proto") or "tcp"), str(e.get("ports") or "")
+        host, pct, scope = daddr.partition("%")
         try:
             ipaddress.ip_address(daddr)
+            # A scope id goes into the resident's network rules as text:
+            # only an interface name's form (resident_netpolicy.SCOPE_ID).
+            if pct and not SCOPE_ID.match(scope):
+                raise ValueError(scope)
         except ValueError:
             errors.append(f"{where}: daddr {daddr!r} is not an IP address")
         if proto not in ("tcp", "udp"):
@@ -591,11 +622,7 @@ def _normalize_v2(raw: dict, dir_name: str, errors: list) -> dict:
     caps["ledger_types"] = _norm_ledger_types(caps_raw.get("ledger_types"), errors)
     caps["case_kinds"] = _norm_case_kinds(caps_raw.get("case_kinds"), errors)
     caps["network"] = _norm_network(caps_raw.get("network"), errors)
-    secrets = _strs(caps_raw.get("secrets"))
-    for s in secrets:
-        if not SECRET_RE.match(s):
-            errors.append(f"capabilities.secrets: bad name {s!r}")
-    caps["secrets"] = secrets
+    caps["secrets"] = _secret_names(caps_raw.get("secrets"), errors, "capabilities.secrets")
     caps["owner_hooks"] = _norm_owner_hooks(caps_raw.get("owner_hooks"), zone, errors)
     cp = str(caps_raw.get("claude_plugin") or "")
     caps["claude_plugin"] = _check_relpath(cp, "capabilities.claude_plugin", errors) if cp else ""

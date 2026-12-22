@@ -403,3 +403,77 @@ def _no_answer_rows(tmp_path, port):
     (priv / "chat.json").write_text(json.dumps(block))
     relay = _rows(ea, priv)["web chat: relay"]
     assert relay["status"] == "WARN" and "install_id is pinned" in relay["detail"]
+
+
+def test_the_tailscale_sign_in_row_names_the_transport_and_the_fixes(monkeypatch, tmp_path):
+    """The row reads the daemon and its serve routes as the owner
+    (botcore/botcore/chat/tailnet_source.py): PASS once tailscale serve
+    reaches the chat's Unix socket; WARN over loopback TCP, the weaker
+    mode, with the serve command as the fix; WARN with the serve command
+    and the root step when this release does not count over TCP and the
+    assistant can use tailscaled's local API; WARN with the upgrade step
+    below 1.98 and with the check to make when the daemon cannot be read;
+    INFO with no Tailscale command. Here the daemon is a stand-in."""
+    import importlib.util
+    import ipaddress
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_tailnet_row", DOCTOR)
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    ts = doctor._tailnet_source()
+    own = frozenset({ipaddress.ip_address("100.64.0.1")})
+    monkeypatch.setattr(doctor, "_tailnet_source", lambda: ts)
+    monkeypatch.setattr(sys, "platform", "linux")
+    store_dir = tmp_path / "priv"
+    sock = str(store_dir / doctor.WEB_UNIX_SOCKET)
+    wcfg = {"public_url": URL, "tailscale_login": LOGIN}
+    blocked = {"v": False}
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: blocked["v"])
+
+    def row(answer):
+        monkeypatch.setattr(ts, "read_facts", lambda a=answer: a)
+        doctor.RESULTS.clear()
+        doctor.check_web_tailnet_header(wcfg, store_dir)
+        got = doctor.RESULTS[-1]
+        assert got["name"] == "web chat: Tailscale sign-in", got
+        return got
+    line = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{sock}"
+    got = row((ts.NodeFacts(own, "1.106.6-tabc", True, frozenset({sock})), ""))
+    assert got["status"] == "PASS" and "Unix socket" in got["detail"]
+    got = row((ts.NodeFacts(own, "1.106.6-tabc", True, frozenset()), ""))
+    assert got["status"] == "WARN" and "pairing token only" in got["detail"]
+    assert line in got["fix"] and ts.LOCAL_API_STEP in got["fix"]
+    blocked["v"] = True
+    got = row((ts.NodeFacts(own, "1.106.6-tabc", True, frozenset()), ""))
+    assert got["status"] == "WARN" and "weaker mode" in got["detail"] and line in got["fix"]
+    blocked["v"] = False
+    got = row((ts.NodeFacts(own, "1.98.2", True, frozenset()), ""))
+    assert got["status"] == "WARN" and "weaker mode" in got["detail"]
+    got = row((ts.NodeFacts(own, "1.96.2"), ""))
+    assert got["status"] == "WARN" and "older than 1.98" in got["detail"]
+    assert "upgrade Tailscale to 1.98" in got["fix"]
+    got = row((None, "`tailscale status` failed; is tailscaled running and signed in?"))
+    assert got["status"] == "WARN" and "tailscale status" in got["detail"]
+    got = row((None, ts.NO_CLI))
+    assert got["status"] == "INFO" and "pairing token only" in got["detail"]
+    # an install in its grace: the row warns with the date it ends
+    import sqlite3
+    import time as _time
+    store_dir.mkdir(parents=True, exist_ok=True)
+    store = store_dir / "webchat.sqlite"
+    con = sqlite3.connect(store)
+    con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO meta VALUES ('tcp_header_grace_from', ?)", (str(_time.time()),))
+    con.commit()
+    con.close()
+    until = doctor.web_tcp_grace_until(store)
+    assert until is not None and until - _time.time() > 6 * 86400
+    monkeypatch.setattr(ts, "read_facts", lambda: (ts.NodeFacts(own, "1.106.6", True, frozenset()), ""))
+    doctor.RESULTS.clear()
+    doctor.check_web_tailnet_header(wcfg, store_dir, store)
+    got = doctor.RESULTS[-1]
+    assert got["status"] == "WARN" and ts.grace_date(until) in got["detail"]
+    assert line in got["fix"] and ts.LOCAL_API_STEP in got["fix"]
+    assert doctor.web_tcp_grace_until(store_dir / "missing.sqlite") is None
+    assert doctor.web_unix_socket({"unix_socket": ""}, store_dir) == ""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert doctor.web_unix_socket({}, store_dir) == ""

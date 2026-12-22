@@ -258,6 +258,28 @@ async function request(method, path, body) {
   return data;
 }
 
+// A read that waits out a restart of the bot (a deploy takes the server away for a few seconds): a network error or a
+// 502, 503 or 504 is tried again, 0.5 s, 1 s, then every 2 s, for RECONNECT_MS before the error reaches the caller.
+// `waiting` runs once, at the first retry, to draw a neutral "Reconnecting" state; `stale` ends the wait when the
+// person has moved on.
+const RECONNECT_MS = 30000;
+const restarting = (e) => e instanceof TypeError || [502, 503, 504].includes(e.status);
+async function patiently(path, { waiting, stale } = {}) {
+  const t0 = Date.now();
+  for (let i = 0; ; i++) {
+    try { return await call('GET', path); } catch (e) {
+      const pause = Math.min(2000, 500 * 2 ** i);
+      if (!restarting(e) || S.halted || (stale && stale()) || Date.now() - t0 + pause > RECONNECT_MS) throw e;
+      if (!i && waiting) waiting();
+      await new Promise((resolve) => { setTimeout(resolve, pause); });
+    }
+  }
+}
+
+// An error line in place of a view, with a Retry button.
+const failed = (text, retry) => [h('p', { class: 'empty' }, text),
+  h('button', { type: 'button', class: 'btn small retry-load', onclick: retry }, 'Retry')];
+
 function toast(text) {
   const el = $('toast');
   el.textContent = text;
@@ -967,7 +989,7 @@ const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on 
 
 // The lock marks a card whose press passes the bot's confirmation gate (its token or its stale-card check: a send, a
 // meeting, a publish, a plugin's or the browser's write); any other card keeps its own leading emoji.
-const GATED = new Set(['send', 'bulk', 'schedule', 'event', 'event_update', 'event_delete', 'plugin', 'publish', 'browser']);
+const GATED = new Set(['send', 'bulk', 'schedule', 'event', 'event_update', 'event_delete', 'plugin', 'publish', 'browser', 'signin']);
 function renderCard(msg) {
   const c = msg.card || {};
   const box = h('div', { class: 'card', 'data-kind': c.kind || '' });
@@ -1118,8 +1140,8 @@ const passed = (ch, seq) => { if (seq > (S.counted.get(ch) || 0)) S.counted.set(
 
 // The places and every count from the bot: at the start, back on the screen, and when the stream opens again
 // (an iPhone's home-screen app loses its stream while it is away).
-async function loadChannels() {
-  S.channels = (await call('GET', '/channels')) || [];
+async function loadChannels(waiting) {
+  S.channels = (await (waiting ? patiently('/channels', { waiting }) : call('GET', '/channels'))) || [];
   S.channels.forEach((c) => takeCounts(c.id, c));
 }
 const redraw = () => { renderChannels(); renderThreads(); };
@@ -1355,13 +1377,36 @@ function markBack(box, m) {
   const el = rowEl(m.ch, m.tk), d = el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top - m.at : 0;
   if (Math.abs(d) <= DRIFT) box.scrollTop += d;
 }
+// The filter reads a thread's title, its first message and its latest reply as loaded; each word it does not find there
+// is looked up by the server's full-text index (the Find search), which reads every message of every thread, cards
+// included. A word counts when a message of the thread holds it, so the words of one thread may sit in different messages.
+const TALKQ = { hit: new Map(), timer: 0 }; // `${list}\n${word}` -> the tkeys of the threads with a message holding it
+function rowFits(key, terms, p) {
+  const hay = `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`, tk = tkey(p.channel || S.channel, threadOf(p));
+  return terms.every((t) => fits([t], hay) || (TALKQ.hit.get(`${key}\n${t}`) || new Set()).has(tk));
+}
+function talkSearchSoon() {
+  clearTimeout(TALKQ.timer);
+  TALKQ.timer = setTimeout(async () => {
+    const key = listKey(), q = $('talk-q').value;
+    for (const t of wordsOf(fold(q.trim()))) {
+      const id = `${key}\n${t}`;
+      if (TALKQ.hit.has(id)) continue;
+      let got = null;
+      try { got = await call('GET', `/search?q=${enc(t)}&limit=200${key === EVERY ? '' : `&channel=${enc(key)}`}`); } catch (e) { return; }
+      TALKQ.hit.set(id, new Set(((got || {}).results || []).map((r) => tkey(r.channel, r.thread_key))));
+      if ($('talk-q').value !== q) return; // the words changed; the newer look draws
+    }
+    drawRows();
+  }, 200);
+}
 function drawRows() { if (S.halted) return; // the refusal took the page
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
   const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
-    .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
+    .filter((p) => !terms.length || rowFits(key, terms, p));
   const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
@@ -1446,7 +1491,7 @@ function drawActive() {
 function talkFind(on) {
   $('thread').classList.toggle('searching', on);
   $('talk-find').setAttribute('aria-expanded', String(on));
-  if (on) $('talk-q').focus(); else { $('talk-q').value = ''; drawRows(); }
+  if (on) $('talk-q').focus(); else { $('talk-q').value = ''; TALKQ.hit.clear(); drawRows(); }
 }
 
 /* -- Action requests: each request's card, opened in place on Home ----- */
@@ -2503,7 +2548,7 @@ async function loadThreads(ch, older) {
   if (older && oldest) q += `&before=${oldest}`;
   const asked = S.stateSeq;
   try {
-    const got = await call('GET', ch === EVERY ? `/everything${q}` : `/channels/${enc(ch)}/threads${q}`);
+    const got = await patiently(ch === EVERY ? `/everything${q}` : `/channels/${enc(ch)}/threads${q}`, { waiting: () => toast('Reconnecting...') });
     const rows = ch === EVERY ? got.threads : got, extra = ch === EVERY ? got.active || [] : [];
     noteNames([...rows, ...extra]);
     const all = [...rows, ...extra.filter((a) => !rows.some((r) => sameRow(r, a.channel, threadOf(a))))];
@@ -2606,8 +2651,12 @@ async function openThread(ch, tk, token) {
     $('thread-title').textContent = 'Conversation';
     box.replaceChildren(h('p', { class: 'empty' }, 'Loading...'));
   }
+  const cached = S.msgs.get(key).length > 0;
   try {
-    const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
+    const rows = await patiently(`/channels/${enc(ch)}/threads/${enc(tk)}`, {
+      stale: () => token !== S.route,
+      waiting: () => { if (!cached) box.replaceChildren(h('p', { class: 'empty reconnecting' }, 'Reconnecting...')); },
+    });
     rows.forEach(remember);
     // The read wins, except where the stream brought a newer copy or a
     // message the read did not see yet.
@@ -2622,7 +2671,7 @@ async function openThread(ch, tk, token) {
     renderThread();
     place();
   } catch (e) {
-    if (token === S.route) box.replaceChildren(h('p', { class: 'empty' }, `Could not load the conversation: ${e.message}`));
+    if (token === S.route) box.replaceChildren(...failed(`Could not load the conversation: ${e.message}`, () => openThread(ch, tk, token)));
   }
 }
 
@@ -5859,9 +5908,10 @@ async function boot() {
   // Wait for the stream before the first reads, so no event falls between them.
   await Promise.race([es.ready, new Promise((resolve) => { setTimeout(resolve, 3000); })]);
   try {
-    await loadChannels();
+    await loadChannels(() => toast('Reconnecting...'));
   } catch (e) {
     toast(`Could not load your projects: ${e.message}`);
+    $('messages').replaceChildren(...failed(`Could not load your projects: ${e.message}`, boot));
     return;
   }
   S.ready = true;
@@ -5928,7 +5978,7 @@ async function init() {
   $('messages').addEventListener('scroll', () => { if (!inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goTo(backHash()));
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
-  $('talk-q').addEventListener('input', drawRows);
+  $('talk-q').addEventListener('input', () => { drawRows(); talkSearchSoon(); });
   $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
   $('all-rooms').addEventListener('click', () => openExplorer());
   $('give-file').addEventListener('click', () => $('give-input').click());

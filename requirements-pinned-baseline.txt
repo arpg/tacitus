@@ -1,0 +1,19 @@
+# The requirement floors that need no entry in requirements-pinned.txt: the
+# ones that existed when the lint began (scripts/pinned_packages.py lint).
+# A new name, or a floor above the one here, in requirements.txt or
+# requirements-slack.txt needs an entry there. Leave this file as it is.
+msal>=1.39.0
+msal-extensions>=1.3.1
+requests>=2.34.2
+beautifulsoup4>=4.15.0
+google-api-python-client>=2.202.0
+google-auth-httplib2>=0.4.4
+google-auth-oauthlib>=1.5.0
+ortools>=9.15.6755
+python-docx>=1.2.0
+openpyxl>=3.1.5
+PyYAML>=6.0.4
+playwright>=1.65.2
+numpy>=1.26
+slack-bolt>=1.30.0
+slack-sdk>=3.48.0

@@ -25,12 +25,103 @@ tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 for _name in [n for n in os.environ if n.startswith("GIT_")]:
     del os.environ[_name]
 
-# A machine with the Graph gate installed (docs/SECURITY.md, The Graph gate)
+# A machine with the Graph gate installed (docs/security-model.md, The Graph gate)
 # sends graph_client's requests to the gate, which holds the real sign-in.
 # A test's stub of `requests` is never reached there, so a test would ask
 # the live gate. No test sees the machine's gate: the marker it reads is a
 # path that does not exist. A test of the gate itself names its own.
 os.environ["EA_GRAPH_GATE_MARKER"] = os.path.join(tempfile.tempdir, "ea-test-no-graph-gate")
+# The owner's own Outlook sign-in also reads root's marker at its fixed
+# path, which no environment variable moves (graph_gate_client.installed,
+# outlook_signin.gate_installed). As graph_gate_client loads, under either
+# name, its module attribute is pointed at the same missing path, so no
+# test sees that marker either. The hook imports nothing itself: a lane
+# without `requests` (which the module needs) collects as before.
+import importlib.abc as _importlib_abc
+import sys as _sys
+
+_NO_GATE = os.environ["EA_GRAPH_GATE_MARKER"]
+
+
+class _NoRootGateLoader(_importlib_abc.Loader):
+    """graph_gate_client's own loader, then ROOT_MARKER at _NO_GATE."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def create_module(self, spec):
+        return self.inner.create_module(spec)
+
+    def exec_module(self, module):
+        self.inner.exec_module(module)
+        module.ROOT_MARKER = _NO_GATE
+
+
+class _NoRootGate(_importlib_abc.MetaPathFinder):
+    NAMES = ("graph_gate_client", "preprocessor.graph_gate_client")
+
+    def find_spec(self, name, path=None, target=None):
+        if name not in self.NAMES:
+            return None
+        for finder in _sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(name, path, target)
+            if spec is not None and spec.loader is not None:
+                spec.loader = _NoRootGateLoader(spec.loader)
+                return spec
+        return None
+
+
+_sys.meta_path.insert(0, _NoRootGate())
+
+# The web chat asks the host's Tailscale daemon and systemd about the
+# daemon (botcore.chat.tailnet_source: `tailscale status`, `systemctl show`).
+# No test may: as the module loads, under any test file and at any point,
+# those readers become stand-ins that answer "no daemon, no unit". The
+# real ones stay as the module's _REAL, for a test of the readers that
+# passes its own runner. The per-test fixture below puts the stand-ins
+# back after a test that changes them.
+_DAEMON_READERS = {
+    "read_facts": lambda run=None: (None, "no daemon in tests"),
+    "daemon_main_pids": lambda refresh=False, run=None: frozenset(),
+    "unit_show": lambda unit, props, run=None: None,
+}
+
+
+class _NoDaemonLoader(_importlib_abc.Loader):
+    """tailnet_source's own loader, then the stand-in readers."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def create_module(self, spec):
+        return self.inner.create_module(spec)
+
+    def exec_module(self, module):
+        self.inner.exec_module(module)
+        module._REAL = {name: getattr(module, name) for name in _DAEMON_READERS}
+        for name, stub in _DAEMON_READERS.items():
+            setattr(module, name, stub)
+
+
+class _NoDaemon(_importlib_abc.MetaPathFinder):
+    NAMES = ("botcore.chat.tailnet_source",)
+
+    def find_spec(self, name, path=None, target=None):
+        if name not in self.NAMES:
+            return None
+        for finder in _sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(name, path, target)
+            if spec is not None and spec.loader is not None:
+                spec.loader = _NoDaemonLoader(spec.loader)
+                return spec
+        return None
+
+
+_sys.meta_path.insert(0, _NoDaemon())
 
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in
@@ -78,6 +169,9 @@ if not os.environ.get("WALL_TOOL_GUARD"):
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
+# Setup's accounts list asks the resolver for a work domain's MX records
+# (setup_accounts.work_kind); no test asks a real resolver.
+os.environ.setdefault("EA_SETUP_MX", "off")
 
 # Constructing MSAL performs remote discovery even when every API verb is mocked.
 import msal
@@ -323,6 +417,24 @@ def _no_resident_codex_dirs(monkeypatch):
                 monkeypatch.setattr(mod, fn, lambda runner=None, _m=mod, _c=const: getattr(_m, _c))
         if hasattr(mod, "read_limits"):
             monkeypatch.setattr(mod, "read_limits", _no_app_server)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_tailscale_daemon(monkeypatch):
+    """The web chat reads the Tailscale daemon's status and systemd's record
+    of it before it takes the login header (botcore.chat.tailnet_source).
+    No test asks the host's: every test starts with the stand-in readers
+    (the import hook above), an empty cache and no published posture; a
+    test of a reader takes the real one from the module's _REAL and passes
+    its own runner."""
+    mod = _sys.modules.get("botcore.chat.tailnet_source")
+    if mod is not None:
+        for name, stub in _DAEMON_READERS.items():
+            monkeypatch.setattr(mod, name, stub)
+        monkeypatch.setattr(mod, "_cache", {"facts": None, "at": 0.0, "why": "", "reading": None})
+        monkeypatch.setattr(mod, "_pids", {"pids": frozenset(), "at": 0.0})
+        monkeypatch.setattr(mod, "_POSTURE", [])
     yield
 
 

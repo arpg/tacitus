@@ -40,10 +40,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owner_trust as _owner_trust  # noqa: E402
 import remote_llm as _rl  # noqa: E402
+import claude_cli as _claude_cli  # noqa: E402
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("EA_TOOL_GATEWAY_PORT") or 3070)
 TOKEN_FILE = "tool-gateway.token"
+# The resident's copy of the token (state/, mode 0600) and the name a lane's
+# environment gives its path.
+KEY_COPY_FILE = "tool-gateway.key"
+KEY_FILE_ENV = _claude_cli.KEY_FILE_ENV
 MAX_BODY = 8 * 1024 * 1024
 MAX_TOKENS_CAP = 8000
 DEFAULT_MAX_TOKENS = 4000
@@ -880,25 +885,88 @@ def status(port: int = PORT) -> dict:
         return {"up": False, "port": port, "error": str(e)[:120]}
 
 
-def lane_env(port: int = PORT, *, model: str = "", variant_name: str = "") -> dict:
+GRAPH_SECRET_COPY = "graph-client-secret"
+
+
+def sync_graph_secret_copy(ea_dir) -> str:
+    """The path of the resident's own copy of the Graph client secret
+    (state/, mode 0600), written as the resident when it differs; "" when
+    this process holds no secret or the copy cannot be written. A lane
+    names the path, never the secret, so no value reaches a command line.
+    Never raises."""
+    secret = os.environ.get("GRAPH_CLIENT_SECRET", "")
+    if not secret:
+        return ""
+    try:
+        try:
+            import resident_io as _rio
+        except ModuleNotFoundError:  # imported as preprocessor.tool_gateway
+            from preprocessor import resident_io as _rio
+        path = Path(ea_dir) / "state" / GRAPH_SECRET_COPY
+        want = secret + "\n"
+        if _rio.read_text(path) == want or _rio.replace_text(path, want, 0o600):
+            return str(path)
+    except Exception as e:
+        _log(f"the resident's copy of the Graph secret was not written: {str(e)[:160]}")
+    return ""
+
+
+def key_copy_path() -> Path:
+    """Where the resident's copy of the token lives: the EA tree's state
+    folder, a file only the resident reads (mode 0600)."""
+    return _owner_trust.ea_dir() / "state" / KEY_COPY_FILE
+
+
+def sync_key_copy(tok: str = "") -> bool:
+    """Write the token into the resident's own state, as the resident (an
+    owner process takes nothing from there on trust: it only writes), when
+    the copy there differs. True when the copy holds the token afterwards.
+    Never raises."""
+    try:
+        import resident_io as _rio
+    except ModuleNotFoundError:  # imported as preprocessor.tool_gateway
+        from preprocessor import resident_io as _rio
+    try:
+        tok = tok or token()
+        path = key_copy_path()
+        want = tok + "\n"
+        if _rio.read_text(path) == want:
+            return True
+        return bool(_rio.replace_text(path, want, 0o600))
+    except Exception as e:
+        _log(f"the resident's copy of the token was not written: {str(e)[:160]}")
+        return False
+
+
+def lane_env(port: int = PORT, *, model: str = "", variant_name: str = "",
+             with_token: bool = False) -> dict:
     """The environment a Claude Code lane needs to run on the gateway:
-    the base URL and token, the configured model under every model name
-    the CLI resolves (with the variant's suffixes, `+think`), and the
-    harness's side traffic off."""
+    the base URL, the configured model under every model name the CLI
+    resolves (with the variant's suffixes, `+think`), and the harness's
+    side traffic off. The token is not in it: a value in an environment
+    list goes on the `sudo ... env` command line, where any local account
+    reads it. The lane names the resident's copy of the token instead
+    (KEY_FILE_ENV, refreshed here) and signs in through key_helper_args.
+    `with_token` adds the token itself, for the `env` command that prints
+    to a terminal."""
     model = model or _rl.config().get("model") or ""
     if variant_name:
         model = model + "".join("+" + p for p in str(variant_name).split("+") if p)
-    # The token under both names: the harness reads ANTHROPIC_AUTH_TOKEN
-    # normally and only ANTHROPIC_API_KEY under --bare; the gateway takes
-    # either header.
-    return {"ANTHROPIC_BASE_URL": f"http://{HOST}:{port}", "ANTHROPIC_AUTH_TOKEN": token(),
-            "ANTHROPIC_API_KEY": token(),
-            "ANTHROPIC_MODEL": model, "ANTHROPIC_SMALL_FAST_MODEL": model,
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-            "DISABLE_BUG_COMMAND": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
-            # The turn's model for the mail release log: the owner's own.
-            "EA_TURN_MODEL": "local"}
+    env = {"ANTHROPIC_BASE_URL": f"http://{HOST}:{port}",
+           "ANTHROPIC_MODEL": model, "ANTHROPIC_SMALL_FAST_MODEL": model,
+           "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+           "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+           "DISABLE_BUG_COMMAND": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
+           # The turn's model for the mail release log: the owner's own.
+           "EA_TURN_MODEL": "local"}
+    if with_token:
+        # The harness reads ANTHROPIC_AUTH_TOKEN normally and only
+        # ANTHROPIC_API_KEY under --bare; the gateway takes either header.
+        env["ANTHROPIC_AUTH_TOKEN"] = env["ANTHROPIC_API_KEY"] = token()
+    else:
+        sync_key_copy()
+        env[KEY_FILE_ENV] = str(key_copy_path())
+    return env
 
 
 def main(argv=None) -> int:
@@ -921,7 +989,7 @@ def main(argv=None) -> int:
         print(json.dumps(status(a.port)))
         return 0
     if a.cmd == "env":
-        for k, v in lane_env(a.port).items():
+        for k, v in lane_env(a.port, with_token=True).items():
             print(f"{k}={v}")
         return 0
     return 2

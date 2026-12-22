@@ -771,3 +771,15 @@ def test_llm_tool_grants():
     m = re.search(r"^_MCP_TOOLS = \((.*?)^\)", BOT_SRC, re.S | re.M)
     assert m and not any(n in m.group(1) for n in names)
     assert "FRONTEND.llm_tool_grants()" in BOT_SRC
+
+
+def test_thread_replies_newest_follows_the_cursor():
+    def page(lo, hi, cursor=""):
+        msgs = [{"type": "message", "user": "U_OWNER", "text": f"m{i}", "ts": f"{1700000000 + i}.000100"}
+                for i in range(lo, hi)]
+        return {"ok": True, "messages": msgs, "response_metadata": {"next_cursor": cursor}}
+
+    client = FakeClient({"conversations_replies": [page(0, 4, "c1"), page(4, 8, "c2"), page(8, 10)]})
+    out = cli_frontend(client).thread_replies("C_MAIN", "1700000000.000100", limit=5, newest=True)
+    assert [m.text for m in out] == ["m0", "m6", "m7", "m8", "m9"]
+    assert [c[1].get("cursor") for c in client.calls] == [None, "c1", "c2"]

@@ -37,6 +37,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
+# This release's pinned packages first (docs/updates.md, "New packages"): the
+# package rows (slack: packages) then see what the services import.
+import release_packages  # noqa: E402,F401
 RESULTS: list[dict] = []
 # Chat-dependent checks are required only when the mode has a chat.
 NEEDS_CHAT = True
@@ -85,12 +88,28 @@ def rec(status: str, name: str, detail: str = "", fix: str = "") -> None:
     RESULTS.append({"status": status, "name": name, "detail": detail, "fix": fix})
 
 
+def _bot_log_shown() -> str:
+    """The bot's log as the owner types it: slack-bot.log on an install
+    that has it, else chat-bot.log (log_paths.bot_log_name)."""
+    try:
+        from log_paths import bot_log_name
+        from owner_trust import private_dir
+        return f"~/.ea-private/logs/{bot_log_name(private_dir() / 'logs')}"
+    except Exception:
+        return "~/.ea-private/logs/chat-bot.log"
+
+
 def ok(name, detail="", _fix=""):
     rec("PASS", name, detail)
 
 
 def warn(name, detail="", fix=""):
     rec("WARN", name, detail, fix)
+
+
+def info(name, detail="", _fix=""):
+    """An optional setting left at its default: shown, never a warning."""
+    rec("INFO", name, detail)
 
 
 def fail(name, detail="", fix=""):
@@ -264,6 +283,70 @@ def check_ea_bot_claude(home: Path):
              "as ea-bot (docs/macos-claude-binary.md)")
 
 
+TOKEN_KEY = "CLAUDE_CODE_OAUTH_TOKEN"
+
+
+def _fingerprint(token: str) -> str:
+    """A short SHA-256 prefix of a token: enough to tell two copies apart,
+    never printed or logged."""
+    import hashlib
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def _owner_token_copies(ea_dir: Path) -> dict[str, str]:
+    """The fingerprint of each CLAUDE_CODE_OAUTH_TOKEN line in the owner's
+    own env files (bot.env, secrets.env, a readable legacy .env.secrets),
+    by file name. The owner reads only its own files; a value never leaves
+    this function."""
+    ot = _owner_trust()
+    out: dict[str, str] = {}
+    for name, path, check_dir in (
+            ("bot.env", _private_dir() / "bot.env", True),
+            (ot.SECRETS_FILE, _private_dir() / ot.SECRETS_FILE, True),
+            (ot.LEGACY_SECRETS_FILE, ea_dir / ot.LEGACY_SECRETS_FILE, False)):
+        try:
+            data = ot.read_owner_file(path, check_dir=check_dir)
+        except (OSError, ot.OwnerTrustError):
+            continue
+        tok = ot.parse_env(data.decode("utf-8", errors="replace"), keys=(TOKEN_KEY,)).get(TOKEN_KEY)
+        if tok:
+            out[name] = _fingerprint(tok)
+    return out
+
+
+def check_claude_token_copies(home: Path, ea_dir: Path):
+    """A copy of ea-bot's Claude token in the owner's env files is forwarded
+    to nothing: every call signs in from ea-bot's .claude/settings.json. The
+    doctor names each file that holds a leftover copy and says whether it
+    differs from ea-bot's, by fingerprint only: no token and no hash is printed.
+    ea-bot's answer comes from a probe run as ea-bot, so it is trusted
+    for this warning line and nothing else."""
+    try:
+        copies = _owner_token_copies(ea_dir)
+    except Exception:
+        return
+    if not copies:
+        return
+    probe = ("import hashlib,json,sys; d=json.load(open(sys.argv[1])); "
+             "t=(d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') or ''; "
+             "print(hashlib.sha256(t.encode()).hexdigest()[:12] if t else 'none')")
+    r = _as_ea_bot("/usr/bin/python3", "-c", probe, str(home / ".claude/settings.json"))
+    theirs = (r.stdout.strip() if r is not None and r.returncode == 0 else "") or None
+    if theirs and not re.fullmatch(r"[0-9a-f]{12}|none", theirs):
+        theirs = None
+    for name, fp in copies.items():
+        if theirs == "none" or theirs is None:
+            same = ("; ea-bot's .claude/settings.json holds no token" if theirs == "none" else "")
+        elif theirs == fp:
+            same = "; it is the same token as the one in ea-bot's .claude/settings.json"
+        else:
+            same = "; it DIFFERS from the one in ea-bot's .claude/settings.json"
+        warn(f"ea-bot: second Claude token copy ({name})",
+             f"{TOKEN_KEY} is set in {name}; it is unused (every call signs in from ea-bot's "
+             f".claude/settings.json){same}",
+             f"remove the {TOKEN_KEY} line from {name} (docs/macos-claude-binary.md)")
+
+
 _LOGIN_HINTS = ("login", "log in", "logged in", "api key", "api_key", "anthropic_api_key",
                 "authenticat", "credential")
 PROBE_PROMPT = "Reply with the word OK."
@@ -367,6 +450,7 @@ def check_users_and_dirs(ea_dir: Path):
             fail("ea-bot: ea-system", "missing (the deployed copy every lane runs)",
                  "run scripts/install/setup-ea-user.sh, then scripts/deploy.sh (or commit once: the post-commit hook deploys)")
         check_ea_bot_claude(home)
+        check_claude_token_copies(home, ea_dir)
     except KeyError:
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")
@@ -469,7 +553,7 @@ def check_config(ea_dir: Path):
         ok(f"config: {name}")
     for name in OPTIONAL_CONFIG:
         p = _config_file(cfg, name)
-        (ok if p.exists() else warn)(f"config (optional): {name}",
+        (ok if p.exists() else info)(f"config (optional): {name}",
                                      "" if p.exists() else "absent; defaults apply",
                                      f"cp {REPO}/config/{name} {p} to customise")
     eac = cfg / "ea-config.json"
@@ -600,7 +684,7 @@ def check_env(ea_dir: Path) -> dict:
         (ok if env.get(k) else fail)(f"env: {k}", "" if env.get(k) else "unset",
                                      "add it to ~/.ea/.env (docs/SETUP.md 'The Slack environment files'); EA_SLACK_OWNER_ID is your Slack member id")
     for k in OPTIONAL_ENV:
-        (ok if env.get(k) else warn)(f"env (optional): {k}", "" if env.get(k) else "unset; default applies")
+        (ok if env.get(k) else info)(f"env (optional): {k}", "" if env.get(k) else "unset; default applies")
     secrets, source = _owner_secrets(ea_dir)
     if source is None:
         (fail if REQUIRED_SECRETS else warn)(
@@ -1050,15 +1134,16 @@ def check_auth(ea_dir: Path, env: dict | None = None):
     except Exception:
         gated = False
     if gated:
-        # The Graph gate holds the Microsoft sign-in (docs/SECURITY.md, The
+        # The Graph gate holds the Microsoft sign-in (docs/security-model.md, The
         # Graph gate): no token file is the owner's to check.
         got = _graph_gate.info(fresh=True)
         fix = "sudo bash deploy/enable-graph-gate.sh --status"
         if not got.get("ok"):
             fail("auth: graph sign-in (the Graph gate)", "the gate does not answer", fix)
         elif not got.get("signed_in"):
+            chat = "say connect Outlook in the chat, or " if isinstance(got.get("signin"), dict) else ""
             fail("auth: graph sign-in (the Graph gate)", "the gate has no Microsoft sign-in",
-                 "sudo bash deploy/enable-graph-gate.sh --sign-in")
+                 chat + "sudo bash deploy/enable-graph-gate.sh --sign-in")
         else:
             (ok if got.get("mode") == "enforce" else warn)(
                 "auth: graph sign-in (the Graph gate)",
@@ -1441,6 +1526,103 @@ def _web_private_problem(path: Path, kind: str) -> str | None:
     return None
 
 
+def _tailnet_source():
+    """botcore/botcore/chat/tailnet_source.py from this checkout, loaded by
+    path (standard library only)."""
+    import importlib.util
+    name = "_doctor_tailnet_source"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "botcore" / "botcore" / "chat" / "tailnet_source.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod                  # registered before it runs, as an import does
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return mod
+
+
+WEB_UNIX_SOCKET = "webchat-serve.sock"
+
+
+def web_unix_socket(wcfg: dict, store_dir: Path) -> str:
+    """The chat's Unix socket for tailscale serve, as the bot places it:
+    the web block's unix_socket, else beside the store; "" off Linux or
+    when the block turns it off (web_frontend.UNIX_SOCKET_FILE)."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    sock = wcfg.get("unix_socket")
+    return str(store_dir / WEB_UNIX_SOCKET) if sock is None else str(sock or "").strip()
+
+
+WEB_GRACE_KEY = "tcp_header_grace_from"
+WEB_GRACE_S = 7 * 86400
+
+
+def web_tcp_grace_until(store: Path | None) -> float | None:
+    """When this install's grace for the header over TCP ends, from the
+    store's meta (web_frontend.TCP_GRACE_KEY), read through a read-only
+    connection; None for none or no store."""
+    if store is None or not store.exists():
+        return None
+    import sqlite3
+    import urllib.parse
+    try:
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(str(store))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key=?", (WEB_GRACE_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return float(row[0]) + WEB_GRACE_S if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
+def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None,
+                             store: Path | None = None) -> None:
+    """The `web chat: Tailscale sign-in` row (docs/security-model.md, Web chat):
+    PASS when tailscale serve reaches the chat on its Unix socket; WARN
+    while header sign-in runs over loopback TCP, the weaker mode, or is off
+    for this daemon (with the serve command and the root step as the fixes);
+    INFO when this computer has no Tailscale command at a fixed place. The
+    daemon and its serve routes are read as you, as the bot reads them."""
+    name = "web chat: Tailscale sign-in"
+    wcfg = wcfg or {}
+    try:
+        ts = _tailnet_source()
+        facts, why = ts.read_facts()
+        sock = web_unix_socket(wcfg, store_dir) if store_dir is not None else ""
+        line = ""
+        if sock:
+            import urllib.parse
+            try:
+                port = urllib.parse.urlsplit(str(wcfg.get("public_url") or "")).port
+            except ValueError:
+                port = None
+            base = "/" + str(wcfg.get("base_path") if wcfg.get("base_path") is not None
+                             else "/chat").strip().strip("/")
+            line = (f"sudo tailscale serve --bg --https={port or WEB_SERVE_PORT} "
+                    f"--set-path {base} unix:{sock}")
+        tcp = wcfg.get("tailscale_header_tcp", "auto")
+        tcp = ("on" if tcp else "off") if isinstance(tcp, bool) else str(tcp).strip().lower()
+        tcp = {"true": "on", "yes": "on", "1": "on", "false": "off", "no": "off",
+               "0": "off"}.get(tcp, tcp if tcp in ("auto", "on", "off") else "auto")
+        try:
+            resident = _owner_trust().resident_user()
+        except Exception:
+            resident = "ea-bot"
+        level, detail, fix = ts.posture(facts, why, socket_path=sock, tcp_mode=tcp,
+                                        blocked=ts.resident_blocked(resident), serve_line=line,
+                                        grace_until=web_tcp_grace_until(store))
+    except Exception as e:  # a row, never a crash
+        warn(name, f"the Tailscale check did not run ({e})")
+        return
+    {"ok": ok, "info": info}.get(level, warn)(name, detail, fix)
+
+
 def check_web(wcfg: dict) -> None:
     """The web chat's block as the bot serves it (docs/webchat.md, Config
     and Identity and auth): the settings (from the owner-private chat.json,
@@ -1556,6 +1738,8 @@ def check_web(wcfg: dict) -> None:
              f"and no pairing token at {token}",
              f"set web.tailscale_login in {chat_json} to your login (`tailscale whois` shows "
              f"it), or start the bot once: it writes the pairing token there; {restart}")
+    if login and header_on and not container:
+        check_web_tailnet_header(wcfg, store_dir, store)
 
     # the store, and what it holds
     facts = _check_web_store(store, store_dir, ot.inside_roots(store, roots), chat_json, restart)
@@ -1596,7 +1780,7 @@ def _check_web_store(store: Path, store_dir: Path, inside: Path | None, chat_jso
         facts = _web_store_facts(store)
     except Exception as e:
         warn("web chat: store", f"{store} did not open read-only: {e}",
-             "the bot's log says more (grep 'web chat' ~/.ea-private/logs/slack-bot.log); "
+             f"the bot's log says more (grep 'web chat' {_bot_log_shown()}); "
              "scripts/webchat-backup.sh --list shows the snapshots to put back")
         return None
     last = (f"the last {_age(facts['now'] - facts['last_at'])} ago" if facts["last_at"]
@@ -1712,7 +1896,7 @@ def check_web_push(facts: dict) -> None:
                                f"{WEB_PUSH_FAILING} or more in a row",
              "revoke that browser in the app's menu (Notifications), then turn Notifications "
              "on again in it; the bot's log names the push service (grep 'web push' "
-             "~/.ea-private/logs/slack-bot.log)")
+             f"{_bot_log_shown()})")
     else:
         ok("web chat: push", detail)
 
@@ -1786,7 +1970,7 @@ def check_web_relay(wcfg: dict, store_dir: Path, token_path: Path,
         return
     if not status.get("enabled"):
         warn("web chat: relay", f"{relay.get('url') or 'no url'}: the bot runs no relay client",
-             "its log says why: grep relay ~/.ea-private/logs/slack-bot.log")
+             f"its log says why: grep relay {_bot_log_shown()}")
         return
     now = now if now is not None else _time.time()
     last_ok = float(status.get("last_ok") or 0)
@@ -1799,7 +1983,7 @@ def check_web_relay(wcfg: dict, store_dir: Path, token_path: Path,
         warn("web chat: relay", detail + (f"; {status.get('last_error')}"
                                           if status.get("last_error") else ""),
              "check the relay's url and that it answers (curl -sI <url>); the bot's log says "
-             "why (grep relay ~/.ea-private/logs/slack-bot.log)")
+             f"why (grep relay {_bot_log_shown()})")
     elif pending:
         warn("web chat: relay", detail,
              "compare the pairing code with the one on the phone, then approve or remove it "
@@ -1831,9 +2015,16 @@ def check_launchd_services():
                  if "mediator" in label else "the chat bot; not used by this profile")
 
 
-def check_launchd_hardening():
+def _mediator_ping():
+    import mediator_ping
+    return mediator_ping.ping(timeout=10)
+
+
+def check_launchd_hardening(ping=_mediator_ping):
     """macOS counterpart of check_hardening: each plist root-owned, its
-    program under /opt/ea-system, and no env file it loads writable by ea-bot."""
+    program under /opt/ea-system, and no env file it loads writable by ea-bot;
+    the mail mediator in its sandbox, and answering one harmless request
+    through its queue (mediator_ping; `ping` stands in for it in tests)."""
     import plistlib
     try:
         eabot = pwd.getpwnam("ea-bot")
@@ -1864,8 +2055,99 @@ def check_launchd_hardening():
                 bad.append(f)
         if bad:
             warn(f"hardening: {label}", f"loads env files ea-bot could rewrite: {', '.join(bad)}", fix)
-        else:
+            continue
+        if "mediator" not in label:
             ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env")
+            continue
+        sandbox = _launchd_sandbox(args)
+        if not sandbox.startswith("/"):
+            warn(f"hardening: {label}", sandbox, fix)
+            continue
+        # The profile in place is not enough: the mediator in it must answer.
+        answered, line = ping() if ping else (True, "")
+        if answered:
+            ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env, "
+                                      f"in the sandbox {sandbox}" + (f"; {line}" if line else ""))
+        else:
+            warn(f"hardening: {label}", f"in the sandbox {sandbox}, but {line}",
+                 "sudo bash deploy/macos/install-services.sh (it moves the mediator back out of the "
+                 "sandbox when it does not answer); logs: ~/.ea-private/logs/*.launchd.log")
+
+
+def _launchd_sandbox(args: list) -> str:
+    """The mail mediator's sandbox profile from its launcher arguments
+    (deploy/macos/mediator-sandbox.sh): its path when it is a regular file
+    root owns and no one else may write, else what is wrong."""
+    if "--sandbox" not in args[:-1]:
+        return ("runs with no sandbox: a fault in the mediator, or in a tool it runs, can write "
+                "wherever you can (deploy/macos/mediator-sandbox.sh confines it)")
+    profile = args[args.index("--sandbox") + 1]
+    try:
+        st = os.lstat(profile)
+    except OSError:
+        return f"its sandbox profile {profile} is missing, so the mediator does not start"
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        return f"its sandbox profile {profile} is not root's alone, so the mediator does not start"
+    return profile
+
+
+NETPOLICY_FIX = "sudo bash deploy/apply-host.sh (or sudo bash deploy/enable-resident-netpolicy.sh)"
+
+
+def check_launchd_netpolicy(job=None, state=None):
+    """macOS: the resident's network policy (pf rules, deploy/macos/
+    resident-netpolicy.sh) is installed: its rules file and LaunchDaemon
+    plist root's alone, the job loaded, and the loader's last run clean
+    (it exits 1 when it loaded its fallback or found the policy not in
+    effect), and what the loader found at its last run (NP.pf_state, a
+    minute old at most). The boundary audit also probes the policy as
+    ea-bot; this reads files and launchctl only. `job` and `state` stand in
+    for (label, plist, launchctl print text or None) and the state in tests."""
+    import launchd_labels
+    import resident_netpolicy as NP
+    try:
+        pwd.getpwnam("ea-bot")
+    except KeyError:
+        return
+    name = "network policy"
+    if job is None:
+        label = NP.PF_LABEL
+        r = subprocess.run(["launchctl", "print", f"system/{label}"], capture_output=True, text=True)
+        job = (label, launchd_labels.plist_path(label), r.stdout if r.returncode == 0 else None)
+    label, plist, shown = job
+    rules = Path(NP.PF_RULES_FILE)
+    if not plist.exists() and not rules.exists():
+        warn(name, "not installed: ea-bot can open connections to this Mac's own services and to "
+             "your local network", NETPOLICY_FIX)
+        return
+    bad = []
+    for p in (plist, rules):
+        try:
+            st = p.lstat()
+        except OSError:
+            bad.append(f"{p} is missing")
+            continue
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            bad.append(f"{p} is not root's alone")
+    if shown is None:
+        bad.append(f"{label} is not loaded, so nothing loads the rules")
+    else:
+        m = re.search(r"^\s*last exit code = (\d+)", shown, re.M)
+        if m and m.group(1) != "0":
+            bad.append(f"the loader's last run exited {m.group(1)}: the policy was not in effect, or "
+                       "the fallback (every local range refused, no allowlist) is loaded; see "
+                       "/var/log/ea-resident-netpolicy.log")
+    # What the loader found at its last run, a minute ago at most: the policy
+    # in effect, not only loaded.
+    state = state if state is not None else NP.pf_state()
+    if state.get("problem"):
+        bad.append(state["problem"])
+    if bad:
+        warn(name, "; ".join(bad), NETPOLICY_FIX)
+    else:
+        refused = state.get("refused") or "0"
+        ok(name, f"{label} keeps {rules} in effect (checked every minute; {refused} packet(s) of "
+                 "ea-bot refused since the rules loaded)")
 
 
 def check_services():
@@ -1940,9 +2222,10 @@ def check_hardening():
     the ea-bot user's tree (deploy/harden-permissions.sh). ea-bot can rewrite
     its own tree, so a service that trusts a path there is an escalation route.
     A WARN, not a FAIL: the EA runs without it, but a real install should have
-    it (see docs/SECURITY.md, "Owner services off the ea-bot tree")."""
+    it (see docs/security-model.md, "Owner services off the ea-bot tree")."""
     if sys.platform == "darwin":
         check_launchd_hardening()
+        check_launchd_netpolicy()
         return
     if not shutil.which("systemctl"):
         return
@@ -1989,6 +2272,25 @@ def check_hardening():
              "ea-chat-bot loads an env file ea-bot can rewrite", fix)
     else:
         ok("hardening: services off the ea-bot tree")
+
+
+def check_mediator_guard(check=None):
+    """Linux: what owner processes outside the mail mediator's sandbox trust
+    is read-only to the running mediator (preprocessor/mediator_guard.py):
+    by path under its AppArmor profile, or by read-only mounts alone, which
+    an owner process's rewrite of a file lifts (#925). Silent when no
+    mediator runs. `check` stands in for mediator_guard.check in tests."""
+    if check is None:
+        try:
+            import mediator_guard
+        except Exception:
+            return
+        check = mediator_guard.check
+    got = check()
+    if got is None:
+        return
+    status, detail, fix = got
+    (ok if status == "PASS" else warn)("hardening: mediator guard", detail, fix)
 
 
 def check_decks(ea_dir: Path):
@@ -2053,6 +2355,57 @@ def check_plugins(ea_dir: Path):
              f"as the owner: python3 {REPO}/scripts/ea-plugin.py adopt {r['dir']} --accept-capabilities")
 
 
+SECRETS_OFF_ARGV_MARK = ".secrets-off-argv"
+_LOG_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})\.log")
+
+
+def check_plugin_secret_rotation(ea_dir: Path, private: Path | None = None) -> None:
+    """Scheduled plugin runs before the runner kept a plugin's secrets off
+    the command line (#848) passed each value as an argument of sudo, and
+    sudo writes its command lines to the system's log (the auth log or the
+    journal), which an administrator group can read. One WARN per plugin
+    that still has the same `.env.secrets` as on such a run: it ran then
+    (an owner-private run log dated before its first run on the new runner,
+    run-plugin.sh's mark), and the file is older than its last such run.
+    The line goes once the secrets are rotated. Reads names and times only:
+    never the file, never a system log."""
+    import time as _time
+    plugins = ea_dir / "plugins"
+    # The owner-private run logs run-plugin.sh writes (never the shared folder).
+    logs = (private or _private_dir()).joinpath("logs", "plugins")
+    try:
+        dirs = sorted(p for p in plugins.iterdir() if p.is_dir() and not p.is_symlink())
+    except OSError:
+        return
+    for d in dirs:
+        try:
+            st = os.lstat(d / ".env.secrets")
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            days = sorted(m.group(1) for m in map(_LOG_DAY.fullmatch, os.listdir(logs / d.name)) if m)
+        except OSError:
+            continue
+        try:
+            switched = os.stat(logs / d.name / SECRETS_OFF_ARGV_MARK).st_mtime
+        except OSError:
+            switched = None
+        cutoff = _time.strftime("%Y-%m-%d", _time.localtime(switched)) if switched is not None else None
+        before = [day for day in days if cutoff is None or day < cutoff]
+        if not before:
+            continue
+        try:
+            last = os.stat(logs / d.name / f"{before[-1]}.log").st_mtime
+        except OSError:
+            continue
+        if st.st_mtime > last:
+            continue
+        warn(f"plugin {d.name}: rotate its secrets",
+             f"its scheduled runs until {before[-1]} passed its secrets on sudo's command line, which "
+             f"the system's sudo log keeps where administrators can read it",
+             f"make new values at each service it signs in to and put them in {d / '.env.secrets'}; "
+             f"this line goes once that file is newer than {before[-1]}")
+
+
 def check_remote_llm():
     """The optional remote-LLM layer (docs/llm-lanes.md): the email writer
     and, beyond it, the mail gate, digests, briefings and scheduling agent
@@ -2099,6 +2452,34 @@ def check_privacy_rules():
         warn("privacy rules", f"unreadable: {e}")
         return
     {"PASS": ok, "WARN": warn}[status]("privacy rules", detail, fix)
+
+
+def check_pdf_reader():
+    """The level the owner's processes read a sender's PDF at
+    (preprocessor/pdf_child.py, docs/security-model.md "Mail attachments"):
+    PASS in the sandbox; WARN in the separated fallback, with what holds
+    there, and WARN when no PDF is read. An error in the choice reads as
+    not read, as it does for the reads."""
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    name = "PDF reader"
+    try:
+        import pdf_child
+        c = pdf_child.choose(refresh=True)
+        how = pdf_child._fallback().probe() if c["level"] == pdf_child.SEPARATED else ""
+        line = pdf_child.describe(c, how)
+    except Exception as e:
+        warn(name, f"not read: the level could not be chosen ({type(e).__name__})",
+             "python3 preprocessor/pdf_child.py --check")
+        return
+    if c["level"] == pdf_child.SANDBOXED:
+        ok(name, line)
+    elif c["level"] == pdf_child.SEPARATED:
+        warn(name, line + ". A parser exploit there could read what that account can read",
+             "a Linux kernel with Landlock (5.13 or later, landlock in the lsm list) and seccomp, or "
+             "sandbox-exec on macOS (docs/security-model.md, Mail attachments)")
+    else:
+        warn(name, line, "install poppler-utils (pdftotext), or run on a Linux kernel with Landlock "
+                         "and seccomp (docs/security-model.md, Mail attachments)")
 
 
 def check_chat_reads():
@@ -2214,6 +2595,49 @@ def check_persistence_digest(now: float | None = None):
         ok(name, f"last completed run {hours:.0f} h ago")
 
 
+def check_logs(ea_dir: Path) -> None:
+    """The records in the log folders, the Graph gate's included
+    (preprocessor/log_rotate.py):
+    a log that a measurement, a backtest or an audit reads whole is never
+    rotated, so its bound is this row. WARN past RECORD_NOTE_BYTES, naming
+    each; the size is all it reads (the shared folder is ea-bot's)."""
+    import log_rotate
+    big = log_rotate.records_over({"owner": _private_dir() / "logs", "shared": ea_dir / "logs",
+                                   "gate": log_rotate.GATE_DIR})
+    limit = log_rotate.RECORD_NOTE_BYTES // (1024 * 1024)
+    if not big:
+        ok("logs: records", f"every record under {limit} MB")
+        return
+    where = {"owner": "~/.ea-private/logs", "shared": "~/.ea/logs", "gate": str(log_rotate.GATE_DIR)}
+    warn("logs: records",
+         "; ".join(f"{where[r['folder']]}/{r['name']} {r['bytes'] / 1e6:,.0f} MB" for r in big),
+         "nothing rotates a record, since its readers read it whole (docs/SETUP.md, \"Logs\"); "
+         "move the old part aside by hand and check its readers, or keep it")
+
+
+def check_resident_packages() -> None:
+    """ea-bot's own venv against requirements.txt (the assistant's lanes run
+    on it when it holds every line). Reads the names of the venv's
+    dist-info folders and nothing else, as the lanes do; never runs that
+    interpreter or pip. WARN names the missing packages and the one command
+    to run as ea-bot. No row when there is no venv or no account."""
+    import claude_cli
+    try:
+        venv = _resident_home() / "ea-system" / ".venv"
+    except KeyError:
+        return
+    req = REPO / "requirements.txt"
+    gone = claude_cli.resident_venv_missing(venv, req)
+    if gone is None:
+        return
+    if not gone:
+        ok("ea-bot: packages", "its Python environment holds every package in requirements.txt")
+        return
+    warn("ea-bot: packages",
+         f"its Python environment lacks {', '.join(gone)}; its lanes run on the system python3 until then",
+         f"run: {claude_cli.resident_install_command(venv, req)}")
+
+
 def check_updates(ea_dir: Path) -> None:
     """The updater (scripts/update.py, docs/updates.md): the installed
     version, the channel, the newest release on it, the last apply and any
@@ -2292,6 +2716,57 @@ def check_reports(ea_dir: Path) -> None:
 
 
 CRON_BLOCK_BEGIN = "# >>> EA System setup.sh"
+# cron starts every job with this PATH (Vixie cron, macOS's too).
+CRON_DEFAULT_PATH = "/usr/bin:/bin"
+
+
+def _cron_block_path(text: str) -> str:
+    """The PATH cron gives the first job of the EA block: the default, as
+    changed by the last PATH= line above that job (cron hands an assignment
+    to the lines below it)."""
+    path, inside = CRON_DEFAULT_PATH, False
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith(CRON_BLOCK_BEGIN):
+            inside = True
+            continue
+        m = re.match(r"PATH\s*=\s*(.*)$", s)
+        if m:
+            path = m.group(1).strip().strip('"').strip("'")
+        elif inside and s and not s.startswith("#"):
+            break
+    return path
+
+
+def _python_version(py: str) -> tuple[int, int] | None:
+    try:
+        r = subprocess.run([py, "-I", "-c", "import sys; print('%d %d' % sys.version_info[:2])"],
+                           capture_output=True, text=True, timeout=20)
+        major, minor = r.stdout.split()
+        return int(major), int(minor)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def check_cron_python(text: str, system: str | None = None, version_of=_python_version) -> None:
+    """macOS: cron starts each job with PATH=/usr/bin:/bin, where python3 is
+    Apple's 3.9, below the floor, so every python3 line and run-agent.sh's
+    Python failed under cron on the test Mac until setup.sh named a python3
+    in its block. Linux's /usr/bin/python3 is the one the install uses."""
+    import platform
+    if (system or platform.system()) != "Darwin":
+        return
+    name = "crontab: python3 for the jobs"
+    py = shutil.which("python3", path=_cron_block_path(text))
+    ver = version_of(py) if py else None
+    if ver is None or not (3, 10) <= ver <= (3, 14):
+        shown = f"{py} ({ver[0]}.{ver[1]})" if py and ver else (py or "no python3")
+        fail(name, f"cron runs the EA's python3 lines with {shown}, which cannot run them: "
+                   "no scheduled job works",
+             "./scripts/install/setup.sh --install-cron (its block names the python3 install.sh "
+             "recorded), or sudo bash deploy/apply-host.sh")
+        return
+    ok(name, f"{py} ({ver[0]}.{ver[1]})")
 
 
 def check_cron():
@@ -2313,10 +2788,13 @@ def check_cron():
                      "sudo bash deploy/apply-host.sh (it installs the lines), or "
                      "./scripts/install/setup.sh --install-cron")
                 return
+            check_cron_python(r.stdout)
         warn("crontab.master", f"{master} missing (the cron schedule the sentinel compares against)",
              f"crontab -l > {master}")
         return
     r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    if r.returncode == 0:
+        check_cron_python(r.stdout)
     if r.returncode != 0:
         fail("crontab", "no crontab installed", f"crontab {master}")
         return
@@ -2445,23 +2923,29 @@ def main() -> int:
         check_services()
         check_dashboard_bind()
         check_hardening()
+        check_mediator_guard()
         check_decks(ea_dir)
         check_plugins(ea_dir)
+        check_plugin_secret_rotation(ea_dir)
         check_remote_llm()
         check_privacy_rules()
+        check_pdf_reader()
         check_chat_reads()
         check_model_routing()
         if not NEEDS_CHAT:
             check_push()
         check_cron()
         check_persistence_digest()
+        check_logs(ea_dir)
         check_updates(ea_dir)
+        check_resident_packages()
         if a.probe_claude:
             check_claude_probe()
         if a.probe_codex:
             check_codex_probe()
     fails = [r for r in RESULTS if r["status"] == "FAIL"]
     warns = [r for r in RESULTS if r["status"] == "WARN"]
+    infos = [r for r in RESULTS if r["status"] == "INFO"]
     # An expected miss is a FAIL whose name starts with one of the given
     # names; the exit code counts only the others. A name that matched no
     # FAIL is reported, not an error: in the reviewer mode the EA-Managed
@@ -2471,24 +2955,25 @@ def main() -> int:
     unmatched = [n for n in expected if not any(r["name"].startswith(n) for r in fails)]
     out: list[str] = []
     if a.json:
-        doc = {"results": RESULTS, "fail": len(fails), "warn": len(warns),
-               "pass": len(RESULTS) - len(fails) - len(warns)}
+        doc = {"results": RESULTS, "fail": len(fails), "warn": len(warns), "info": len(infos),
+               "pass": len(RESULTS) - len(fails) - len(warns) - len(infos)}
         if expected:
             doc["expected_missing"] = expected
             doc["unexpected_fail"] = [r["name"] for r in unexpected]
             doc["expected_missing_unmatched"] = unmatched
         out.append(json.dumps(doc, indent=1))
     else:
-        mark = {"PASS": "  ok  ", "WARN": " warn ", "FAIL": " FAIL "}
+        mark = {"PASS": "  ok  ", "INFO": " info ", "WARN": " warn ", "FAIL": " FAIL "}
         out.append(header())
         for r in RESULTS:
             line = f"[{mark[r['status']]}] {r['name']}"
             if r["detail"]:
                 line += f"  ({r['detail']})"
             out.append(line)
-            if r["status"] != "PASS" and r["fix"]:
+            if r["status"] in ("WARN", "FAIL") and r["fix"]:
                 out.append(f"           fix: {r['fix']}")
-        out.append(f"\n{len(RESULTS) - len(fails) - len(warns)} ok, {len(warns)} warn, {len(fails)} FAIL"
+        out.append(f"\n{len(RESULTS) - len(fails) - len(warns) - len(infos)} ok, {len(warns)} warn, {len(fails)} FAIL"
+                   + (f", {len(infos)} info" if infos else "")
                    + ("" if a.ci else f"  ({ea_dir})"))
         if expected:
             out.append(f"expected missing: {', '.join(expected)}"

@@ -146,10 +146,15 @@ def test_time_helpers():
     assert cu._relative_time((now + timedelta(days=2, hours=3, seconds=30)).isoformat()) == "2d 3h"
     assert cu._relative_time((now - timedelta(minutes=1)).isoformat()) == "now"
     assert cu._relative_time("garbage") == "unknown"
-    today = cu._absolute_time((now + timedelta(minutes=5)).isoformat())
-    assert today and " " in today and not today.split()[0].isalpha()
-    later = cu._absolute_time((now + timedelta(days=3)).isoformat())
-    assert later.split()[0] in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    # The clock is pinned to local midday: a test that reads the real clock fails in the last minutes of a day.
+    noon = datetime(2026, 6, 10, 12, 0).astimezone()
+    today = cu._absolute_time((noon + timedelta(minutes=5)).isoformat(), now=noon)
+    assert today == "12:05 PM"
+    later = cu._absolute_time((noon + timedelta(days=3)).isoformat(), now=noon)
+    assert later == "Sat 12:00 PM"
+    late = datetime(2026, 6, 10, 23, 57).astimezone()
+    across = cu._absolute_time((late + timedelta(minutes=5)).isoformat(), now=late)
+    assert across == "Thu 12:02 AM"
     footer = cu.format_usage_footer({"session_percent_used": 2.0, "session_reset": (now + timedelta(hours=1, seconds=30)).isoformat(),
                                      "daily_percent_used": 11.0, "daily_reset": (now + timedelta(days=5, seconds=30)).isoformat()}, 12.0)
     assert "2% session (resets in 1h 0m)" in footer and "11% weekly (resets in 5d)" in footer
@@ -422,16 +427,6 @@ def test_the_cron_pipe_saves_the_reading_and_passes_the_reply_through():
 
 
 if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"  ok  {name}")
-            except Exception as e:  # noqa: BLE001
-                failed += 1
-                import traceback
-                traceback.print_exc()
-                print(f"FAIL  {name}: {e!r}")
-    print(f"{'OVERALL: [FAIL]' if failed else 'OVERALL: [PASS]'} ({failed} failed)")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

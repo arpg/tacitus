@@ -13,8 +13,8 @@ the kept list are included: the page goes to the user's browser only.
 The server listens on 127.0.0.1, under a path that holds a random token,
 and publishes that path with one `tailscale serve` route (tailnet only;
 it will not start while a Funnel is on). A request must carry the
-Tailscale-User-Login of the node's owner, which tailscale serve sets for
-a tailnet user's device. The route is removed when the server stops.
+Tailscale-User-Login of the node's owner, judged as the web chat judges
+it (owner_signed_in). The route is removed when the server stops.
 
     draft_review.py serve [--port 3090]   serve until stopped
     draft_review.py summary               the vote tally, as JSON
@@ -282,9 +282,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self) -> str | None:
         """The path below the base, or None when the request is not ours."""
-        login = self.headers.get("Tailscale-User-Login", "")
-        if not login or login != self.server.owner_login:
-            self._send(403, b"forbidden")
+        ok, hint = owner_signed_in(self, self.server.owner_login)
+        if not ok:
+            self._send(403, forbidden_page(hint))
             return None
         base = self.server.base
         path = self.path.split("?", 1)[0]
@@ -331,6 +331,42 @@ def make_server(port: int, *, items: list[dict], tok: str, owner_login: str) -> 
     srv.items, srv.token, srv.owner_login = items, tok, owner_login
     srv.base = f"/draft-review-{tok}"
     return srv
+
+
+def owner_signed_in(handler, login: str) -> tuple[bool, str]:
+    """Whether a request to a review page is the owner's, and the hint when
+    not: the Tailscale login header, judged as the web chat judges it over
+    loopback TCP (web_frontend.serve_login_refusal: tailscaled's connection,
+    still up, from another device of the tailnet, on a release or a host
+    where the header counts, with the web chat's seven-day grace). The
+    path's token alone is no proof: any local account can read the node's
+    serve routes."""
+    from chat import web_frontend
+    import owner_trust
+    return web_frontend.serve_login_refusal(handler, login, resident_user=owner_trust.resident_user(),
+                                            grace_until=_chat_grace_until())
+
+
+def _chat_grace_until() -> float | None:
+    """The web chat's TCP grace end, from its store (the chat's own seven
+    days, web_frontend.TCP_GRACE_KEY); None for none."""
+    try:
+        import chat
+        import ea_config
+        from chat import web_frontend
+        web = ea_config.get_chat().get("web") or {}
+        return web_frontend.grace_until_of(chat._web_store_path(web, None))
+    except Exception:
+        return None
+
+
+def forbidden_page(hint: str) -> bytes:
+    """The 403 page: what is refused and, when the login came from
+    tailscaled, why and what to do."""
+    body = "<!doctype html><meta charset=utf-8><title>Forbidden</title><p>forbidden</p>"
+    if hint:
+        body += f"<p>{html.escape(hint)}</p>"
+    return body.encode("utf-8")
 
 
 def _owner_login() -> str:

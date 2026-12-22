@@ -101,10 +101,12 @@ def _audit_module():
 
 
 def mac_audit(tmp_path):
-    """The audit's lines on a healthy Mac, as a contributor's Mac run gave
-    them (#511): ea-bot's cron, the network policy, ssh and /proc. Each comes
-    from the audit's own check where it runs off a Mac; the network policy
-    reads this host's systemd, so that one is its text."""
+    """The audit's lines on a new Mac (#511, and the test Mac): ea-bot's cron,
+    the network policy, ssh, /proc and the auth pin. Each comes from the
+    audit's own check, told it runs on a Mac; the network policy reads this
+    host's launchd, so that one is its text. Three have a Mac script that
+    this command runs (cron, the network policy and ssh); the other two are
+    not available there."""
     audit = _audit_module()
     who = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
     none = tmp_path / "none"
@@ -113,34 +115,44 @@ def mac_audit(tmp_path):
                     fstab=none / "fstab", mountinfo=none / "mountinfo")
     audit.SSH_DROPIN = none / "01-ea-deny-resident.conf"
     files = {"cron": (none / "cron.allow", none / "cron.deny"), "at": (none / "at.allow", none / "at.deny")}
-    results = (audit.check_resident_cron(ctx, probe=lambda: ("none", []), files=files, kinds=["cron"])
+    (tmp_path / "ea" / "auth").mkdir(parents=True, exist_ok=True)
+    pinned = audit.Ctx(ea_dir=tmp_path / "ea", private=none / "private", owner_home=none,
+                       owner_logs=none / "logs", live_tree=none / "live", lanes_tree=None, eabot_home=None,
+                       resident=who, repo=ROOT, fstab=none / "fstab", mountinfo=none / "mountinfo")
+    results = (audit.check_resident_cron(ctx, probe=lambda: ("none", []), files=files, kinds=["cron"],
+                                         system="Darwin")
                + [audit.res("WARN", "netpolicy: the resident's network policy is installed",
-                            "not installed: the resident can open connections to this host and to "
+                            "not installed: the resident can open connections to this Mac and to "
                             "local networks", audit.NETPOLICY_FIX)]
                + audit.check_ssh(ctx)
-               + audit.check_proc(ctx, system="Darwin"))
-    assert [r["status"] for r in results] == ["WARN"] * 4, results
+               + audit.check_proc(ctx, system="Darwin")
+               + audit.check_auth_pinned(pinned, system="Darwin"))
+    assert [r["status"] for r in results] == ["WARN"] * 5, results
     return results
 
 
 def test_on_macos_the_linux_only_scripts_are_not_steps_and_mediation_still_is(tmp_path):
-    """On a macOS install (2026-11-09) the audit named three Linux-only
-    scripts; each calls systemctl, nft or the sshd drop-in directory and
-    stops part-way. They are printed as not available, each with what its
-    audit line found, and only mail mediation (which knows launchd) is a step."""
+    """On a macOS install (2026-11-09) the audit named Linux-only scripts
+    that call systemctl and stop part-way. They are printed as not
+    available, each with what its audit line found. Mail mediation (which
+    knows launchd), the network policy (pf rules on a Mac, #845) and ssh's
+    drop-in (macOS includes sshd_config.d; proven on the test Mac) are
+    steps. A resident cron line that names the Linux hardening, as an older
+    audit's does, stays not available."""
     r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT)
     assert r.returncode == 0, r.stdout + r.stderr
     steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
     assert "enable-mail-mediation" in steps and "because: mail: off" in steps
-    for s in ("harden-permissions", "enable-resident-netpolicy", "ssh-deny-resident"):
-        assert s not in steps, s
+    assert "ssh-deny-resident" in steps and "because: ssh: not staged" in steps
+    assert "enable-resident-netpolicy" in steps and "because: net: not installed" in steps
+    assert "harden-permissions" not in steps
     unavailable = r.stdout.split("Not available on macOS yet", 1)[1]
-    for line in ("  resident cron: cron would take one", "  net: not installed", "  ssh: not staged"):
-        assert line + "\n" in unavailable, line
+    assert "  resident cron: cron would take one\n" in unavailable
+    assert "ssh:" not in unavailable and "net:" not in unavailable
 
 
 def test_on_macos_only_unavailable_findings_is_a_clean_exit(tmp_path):
-    r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT[:3])
+    r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT[:1])
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Steps to run" not in r.stdout and "Not available on macOS yet" in r.stdout
 
@@ -151,8 +163,8 @@ def test_the_macos_proc_line_is_not_available_there_not_a_step_by_hand(tmp_path)
     --plan ended 1 on a healthy Mac. Its fix now names the Linux step."""
     results = mac_audit(tmp_path)
     assert [(st, script) for st, script, *_ in _findings(results)] == [
-        ("WARN", "harden-permissions"), ("WARN", "enable-resident-netpolicy"),
-        ("WARN", "ssh-deny-resident"), ("WARN", "stage-proc-hidepid")]
+        ("WARN", "deny-resident-cron"), ("WARN", "enable-resident-netpolicy"),
+        ("WARN", "ssh-deny-resident"), ("WARN", "stage-proc-hidepid"), ("WARN", "pin-auth-dir")]
     r = _run_plan(tmp_path, "Darwin", results)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Not fixed by this command" not in r.stdout
@@ -163,16 +175,23 @@ def test_the_macos_proc_line_is_not_available_there_not_a_step_by_hand(tmp_path)
 def test_each_macos_line_says_only_what_its_audit_line_found(tmp_path):
     """#511: the hardening line spoke of services in /opt when only the cron
     line named it, and the note pointed at an install step "above" that a
-    run with every step done does not show."""
+    run with every step done does not show. The cron, network policy and
+    ssh lines are steps on a Mac now, each with what its line found."""
     r = _run_plan(tmp_path, "Darwin", mac_audit(tmp_path))
+    steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
+    assert "  deny-resident-cron: denies cron and at to" in steps
+    assert ("      because: resident cron: ea-bot has no crontab; cron would accept one from it "
+            "(no deny line)") in steps
+    assert "  ssh-deny-resident: stops anyone from logging in over ssh" in steps
+    assert "  enable-resident-netpolicy: blocks" in steps
+    assert "      because: netpolicy: not installed: the resident can open connections to this Mac" in steps
     unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("(--plan", 1)[0]
     lines = [ln for ln in unavailable.splitlines() if ln.startswith("  ") and ln.strip()]
-    assert lines[0] == "  resident cron: ea-bot has no crontab; cron would accept one from it (no deny line)"
-    assert lines[1].startswith("  netpolicy: not installed:") and lines[2].startswith("  ssh: not staged:")
-    assert lines[3].startswith("  proc: macOS has no setting")
-    for word in ("/opt", "services", "above", "Darwin"):
+    assert lines[0].startswith("  auth: macOS has no bind mount to pin them:")
+    assert lines[1].startswith("  proc: macOS has no setting")
+    for word in ("/opt", "services", "above", "Darwin", "resident cron", "ssh", "netpolicy"):
         assert word not in unavailable, word
-    assert lines[4:] == ["  The scripts that fix these are written for Linux and do not run on a Mac.",
+    assert lines[2:] == ["  The scripts that fix these are written for Linux and do not run on a Mac.",
                          "  Every Mac shows these lines for now, and this command does not fail on them."]
 
 
@@ -186,7 +205,7 @@ def test_on_macos_a_hardening_line_about_the_services_is_by_hand_with_its_mac_fi
     r = _run_plan(tmp_path, "Darwin", [tree] + mac_audit(tmp_path))
     assert r.returncode == 0, r.stdout + r.stderr
     unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("Not fixed by this command", 1)[0]
-    assert "code:" not in unavailable and "resident cron:" in unavailable
+    assert "code:" not in unavailable and "proc:" in unavailable and "netpolicy:" not in unavailable
     by_hand = r.stdout.split("Not fixed by this command (do these by hand)", 1)[1]
     assert "  FAIL: code: the services' tree" in by_hand
     assert "      found: /opt above it is not root's alone" in by_hand
@@ -287,7 +306,7 @@ def _host(tmp_path, chat=None):
     _sh(code / "deploy" / "harden-permissions.sh",
         f'echo "harden $*" >> {log}\n'
         f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
-        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} python3 {code}/preprocessor/owner_trust.py '
+        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
         f'mkdir -p {live} && touch {live}/.deployed-commit\n')
     _sh(code / "scripts" / "install" / "setup.sh",
@@ -461,3 +480,28 @@ def test_an_old_python_is_said_in_one_line_before_any_step(tmp_path):
     assert "need Python 3.10 or newer" in r.stdout and "./install.sh" in r.stdout
     assert "Traceback" not in r.stdout + r.stderr
     assert not log.exists() or not _logged(log), "a step ran"
+
+
+HOST_TOOLS = ("id", "getent", "dscl", "sudo", "launchctl", "tailscale", "crontab", "runuser",
+              "systemctl", "loginctl", "uname", "pgrep", "whoami", "hostname", "stat")
+
+
+def _commands_a_check_runs(script_text: str, names: tuple) -> set:
+    """The host tools the named shell functions run, read from the script's
+    text with the comment lines left out."""
+    found = set()
+    for name in names:
+        m = re.search(rf"^{name}\(\)\s*\{{.*?^\}}|^{name}\(\)\s*\{{[^\n]*\}}$", script_text, re.M | re.S)
+        assert m, name
+        code = "\n".join(ln for ln in m.group(0).splitlines() if not ln.lstrip().startswith("#"))
+        found |= {t for t in HOST_TOOLS if re.search(rf"(?<![\w./-]){t}(?![\w-])", code)}
+    return found
+
+
+def test_every_host_command_a_step_check_runs_has_a_stub(tmp_path):
+    """#912: a check that runs a host tool no stub covers reads the machine
+    the test runs on (its ea-bot account, its crontab, its services)."""
+    _host(tmp_path)
+    stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
+    used = _commands_a_check_runs(SCRIPT.read_text(), ("unit_done", "bot_home", "as_bot"))
+    assert used and used <= stubbed, sorted(used - stubbed)

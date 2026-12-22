@@ -226,6 +226,7 @@ def test_the_bot_posts_the_taps_words_as_a_tap_and_runs_one_turn_for_solver_time
     assert calls["owner"] == [("main", I.TAPS["times"], "p1")]                   # in the item's one conversation
     assert calls["marks"] == [{"tap": True}]                                     # a tap's words, not his typing
     assert "remembered" not in calls                                             # never kept as his typed words
+    assert calls["noted"] == [("n1", "")]                                        # and noted as none for a close check
     assert fe.dispatched == 0
     ((channel, thread, msg, prompt, user, reply),) = calls["turns"]
     assert (channel, thread, msg, user, reply) == ("main", "p1", "n1", "U1", True)

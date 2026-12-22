@@ -27,6 +27,12 @@ The confirmation a send carries is the caller's word that the owner tapped
 Send; the gate cannot see the tap. It checks that the confirmation names
 this message and its reviewed content, and writes it down.
 
+A sign-in from the chat (graph_gate_signin.py) is the gate's own too: the
+owner's tap on the bot's card mints a one-time token here
+(`signin_confirm`, bound to the card and the action), `signin_begin`
+spends it and makes the link, `signin_finish` trades the pasted address's
+code. The verifier, the code's worth and the tokens never leave the gate.
+
 The wire: one request and one answer per connection, each a 4-byte length
 and a JSON object.
 """
@@ -37,6 +43,7 @@ import collections
 import hashlib
 import json
 import os
+import secrets
 import socket
 import socketserver
 import struct
@@ -51,13 +58,34 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
+try:
     import graph_gate_policy as policy
     import graph_gate_passkey as passkey
+    import graph_gate_signin as signin_mod
 except ModuleNotFoundError:  # imported as preprocessor.graph_gate
     from preprocessor import graph_gate_policy as policy
     from preprocessor import graph_gate_passkey as passkey
+    from preprocessor import graph_gate_signin as signin_mod
 
 VERSION = 1
+# The gate's sign-in from the chat, as `info` names it ("signin"): off
+# unless root turned it on (EA_GATE_CHAT_SIGNIN=on in the root-owned
+# gate.env, `enable-graph-gate.sh --chat-sign-in on`). The owner's side
+# asks for it only where the gate says it has it, and names the computer's
+# step elsewhere.
+SIGNIN_VERSION = 1
+SIGNIN_ACTION = "outlook_sign_in"     # graph_actions.py request-confirm's action
+SIGNIN_TOKEN_FOR_S = 300              # begin follows its tap within this
+MAX_SIGNIN_TOKENS = 8
+SIGNIN_MINT_WINDOW_S = 600            # no more than SIGNIN_MINTS taps' tokens in this
+SIGNIN_MINTS = 6
+# What `info` says of the sign-in comes from a snapshot, made again in the
+# background when older than this: `info` itself never waits on Microsoft.
+FACTS_FOR_S = 60
+FACTS_FIRST_WAIT_S = 20               # the first `info` after a start waits this long for one
 SOCKET_PATH = "/run/ea-gate/gate.sock"
 LOG_PATH = "/var/log/ea-gate/gate.log"
 MAX_MESSAGE = 96 * 1024 * 1024       # an attachment travels as base64 in JSON
@@ -148,7 +176,9 @@ class Gate:
                  clock: Callable[[], float] = time.time,
                  per_hour: int = SEND_PER_HOUR, per_day: int = SEND_PER_DAY,
                  passkeys: Callable[[], list] = lambda: [],
-                 tickets_path: Optional[str] = None, pass_s: float = 0):
+                 tickets_path: Optional[str] = None, pass_s: float = 0,
+                 signin: Optional["signin_mod.SignIn"] = None,
+                 save_signin: Optional[Callable[[str], None]] = None):
         self._token_for = token_for
         self._send = send
         self._api_base = api_base
@@ -173,6 +203,20 @@ class Gate:
         # file on this machine holds a pass, and a restart ends every one.
         self._pass_s = max(float(pass_s or 0), 0.0)
         self._passes: dict[str, float] = {}
+        # The sign-in from the chat (graph_gate_signin.py): its links, and
+        # the one-time tokens of the owner's taps, kept here as SHA-256 and
+        # in memory only. With no `signin`, `info` names none and the
+        # owner's side keeps the computer's step.
+        self._signin = signin
+        self._save_signin = save_signin
+        self._signin_tokens: dict[str, dict] = {}
+        self._signin_mints: collections.deque = collections.deque()
+        # `info`'s snapshot of the sign-in (`account()`), its time, and
+        # whether a refresh of it is under way.
+        self._facts: Optional[dict] = None
+        self._facts_lock = threading.Lock()
+        self._facts_busy = False
+        self._facts_ready = threading.Event()
 
     # -- the parts ---------------------------------------------------------
     def _token(self, kind: str) -> str:
@@ -408,6 +452,126 @@ class Gate:
                 except OSError:
                     pass
 
+    # -- the sign-in from the chat -------------------------------------------
+    # Off unless root turned it on (main, EA_GATE_CHAT_SIGNIN): with it off
+    # there is no `signin` here, `info` names none, and each step below is
+    # refused.
+    # Who may ask: the socket serves root and the owner's uid alone (serve,
+    # by the kernel's SO_PEERCRED), so the assistant's account is answered
+    # with a refusal before its request is read. An owner process passes
+    # that check, and begin then needs a token this gate issued at the
+    # owner's tap, for that card and this action, within five minutes,
+    # once. The gate cannot see the tap: as for a send, the token is the
+    # bot's word that the owner tapped, bound and spent here. What the
+    # gate holds whatever the caller: the same account, Microsoft's login
+    # host, a loopback redirect, and the verifier and the tokens in here.
+    # What an owner process set on it can still do is deny: take the taps'
+    # tokens (SIGNIN_MINTS in SIGNIN_MINT_WINDOW_S) or the links (MAX_LINKS)
+    # for a while. It gets no token by it (docs/SECURITY.md, Layer 6).
+    def _signin_refused(self, reason: str, why: str, **facts) -> dict:
+        return {"ok": False, "refused": True, "status": 403, "reason": reason, "why": why, **facts}
+
+    def _signin_confirm(self, req: dict, peer: tuple) -> dict:
+        """The tap's one-time token: made here, kept as its hash, bound to
+        the card and the action, one per card (a new one ends the card's
+        older one); the value goes back once."""
+        if self._signin is None:
+            raise Refused("this gate makes no sign-in from the chat")
+        action, card = str(req.get("action") or ""), str(req.get("id") or "")
+        if action != SIGNIN_ACTION:
+            raise Refused("the gate confirms a sign-in tap only")
+        if not signin_mod.CARD_ID_RE.fullmatch(card):
+            raise Refused("a sign-in tap names its card")
+        now = self._clock()
+        token = secrets.token_urlsafe(24)
+        while token.startswith("-"):
+            token = secrets.token_urlsafe(24)
+        with self._proof_lock:
+            while self._signin_mints and now - self._signin_mints[0] > SIGNIN_MINT_WINDOW_S:
+                self._signin_mints.popleft()
+            if len(self._signin_mints) >= SIGNIN_MINTS:
+                raise Refused("too many sign-in taps in a few minutes; try again later")
+            for k in [k for k, v in self._signin_tokens.items() if v["until"] < now or v["id"] == card]:
+                del self._signin_tokens[k]
+            if len(self._signin_tokens) >= MAX_SIGNIN_TOKENS:
+                raise Refused("too many sign-in taps are open; try again in a few minutes")
+            self._signin_mints.append(now)
+            self._signin_tokens[hashlib.sha256(token.encode("ascii")).hexdigest()] = {
+                "action": action, "id": card, "until": now + SIGNIN_TOKEN_FOR_S}
+        self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "signin_confirm",
+                     "verdict": "token"}, must=False)
+        return {"ok": True, "token": token, "expires_s": SIGNIN_TOKEN_FOR_S}
+
+    def _signin_begin(self, req: dict, peer: tuple) -> dict:
+        """Spend the tap's token, then make the link. A token is used once,
+        right or wrong."""
+        if self._signin is None:
+            raise Refused("this gate makes no sign-in from the chat")
+        now = self._clock()
+        line = {"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "signin_begin"}
+        token, card, action = req.get("token"), str(req.get("id") or ""), str(req.get("action") or "")
+        digest = ""
+        if isinstance(token, str) and 20 <= len(token) <= 200:
+            try:
+                digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+            except UnicodeEncodeError:
+                digest = ""
+        with self._proof_lock:
+            held = self._signin_tokens.pop(digest, None) if digest else None
+        if (held is None or held["until"] < now or held["id"] != card
+                or held["action"] != action or action != SIGNIN_ACTION):
+            self._write({**line, "verdict": "refused", "why": "no confirmation"}, must=False)
+            return self._signin_refused("no_confirmation", "the gate issued no token for this tap")
+        try:
+            link = self._signin.begin(card)
+        except signin_mod.Refusal as e:
+            self._write({**line, "verdict": "refused", "why": e.reason}, must=False)
+            return self._signin_refused(e.reason, f"no sign-in link: {e.reason}", **e.facts)
+        try:
+            # A link the log cannot record is not given.
+            self._write({**line, "verdict": "link"}, must=True)
+        except Refused:
+            self._signin.drop(link["state"])
+            return self._signin_refused("log", "the gate could not write its log")
+        return {"ok": True, **link}
+
+    def _signin_finish(self, req: dict, peer: tuple) -> dict:
+        """Trade a pasted address's code; keep the sign-in only for the
+        account the link was made for, written down first."""
+        if self._signin is None:
+            raise Refused("this gate makes no sign-in from the chat")
+        line = {"at": round(self._clock(), 3), "uid": peer[0], "pid": peer[1], "op": "signin_finish"}
+        started = time.monotonic()
+        out, serialized = self._signin.finish(req.get("query"))
+        reason = str(out.get("reason") or "unknown")
+        facts = {k: v for k, v in out.items() if k not in ("reason", "hash")}
+        if serialized is None:
+            self._write({**line, "verdict": "refused", "why": reason}, must=False)
+            return self._signin_refused(reason, "no sign-in was kept", **facts)
+        account = {"account": facts.get("account", "")}
+        try:
+            self._write({**line, "verdict": "signed_in", "account": out.get("hash", "")}, must=True)
+        except Refused:
+            return self._signin_refused("log", "the gate could not write its log", **account)
+        try:
+            with self._lock:   # the lock every refresh of the gate's cache holds
+                if time.monotonic() - started > signin_mod.FINISH_DEADLINE_S:
+                    # Past the deadline the owner may have been told that
+                    # nothing changed: nothing is kept.
+                    late = True
+                else:
+                    late = False
+                    self._save_signin(serialized)
+        except Exception as e:  # noqa: BLE001 - one plain word, never the cache
+            self._write({**line, "verdict": "refused", "why": f"save: {type(e).__name__}"}, must=False)
+            return self._signin_refused("save_failed", "the gate could not keep the sign-in",
+                                        detail=type(e).__name__, **account)
+        if late:
+            self._write({**line, "verdict": "refused", "why": "timeout"}, must=False)
+            return self._signin_refused("trade_failed", "too late to keep", detail="timeout", **account)
+        self._stale_facts()
+        return {"ok": True, "reason": reason, **facts}
+
     # -- one request -------------------------------------------------------
     def handle(self, req: dict, peer: tuple) -> dict:
         op = req.get("op")
@@ -422,20 +586,78 @@ class Gate:
                 return self._use_pass(req, peer)
             if op == "request":
                 return self._request(req, peer)
+            if op == "signin_confirm":
+                return self._signin_confirm(req, peer)
+            if op == "signin_begin":
+                return self._signin_begin(req, peer)
+            if op == "signin_finish":
+                return self._signin_finish(req, peer)
             raise Refused("unknown request")
         except Refused as e:
             return {"ok": False, "refused": True, "status": e.status, "why": str(e)}
 
+    # -- what `info` says of the sign-in ---------------------------------------
+    # account() may ask Microsoft (a token to renew), so `info` never calls
+    # it: it answers from a snapshot, and a thread of its own makes the
+    # snapshot again when it is older than FACTS_FOR_S, outside the token
+    # lock, as `info` did before it had one. One slow answer from Microsoft
+    # then slows that thread alone, never `info` and never a request whose
+    # token is still good.
+    def _refresh_facts(self) -> None:
+        try:
+            value = dict(self._account() or {})
+            value["signed_in"] = True
+        except Exception as e:  # noqa: BLE001 - said as the gate's own words
+            value = {"signed_in": False, "why": str(e)[:200]}
+        with self._facts_lock:
+            self._facts = {"at": self._clock(), "value": value}
+            self._facts_busy = False
+        self._facts_ready.set()
+
+    def prime_facts(self) -> None:
+        """Start a new snapshot now, unless one is being made."""
+        with self._facts_lock:
+            if self._facts_busy:
+                return
+            self._facts_busy = True
+        threading.Thread(target=self._refresh_facts, daemon=True, name="gate-facts").start()
+
+    def _stale_facts(self) -> None:
+        """The snapshot is out of date (a sign-in was kept): make it again."""
+        with self._facts_lock:
+            if self._facts is not None:
+                self._facts["at"] = float("-inf")
+        self.prime_facts()
+
+    def _facts_now(self) -> dict:
+        with self._facts_lock:
+            facts = self._facts
+        if facts is None or self._clock() - facts["at"] > FACTS_FOR_S:
+            self.prime_facts()
+        if facts is None:
+            # The first `info` after a start (the installer asks at once):
+            # wait a little for the first snapshot, never long.
+            self._facts_ready.wait(FACTS_FIRST_WAIT_S)
+            with self._facts_lock:
+                facts = self._facts
+        if facts is None:
+            return {"signed_in": False, "why": "the gate is still reading its sign-in; ask again"}
+        return dict(facts["value"])
+
     def _info(self) -> dict:
         out = {"ok": True, "version": VERSION, "mode": self.mode, "passkeys": len(self._keys()),
                "pass_hours": round(self._pass_s / 3600, 2)}
+        if self._signin is not None:
+            # The capability, and the account a sign-in renews: read from
+            # the cache, so it is named while the sign-in is gone too.
+            out["signin"] = {"version": SIGNIN_VERSION,
+                             "account": str(self._signin.held().get("username") or "")}
         try:
             out["api_base"] = self._api_base()
-            out.update(self._account() or {})
-            out["signed_in"] = True
-        except Exception as e:
-            out["signed_in"] = False
-            out["why"] = str(e)[:200]
+        except Exception as e:  # noqa: BLE001
+            out["signed_in"], out["why"] = False, str(e)[:200]
+            return out
+        out.update(self._facts_now())
         return out
 
     def _request(self, req: dict, peer: tuple) -> dict:
@@ -621,6 +843,18 @@ def serve(gate: Gate, path: str, allowed_uids: set, *, ready: Optional[threading
     return server
 
 
+def chat_signin(env, graph_client) -> dict:
+    """The Gate's sign-in from the chat, as main passes it: on only where
+    root's gate.env says EA_GATE_CHAT_SIGNIN=on (`enable-graph-gate.sh
+    --chat-sign-in on`). Off, or any other value: none, and `info` names
+    none, so the chat names the computer's step (docs/SECURITY.md, Layer
+    6, "A sign-in from the chat", says what turning it on trades)."""
+    if str(env.get("EA_GATE_CHAT_SIGNIN") or "").strip().lower() != "on":
+        return {}
+    return {"signin": signin_mod.SignIn(gc=graph_client, cache=lambda: graph_client._cache),
+            "save_signin": signin_mod.save_into(graph_client)}
+
+
 def main() -> int:
     # The marker that tells graph_client it is the gate: it signs in itself
     # and never asks a gate.
@@ -669,9 +903,12 @@ def main() -> int:
                 log=_file_log(os.environ.get("EA_GATE_LOG", LOG_PATH)), mode=mode,
                 account=account,
                 per_hour=int(os.environ.get("EA_GATE_SEND_PER_HOUR", SEND_PER_HOUR)),
-                per_day=int(os.environ.get("EA_GATE_SEND_PER_DAY", SEND_PER_DAY)))
+                per_day=int(os.environ.get("EA_GATE_SEND_PER_DAY", SEND_PER_DAY)),
+                **chat_signin(os.environ, graph_client))
+    gate.prime_facts()
     server = serve(gate, os.environ.get("EA_GATE_SOCKET", SOCKET_PATH), allowed)
-    print(f"graph gate: serving uids {sorted(allowed)} in {gate.mode} mode", file=sys.stderr, flush=True)
+    print(f"graph gate: serving uids {sorted(allowed)} in {gate.mode} mode, sign-in from the chat "
+          f"{'on' if gate._signin else 'off'}", file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     finally:

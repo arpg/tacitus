@@ -164,7 +164,7 @@ def _write_scheduler_dump(msg_ts, user_msg, thread_ts, needed_modules,
                           prompt_mode, cr, claude_text, scheduler_trace,
                           draft_id=None, always=False):
     """Write a per-exchange forensic dump to
-    ~/.ea/logs/scheduler/<date>/<msg_ts>.json when a scheduling_engine.py
+    ~/.ea-private/logs/scheduler/<date>/<msg_ts>.json when a scheduling_engine.py
     call fired during the exchange, and for every scheduling round
     (`always`: a turn in the scheduling channel or from the proactive
     scheduler), which may confirm a time without calling the solver.
@@ -172,6 +172,9 @@ def _write_scheduler_dump(msg_ts, user_msg, thread_ts, needed_modules,
     Lets you open one file to reproduce a brutal exchange — full
     args + stdout + stderr + elapsed for every tool call, plus the
     Claude text output and the trace that was posted to Slack.
+
+    The daily log rotation packs a day's folder 30 days old into
+    scheduler/<YYYYMM>.tar.gz (docs/SETUP.md, "Logs").
     """
     tool_calls = getattr(cr, "tool_calls", None) or []
     if not always and not any(_identify_scheduler_call(tc) for tc in tool_calls):

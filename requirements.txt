@@ -25,6 +25,6 @@ playwright>=1.65.2
 # when importable and needs no config either way. tests/test_pdf_utils.py
 # fails the wall if NEITHER backend is available, so this cannot silently
 # regress to the 2026-08-28 state where every PDF extracted to "".
-pypdf>=7.2.0
+pypdf>=7.2.0  # optional: an update never waits for it (scripts/update.py)
 # sent_index ranks the user's sent mail by embedding similarity.
 numpy>=1.26

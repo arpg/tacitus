@@ -39,12 +39,16 @@ def as_tailscaled(f: WebFrontend) -> WebFrontend:
     """Take this test process's own connections as tailscaled's: the
     client's uid still comes from /proc/net/tcp, as on the host. Without
     /proc (macOS, where the header path is off) every loopback peer is
-    taken as tailscaled's, so the routes are tested there too."""
+    taken as tailscaled's, so the routes are tested there too. Each request
+    is taken as one from another device of the tailnet; the checks of the
+    forwarded source and the daemon's version have their own tests
+    (test_web_hardening)."""
     uid = os.geteuid()
     if wf.PROC_NET[0].exists():
         f.peer_is_tailscaled = lambda peer, local: wf.peer_uid(peer, local) == uid
     else:
         f.peer_is_tailscaled = lambda peer, local: True
+    f.header_refusal = lambda forwarded, **kw: ""
     return f
 
 
@@ -3339,3 +3343,24 @@ def test_posts_made_inside_tagging_carry_the_tag_and_a_request_takes_its_own_lin
     assert [x["text"] for x in fe.lines_tagged("dm", parent.thread_key, "reply:b")] == ["Writing the reply to B."]
     out = json.loads(owner(fe, "GET", "/api/requests")[2])
     assert {j["id"]: len(j["lines"]) for j in out["waiting"]}[a.id] == 2
+
+
+def test_thread_replies_newest_keeps_the_parent_and_the_last_messages(tmp_path):
+    f = make(tmp_path)
+    f.start()
+    try:
+        ref = f.post("main", "line 0")
+        for i in range(1, 600):
+            f.post("main", "it's done" if i == 599 else f"line {i}", thread_ts=ref.thread_key)
+        oldest = f.thread_replies("main", ref.thread_key, 500)
+        assert len(oldest) == 500 and oldest[-1].text == "line 499"
+        newest = f.thread_replies("main", ref.thread_key, 500, newest=True)
+        assert len(newest) == 500
+        assert newest[0].text == "line 0" and not newest[0].is_reply
+        assert newest[0].reply_count == 599
+        assert newest[1].text == "line 101" and newest[1].is_reply
+        assert newest[-1].text == "it's done"
+        short = f.thread_replies("main", ref.thread_key, 1000, newest=True)
+        assert [m.text for m in short] == [m.text for m in f.thread_replies("main", ref.thread_key, 1000)]
+    finally:
+        f.stop()

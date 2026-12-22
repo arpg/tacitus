@@ -43,7 +43,7 @@ from preprocessor import model_routing as _routing
 # The names a person meets (docs/brand.md): the assistant's and the product's.
 from preprocessor import brand as _brand
 from preprocessor import packs as _packs
-from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log
+from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log, bot_log_path as _bot_log_path
 
 # ---------------------------------------------------------------------------
 # Config
@@ -52,7 +52,7 @@ EA_DIR = (Path.home() / ".ea").resolve()  # resolve symlink so ea-bot gets /home
 SCRIPT_DIR = Path(__file__).resolve().parent
 # The bot runs as the owner; its own logs go to the owner-private dir
 # (ea-bot cannot traverse it). The shared EA_DIR/logs stays for the
-# logs ea-bot writes. See docs/SECURITY.md and preprocessor/log_paths.py.
+# logs ea-bot writes. See docs/security-model.md and preprocessor/log_paths.py.
 LOG_DIR = _owner_log_dir()
 
 # Secrets come by the owner_trust rule: the unit's environment, then the
@@ -63,6 +63,7 @@ from preprocessor import owner_trust as _owner_trust
 # The rooms the bot created for the owner, kept owner-private: the room
 # registry (ea-channels.json) is ea-bot space and only asks.
 from preprocessor import owner_rooms as _owner_rooms
+from preprocessor import signin_addresses as _signin_addresses
 for _k, _v in _owner_trust.owner_secrets().items():
     os.environ.setdefault(_k, _v)
 
@@ -74,7 +75,7 @@ from preprocessor import chat as _chat
 from preprocessor import atomic_io as _atomic
 # Owner access to the resident's space (~/.ea): writes, and reads whose
 # content reaches a prompt, a post or a decision, go through resident_io,
-# with the resident's access (docs/SECURITY.md, "Owner trust rules").
+# with the resident's access (docs/security-model.md, "Owner trust rules").
 from preprocessor import resident_io as _resident_io
 from preprocessor import reply_files as _reply_files
 from preprocessor import mail_links as _mail_links
@@ -166,7 +167,7 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         # briefing goes (Home, or a post as before).
         from preprocessor import home_screen as _home_screen
         _web.home = _home_screen.Home(_web)
-        # The owner's passkey for a send (docs/SECURITY.md, The Graph gate):
+        # The owner's passkey for a send (docs/security-model.md, The Graph gate):
         # with a key installed for the gate, a tap on Send, Schedule or
         # Send all is answered with a request the owner's device signs.
         _web.proof = lambda ev, answer: _gate_proof(ev, answer)
@@ -337,10 +338,10 @@ except Exception:
 
 # ---------------------------------------------------------------------------
 # Process isolation: Claude subprocesses run as the dedicated `ea-bot`
-# Unix user. This is Layer 1 of the security model (see docs/SECURITY.md)
+# Unix user. This is Layer 1 of the security model (see docs/security-model.md)
 # — it is the mechanism that prevents Claude from modifying its own
 # source code, tampering with config files, or reading auth tokens.
-# Everything under "What prompt injection cannot do" in SECURITY.md
+# Everything under "What prompt injection cannot do" in docs/security-model.md
 # depends on this layer being active.
 #
 # Isolation is MANDATORY. There is no opt-out switch, no "auto fallback
@@ -414,7 +415,7 @@ def _require_isolation_user() -> str:
                 "=" * 72,
                 "",
                 "Process isolation is Layer 1 of the EA security model (see",
-                "docs/SECURITY.md). It is the mechanism that prevents Claude",
+                "docs/security-model.md). It is the mechanism that prevents Claude",
                 "from modifying its own source code, tampering with config",
                 "files, or reading auth tokens. There is no fail-open path.",
                 "",
@@ -435,7 +436,7 @@ if os.environ.get("EA_ISOLATION_MODE"):
     sys.stderr.write(
         "FATAL: EA_ISOLATION_MODE is no longer supported. The bot always "
         "runs with ea-bot isolation; there is no opt-out. Remove the env "
-        "var and ensure the ea-bot user exists. See docs/SECURITY.md.\n"
+        "var and ensure the ea-bot user exists. See docs/security-model.md.\n"
     )
     sys.exit(2)
 
@@ -484,13 +485,13 @@ logging.basicConfig(
     level=logging.DEBUG if os.environ.get("EA_DEBUG") else _configured_level,
     format="%(asctime)s %(levelname)s %(message)s",
     handlers=[
-        logging.FileHandler(LOG_DIR / "slack-bot.log"),
+        logging.FileHandler(_bot_log_path(LOG_DIR, getattr(FRONTEND, "name", ""))),
         logging.StreamHandler(),
     ],
 )
 log = logging.getLogger("ea-chat-bot")
 
-# Mirror the isolation audit line into slack-bot.log; the stderr copy
+# Mirror the isolation audit line into the bot log; the stderr copy
 # above lands in journald.
 log.info(
     "isolation: ENFORCED user=%s home=%s script_dir=%s "
@@ -663,6 +664,7 @@ from preprocessor.chatbot.turn_prompt import (  # noqa: E402,F401
     _scheduling_digest_on, _build_scheduling_context, _needs_mcp, _BASH_ONLY_TOOLS,
     _load_disallowed_tools, _MCP_TOOLS, _plugin_tool_grants, _resident_write_grants,
     _build_allowed_tools, _body_file_path, STALE_BODY_S, _purge_stale_bodies, _tools_block,
+    scheduling_prompt, reply_prompt, main_prompt, continuation_prompt,
 )
 
 
@@ -857,7 +859,9 @@ def fetch_thread_history(channel: str, thread_ts: str) -> str:
         lines = []
         for msg in messages:
             sender = "EA" if msg.is_self or msg.is_bot else "User"
-            text = msg.text.strip()
+            # A pasted sign-in address reaches no model with its code
+            # (signin_addresses.py).
+            text = _signin_addresses.redact(msg.text.strip())
             if text and text != "Working on it...":
                 lines.append(f"[{sender}]: {text}")
 
@@ -1127,7 +1131,7 @@ from preprocessor.chatbot.event_presses import (  # noqa: E402,F401
 from preprocessor.chatbot import room_scope as _room_scope_part  # noqa: E402
 from preprocessor.chatbot.room_scope import (  # noqa: E402,F401
     _CHANNEL_SCOPE_CACHE, _BOT_COMMAND_RE, _google_signin_mod, _is_google_signin_text,
-    _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
+    _is_outlook_signin_text, _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
     _core_channel, _owned_room, _channel_scope, _adopt_registered_rooms, _record_owner_room,
 )
 
@@ -1385,7 +1389,13 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
     _open_project_channel, _announce_room, _room_back_link, _room_picker,
     _open_project_channel_from_thread, _dispatch_room_create, _room_pick_ctx, _finish_room_pick,
     on_room_open_project, on_room_pick_project, on_room_create_project, _post_google_signin_link,
-    _google_signin_action, _handle_google_signin, _open_channel_action, _rename_project,
+    _google_signin_action, _handle_google_signin, _SIGNIN_SCRIPTS, OUTLOOK_SIGNIN_FAILED,
+    OUTLOOK_SIGNED_IN, OUTLOOK_NOT_SIGNED_IN, _outlook_signin_mod, _run_outlook_signin,
+    _mint_outlook_token, _post_outlook_signin_card, _handle_outlook_signin,
+    _handle_unmatched_signin, _leave_out_signin_address,
+    on_outlook_signin_start, _begin_outlook_signin, _expire_outlook_link, _sweep_outlook_links,
+    _LAST_LINK_SWEEP, LINK_SWEEP_S,
+    on_outlook_signin_cancel, _open_channel_action, _rename_project,
     _project_renamed, _rename_project_action, _finish_project_renames,
     _open_rooms_for_new_projects,
 )
@@ -1482,6 +1492,96 @@ _chatbot.bind(
 )
 
 
+# ── Moved to preprocessor/chatbot/turn_state.py ───────────────────────────
+# The turn's state.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_state as _turn_state_part  # noqa: E402
+_chatbot.bind(
+    _turn_state_part,
+    _turn_control_web=_turn_control_web,
+)
+from preprocessor.chatbot.turn_state import (  # noqa: E402,F401
+    TurnState,
+)
+
+
+# ── Moved to preprocessor/chatbot/turn_gate.py ────────────────────────────
+# The turn's gate.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_gate as _turn_gate_part  # noqa: E402
+_chatbot.bind(
+    _turn_gate_part,
+    FRONTEND=FRONTEND, _swap_reaction=_swap_reaction, _thread_busy=_thread_busy,
+    _usage_refresh_run=_usage_refresh_run,
+)
+from preprocessor.chatbot.turn_gate import (  # noqa: E402,F401
+    _turn_gate,
+)
+
+
+# ── Moved to preprocessor/chatbot/turn_session.py ─────────────────────────
+# The turn's session and lane.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_session as _turn_session_part  # noqa: E402
+_chatbot.bind(
+    _turn_session_part,
+    CHANNEL_ID=CHANNEL_ID, EA_CHANNEL_LABEL=EA_CHANNEL_LABEL, MODEL=MODEL,
+    SCHED_CHANNEL_ID=SCHED_CHANNEL_ID, _swap_reaction=_swap_reaction,
+    fetch_thread_history=fetch_thread_history,
+)
+from preprocessor.chatbot.turn_session import (  # noqa: E402,F401
+    _turn_session,
+)
+
+
+# ── Moved to preprocessor/chatbot/turn_compose.py ─────────────────────────
+# The turn's prompt.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_compose as _turn_compose_part  # noqa: E402
+_chatbot.bind(
+    _turn_compose_part,
+    EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, EA_DIR=EA_DIR, FRONTEND=FRONTEND, MODEL=MODEL,
+    REMOTE_ARM_ARGS=REMOTE_ARM_ARGS, SCRIPT_DIR=SCRIPT_DIR, _PS=_PS,
+    _reply_scan_for=_reply_scan_for, _resident_text=_resident_text,
+    _side_drafts_note=_side_drafts_note,
+)
+from preprocessor.chatbot.turn_compose import (  # noqa: E402,F401
+    _turn_prompt,
+)
+
+
+# ── Moved to preprocessor/chatbot/turn_run.py ─────────────────────────────
+# The turn's run.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_run as _turn_run_part  # noqa: E402
+_chatbot.bind(
+    _turn_run_part,
+    BACKSTOP_RESULT_CHARS=BACKSTOP_RESULT_CHARS, CANCEL_HINT_S=CANCEL_HINT_S,
+    CHANNEL_ID=CHANNEL_ID, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, FRONTEND=FRONTEND, MODEL=MODEL,
+    REMOTE_ARM_ARGS=REMOTE_ARM_ARGS, REMOTE_ARM_TIMEOUT_S=REMOTE_ARM_TIMEOUT_S,
+    _DISALLOWED_TOOLS=_DISALLOWED_TOOLS, _swap_reaction=_swap_reaction,
+    _turn_control_web=_turn_control_web,
+)
+from preprocessor.chatbot.turn_run import (  # noqa: E402,F401
+    _turn_run,
+)
+
+
+# ── Moved to preprocessor/chatbot/turn_after.py ───────────────────────────
+# After the turn's run.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor.chatbot import turn_after as _turn_after_part  # noqa: E402
+_chatbot.bind(
+    _turn_after_part,
+    CHANNEL_ID=CHANNEL_ID, EA_BOT_SCRIPT_DIR=EA_BOT_SCRIPT_DIR, FRONTEND=FRONTEND, MODEL=MODEL,
+    _record_invocation=_record_invocation, _reply_scan_owner=_reply_scan_owner,
+    _smart_chunk=_smart_chunk, _swap_reaction=_swap_reaction,
+)
+from preprocessor.chatbot.turn_after import (  # noqa: E402,F401
+    _turn_after,
+)
+
+
 def handle_message_async(
     channel: str,
     thread_ts: str,
@@ -1499,1583 +1599,178 @@ def handle_message_async(
     wait for the thread's other turns; its posts still go to the thread.
     A hand-off ask with `handoff_reads` off runs in a fresh side session
     of its own: what earlier turns of the conversation read at a higher
-    level is not in its context (handoff_file.py)."""
-    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
-    if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
-        from preprocessor import session_registry as _hs
-        session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
-    skey = session_key or thread_ts
-    run_id = ""          # set when the mono lane registers a model dispatch
-    turn_control_open = False
-    heartbeat_stop = None
+    level is not in its context (handoff_file.py).
 
-    def set_turn_control(active: bool) -> None:
-        nonlocal turn_control_open
-        if _turn_control_web is None or active == turn_control_open:
-            return
-        try:
-            _turn_control_web.set_turn_control(channel, msg_ts, run_id, active)
-            turn_control_open = active
-        except Exception:
-            log.warning("could not update the stop button for turn %s", run_id, exc_info=True)
-
-    stage_tok = ""       # the session's staging token, once the session is known
-    keep_inflight = False  # a run a restart cut short stays registered for the next instance
-    run_started = 0.0
-    run_timeout = timeout_s or TIMEOUT_SECONDS
-    journal_offset = None  # the draft journal's offset when the run began
-    # How the turn ended, once it has ("done", "stopped", "timeout",
-    # "error"; "" for a turn parked for the next instance or handed on),
-    # and the drafts it made or revised: a Replies row's card reads its
-    # outcome from them (_reply_turn_ended).
-    turn_end, run_drafts = "", []
-    # The staged cards the reply check claimed before its second pass; the
-    # turn's claim posts them, or the end of the turn if it never got there.
-    check_held: list = []
-    # A turn that wrote nothing: its line gets the Try again button once posted.
-    failed_ref = False
-    hosted_notice = ""
-    # When the message reached this turn, and the message the turn runs: a
-    # typed "try again" puts the failed message in its place (quick answers).
-    t_started, turn_msg = time.monotonic(), user_msg
-    if _DRAINING:
-        # A restart is seconds away. Park the message for the next instance
-        # instead of starting a run the restart would kill.
-        _register_dispatch(f"deferred-{msg_ts}", channel, thread_ts, lane="deferred",
-                           msg_ts=msg_ts, user_msg=user_msg, user_id=user_id,
-                           is_thread_reply=is_thread_reply, session_key=session_key)
-        try:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                          text=":recycle: Restarting for an update; I will pick this up in a minute.")
-        except Exception:
-            pass
+    The turn runs in five phases, each a function: _turn_gate,
+    _turn_session, _turn_prompt, _turn_run and _turn_after
+    (docs/dev/bot-split.md, Part 5). The handlers and the `finally` below
+    read what the turn reached from its TurnState."""
+    got = _turn_gate(channel=channel, thread_ts=thread_ts, msg_ts=msg_ts, user_msg=user_msg,
+                     user_id=user_id, is_thread_reply=is_thread_reply, session_key=session_key,
+                     draining=_DRAINING)
+    if got is None:
         return
-    _purge_stale_bodies()
-
-    held_session_lock = None
-    ack = ("hourglass_flowing_sand" if not session_key and _thread_busy(channel, thread_ts)
-           else "eyes")
-    # Eyes: the session is reading this now. Hourglass: it is still on
-    # the message before, and this one waits its turn. A side session does
-    # not wait for its thread; a busy one swaps to the hourglass below.
-    if not FRONTEND.react(channel, msg_ts, ack):
-        log.warning(f"Failed to add reaction: {ack}")
-
-    # A `stop` or `cancel` while this thread's turn runs ends that turn
-    # instead of queueing behind it. With nothing running the message is
-    # an ordinary one and Claude reads it.
-    if _turn_cancel.is_cancel(user_msg):
-        stopped = _cancel_thread_runs(channel, thread_ts)
-        if stopped:
-            names = "; ".join(f"\"{m}\"" for m in stopped)
-            try:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                              text=f":octagonal_sign: Stopped: {names}. A draft it made before the stop "
-                                   "keeps its card; cancel it there.")
-                _swap_reaction(channel, msg_ts, ack, "white_check_mark")
-            except Exception as e:
-                log.warning(f"cancel post failed: {e}")
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-            return
-
-    # Handle "usage" / "quota" command without invoking Claude
-    if user_msg.strip().lower() in ("usage", "quota", "limits"):
-        try:
-            # The saved reading, else a one-word refresh run, else the
-            # usage endpoint (claude_usage.report_usage); under it, the
-            # plan of each other harness some task runs on (Codex's).
-            usage_data = report_usage(refresh=_usage_refresh_run)
-            response = format_usage_report(usage_data)
-            for part in _turn_usage.more_reports():
-                response += "\n\n" + part
-            FRONTEND.post(
-                channel=channel, thread_ts=thread_ts, text=response,
-            )
-            _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
-        except Exception as e:
-            log.error(f"Usage command failed: {e}")
-            _swap_reaction(channel, msg_ts, "eyes", "x")
-        finally:
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-        return
-
-    # Bot-answered commands (adopt session, conversations, name this
-    # conversation, open a channel): no Claude call, and before the EA
-    # switch so they work while the EA is paused.
-    if _handle_bot_command(channel, thread_ts, msg_ts, user_msg):
-        return
-    # A tier tag on the message (`@fable ...`, `ask fable: ...`) names the
-    # model for this one turn and comes off before anything reads the text.
-    turn_tag, user_msg = _tiers.split_tag(user_msg)
-
-    # Check master EA switch
-    try:
-        from preprocessor.ea_config import is_ea_enabled as _is_ea_enabled
-        if not _is_ea_enabled():
-            FRONTEND.post(
-                channel=channel, thread_ts=thread_ts,
-                text=f":double_vertical_bar: {_brand.assistant()} is paused (`ea_enabled: false` "
-                     "in ea-config.json). Background maintenance continues. "
-                     "Set `ea_enabled: true` to resume.",
-            )
-            _swap_reaction(channel, msg_ts, "eyes", "double_vertical_bar")
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-            return
-    except Exception:
-        pass  # config read failure = fail open, continue normally
-
-    # Quick answers (preprocessor/quick_answers.py): "done", "cancel", "send
-    # it" or "try again" as the whole message, in a conversation that gives
-    # it one meaning, is answered in code with no model. Read on the
-    # message as he typed it (turn_msg); a tier tag makes it no phrase.
-    quick = None
-    try:
-        quick = _quick_answer(channel, thread_ts, msg_ts, turn_msg,
-                              is_thread_reply=is_thread_reply, side=session_key)
-    except Exception as e:
-        log.warning(f"quick answer failed, the model turn runs: {e}")
-    if quick is not None:
-        _quick_record(quick, " ".join(_turn_cancel.own_words(turn_msg).split()), channel,
-                      thread_ts, t_started)
-    if quick is not None and quick.outcome in ("answered", "repeat"):
-        if quick.note:
-            from preprocessor import session_registry as _qs
-            _quick.remember_note(_qs, thread_ts, quick.note)
-        _swap_reaction(channel, msg_ts, ack, "white_check_mark")
-        with _active_lock:
-            _active_threads.discard(msg_ts)
-        return
-    if quick is not None and quick.outcome == "retry" and quick.user_msg:
-        turn_msg = quick.user_msg
-        turn_tag, user_msg = _tiers.split_tag(turn_msg)
+    asked, session_key, skey, ack, turn_tag, user_msg, turn_msg, quick = got
+    # What the phases share with the handlers below (TurnState).
+    st = TurnState(channel, msg_ts, timeout_s)
 
     try:
-        # Detect user corrections to handler responses (dispatch instrumentation)
-        if is_thread_reply:
-            _CORRECTION_RE = re.compile(
-                r"\b(?:no\b|wrong|undo|not that|actually|that's not|"
-                r"that wasn't|incorrect|oops)\b", re.IGNORECASE)
-            if _CORRECTION_RE.search(user_msg):
-                log.info(f"Correction signal detected in thread reply: {user_msg[:60]!r}")
-                # A quick answer just before it in the conversation was wrong
-                # (not when the text is a failed message run once more).
-                if quick is None or quick.outcome != "retry":
-                    _quick_corrected(channel, thread_ts)
-
-        # Build thread context for follow-up messages
-        thread_context = history = ""
-        if is_thread_reply:
-            history = fetch_thread_history(channel, thread_ts)
-            if history:
-                thread_context = f"""
-This is a FOLLOW-UP message in an ongoing thread. Here is the full
-conversation so far (your prior responses are marked [EA], the user's
-messages are marked [User]):
-
---- THREAD HISTORY ---
-{history}
---- END THREAD HISTORY ---
-
-The user's latest message (act on THIS):
-> {user_msg}
-
-IMPORTANT: You have full context of the conversation above. Do NOT
-ask the user to repeat information. Do NOT contradict your earlier
-responses unless the user corrected you. If the user says "no" or
-corrects you, carefully re-read the thread to understand what they
-actually want.
-"""
-
-        # Build the prompt
-        if thread_context:
-            task_block = thread_context
-        else:
-            task_block = f"""The user posted this NEW message in {EA_CHANNEL_LABEL}:
-
-> {user_msg}"""
-        # The prompt's named parts, in the order it carries them, for its
-        # size record (prompt_size.measure; names and bytes only). Text no
-        # part claims is the wrapper.
-        task_named = ([("thread_history", history)] if thread_context else []) + [("message", user_msg)]
-
-        # Load relevant skill instructions based on message content
-        skill_named: list = []
-        skill_instructions = _detect_skill(user_msg, is_thread_reply, named=skill_named)
-
-        # Context export: special three-phase flow (only in threads)
-        # Top-level topic dumps fall through to normal Claude path with
-        # context-export.md loaded as skill instructions
-        if "context-export.md" in skill_instructions and is_thread_reply:
-            _handle_context_export(channel, thread_ts, msg_ts)
+        # The session and the lane.
+        got = _turn_session(st, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
+                            user_msg=user_msg, turn_msg=turn_msg, is_thread_reply=is_thread_reply,
+                            session_key=session_key, skey=skey, asked=asked, quick=quick, ack=ack)
+        if got is None:
             return
-
-        # Resident-pane dispatch: when enabled, messages go to the
-        # long-lived INTERACTIVE Claude session in tmux (ea-resident), one
-        # continuous conversation billed on the subscription. Falls back to
-        # the per-thread session path below when the pane is down.
-        # The scheduling channel is its own lane: one session per thread,
-        # its own operating file, no resident, no room binding and no
-        # conversation index. A new thread starts from nothing.
-        sched_lane = bool(SCHED_CHANNEL_ID) and channel == SCHED_CHANNEL_ID
-        # One topic, one session (ea-config.json chat_sessions, default
-        # "per-topic"): the main channel and the DM take the same
-        # per-thread path as the rooms, so a topic's context is never
-        # shared with another topic and never rotated away mid-thread. A
-        # follow-up in a topic the resident served before starts a session
-        # seeded with the topic's full history (thread_context above).
-        try:
-            from preprocessor import ea_config as _ea_cfg_sessions
-            per_topic = _ea_cfg_sessions.get_chat_sessions() == "per-topic"
-        except Exception:
-            per_topic = True
-        try:
-            from preprocessor import resident_bridge as _resident_cfg
-            # A side session (session_key) is a thread's own construct: the
-            # one resident session has none, so such a turn runs here; so
-            # does a hand-off ask, whose file this path attaches.
-            if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key
-                    and not asked.get("handoff")):
-                if _try_resident_dispatch(channel, thread_ts, msg_ts,
-                                          user_msg, is_thread_reply,
-                                          skill_instructions):
-                    return
-                log.info("Resident bridge unavailable — falling back to "
-                         "per-thread session path")
-        except Exception as e:
-            log.warning(f"Resident dispatch error ({e}) — falling back")
-
-        # Session-per-thread: one persistent Claude conversation per Slack
-        # thread. The model carries its own memory of drafts, ids and
-        # decisions, and plans its own multi-step work sequentially inside
-        # the session. Nothing splits one intent into parallel blind steps,
-        # and no regex fast-path intercepts a nuanced request.
-        from preprocessor import session_registry as _sessions
-        # A #tmp- channel mirrors ONE session: every new thread in it is
-        # bound to that session before lookup, so the whole room is one
-        # conversation.
-        # The rotation check, the binding, the lookup and the first try at
-        # the session lock happen under the room's lock, so a rotation
-        # cannot move the room between this thread's lookup and its lock.
-        # The wait for a busy session happens outside it.
-        # A side session is never bound to the room's: that would put it
-        # back in line behind the thread.
-        with _room_rotate_lock(channel):
-            if not sched_lane and not session_key:
-                try:
-                    _maybe_rotate_room_session(channel, thread_ts, is_thread_reply)
-                except Exception as e:
-                    log.warning(f"room rotation check failed: {e}")
-                _bind_room_session(channel, thread_ts)
-            session_id, resuming, session_meta = _sessions.lookup(skey)
-            session_lock = _session_lock(session_id)
-            got_session_lock = session_lock.acquire(blocking=False)
-        if not got_session_lock:
-            if ack != "hourglass_flowing_sand":
-                _swap_reaction(channel, msg_ts, "eyes", "hourglass_flowing_sand")
-                ack = "hourglass_flowing_sand"
-            log.info(f"session {session_id[:8]}… is mid-turn; message {msg_ts} waits")
-            if not session_lock.acquire(timeout=SESSION_WAIT_MAX_S):
-                _swap_reaction(channel, msg_ts, "hourglass_flowing_sand", "x")
-                _failed_line(channel, thread_ts, msg_ts, turn_msg, "not_started",
-                             ":x: The previous message in this thread is still running after "
-                             "20 minutes, so I did not start this one. Send it again in a bit.",
-                             side=session_key)
-                return
-            # the turn before may have minted or replaced the session
-            session_id, resuming, session_meta = _sessions.lookup(skey)
-        held_session_lock = session_lock
-        if _WITHDRAWN.has(msg_ts):
-            log.info(f"message {msg_ts} was deleted while it waited; not starting it")
+        (sched_lane, history, thread_context, task_block, task_named, skill_named,
+         skill_instructions, session_id, resuming, session_meta, stopped_note, quick_note,
+         run_model, run_effort) = got
+        # The prompt.
+        (needed_modules, scheduling_only, reply_only, scan_rows, scan_hidden, arm, arm_env,
+         arm_fallback, arm_backstop, bounced, remote_turn, pipeline_turn, pipeline_model,
+         hosted_turn_rec, run_model, run_effort, tier_pick, briefing_ids, prompt, full_prompt,
+         fresh_parts, fresh_kind, prompt_cwd, claude_prompt, prompt_rec) = (
+            _turn_prompt(st, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
+                         user_msg=user_msg, user_id=user_id, is_thread_reply=is_thread_reply,
+                         session_key=session_key, turn_tag=turn_tag, sched_lane=sched_lane,
+                         thread_context=thread_context, history=history, task_block=task_block,
+                         task_named=task_named, skill_named=skill_named,
+                         skill_instructions=skill_instructions, session_id=session_id,
+                         resuming=resuming, session_meta=session_meta, stopped_note=stopped_note,
+                         quick_note=quick_note, run_model=run_model, run_effort=run_effort))
+        # The run: the drain flag is read as the model returns.
+        got = _turn_run(st, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts, user_msg=user_msg,
+                        turn_msg=turn_msg, user_id=user_id, is_thread_reply=is_thread_reply,
+                        session_key=session_key, skey=skey, sched_lane=sched_lane,
+                        task_block=task_block, needed_modules=needed_modules,
+                        scheduling_only=scheduling_only, arm=arm, arm_env=arm_env,
+                        arm_fallback=arm_fallback, arm_backstop=arm_backstop,
+                        remote_turn=remote_turn, pipeline_turn=pipeline_turn,
+                        pipeline_model=pipeline_model, hosted_turn_rec=hosted_turn_rec,
+                        run_model=run_model, run_effort=run_effort, session_id=session_id,
+                        resuming=resuming, session_meta=session_meta, prompt=prompt,
+                        full_prompt=full_prompt, fresh_parts=fresh_parts, fresh_kind=fresh_kind,
+                        prompt_cwd=prompt_cwd, claude_prompt=claude_prompt, prompt_rec=prompt_rec,
+                        draining=lambda: _DRAINING)
+        if got is None:
             return
-        if ack == "hourglass_flowing_sand":
-            _swap_reaction(channel, msg_ts, "hourglass_flowing_sand", "eyes")
-            ack = "eyes"
-        # A turn the user stopped left its request in this session's
-        # transcript with no answer: this turn's prompt withdraws it, in the
-        # task block (a fresh prompt) and in the continuation below.
-        stopped_note = _turn_cancel.take_stop_note(_sessions, skey, session_meta)
-        if stopped_note:
-            log.info(f"thread {thread_ts}: the turn withdraws the request the user stopped")
-            task_block = task_block + "\n\n" + stopped_note
-        # What the bot answered in code since this session's last turn
-        # (quick answers): an item it closed, a card it cancelled. The
-        # session never saw those messages.
-        quick_note = _quick.take_note(_sessions, skey, session_meta)
-        if quick_note:
-            task_block = task_block + "\n\n" + quick_note
-        # One token for the whole turn: the prompt names it and the claims
-        # below take it, even if a failed resume mints a new session.
-        stage_tok = _sessions.stage_token(session_id)
-        if resuming and not _sessions.session_exists(session_id):
-            # a room's first message: the session is registered but has
-            # no transcript yet, so it starts with the full prompt
-            resuming = False
-        log.info(f"Session: {'RESUME' if resuming else 'NEW'} "
-                 f"{session_id[:8]}… for thread {thread_ts}")
-        # An adopted session (a room's specialist, a shell conversation)
-        # carries its model and effort from its first turn, before any
-        # transcript exists; a thread's own fresh session runs on the
-        # bot's default.
-        pinned = resuming or bool(session_meta.get("adopted_from"))
-        run_model = (session_meta.get("model") if pinned else "") or MODEL
-        run_effort = (session_meta.get("effort") if pinned else "") or ""
-        if not run_effort and channel != CHANNEL_ID:
-            # a room thread bound before effort was kept on the thread row
-            room = _channel_scope(channel)
-            if room and room.get("session_id") == session_id:
-                run_effort = room.get("effort", "") or ""
-        if sched_lane and not resuming:
-            # The scheduling channel has its own model and effort knobs;
-            # the thread keeps them for its whole life.
-            from preprocessor import ea_config as _ea_config
-            run_model = _ea_config.get_models().get("scheduler") or MODEL
-            run_effort = _ea_config.get_efforts().get("scheduler") or ""
-            try:
-                _sessions.remember(skey, model=run_model, effort=run_effort)
-            except Exception as e:
-                log.warning(f"scheduler model pin failed: {e}")
-        if not resuming:
-            # The conversation index: a new thread is titled by its first
-            # message and remembers which channel it lives in.
-            try:
-                _sessions.remember(skey, channel=channel,
-                                   title=_sessions.title_from_message(user_msg))
-            except Exception as e:
-                log.warning(f"session title failed: {e}")
-
-        # Single-step path: inline static files directly in the prompt so Claude
-        # doesn't burn output tokens on tool calls to read them.
-        # Conditionally load workflow modules based on message content.
-        # The thread so far counts for one module only: a drafting request
-        # in a thread about meeting someone also needs the scheduling guide,
-        # because the reply must carry times.
-        needed_modules = _detect_needed_modules(user_msg, thread_context)
-        if sched_lane:
-            needed_modules.add("scheduling")
-        log.info(f"Conditional modules for message: {needed_modules or '{none}'}")
-
-        # The scheduling prompt: the whole lane in the scheduling channel,
-        # and a pure top-level scheduling ask anywhere else.
-        scheduling_only = sched_lane or (needed_modules == {"scheduling"} and not is_thread_reply)
-
-        # Reply-only fast path: minimal prompt (~8-12K vs ~35-50K)
-        # when the task is a simple email reply with no other modules.
-        _detected_skills = _detect_skills_logic(user_msg, is_thread_reply)
-        reply_only = (
-            _detected_skills == ["reply"]
-            and not needed_modules - {"drafting", "gmail"}
-            and not is_thread_reply
-        )
-
-        user_profile = (_resident_text(EA_DIR / "config" / "user-profile.json")
-                        or "(not found: user-profile.json)")
-        mono_body_file = _body_file_path(msg_ts)
-        tools_block = _tools_block(body_file=mono_body_file, needed_modules=needed_modules)
-
-        # An inbox scan or "anything else?" (the `scan` module): the replies
-        # that wait, read live and built in code (_reply_scan_for), go into
-        # the fresh prompt and the continuation alike; the rows come back
-        # after the turn for the footer. The scheduling channel has no scan.
-        scan_block, scan_rows, scan_hidden = "", [], 0
-        if "scan" in needed_modules and not sched_lane:
-            try:
-                scan_block, scan_rows, scan_hidden = _reply_scan_for(channel)
-                log.info(f"reply scan: {len(scan_rows)} row(s) in the prompt, {scan_hidden} more "
-                         f"counted, {len(scan_block.encode())} bytes")
-            except Exception as e:
-                log.warning(f"reply scan block skipped: {e}")
-
-        # The model A/B (model_arms.py): the topic's arm is drawn here,
-        # before the prompt is built, because the remote arm gets the
-        # scheduling lane's compact prompt (remote_sched_prompt) in place
-        # of the full one. A remote arm runs this same harness on the
-        # on-prem model through the tool gateway (its environment, the
-        # slim system prompt, the configured model) and without the
-        # claude.ai connectors. The live scheduling branch below, when
-        # the scheduling switch is at enforce, takes the turn regardless.
-        arm, arm_env, arm_fallback, arm_backstop, bounced = "claude", None, "", None, False
-        # The remote arm's own turn, kept when Claude redoes the message,
-        # so the scorecard gets one row per arm.
-        remote_turn = None
-        # The pipeline arm's record when it took (or tried) the turn.
-        pipeline_turn, pipeline_model = None, ""
-        hosted_turn_rec = None
-        try:
-            from preprocessor import model_arms as _arms
-            arm = _arms.arm_for(channel, thread_ts, _turn_lane(channel, user_id))
-            if arm == "remote":
-                from preprocessor import tool_gateway as _gw
-                arm_env = _gw.lane_env(variant_name="slim")
-                run_model, run_effort = _arms.remote_model() + "+slim", ""
-                log.info(f"model arm: remote ({run_model}) for thread {thread_ts}")
-            elif arm == "pipeline":
-                pipeline_model = "pipeline/" + _arms.remote_model()
-                log.info(f"model arm: pipeline ({pipeline_model}) for thread {thread_ts}")
-        except Exception as e:
-            log.warning(f"model arm lookup failed, Claude takes the turn: {e}")
-            arm, arm_env = "claude", None
-
-        # The tier (model_tiers.py): a tag on the message, a pin on the
-        # topic, the topic's name or the lane's default picks the model
-        # over the draw; the stakes rule and the Fable budget sit over
-        # that pick. With none of them the turn stays where the knobs
-        # above put it, and the pick only names the tier for the footer.
-        tier_pick = {"tier": _tiers.tier_of_model(run_model, arm), "source": "default",
-                     "explicit": False, "note": ""}
-        try:
-            tier_pick = _tiers.resolve(lane=_turn_lane(channel, user_id), user_msg=user_msg,
-                                       tag=turn_tag, thread_ts=thread_ts, session_meta=session_meta,
-                                       arm=arm)
-            if tier_pick["explicit"] and tier_pick["tier"] == "local" and arm != "remote":
-                from preprocessor import model_arms as _arms
-                from preprocessor import tool_gateway as _gw
-                arm, arm_env = "remote", _gw.lane_env(variant_name="slim")
-                run_model, run_effort = _arms.remote_model() + "+slim", ""
-            elif tier_pick["explicit"] and _routing.is_hosted(tier_pick["tier"]):
-                # A hosted tier: Claude's (opus, fable) runs here; another
-                # hosted model's runs on its own harness below (_HARNESS_TURNS:
-                # Codex, codex_turn.py), and Claude takes the turn on a
-                # harness error. The effort flag is Claude Code's alone.
-                arm, arm_env = _tiers.arm_of(tier_pick["tier"]), None
-                run_model, tier_effort = _tiers.model_for(tier_pick["tier"], default_model=MODEL)
-                run_effort = tier_effort or (run_effort if _routing.is_base(arm) else "")
-            if tier_pick["explicit"]:
-                log.info(f"tier: {tier_pick['tier']} ({tier_pick['source']}"
-                         f"{', ' + tier_pick['note'] if tier_pick['note'] else ''}"
-                         f"{', floor ' + tier_pick['floor'] if tier_pick.get('floor') else ''}) -> {run_model}")
-            if tier_pick.get("floor") and turn_tag == "local":
-                # An `@local` tag the chat floor refuses: the note, then the
-                # turn on the hosted model.
-                FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                              text=":label: " + _tiers.chat_floor_note(_turn_lane(channel, user_id)))
-        except Exception as e:
-            log.warning(f"tier pick failed, the turn stays on {run_model}: {e}")
-
-        # (remote-arm block, Claude-redo block) when the main prompt embeds
-        # what a --bare run cannot discover; None for every other prompt.
-        redo_instructions = None
-        if scheduling_only:
-            log.info("Using the scheduling prompt (prompts/CLAUDE-scheduling.md)")
-            briefing_ids = []
-            sched_named: list = []
-            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
-                                                           hosted=arm != "remote")
-            staged_guide = _read_file_safe(SCRIPT_DIR / "docs" / "ea" / "scheduling.md")
-            try:
-                from preprocessor import preferences as _prefs
-                user_rules = _prefs.render(["scheduling"])
-            except Exception:
-                user_rules = ""
-            sched_core = _read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")
-            prompt = f"""{sched_core}
-
-=== USER PROFILE ===
-{user_profile}
-=== END USER PROFILE ===
-
-{scheduling_context}
-
-STAGED EVENTS (JSON shapes and workflows):
-{staged_guide}
-
-{user_rules}
-
-{tools_block}
-
-{OWNER_TEXT_RULE}
-
-{task_block}"""
-            prompt_kind = "scheduling"
-            size_parts = [("operating_file", sched_core), ("profile", user_profile), *sched_named,
-                          ("guide:scheduling.md", staged_guide), ("user_rules", user_rules),
-                          ("tools", tools_block), *task_named]
-        elif reply_only:
-            log.info("Using SLIM reply prompt (skipping full CLAUDE.md)")
-            briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
-
-            # Load full writing style from briefing for per-contact matching
-            writing_style_block = ""
-            try:
-                briefing_text = _resident_text(EA_DIR / "state" / "briefing-latest.json")
-                if briefing_text is not None:
-                    briefing = json.loads(briefing_text)
-                    ws = briefing.get("writing_style", {})
-                    if ws:
-                        writing_style_block = f"=== WRITING STYLE ===\n{json.dumps(ws, indent=2)}\n=== END WRITING STYLE ==="
-            except Exception:
-                pass
-
-            reply_skill_path = SCRIPT_DIR / "skills" / "reply.md"
-            reply_skill = reply_skill_path.read_text() if reply_skill_path.exists() else ""
-
-            prompt = f"""You are an EA reply assistant. Draft the reply and create the Outlook draft.
-
-{_PS['format_rule_reply']}
-
-=== USER PROFILE ===
-{user_profile}
-=== END USER PROFILE ===
-
-{writing_style_block}
-
-{briefing_extract}
-
-ENTITY ACCURACY RULE: When the user references a specific person, email, or
-event, locate the exact matching item in the obligations data above or via
-ledger search BEFORE acting. If you cannot find a match, tell the user and ask
-for clarification. NEVER guess or fabricate entity names.
-
-Follow these skill instructions:
-
-{reply_skill}
-
-{tools_block}
-
-SAFETY:
-- Create drafts via create-reply. Do NOT call send-draft.
-- The bot auto-posts :lock: Send/Cancel block after you create the draft.
-  DO NOT post the draft body yourself or ask "want any changes?" — the
-  :lock: block IS the approval step. Just create the draft and post
-  ONE short confirmation line.
-- Use reply-all by default. Use --sender-only for polls only.
-- NEVER guess contact names. Use exact names from email headers.
-- Write body to file first, then use --body-file.
-
-{_STYLE_RULES}
-
-PATHS:
-All ea-system scripts live at /home/ea-bot/ea-system/preprocessor/. Every
-Bash call is one script on its absolute path, never ~/.ea/preprocessor/...
-(which does not exist), never `cd` plus a relative name, never two
-commands joined with `;` or `&&`.
-
-If a Bash call comes back "Permission to use Bash has been denied because
-Claude Code is running in don't ask mode":
-- The shape of that one command was wrong. Rewrite it as
-  `python3 /home/ea-bot/ea-system/preprocessor/<script>.py ...` and run
-  it again. The lane's shell is not gone; the other scripts still run.
-- Do NOT tell the user that shell access was denied, invoke
-  permission-diagnosis skills, spawn sub-Agents to audit permissions, or
-  try to edit ~/.claude/settings.json. Those paths are dead ends in this
-  subprocess and waste the turn budget.
-
-EFFICIENCY RULE — TURN BUDGET:
-You have a STRICT budget of 8 tool-call turns.
-If the email cannot be found, tell the user IMMEDIATELY. Do NOT search repeatedly.
-Plan your tool calls before executing.
-
-{_PS['output_only']}
-{OWNER_TEXT_RULE}
-Use ledger.py for obligation tracking (add/update/close/list/search).
-To close a ledger item the user said is done: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py close --id <item_id> --note "reason" --user-said "<their words>". When it only looks done, ledger.py propose --id <item_id> --why "<evidence>" (the user confirms on the card; CLAUDE.md rule 8)
-
-The user's message:
-> {user_msg}"""
-            prompt_kind = "reply"
-            size_parts = [("profile", user_profile), ("writing_style", writing_style_block),
-                          ("briefing", briefing_extract), ("skill:reply.md", reply_skill),
-                          ("tools", tools_block), ("style_rules", _STYLE_RULES), ("message", user_msg)]
-        else:
-            # The run in the deployed tree loads CLAUDE.md and
-            # CLAUDE.local.md itself, so this prompt carries the topic
-            # guides only; a --bare remote-arm run discovers nothing and
-            # gets the core and the overlay here. The Claude redo of a
-            # remote turn runs without --bare and gets the short block.
-            md_named: list = []
-            instructions = _instructions_block(_build_claude_md(
-                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else [], named=md_named))
-            if arm == "remote":
-                redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))
-            sched_named = []
-            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
-                                                           hosted=arm != "remote")
-            briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
-
-            # This prompt always runs with CLAUDE.md (loaded from the tree,
-            # embedded above for a --bare run, or in Codex's context block),
-            # so it does not restate CLAUDE.md's rules on revising a draft
-            # (rule 5a) or closing a ledger row (rules 7 and 8).
-            prompt = f"""You are the EA agent responding to a real-time {_PS['platform']} message.
-
-{_PS['format_rule_main']}
-
-{instructions}
-
-=== USER PROFILE ===
-{user_profile}
-=== END USER PROFILE ===
-
-{briefing_extract}
-
-ENTITY ACCURACY RULE: When the user references a specific person, email, poll,
-or event, locate the exact matching item in the obligations data above or via
-ledger search BEFORE acting. If you cannot find a match, tell the user and ask
-for clarification. NEVER guess or fabricate entity names, poll names, or URLs.
-
-{_STYLE_RULES}
-
-File paths (read ONLY if this specific task requires them — avoid loading files not needed):
-- Obligations ledger: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py (list/get/search/add/update/close)
-- Autonomy tiers: {EA_DIR}/config/autonomy-tiers.json
-- Project store: Bash(python3 {EA_BOT_SCRIPT_DIR}/preprocessor/project_store.py pack --project <id>)
-- VIP senders: {EA_DIR}/config/vip_senders.txt
-- Scheduled sends: {EA_DIR}/state/scheduled-sends.json
-
-When the user attaches files (receipts, images, PDFs):
-- Files are downloaded to {EA_DIR}/uploads/ with the local path in the message.
-- For a .docx, an .xlsx or a PDF: read it with
-  python3 {EA_BOT_SCRIPT_DIR}/preprocessor/doc_text.py <local path>.
-- For receipts: copy to {EA_DIR}/receipts/<trip_name>/ and update the
-  obligations ledger entry (via ledger.py update). Confirm what you saved
-  and the current receipt tally for that trip.
-- For images: you can read/view the local file path directly.
-
-{skill_instructions}
-
-{task_block}
-
-{tools_block}
-
-USAGE QUERY: If the user asks "usage", "quota", or "limits", the bot
-handles it automatically (zero tokens). Do NOT attempt to answer usage
-questions yourself.
-
-{scheduling_context}
-
-EFFICIENCY RULE — TURN BUDGET:
-You have a STRICT budget of 8 tool-call turns for simple tasks (reschedule,
-single draft, single reply, status check).
-If a task is IMPOSSIBLE (e.g., the email has no RSVP mechanism, a link does not
-exist, a person is not found), report this IMMEDIATELY and stop. Do NOT search
-repeatedly or try workarounds — one check, then tell the user.
-Do NOT:
-- Read CLAUDE.md, CLAUDE.local.md or config files: the instructions are already loaded.
-- Read briefing-latest.json — the relevant extract is already above.
-- Search the ledger for general context on a simple task; there, search only for a
-  specific ID. A request to scan the inbox, or to say what else needs attention, is
-  not a simple task: the REPLIES THAT WAIT block, when the prompt has one, lists the
-  rows the reply must account for.
-- Call find-slots, check-slots, or get-availability — those commands do not exist.
-Plan your tool calls before executing.
-For scheduling: ONE call to propose-meeting.
-For a reschedule:
-  1. get-event (if event ID not in briefing)
-  2. Write pending-event-update.json
-  3. Respond — DONE.
-In ANY pending-event*.json you write, include "thread_ts": "{thread_ts}"
-alongside the event fields. It is optional and changes nothing about the
-event; it pins the pointer and the result to THIS conversation. The
-{_PS['confirm_sentence_wrapped']}
-
-To send a draft LATER (a follow-up after someone's trip, a nudge next
-Monday): create the draft as usual, then write
-{EA_DIR}/state/pending-schedule-send.json with
-{{"draft_id": "<id>", "send_after": "YYYY-MM-DDTHH:MM", "description":
-"...", "ledger_id": "<optional>", "thread_ts": "{thread_ts}"}}.
-The bot posts a :lock: Schedule/Cancel block; the click is what queues it.
-Do NOT call graph_actions.py schedule-send or scheduled_sends.py add
-yourself — both are denied, and staging the file is the whole job. A JSON
-array stages several at once. NEVER pick the time yourself: if the user
-did not give one, ask.
-
-{_PS['output_only']}
-{_PS['history_note']}
-{OWNER_TEXT_RULE}
-Just write the response text directly. Never mention sandboxes, tool restrictions, or
-blocked tools in your output — the user does not need to know.
-{_PS['format_rule_closing']}"""
-            prompt_kind = "main"
-            size_parts = [*md_named, ("profile", user_profile), ("briefing", briefing_extract),
-                          ("style_rules", _STYLE_RULES), *skill_named, *task_named,
-                          ("tools", tools_block), *sched_named]
-
-        # The fully-assembled prompt above is the FRESH-session prompt.
-        # For a resumed session, swap in a slim continuation: the session
-        # already carries the operating instructions, briefing extract,
-        # tool history, and any drafts it created — re-sending the
-        # frankenstein prompt would both waste tokens and shadow the
-        # conversational memory that makes resumes worthwhile. The full
-        # prompt is kept in hand as the fallback if the resume fails.
-
-        # What the other conversations on this host are doing, for both
-        # the fresh prompt and the slim continuation below.
-        conv_block = "" if sched_lane else _conversation_index_for(user_msg, session_id, is_new=not resuming)
-        if conv_block:
-            prompt = prompt + "\n\n" + conv_block
-            size_parts.append(("indexes", conv_block))
-        # Side sessions post in this thread too (session_registry.side_key),
-        # and this conversation did not make their drafts: their ids, so a
-        # change the owner asks for here revises the right one.
-        side_drafts = (_side_drafts_note(thread_ts)
-                       if not session_key and _sessions.sides(thread_ts) else "")
-        if side_drafts:
-            prompt = prompt + "\n\n" + side_drafts
-            size_parts.append(("side_drafts", side_drafts))
-        if stage_tok:
-            prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=stage_tok)
-        if not resuming and session_meta.get("rotated_from"):
-            prompt = prompt + "\n\n" + ROOM_ROTATION_NOTE
-        if scan_block:
-            prompt = prompt + "\n\n" + scan_block
-            size_parts.append(("reply_scan", scan_block))
-        full_prompt = prompt
-        fresh_parts, fresh_kind = list(size_parts), prompt_kind
-        # The scheduling prompt and the slim reply prompt carry all their
-        # instructions, so they run outside the deployed tree, where Claude
-        # Code adds no CLAUDE.md or CLAUDE.local.md (session_registry.LANES).
-        # A fresh run takes the directory of this turn's prompt; a resume
-        # takes the one its session began in (session_registry.session_cwd).
-        prompt_lane = "scheduling" if scheduling_only else "reply" if reply_only else ""
-        prompt_cwd = _lane_cwd(prompt_lane) if prompt_lane else None
-        # The Claude redo of a remote turn runs without --bare in the
-        # directory of this turn's prompt (a lane directory for the
-        # scheduling and reply prompts, the deployed tree otherwise), so
-        # discovered_memory decides what its copy of the main prompt
-        # leaves out; the arm's copy carries the core itself.
-        claude_prompt = full_prompt
-        if redo_instructions and redo_instructions[0] != redo_instructions[1]:
-            claude_prompt = full_prompt.replace(redo_instructions[0], redo_instructions[1], 1)
-        # The on-prem arm reads the compact scheduling prompt in place of
-        # the lane's; `full_prompt` above stays the lane prompt, so the
-        # Claude redo after a withheld or failed arm turn runs with the
-        # scheduling skill, not the arm's digest of it.
-        if scheduling_only and arm == "remote":
-            log.info("Using the compact scheduling prompt (prompts/CLAUDE-scheduling-remote.md)")
-            from preprocessor import remote_sched_prompt as _rsp
-            prompt = _rsp.compose(user_profile, user_rules, task_block,
-                                  today=datetime.now().astimezone().strftime("%A, %B %d, %Y"))
-            prompt_kind = "scheduling-compact"
-            size_parts = [("operating_file", _rsp.instructions_text()), *task_named]
-        if resuming:
-            continuation_skills = (
-                f"\nSkill instructions relevant to this message:\n"
-                f"{skill_instructions}\n" if skill_instructions.strip() else ""
-            )
-            # The note sits before the reply, so the reply is what the turn
-            # reads last.
-            stopped_block = f"{stopped_note}\n\n" if stopped_note else ""
-            if quick_note:
-                stopped_block = f"{quick_note}\n\n" + stopped_block
-            prompt = f"""{_PS['continuation_header']}
-
-{stopped_block}The user replied:
-> {user_msg}
-{continuation_skills}
-Reminders:
-- {_PS['output_only_resume']}
-- {OWNER_TEXT_RULE}
-- To revise a draft you created earlier, use update-draft with its id. NEVER create a second draft for the same email. The bot then retires the old Send card and posts a new one for the revised draft, with a pointer in this thread: say in one line what you changed.
-- Do NOT call send-draft. {_PS['confirm_sentence']} For calendar changes, write the pending-event JSON files — the bot posts the :lock: buttons automatically. Include "thread_ts": "{thread_ts}" in them so the pointer and the result land in this thread.
-- To send a draft at a future time, write {EA_DIR}/state/pending-schedule-send.json with "draft_id", "send_after" (ISO), "description" and "thread_ts": "{thread_ts}". The bot posts a :lock: Schedule button. Do NOT call schedule-send yourself.
-- Fresh data beats memory: if calendar/inbox state may have changed since earlier in this conversation, re-check with tools."""
-            size_parts = [("message", user_msg), *skill_named]
-            # Side sessions post in this thread too, and this conversation
-            # has not seen their turns: a question one of them asked is
-            # what the owner may be answering here.
-            if history and not session_key and _sessions.sides(thread_ts):
-                prompt = prompt + "\n\n" + SIDE_HISTORY_NOTE + history
-                size_parts.append(("thread_history", history))
-            if side_drafts:
-                prompt = prompt + "\n\n" + side_drafts
-                size_parts.append(("side_drafts", side_drafts))
-            if stage_tok:
-                prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=stage_tok)
-            if conv_block:
-                prompt = prompt + "\n\n" + conv_block
-                size_parts.append(("indexes", conv_block))
-            if scan_block:
-                prompt = prompt + "\n\n" + scan_block
-                size_parts.append(("reply_scan", scan_block))
-        # The size of what this turn sends, by part (prompt_size.py): the
-        # prompt, and on a fresh run the memory files the harness loads
-        # from the run's directory (none under --bare or in a lane
-        # directory). Names and bytes only; a failure costs the record.
-        prompt_rec = _prompt_size_record(prompt, size_parts, kind=prompt_kind, fresh=not resuming,
-                                         run_dir=prompt_cwd, arm=arm, room=_turn_lane(channel, user_id),
-                                         thread=is_thread_reply)
-
-        # Draft-events journal: snapshot the offset so we can read exactly
-        # the mutations this run performs (replaces stdout regex scanning).
-        from preprocessor import draft_events as _draft_events
-        journal_offset = _draft_events.offset()
-        # Run identity: stamped into the Claude subprocess env, so every
-        # draft record it produces names THIS dispatch and a concurrent
-        # thread cannot claim it. Also registered so the out-of-band
-        # sweepers know a turn is live in this thread.
-        run_id = _new_run_id(proactive=user_id == "proactive-scheduler")
-        run_started = time.time()
-        # A project or session room's turn gets the longer limit; a
-        # project room's turn files the rows it adds under its project
-        # (_room_env).
-        turn_room = _channel_scope(channel) if channel != CHANNEL_ID else None
-        if turn_room:
-            run_timeout = ROOM_TIMEOUT_SECONDS
-        room_project = ""
-        if turn_room and turn_room.get("kind", "project") == "project":
-            room_project = turn_room.get("project") or ""
-        _begin_run_tally()
-        _register_dispatch(run_id, channel, thread_ts, msg_ts=msg_ts, user_msg=user_msg,
-                           user_id=user_id, is_thread_reply=is_thread_reply,
-                           session_key=session_key, room_project=room_project)
-
-        t0 = time.monotonic()
-        # The scheduling channel and the proactive scheduler on the remote
-        # agent (scheduling switch at enforce): the agent answers the turn
-        # itself, with its writes under this run id, so the draft journal
-        # and the event claims below surface its Send and Create buttons
-        # exactly as they would Claude's. None means Claude takes the turn.
-        live_cr = None
-        if scheduling_only and (sched_lane or user_id == "proactive-scheduler"):
-            live_cr = _remote_scheduling_live(
-                run_id=run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
-                user_msg=user_msg, user_id=user_id, task_block=task_block)
-        # The pipeline arm (model_arms, arm "pipeline"): a scheduling turn
-        # in the scheduling channel runs on sched_pipeline behind the
-        # Claude backstop; anything else, a hand-off or a withhold is
-        # Claude's turn, with the arm's own row kept for the scorecard.
-        if live_cr is None and arm == "pipeline":
-            # The arm's own lanes (model_arms) decided the draw, so a pure
-            # scheduling ask in any drawn lane runs on the pipeline.
-            # A turn that is not a scheduling ask is Claude's with no
-            # pipeline row: the pipeline did not run, so the scorecard
-            # has nothing of it to measure.
-            if scheduling_only:
-                live_cr, pipeline_turn = _pipeline_scheduling_live(
-                    run_id=run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
-                    user_msg=user_msg, user_id=user_id, task_block=task_block)
-                if live_cr is None:
-                    arm_fallback = pipeline_turn["fallback"]
-                    remote_turn = {"cr": ClaudeResult(output="", returncode=0, num_turns=pipeline_turn["steps"]),
-                                   "elapsed_s": pipeline_turn["seconds"], "model": pipeline_model,
-                                   "backstop": pipeline_turn.get("backstop"), "withdrawn": pipeline_turn.get("withdrawn", 0),
-                                   "arm": "pipeline"}
-                    log.warning(f"model arm: pipeline turn {arm_fallback}; Claude takes the turn on {run_model}")
-            else:
-                log.info(f"model arm: pipeline drawn, not a scheduling ask; Claude takes the turn on {run_model}")
-            arm, arm_env = "claude", None
-        if live_cr is None:
-            _LIVE_RUNS.begin(run_id)
-            set_turn_control(True)
-        # Heartbeat: every 3 minutes, what the turn is doing so far (the
-        # tool calls as phrases), in one message edited in place; "Still
-        # working" only before the first tool call. It covers the Codex
-        # arm below and the Claude run. A long turn is not cut while it
-        # works: past CANCEL_HINT_S the line says how to stop it.
-        progress = _turn_progress.Progress()
-        heartbeat_stop = threading.Event()
-        def _heartbeat():
-            ref = None
-            while not heartbeat_stop.wait(180):
-                text = progress.summary() or (
-                    f":hourglass_flowing_sand: Still working... ({progress.minutes()}m)")
-                if time.monotonic() - progress.started >= CANCEL_HINT_S:
-                    text += (" Tap Cancel under your request to stop."
-                             if turn_control_open and _turn_control_web is FRONTEND
-                             else " Say `cancel` to stop.")
-                try:
-                    if ref is not None and FRONTEND.update(ref, text):
-                        continue
-                    ref = FRONTEND.post(channel=channel, thread_ts=thread_ts, text=text)
-                except Exception:
-                    ref = None
-        hb_thread = threading.Thread(target=_heartbeat, daemon=True)
-        hb_thread.start()
-
-        # A hosted arm on a harness of its own (_HARNESS_TURNS; the Codex
-        # arm, model_arms arm "codex": `use codex`, `@codex`, the switch):
-        # the prompt this turn built runs on Codex as the resident
-        # (codex_turn.run_turn, live), on a Codex thread kept per chat
-        # thread. Codex's answer takes the turn, and the drafts and staged
-        # events it made are surfaced by run id as after a Claude turn. A
-        # harness error or an empty answer hands the turn to Claude.
-        hosted_harness = _routing.harness_of(arm)
-        harness_turn = _HARNESS_TURNS.get(hosted_harness)
-        if live_cr is None and harness_turn is not None:
-            # Codex gets what a Claude run in this turn's directory loads
-            # by itself (codex_turn.context_block): the deployed tree, or
-            # the lane directory of the scheduling and slim reply prompts.
-            live_cr, hosted_turn_rec = harness_turn(
-                prompt=prompt, fresh_prompt=full_prompt, run_id=run_id, thread_ts=thread_ts,
-                lane=_turn_lane(channel, user_id), progress=progress,
-                claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR), user_text=user_msg)
-            if _LIVE_RUNS.cancelled(run_id):
-                raise _TurnCancelled()
-            if live_cr is None:
-                harness_error = str((hosted_turn_rec or {}).get("harness_error") or "no answer")
-                arm_fallback = (f"{arm}:" + harness_error)[:160]
-                provider = _routing.for_model(arm)
-                hosted_notice = _hosted_fallback_notice(harness_error, provider.name if provider else arm) + "\n\n"
-                log.warning(f"model arm: {arm_fallback}; Claude takes the turn on {MODEL}")
-                run_model, run_effort = MODEL, ""
-            arm, arm_env = "claude", None
-        use_mcp = _needs_mcp(user_msg, needed_modules, is_thread_reply)
-        if resuming and session_meta.get("use_mcp"):
-            # A session that started with MCP tools keeps them: mid-
-            # conversation tool vanishing makes the model flail.
-            use_mcp = True
-        # A remote arm has no claude.ai login, so no connectors; a turn the
-        # live scheduling agent answered is Claude's for the records.
-        if live_cr is not None:
-            arm, arm_env = "claude", None
-        if arm == "remote":
-            use_mcp = False
-        allowed_tools = _build_allowed_tools(use_mcp)
-        log.info(f"MCP servers: {'enabled' if use_mcp else 'SKIPPED'}")
-
-        def _claude_args_for(p: str, session_flags: list[str]) -> list[str]:
-            # An adopted session may carry the model and effort it was
-            # held in (a Fable shell conversation stays Fable in Slack, a
-            # room runs its specialist at the pinned effort); otherwise the
-            # bot's own model at the CLI's default effort.
-            args = [
-                "-p", p,
-                *_model_flags(run_model, run_effort),
-                "--output-format", "json",
-                "--allowedTools", allowed_tools,
-            ] + session_flags + arm_args
-            if _DISALLOWED_TOOLS:
-                args += ["--disallowedTools", _DISALLOWED_TOOLS]
-            if not use_mcp:
-                # No MCP server and no claude.ai connector. The flag takes
-                # no value; _sudo_claude_cmd adds the connector switch.
-                # With MCP on, every connector of the shared account loads,
-                # and the lane's dontAsk mode (claude_cli.apply) leaves only
-                # the read tools _MCP_TOOLS names reachable.
-                args += ["--strict-mcp-config"]
-            if "--bare" not in args:
-                # The Claude Code plugins that enabled agent plugins declare
-                # (docs/plugins.md, claude_plugin); the remote arm's bare
-                # harness takes none.
-                args = _claude_cli.plugin_dir_flags() + args
-            return args
-
-        # What the work record keeps of the turn beside its stream (a
-        # Replies row's or a Home note's item comes from item_work.about).
-        turn_record = {"lane": "chat", "room": _turn_lane(channel, user_id), "side": bool(session_key),
-                       "channel": channel, "thread": thread_ts, "prompt_size": prompt_rec}
-        turn_record.update(_TURN_ITEMS.pop(str(msg_ts), None) or {})   # a hand-off's, a desk ask's items
-        run_kw = {"extra_env": arm_env, "record": turn_record,
-                  "result_chars": BACKSTOP_RESULT_CHARS if arm == "remote" else 300}
-        # The arm's harness is bare: the three tools its prompt names and
-        # nothing else, no CLAUDE.md or memory discovery, no hooks (the
-        # lanes define none). Measured on the first live turn: the same
-        # prompt arrived inside 117k characters of tool schemas and
-        # operating instructions written for Claude; bare, it is 4k.
-        arm_args = list(REMOTE_ARM_ARGS) if arm == "remote" else []
-        full_timeout = run_timeout
-        if arm == "remote":
-            run_timeout = min(run_timeout, REMOTE_ARM_TIMEOUT_S)
-        if live_cr is not None:
-            cr = live_cr
-        elif resuming:
-            cr = _run_claude_streaming(
-                _claude_args_for(prompt, ["--resume", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
-                cwd=_sessions.session_cwd(session_id), progress=progress)
-            if cr.cancelled or _LIVE_RUNS.cancelled(run_id):
-                raise _TurnCancelled()
-            # A timeout (rc -1) is not a failed resume: the session holds the
-            # turn so far, and the thread's next message resumes it there.
-            if cr.returncode != -1 and (cr.returncode != 0 or not cr.output):
-                # Resume failed (session file gone / corrupt). Invalidate,
-                # mint a fresh session, and re-run with the FULL prompt —
-                # which still includes the fetched thread history, so no
-                # context is lost beyond the model's internal memory.
-                log.warning(
-                    f"Session resume failed (rc={cr.returncode}, "
-                    f"output={'empty' if not cr.output else 'present'}, "
-                    f"stderr tail: {(cr.stderr or '')[-300:]!r}) — "
-                    f"falling back to fresh session")
-                _sessions.invalidate(skey)
-                session_id, resuming, session_meta = _sessions.lookup(skey)
-                prompt = full_prompt
-                prompt_rec = _prompt_size_record(prompt, fresh_parts, kind=fresh_kind, fresh=True,
-                                                 run_dir=prompt_cwd, arm=arm, room=_turn_lane(channel, user_id),
-                                                 thread=is_thread_reply)
-                cr = _run_claude_streaming(
-                    _claude_args_for(prompt, ["--session-id", session_id]),
-                    timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
-                    cwd=prompt_cwd, progress=progress)
-        else:
-            cr = _run_claude_streaming(
-                _claude_args_for(prompt, ["--session-id", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
-                cwd=prompt_cwd, progress=progress)
-        heartbeat_stop.set()
-        elapsed = time.monotonic() - t0
-
-        def _rerun_on_claude(reason: str, withdrawn: int = 0) -> "ClaudeResult":
-            """The remote arm's turn did not stand (it failed, or the
-            backstop withheld it): Claude takes the same message in a
-            fresh session with the full prompt, as after a failed resume.
-            The run id stays, so the drafts Claude makes get their cards.
-            The arm's own result, clock and model are kept for its row of
-            the scorecard; `withdrawn` is the count of its drafts deleted."""
-            nonlocal arm, arm_env, arm_fallback, run_model, run_effort, remote_turn
-            nonlocal session_id, resuming, session_meta, elapsed, run_kw, run_timeout, arm_args
-            arm_fallback = reason
-            remote_turn = {"cr": cr, "elapsed_s": elapsed, "model": run_model,
-                           "backstop": arm_backstop, "withdrawn": int(withdrawn)}
-            arm, arm_env, arm_args = "claude", None, []
-            run_kw = {"extra_env": None, "result_chars": 300, "record": turn_record}
-            run_timeout = full_timeout
-            from preprocessor import ea_config as _ea_config
-            run_model = (_ea_config.get_models().get("scheduler") or MODEL) if sched_lane else MODEL
-            run_effort = (_ea_config.get_efforts().get("scheduler") or "") if sched_lane else ""
-            log.warning(f"model arm: remote turn {reason}; Claude takes the turn on {run_model}")
-            _sessions.invalidate(skey)
-            session_id, resuming, session_meta = _sessions.lookup(skey)
-            r = _run_claude_streaming(
-                _claude_args_for(claude_prompt, ["--session-id", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, cwd=prompt_cwd, progress=progress,
-                record=turn_record)
-            elapsed = time.monotonic() - t0
-            return r
-
-        if cr.cancelled:
-            raise _TurnCancelled()
-        if live_cr is None and arm == "remote" and (
-                cr.timed_out or cr.returncode != 0 or not (cr.output or "").strip()
-                or _raw_tool_markup(cr.output)):
-            cr = _rerun_on_claude("timeout" if cr.timed_out else "error" if cr.returncode != 0
-                                  else "empty" if not (cr.output or "").strip() else "markup")
-        elif live_cr is None and arm == "remote" and (
-                scheduling_only or "scheduling" in needed_modules
-                or _used_scheduling_tools(cr.tool_calls)):
-            # Every scheduling write the on-prem arm makes goes through the
-            # Claude backstop before a button is posted: a withheld turn's
-            # drafts are deleted, its staged events dropped, and Claude
-            # takes the turn. A review that fails withholds too.
-            try:
-                arm_backstop, staged = _backstop_remote_turn(
-                    cr, run_id=run_id, journal_offset=journal_offset, run_started=run_started,
-                    thread_ts=thread_ts, channel=channel, user_msg=user_msg, task_block=task_block,
-                    stage_token=stage_tok)
-            except Exception as e:
-                log.warning(f"remote backstop failed, withholding the turn: {e}")
-                arm_backstop, staged = {"verdict": "withhold", "note": "the review failed; fail closed",
-                                        "issues": [{"kind": "other", "detail": f"review failed: {e}"[:200]}]}, []
-            if arm_backstop is not None and arm_backstop.get("verdict") != "ok":
-                gone = _withdraw_remote_turn(run_id, journal_offset)
-                back, retired = _settle_withheld_revisions(
-                    _restore_remote_revisions(run_id, journal_offset), "remote backstop")
-                reasons = ([str(i.get("detail") or "").strip() for i in arm_backstop.get("issues") or []]
-                           or [str(arm_backstop.get("note") or "").strip()])
-                reasons = [r for r in reasons if r]
-                log.warning(f"remote backstop withheld the turn ({'; '.join(reasons)}); drafts withdrawn {gone}, "
-                            f"put back {back}, cards retired {retired}")
-                # Each reason whole, on its own line: the user reads these.
-                FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                              text=":shield: The on-prem draft was withheld. Redoing it on Claude."
-                                   + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
-                cr = _rerun_on_claude("backstop", withdrawn=len(gone))
-            elif staged:
-                # The staged events the review passed get their buttons
-                # now; the claim below finds nothing more.
-                _post_claimed_actions(channel, thread_ts, staged, "mono")
-
-        if cr.cancelled or _LIVE_RUNS.cancelled(run_id):
-            raise _TurnCancelled()
-        if cr.timed_out:
-            raise subprocess.TimeoutExpired(["claude"], STALL_SECONDS if cr.stalled else run_timeout)
-        if cr.returncode == -1:
-            raise RuntimeError(cr.output or "claude did not start")
-
-        # Session bookkeeping: the thread's next reply resumes this
-        # conversation; remember MCP availability for flag consistency.
-        # A turn the remote agent answered has no Claude session to keep.
-        if live_cr is None:
-            try:
-                _sessions.mark_used(skey)
-                _sessions.remember(skey, use_mcp=use_mcp)
-                _sessions.prune()  # registry hygiene: drop entries idle > 14d
-            except Exception as e:
-                log.warning(f"session registry update failed: {e}")
-
-        response = cr.output
-        if not response and _DRAINING and cr.returncode in (143, -15):
-            # A restart's SIGTERM reached the subprocess (systemd signals
-            # the whole cgroup, so the drain cannot shield it). The run
-            # stays in the inflight file and the next instance re-dispatches
-            # the same message; its session holds the work done so far.
-            # No warning in the thread: the request is not lost.
-            log.warning(f"restart cut this run short (rc={cr.returncode}, elapsed={elapsed:.0f}s); "
-                        f"left in the inflight file for the next instance")
-            keep_inflight = True
-            _swap_reaction(channel, msg_ts, "eyes", "hourglass_flowing_sand")
-            return
-        if not response:
-            # Anomalous: Claude exited with nothing. Don't claim "Done" —
-            # the request was NOT handled. Surface that clearly so the
-            # user re-prompts rather than assuming the action landed.
-            log.warning(
-                f"Claude returned empty output (rc={cr.returncode}, "
-                f"elapsed={elapsed:.2f}s, turns={cr.num_turns}); "
-                f"stderr (last 500 chars): {(cr.stderr or '')[-500:]!r}"
-            )
-            response = (
-                ":warning: Claude returned no output — request not handled. "
-                "Please re-send your message, ideally as a new top-level "
-                "message rather than a thread reply if you were replying in "
-                "a thread. (See slack-bot.log for stderr.)"
-            )
-            _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
-                          side=session_key)
-            failed_ref = True
-
-        # Verify before you assert (project rooms; a claim that a thing
-        # cannot be done, everywhere): a reply that states a
-        # status the turn never read, or says something does not exist,
-        # goes back once with the sentences to verify, on the harness that
-        # answered (preprocessor/reply_check_pass.py: Claude resumes its
-        # session, Codex gets a new thread). The first pass's staged cards
-        # are held out of the pass's reach and posted at the claim below.
-        try:
-            from preprocessor import ea_config as _ea_config
-            from preprocessor import reply_check as _rc
-            from preprocessor import reply_check_pass as _rcp
-            room_scope = (_channel_scope(channel) if channel != CHANNEL_ID else None) or {}
-            # A project room gets every kind; any other chat turn the
-            # inability kind alone ("I have no tool to ...").
-            scope_kind = room_scope.get("kind", "") or "main"
-            # A hosted harness answered only when its own turn ran
-            # (hosted_turn_rec): a turn the local scheduling agent or the
-            # pipeline answered is the local model's, whatever `arm` reads.
-            check_harness = _rc.harness_of(
-                claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")
-            if (cr.returncode == 0 and cr.output
-                    and _rc.applies(scope_kind, harness=check_harness,
-                                    enabled=_ea_config.is_room_reply_check_enabled())):
-                def _resume_check(text: str):
-                    return _run_claude_streaming(
-                        _claude_args_for(text, ["--resume", session_id]), timeout=_rc.SECOND_PASS_TIMEOUT_S,
-                        label="mono-check", run_id=run_id, **run_kw, cwd=_sessions.session_cwd(session_id))
-                done = _rcp.examine(
-                    harness=check_harness, reply=response, tool_calls=cr.tool_calls, room=room_scope.get("name", ""),
-                    thread_ts=thread_ts, model=run_model, effort=run_effort, turn_s=elapsed,
-                    session=session_id if live_cr is None else str((hosted_turn_rec or {}).get("thread_id") or ""),
-                    turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
-                    turn_usage=None if live_cr is None else (hosted_turn_rec or {}).get("usage") or {},
-                    runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id,
-                                           env=_room_env(run_id),
-                                           on_process=lambda proc: _LIVE_RUNS.register(run_id, proc)),
-                    code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
-                    hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
-                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id),
-                    kinds=_rc.kinds_for(scope_kind))
-                check_held = done["held"]
-                if done["bounced"]:
-                    bounced = True
-                    elapsed += done["second_s"]
-                    response = _rcp.merge(cr, done)
-                if done["record"] is not None:
-                    _reply_check_log(done["record"])
-        except Exception as e:
-            log.warning(f"reply check skipped: {e}")
-        finally:
-            _LIVE_RUNS.unregister(run_id)
-        was_cancelled = _LIVE_RUNS.finish(run_id)
-        set_turn_control(False)
-        if was_cancelled:
-            raise _TurnCancelled()
-
-        # A scan turn: each row of the REPLIES THAT WAIT block that the
-        # reply neither named nor acted on gets a line under it, built here
-        # (reply_scan.footer), so no reply owed goes unsaid.
-        if scan_rows and cr.returncode == 0 and (cr.output or "").strip():
-            try:
-                from preprocessor import reply_scan as _rs
-                missing = _rs.unanswered(scan_rows, response, cr.tool_calls,
-                                         owner=_reply_scan_owner())
-                scan_note = _rs.footer(missing, hidden=scan_hidden)
-                if scan_note:
-                    response = response.rstrip() + "\n\n" + scan_note
-                log.info(f"reply scan: the reply covers {len(scan_rows) - len(missing)} of "
-                         f"{len(scan_rows)} row(s)"
-                         + (f"; the footer names {[r['id'] for r in missing]}" if missing else ""))
-            except Exception as e:
-                log.warning(f"reply scan footer skipped: {e}")
-
-        # A privacy rule or a tier change the turn staged: applied here, as
-        # the owner, only on the owner's own words (owner_staged.py).
-        try:
-            staged_note = _owner_staged.after_turn(msg_ts, run_id)
-            if staged_note:
-                response = response.rstrip() + "\n\n" + staged_note
-        except Exception as e:
-            log.warning(f"owner-staged changes not applied: {e}")
-
-        # Deterministic diction backstop (see style_guard.py)
-        try:
-            from preprocessor.style_guard import strip_em_dashes as _strip_em
-            response, n_fixed = _strip_em(response)
-            if n_fixed:
-                log.info(f"style_guard: removed {n_fixed} em-dash(es) "
-                         f"from response")
-        except Exception:
-            pass
-        # What the reply said, for the check that a button it names was posted.
-        said_before_scrub = response
-        response = _scrub_turn_reply(channel, response)
-
-        # Append usage footer. A reply the on-prem model wrote (the live
-        # scheduling agent or the pipeline) is the local tier's, though
-        # `arm` reads claude by then for the records.
-        tier_name = "local" if live_cr is not None else _tiers.tier_of_model(run_model, arm)
-        if live_cr is not None and hosted_turn_rec is not None:
-            tier_name = _tiers.tier_of_model(run_model)
-        footer_backstop = (pipeline_turn or {}).get("backstop") if live_cr is not None else arm_backstop
-        # The footer shows the plan of the harness the tier ran on (Codex's
-        # for a Codex turn); the local model has none, so its time alone.
-        usage_footer = _record_invocation(
-            run_model, elapsed, cr.stderr, cost_usd=cr.cost_usd, usage=cr.usage,
-            label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
-            provider=_routing.harness_of(tier_name))
-        _note_answer(msg_ts, response)
-        response = hosted_notice + response + usage_footer
-        _tiers.note_turn(tier=tier_name, source=tier_pick.get("source", ""), lane=_turn_lane(channel, user_id),
-                         model=run_model, channel=channel, thread_ts=thread_ts,
-                         note=tier_pick.get("note", ""), elapsed_s=elapsed)
-
-        # Log to dispatch instrumentation
-        try:
-            from preprocessor.dispatch_log import log_claude as _log_claude
-            from preprocessor.prompt_logic import _extract_entities
-            _log_claude(
-                msg=user_msg,
-                path="claude_single",
-                tool_calls=[{"name": t[0], "elapsed": round(t[1], 1),
-                             "args_summary": t[2] if len(t) > 2 else ""}
-                            for t in cr.tool_calls],
-                briefing_ids=briefing_ids,
-                entities=sorted(_extract_entities(user_msg)),
-                duration_ms=int(elapsed * 1000),
-                cost_usd=cr.cost_usd,
-                num_turns=cr.num_turns,
-                produced_draft=bool(
-                    re.search(r"create-(?:draft|reply)", " ".join(t[2] for t in cr.tool_calls if len(t) > 2))
-                ),
-                produced_event=any(
-                    _staged_exists(f, stage_tok) for f in
-                    ("pending-event.json", "pending-event-update.json", "pending-event-delete.json")),
-                produced_ledger_op=bool(
-                    re.search(r"ledger\.py\s+(?:add|update|close)", " ".join(t[2] for t in cr.tool_calls if len(t) > 2))
-                ),
-                # The harness that answered: the local model's own prompt
-                # is not this one, so its turns report apart.
-                prompt_size=(dict(prompt_rec, harness=_routing.harness_of(tier_name) or "local")
-                             if prompt_rec else None),
-            )
-        except Exception as e:
-            log.debug(f"Dispatch log (claude) failed: {e}")
-
-        _ghost_note_turn(run_id=run_id, channel=channel, thread_ts=thread_ts, user_id=user_id,
-                         user_msg=user_msg, response=response, cr=cr,
-                         model=run_model)
-        # The model A/B's record of this turn, for a topic that has an arm.
-        # A remote turn Claude redid gets two rows: the arm's own (its
-        # result, clock, tools, the backstop's verdict, the drafts
-        # withdrawn) and Claude's redo, marked as such.
-        if live_cr is None or pipeline_turn is not None:
-            try:
-                from preprocessor import model_arms as _arms
-                if live_cr is not None and pipeline_turn is not None:
-                    # The pipeline answered: one row, its own.
-                    _arms.note_turn(
-                        run_id=run_id, channel=channel, thread_ts=thread_ts,
-                        lane=_turn_lane(channel, user_id), arm="pipeline", model=pipeline_model,
-                        rc=0, elapsed_s=pipeline_turn["seconds"], num_turns=pipeline_turn["steps"],
-                        cost_usd=None, tools=pipeline_turn["steps"],
-                        drafts=_run_draft_bodies(journal_offset, run_id), events_staged=0,
-                        fallback="", backstop=pipeline_turn.get("backstop"), bounced=False,
-                        error="; ".join(pipeline_turn.get("problems") or []))
-                elif _arms.arm_of(channel, thread_ts):
-                    lane_name = _turn_lane(channel, user_id)
-                    claude_elapsed = elapsed
-                    if remote_turn is not None:
-                        rcr = remote_turn["cr"]
-                        claude_elapsed = max(0.0, elapsed - float(remote_turn["elapsed_s"] or 0))
-                        _arms.note_turn(
-                            run_id=run_id, channel=channel, thread_ts=thread_ts,
-                            lane=lane_name, arm=remote_turn.get("arm", "remote"), model=remote_turn["model"],
-                            rc=rcr.returncode, elapsed_s=remote_turn["elapsed_s"],
-                            num_turns=rcr.num_turns, cost_usd=None, tools=len(rcr.tool_calls),
-                            drafts={}, events_staged=0, fallback=arm_fallback,
-                            backstop=remote_turn["backstop"], withdrawn=remote_turn["withdrawn"],
-                            error="timed out" if rcr.timed_out else "")
-                    _arms.note_turn(
-                        run_id=run_id, channel=channel, thread_ts=thread_ts,
-                        lane=lane_name, arm=arm, model=run_model,
-                        rc=cr.returncode, elapsed_s=claude_elapsed, num_turns=cr.num_turns,
-                        cost_usd=(cr.cost_usd if _routing.is_base(arm) else None),
-                        tools=len(cr.tool_calls), drafts=_run_draft_bodies(journal_offset, run_id),
-                        events_staged=sum(1 for _t, f in STAGED_ACTION_FILES
-                                          if _staged_exists(f, stage_tok)),
-                        fallback="" if remote_turn is not None else arm_fallback,
-                        backstop=None if remote_turn is not None else arm_backstop,
-                        bounced=bounced, redo=arm_fallback if remote_turn is not None else "")
-            except Exception as e:
-                log.warning(f"model arm note failed: {e}")
-
-        # Opik trace (best-effort, never blocks)
-        try:
-            from preprocessor.opik_trace import trace_slack as _trace_slack
-            _trace_slack(
-                msg=user_msg, is_thread=is_thread_reply,
-                skills=_detect_skills_logic(user_msg, is_thread_reply),
-                modules=needed_modules,
-                complexity="session-resume" if resuming else "session-new",
-                use_mcp=use_mcp,
-                dispatch_path="claude_single",
-                output=response[:500] if response else "",
-                duration_s=elapsed,
-                model=MODEL,
-            )
-        except Exception:
-            pass  # never block on tracing
-
-        # Build the scheduler-trace footer if ≥1 scheduling/calendar tool
-        # fired. Footer is appended to the LAST chunk; if that would push
-        # the chunk past the message limit, post the trace as a separate message.
-        scheduler_trace = _format_scheduler_trace(cr.tool_calls)
-
-        # Post the response, splitting at paragraph boundaries past the message limit
-        chunks = _smart_chunk(response, FRONTEND.limits.message_chars)
-        if scheduler_trace:
-            candidate = (chunks[-1].rstrip() + "\n\n" + scheduler_trace)
-            if len(candidate) <= FRONTEND.limits.message_chars:
-                chunks[-1] = candidate
-            else:
-                chunks.append(scheduler_trace)
-        for i, chunk in enumerate(chunks):
-            posted_ref = FRONTEND.post(
-                channel=channel,
-                thread_ts=thread_ts,
-                text=chunk,
-            )
-            log.info(f"Posted chunk {i+1}/{len(chunks)} to Slack thread {thread_ts}")
-        if failed_ref and chunks:
-            # The turn wrote nothing: its line carries the Try again button.
-            _retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])
-
-        hosted_failed = live_cr is not None and bool((hosted_turn_rec or {}).get("harness_error"))
-        _swap_reaction(channel, msg_ts, "eyes", "warning" if hosted_failed else "white_check_mark")
-
-        # Per-exchange scheduler dump for postmortems (no-op when no
-        # scheduling tool fired). Captures full args + stdout + stderr +
-        # elapsed for every tool call so a wrong reply can be reproduced
-        # without log archeology.
-        try:
-            _write_scheduler_dump(
-                msg_ts=msg_ts,
-                user_msg=user_msg,
-                thread_ts=thread_ts,
-                needed_modules=needed_modules,
-                prompt_mode=(
-                    "scheduling-only-slim" if scheduling_only
-                    else "reply-only-slim" if reply_only
-                    else "mono"
-                ),
-                cr=cr,
-                claude_text=response,
-                scheduler_trace=scheduler_trace,
-                draft_id=None,  # populated by draft detection below; the
-                                # dump is best-effort and pre-detection.
-                # Every scheduling round leaves one, the proactive ones too.
-                always=sched_lane or user_id == "proactive-scheduler",
-            )
-        except Exception as e:
-            log.warning(f"scheduler dump failed (non-fatal): {e}")
-
-        # Draft detection via the draft-events journal: graph_actions.py
-        # records every create/update/delete mutation to
-        # ~/.ea/state/draft-events.jsonl, and we read the records appended
-        # during THIS run. No stdout regex, so no false positive from a
-        # message id quoted in prose, and a created-then-deleted draft (a
-        # rewrite flow) nets out structurally.
-        try:
-            run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id, "mono",
-                                             tool_calls=cr.tool_calls) or []
-        except Exception as e:
-            log.warning(f"Draft detection failed: {e}")
-
-        # Gmail drafts the journal cannot see: one made through the claude.ai
-        # MCP passes through no CLI. Its id was read from the tool result as
-        # the run streamed; the reply text is the second source; and when the
-        # run called a Gmail draft tool and neither gave an id, the account's
-        # drafts newer than the run are the last. Ids the registry already
-        # holds (the journal path above, or an earlier turn) are skipped.
-        try:
-            _post_unjournalled_gmail_drafts(
-                channel, thread_ts,
-                list(cr.gmail_draft_ids) + _draft_events.gmail_ids_in(cr.output + cr.stderr),
-                called_gmail_tool=_called_gmail_draft_tool(cr.tool_calls),
-                run_started=run_started, label="mono")
-        except Exception as e:
-            log.warning(f"Gmail draft detection failed: {e}")
-
-        # Event action detection: claim the pending event files THIS run
-        # staged (see the staged-action claim protocol), after the ones the
-        # reply check held through its second pass.
-        try:
-            held, check_held = check_held, []
-            _post_claimed_actions(
-                channel, thread_ts,
-                held + _claim_event_actions(newer_than=run_started, token=stage_tok),
-                "mono")
-        except Exception as e:
-            log.warning(f"Event action detection failed: {e}")
-
-        # A project this turn created gets its room, and the thread its link.
-        try:
-            _open_rooms_for_new_projects(channel, thread_ts, run_started, "mono")
-        except Exception as e:
-            log.warning(f"new-project rooms failed: {e}")
-
-        # A file the reply names by full path goes on the thread; a file
-        # for the Claude app only from a hand-off ask's turn.
-        try:
-            _attach_reply_files(
-                channel, thread_ts, response,
-                [str((t[4] or {}).get("command", "")) for t in cr.tool_calls
-                 if len(t) > 4 and isinstance(t[4], dict)],
-                "mono", handoff=asked if asked.get("handoff") else None, run_id=run_id)
-        except Exception as e:
-            log.warning(f"reply files failed: {e}")
-
-        # The reply and the blocks come from different processes; if the
-        # reply names a button this turn never posted, say so in the thread.
-        try:
-            _warn_if_button_promised(channel, thread_ts, said_before_scrub, "mono")
-        except Exception as e:
-            log.warning(f"promise check failed: {e}")
-
-        # Experimental remote-LLM shadow (docs/remote-llm.md): the same
-        # scheduling turn runs again off to the side on the remote model,
-        # which records what it would have done and posts nothing. A
-        # message the remote arm already took (and Claude redid) is not
-        # run a third time: the arm's row is that measure.
-        if live_cr is None and _routing.is_base(arm) and remote_turn is None and (
-                scheduling_only or "scheduling" in needed_modules
-                or _used_scheduling_tools(cr.tool_calls)):
-            _remote_llm_shadow_scheduling(
-                run_id=run_id, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts,
-                user_msg=user_msg, user_id=user_id, task_block=task_block,
-                mixed=bool(needed_modules - {"scheduling", "drafting", "gmail"}),
-                cr=cr, elapsed=elapsed, response=response)
-        # The Codex ghost arm (docs/codex-harness.md): a turn Claude answered
-        # is replayed on Codex off to the side while a window is open.
-        if live_cr is None and _routing.is_base(arm) and remote_turn is None:
-            _codex_ghost_turn(
-                run_id=run_id, channel=channel, thread_ts=thread_ts, user_id=user_id,
-                user_msg=user_msg, task_block=task_block, cr=cr, elapsed=elapsed,
-                response=response, model=run_model, prompt=prompt, fresh_prompt=full_prompt,
-                claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR))
-
-        turn_end = "error" if hosted_failed else "done"
+        (cr, response, elapsed, live_cr, use_mcp, run_kw, hosted_harness, _claude_args_for, arm,
+         arm_backstop, arm_fallback, remote_turn, pipeline_turn, hosted_turn_rec, run_model,
+         run_effort, session_id, resuming, prompt, prompt_rec) = got
+        # After the run.
+        _turn_after(st, channel=channel, thread_ts=thread_ts, msg_ts=msg_ts, user_msg=user_msg,
+                    user_id=user_id, is_thread_reply=is_thread_reply, asked=asked,
+                    sched_lane=sched_lane, needed_modules=needed_modules,
+                    scheduling_only=scheduling_only, reply_only=reply_only,
+                    task_block=task_block, scan_rows=scan_rows, scan_hidden=scan_hidden,
+                    briefing_ids=briefing_ids, tier_pick=tier_pick, arm=arm,
+                    arm_backstop=arm_backstop, arm_fallback=arm_fallback, bounced=bounced,
+                    remote_turn=remote_turn, pipeline_turn=pipeline_turn,
+                    pipeline_model=pipeline_model, hosted_harness=hosted_harness,
+                    hosted_turn_rec=hosted_turn_rec, live_cr=live_cr, cr=cr, response=response,
+                    elapsed=elapsed, run_model=run_model, run_effort=run_effort, run_kw=run_kw,
+                    use_mcp=use_mcp, session_id=session_id, resuming=resuming, prompt=prompt,
+                    full_prompt=full_prompt, prompt_cwd=prompt_cwd, prompt_rec=prompt_rec,
+                    _claude_args_for=_claude_args_for)
     except _TurnCancelled:
         # The user stopped this turn: no reply. What it staged before the
         # stop gets its cards, so the user can cancel those too.
-        turn_end = "stopped"
+        st.turn_end = "stopped"
         if _turn_control_web is not None:
             try:
                 _turn_control_web.mark_turn_cancelled(channel, msg_ts)
             except Exception:
-                log.warning("could not mark turn %s as cancelled", run_id, exc_info=True)
-        set_turn_control(False)
+                log.warning("could not mark turn %s as cancelled", st.run_id, exc_info=True)
+        st.set_turn_control(False)
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        if run_id and journal_offset is not None:
+        if st.run_id and st.journal_offset is not None:
             try:
-                run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id,
+                st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,
                                                  "mono-stopped") or []
             except Exception as e:
                 log.warning(f"Draft detection after a stop failed: {e}")
             try:
                 _post_claimed_actions(channel, thread_ts,
-                                      _claim_event_actions(newer_than=run_started,
-                                                           token=stage_tok),
+                                      _claim_event_actions(newer_than=st.run_started,
+                                                           token=st.stage_tok),
                                       "mono-stopped")
             except Exception as e:
                 log.warning(f"Event action detection after a stop failed: {e}")
     except subprocess.TimeoutExpired as e:
         # The stall clock (quiet for STALL_SECONDS) or the turn's ceiling.
-        stalled = e.timeout is not None and e.timeout < run_timeout
-        turn_end = "timeout"
-        log.error(f"Claude {'stalled' if stalled else 'timed out'} after {int(e.timeout or run_timeout)}s "
+        stalled = e.timeout is not None and e.timeout < st.run_timeout
+        st.turn_end = "timeout"
+        log.error(f"Claude {'stalled' if stalled else 'timed out'} after {int(e.timeout or st.run_timeout)}s "
                   f"for message: {user_msg[:120]!r}")
         _swap_reaction(channel, msg_ts, "eyes", "x")
         # The work done before the cut stands: its drafts get their Send
         # blocks and its staged events their buttons, as after a full run.
-        if run_id and journal_offset is not None:
+        if st.run_id and st.journal_offset is not None:
             try:
-                run_drafts = _surface_run_drafts(channel, thread_ts, journal_offset, run_id,
+                st.run_drafts = _surface_run_drafts(channel, thread_ts, st.journal_offset, st.run_id,
                                                  "mono-timeout") or []
-            except Exception as e:
-                log.warning(f"Draft detection after timeout failed: {e}")
+            except Exception as err:
+                log.warning(f"Draft detection after timeout failed: {err}")
             try:
                 _post_claimed_actions(channel, thread_ts,
-                                      _claim_event_actions(newer_than=run_started,
-                                                           token=stage_tok),
+                                      _claim_event_actions(newer_than=st.run_started,
+                                                           token=st.stage_tok),
                                       "mono-timeout")
-            except Exception as e:
-                log.warning(f"Event action detection after timeout failed: {e}")
+            except Exception as err:
+                log.warning(f"Event action detection after timeout failed: {err}")
         FRONTEND.post(
             channel=channel,
             thread_ts=thread_ts,
-            text=hosted_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
+            text=st.hosted_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
                    "before the reply. " if stalled else
-                   f"Stopped at the {run_timeout // 60} minute limit, before the reply. ")
+                   f"Stopped at the {st.run_timeout // 60} minute limit, before the reply. ")
                   + "The work done so far is kept, and any drafts it made have their Send "
                   "cards. Reply `continue` to pick up where it stopped."),
         )
     except Exception:
-        turn_end = "error"
+        st.turn_end = "error"
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", hosted_notice + TURN_FAILED_LINE,
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", st.hosted_notice + TURN_FAILED_LINE,
                      side=session_key)
     finally:
-        if heartbeat_stop is not None:
-            heartbeat_stop.set()
-        if run_id:
-            _LIVE_RUNS.forget(run_id)
-            set_turn_control(False)
-        if check_held:
+        if st.heartbeat_stop is not None:
+            st.heartbeat_stop.set()
+        if st.run_id:
+            _LIVE_RUNS.forget(st.run_id)
+            st.set_turn_control(False)
+        if st.check_held:
             try:
-                _post_claimed_actions(channel, thread_ts, check_held, "mono-held")
+                _post_claimed_actions(channel, thread_ts, st.check_held, "mono-held")
             except Exception as e:
                 log.warning(f"held staged cards not posted: {e}")
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
         with _active_lock:
             _active_threads.discard(msg_ts)
-        if run_id and not keep_inflight:
-            _unregister_dispatch(run_id)
-        if held_session_lock is not None:
-            held_session_lock.release()
-        if run_id:
+        if st.run_id and not st.keep_inflight:
+            _unregister_dispatch(st.run_id)
+        if st.held_session_lock is not None:
+            st.held_session_lock.release()
+        if st.run_id:
             # What the turn closed on the owner's word closes now if his
             # messages here hold the words (_settle_turn_claims).
-            _check_turn_claims(run_id, channel, thread_ts or msg_ts)
-        if turn_end:
+            _check_turn_claims(st.run_id, channel, thread_ts or msg_ts)
+        if st.turn_end:
             try:
-                _reply_turn_ended(msg_ts, turn_end, run_drafts)
+                _reply_turn_ended(msg_ts, st.turn_end, st.run_drafts)
             except Exception as e:
                 log.warning(f"Replies turn {msg_ts}: its outcome was not shown: {e}")
             try:
-                _handoff_turn_ended(msg_ts, run_drafts)
+                _handoff_turn_ended(msg_ts, st.run_drafts)
             except Exception as e:
                 log.warning(f"hand-off turn {msg_ts}: its draft was not recorded: {e}")
             try:
-                _note_turn_ended(msg_ts, turn_end, run_drafts)
+                _note_turn_ended(msg_ts, st.turn_end, st.run_drafts)
             except Exception as e:
                 log.warning(f"Home note turn {msg_ts}: its outcome was not recorded: {e}")
             try:
                 from preprocessor import commute_order as _co
-                _co.turn_ended(msg_ts, turn_end, run_drafts)
+                _co.turn_ended(msg_ts, st.turn_end, st.run_drafts)
             except Exception as e:
                 log.warning(f"commute turn {msg_ts}: its outcome was not recorded: {e}")
 
@@ -3300,12 +1995,10 @@ def on_message(msg: "_chat.InboundMessage"):
     is_thread_reply = msg.is_reply
     thread_ts = msg.thread_key if is_thread_reply else (msg.thread_key or ts)
 
-    # A pasted Google sign-in address carries a one-time code: the log
-    # names it and keeps the code out (google_signin.find_redirect).
-    shown = ("[a Google sign-in address]"
-             if re.search(r"https?://(?:localhost|127\.0\.0\.1)\S*[?&](?:code|state)=",
-                          user_msg, re.I)
-             else user_msg[:80])
+    # A pasted sign-in address (Google's or Outlook's, with or without its
+    # scheme) carries a one-time code: the log keeps the address out. The
+    # same addresses the sign-ins read, HTML entities included.
+    shown = _signin_addresses.redact(user_msg)[:80]
     log.info(
         f"Message from {user_id} ({'thread' if is_thread_reply else 'new'}): "
         f"{shown}"
@@ -3730,25 +2423,13 @@ if __name__ == "__main__":
         # and is NEVER touched.
         try:
             import subprocess as _sp
-            for line in _sp.run(["pgrep", "-af", "claude"],
-                                capture_output=True, text=True
-                                ).stdout.splitlines():
-                pid, _, cmd = line.partition(" ")
-                if ("--session-id" in cmd and "ea-chat-bot" not in cmd
-                        and "--resume" not in cmd):
-                    ppid = ""
-                    try:
-                        with open(f"/proc/{pid}/status") as f:
-                            for ln in f:
-                                if ln.startswith("PPid:"):
-                                    ppid = ln.split()[1]
-                                    break
-                    except OSError:
-                        continue
-                    if ppid == "1":
-                        log.warning(f"reaping orphaned dispatch claude {pid}")
-                        _sp.run(["sudo", "-n", "-u", "ea-bot",
-                                 "kill", pid], capture_output=True)
+            from preprocessor import orphan_reap as _orphan_reap
+            for pid in _orphan_reap.orphaned_dispatch_pids(
+                    _sp.run(_orphan_reap.LIST_COMMAND, capture_output=True,
+                            text=True).stdout):
+                log.warning(f"reaping orphaned dispatch claude {pid}")
+                _sp.run(["sudo", "-n", "-u", "ea-bot", "kill", pid],
+                        capture_output=True)
         except Exception as e:
             log.warning(f"orphan dispatch reap failed: {e}")
         # What the previous instance was working on, or parked while it

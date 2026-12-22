@@ -43,10 +43,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Debian python3; the host tools name /usr/bin/python3 (the doctor's
 # ea-bot probes, run-plugin.sh, the sudoers render line), so the image
 # gives that path to the same interpreter rather than a second one
-# without the pinned packages.
+# without the pinned packages. libatomic1 is what the Playwright driver's
+# own node needs (1.65 and later).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        ca-certificates curl git jq less poppler-utils procps rsync sudo tmux tzdata \
+        ca-certificates curl git jq less libatomic1 poppler-utils procps rsync sudo tmux tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/local/bin/python3 /usr/bin/python3
 
@@ -146,7 +147,7 @@ RUN set -eu; \
 
 # The code: /opt/ea-system for the owner's jobs and services, and the
 # deployed copy in ea-bot's home, where the chat lanes run Claude. Both
-# belong to the owner and no one else can write them (docs/SECURITY.md,
+# belong to the owner and no one else can write them (docs/security-model.md,
 # owner trust rules); the deployed copy is readable by group ea. The
 # install overlay (CLAUDE.local.md) is not in the image: the entrypoint
 # renders it from the config and installs it in the deployed copy at start.

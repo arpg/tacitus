@@ -108,6 +108,8 @@ def test_the_tooltip_shows_under_a_mouse_and_the_keyboard(app):
     from playwright.sync_api import expect
     page, stub, errors = app(status=summary(SIGN_IN, SLOW))
     tip = page.locator("#light-nav-tip")
+    first_drawn(page)  # the light is drawn and the stream's reads are in: no redraw lands between a step and its check
+    expect(page.locator("#light-nav")).to_be_visible()
     expect(tip).to_be_hidden()
     page.hover("#light-nav")
     expect(tip).to_be_visible()
@@ -116,10 +118,16 @@ def test_the_tooltip_shows_under_a_mouse_and_the_keyboard(app):
     expect(tip).to_contain_text("Mail sign-in needs you")
     page.mouse.move(900, 600)
     expect(tip).to_be_hidden()
-    page.focus("#light-nav")
-    page.keyboard.press("Shift+Tab")
-    page.keyboard.press("Tab")
-    expect(tip).to_be_visible()
+
+    def tabbed_in():
+        """Focus by the keyboard: a Tab onto the button shows the tip (a focus by script alone is not
+        focus-visible). The key press is asked again until the tip shows, since where Shift+Tab goes
+        depends on what the page has drawn by then."""
+        page.focus("#light-nav")
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Tab")
+        return tip.is_visible()
+    wait_for(tabbed_in, msg="the tip shows when the keyboard focuses the light")
     assert not errors, errors
 
 

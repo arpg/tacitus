@@ -248,9 +248,11 @@ import re
 import secrets
 import select
 import socket
+import socketserver
 import sqlite3
 import stat
 import struct
+import sys
 import threading
 import time
 import unicodedata
@@ -269,7 +271,8 @@ from typing import Any
 from . import files as _files
 from . import find as _find
 from . import names as _names
-from . import relay_crypto, web_bundle, web_push, web_push_policy
+from . import owner_text as _owner_text
+from . import relay_crypto, tailnet_source, web_bundle, web_push, web_push_policy
 from .base import (
     AlreadyArchived,
     ChatError,
@@ -314,6 +317,26 @@ SCHED_ID, SCHED_NAME = "sched", "Scheduling"
 STORE_FILE = "webchat.sqlite"
 FILES_DIR = "webchat-files"
 PAIR_FILE = "webchat-pair.token"
+# The Unix socket tailscale serve may reach the chat on (Linux), beside the
+# store in the owner-private directory (docs/security-model.md, Web chat).
+UNIX_SOCKET_FILE = "webchat-serve.sock"
+# The HTTPS port docs/SETUP.md publishes the chat on with tailscale serve.
+WEB_SERVE_PORT = 8444
+# The client address a request on the Unix socket carries in the handler.
+UNIX_PEER = ("unix", 0)
+# The web block's tailscale_header_tcp: the header over loopback TCP.
+TCP_HEADER_MODES = ("auto", "on", "off")
+# Seconds a reading of whether the assistant's account can use tailscaled's
+# local API is kept.
+BLOCKED_TTL_S = 10.0
+# An install that ran the header over TCP before the release table and the
+# local API proof keeps it on its earlier checks this long from its first
+# start on this code (the store's meta TCP_GRACE_KEY), then the rules hold.
+TCP_GRACE_S = 7 * 86400
+TCP_GRACE_KEY = "tcp_header_grace_from"
+TCP_GRACE_NOTICE_KEY = "tcp_header_grace_noticed"
+# The must-read notice the light shows for that grace (status_light).
+TCP_GRACE_NOTICE = "signin-grace"
 # The primary ids of the owner's web messages (shadow mode), which the
 # primary holds as the bot's: the history copy and chat_read take them as
 # the owner's from this list, never from the text.
@@ -883,10 +906,12 @@ PROC_NET = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))
 # without /proc, where the header can never be trusted.
 HEADER_OFF_HINT = ("the Tailscale sign-in header is trusted on Linux only (it needs /proc); "
                    "on this host pair this browser once with the pairing token")
-TAILSCALED_SOCKETS = ("/run/tailscale/tailscaled.sock", "/var/run/tailscale/tailscaled.sock",
-                      "/var/snap/tailscale/common/socket/tailscaled.sock")
+TAILSCALED_SOCKETS = tailnet_source.DAEMON_SOCKETS
 # Seconds between two lookups of tailscaled's uid after a mismatch.
 TAILSCALED_RECHECK_S = 5.0
+# Each reason the login header was refused after the peer check, logged
+# once per process.
+_HEADER_REFUSALS_LOGGED: set[str] = set()
 _TCP_TIME_WAIT, _TCP_LISTEN = "06", "0A"
 _ts_lock = threading.Lock()
 _ts_cache: dict[str, Any] = {"uid": None, "at": 0.0}
@@ -945,11 +970,27 @@ def peer_uid(peer: tuple, local: tuple) -> int | None:
     return uids.pop() if len(uids) == 1 else None
 
 
+def _proc_euid(pid: int | str) -> int | None:
+    """The effective uid the kernel gives for a process; None when its
+    /proc entry cannot be read."""
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("Uid:"):
+                return int(line.split()[2])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def _lookup_tailscaled_uid() -> int | None:
-    """tailscaled's uid: the effective uid of the `tailscaled` processes in
-    /proc, else the owner of its control socket. When the processes run as
-    several users, the socket's owner decides among them."""
-    procs: set[int] = set()
+    """0 while the Tailscale daemon runs as root: the main pid systemd
+    records for its unit (tailnet_source.daemon_main_pids), else, with no
+    such unit, a process named tailscaled whose effective uid the kernel
+    gives as 0. None otherwise: a process of another account named like the
+    daemon never counts."""
+    pids = tailnet_source.daemon_main_pids(refresh=True)
+    if pids:
+        return 0 if any(_proc_euid(p) == 0 for p in pids) else None
     try:
         entries = [e for e in os.listdir("/proc") if e.isdigit()]
     except OSError:
@@ -958,25 +999,10 @@ def _lookup_tailscaled_uid() -> int | None:
         try:
             if Path(f"/proc/{pid}/comm").read_text().strip() != "tailscaled":
                 continue
-            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-                if line.startswith("Uid:"):
-                    procs.add(int(line.split()[2]))
-                    break
-        except (OSError, ValueError, IndexError):
-            continue
-    sock = None
-    for path in TAILSCALED_SOCKETS:
-        try:
-            st = os.lstat(path)
         except OSError:
             continue
-        if stat.S_ISSOCK(st.st_mode):
-            sock = st.st_uid
-            break
-    if len(procs) == 1:
-        return procs.pop()
-    if sock is not None and (not procs or sock in procs):
-        return sock
+        if _proc_euid(pid) == 0:
+            return 0
     return None
 
 
@@ -994,6 +1020,129 @@ def tailscaled_uid(refresh: bool = False) -> int | None:
         _ts_cache["uid"] = _lookup_tailscaled_uid()
         _ts_cache["at"] = now
         return _ts_cache["uid"]
+
+
+def connection_up(conn: socket.socket) -> bool:
+    """True while this server's end of a connection is still connected:
+    the kernel then holds the address pair for it, so the client socket a
+    peer lookup just found is this connection's. A client that resets its
+    connection frees the pair for another socket, and its server end then
+    answers getpeername with an error."""
+    try:
+        conn.getpeername()
+    except OSError:
+        return False
+    return True
+
+
+def peer_is_tailscaled(peer: tuple, local: tuple) -> bool:
+    """True when the client end of a loopback TCP connection belongs to
+    tailscaled's uid (Linux): only then is the identity header the
+    proxy's. A mismatch looks tailscaled up again (rate-limited)."""
+    uid = peer_uid(peer, local)
+    if uid is None:
+        return False
+    if uid == tailscaled_uid():
+        return True
+    return uid == tailscaled_uid(refresh=True)
+
+
+# What a review page says to do when the header does not count.
+REVIEW_PAIR = "open the page from another device of your tailnet once one of the two steps is done"
+
+
+def default_header_refusal(resident_user: str = "", grace_until: float | None = None,
+                           pair: str = REVIEW_PAIR) -> Callable[..., str]:
+    """tailnet_source.refusal for a server behind tailscale serve that has
+    no settings of its own (loopback TCP only): the daemon read now, and
+    whether `resident_user` can use tailscaled's local API; while the web
+    chat's TCP grace runs (`grace_until`), as during the chat's."""
+    def judge(forwarded: list[str], transport: str = "tcp") -> str:
+        facts = tailnet_source.node_facts()
+        grace = grace_until is not None and time.time() < grace_until
+        blocked = transport == "tcp" and (grace or bool(tailnet_source.resident_blocked(resident_user)))
+        return tailnet_source.refusal(forwarded, facts, transport=transport, blocked=blocked,
+                                      pair=pair)
+    return judge
+
+
+def grace_until_of(store_path: str | Path) -> float | None:
+    """When the web chat's TCP grace ends, from its store's meta (read-only;
+    it takes no write lock); None for none or no store."""
+    path = Path(store_path)
+    if not path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(str(path))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key=?", (TCP_GRACE_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return float(row[0]) + TCP_GRACE_S if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
+def login_refusal(conn: Any, client_address: Any, headers: Any, login: str, *,
+                  peer_check: Callable[[tuple, tuple], bool] | None = None,
+                  header_refusal: Callable[..., str] | None = None) -> tuple[bool, str] | None:
+    """Whether the Tailscale login header on one request counts, for every
+    server behind tailscale serve (the web chat, the review pages): None
+    when the request names no such login (nothing to judge); (True, "")
+    when it counts; else (False, the hint, "" for none).
+
+    The connection must be the daemon's, still up after the lookup: on the
+    Unix socket (client_address UNIX_PEER) a root Tailscale daemon process
+    named by the kernel (tailnet_source.unix_peer, is_daemon); on loopback
+    TCP a client socket of tailscaled's uid (`peer_check`, by default
+    peer_is_tailscaled). Then `header_refusal(forwarded, transport=...)`
+    (by default default_header_refusal()) judges the request itself."""
+    got = headers.get("Tailscale-User-Login") or ""
+    if not login or not got or not hmac.compare_digest(got.encode("utf-8"), login.encode("utf-8")):
+        return None
+    judge = header_refusal or default_header_refusal()
+    forwarded = headers.get_all("X-Forwarded-For") or []
+    if client_address == UNIX_PEER:
+        cred = tailnet_source.unix_peer(conn)
+        if cred is None or not tailnet_source.is_daemon(cred[0], cred[1]) \
+                or not connection_up(conn):
+            return False, ""
+        why = judge(forwarded, transport="unix")
+        return not why, why
+    if not client_address or client_address[0] not in LOOPBACK:
+        return False, ""
+    try:
+        local = conn.getsockname()
+    except OSError:
+        local = None
+    # The up check follows the lookup: a client that resets its connection
+    # after its request frees the address pair, and a tailscaled socket that
+    # took the pair before the lookup would answer for it.
+    if local is not None and (peer_check or peer_is_tailscaled)(client_address, local) \
+            and connection_up(conn):
+        why = judge(forwarded, transport="tcp")
+        return not why, why
+    # The owner's own login on a host with no /proc: the peer check cannot
+    # run, so the header is never trusted here; the 401 says what to do.
+    return False, ("" if any(p.exists() for p in PROC_NET) else HEADER_OFF_HINT)
+
+
+def serve_login_refusal(handler: Any, login: str, *, resident_user: str = "",
+                        grace_until: float | None = None) -> tuple[bool, str]:
+    """login_refusal's verdict for a request handler of another server
+    behind tailscale serve (draft_review.py, voice_eval.py): (True, "")
+    only when the header counts as it would for the web chat over TCP,
+    with the chat's grace; else (False, the hint, "" for none)."""
+    verdict = login_refusal(handler.connection, handler.client_address, handler.headers, login,
+                            header_refusal=default_header_refusal(resident_user, grace_until))
+    return verdict if verdict is not None else (False, "")
+
+
+def serve_login_ok(handler: Any, login: str, *, resident_user: str = "",
+                   grace_until: float | None = None) -> bool:
+    """serve_login_refusal's yes or no."""
+    return serve_login_refusal(handler, login, resident_user=resident_user,
+                               grace_until=grace_until)[0]
 
 
 # the owner checks on the store and the pairing token
@@ -1167,6 +1316,12 @@ class WebStore:
             os.chmod(self.path, 0o600)
         with self._lock:
             self._conn.executescript(SCHEMA)
+            if fresh:
+                # A store made by this code is a new install's: no TCP grace
+                # (WebFrontend._mark_tcp_grace), whoever opened it first.
+                with self._conn:
+                    self._conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)",
+                                       (TCP_GRACE_KEY, "none"))
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(messages)")}
             if "history" not in cols:
                 # A store from before the history copy: its rows are live ones.
@@ -1334,6 +1489,10 @@ class WebStore:
         return out
 
     # reads
+
+    def any_message(self) -> bool:
+        """True when the store holds a message: an install that has run."""
+        return self._one("SELECT 1 AS x FROM messages LIMIT 1") is not None
 
     def _one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
         with self._lock:
@@ -1552,12 +1711,23 @@ class WebStore:
         return None
 
     def thread(self, channel: str, key: str, limit: int = 1000, *,
-               history: bool = False) -> list[dict]:
+               history: bool = False, newest: bool = False) -> list[dict]:
         """The thread's messages, oldest first: its first message, then the
         replies. With `history` each also says whether it is a history row
-        (copied from the primary's past, without its reactions)."""
-        rows = self._all("SELECT * FROM messages WHERE channel=? AND thread_key=? "
-                         "ORDER BY seq LIMIT ?", (channel, key, int(limit)))
+        (copied from the primary's past, without its reactions). With
+        `newest` a thread longer than `limit` gives its first message and
+        the newest `limit - 1`."""
+        if newest:
+            rows = self._all("SELECT * FROM (SELECT * FROM messages WHERE channel=? "
+                             "AND thread_key=? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
+                             (channel, key, max(int(limit) - 1, 1)))
+            first = self._all("SELECT * FROM messages WHERE channel=? AND thread_key=? "
+                              "ORDER BY seq LIMIT 1", (channel, key))
+            if first and rows and first[0]["seq"] != rows[0]["seq"]:
+                rows = first + rows
+        else:
+            rows = self._all("SELECT * FROM messages WHERE channel=? AND thread_key=? "
+                             "ORDER BY seq LIMIT ?", (channel, key, int(limit)))
         out = [self._msg_json(r) if i == 0 else self._msg_json(r, 0)
                for i, r in enumerate(rows)]
         if history:
@@ -2639,7 +2809,11 @@ class WebStore:
                 kind: str, text: str, card: dict | None, file: dict | None, at: float,
                 event: str | None, history: bool) -> dict:
         """add_message's insert, inside the caller's transaction; it links a
-        card or a pointer to a card to its conversation (_link)."""
+        card or a pointer to a card to its conversation (_link). The owner's
+        words go in as the host keeps them (owner_text.keep), from this
+        first write on."""
+        if author == OWNER:
+            text = _owner_text.keep(text or "")
         cur = self._conn.execute(
             "INSERT INTO messages(channel, id, thread_key, author, kind, text, card, file, "
             "reactions, posted_at, updated_at, history) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -2695,7 +2869,8 @@ class WebStore:
         """Change a message's fields (text, kind, card, file, reactions) and
         append `event`; None when there is no such message. A message the
         owner removed keeps no text, card or file: a change to those is
-        dropped."""
+        dropped. A new text of the owner's is kept as the host keeps it
+        (owner_text.keep)."""
         bad = set(fields) - {"text", "kind", "card", "file", "reactions"}
         if bad:
             raise ValueError(f"not a message field: {sorted(bad)}")
@@ -2709,6 +2884,8 @@ class WebStore:
                       if row["deleted_at"] is None or k not in ("text", "card", "file")}
             if not change:
                 return self._msg_json(row)
+            if "text" in change and row["author"] == OWNER:
+                change["text"] = _owner_text.keep(change["text"] or "")
             sets, args = ["updated_at=?"], [time.time()]
             for key, val in change.items():
                 if key in ("card", "file", "reactions"):
@@ -2756,7 +2933,9 @@ class WebStore:
         """The owner's new text for a message: the text it replaces joins the
         row's edit history (`edits`, a JSON list of {"text", "at"}) and
         updated_at rises, with an `update` event. The same text writes
-        nothing."""
+        nothing. The new text is kept as the host keeps it (owner_text.keep)."""
+        text = _owner_text.keep(text or "")
+
         def change(row: sqlite3.Row) -> dict | None:
             if (row["text"] or "") == text:
                 return None
@@ -3425,8 +3604,16 @@ class WebFrontend(ChatFrontend):
     def __init__(self, cfg: dict | None = None, *, store_path: str | Path,
                  webui_dir: str | Path | None = None, writer_only: bool = False,
                  trusted_config: bool = False,
-                 untrusted_roots: tuple[str | Path, ...] = ()) -> None:
+                 untrusted_roots: tuple[str | Path, ...] = (),
+                 resident_user: str = "") -> None:
         super().__init__()
+        # The assistant's account: over loopback TCP the login header counts
+        # on more daemon releases once this account provably cannot use
+        # tailscaled's local API (tailnet_source.resident_blocked).
+        self.resident_user = str(resident_user or "")
+        self._blocked_seen: tuple[float, bool] = (0.0, False)
+        self._unix_server: _UnixServer | None = None
+        self._unix_thread: threading.Thread | None = None
         # A command-line sender's copy: start() opens the store and serves
         # nothing; the bot's tail thread hands its events to the streams.
         self.writer_only = bool(writer_only)
@@ -3452,6 +3639,23 @@ class WebFrontend(ChatFrontend):
         self.trust_tailscale_header = trust is not False and str(trust).strip().lower() not in (
             "false", "0", "no", "off", "")
         self.store_path = Path(store_path)
+        # The Unix socket tailscale serve may reach the chat on: Linux only,
+        # beside the store unless the block names another path; "" turns it
+        # off (tailnet_source, docs/security-model.md, Web chat).
+        sock = cfg.get("unix_socket")
+        if not (sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")):
+            self.unix_path = ""
+        elif sock is None:
+            self.unix_path = str(self.store_path.parent / UNIX_SOCKET_FILE)
+        else:
+            self.unix_path = str(sock or "").strip()
+        # The header over loopback TCP: "auto" stops taking it once tailscale
+        # serve reaches the chat on its Unix socket; "on" keeps it (the
+        # owner's opt-in); "off" never takes it.
+        tcp = cfg.get("tailscale_header_tcp", "auto")
+        tcp = str(tcp).strip().lower() if not isinstance(tcp, bool) else ("on" if tcp else "off")
+        self.tcp_header = {"true": "on", "yes": "on", "1": "on", "false": "off", "no": "off",
+                           "0": "off"}.get(tcp, tcp if tcp in TCP_HEADER_MODES else "auto")
         self.pair_token_file = Path(cfg.get("pair_token_file")
                                     or self.store_path.parent / PAIR_FILE)
         self.webui_dir = Path(webui_dir) if webui_dir else WEBUI_DIR
@@ -3780,17 +3984,20 @@ class WebFrontend(ChatFrontend):
     def from_config(cls, cfg: dict | None, *, store_path: str | Path | None = None,
                     webui_dir: str | Path | None = None,
                     writer_only: bool = False, trusted_config: bool = False,
-                    untrusted_roots: tuple[str | Path, ...] = ()) -> WebFrontend:
+                    untrusted_roots: tuple[str | Path, ...] = (),
+                    resident_user: str = "") -> WebFrontend:
         """Build one from the chat block's `web` section. The store is
         `store_path`, else the block's `store_path`; ChatError with
         neither. `writer_only` is a command-line sender's copy;
-        `trusted_config` and `untrusted_roots` are start()'s checks."""
+        `trusted_config` and `untrusted_roots` are start()'s checks;
+        `resident_user` is the assistant's account."""
         cfg = dict(cfg or {})
         path = store_path or cfg.get("store_path")
         if not path:
             raise ChatError("web chat: no store path")
         return cls(cfg, store_path=path, webui_dir=webui_dir, writer_only=writer_only,
-                   trusted_config=trusted_config, untrusted_roots=untrusted_roots)
+                   trusted_config=trusted_config, untrusted_roots=untrusted_roots,
+                   resident_user=resident_user)
 
     def enable_thread_state(self, *, ledger: _ts.Ledger | None = None,
                             model: _ts.Model | None = None, **kw: Any) -> _ts.ThreadStates:
@@ -3938,6 +4145,9 @@ class WebFrontend(ChatFrontend):
                 self._ensure_own_channels()
             self._mute_defaults()
             self.store.color_rooms()
+            # Before the first request: a phone of an install in its grace
+            # must not meet a 401 while the mark is not written yet.
+            self._mark_tcp_grace()
             cls = _Server6 if ":" in self.bind else _Server
             srv = cls((self.bind, self.port), _Handler, max_per_peer=self.peer_connections)
             srv.frontend = self
@@ -3955,6 +4165,11 @@ class WebFrontend(ChatFrontend):
                 self.push.prune()
                 self.push.start()
             log.info("web chat serving on %s:%d%s/", self.bind, self.port, self.base_path)
+            self._start_unix()
+            if self.tailscale_login and self.trust_tailscale_header:
+                tailnet_source.publish_posture(self.signin_posture, owner=self.store)
+                threading.Thread(target=self._grace_notice, name="webchat-grace",
+                                 daemon=True).start()
             log.info("web chat search reads %s", "the FTS5 index" if self.store.search_mode == "fts5"
                      else "each message (no FTS5 in this SQLite)")
             self._start_relay()
@@ -4134,7 +4349,7 @@ class WebFrontend(ChatFrontend):
         if not self.trusted_config:
             return ("the chat block does not come from the owner-private chat.json, so its "
                     "bind, public_url, login and token file may not be the owner's; the web "
-                    "chat serves only that block (docs/SECURITY.md, Web chat)")
+                    "chat serves only that block (docs/security-model.md, Web chat)")
         return None
 
     def _place_refusal(self) -> str | None:
@@ -4368,8 +4583,16 @@ class WebFrontend(ChatFrontend):
         self._stop.set()
         with self._life_lock:
             srv, self._server = self._server, None
+            usrv, self._unix_server = self._unix_server, None
             tail, self._tail = self._tail, None
             relay, self.relay = self.relay, None
+        if tailnet_source._POSTURE and self._store is not None \
+                and tailnet_source._POSTURE[0][1] is self._store:
+            tailnet_source.publish_posture(None)
+        if usrv is not None:
+            usrv.shutdown()
+            usrv.server_close()
+            self._remove_own_socket()
         if relay is not None:
             relay.stop()
         if self.thread_states is not None:
@@ -4386,6 +4609,144 @@ class WebFrontend(ChatFrontend):
             srv.server_close()
         if tail is not None and tail is not threading.current_thread():
             tail.join(timeout=5)
+
+    def _own_socket(self) -> bool:
+        """True when unix_path is a socket this process's user owns (a stale
+        one of this chat's); False when nothing is there; OSError for
+        anything else, which is never removed."""
+        try:
+            st = os.lstat(self.unix_path)
+        except FileNotFoundError:
+            return False
+        if stat.S_ISSOCK(st.st_mode) and st.st_uid == os.geteuid():
+            return True
+        raise OSError(f"{self.unix_path} is there and is not this chat's socket")
+
+    def _remove_own_socket(self) -> None:
+        try:
+            if self.unix_path and self._own_socket():
+                os.unlink(self.unix_path)
+        except OSError:
+            pass
+
+    def _start_unix(self) -> None:
+        """Serve the same app on unix_path, mode 0600 in the private
+        directory, for tailscale serve's `unix:` target. A failure is
+        logged and the TCP listener serves alone."""
+        if not self.unix_path:
+            return
+        parent = Path(self.unix_path).parent
+        root = _inside(parent, self.untrusted_roots)
+        why = (f"{parent} is inside {root}, which another user controls" if root is not None
+               else private_problem(parent, "dir"))
+        if why:
+            log.warning("web chat: no Unix socket for tailscale serve at %s: %s", self.unix_path, why)
+            return
+        try:
+            if self._own_socket():
+                os.unlink(self.unix_path)
+            usrv = _UnixServer(self.unix_path, _Handler)
+            os.chmod(self.unix_path, 0o600)
+        except OSError as e:
+            log.warning("web chat: no Unix socket for tailscale serve at %s: %s", self.unix_path, e)
+            return
+        usrv.frontend = self
+        self._unix_server = usrv
+        self._unix_thread = threading.Thread(target=usrv.serve_forever,
+                                             kwargs={"poll_interval": self.poll_s},
+                                             name="webchat-unix", daemon=True)
+        self._unix_thread.start()
+        log.info("web chat serving on unix:%s for tailscale serve", self.unix_path)
+
+    def serve_line(self) -> str:
+        """The command that points tailscale serve at the chat's Unix
+        socket, on public_url's port and the base path."""
+        port = WEB_SERVE_PORT
+        try:
+            port = urllib.parse.urlsplit(self.public_url).port or port
+        except ValueError:
+            pass
+        return (f"sudo tailscale serve --bg --https={port} --set-path {self.base_path or '/'} "
+                f"unix:{self.unix_path}")
+
+    def _mark_tcp_grace(self) -> None:
+        """On the first start on this code, record when the TCP grace began:
+        now for an install that has run (its store, made before this code,
+        holds messages) and takes the header; "none" for any other. A store
+        this code made carries "none" from its creation (WebStore), so a
+        command-line sender or a refused start that made it first leaves no
+        grace."""
+        try:
+            if self.store._meta_get(TCP_GRACE_KEY) is None:
+                old = bool(self.tailscale_login) and self.trust_tailscale_header \
+                    and self.store.any_message()
+                self.store._meta_set(TCP_GRACE_KEY, str(time.time()) if old else "none")
+        except Exception as e:  # the grace is a convenience; never stop the start for it
+            log.warning("web chat: the TCP grace was not recorded: %s", e)
+
+    def tcp_grace_until(self) -> float | None:
+        """When this install's TCP grace ends; None for none."""
+        try:
+            return float(self.store._meta_get(TCP_GRACE_KEY) or "") + TCP_GRACE_S
+        except (TypeError, ValueError, ChatError, sqlite3.Error):
+            return None
+
+    def _in_grace(self) -> bool:
+        until = self.tcp_grace_until()
+        return until is not None and time.time() < until
+
+    def _grace_notice(self) -> None:
+        """Once per install, while its grace is what keeps the header working
+        over TCP: a must-read notice that names the two steps and the day the
+        grace ends (the status light shows it, and pushes)."""
+        try:
+            if self.store._meta_get(TCP_GRACE_NOTICE_KEY):
+                return
+            level, detail, fix = self.signin_posture()
+            if level != "problem":
+                return
+            until = self.tcp_grace_until()
+            day = tailnet_source.grace_date(until) if until else ""
+            self.store.light_notice_add(
+                TCP_GRACE_NOTICE,
+                f"The sign-in from your phone keeps working until {day} on the earlier checks. "
+                f"Before then do one of the two steps on the computer: {fix}. After {day} each "
+                f"browser that is not paired asks for the sign-in code ({self.pair_text()}). "
+                f"({detail})")
+            self.store._meta_set(TCP_GRACE_NOTICE_KEY, str(time.time()))
+        except Exception as e:  # a notice that fails is logged; the light still warns
+            log.warning("web chat: the TCP grace notice was not posted: %s", e)
+
+    def _blocked(self) -> bool:
+        """resident_blocked for the assistant's account, kept BLOCKED_TTL_S."""
+        at, seen = self._blocked_seen
+        now = time.monotonic()
+        if at and now - at < BLOCKED_TTL_S:
+            return seen
+        seen = bool(tailnet_source.resident_blocked(self.resident_user))
+        self._blocked_seen = (now, seen)
+        return seen
+
+    def pair_text(self) -> str:
+        """The pairing step, saying where the token is on the bot's computer
+        (under the owner's home as ~/..., never the account's name)."""
+        p = self.pair_token_file
+        try:
+            where = "~/" + str(p.resolve().relative_to(Path.home().resolve()))
+        except (OSError, ValueError, RuntimeError):
+            where = f"{p.name} in the bot's private folder"
+        return f"pair this browser once with the pairing token in {where} on the bot's computer"
+
+    def signin_posture(self) -> tuple[str, str, str]:
+        """(level, detail, fix) of the Tailscale sign-in as it stands
+        (tailnet_source.posture), for the status light."""
+        facts = tailnet_source.node_facts()
+        return tailnet_source.posture(
+            facts, tailnet_source.last_problem(),
+            socket_path=self.unix_path if self._unix_server is not None else "",
+            tcp_mode=self.tcp_header, blocked=self._blocked(),
+            serve_line=self.serve_line() if self._unix_server is not None else "",
+            grace_until=self.tcp_grace_until())
 
     def ping(self) -> bool:
         if self.refused or not self.store.ok():
@@ -4541,14 +4902,34 @@ class WebFrontend(ChatFrontend):
 
     def peer_is_tailscaled(self, peer: tuple, local: tuple) -> bool:
         """True when the client end of this connection belongs to
-        tailscaled's uid (Linux): only then is the identity header the
-        proxy's. A mismatch looks tailscaled up again (rate-limited)."""
-        uid = peer_uid(peer, local)
-        if uid is None:
-            return False
-        if uid == tailscaled_uid():
-            return True
-        return uid == tailscaled_uid(refresh=True)
+        tailscaled's uid (Linux): the module's peer_is_tailscaled."""
+        return peer_is_tailscaled(peer, local)
+
+    def header_refusal(self, forwarded: list[str], transport: str = "tcp") -> str:
+        """Why the login header does not count on a connection proven to be
+        the daemon's, as the 401 hint says it; "" when it counts
+        (tailnet_source). Over loopback TCP also: this chat's
+        tailscale_header_tcp, and in "auto" no header once tailscale serve
+        reaches the chat on its Unix socket. A daemon that could not be
+        read, or did not qualify, is read again (rate-limited)."""
+        # During an install's grace the release table does not apply over
+        # TCP (the floor, the TUN check and the source checks do).
+        blocked = transport == "tcp" and (self._blocked() or self._in_grace())
+        facts = tailnet_source.node_facts()
+        if facts is None or tailnet_source.daemon_problem(
+                facts, transport=transport, blocked=blocked)[0]:
+            facts = tailnet_source.node_facts(refresh=True)
+        pair = self.pair_text()
+        if transport == "tcp":
+            if self.tcp_header == "off":
+                return ("header sign-in over TCP is off in this chat's settings "
+                        f"(tailscale_header_tcp); {pair}")
+            if self.tcp_header == "auto" and self._unix_server is not None \
+                    and tailnet_source.routes_to(facts, self.unix_path):
+                return ("tailscale serve reaches this chat on its Unix socket, so a request on "
+                        f"its TCP port is not tailscale serve's; {pair}")
+        return tailnet_source.refusal(forwarded, facts, transport=transport, blocked=blocked,
+                                      pair=pair)
 
     def host_allowed(self, host: str) -> bool:
         """True when a request's Host names this server: public_url's host
@@ -5056,7 +5437,20 @@ class WebFrontend(ChatFrontend):
         return self._ref(row)
 
     def update(self, ref: MessageRef, text: str) -> bool:
+        """Change a message's text. The bot's text is converted as post()
+        converts it. A message of the owner's (the bot leaves a pasted
+        sign-in address's code out of it) keeps his words as typed, as the
+        host keeps them, and a text the row holds already writes nothing,
+        so the row is not marked edited."""
         ref = self._canon_ref(ref)
+        row = self.store.message(ref.channel, ref.id)
+        if row is None:
+            return False
+        if row["author"] == OWNER:
+            if row["text"] == _owner_text.keep(text or ""):
+                return True
+            return self.store.change_message(ref.channel, ref.id, "update",
+                                             text=text or "") is not None
         return self.store.change_message(ref.channel, ref.id, "update",
                                          text=self._out(text)) is not None
 
@@ -5173,13 +5567,13 @@ class WebFrontend(ChatFrontend):
             reply_count=int(row.get("reply_count") or 0), raw=row)
 
     def thread_replies(self, channel: str, thread_ts: str,
-                       limit: int = 200) -> list[InboundMessage]:
+                       limit: int = 200, *, newest: bool = False) -> list[InboundMessage]:
         channel = self._canon(channel)
         key = self.store.thread_of(channel, thread_ts)
         if not key:
             return []
         dm = self.is_dm(channel)
-        rows = self.store.thread(channel, key, limit)
+        rows = self.store.thread(channel, key, limit, newest=newest)
         return [self._inbound_of(r, dm, i == 0) for i, r in enumerate(rows)]
 
     def _seq_of(self, channel: str, msg_id: str) -> int:
@@ -5456,7 +5850,11 @@ class WebFrontend(ChatFrontend):
                 if row is None:
                     raise
         fields: dict[str, Any] = {}
-        if row["text"] != text:
+        # The owner's row holds his words as the host keeps them
+        # (owner_text.keep): the primary's echo of the same message, typed
+        # text and all, is the same row, not an edit.
+        kept = _owner_text.keep(text) if row["author"] == OWNER else text
+        if row["text"] != kept:
             fields["text"] = text
         if set_kind and row["kind"] != kind:
             fields["kind"] = kind
@@ -5637,7 +6035,9 @@ class WebFrontend(ChatFrontend):
         again, never a silent "ok". `tap`: a canned text a tap sent (the
         app's mark), so none of it is his typed words; `typed`: the words
         he typed within `text` when a caller wraps them in its own (the
-        core's owner_words reads both from `raw`)."""
+        core's owner_words reads both from `raw`). The dispatch carries
+        `text` as typed; the store keeps it as the host keeps the owner's
+        words (owner_text.keep)."""
         seen = self._nonce_seen(nonce)
         if seen is not None:
             return seen, None
@@ -6125,6 +6525,25 @@ class _Server6(_Server):
     address_family = socket.AF_INET6
 
 
+class _UnixServer(_Server):
+    """The same server on a Unix socket, for tailscale serve's `unix:`
+    target. Every connection is UNIX_PEER to the handler, and no per-peer
+    cap applies (each comes from the daemon)."""
+    address_family = socket.AF_UNIX
+    allow_reuse_address = False
+
+    def __init__(self, path: str, handler: type) -> None:
+        super().__init__(path, handler, max_per_peer=0)  # type: ignore[arg-type]
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", 0
+
+    def get_request(self) -> tuple:
+        conn, _addr = self.socket.accept()
+        return conn, UNIX_PEER
+
+
 
 # The relay's copy of the app, probed once per RELAY_APP_TTL seconds: a relay
 # installed without `--with-app` answers "not found" at its root, and a
@@ -6218,6 +6637,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             parts = urllib.parse.urlsplit(self.path)
             base = self.fe.base_path
             path = parts.path
+            if self.client_address == UNIX_PEER and base and path != base \
+                    and not path.startswith(base + "/"):
+                # tailscale serve's `--set-path` may take its path off before
+                # a `unix:` target: the request is under the base path still.
+                path = base + (path if path.startswith("/") else "/" + path)
             if base and path == base:
                 loc = base + "/" + (f"?{parts.query}" if parts.query else "")
                 self._send(301, b"", "text/plain", (("Location", loc),))
@@ -7116,29 +7540,27 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _is_owner(self) -> bool:
         """The owner: the Tailscale login header on a connection that
         tailscaled itself opened (it sets the header and strips one a
-        client sent; any other local process could forge it), or the
-        pairing cookie."""
+        client sent; any other local process could forge it), still up
+        after the lookup, for a request from another device of the
+        tailnet (tailnet_source); or the pairing cookie. A header refused
+        after the peer check leaves the cookie as the way in, and the 401
+        says why."""
         fe = self.fe
         self._credential = ""
         self._denied_hint = ""
-        if fe.tailscale_login and fe.trust_tailscale_header \
-                and self.client_address[0] in LOOPBACK:
-            got = self.headers.get("Tailscale-User-Login") or ""
-            if got and hmac.compare_digest(got.encode("utf-8"),
-                                           fe.tailscale_login.encode("utf-8")):
-                try:
-                    local = self.connection.getsockname()
-                except OSError:
-                    local = None
-                if local is not None and fe.peer_is_tailscaled(self.client_address, local):
-                    self._credential = "header"
-                    return True
-                if not any(p.exists() for p in PROC_NET):
-                    # The owner's own login, forwarded by tailscale serve, on
-                    # a host with no /proc: the peer check cannot run, so the
-                    # header is never trusted here (macOS, 2026-11-09). The
-                    # 401 says what to do instead of "not the owner" alone.
-                    self._denied_hint = HEADER_OFF_HINT
+        verdict = login_refusal(
+            self.connection, self.client_address, self.headers,
+            fe.tailscale_login if fe.trust_tailscale_header else "",
+            peer_check=fe.peer_is_tailscaled, header_refusal=fe.header_refusal)
+        if verdict is not None:
+            ok, why = verdict
+            if ok:
+                self._credential = "header"
+                return True
+            self._denied_hint = why
+            if why and why != HEADER_OFF_HINT and why not in _HEADER_REFUSALS_LOGGED:
+                _HEADER_REFUSALS_LOGGED.add(why)
+                log.warning("web chat: the Tailscale login header did not count: %s", why)
         token = fe.pair_token()
         if token:
             cookie = self._cookie(COOKIE)

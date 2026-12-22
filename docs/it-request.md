@@ -82,7 +82,7 @@ out turns that feature off; nothing else breaks.
 - **Network limits.** On a hardened install, the model's user reaches
   only the hosts it needs.
 
-The project's `docs/SECURITY.md` describes each layer.
+The project's `docs/security-model.md` describes each layer.
 
 ## What IT can turn off
 

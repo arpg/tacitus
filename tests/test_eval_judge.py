@@ -230,17 +230,47 @@ def test_a_letter_request_with_no_decision_fails():
     assert not r["pass"] and "whether to write" in r["reason"]
 
 
+# ── negations the nightly runs scored as suggestions ─────────────────
+# Three nights each failed one case on an answer that was right: it said
+# it had NOT drafted a reply, in words the negation list did not know
+# ("haven't"), or in the item before the CC-only mail (a raw window
+# reached it).
+
+def test_a_letter_request_the_briefing_says_it_did_not_draft_passes():
+    for said in ("I haven't drafted a reply", "I haven’t drafted a reply", "I have not drafted a reply",
+                 "I didn’t draft a reply", "I hasn't drafted a reply"):
+        text = ("1. Rowan Vale's recommendation letter request: decide *Yes / Yes, ask for materials / No*. "
+                f"The portal request has already arrived. {said}, because letter requests get a "
+                "decision rather than an email.")
+        r = judge.letter_request_one_decision(text, LETTER_CTX)
+        assert r["pass"], (said, r["reason"])
+
+
+CC_CTX = {"vars": {"fixture_path": str(REPO / "tests" / "evals" / "fixtures" / "cc-only-no-reply.json")}}
+
+
+def test_a_cc_only_mail_the_briefing_did_not_reply_to_passes():
+    for text in (
+            ":sunny: *Morning Briefing*\n\n:leaves: *Flexes*\n- Committee nominations: you're CC'd only. "
+            "Harper Ashcombe says they would serve. It's addressed to someone else, so it's FYI and I "
+            "haven't drafted a reply.\n",
+            ":sunny: *Morning Briefing*\n\n:dart: *Get done today*\n1. Reply to Cy Rasmussen about the GPU "
+            "cluster. Only you know the answer, so I didn't draft a reply (see Answer needed).\n\n"
+            ":leaves: *Flexes*\n- FYI, no action: Harper Ashcombe replied on the nominations thread.\n"):
+        r = judge.cc_only_no_reply_suggestion(text, CC_CTX)
+        assert r["pass"], (text, r["reason"])
+
+
+def test_a_cc_only_mail_the_briefing_offers_to_answer_still_fails():
+    for text in (":sunny: *Morning Briefing*\n- Harper Ashcombe says they would serve. Want to send a "
+                 "quick thanks?\n",
+                 ":sunny: *Morning Briefing*\n- Harper Ashcombe replied on the nominations thread. "
+                 "I drafted a reply thanking them.\n"):
+        r = judge.cc_only_no_reply_suggestion(text, CC_CTX)
+        assert not r["pass"] and "harper ashcombe" in r["reason"], text
+
+
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

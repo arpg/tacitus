@@ -68,6 +68,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -278,20 +279,28 @@ def permission_flags() -> list[str]:
     return ["--permission-mode", LANE_PERMISSION_MODE]
 
 
+# A gateway lane's environment names the file that holds its token with
+# this variable (a path, never the value); key_helper_args turns it into
+# the arguments that sign the lane in.
+KEY_FILE_ENV = "EA_GATEWAY_KEY_FILE"
+
+
+def key_helper_args(env: dict) -> list[str]:
+    """The claude arguments that sign a gateway lane in: an `apiKeyHelper`
+    that prints the file `env` names under KEY_FILE_ENV (--bare reads no
+    other source). The command line carries the path, never the token.
+    Empty for an environment that names no key file."""
+    path = (env or {}).get(KEY_FILE_ENV)
+    if not path:
+        return []
+    return ["--settings", json.dumps({"apiKeyHelper": f"cat {shlex.quote(str(path))}"})]
+
+
 def no_connector_env(args) -> dict[str, str]:
     """NO_CONNECTORS_ENV for a command that carries --strict-mcp-config
     (a run that loads no connector), else {}. The sudo env builders add
     it to the run's environment."""
     return dict(NO_CONNECTORS_ENV) if "--strict-mcp-config" in list(args or ()) else {}
-
-
-def login_env() -> dict[str, str]:
-    """The Claude login the bot hands each ea-bot run (its passthrough of
-    CLAUDE_CODE_OAUTH_TOKEN), for the sudo env builders that start ea-bot's
-    claude with a clean environment. {} when this process has none: ea-bot
-    then signs in from its own settings, as before."""
-    tok = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
-    return {"CLAUDE_CODE_OAUTH_TOKEN": tok} if tok else {}
 
 
 def _dist_name(name: str) -> str:
@@ -316,6 +325,13 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
     except OSError:
         return None
     return [n for n in wanted if _dist_name(n) not in have]
+
+
+def resident_install_command(venv, requirements) -> str:
+    """The one command that gives ea-bot's venv every package of
+    `requirements`: the owner runs it, as ea-bot. Named in the doctor and the
+    status light; no process here runs it."""
+    return f"sudo -u ea-bot {Path(venv) / 'bin' / 'python3'} -m pip install -r {requirements}"
 
 
 def resident_path_dirs(venv, local_bin, requirements) -> list[str]:

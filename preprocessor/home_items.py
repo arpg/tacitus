@@ -51,6 +51,13 @@ What each choice runs is the machinery that already does it:
       owner's word ("marked done in the web chat") and is logged with
       log_missed_closure.py, since a closure the owner had to state is a
       closure the pipeline missed
+  Same matter, Not the same
+      on a reply, a question or a to-do whose row may belong with another
+      open row (same_matter.py: the same sender within a week, or the same
+      project and a shared person): after the Undo window,
+      `project_store.py same-matter` makes them one item (a merge the
+      owner made) or keeps them apart for good. Its quick briefing says
+      which row, and why
   Later      ledger.py update --status snoozed --snooze-until <day>, as
              the Replies card's Later: the row comes back on that day, or
              sooner when new mail comes on its thread (ledger.PARKED)
@@ -173,7 +180,8 @@ THREAD_KEYS = ("latest", "last_inbound", "last_from_user", "message_count", "nee
                "scheduling", "subject")
 ROW_KEYS = ("status", "type", "deadline", "snooze_until", "follow_up_after", "description",
             "last_action", "closes_on", "from_name", "from_email", "notes")
-DEFERRED = ("done", "not_needed", "later", "waiting", "not_now", "not_mine", "commute", "uncommute")
+DEFERRED = ("done", "not_needed", "later", "waiting", "not_now", "not_mine", "commute", "uncommute",
+            "same_matter", "not_same")
 # The choices whose words the work record keeps with the choice (his note,
 # his words for a draft, his answer).
 WORDED = ("say", "answer", "note")
@@ -244,6 +252,20 @@ COMMUTE = {"id": "commute", "label": "For my commute"}
 UNCOMMUTE = {"id": "uncommute", "label": "Not for my commute"}
 COMMUTE_KINDS = ("reply", "question", "item", "letter", "case")
 COMMUTE_SAID = "On your next commute."
+# May belong with (same_matter.py): a new mail row that may be a new chain
+# of an open row's matter shows that row in its opened item, with these two
+# answers. Same matter makes them one item (it joins the other row, which
+# Home shows for both); Not the same keeps them apart for good. Each waits
+# for its Undo, then `project_store.py same-matter` writes it.
+SAME_MATTER = {"id": "same_matter", "label": "Same matter"}
+NOT_SAME = {"id": "not_same", "label": "Not the same"}
+SAME_KINDS = ("reply", "question", "item")
+SAME_SAID = "Same matter. It is one item with the other one now."
+NOT_SAME_SAID = f"Kept apart. {_brand.assistant()} will not ask about these two again."
+# Why the offer names the other row, in the item's line.
+SAME_WHY = {"sender": "the same sender wrote it {when}, in another thread",
+            "project": "it is in the same project, with the same person, from {when}",
+            "both": "the same sender wrote it {when}, in the same project"}
 UNCOMMUTE_SAID = "Off your next commute."
 NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project again."
 ROOM_FAILED = f"{_brand.assistant()} could not open the room. Try again in a minute."
@@ -705,6 +727,9 @@ def _standing(f: Found, src) -> list[str]:
         age = int(reply.get("age_days") or 0)
         out.append("It came in today." if age <= 0 else
                    f"It has waited {hs._n(age, 'day')} for your reply.")
+    other = belongs_with(f, src)
+    if other:
+        out.append(belongs_line(other, src))
     mine = hs._ts(thread.get("last_from_user"))
     if mine:
         out.append(f"You last wrote on it {_ago(mine, src)}.")
@@ -1349,13 +1374,52 @@ def commute_choice(f: Found, src) -> list[dict]:
 
 
 def choices(f: Found, src) -> list[dict]:
-    """The code-built choices, in their order, then the commute's."""
+    """The code-built choices, in their order, then the commute's. An item
+    that may belong with an open row (belongs_with) offers Same matter and
+    Not the same before Not mine."""
     got = _choices(f, src)
     if got and f.lid and not f.keep and f.item.get("kind") in NOT_MINE_KINDS and _open_row(f):
         # Ask stays the last, quiet choice
         at = len(got) - 1 if got[-1].get("id") == ASK["id"] else len(got)
-        got = got[:at] + [dict(NOT_MINE)] + got[at:]
+        both = [dict(SAME_MATTER), dict(NOT_SAME)] if belongs_with(f, src) else []
+        got = got[:at] + both + [dict(NOT_MINE)] + got[at:]
     return got + commute_choice(f, src)
+
+
+def _same_matter():
+    if __package__:
+        from . import same_matter as mod
+    else:
+        import same_matter as mod
+    return mod
+
+
+def belongs_with(f: Found, src) -> dict | None:
+    """The open row this item may belong with ({"row", "why", "with"}), while
+    its offer asks the owner (same_matter.live); None for a kept item, an
+    item of another kind, or no offer."""
+    if f.keep or not f.lid or f.item.get("kind") not in SAME_KINDS or not isinstance(f.row, dict):
+        return None
+    rows = src.rows or {}
+    try:
+        rec = _same_matter().live(f.row, rows)
+    except Exception as e:
+        log.warning("home: the offer of %s could not be read: %s", f.lid, e)
+        return None
+    other = rows.get(str(rec["with"])) if rec else None
+    if not isinstance(other, dict) or _hs().is_kept(other.get("keep_level")):
+        return None
+    return {"row": other, "why": str(rec.get("why") or ""), "with": str(rec["with"])}
+
+
+def belongs_line(other: dict, src) -> str:
+    """The item's line for its offer: the other row's title and why."""
+    row = other["row"]
+    made = _date_of(row.get("created_at") or row.get("date_identified"))
+    when = _when(made, _today(src)) if made else "earlier"
+    why = SAME_WHY.get(other["why"], SAME_WHY["sender"]).format(when=when)
+    title = _plain(row.get("description"), 100) or "another item"
+    return _sentence(f'It may belong with "{title}": {why}', SAID_MAX + 120)
 
 
 def _choices(f: Found, src) -> list[dict]:
@@ -2371,6 +2435,8 @@ class Acts:
             rec["said"] = NOT_MINE_SAID
         elif choice in ("commute", "uncommute"):
             rec["said"] = COMMUTE_SAID if choice == "commute" else UNCOMMUTE_SAID
+        elif choice in ("same_matter", "not_same"):
+            rec["said"] = SAME_SAID if choice == "same_matter" else NOT_SAME_SAID
         else:
             rec["proposal"] = isinstance((f.row or {}).get("close_proposal"), dict)
             rec["said"] = "Done. It is off your list."
@@ -2511,6 +2577,10 @@ class Acts:
             elif op == "not_mine":
                 res = wts.RUN("item_feedback.py", "--id", lid, "--kind", "not_mine", "--source", "home")
                 ok = bool(res.get("ok")) and bool(res.get("close"))
+            elif op in ("same_matter", "not_same"):
+                res = wts.RUN("project_store.py", "same-matter", "--ledger-id", lid,
+                              "same" if op == "same_matter" else "apart", *OWNER_ON_HOME)
+                ok = bool(res.get("ok"))
             elif op == "later":
                 res = wts.RUN("ledger.py", "update", "--id", lid, "--status", "snoozed", "--snooze-until",
                               rec["day"], "--last-action", f"{today}: snoozed until {rec['day']} on Home",

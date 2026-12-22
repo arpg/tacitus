@@ -65,11 +65,23 @@ Store (owner-private, <EA_PRIVATE_DIR>/release-tests/):
 Verdict: `red` when a regression case failed; `amber` when a lane's mean
 score fell more than AMBER_DROP below the baseline run; `harness` when
 half or more of the measured cases errored before reaching a model;
+`limited` when a case met the Claude plan's usage limit or a rate limit
+(preprocessor/cli_limit.py, by the CLI's reason): the run stops there, the
+cases after it are listed as not run, and its report is one quiet line;
 `green` otherwise. The baseline is the newest earlier run that was
-measured (not harness), or --baseline <run id>.
+measured (not harness, not limited), or --baseline <run id>. A harness or
+limited run does not mark the fingerprint as run, so the next scheduled
+run tries again.
+
+A limited run is tried again when its limit has reset: `--retry-due`
+exits 0 when the newest full run is `limited` and its reset has passed
+(`resets_at`, else RETRY_AFTER_S after the run), else 3 and prints
+nothing; `--retry` runs as that retry (no skip, and a second limit posts
+no line). run_weekly.sh --if-limited does both, for an hourly cron line.
+One run holds the store's lock: another that meets it exits 3 at once.
 
 Exit: 0 green, 1 red or amber, 2 harness, 3 skipped (unchanged, or no
-case ran).
+case ran), 4 limited.
 
     python3 tests/release/run_release.py                   # every lane
     python3 tests/release/run_release.py --lane drafting --repeat 3
@@ -83,6 +95,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -98,6 +111,7 @@ CANNED_CALENDAR = Path(__file__).resolve().parent / "fixtures" / "calendar-canne
 CANNED_CALENDAR_ENV = "EA_CANNED_CALENDAR"
 sys.path.insert(0, str(REPO / "preprocessor"))
 sys.path.insert(0, str(REPO / "tests" / "evals"))
+import cli_limit  # noqa: E402
 
 LANES = ("briefing", "drafting", "scheduling")
 HARNESSES = ("claude", "codex")
@@ -110,7 +124,7 @@ JUDGE_TIMEOUT_S = 300
 PROMPT_PATHS = ["skills", "CLAUDE.md", "preprocessor", "ea-chat-bot.py", "run-agent.sh",
                 "docs/ea", "tests/release", "tests/evals"]
 
-EXIT_GREEN, EXIT_FAIL, EXIT_HARNESS, EXIT_SKIPPED = 0, 1, 2, 3
+EXIT_GREEN, EXIT_FAIL, EXIT_HARNESS, EXIT_SKIPPED, EXIT_LIMITED = 0, 1, 2, 3, 4
 
 
 def store_dir() -> Path:
@@ -266,6 +280,10 @@ def claude_text(prompt: str, model: str, timeout: float = JUDGE_TIMEOUT_S) -> di
         data = json.loads(out[out.find("{"):out.rfind("}") + 1])
     except ValueError:
         data = {}
+    limit = cli_limit.classify(out, p.stderr or "", data if isinstance(data, dict) and data else None)
+    if limit:
+        return {"text": "", "error": f"claude stopped at a limit: {cli_limit.words(limit)}",
+                "cost_usd": None, "limit": cli_limit.stored(limit)}
     if not data or data.get("is_error") or p.returncode != 0:
         detail = (data.get("result") if data else "") or (p.stderr or out).strip()[:200]
         return {"text": "", "error": f"claude failed (rc={p.returncode}): {detail}",
@@ -415,7 +433,7 @@ def rubric_judge(body: str, case: dict, *, judge=None) -> dict:
                                   guide=guide, body=body)
     r = (judge or claude_text)(prompt, JUDGE_MODEL)
     if r.get("error"):
-        return {"score": None, "problems": [], "note": "", "error": r["error"]}
+        return {"score": None, "problems": [], "note": "", "error": r["error"], "limit": r.get("limit")}
     obj = _json_in(r.get("text") or "")
     try:
         score = max(0.0, min(10.0, float(obj.get("score"))))
@@ -451,7 +469,7 @@ def draft_body(case: dict, owner: str, model: str, *, writer=None, claude=None) 
     else:
         r = (claude or claude_text)(prompt, model, JUDGE_TIMEOUT_S)
     if r.get("error"):
-        return {"body": "", "error": r["error"], "model": model}
+        return {"body": "", "error": r["error"], "model": model, "limit": r.get("limit")}
     body, _meta = draft_ab.finish_body(r["text"])
     return {"body": body, "error": "", "model": model}
 
@@ -464,7 +482,7 @@ def run_drafting_case(case: dict, owner: str, model: str, *, writer=None, claude
            "category": case["category"], "bug_ref": case.get("bug_ref", ""),
            "owner": owner, "model": got["model"], "output": (got["body"] or "")[:4000]}
     if got["error"]:
-        res.update(error=got["error"], pass_=False, score=0.0, checks=[],
+        res.update(error=got["error"], pass_=False, score=0.0, checks=[], limit=got.get("limit"),
                    duration_s=round(time.monotonic() - t0, 1))
         return _finish(res)
     checks = draft_checks(got["body"], case)
@@ -472,7 +490,7 @@ def run_drafting_case(case: dict, owner: str, model: str, *, writer=None, claude
     verdict = rubric_judge(got["body"], case, judge=judge)
     if verdict["error"]:
         res.update(error=f"judge: {verdict['error']}", pass_=False, score=0.0, checks=checks,
-                   duration_s=round(time.monotonic() - t0, 1))
+                   limit=verdict.get("limit"), duration_s=round(time.monotonic() - t0, 1))
         return _finish(res)
     rubric = verdict["score"] / 10.0
     score = rubric if det_ok else min(rubric, 0.4)
@@ -714,7 +732,8 @@ def run_briefing_case(fixture: dict, model: str, timeout: int, *, run_eval=None,
            "checks": [{"name": a["assertion"], "pass": a["pass"], "reason": a.get("reason", "")}
                       for a in r.get("assertions") or []],
            "score": round(float(r.get("score") or 0.0), 3), "pass_": bool(r.get("pass")),
-           "error": r.get("error") or "", "duration_s": round(time.monotonic() - t0, 1)}
+           "error": r.get("error") or "", "limit": r.get("limit"),
+           "duration_s": round(time.monotonic() - t0, 1)}
     return _finish(res)
 
 
@@ -722,6 +741,8 @@ def _finish(res: dict) -> dict:
     res["pass"] = bool(res.pop("pass_", res.get("pass", False)))
     if res.get("error"):
         res["pass"] = False
+    if not res.get("limit"):
+        res.pop("limit", None)
     return res
 
 
@@ -792,6 +813,38 @@ def verdict_for(lanes: dict, baseline: dict | None) -> tuple[str, list[str]]:
     return "green", reasons
 
 
+# How long after a limited run the next try waits when the CLI gave only words for the reset.
+RETRY_AFTER_S = 6 * 3600
+
+
+def retry_due(runs: list[dict], now: float) -> bool:
+    """Whether the newest run is a full run a limit stopped and that limit
+    has reset: at `resets_at` when the run kept one, else RETRY_AFTER_S
+    after the run. A later run of any verdict ends the wait."""
+    if not runs or runs[-1].get("verdict") != "limited" or runs[-1].get("partial"):
+        return False
+    last = runs[-1]
+    at = (last.get("limit") or {}).get("resets_at")
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0:
+        return now >= at
+    try:
+        return now >= dt.datetime.fromisoformat(str(last.get("run_at"))).timestamp() + RETRY_AFTER_S
+    except ValueError:
+        return False
+
+
+def hold_store(store: Path):
+    """The store's run lock, or None when another run holds it."""
+    _private_dir(store)
+    fh = (store / ".run.lock").open("a")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
 def read_runs(store: Path) -> list[dict]:
     p = store / "runs.jsonl"
     if not p.exists():
@@ -819,18 +872,20 @@ def pick_baseline(runs: list[dict], *, run_id: str = "", explicit: str = "",
                 return r
         raise ValueError(f"no run {explicit!r} in runs.jsonl")
     for r in reversed(runs):
-        if r.get("run_id") != run_id and r.get("verdict") not in ("harness", "skipped") \
+        if r.get("run_id") != run_id and r.get("verdict") not in ("harness", "skipped", "limited") \
                 and (r.get("harness") or "claude") == harness:
             return r
     return None
 
 
-def _alert(text: str) -> None:
+def _alert(text: str, kind: str = "release-tests") -> None:
     """A run that is not green: a diagnostic, posted only in debug mode
-    (chat_notify, Debug mode); the run's record keeps it either way."""
+    (chat_notify, Debug mode); the run's record keeps it either way. A run
+    a limit stopped is the informational kind `could-not-run`."""
     try:
         import chat_alerts as chat
-        chat.post_to_chat(chat.health_channel_key(), text, diagnostic=True, light="release-tests")
+        chat.post_to_chat(chat.health_channel_key(), text, diagnostic=True,
+                          light="could-not-run" if kind == "could-not-run" else "release-tests")
     except Exception as e:
         print(f"[alert] chat notify failed: {e}", file=sys.stderr)
 
@@ -892,6 +947,10 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=int, default=BRIEFING_TIMEOUT_S)
     ap.add_argument("--skip-if-unchanged", action="store_true",
                     help="exit 3 when code, models and switches match the last run")
+    ap.add_argument("--retry-due", action="store_true",
+                    help="print nothing; exit 0 when the newest run was limited and its limit has reset, else 3")
+    ap.add_argument("--retry", action="store_true",
+                    help="this run retries a limited one: it never skips as unchanged and posts no line for a second limit")
     ap.add_argument("--alert", action="store_true", help="post a red, amber or harness verdict to chat")
     ap.add_argument("--dry-run", action="store_true", help="show routing and cases; call no model")
     ap.add_argument("--json", action="store_true")
@@ -899,6 +958,14 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     store = store_dir()
+    if a.retry_due or a.retry:
+        lock = hold_store(store)  # kept open for the run
+        if lock is None:
+            return EXIT_SKIPPED
+        if a.retry_due:
+            return EXIT_GREEN if retry_due(read_runs(store), time.time()) else EXIT_SKIPPED
+        if not retry_due(read_runs(store), time.time()):
+            return EXIT_SKIPPED
     sw = switches()
     model = a.claude_model or claude_model()
     owners = route(sw, a.harness)
@@ -961,7 +1028,14 @@ def main(argv=None) -> int:
         return EXIT_SKIPPED
 
     results = []
+    # A usage or rate limit stops the run at the first case that meets it
+    # (cli_limit): every later case would meet it too.
+    limit = None
+    not_run: list[str] = []
     for lane, cid, item in plan:
+        if limit:
+            not_run.append(f"{lane}/{cid}")
+            continue
         reps = []
         for _ in range(max(1, a.repeat)):
             if lane == "briefing":
@@ -982,17 +1056,28 @@ def main(argv=None) -> int:
                 print(f"  {'ERR ' if r.get('error') else ('ok  ' if r['pass'] else 'FAIL')} "
                       f"{lane}/{cid} score {r['score']:.2f} ({r['duration_s']}s)"
                       + (f"  {r['error']}" if r.get("error") else ""), flush=True)
+            if reps[-1].get("limit"):
+                limit = reps[-1]["limit"]
+                break
+        if limit:
+            not_run.append(f"{lane}/{cid}")
+            continue
         results.append(fold_repeats(reps))
 
     lanes_summary = summarize(results, skipped)
     baseline = pick_baseline(read_runs(store), run_id=run_id, explicit=a.baseline, harness=a.harness)
     verdict, reasons = verdict_for(lanes_summary, baseline)
+    if limit:
+        verdict, reasons = "limited", [f"could not run: {cli_limit.words(limit)}; "
+                                       f"{len(not_run)} of {len(plan)} cases did not run"]
     summary = {"run_id": run_id, "tag": tag, "run_at": dt.datetime.now().isoformat(timespec="seconds"),
                "fingerprint": fp, "claude_model": model, "judge_model": JUDGE_MODEL,
                "harness": a.harness, "calendar": calendar,
                "owners": owners, "lanes": lanes_summary, "verdict": verdict, "reasons": reasons,
                "baseline": {"run_id": baseline["run_id"], "lanes": baseline["lanes"]} if baseline else None,
                "repeat": a.repeat, "partial": bool(a.lane or only)}
+    if limit:
+        summary.update(limit=limit, not_run=not_run)
 
     _private_dir(store)
     _private_dir(store / "runs")
@@ -1000,7 +1085,7 @@ def main(argv=None) -> int:
         json.dumps({"summary": summary, "results": results, "skipped": skipped}, indent=1, default=str))
     with (store / "runs.jsonl").open("a") as fh:
         fh.write(json.dumps(summary, default=str) + "\n")
-    if not summary["partial"] and verdict != "harness":
+    if not summary["partial"] and verdict not in ("harness", "limited"):
         (store / "last-run.json").write_text(json.dumps({**fp, "run_id": run_id}, indent=1))
 
     if a.json:
@@ -1011,7 +1096,14 @@ def main(argv=None) -> int:
         print(report_text(summary, results, skipped, a.verbose))
         print(f"  stored: {store / 'runs' / (run_id + '.json')}")
 
-    if a.alert and verdict != "green":
+    if a.retry and verdict == "limited":
+        pass  # the first limit posted its line; a retry that meets the limit again posts none
+    elif a.alert and verdict == "limited":
+        # Not an alarm and not a failed run: one quiet line.
+        _alert(f"Release tests {run_id} could not run: {cli_limit.words(limit)}. "
+               f"{len(not_run)} of {len(plan)} cases did not run; the next run tries again.",
+               kind="could-not-run")
+    elif a.alert and verdict != "green":
         icon = {"red": ":red_circle:", "amber": ":large_orange_circle:",
                 "harness": ":rotating_light:"}[verdict]
         _alert(f"{icon} *Release tests {run_id}: {verdict}*\n"
@@ -1019,7 +1111,7 @@ def main(argv=None) -> int:
                + f"\nLog: `{store / 'runs' / (run_id + '.json')}`")
 
     return {"green": EXIT_GREEN, "amber": EXIT_FAIL, "red": EXIT_FAIL,
-            "harness": EXIT_HARNESS}[verdict]
+            "harness": EXIT_HARNESS, "limited": EXIT_LIMITED}[verdict]
 
 
 if __name__ == "__main__":

@@ -187,7 +187,7 @@ def test_scan_reports_a_pdf_it_could_not_read():
 
 def test_scan_stays_quiet_about_a_pdf_that_is_simply_empty():
     graph = _FakeGraph([_attachment("scan.pdf", _pdf_with_text(" "))])
-    with patch.object(P, "extract_text_from_pdf", lambda b, *a: ("", P.EMPTY)):
+    with patch.object(P, "extract_text_from_pdf", lambda b, *a, **k: ("", P.EMPTY)):
         assert P.scan_message_pdf_attachments("m1", graph) is None
 
 
@@ -218,17 +218,8 @@ def test_this_host_can_actually_extract_a_pdf():
         "pdftotext, or pypdf into an environment that accepts it. Without "
         "one, every PDF extracts to an empty string.")
 
+
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

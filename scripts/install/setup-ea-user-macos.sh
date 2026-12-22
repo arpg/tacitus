@@ -2,7 +2,7 @@
 # scripts/install/setup-ea-user-macos.sh — Provision ea-bot workspace on macOS
 #
 # macOS equivalent of scripts/install/setup-ea-user.sh. Isolation is MANDATORY (Layer 1
-# of the security model — see docs/SECURITY.md). There is no opt-out.
+# of the security model — see docs/security-model.md). There is no opt-out.
 #
 # Creates:
 #   /Users/ea-bot (UID 499, hidden service account)

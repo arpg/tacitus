@@ -152,18 +152,6 @@ def test_explicit_confidential_without_secret():
 
 
 if __name__ == "__main__":
-    # Restore a clean module at the end so a stale reload can't leak env.
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for test in tests:
-        try:
-            test()
-            print(f"  ✅ {test.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {test.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    importlib.reload(gc)
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

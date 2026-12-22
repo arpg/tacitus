@@ -552,11 +552,67 @@ def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
     if not done["changed"]:
         return []
     closed = [row["id"]]
+    propose_merged_rows(conn, row["id"], actor=actor)
     if sweep if sweep is not None else signal in SWEEP_SIGNALS:
         closed += _sweep_siblings(conn, row, note=note, actor=actor,
                                   evidence_ts=evidence_ts or now, now=now,
                                   quiet=tier_ == QUIET)
     return closed
+
+
+# A row merged into another (project_store's item_merges) is a view behind
+# its primary while the primary is open. When the primary closes, each open
+# row merged into it is proposed for a close with it: a card the owner
+# decides like any other, and "Not done" vetoes this signal for that row.
+MERGED_WITH_PRIMARY = "closed_with_primary"
+
+
+def propose_merged_rows(conn, primary_id: str, *, actor: str) -> list[str]:
+    """Propose a close for every open row merged into `primary_id`, which
+    has just closed. The row stays open until the owner agrees. Returns the
+    ids proposed; never raises (the primary's close stands whatever this
+    finds)."""
+    try:
+        ids = [r[0] for r in conn.execute(
+            "SELECT m.merged_id FROM item_merges m JOIN ledger l ON l.id = m.merged_id "
+            "WHERE m.primary_id = ? AND l.status IN ('open', 'snoozed', 'follow_up')",
+            (primary_id,)).fetchall()]
+    except sqlite3.Error:
+        return []
+    out = []
+    for mid in ids:
+        try:
+            res = propose(conn, mid, signal=MERGED_WITH_PRIMARY, actor=actor,
+                          note=f"closed with {primary_id}, the row it joined",
+                          evidence={"with": primary_id})
+        except Exception:
+            continue
+        if res.get("action") == "proposed":
+            out.append(mid)
+    return out
+
+
+def withdraw_merged_proposal(conn, ledger_id: str) -> bool:
+    """An unmerge ends the proposal the primary's close made for the row:
+    the row has no primary to close with. A proposal that carries other
+    signals keeps them. True when one was dropped."""
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM ledger WHERE id = ?", (ledger_id,)).fetchone()
+    if row is None:
+        return False
+    meta = _meta(row)
+    prop = meta.get("close_proposal")
+    if not isinstance(prop, dict) or MERGED_WITH_PRIMARY not in (prop.get("signals") or []):
+        return False
+    rest = [x for x in prop.get("signals") or [] if x != MERGED_WITH_PRIMARY]
+    if rest:
+        prop["signals"] = rest
+        if prop.get("signal") == MERGED_WITH_PRIMARY:
+            prop["signal"] = rest[-1]
+    else:
+        meta.pop("close_proposal")
+    _write_meta(conn, row["id"], meta, row)
+    return True
 
 
 def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
@@ -1469,6 +1525,49 @@ def promoted_closes(conn: sqlite3.Connection) -> list[dict]:
         if cb.get("tier") in AT_ONCE and not cb.get("noted"):
             out.append(d)
     out.sort(key=lambda d: d.get("closed_at") or "")
+    return out
+
+
+def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
+    """Every close made without a card (a close event of tier PROMOTED or
+    QUIET) since `since`, newest first, read from the events: {"id",
+    "signal", "tier", "at", "why", "now"}. `now` is "closed" while the
+    close stands, "reopened" once the owner (or the assistant on his word)
+    opened the row again, "new mail" when a new message on its thread did
+    (a new ask: the close stood), "open" when the row is open for another
+    reason. The one list of what Tacitus closed without asking; Not done
+    on any of them is ledger.py update --status open (the close note's
+    own reopen)."""
+    conn.row_factory = sqlite3.Row
+    try:
+        evs = conn.execute("SELECT seq, ts, entry_id, kind, tier, signal, actor, note "
+                           "FROM ledger_events WHERE ts >= ? ORDER BY seq", (since or "",)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    closes: dict[str, dict] = {}
+    for e in evs:
+        eid, kind = e["entry_id"], e["kind"]
+        if kind == "close":
+            if e["tier"] in AT_ONCE:
+                closes[f"{eid}@{e['seq']}"] = {
+                    "id": eid, "signal": str(e["signal"] or ""), "tier": e["tier"], "at": e["ts"],
+                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed"}
+        elif kind in ("reopen", "renew"):
+            for rec in closes.values():
+                if rec["id"] == eid and rec["now"] == "closed":
+                    rec["now"] = "new mail" if is_renewal(kind, e["actor"]) else "reopened"
+    status = {}
+    ids = sorted({r["id"] for r in closes.values()})
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        status.update({r["id"]: r["status"] for r in conn.execute(
+            f"SELECT id, status FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
+    out = []
+    for rec in closes.values():
+        if rec["now"] == "closed" and status.get(rec["id"]) not in (None, "completed", "closed"):
+            rec["now"] = "open"
+        out.append(rec)
+    out.sort(key=lambda r: (r["at"], r["id"]), reverse=True)
     return out
 
 

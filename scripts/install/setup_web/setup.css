@@ -116,6 +116,11 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .check input, .choice input { width: 1.25rem; height: 1.25rem; margin: .1rem 0 0; flex: none; }
 .choices { border: 0; margin: 0; padding: 0; min-width: 0; }
 .choices legend { padding: 0; }
+.choice.off { color: var(--muted); cursor: default; }
+.accounts span { overflow-wrap: anywhere; }
+.accounts .add { display: flex; gap: .5rem; margin: .5rem 0; }
+.accounts select { flex: none; max-width: 45%; min-height: 2.75rem; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 
 .notice {
   margin-bottom: .75rem;

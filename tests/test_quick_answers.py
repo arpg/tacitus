@@ -625,7 +625,7 @@ def test_the_failure_record_keeps_one_row_per_conversation(tmp_path):
 
 
 def test_the_bot_records_each_failure_the_owner_can_retry():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    body = bot_source.turn()
     for kind in ("error", "no_output", "not_started"):
         assert f'turn_msg, "{kind}"' in body, kind
     # a timeout keeps its work and asks for `continue`, and a stop is his
@@ -671,7 +671,7 @@ def test_the_next_turn_reads_what_the_bot_did_once():
 
 
 def test_the_bot_hands_the_note_to_both_prompts():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    body = bot_source.turn() + bot_source.templates()
     assert "quick_note = _quick.take_note(_sessions, skey, session_meta)" in body
     assert 'task_block = task_block + "\\n\\n" + quick_note' in body
     assert 'stopped_block = f"{quick_note}\\n\\n" + stopped_block' in body
@@ -778,7 +778,7 @@ def test_the_same_words_twice_in_a_second_get_one_answer():
 def test_the_bot_runs_each_quick_answer_through_the_gate_and_a_repeat_ends_the_turn():
     assert "_QUICK_GATE = _quick.Gate()" in BOT_SRC
     assert "_QUICK_GATE.once(action, channel, thread_ts, words," in _fn_src("_quick_answer")
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    body = bot_source.turn()
     assert 'quick.outcome in ("answered", "repeat")' in body
 
 
@@ -812,7 +812,7 @@ def test_the_settings_switch_reads_and_writes_the_web_block(tmp_path, monkeypatc
 
 
 def test_the_step_runs_after_a_running_turn_s_stop_and_before_the_model():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    body = bot_source.turn()
     stop = body.index("_turn_cancel.is_cancel(user_msg)")
     paused = body.index("if not _is_ea_enabled():")
     step = body.index("quick = _quick_answer(")
@@ -844,7 +844,7 @@ def test_each_use_is_recorded_and_a_correction_flags_it(tmp_path, monkeypatch):
 
 
 def test_the_bot_records_every_answer_and_the_corrections():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    body = bot_source.turn()
     assert "_quick_record(quick," in body and "_quick_corrected(channel, thread_ts)" in body
     reopen = _fn_src("handle_reopen_closed")
     assert 'if v.get("quick"):' in reopen and "_quick_reopened(" in reopen

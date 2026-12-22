@@ -31,7 +31,7 @@ preprocessor/scheduling_engine.py
 preprocessor/slack_reader.py
 preprocessor/chat_alerts.py
 
-# Mail mediation (arch doc §7, SECURITY.md Layer 5)
+# Mail mediation (arch doc §7, docs/security-model.md Layer 5)
 preprocessor/mail_mediation.py
 preprocessor/mail_mediator.py
 preprocessor/deck_serve.py

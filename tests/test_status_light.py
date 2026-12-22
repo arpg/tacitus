@@ -278,6 +278,24 @@ def test_the_relay_down_and_connected(ctx):
     assert L.src_relay(ctx) == []
 
 
+def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, tmp_path):
+    home = tmp_path / "bothome"
+    venv = home / "ea-system" / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").write_text("")
+    site = venv / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    ctx.live.mkdir()
+    (ctx.live / "requirements.txt").write_text("alpha>=1\n")
+    assert L.src_resident_packages(ctx) == []          # no home given: not checked
+    ctx.resident_home = home
+    [c] = L.src_resident_packages(ctx)
+    assert (c.level, c.title) == ("warn", "The assistant needs a package")
+    assert "alpha" in c.detail and f"sudo -u ea-bot {venv}/bin/python3 -m pip install -r" in c.detail
+    (site / "alpha-1.0.dist-info").mkdir()
+    assert L.src_resident_packages(ctx) == []
+
+
 def test_an_update_that_failed_warns_and_a_hook_install_says_nothing(ctx, monkeypatch):
     import update_status as us
     monkeypatch.setattr(us, "tree_kind", lambda live: "layout")
@@ -288,6 +306,21 @@ def test_an_update_that_failed_warns_and_a_hook_install_says_nothing(ctx, monkey
     assert (c.title, c.action) == ("An update did not install", {"label": "Show version", "say": "version"})
     monkeypatch.setattr(us, "doctor_row", lambda *a: ("PASS", "off", ""))
     assert L.src_update(ctx) == []
+
+
+def test_an_update_that_waits_for_a_package_asks_for_the_one_command(ctx, monkeypatch):
+    import update_status as us
+    monkeypatch.setattr(us, "tree_kind", lambda live: "layout")
+    monkeypatch.setattr(us, "misplaced_channel", lambda p, e: "")
+    monkeypatch.setattr(us, "doctor_row", lambda *a: (
+        "WARN", "v1.2.3 waits for Python packages: made-up>=1", "run: python3 -m pip install 'made-up>=1'"))
+    monkeypatch.setattr(us, "load_status", lambda p: {"held_back": {
+        "version": "v1.2.4", "packages": ["made-up>=1 (not installed)"], "command": "x"}})
+    [c] = L.src_update(ctx)
+    assert c.title == "An update needs a package" and "one command" in c.todo
+    assert "pip install 'made-up>=1'" in c.detail
+    monkeypatch.setattr(us, "load_status", lambda p: {"held_back": {"version": "v1.2.4", "reason": "gate"}})
+    assert L.src_update(ctx)[0].title == "An update is on hold"
 
 
 def test_drive_unconnected_offers_connect_and_names_no_address(ctx, monkeypatch):
@@ -808,19 +841,21 @@ ROUTES = {  # docs/webchat.md, Status light: each alert kind on the web chat, in
     "sentinel": "light", "boundary": "light", "plugin-integrity": "light",
     "tripwire": "light with read", "persistence": "light with read", "outbound": "light with read",
     "outbound-check": "light with read", "preferences": "light with read",
-    "eval": "history", "release-tests": "history", "reconcile": "history", "closure-signals": "history",
-    "remote-report": "history", "invite-eval": "history", "housekeeping": "history", "tidy": "history",
+    "eval": "history", "eval-flake": "history", "could-not-run": "history", "release-tests": "history",
+    "reconcile": "history", "closure-signals": "history", "remote-report": "history",
+    "remote-warning": "history", "invite-eval": "history", "housekeeping": "history", "tidy": "history",
 }
 POSTERS = {
     "preprocessor/sentinel.py": "sentinel", "scripts/boundary-audit.py": "boundary",
     "preprocessor/plugin_registry.py": "plugin-integrity", "preprocessor/ghost_week.py": "tripwire",
     "preprocessor/persistence_digest.py": "persistence", "scripts/outbound-review.py": "outbound",
-    "scripts/preferences-digest.py": "preferences", "tests/release/run_release.py": "release-tests",
+    "scripts/preferences-digest.py": "preferences",
+    "tests/release/run_release.py": ("release-tests", "could-not-run"),
     "preprocessor/ledger_reconcile.py": "reconcile", "preprocessor/closure_policy.py": "closure-signals",
-    "preprocessor/mail_privacy.py": "remote-report", "preprocessor/invite_eval.py": "invite-eval",
+    "preprocessor/mail_privacy.py": ("remote-report", "remote-warning"), "preprocessor/invite_eval.py": "invite-eval",
     "preprocessor/row_housekeeping.py": "housekeeping", "preprocessor/state_tidy.py": "tidy",
 }
-# The security alerts the owner must read and mark seen (docs/SECURITY.md:
+# The security alerts the owner must read and mark seen (docs/security-model.md:
 # the sealed-mail tripwire, a protection on the web that did not hold, the
 # web requests to check, a change in the stores that steer later sessions,
 # a rule or setting that changed), and the two of them that push.
@@ -835,7 +870,9 @@ def test_the_routing_table_names_every_kind():
     assert {k for k in MUST_READ if L.NOTICE_WORDS[k][4]} == PUSHES
     assert all(L.NOTICE_WORDS[k][0] == "problem" for k in PUSHES)
     assert set(L.EVENT_WORDS) == set(chat_notify.LIGHT_EVENT_KINDS)
-    assert "eval" in (REPO / "tests" / "evals" / "run_full_if_changed.sh").read_text().split("light=")[1][:8]
+    nightly = (REPO / "tests" / "evals" / "run_full_if_changed.sh").read_text()
+    assert "light=sys.argv[1]" in nightly and '"${2:-eval}"' in nightly
+    assert "eval-flake" in nightly and "could-not-run" in nightly
 
 
 @pytest.mark.parametrize("path,kind", sorted(POSTERS.items()))
@@ -847,7 +884,8 @@ def test_each_alert_poster_names_its_kind(path, kind):
             for kw in node.keywords:
                 if kw.arg == "light":
                     found.add(ast.get_source_segment(src, kw.value))
-    assert found and all(kind in f for f in found), found
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    assert found and all(any(k in f for k in kinds) for f in found), found
 
 
 @pytest.fixture
@@ -926,16 +964,23 @@ def test_an_alert_posts_when_the_light_is_not_running(web):
 
 def test_with_debug_mode_on_the_light_carries_each_alert_and_the_health_room_logs_it(web):
     """Debug mode no longer turns the light off: each alert is on the light
-    (a notice still waits for Got it), a report is an entry, and the
-    health room gets each one as written, the log; Ask Tacitus gets none."""
+    (a notice still waits for Got it), and the health room gets each one
+    as written, the log; Ask Tacitus gets none. A diagnostic report goes
+    to the health room alone: on the light it was a second copy beside
+    the warnings. A report that is no diagnostic (housekeeping) is an
+    entry, as before."""
     web.block(debug=True)
     web.store.light_mark()
     assert chat_notify.post("health", "A safety check failed.", light="boundary", _bypass_quiet=True)
     assert chat_notify.post("health", "A web check failed.", light="outbound", _bypass_quiet=True)
     assert chat_notify.post("health", "Reconcile: 3 rows.", diagnostic=True, light="reconcile")
-    assert sorted(_texts(web.store, "r5")) == ["A safety check failed.", "A web check failed.", "Reconcile: 3 rows."]
+    assert chat_notify.post("health", "Self-test: 1 case missed once.", diagnostic=True, light="eval-flake")
+    assert chat_notify.post("personal", "Housekeeping: 2 notes rewritten.", light="housekeeping")
+    assert sorted(_texts(web.store, "r5")) == ["A safety check failed.", "A web check failed.",
+                                               "Housekeeping: 2 notes rewritten.", "Reconcile: 3 rows.",
+                                               "Self-test: 1 case missed once."]
     assert [n["kind"] for n in web.store.light_notices()] == ["outbound"]
-    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:reconcile"]
+    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:housekeeping"]
     assert _texts(web.store, "main") == []
     # the must-read alert still notifies: red, one push, on top, and it stays until Got it
     fe = FakeFE(web.store)
@@ -957,6 +1002,11 @@ def test_the_ea_channel_named_for_health_gets_no_log_in_debug_mode(web):
     web.store.light_mark()
     assert chat_notify.post("health", "A safety check failed.", light="boundary", _bypass_quiet=True)
     assert _texts(web.store, "main") == []
+    # with no health room of its own, a diagnostic report stays a history
+    # entry on the light: no report is lost
+    assert chat_notify.post("health", "Reconcile: 3 rows.", diagnostic=True, light="reconcile")
+    assert _texts(web.store, "main") == []
+    assert [e["kind"] for e in web.store.light_events_since(0)] == ["event:reconcile"]
 
 
 def test_on_slack_nothing_changes(web, monkeypatch):
@@ -1103,7 +1153,20 @@ def test_two_calendars_that_cannot_be_read_are_one_condition(ctx):
     CR.note("google", [], now=NOW + 1200)
     [c] = L.src_calendars(ctx)
     assert "your Outlook calendar" in c.line and "sign in to Outlook" in c.todo
-    assert c.action is None                      # Outlook signs in on the computer only
+    # Outlook signs in again from the chat (outlook_signin.py), with no Graph gate here.
+    assert c.action == {"label": "Sign in again", "say": "connect Outlook"}
+    assert c.todo == L.OUTLOOK_CHAT_TODO and "connect Outlook" in c.detail
+
+
+def test_an_outlook_calendar_signs_in_on_the_computer_where_the_gate_holds_the_sign_in(ctx, tmp_path,
+                                                                                         monkeypatch):
+    import calendar_reads as CR
+    marker = tmp_path / "gate-enabled"
+    marker.write_text("")
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(marker))
+    CR.note("outlook", [{"account": "outlook", "error": "token expired"}], now=NOW)
+    [c] = L.src_calendars(ctx)
+    assert c.action is None and "sign in to Outlook again on its computer" in c.todo
 
 
 def test_google_and_outlook_signed_out_offer_connect_for_google_and_say_outlook(ctx):
@@ -1113,7 +1176,7 @@ def test_google_and_outlook_signed_out_offer_connect_for_google_and_say_outlook(
     [c] = L.src_calendars(ctx)
     assert c.action == {"label": "Connect", "say": "connect Google Calendar"}
     assert c.todo.startswith("Tap Connect, and Tacitus sends you a link to sign in to Google again.")
-    assert "sign in to Outlook again on its computer" in c.todo
+    assert c.todo.endswith("To sign in to Outlook again too, say connect Outlook.")
     for words in (c.title, c.line, c.todo):
         assert GOOGLE_A not in words and not JARGON.search(words) and "\u2014" not in words
 
@@ -1256,3 +1319,91 @@ def test_gmail_sign_in_offers_connect_and_the_tagger_warns_without_a_push(ctx):
     tg = got["sentinel:tagger_heartbeat"]
     assert (tg.level, tg.title, tg.push, tg.action) == ("warn", "Mail sorting stopped", False, None)
     assert tg.todo == "Tacitus's schedule needs a look on its computer. If someone set Tacitus up for you, ask them."
+
+
+# ── the level the owner's PDF reads used ──────────────────────────────
+
+def test_a_pdf_level_below_the_sandbox_shows_and_the_sandbox_clears_it(ctx):
+    """The owner's PDF reads record the level they used (pdf_child.record,
+    #662): the separated fallback and no read at all are warnings, the
+    sandbox and no record are nothing."""
+    import pdf_child as PC
+    assert L.src_pdf(ctx) == []
+    assert PC.record(PC.SEPARATED, "owner:nnp+seccomp", now=NOW - 3600)
+    [c] = L.src_pdf(ctx)
+    assert (c.id, c.level, c.title, c.push, c.since) == ("pdf", "warn", "PDFs read with less protection",
+                                                        False, NOW - 3600)
+    assert c.line == ("Tacitus reads the PDFs in your mail with a separate, limited program, because this "
+                      "computer has no sandbox for them.")
+    assert "owner:nnp+seccomp" in c.detail and "pdf_child.py --check" in c.detail and "Landlock" in c.detail
+    assert PC.record(PC.NOT_READ, "none", now=NOW)
+    [c] = L.src_pdf(ctx)
+    assert (c.title, c.since) == ("PDFs in mail are not read", NOW)
+    assert c.todo == ("Someone needs to install a PDF reader on Tacitus's computer. If someone set Tacitus "
+                      "up for you, ask them.")
+    assert "poppler-utils" in c.detail
+    for words in (c.title, c.line, c.todo):
+        assert not JARGON.search(words) and "—" not in words, words
+    assert PC.record(PC.SANDBOXED, "landlock-8+seccomp", now=NOW + 60)
+    assert L.src_pdf(ctx) == []
+    assert ("pdf", L.src_pdf) in L.SOURCES
+
+
+def test_the_pdf_record_is_read_only_as_an_owner_file(ctx):
+    import pdf_child as PC
+    _write(ctx.private / PC.RECORD, {"version": 1, "level": "not-read", "how": "none",
+                                     "since": NOW, "last": NOW}, mode=0o666)
+    [c] = L.conditions(ctx, [("pdf", L.src_pdf)])
+    assert (c.id, c.title) == ("source:pdf", "A check could not run")
+    _write(ctx.private / PC.RECORD, {"version": 1, "level": "not-read", "how": "<b>made up</b>",
+                                     "since": NOW, "last": NOW})
+    assert L.src_pdf(ctx) == []
+
+
+def test_a_failed_run_in_a_log_is_not_a_second_condition_but_a_failed_attempt_file_is(ctx, tmp_path, monkeypatch):
+    """The sentinel's recent_failures stays whole for its own alert; the light shows it only for a
+    failed-attempt file, which no other check or record sees."""
+    import sentinel as S
+    assert L.FAILED_ATTEMPT == S.FAILED_ATTEMPT
+    logs = tmp_path / "joblogs"
+    logs.mkdir()
+    monkeypatch.setattr(S, "LOG_DIR", logs)
+    (logs / "morning-briefing-20260610-040001.log").write_text("OUTPUT VALIDATION FAILED\nretried\nPosted.\n")
+    ok, detail = S.check_recent_failures()
+    assert not ok and "OUTPUT VALIDATION FAILED" in detail   # the sentinel's own alert keeps it
+    sentinel(ctx, [{"check": "recent_failures", "ok": ok, "detail": detail}])
+    assert L.src_sentinel(ctx) == []                          # a run that recovered is no condition
+    (logs / "morning-briefing-failed-attempt-20260610.txt").write_text("made-up")
+    ok, detail = S.check_recent_failures()
+    sentinel(ctx, [{"check": "recent_failures", "ok": ok, "detail": detail}])
+    [cond] = L.src_sentinel(ctx)
+    assert cond.id == "sentinel:recent_failures" and cond.level == "warn"
+    assert "morning-briefing-failed-attempt-20260610.txt" in cond.detail and "OUTPUT VALIDATION" not in cond.detail
+    sentinel(ctx, [], cleared=[{"check": "recent_failures", "since": iso(NOW - 3000), "until": iso(NOW - 600)}])
+    assert L.sentinel_cleared(ctx) == []
+
+
+def test_the_sign_in_source_speaks_only_for_a_weaker_or_closed_sign_in():
+    """src_signin (tailnet_source.posture, published by the running web
+    chat): nothing when tailscale serve reaches the Unix socket or no chat
+    runs; a warning in plain words with the command in the steps over TCP,
+    and when the sign-in is off for this Tailscale."""
+    assert ("signin", L.src_signin) in L.SOURCES
+    ctx = None
+    assert L.src_signin(ctx, posture=("ok", "Unix socket", "")) == []
+    assert L.src_signin(ctx, posture=("info", "no Tailscale", "")) == []
+    got = L.src_signin(ctx, posture=("warn", "Tailscale 1.98: header sign-in runs over loopback "
+                                     "TCP, the weaker mode", "sudo tailscale serve --bg x"))
+    assert len(got) == 1 and got[0].level == "warn" and "weaker" in got[0].title
+    assert "sudo tailscale serve --bg x" in got[0].detail and got[0].id == "signin"
+    got = L.src_signin(ctx, posture=("warn", "over loopback TCP ..., so the web chat takes the "
+                                     "pairing token only", "fix"))
+    assert "code only" in got[0].title
+    # an install's grace: red, pushes, and the steps in the details
+    got = L.src_signin(ctx, posture=("problem", "works until 2030-01-01 only", "STEPS"))
+    assert got[0].level == "problem" and got[0].push and "STEPS" in got[0].detail
+    assert L.NOTICE_WORDS["signin-grace"][0] == "problem" and L.NOTICE_WORDS["signin-grace"][4]
+    from plain_words import JARGON
+    for c in (got[0], *L.src_signin(ctx, posture=("warn", "weaker mode", "x"))):
+        for words in (c.title, c.line, c.todo):
+            assert not JARGON.search(words), words

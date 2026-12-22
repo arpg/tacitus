@@ -25,3 +25,16 @@ def test_a_default_is_read_from_a_python_and_a_shell_call(tmp_path):
     assert env_table.default_in(py, py.read_text(), "EA_DEMO_ONE") == "'/tmp/x'"
     assert env_table.default_in(sh, sh.read_text(), "EA_DEMO_TWO") == "${HOME}/.ea"
     assert env_table.default_in(py, py.read_text(), "EA_DEMO_NONE") == ""
+
+
+def test_a_hidden_folder_in_the_checkout_is_not_scanned(tmp_path, monkeypatch):
+    """A worktree or tool folder under a dot name holds other branches' code."""
+    stray = tmp_path / ".tool" / "worktrees" / "x" / "preprocessor"
+    stray.mkdir(parents=True)
+    (stray / "thing.py").write_text('import os\nos.environ.get("EA_MADE_UP_NAME")\n')
+    kept = tmp_path / "preprocessor"
+    kept.mkdir()
+    (kept / "real.py").write_text('import os\nos.environ.get("EA_REAL_NAME")\n')
+    monkeypatch.setattr(env_table, "REPO", tmp_path)
+    assert [p.name for p in env_table.source_files()] == ["real.py"]
+

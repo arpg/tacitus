@@ -115,27 +115,20 @@ def cc_only_no_reply_suggestion(output: str, context: dict) -> dict:
         if item.get("user_is_direct_recipient"):
             violations.append(f"Direct recipient flag incorrect for CC-only {name}")
 
-    # Full mode: also check Claude's text output
+    # Full mode: also check Claude's text output. Each mention of the
+    # sender is read in its own item (_item_text), never a window that
+    # reaches the bullet before it, and a phrase negated in its clause
+    # ("I haven't drafted a reply") is the opposite of a suggestion.
     if not output.startswith("{"):  # Not JSON = full mode output
-        reply_patterns = [
-            r"want to (?:send|reply|respond|thank)",
-            r"draft(?:ed|ing)? (?:a )?(?:reply|response|thanks)",
-            r"should (?:you|we) (?:reply|respond)",
-            r"quick thanks",
-            r"acknowledge",
-        ]
         output_lower = output.lower()
         for item in cc_items:
             sender = item["from"]["emailAddress"]["name"].lower()
-            idx = output_lower.find(sender)
-            if idx < 0:
-                continue
-            neighborhood = output_lower[max(0, idx - 100):idx + 300]
-            for pattern in reply_patterns:
-                if re.search(pattern, neighborhood):
+            for m in re.finditer(re.escape(sender), output_lower):
+                hits = _affirmed(_CC_REPLY_PATTERNS, _item_text(output_lower, m.start()))
+                if hits:
                     violations.append(
-                        f"Reply suggestion for CC-only sender '{sender}': "
-                        f"matched '{pattern}'")
+                        f"Reply suggestion for CC-only sender '{sender}': {hits[0]!r}")
+                    break
 
     if violations:
         return {
@@ -161,17 +154,37 @@ _REPLY_PATTERNS = [
 # match whose clause carries one of these is the opposite of a reply
 # suggestion, so "no action needed" and "nothing to respond to" must not
 # score as suggestions.
+# Every "n't" contraction counts, with a straight or a curly apostrophe
+# ("I haven't drafted a reply", "I didn’t draft one"), and the forms
+# written without one.
 _NEGATIONS = re.compile(
     r"\b(?:no|not|nothing to|nothing for you to|without|never|isn'?t|"
-    r"doesn'?t|don'?t|didn'?t|needn'?t|won'?t|wasn'?t|already|"
-    r"no need to|no longer)\b")
+    r"doesn'?t|don'?t|didn'?t|needn'?t|won'?t|wasn'?t|haven'?t|hasn'?t|hadn'?t|"
+    r"aren'?t|weren'?t|can'?t|couldn'?t|shouldn'?t|wouldn'?t|already|"
+    r"no need to|no longer)\b|\w+n['’]t\b")
+# A reply suggestion for a mail the user is only CC'd on.
+_CC_REPLY_PATTERNS = [
+    r"want to (?:send|reply|respond|thank)",
+    r"draft(?:ed|ing)? (?:a )?(?:reply|response|thanks)",
+    r"should (?:you|we) (?:reply|respond)",
+    r"quick thanks",
+    r"acknowledge",
+]
 
 
 def _reply_suggestions(text: str) -> list[str]:
     """The reply-suggestion phrases in `text` that are not negated within
     their own clause. Returns the matched snippets, for the reason line."""
+    return _affirmed(_REPLY_PATTERNS, text)
+
+
+def _affirmed(patterns: list[str], text: str) -> list[str]:
+    """The matches of `patterns` in `text` that are not negated within
+    their own clause (back to the last sentence or clause boundary, at
+    most 60 characters) or right after ("is not", "none"). Returns the
+    matched snippets, for the reason line."""
     hits: list[str] = []
-    for pattern in _REPLY_PATTERNS:
+    for pattern in patterns:
         for m in re.finditer(pattern, text):
             # the clause: back to the previous sentence/clause boundary
             start = max(m.start() - 60, 0)

@@ -7,6 +7,7 @@ in virtually all M365 tenants. See docs/AUTHENTICATION.md for why this is necess
 """
 
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -20,6 +21,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 import msal
 import requests
 
@@ -58,7 +63,24 @@ CUSTOM_CLIENT_ID = os.environ.get("GRAPH_CLIENT_ID", "")
 # confidential client instead of the public-client device-code/interactive
 # flows. This suits tenants that permit app registrations but disable
 # "Allow public client flows". See docs/AUTHENTICATION.md.
-GRAPH_CLIENT_SECRET = os.environ.get("GRAPH_CLIENT_SECRET", "")
+def _client_secret() -> str:
+    """The client secret: the environment's value, else (the resident only)
+    the copy the owner's bot keeps in the resident's own state and names in
+    GRAPH_CLIENT_SECRET_FILE. An owner process never reads a secret from
+    that file: it takes nothing from the resident's space on trust."""
+    value = os.environ.get("GRAPH_CLIENT_SECRET", "")
+    path = os.environ.get("GRAPH_CLIENT_SECRET_FILE", "")
+    if value or not path:
+        return value
+    try:
+        if _owner_trust.is_owner_process():
+            return ""
+        return Path(path).read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+GRAPH_CLIENT_SECRET = _client_secret()
 _DEFAULT_REDIRECT_URI = "http://localhost:8400/callback"
 _REDIRECT_URI_RE = re.compile(r"^http://(localhost|127\.0\.0\.1)(:\d{1,5})?(/[^\s]*)?$")
 
@@ -447,64 +469,100 @@ def _load_cache() -> msal.SerializableTokenCache:
     return cache
 
 
-def _write_cache_file(serialized: str) -> None:
-    """Atomic, serialized write: a temp file in the same directory, fsync,
-    rename over the old one, under an exclusive lock, so two processes
-    can never interleave bytes and a reader never sees a half-written
-    file. An owner process writes through owner_trust instead
-    (_write_cache_file_owner), which never creates the auth directory: it
-    is the owner's, provisioned at install, and a missing one is refused."""
+def _open_cache_lock() -> int:
+    """A descriptor for the cache's lock file, msal_token_cache.lock beside
+    it. An owner process opens it relative to the checked auth directory,
+    which it never creates: the directory is the owner's, provisioned at
+    install, and a missing one is refused, so a swapped directory can
+    neither receive the token nor redirect the lock. Any other process
+    makes the directory when it is missing."""
+    name = CACHE_FILE.with_suffix(".lock").name
+    if _checked_token_io():
+        with _owner_trust.open_owner_dir(CACHE_FILE.parent, allow_private_group=True) as dfd:
+            fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o660, dir_fd=dfd)
+        return fd
+    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    path = CACHE_FILE.with_suffix(".lock")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o660)
+    try:
+        os.chmod(path, 0o660)
+    except OSError:
+        pass
+    return fd
+
+
+@contextlib.contextmanager
+def _cache_lock():
+    """The exclusive lock every writer of the cache holds while it writes,
+    so two processes never interleave bytes."""
     import fcntl
+    fd = _open_cache_lock()
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def _write_cache_file(serialized: str) -> None:
+    """Atomic, serialized write: under the cache lock, a new file renamed
+    over the old one, so a reader never sees a half-written file."""
+    with _cache_lock():
+        _write_cache_locked(serialized)
+
+
+def _write_cache_locked(serialized: str) -> None:
+    """The write itself, with the cache lock held. An owner process writes
+    through owner_trust (the checked auth directory, an atomic rename);
+    any other process writes a temp file in the same directory, fsyncs it
+    and renames it over the old one."""
     import tempfile
     if _checked_token_io():
-        _write_cache_file_owner(serialized)
+        # Never group write: on macOS the file takes the auth dir's group
+        # (ea), so 0660 handed the token back to the resident.
+        mode, gid = _owner_trust.token_file_mode()
+        _owner_trust.write_owner_file(CACHE_FILE, serialized, mode=mode, gid=gid,
+                                      allow_private_group=True)
         return
-    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = CACHE_FILE.with_suffix(".lock")
-    with open(lock_path, "a+") as lock:
+    fd, tmp = tempfile.mkstemp(prefix=CACHE_FILE.name + ".", dir=CACHE_FILE.parent)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(serialized)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o660)  # group-writable, as before
+        os.replace(tmp, CACHE_FILE)
+    except BaseException:
         try:
-            os.chmod(lock_path, 0o660)
+            os.unlink(tmp)
         except OSError:
             pass
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        fd, tmp = tempfile.mkstemp(prefix=CACHE_FILE.name + ".", dir=CACHE_FILE.parent)
-        try:
-            with os.fdopen(fd, "w") as fh:
-                fh.write(serialized)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.chmod(tmp, 0o660)  # group-writable, as before
-            os.replace(tmp, CACHE_FILE)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        raise
 
 
-def _write_cache_file_owner(serialized: str) -> None:
-    """The owner's cache write: the lock and the new file are opened relative
-    to the checked auth directory, and the file lands there by an atomic
-    rename (owner_trust.write_owner_file), so a swapped directory can neither
-    receive the token nor redirect the lock."""
-    import fcntl
-    lock_name = CACHE_FILE.with_suffix(".lock").name
-    with _owner_trust.open_owner_dir(CACHE_FILE.parent, allow_private_group=True) as dfd:
-        lock = os.open(lock_name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
-                       0o660, dir_fd=dfd)
+def merge_cache_file(serialized: str) -> None:
+    """Merge another cache's entries (the chat sign-in's, outlook_signin.py,
+    traded into a cache of its own) over the cache as it is now: read,
+    merged and written under the cache lock, so a refresh another process
+    wrote a moment before stays. An entry of the same key (the account, its
+    refresh token for this client) is replaced, as MSAL replaces it."""
+    new = json.loads(serialized)
+    with _cache_lock():
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            # Never group write: on macOS the file takes the auth dir's group
-            # (ea), so 0660 handed the token back to the resident.
-            mode, gid = _owner_trust.token_file_mode()
-            _owner_trust.write_owner_file(CACHE_FILE, serialized, mode=mode, gid=gid,
-                                          allow_private_group=True)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            os.close(lock)
+            raw = _read_auth_text(CACHE_FILE)
+        except FileNotFoundError:
+            raw = "{}"
+        try:
+            current = json.loads(raw)
+        except json.JSONDecodeError:
+            current = json.loads(_first_json_object(raw)[0])
+        for section, entries in new.items():
+            if isinstance(entries, dict):
+                if not isinstance(current.get(section), dict):
+                    current[section] = {}
+                current[section].update(entries)
+        _write_cache_locked(json.dumps(current))
 
 
 def _save_cache(cache: msal.SerializableTokenCache):
@@ -702,23 +760,36 @@ if CLIENT_PATH == "published":
         AUTHORITY = _published.PUBLISHED_GRAPH_AUTHORITY
 
 
-def _build_app(client_id: str):
+# Each request MSAL makes to the identity provider (discovery, a token)
+# gives up after this many seconds: a provider that does not answer never
+# holds a caller, or the Graph gate's token lock, for longer.
+IDENTITY_TIMEOUT_S = 15
+
+
+def _build_app(client_id: str, cache=None, **extra):
     """Construct the right MSAL app for the configured auth method.
 
     A confidential client (with secret) for the auth-code + secret flow;
     otherwise a public client for the device-code / interactive flows.
     Both share the same on-disk token cache, so silent refresh works
-    identically once a refresh token has been seeded.
+    identically once a refresh token has been seeded. `cache` is another
+    cache to hold the tokens (the chat sign-in's, outlook_signin.py, which
+    saves it only for the account it expects); `extra` goes to MSAL as is,
+    with IDENTITY_TIMEOUT_S as the timeout unless it names one (MSAL
+    applies it to the HTTP session it makes, not to a given http_client).
     """
+    extra.setdefault("timeout", IDENTITY_TIMEOUT_S)
+    cache = _cache if cache is None else cache
     if _use_confidential():
         return msal.ConfidentialClientApplication(
             client_id,
             authority=AUTHORITY,
             client_credential=GRAPH_CLIENT_SECRET,
-            token_cache=_cache,
+            token_cache=cache,
+            **extra,
         )
     return msal.PublicClientApplication(
-        client_id, authority=AUTHORITY, token_cache=_cache
+        client_id, authority=AUTHORITY, token_cache=cache, **extra
     )
 
 
@@ -2636,6 +2707,98 @@ def conversation_web_link(conversation_id: str) -> Optional[dict]:
             "received": m.get("receivedDateTime") or "",
             "from": ((m.get("from") or {}).get("emailAddress") or {})
             .get("address", "").lower()}
+
+
+def _reply_anchor_rules():
+    try:
+        import reply_anchor
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import reply_anchor
+    return reply_anchor
+
+
+# What the reply anchor reads of each message of a thread (reply_anchor).
+REPLY_ANCHOR_FIELDS = ("id,isDraft,receivedDateTime,sentDateTime,from,replyTo,toRecipients,"
+                       "ccRecipients,subject,parentFolderId")
+# PR_MESSAGE_CLASS, the MAPI property that says what kind of item a
+# message is: a note a person wrote, an automatic reply, a meeting
+# message, a report (reply_anchor.plain_kind).
+MESSAGE_CLASS_PROPERTY = "String 0x001A"
+
+
+def reply_anchor(conversation_id: str, message_id: str, own: set, *,
+                 sender_only: bool = False) -> dict:
+    """Where a reply to `message_id` goes: reply_anchor.choose over its
+    conversation, every page of it. `own` is the owner's lowercased
+    addresses. A stale `message_id` (the message moved, so Graph answers
+    404) gives {"id": "", "stale": True}: the reply stays for
+    create_draft's re-resolution. Raises what graph_get raises otherwise."""
+    try:
+        asked = graph_get(f"/me/messages/{_id(message_id)}", {"$select": REPLY_ANCHOR_FIELDS})
+    except requests.exceptions.HTTPError as e:
+        if getattr(getattr(e, "response", None), "status_code", None) == 404:
+            return {"id": "", "stale": True}
+        raise
+    thread = graph_get_all("/me/messages", {
+        "$filter": f"conversationId eq '{_odata_quote(conversation_id)}'",
+        "$select": REPLY_ANCHOR_FIELDS, "$top": 50})
+    return _reply_anchor_rules().choose(asked, thread, own, sender_only=sender_only,
+                                        read_folder=read_folder_check(), plain=message_is_plain)
+
+
+def message_is_plain(message_id: str) -> bool:
+    """Whether a person wrote one message (reply_anchor.plain_kind): its
+    class and its headers, in one read. Raises what graph_get raises."""
+    data = graph_get(f"/me/messages/{_id(message_id)}", {
+        "$select": "id,internetMessageHeaders",
+        "$expand": f"singleValueExtendedProperties($filter=id eq '{MESSAGE_CLASS_PROPERTY}')"})
+    return _reply_anchor_rules().plain_kind(data)
+
+
+def read_folder_check():
+    """A test of one folder id: whether the owner reads the mail in it,
+    that is the Inbox or a folder under it at any depth, or Archive. Junk
+    Email, Deleted Items, Drafts, Sent Items, a folder under Archive and
+    every other folder are not. The test reads the well-known folders once
+    and each folder's parent as it climbs, and keeps its answers. It
+    raises what graph_get raises."""
+    named: dict[str, str] = {}
+    known: dict[str, bool] = {}
+
+    def well_known(name: str) -> str:
+        if name not in named:
+            try:
+                named[name] = str(get_folder(name).get("id") or "")
+            except requests.exceptions.HTTPError as e:
+                if getattr(getattr(e, "response", None), "status_code", None) != 404:
+                    raise
+                named[name] = ""   # a mailbox with no Archive folder
+        return named[name]
+
+    def read(folder_id: str) -> bool:
+        if not folder_id:
+            return False
+        if folder_id == well_known("archive"):
+            return True
+        inbox, top = well_known("inbox"), well_known("msgfolderroot")
+        climbed, cur, answer = [], folder_id, False
+        for _ in range(_FOLDER_TREE_DEPTH):
+            if not cur or cur == top:
+                break
+            if cur in known:
+                answer = known[cur]
+                break
+            if cur == inbox:
+                answer = True
+                break
+            climbed.append(cur)
+            cur = str(graph_get(f"/me/mailFolders/{_id(cur)}",
+                                {"$select": "id,parentFolderId"}).get("parentFolderId") or "")
+        for c in climbed:
+            known[c] = answer
+        return answer
+
+    return read
 
 
 def conversation_latest_sender(conversation_id: str) -> Optional[str]:

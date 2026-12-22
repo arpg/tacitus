@@ -21,17 +21,24 @@ from collections.abc import Mapping
 from pathlib import Path
 
 try:
+    # This release's pinned packages first (docs/updates.md): the platform
+    # modules below and botcore's import the Slack client, requests and
+    # cryptography.
+    from .. import release_packages  # noqa: F401
     from .. import brand as _brand
     from .. import card_text  # noqa: F401  (chat.card_text: the card builders' inert())
     from .. import ea_config
     from .. import owner_trust
     from .. import resident_io as _rio
+    from .. import signin_addresses as _signin_addresses
 except ImportError:
+    import release_packages  # noqa: F401
     import brand as _brand
     import card_text  # noqa: F401
     import ea_config
     import owner_trust
     import resident_io as _rio
+    import signin_addresses as _signin_addresses
 
 from . import _botcore_path  # noqa: F401
 from botcore.chat import names as _names
@@ -40,6 +47,14 @@ from botcore.chat import names as _names
 # the install's brand (brand.py, docs/brand.md), set before any platform
 # module loads: a module that builds its text at import reads them then.
 _names.use(lambda: _brand.load().as_dict())
+
+from botcore.chat import owner_text as _owner_text
+
+# The web chat's store keeps the owner's words with each sign-in address's
+# code left out, from its first write on (signin_addresses.py): the bot is
+# handed the message as typed and finishes the sign-in with it, and no
+# reader of the store sees the code, even before the bot answers.
+_owner_text.use(_signin_addresses.redact)
 
 from . import files as _files
 
@@ -262,7 +277,7 @@ def _build_web(cfg: dict, *, writer_only: bool = False, trusted: bool = False) -
     the block came from the owner-private chat.json."""
     return _with_quiet(_web_class().from_config(
         cfg.get("web") or {}, writer_only=writer_only, trusted_config=trusted,
-        untrusted_roots=untrusted_roots()))
+        untrusted_roots=untrusted_roots(), resident_user=owner_trust.resident_user()))
 
 
 def quiet_until() -> float | None:
@@ -336,7 +351,8 @@ def _load_primary(cfg: dict, *, for_cli: bool, ea_dir: str | Path | None,
         web = cfg.get("web") or {}
         return _with_quiet(mod.WebFrontend.from_config(
             web, store_path=_web_store_path(web, ea_dir), writer_only=for_cli,
-            trusted_config=trusted, untrusted_roots=untrusted_roots()))
+            trusted_config=trusted, untrusted_roots=untrusted_roots(),
+            resident_user=owner_trust.resident_user()))
     raise ChatError(f"unknown chat frontend {name!r}; expected one of {', '.join(FRONTENDS)}")
 
 

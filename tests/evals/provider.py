@@ -32,9 +32,10 @@ PREPROCESS_DIR = SCRIPT_DIR / "preprocessor"
 EVAL_DIR = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(PREPROCESS_DIR))
+import cli_limit  # noqa: E402
 
 # A full-mode run is a tool-using model running as the owner, so nothing
-# it reads may come from the resident's space (docs/SECURITY.md, "Owner
+# it reads may come from the resident's space (docs/security-model.md, "Owner
 # trust rules"). Its config comes from the eval's own made-up config, then
 # the repository's templates, never from the live ~/.ea/config, which the
 # resident writes.
@@ -387,9 +388,19 @@ def _harness_error_for(stdout: str, stderr: str, returncode: int,
                   or parsed.get("subtype") or f"exit {returncode}")
         return f"claude CLI reported an error: {str(detail)[:200]}"
 
+    # A successful envelope's `result` is the model's reply, which may mention
+    # a rate limit or an error in its own words (a briefing about mail reads,
+    # say). Stdout is read only for a short reply that starts with one of the
+    # CLI's own failure lines (they open the reply: "You've hit your limit",
+    # "Invalid API key", "API Error: ... Internal server error"); stderr is
+    # read whole.
+    reply = str(parsed.get("result") or "").strip().lower()
+    own_line = reply[:200] if len(reply) < 300 else ""
+    api_line = own_line.startswith("api error")  # its words come after the status and the error type
+    opening = re.sub(r"^(?:you'?ve |you have )", "", own_line)
     for marker in _CLI_FAILURE_MARKERS:
-        if marker in head or marker in err:
-            return f"claude CLI failure message: {(head or err)[:200]}"
+        if marker in err or opening.startswith(marker) or (api_line and marker in own_line):
+            return f"claude CLI failure message: {(own_line or err)[:200]}"
 
     if returncode != 0:
         return f"claude exited {returncode}: {(err or head)[:200]}"
@@ -570,6 +581,7 @@ def _invoke_claude(env_paths: dict, skill: str, model: str,
         tool_calls = []
         output_text = ""
         parsed = None
+        data = None
         try:
             data = json.loads(result.stdout)
             if isinstance(data, list):
@@ -590,9 +602,15 @@ def _invoke_claude(env_paths: dict, skill: str, model: str,
 
         harness_error = _harness_error_for(
             result.stdout, result.stderr, result.returncode, parsed)
+        # A usage or rate limit, by its reason (cli_limit): the suite
+        # stops at it instead of running every fixture into it.
+        limit = cli_limit.classify(result.stdout, result.stderr, data)
+        if limit:
+            harness_error = f"claude CLI stopped at a limit: {cli_limit.words(limit)}"
 
         return {
             "output": "" if harness_error else output_text,
+            "limit": cli_limit.stored(limit),
             "tool_calls": tool_calls,
             "exit_code": result.returncode,
             "duration_s": duration,
@@ -834,6 +852,7 @@ def call_api(prompt: str, options: dict, context: dict) -> dict:
             "duration_s": result.get("duration_s", 0),
             "exit_code": result.get("exit_code", 0),
             "harness_error": result.get("harness_error", ""),
+            "limit": result.get("limit"),
             "permission_denials": result.get("permission_denials", []),
             "num_turns": result.get("num_turns"),
             "fixture_name": os.path.basename(fixture_path),

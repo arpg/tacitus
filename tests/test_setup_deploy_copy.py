@@ -4,7 +4,7 @@ scripts/install/setup-ea-user.sh and scripts/install/setup-ea-user-macos.sh run 
 source into ea-bot's home, where ea-bot can put its own tree or a symlink
 at the copy's name. Step 3 of each script enters the copy and checks the
 directory it is in before any git command or chown there (the deploy hook's
-deploy_tree_ok + deploy_git, docs/SECURITY.md "Owner trust rules"):
+deploy_tree_ok + deploy_git, docs/security-model.md "Owner trust rules"):
 
 - a symlink at the copy's name, or a .git that is one, is refused, and git
   never runs in the tree behind it;

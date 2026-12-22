@@ -53,6 +53,7 @@ body:
       options:
         - Outlook (Microsoft 365)
         - Gmail or Google Calendar
+        - A Mac's own Mail or Calendar
         - Web chat
         - Slack
         - No chat platform
@@ -64,7 +65,7 @@ body:
         - install.sh
         - /setup 1. Mode
         - /setup 2. Identity or 2b. Institution
-        - /setup 3. Outlook (app registration or sign-in)
+        - /setup 3. Your accounts (the list, an Outlook or Gmail sign-in)
         - /setup 4. Google Calendar
         - /setup 5. Service account (scripts/install/setup-ea-user.sh, ea-bot login) or 5b. Claude or Codex
         - /setup 6. Chat platform

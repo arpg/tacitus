@@ -840,6 +840,138 @@ def test_a_release_signed_by_another_key_is_never_installed(install, tmp_path):
     assert us.installed(paths.live)["version"] == "v0.1.2"
 
 
+# ── the release's Python packages ───────────────────────────────────
+
+def _versions(monkeypatch, have: dict) -> None:
+    """The interpreter's installed packages, as the check reads them."""
+    import importlib.metadata as md
+
+    def version(name):
+        if name not in have:
+            raise md.PackageNotFoundError(name)
+        return have[name]
+    monkeypatch.setattr(md, "version", version)
+
+
+REQS = ("made-up-client>=1.2\n# a comment line\nmade-up-extra[fast] >= 2.0.1  # why it is here\n"
+        "made-up-pdf>=7.2.0  # optional: the code runs without it\n")
+
+
+def test_a_release_that_needs_a_missing_package_is_held_with_the_command_and_tried_again(
+        install, monkeypatch, capsys):
+    commit(install["origin"], "requirements.txt", REQS, "a new requirement")
+    sign_tag(install["origin"], "v0.1.3", install["key"])
+    paths, host = install["paths"], FakeHost()
+    _versions(monkeypatch, {"made-up-extra": "1.9"})
+    rc = update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: [])
+    assert rc == 1 and host.restarts == []
+    assert us.installed(paths.live)["version"] == "v0.1.1"
+    assert not list((install["opt"] / "ea-system.releases").glob(".staging-*"))
+    held = us.load_status(paths.private)["held_back"]
+    assert held["version"] == "v0.1.3"
+    assert held["packages"] == ["made-up-client>=1.2 (not installed)", "made-up-extra>=2.0.1 (installed 1.9)"]
+    words = held["command"].split()
+    assert words[0] == sys.executable and words[1:4] == ["-m", "pip", "install"]
+    assert held["command"].endswith("--no-warn-script-location 'made-up-client>=1.2' 'made-up-extra>=2.0.1'")
+    assert "made-up-pdf" not in held["command"]                  # an optional line never holds
+    status, detail, fix = us.doctor_row(paths.live, paths.private, paths.ea)
+    assert status == "WARN" and "v0.1.3 waits for Python packages: made-up-client>=1.2" in detail
+    assert fix.startswith("run: " + held["command"]) and "next hourly run" in fix
+    # the next run checks again, says it still waits and changes nothing
+    last = us.load_status(paths.private)["last_apply"]
+    capsys.readouterr()
+    assert update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: []) == 0
+    assert "v0.1.3 still waits for made-up-client>=1.2" in capsys.readouterr().out
+    assert us.load_status(paths.private)["last_apply"] == last and host.restarts == []
+    # once the command has run, the next run installs the release
+    _versions(monkeypatch, {"made-up-client": "1.2.0", "made-up-extra": "2.1"})
+    assert update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: []) == 0
+    st = us.load_status(paths.private)
+    assert st["installed"] == "v0.1.3" and "held_back" not in st and host.restarts == ["ea-chat-bot"]
+
+
+def test_a_dry_run_names_the_missing_packages(install, monkeypatch, capsys):
+    commit(install["origin"], "requirements.txt", "made-up-client>=1.2\n", "a new requirement")
+    sign_tag(install["origin"], "v0.1.3", install["key"])
+    _versions(monkeypatch, {})
+    paths, host = install["paths"], FakeHost()
+    assert update.apply(paths, host, channel="latest", dry_run=True, idle_probe=lambda: []) == 1
+    out = capsys.readouterr().out
+    assert "packages: missing made-up-client>=1.2 (not installed); run: " in out
+    assert "held_back" not in us.load_status(paths.private) and host.restarts == []
+
+
+def test_slack_s_list_counts_only_when_the_owner_s_chat_file_names_slack(install, monkeypatch):
+    commit(install["origin"], "requirements-slack.txt", "made-up-slack>=1.0\n", "slack list")
+    sign_tag(install["origin"], "v0.1.3", install["key"])
+    _versions(monkeypatch, {})
+    paths = install["paths"]
+    commit_id = git(install["origin"], "rev-parse", "v0.1.3^{commit}")
+    update.fetch_tags(paths.cache, paths.repo_url)
+    # the resident's config may say Slack: it decides nothing here
+    set_config(install["ea"], profile="assistant", chat={"frontend": "slack"})
+    assert update.package_gap(paths, commit_id) is None
+    (paths.private / "chat.json").write_text(json.dumps({"frontend": "slack"}))
+    os.chmod(paths.private / "chat.json", 0o600)
+    gap = update.package_gap(paths, commit_id)
+    assert gap["packages"] == ["made-up-slack>=1.0 (not installed)"]
+    (paths.private / "chat.json").write_text(json.dumps({"frontend": "web"}))
+    assert update.package_gap(paths, commit_id) is None
+
+
+def test_a_check_that_cannot_run_lets_the_update_go_on(install, monkeypatch, capsys):
+    paths, host = install["paths"], FakeHost()
+    monkeypatch.setattr(update, "package_gap", lambda p, c: 1 / 0)
+    assert update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: []) == 0
+    assert us.load_status(paths.private)["installed"] == "v0.1.2"
+    assert "the package check did not run (ZeroDivisionError" in capsys.readouterr().out
+
+
+def test_the_requirement_lines_and_the_floor_check():
+    sys.path.insert(0, str(REPO / "scripts" / "install"))
+    import install_plan as ip
+    rows = ip.requirement_lines(REQS + "made-up-plain\n  \n-r other.txt\n")
+    assert rows == [("made-up-client", "1.2", False), ("made-up-extra", "2.0.1", False),
+                    ("made-up-pdf", "7.2.0", True), ("made-up-plain", "", False)]
+    assert ip.below("1.9", "2.0.1") and ip.below("2.0", "2.0.1") and not ip.below("2.0.1", "2.0.1")
+    assert not ip.below("2.1rc1", "2.0.1") and not ip.below("10.0", "9.15.6755") and ip.below("1.26", "1.30")
+    have = {"made-up-client": "1.2", "made-up-plain": "0.1"}
+    import importlib.metadata as md
+
+    def version(name):
+        if name not in have:
+            raise md.PackageNotFoundError(name)
+        return have[name]
+    assert ip.unmet(rows, version) == [("made-up-extra", "2.0.1", "")]
+    # this repository's own lists parse, and pypdf is the optional one
+    real = ip.requirement_lines((REPO / "requirements.txt").read_text())
+    assert [n for n, _f, opt in real if opt] == ["pypdf"] and all(f for _n, f, _o in real)
+
+
+def test_the_command_takes_the_flag_only_on_an_externally_managed_python(monkeypatch):
+    sys.path.insert(0, str(REPO / "scripts" / "install"))
+    import install_plan as ip
+    monkeypatch.setattr(ip, "externally_managed", lambda: True)
+    assert ip.install_words(["made-up>=1"]) == [sys.executable, "-m", "pip", "install",
+                                                "--break-system-packages", "--no-warn-script-location",
+                                                "made-up>=1"]
+    monkeypatch.setattr(ip, "externally_managed", lambda: False)
+    assert "--break-system-packages" not in ip.install_words(["made-up>=1"])
+
+
+def test_the_briefing_and_version_name_the_command_of_a_package_hold(env):
+    _layout_at(env, "v0.1.2")
+    us.mark_briefed(env["live"], env["priv"])
+    _status(env, held_back={"version": "v0.1.3", "reason": "x", "packages": ["made-up>=1 (not installed)"],
+                            "command": "/usr/bin/python3 -m pip install 'made-up>=1'"})
+    assert us.briefing_line(env["live"], env["priv"]) == (
+        ":gear: Update v0.1.3 waits for a Python package; running v0.1.2. "
+        "Owner step: run `/usr/bin/python3 -m pip install 'made-up>=1'`.")
+    text = us.version_text(env["live"], env["priv"], env["ea"])
+    assert "Update v0.1.3 waits for Python packages (made-up>=1 (not installed))." in text
+    assert "`/usr/bin/python3 -m pip install 'made-up>=1'`" in text
+
+
 def test_rollback_by_hand_switches_to_previous_and_holds_the_release(install):
     paths, host = install["paths"], FakeHost()
     update.apply(paths, host, channel="latest", gate_kw=fast_gate(), idle_probe=lambda: [])

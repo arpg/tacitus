@@ -2918,10 +2918,12 @@ def test_the_handoff_routes_over_http_log_no_mailbox(loop):
         NO_PROXY.open(f"{base}/r/{install}/handoff", timeout=5)  # a GET of the bot's route
     assert err.value.code == 405
     err.value.close()
-    assert not [line for line in logs if m in line], "a log line names the mailbox"
-    assert any(" GET h - 200 " in line for line in logs)
-    assert any(" GET h - 404 " in line for line in logs)
-    assert any(f" POST handoff {install} 200 " in line for line in logs)
+    # The relay writes a request's log line after it sends the answer, so a
+    # line can land just after the client has read its response: wait for
+    # each line, then check that none names the mailbox.
+    for want in (" GET h - 200 ", " GET h - 404 ", f" POST handoff {install} 200 "):
+        assert _until(lambda: any(want in line for line in list(logs)), timeout=5), want
+    assert not [line for line in list(logs) if m in line], "a log line names the mailbox"
     assert m not in json.dumps(relay.counts())
 
 

@@ -4,7 +4,7 @@
 # scripts/install/setup-ea-user-macos.sh and deploy/enable-mail-mediation.sh; it defines
 # functions only and changes nothing when sourced.
 #
-# Everything under the resident's home is ea-bot space (docs/SECURITY.md
+# Everything under the resident's home is ea-bot space (docs/security-model.md
 # "Owner trust rules"): ea-bot can rename or replace any entry there, so a
 # path a root step checked can name another object, or a link, by the time
 # the step acts on it. Four rules follow.

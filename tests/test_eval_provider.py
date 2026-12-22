@@ -91,17 +91,33 @@ def test_a_local_time_takes_the_zone_s_offset_for_its_moved_date():
     summer, _ = provider.rebase_fixture(fx, dt.date(2026, 6, 10))
     assert summer["briefing"]["availability_merged"][0]["start"].endswith("T09:00:00-06:00")
 
+
+def _envelope(result: str) -> tuple[str, dict]:
+    doc = {"type": "result", "subtype": "success", "is_error": False, "result": result}
+    return json.dumps(doc), doc
+
+
+def test_a_briefing_that_mentions_a_rate_limit_is_judged_not_a_harness_error():
+    out, doc = _envelope(":sunny: Briefing. Microsoft is rate limiting the mail reads, so the list is short.")
+    assert provider._harness_error_for(out, "", 0, doc) == ""
+    out, doc = _envelope(":sunny: Briefing. The internal server error on the relay is gone.")
+    assert provider._harness_error_for(out, "", 0, doc) == ""
+
+
+def test_a_cli_failure_line_is_still_a_harness_error():
+    out, doc = _envelope("You've hit your limit. Resets 2am")
+    assert "failure message" in provider._harness_error_for(out, "", 0, doc)
+    out, doc = _envelope("Invalid API key. Please run /login")
+    assert "failure message" in provider._harness_error_for(out, "", 0, doc)
+    out, doc = _envelope('API Error: 500 {"type":"error","error":{"message":"Internal server error"}}')
+    assert "failure message" in provider._harness_error_for(out, "", 0, doc)
+    out, doc = _envelope(":sunny: Briefing.")
+    assert "failure message" in provider._harness_error_for(out, "Error: rate limit exceeded", 0, doc)
+    # Stdout that is not the JSON envelope keeps every marker.
+    assert "no JSON envelope" in provider._harness_error_for("rate limit reached", "", 1, None)
+
+
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

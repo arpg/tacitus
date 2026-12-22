@@ -119,6 +119,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import ledger as ledger_mod
 import closure  # noqa: E402
 import ea_moves  # noqa: E402
@@ -126,7 +127,6 @@ import owner_trust as _owner_trust  # noqa: E402
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
 AUTONOMY_FILE = EA_DIR / "config" / "autonomy-tiers.json"
-LOG_FILE = EA_DIR / "logs" / "ledger-sync.log"
 
 # Inbox states a candidate row can be in. ARCHIVED is the ONLY one that
 # closes; the other two defer. "unknown" exists because a Graph 404 does

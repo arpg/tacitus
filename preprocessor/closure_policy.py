@@ -98,11 +98,23 @@ nightly run, which reads it from the events.
     closure_policy.py freeze [--off]
     closure_policy.py reset
     closure_policy.py backtest [--days 30] [--json]
+    closure_policy.py hand <signal> quiet|ask|auto
+    closure_policy.py progress [--signal <signal>]... [--json]
+
+The owner's hand (set_hand) sets one signal by hand: `quiet` closes its
+proposals without a card now, as if its record had earned it (high-stakes
+rows still get a card, and the quiet fail rule still ends it), `ask` keeps
+it proposing, `auto` gives it back to its record. `progress` says what a
+signal still needs before it closes quietly, and how long that takes at
+its recent rate; the watched signals (WATCHED) show it under `show`, and
+their moves to closing without a card, or back, are told in the EA
+channel.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sqlite3
@@ -180,6 +192,25 @@ _SIGNAL_RE = re.compile(r"[a-z][a-z0-9_:+.-]{0,60}")
 # where it closes.
 PROPOSING = ("proposal", PROMOTED, QUIET)
 CLOSING = ("decisive", DEMOTED)
+
+# The owner's hand on one signal (set_hand, `closure_policy.py hand`): QUIET
+# closes its proposals without a card from now on, where a quiet close may
+# happen (closure.hill_move: never a high-stakes row), before its record
+# earns it; HAND_ASK keeps it proposing whatever its record says. A hand
+# names a base signal and holds for each of its keys. A hand-set quiet
+# signal still meets the quiet fail rule on the decisions made since the
+# hand was set (_fails_quiet): when too many were kept open, the hand ends
+# and the signal asks again, and the change says why. With no hand the
+# record decides, as before.
+HAND_ASK = "ask"
+HANDS = (QUIET, HAND_ASK)
+# The signals the owner waits on: `show` and `progress` say what each
+# still needs before it closes quietly (progress()), and a move of one to
+# closing without a card, or back to asking, is also told in the EA
+# channel, not only in debug mode (_tell). The words name each for him.
+WATCHED = {"llm:reconcile-elsewhere": "A reply you may have given in another thread"}
+# The weeks progress() reads for a signal's rate of decisions.
+RATE_WEEKS = 4
 
 
 def _now_dt() -> datetime:
@@ -525,16 +556,27 @@ _CACHE: dict = {"at": -1e18, "path": "", "data": {}, "on": True, "buttons": True
 
 def _clean(data) -> dict:
     """The policy as the readers take it: a dict whose signals block holds
-    only loop signals with a known state."""
+    only loop signals with a known state, and whose hand block holds only
+    base loop signals with a known hand."""
     if not isinstance(data, dict):
         return {}
     sigs = data.get("signals") if isinstance(data.get("signals"), dict) else {}
     data = dict(data)
     data["signals"] = {s: r for s, r in sigs.items()
                        if in_loop(s) and isinstance(r, dict) and r.get("state", "") in ("",) + STATES}
+    hand = data.get("hand") if isinstance(data.get("hand"), dict) else {}
+    data["hand"] = {s: {"to": r["to"], "at": str(r.get("at") or "")} for s, r in hand.items()
+                    if in_loop(s) and base_signal(s) == s and isinstance(r, dict) and r.get("to") in HANDS}
     if not isinstance(data.get("changes"), list):
         data["changes"] = []
     return data
+
+
+def hand_of(data: dict, signal: str) -> str:
+    """The owner's hand on this signal (or policy key) in `data`: QUIET,
+    HAND_ASK or ""."""
+    rec = ((data or {}).get("hand") or {}).get(base_signal(signal))
+    return str(rec.get("to") or "") if isinstance(rec, dict) else ""
 
 
 def _read_mirror(path: Path | None = None) -> dict:
@@ -602,9 +644,10 @@ def bounded(raw, ds: list[Decision], now: datetime) -> dict:
         record's, not the file's; `why` is plain text, trimmed.
 
     `frozen` stands only when no signal is promoted (a freeze would keep a
-    promotion past every reopen). The history keeps the well-formed changes,
-    marked as already told; `updated_at` and `renewals_repaired` keep a time
-    no later than `now`."""
+    promotion past every reopen). A hand keeps only HAND_ASK (toward
+    proposing): a quiet hand is the owner's to set in his own file. The
+    history keeps the well-formed changes, marked as already told;
+    `updated_at` and `renewals_repaired` keep a time no later than `now`."""
     stamp = _iso(now)
     data = _clean(raw)
     by: dict[str, list[Decision]] = defaultdict(list)
@@ -650,6 +693,8 @@ def bounded(raw, ds: list[Decision], now: datetime) -> dict:
             "signals": signals, "changes": (told + changes)[-CHANGES_KEEP:],
             "updated_at": _stamp(data.get("updated_at"), now),
             "renewals_repaired": _stamp(data.get("renewals_repaired"), now),
+            "hand": {s: {"to": h["to"], "at": _stamp(h.get("at"), now) or stamp}
+                     for s, h in (data.get("hand") or {}).items() if h.get("to") == HAND_ASK},
             "thresholds": thresholds(), "adopted_at": stamp}
 
 
@@ -734,8 +779,10 @@ def _buttons() -> bool:
 
 def recorded(signal: str) -> str:
     """PROMOTED, DEMOTED or "" as the file this process reads records it
-    for this signal, with the switch and the buttons applied: what the
-    closure report shows."""
+    for this signal, with the switch, the owner's hand and the buttons
+    applied: what the closure report shows. A quiet hand makes a signal
+    that asks quiet (a promoted or demoted one keeps its state); an ask
+    hand makes one that closes at once ask."""
     if not in_loop(signal):
         return ""
     got = _cached()
@@ -748,7 +795,12 @@ def recorded(signal: str) -> str:
         # unless the policy is frozen or was reset.
         rec = ({"state": QUIET} if got["data"] and seeded(signal)
                and not got["data"].get("frozen") and not got["data"].get("unseeded") else {})
-    st = rec.get("state")
+    st = rec.get("state") or ""
+    hand = hand_of(got["data"], signal)
+    if hand == HAND_ASK and st in AT_ONCE:
+        st = ""
+    elif hand == QUIET and st == "":
+        st = QUIET
     if st in AT_ONCE and not got["buttons"]:
         return ""
     return st if st in STATES else ""
@@ -804,6 +856,7 @@ def _base(data: dict) -> dict:
            "signals": data.get("signals") or {}, "changes": data.get("changes") or [],
            "updated_at": data.get("updated_at") or "",
            "renewals_repaired": data.get("renewals_repaired") or "",
+           "hand": dict(data.get("hand") or {}),
            "thresholds": thresholds()}
     for key in ("adopted_at", "unseeded"):
         if data.get(key):
@@ -897,15 +950,23 @@ def _health_line(ch: dict) -> str:
 def _post(lines: list[str]) -> bool:
     """The night's signal changes: a diagnostic, posted only in debug mode
     (chat_notify, Debug mode); a change counts as posted either way."""
+    return _send(lines, told=False)
+
+
+def _send(lines: list[str], *, told: bool) -> bool:
+    """One post: the health channel's diagnostic, or with `told` a watched
+    signal's move for the owner himself, in his EA channel whatever the
+    debug mode (_tell)."""
     try:
         try:
             import chat_notify
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import chat_notify
-        return bool(chat_notify.post(chat_notify.health_channel_key(), "\n".join(lines),
-                                     diagnostic=True, light="closure-signals"))
+        key = "ea-assistant" if told else chat_notify.health_channel_key()
+        return bool(chat_notify.post(key, "\n".join(lines), diagnostic=not told,
+                                     light="" if told else "closure-signals"))
     except Exception as e:
-        print(f"closure_policy: the health post failed: {e}", file=sys.stderr)
+        print(f"closure_policy: the {'owner' if told else 'health'} post failed: {e}", file=sys.stderr)
         return False
 
 
@@ -936,6 +997,8 @@ def update(*, db_path: Path | None = None, now: datetime | None = None, post: bo
     def fn(cur: dict) -> dict:
         data = _base(cur)
         signals, changes = step(data, known, stamp)
+        data["hand"], ended = _hand_step(data["hand"], known, stamp)
+        changes = changes + ended
         data["signals"] = signals
         data["changes"] = (data["changes"] + [{**c, "posted": False} for c in changes]
                            )[-CHANGES_KEEP:]
@@ -970,7 +1033,189 @@ def update(*, db_path: Path | None = None, now: datetime | None = None, post: bo
                 return data
             _write(mark)
             result["posted"] = len(pending)
+    tell = [c for c in load().get("changes") or [] if _told_change(c) and not c.get("told")]
+    if tell and post and _tell([_tell_line(c) for c in tell]):
+        keys = {(c.get("at"), c.get("signal"), c.get("to")) for c in tell}
+
+        def told(cur: dict) -> dict:
+            data = _base(cur)
+            for c in data["changes"]:
+                if (c.get("at"), c.get("signal"), c.get("to")) in keys:
+                    c["told"] = True
+            return data
+        _write(told)
+        result["told"] = len(tell)
     return result
+
+
+# ── the owner's hand and the watched signals ──────────────────────────
+
+def _hand_step(hand: dict, known: list[Decision], stamp: str) -> tuple[dict, list[dict]]:
+    """The hand block after the nightly run, and the changes: a quiet hand
+    whose signal's decisions since the hand was set fail the quiet test
+    (_fails_quiet) ends, and the signal asks again."""
+    hand = dict(hand or {})
+    changes = []
+    for base, h in sorted(hand.items()):
+        if not isinstance(h, dict) or h.get("to") != QUIET:
+            continue
+        after = [d for d in known if base_signal(d.signal) == base and d.track in PROPOSING
+                 and d.at > str(h.get("at") or "")]
+        if _fails_quiet(after):
+            hand.pop(base)
+            changes.append({"at": stamp, "signal": base, "from": QUIET, "to": "", "hand": True,
+                            "why": _say(_numbers(after), "decisions since you set it to close quietly")
+                            + "; too many were kept open, so it asks again"})
+    return hand, changes
+
+
+def set_hand(signal: str, to: str, *, now: datetime | None = None) -> dict:
+    """The owner's hand on a signal: QUIET ("quiet"), HAND_ASK ("ask"), or
+    "auto" to give it back to its record. It holds for every key of the
+    signal. An owner process only; the change is listed with the night's
+    changes, and a watched signal's is told in the EA channel."""
+    base = base_signal(signal)
+    if not in_loop(base):
+        return {"refused": f"{signal or 'that'} is not a signal the owner's record can move"}
+    if to not in HANDS + ("auto",):
+        return {"refused": f"the hand is quiet, ask or auto, not {to!r}"}
+    stamp = _iso(now or _now_dt())
+    out: dict = {"signal": base, "hand": "" if to == "auto" else to}
+
+    def fn(cur: dict) -> dict:
+        data = _base(cur)
+        old = hand_of(data, base)
+        recorded_state = ((data["signals"].get(base) or {}).get("state") or "")
+        if to == "auto":
+            data["hand"].pop(base, None)
+        else:
+            data["hand"][base] = {"to": to, "at": stamp}
+        before = QUIET if old == QUIET else "" if old == HAND_ASK else recorded_state
+        after = QUIET if to == QUIET else "" if to == HAND_ASK else recorded_state
+        if before != after:
+            why = {QUIET: "you set it to close quietly", HAND_ASK: "you set it to ask you",
+                   "auto": "you gave it back to its record"}[to]
+            data["changes"] = (data["changes"] + [{"at": stamp, "signal": base, "from": before,
+                                                   "to": after, "why": why, "hand": True,
+                                                   "posted": False}])[-CHANGES_KEEP:]
+        return data
+    if not _write(fn):
+        return {"refused": NOT_OWNER if not _owner() else "the policy file was not written"}
+    return out
+
+
+def _told_change(c: dict) -> bool:
+    """A change the owner hears of in the EA channel: a watched signal
+    that begins to close without a card, or stops."""
+    return (isinstance(c, dict) and base_signal(c.get("signal")) in WATCHED
+            and (c.get("to") in AT_ONCE or c.get("from") in AT_ONCE)
+            and (c.get("to") or "") != (c.get("from") or ""))
+
+
+def _tell_line(c: dict) -> str:
+    try:
+        try:
+            import brand as _brand
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import brand as _brand
+        who = _brand.assistant()
+    except Exception:
+        who = "Tacitus"
+    words = WATCHED.get(base_signal(c.get("signal")), label(c.get("signal")))
+    if c.get("to") in AT_ONCE:
+        head = (f"{words}: {who} now closes these without a card, but never one with a date ahead, "
+                "money or a priority sender. Each close is listed with Not done.")
+    else:
+        head = f"{words}: {who} asks you again before it closes these."
+    why = str(c.get("why") or "").rstrip(".")
+    return f"{head} Why: {why}." if why else head
+
+
+def _tell(lines: list[str]) -> bool:
+    """The owner's own channel, not a diagnostic: a watched signal's move."""
+    return _send(lines, told=True)
+
+
+_PAD = Decision("", "proposal", True, "", "", "", "")
+
+
+def needed(ds: list[Decision]) -> int | None:
+    """How many more confirmed decisions, with none kept open, this key's
+    proposing decisions `ds` (oldest first) need before the quiet test
+    passes (_earns_quiet); 0 when it passes now."""
+    for k in range(0, WINDOW + 1):
+        if _earns_quiet(list(ds) + [_PAD] * k):
+            return k
+    return None
+
+
+def progress(signal: str, ds: list[Decision], *, now: datetime | None = None,
+             data: dict | None = None) -> dict:
+    """What a signal still needs before it closes quietly, per key it has a
+    record on (its base key always): {"signal", "words", "hand", "keys":
+    [{"key", "label", "state", "decisions", "confirmed", "kept_open",
+    "needs", "per_week", "weeks"}]}. `ds` are the decisions (decisions());
+    `needs` counts confirmed decisions with none kept open; `per_week` is
+    the key's decisions a week over the last RATE_WEEKS weeks and `weeks`
+    the weeks `needs` takes at that rate (None with no decision in them)."""
+    now = now or _now_dt()
+    data = load() if data is None else data
+    base = base_signal(signal)
+    since = _iso(now - timedelta(weeks=RATE_WEEKS))
+    keys = sorted({d.signal for d in ds if base_signal(d.signal) == base} | {base})
+    out = {"signal": base, "words": WATCHED.get(base, ""), "hand": hand_of(data, base), "keys": []}
+    for k in keys:
+        mine = [d for d in ds if d.signal == k and d.track in PROPOSING]
+        last = mine[-WINDOW:]
+        right = sum(1 for d in last if d.right)
+        need = needed(mine)
+        per_week = round(sum(1 for d in mine if d.at >= since) / RATE_WEEKS, 1)
+        rec = (data.get("signals") or {}).get(k) or {}
+        weeks = 0 if need == 0 else (math.ceil(need / per_week) if per_week and need else None)
+        out["keys"].append({"key": k, "label": label(k), "state": rec.get("state") or "",
+                            "decisions": len(last), "confirmed": right, "kept_open": len(last) - right,
+                            "needs": need, "per_week": per_week, "weeks": weeks})
+    return out
+
+
+def read_progress(signal: str, *, db_path: Path | None = None, now: datetime | None = None) -> dict:
+    """progress() over the ledger's decisions in the last LOOKBACK_DAYS."""
+    now = now or _now_dt()
+    path = Path(db_path or ledger_path())
+    if not path.exists():
+        return progress(signal, [], now=now)
+    conn = _ledger.guarded_connect(path, read_only=True)
+    try:
+        ds = decisions(conn, since=_iso(now - timedelta(days=LOOKBACK_DAYS)), now=now)
+    finally:
+        conn.close()
+    return progress(signal, [d for d in ds if d.known <= _iso(now)], now=now)
+
+
+def render_progress(p: dict) -> str:
+    """progress() in plain lines, one per key."""
+    words = p.get("words") or p["signal"]
+    hand = {QUIET: " You set it to close quietly.", HAND_ASK: " You set it to ask you."}.get(
+        p.get("hand") or "", "")
+    lines = [f"{words} ({p['signal']}): it closes without a card after {QUIET_MIN} decisions "
+             f"with at most one kept open in the last {QUIET_CLEAN}.{hand}"]
+    for k in p["keys"]:
+        if k["state"] in AT_ONCE:
+            lines.append(f"  {k['label']}: {k['state']} now ({k['confirmed']} of {k['decisions']} "
+                         "confirmed).")
+            continue
+        have = (f"{k['confirmed']} of {k['decisions']} confirmed" if k["decisions"]
+                else "no decisions yet")
+        if k["needs"] == 0:
+            lines.append(f"  {k['label']}: {have}; it passes now, and the next nightly run moves it.")
+            continue
+        need = ("more than this window holds" if k["needs"] is None
+                else f"{k['needs']} more confirmed, none kept open")
+        when = (f"about {k['weeks']} week{'s' if k['weeks'] != 1 else ''} at "
+                f"{k['per_week']} a week" if k["weeks"]
+                else f"no decision in the last {RATE_WEEKS} weeks, so no date")
+        lines.append(f"  {k['label']}: {have}; needs {need}; {when}.")
+    return "\n".join(lines)
 
 
 def freeze(on: bool = True) -> dict:
@@ -1206,6 +1451,11 @@ def render_show(data: dict) -> str:
                      cell("proposing"), cell("closing"), rec.get("why") or ""))
     if len(rows) > 1:
         lines += ["", _table(rows)]
+    hand = data.get("hand") or {}
+    if hand:
+        lines += ["", "Set by hand:"] + [
+            f"  {sig}: {'closes quietly' if h.get('to') == QUIET else 'asks you'} "
+            f"(since {str(h.get('at') or '')[:10]})" for sig, h in sorted(hand.items())]
     ch = [c for c in data.get("changes") or []][-10:]
     if ch:
         lines += ["", "Last changes:"] + [f"  {c.get('at', '')[:16]} {c.get('signal')}: "
@@ -1234,10 +1484,33 @@ def main(argv: list[str] | None = None) -> int:
                        allow_abbrev=False)
     b.add_argument("--days", type=int, default=BACKTEST_DAYS)
     b.add_argument("--json", action="store_true")
+    h = sub.add_parser("hand", help="the owner's hand on one signal: quiet, ask, or auto "
+                                    "(its record decides)", allow_abbrev=False)
+    h.add_argument("signal")
+    h.add_argument("to", choices=(*HANDS, "auto"))
+    p = sub.add_parser("progress", help="what a signal still needs before it closes quietly",
+                       allow_abbrev=False)
+    p.add_argument("--signal", action="append",
+                   help="a signal (repeatable); the watched signals when none is named")
+    p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "show":
         data = load()
-        print(json.dumps(data, indent=1, sort_keys=True) if a.json else render_show(data))
+        if a.json:
+            print(json.dumps(data, indent=1, sort_keys=True))
+        else:
+            print(render_show(data))
+            for sig in WATCHED:
+                print("\n" + render_progress(read_progress(sig)))
+    elif a.cmd == "hand":
+        out = set_hand(a.signal, a.to)
+        print(json.dumps(out, sort_keys=True))
+        if out.get("refused"):
+            return 1
+    elif a.cmd == "progress":
+        got = [read_progress(sig) for sig in (a.signal or list(WATCHED))]
+        print(json.dumps(got, indent=1, sort_keys=True) if a.json
+              else "\n\n".join(render_progress(x) for x in got))
     elif a.cmd in ("update", "freeze", "reset"):
         out = (update(post=not a.no_post, dry_run=a.dry_run) if a.cmd == "update"
                else freeze(not a.off) if a.cmd == "freeze" else reset())

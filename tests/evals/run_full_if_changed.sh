@@ -99,31 +99,33 @@ unclaim_state() {
     fi
 }
 
-# Send a failure to the health channel (the main channel when none is
+# Send a report to the health channel (the main channel when none is
 # configured), where the other checks report. The cron line is
 # `… >> ~/.ea-private/logs/eval-full.log 2>&1`, so cron mails nothing and a non-zero
-# exit reaches no one; without this, a real regression stays in a log file.
-# Deferred during quiet hours by chat_alerts and delivered in the morning
-# digest, which is the right cadence for a 2 AM job. A diagnostic: it posts
-# only in debug mode (chat_notify, Debug mode), and the log keeps it either way.
+# exit reaches no one. Deferred during quiet hours by chat_alerts and
+# delivered in the morning digest, which is the right cadence for a 2 AM
+# job. A diagnostic: it posts only in debug mode (chat_notify, Debug mode),
+# and the log keeps it either way. $2 is its kind on the status light:
+# `eval` (a report to look at), `eval-flake` (a case that failed once and
+# passed when run again) or `could-not-run` (a usage limit stopped it),
+# the last two informational.
 alert() {
     python3 -c "
 import sys
 sys.path.insert(0, '$REPO_ROOT/preprocessor')
 import chat_alerts as alerts
-alerts.post_to_chat(alerts.health_channel_key(), sys.stdin.read(), diagnostic=True, light='eval')
-" <<< "$1" >>"$LOG_FILE" 2>&1 || echo "[alert] Slack notify failed (see $LOG_FILE)"
+alerts.post_to_chat(alerts.health_channel_key(), sys.stdin.read(), diagnostic=True, light=sys.argv[1])
+" "${2:-eval}" <<< "$1" >>"$LOG_FILE" 2>&1 || echo "[alert] Slack notify failed (see $LOG_FILE)"
 }
 
-# The suite's verdict also goes to the owner's record of scheduled runs
-# (preprocessor/scheduled_runs.py, job nightly-eval), which the status light
-# reads in any mode: three runs in a row with a failed case show there with
-# the first case's name, while the post above shows only in debug mode. A
-# clean run clears it; a run that could not measure records nothing.
-record_verdict() {
-    python3 "$REPO_ROOT/preprocessor/scheduled_runs.py" record --job nightly-eval \
-        --rc "$1" --error "${2:-}" >>"$LOG_FILE" 2>&1 || true
-}
+# The suite's verdict (tests/evals/nightly.py) goes to the owner's record of
+# scheduled runs (preprocessor/scheduled_runs.py, job nightly-eval), which
+# the status light reads in any mode. A failed case runs again the same
+# night (--rerun-failed 1): one that fails its rerun, or fails on two runs
+# in a row, is a regression, a failed run that shows on the light at once
+# with the case's name; one that passes its rerun is a flake, a clean run
+# that only the debug-mode report and this log mention. A run that could
+# not measure records nothing.
 
 if ! $FORCE; then
     # Check if anything changed since last successful run
@@ -202,7 +204,7 @@ fi
 # only the JSON document. Merged stderr would make json.load fail on any
 # provider warning and turn every such run into a spurious harness alert.
 set +e
-RESULT=$(python3 "$SCRIPT_DIR/run_evals.py" --mode full --model "$MODEL" --json \
+RESULT=$(python3 "$SCRIPT_DIR/run_evals.py" --mode full --model "$MODEL" --json --rerun-failed 1 \
     2>>"$LOG_FILE" | tee -a "$LOG_FILE")
 EVAL_RC=$?
 set -e
@@ -225,6 +227,26 @@ run_evals.py exited $EVAL_RC and produced no JSON. Log: \`$LOG_FILE\`"
     exit 1
 fi
 
+# A usage or rate limit stopped the suite at its first case to meet it
+# (preprocessor/cli_limit.py): the commit was not evaluated, so it goes back
+# on the queue and the next run tries it, and the report is one quiet line,
+# never an alarm and never a failed run.
+LIMIT_WORDS=$(echo "$RESULT" | python3 -c "
+import json, sys
+sys.path.insert(0, '$REPO_ROOT/preprocessor')
+import cli_limit
+d = json.load(sys.stdin)
+print(cli_limit.words(d.get('limit')) if d.get('limit') else '')
+" 2>/dev/null || echo "")
+if [[ -n "$LIMIT_WORDS" ]]; then
+    log "Could not run: $LIMIT_WORDS. Commit ${HEAD_COMMIT:0:8} goes back on the queue; the next run tries it."
+    unclaim_state
+    alert "The nightly self-test could not run (commit ${HEAD_COMMIT:0:8}): $LIMIT_WORDS. The next run tries again." \
+        could-not-run
+    log "Done. Log: $LOG_FILE"
+    exit 3
+fi
+
 read -r PASSED FAILED ERRORS TOTAL <<< "$SUMMARY"
 
 ERROR_LINES=$(echo "$RESULT" | python3 -c "
@@ -244,6 +266,7 @@ for r in d['results']:
 # majority rather than all: either way the commit was not evaluated, so it
 # takes the harness path and goes back on the queue for tomorrow. An isolated
 # error keeps the claim, so one flaky fixture does not re-spend the suite.
+# (A usage limit the CLI names now stops the suite at once: the path above.)
 if [[ "$TOTAL" != "0" ]] && (( ERRORS * 2 >= TOTAL )); then
     log "❌ EVAL HARNESS FAILURE: $ERRORS/$TOTAL fixtures errored before reaching the model."
     printf '%s\n' "$ERROR_LINES" | head -5 | tee -a "$LOG_FILE"
@@ -257,21 +280,34 @@ Log: \`$LOG_FILE\`"
     exit 2
 fi
 
-if [[ "$FAILED" == "0" && "$ERRORS" == "0" ]]; then
-    log "✅ All $TOTAL full-mode evals pass."
-    record_verdict 0
-    log "Done. Log: $LOG_FILE"
-    exit 0
+# The verdict: a regression, a flake or a pass, written to the record of
+# scheduled runs (tests/evals/nightly.py). A run with an unmeasured case and
+# no regression records nothing.
+VERDICT=$(echo "$RESULT" | python3 "$SCRIPT_DIR/nightly.py" verdict 2>>"$LOG_FILE" || echo "")
+verdict_field() {
+    printf '%s' "$VERDICT" | python3 -c "
+import json, sys
+try:
+    print(json.load(sys.stdin).get(sys.argv[1], ''))
+except ValueError:
+    print('')
+" "$1" 2>/dev/null || echo ""
+}
+STATUS=$(verdict_field status)
+LINE=$(verdict_field line)
+if [[ -z "$STATUS" ]]; then
+    # The verdict did not run: a failed case is a failed run, as before it.
+    STATUS="regression"
+    if [[ "$FAILED" != "0" ]]; then
+        python3 "$REPO_ROOT/preprocessor/scheduled_runs.py" record --job nightly-eval --rc 1 \
+            --error "$FAILED of $TOTAL cases failed (the verdict did not run)" >>"$LOG_FILE" 2>&1 || true
+    fi
 fi
 
-if [[ "$FAILED" != "0" ]]; then
-    FIRST_FAIL=$(echo "$RESULT" | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-names = [r['fixture']['name'] for r in d['results'] if r['status'] not in ('PASS', 'ERROR')]
-print(names[0] if names else '')
-" 2>/dev/null || echo "")
-    record_verdict 1 "$FAILED of $TOTAL cases failed; the first: $FIRST_FAIL"
+if [[ "$STATUS" == "pass" && "$ERRORS" == "0" ]]; then
+    log "✅ All $TOTAL full-mode evals pass."
+    log "Done. Log: $LOG_FILE"
+    exit 0
 fi
 
 FAIL_LINES=$(echo "$RESULT" | python3 -c "
@@ -282,8 +318,19 @@ for r in d['results']:
         print(f\"  ❌ [{r['fixture']['category']}] {r['fixture']['name']}: {r['status']}\")
 " 2>/dev/null || echo "")
 
-if [[ "$FAILED" != "0" ]]; then
-    log "⚠ EVAL FAILURES: $FAILED/$TOTAL failed!"
+if [[ "$STATUS" == "flake" && "$ERRORS" == "0" ]]; then
+    # One case missed once and passed when run again: a model's variance,
+    # not a regression. Recorded as a clean run; the report is informational.
+    log "✅ No regression: $LINE."
+    [[ -n "$FAIL_LINES" ]] && printf '%s\n' "$FAIL_LINES" | tee -a "$LOG_FILE"
+    alert "Nightly self-test (commit ${HEAD_COMMIT:0:8}, model $MODEL): $LINE. Not a regression; a case that fails again on the next run is one." \
+        eval-flake
+    log "Done. Log: $LOG_FILE"
+    exit 0
+fi
+
+if [[ "$STATUS" == "regression" ]]; then
+    log "⚠ EVAL REGRESSION: ${LINE:-$FAILED of $TOTAL failed}."
     [[ -n "$FAIL_LINES" ]] && printf '%s\n' "$FAIL_LINES" | tee -a "$LOG_FILE"
 fi
 if [[ "$ERRORS" != "0" ]]; then
@@ -292,7 +339,8 @@ if [[ "$ERRORS" != "0" ]]; then
 fi
 
 alert ":warning: *Full-mode evals: $FAILED failed, $ERRORS could not run, of $TOTAL* (commit ${HEAD_COMMIT:0:8}, model $MODEL).
-\`\`\`
+${LINE:+$LINE.
+}\`\`\`
 $(printf '%s\n%s' "$FAIL_LINES" "$ERROR_LINES" | head -20)
 \`\`\`
 Log: \`$LOG_FILE\`"

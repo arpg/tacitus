@@ -34,17 +34,22 @@ The sources:
   scheduled   the record of scheduled runs (scheduled_runs.py, written by
               run-agent.sh on each run's way out, and by the self-tests): a
               job that failed three times in a row, the weekly release
-              tests once
+              tests and a confirmed nightly self-test failure once
   calendars   the record of calendars the owner's last calendar read could
               not read (calendar_reads.py, written by the preprocess), and
               of an EA-Managed calendar it read that holds no working hours
+  pdf         the level the owner's last PDF read used (pdf_child.RECORD,
+              written by the read): a warning when it was below the sandbox
+  signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
+              warning while it runs over loopback TCP, the weaker mode, or
+              is off for this Tailscale
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
 breaker, an update channel set in the wrong file or a tree not yet laid
 out for updates (the doctor reports those).
 
-Trust (docs/SECURITY.md, Owner trust rules). Every file the sources read
+Trust (docs/security-model.md, Owner trust rules). Every file the sources read
 in the owner's private space is checked as an owner file. What comes from
 the resident's space (the breakers, user-profile.json) adds a condition in
 the fixed words here, with only checked fields (a known service name, a
@@ -73,6 +78,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -102,9 +108,10 @@ RANK = {"ok": 0, "warn": 1, "problem": 2}
 SENTINEL_STALE_S = 40 * 60
 GRAPH_BREAKERS = ("graph", "graph-background")
 # Readings and outages that must last this long before the light shows them.
-# The owner's own model: as long as its server may take to load it, two slow
-# loads back to back (remote_llm.DOWN_AFTER_S, from the 218 to 287 s
-# measured); a load in progress never shows at all.
+# The owner's own model: as long as a load on its server lasts on this
+# install (remote_llm.load_grace_s: the loads measured over the last two
+# weeks, at least two slow loads back to back, LOCAL_GRACE_S); a load in
+# progress never shows at all.
 LOCAL_GRACE_S = _remote_llm.DOWN_AFTER_S
 RELAY_GRACE_S = 10 * 60
 # A plan reading older than this says nothing about now.
@@ -181,6 +188,8 @@ class Ctx:
     relay: Any = None
     # {plugin: [problem]} for the installed plugins that fail their check.
     plugins_checked: Callable[[], dict] | None = None
+    # ea-bot's home, for the check of its Python environment; None skips it.
+    resident_home: Path | None = None
 
     @classmethod
     def live_ctx(cls, store=None, relay=None) -> Ctx:
@@ -194,7 +203,8 @@ class Ctx:
                    boundary_file=home / ".local" / "state" / "ea-boundary-audit" / "state.json",
                    ea=owner_trust.ea_dir(),
                    live=Path(os.environ.get("EA_LIVE_DIR") or "/opt/ea-system"),
-                   store=store, relay=relay, plugins_checked=_plugins_checked)
+                   store=store, relay=relay, plugins_checked=_plugins_checked,
+                   resident_home=owner_trust.resident_home())
 
 
 # ── reading ──────────────────────────────────────────────────────────
@@ -283,10 +293,51 @@ SENTINEL_WORDS = {
 }
 # A sentinel condition a tap can fix: the button's label and the words it sends.
 SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}
-GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
+# Outlook signs in again from the chat (outlook_signin.py), the Graph
+# gate's sign-in too where the installed gate makes one: "Sign in again"
+# says the words that ask the bot for its :lock: sign-in card, and the
+# mail sign-in condition and an Outlook calendar's say so. Where a gate
+# older than that holds it, the words above stand: the gate's step is
+# done on the computer.
+OUTLOOK_CHAT_ACTION = {"label": "Sign in again", "say": "connect Outlook"}
+OUTLOOK_CHAT_TODO = (f"Tap Sign in again, and {_brand.product()} sends you a card to sign in to "
+                     "Outlook again from your phone.")
+
+
+def _outlook_signin():
+    try:
+        import outlook_signin
+    except ModuleNotFoundError:
+        from preprocessor import outlook_signin
+    return outlook_signin
+
+
+def _outlook_from_chat() -> bool:
+    """Whether Outlook signs in again from the chat on this install."""
+    try:
+        return _outlook_signin().available()[0]
+    except Exception:
+        return False
+
+
+def _signed_in_since(ctx: Ctx, checked: float | None) -> bool:
+    """A chat sign-in saved the Outlook account after the sentinel's last
+    run: the mail sign-in it found gone is back. The owner-private record
+    (outlook_signin.signed_in_at) says when; the sentinel's next run reads
+    the same record until the next mail check has run."""
+    try:
+        at = _outlook_signin().signed_in_at(ctx.private)
+    except Exception:
+        return False
+    return bool(at and checked and at > checked)
+
+
+GENERIC_CHECK =("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
 # turns do not run there), and the breakers (the breaker source reads them).
+# How the sentinel's recent_failures detail names a failed-attempt file (sentinel.FAILED_ATTEMPT; a test holds the two together).
+FAILED_ATTEMPT = "failed-attempt file:"
 SENTINEL_NOISE = frozenset({"crontab_drift", "resident_pane", "circuit_breakers"})
 # The deploy check when the program files are not protected: a problem.
 _UNSAFE_TREE = ("problem", "Program files unprotected",
@@ -324,12 +375,24 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         check = str(r.get("check") or "")
         if not _NAME_RE.match(check) or check in SENTINEL_NOISE:
             continue
+        if check == "mail_sign_in" and _signed_in_since(ctx, checked):
+            continue
         detail = str(r.get("detail") or "")[:DETAIL_CHARS]
+        if check == "recent_failures":
+            # A failed run the briefing checks and the record of scheduled runs already show (or that a retry
+            # mended) is not a second condition: only a failed-attempt file, which nothing else sees, is.
+            files = [h.strip() for h in detail.split(";") if FAILED_ATTEMPT in h]
+            if not files:
+                continue
+            detail = "Failed-attempt files in the last day: " + "; ".join(
+                h.split(FAILED_ATTEMPT, 1)[1].strip() for h in files)
         level, title, line, todo, push = _sentinel_words(check, detail)
+        action = dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None
+        if check == "mail_sign_in" and _outlook_from_chat():
+            todo, action = OUTLOOK_CHAT_TODO, dict(OUTLOOK_CHAT_ACTION)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",
-                             since=_ts(since.get(check)), push=push,
-                             action=dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None))
+                             since=_ts(since.get(check)), push=push, action=action))
     return out
 
 
@@ -346,7 +409,7 @@ def sentinel_cleared(ctx: Ctx) -> list[dict]:
         if not isinstance(c, dict):
             continue
         check, until = str(c.get("check") or ""), _ts(c.get("until"))
-        if not _NAME_RE.match(check) or check in SENTINEL_NOISE or not until \
+        if not _NAME_RE.match(check) or check in SENTINEL_NOISE or check == "recent_failures" or not until \
                 or ctx.now - until > HISTORY_KEEP_S:
             continue
         level, title, line, _todo, _push = _sentinel_words(check, "")
@@ -496,6 +559,12 @@ NOTICE_WORDS = {
     "outbound-check": ("warn", "Web requests to check",
                        f"The daily check of what {_brand.product()} fetched from the web found requests to look at.",
                        "Most are harmless: a new site, a long address. Read the list. Tap Got it once you have.", False),
+    "signin-grace": ("problem", "Phone sign-in changes soon",
+                     f"The sign-in from your phone keeps working for a few days only, until a safer way "
+                     f"is set up on {_brand.product()}'s computer.",
+                     f"Someone at {_brand.product()}'s computer needs to do one of two short steps before "
+                     f"the day this names. If someone set {_brand.product()} up for you, show them this. "
+                     "Tap Got it once you have.", True),
     "preferences": ("warn", "Your rules changed",
                     f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
                     f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "
@@ -517,11 +586,18 @@ def _notice_words(kind: str) -> tuple:
 
 EVENT_WORDS = {
     "eval": ("warn", "Self-test report", f"The nightly test of {_brand.product()}'s own answers sent a report."),
+    "eval-flake": ("info", "Self-test case missed once",
+                   f"One case of the nightly test of {_brand.product()}'s own answers failed once and "
+                   "passed when it ran again."),
+    "could-not-run": ("info", "A self-test could not run",
+                      "A self-test stopped at a Claude usage limit. It runs again later."),
     "release-tests": ("warn", "Release test report", "The weekly release tests were not all green."),
     "reconcile": ("info", "Nightly look at open items", f"{_brand.product()} went through the open items overnight."),
     "closure-signals": ("info", "How items close changed",
                         "A sign that an item is done now closes it, or asks you first."),
     "remote-report": ("info", "Your own AI's report", "Your own AI model reported on the mail it read."),
+    "remote-warning": ("warn", "Your own AI needs a look",
+                       "Your own AI model's numbers for the mail it read passed a limit."),
     "invite-eval": ("info", "Invite check report", "The nightly check of meeting invites sent a report."),
     "housekeeping": ("info", "Old items tidied", f"{_brand.product()} tidied the notes on old items overnight."),
     "tidy": ("info", "Old scratch files", f"{_brand.product()}'s daily tidy looked at its old scratch files."),
@@ -605,11 +681,24 @@ def _hosted_name(model_routing) -> str:
         return "a hosted model"
 
 
+def local_grace_s() -> float:
+    """How long a load of the owner's own model may run before the light
+    shows it (remote_llm.load_grace_s); LOCAL_GRACE_S when that cannot be
+    read."""
+    try:
+        return float(_remote_llm.load_grace_s())
+    except Exception:
+        return float(LOCAL_GRACE_S)
+
+
 def src_local(ctx: Ctx) -> list[Condition]:
     """The owner's own model, when it is not answering. A load in progress
     (the server swapped another model in, and ours comes back in minutes)
-    is no warning; loading answers that go on past LOCAL_GRACE_S are,
-    shown at once, since the load already used the grace."""
+    is no warning, and neither are loading answers until the episode is
+    older than a load on this install lasts (local_grace_s); past that it
+    shows at once, since the load already used the grace. Not answering
+    with no episode (the breaker paused calls) waits the grace from when
+    the light first sees it."""
     try:
         import model_routing
     except ModuleNotFoundError:
@@ -617,10 +706,12 @@ def src_local(ctx: Ctx) -> list[Condition]:
     st = model_routing.local_status()
     if not st.get("configured") or st.get("loading") or st.get("reachable") is not False:
         return []
-    tech = model_routing.local_status(verbose=True).get("detail") or ""
-    grace = float(LOCAL_GRACE_S)
+    grace = local_grace_s()
     if isinstance(st.get("down_since"), (int, float)):
-        grace = max(0.0, grace - (ctx.now - float(st["down_since"])))
+        if ctx.now - float(st["down_since"]) < grace:
+            return []
+        grace = 0.0
+    tech = model_routing.local_status(verbose=True).get("detail") or ""
     return [Condition("local", "warn", "Your own AI model is not answering",
                       "Your own AI model is not answering, so the work it does for you waits.",
                       "Nothing to do if its server is restarting it. If it lasts, that server needs a look. "
@@ -660,6 +751,8 @@ UPDATE_WORDS = {
             f"Someone needs to confirm the new key on {_brand.product()}'s computer before it installs. " + ASK),
     "held": ("An update is on hold", "An update is on hold.",
              "Nothing to do. It installs with the next release."),
+    "packages": ("An update needs a package", "An update waits for a Python package that is not installed.",
+                 f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK),
     "stale": ("Updates are not checked", f"{_brand.product()} has not looked for updates for two days.",
               f"{_brand.product()}'s update timer needs a look on its computer. " + ASK),
 }
@@ -677,11 +770,36 @@ def src_update(ctx: Ctx) -> list[Condition]:
     code = ("failed" if (st.get("last_apply") or {}).get("result") == "failed"
             else "stopped" if (st.get("last_error") or {}).get("error")
             else "key" if (st.get("key_change") or {}).get("version")
+            else "packages" if (st.get("held_back") or {}).get("packages")
             else "held" if (st.get("held_back") or {}).get("version") else "stale")
     title, line, todo = UPDATE_WORDS[code]
     return [Condition("update", "warn", title, line, todo, "update",
                       f"{detail}\nFix: {fix}" if fix else detail,
                       action={"label": "Show version", "say": "version"})]
+
+
+# ── ea-bot's own Python environment ──────────────────────────────────
+
+def src_resident_packages(ctx: Ctx) -> list[Condition]:
+    """A package in requirements.txt that ea-bot's venv lacks (the names of
+    its dist-info folders, read only; nothing runs there). No condition
+    when there is no venv or it holds every package."""
+    if ctx.resident_home is None:
+        return []
+    try:
+        import claude_cli
+    except ModuleNotFoundError:
+        from preprocessor import claude_cli
+    venv, req = ctx.resident_home / "ea-system" / ".venv", ctx.live / "requirements.txt"
+    gone = claude_cli.resident_venv_missing(venv, req)
+    if not gone:
+        return []
+    cmd = claude_cli.resident_install_command(venv, req)
+    return [Condition("resident-packages", "warn", "The assistant needs a package",
+                      f"{_brand.product()}'s own Python environment lacks a package, so some of its work can fail.",
+                      f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK,
+                      "resident-packages", f"Missing in the assistant's environment: {', '.join(gone)}.\n"
+                      f"Fix: run {cmd}")]
 
 
 # ── Google Drive (user-profile.json is resident space: a count only) ─
@@ -770,8 +888,10 @@ JOB_AFTER = {
     "install-check": "a step of the clean install did not work",
 }
 # The light's few words, where "A scheduled job keeps failing" is not what
-# a job's record says (a weekly job shows after one failed run).
-JOB_TITLES = {"release-tests": "Weekly release tests failed", "install-check": "Install check failed"}
+# a job's record says (a weekly job shows after one failed run; the nightly
+# self-test records only a failure it confirmed: tests/evals/nightly.py).
+JOB_TITLES = {"release-tests": "Weekly release tests failed", "install-check": "Install check failed",
+              "nightly-eval": "Nightly self-test failed"}
 # A job whose failure leaves the owner without his day's work is a problem;
 # a later update, a weekly review, a digest or the self-tests (a warning for
 # whoever maintains Tacitus) is a warning. A job not named is a problem.
@@ -817,10 +937,13 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
         # nothing of the owner, as the breakers' own condition says. A
         # self-test's line is its verdict (a case's name), never an error.
         service = job not in JOB_AFTER and _error_kind(e.get("error")) != "another error"
+        # A self-test's record names the case that failed (its `case`).
+        case = _plain(e.get("case"), scheduled_runs.CASE_CHARS) if job in JOB_AFTER else ""
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else JOB_LEVEL.get(job, "problem"),
             JOB_TITLES.get(job, "A scheduled job keeps failing"),
-            f"{what} {failed}: {JOB_AFTER[job]}." if job in JOB_AFTER else
+            f"{what} {failed}: {JOB_AFTER[job]}." + (f" The case: {case}." if case else "")
+            if job in JOB_AFTER else
             f"{what} {failed}, so it does not do its work.",
             "Nothing to do. A service it uses is not answering, and it tries again on its next run."
             if service else
@@ -838,9 +961,10 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
 # ── calendars that cannot be read, working hours not set ─────────────
 # The record the owner's preprocess writes (calendar_reads.py). Its
 # account names come from the resident's space, so the words name only
-# the calendars' kind and count. There is no chat sign-in for a calendar
-# yet, so no Connect button: signing in again is done on the computer.
-# Working hours are set on the calendar itself, so that warning says how.
+# the calendars' kind and count. A sign-in that is gone signs in again
+# from the chat: Google's with Connect, Outlook's with Sign in again where
+# the Graph gate does not hold it. Working hours are set on the calendar
+# itself, so that warning says how.
 
 CALENDAR_KINDS = {"google": "Google", "outlook": "Outlook"}
 CALENDAR_REASONS = {"sign-in": "its sign-in is gone or refused", "service": "the calendar service did not answer",
@@ -849,7 +973,8 @@ CALENDAR_FIX = {
     "google": "Sign in again from the chat: connect Google Calendar <account> (google_signin.py), or in a "
               "terminal: python3 preprocessor/google_calendar_client.py --setup, then --test "
               "(docs/SETUP.md, Google OAuth app).",
-    "outlook": "Sign in again: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
+    "outlook": "Sign in again from the chat: connect Outlook, then Sign in on its card (outlook_signin.py), "
+               "or in a terminal: docs/AUTHENTICATION.md, 1. Microsoft Outlook (Graph API).",
 }
 
 
@@ -926,16 +1051,23 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
             "clash with meetings on them.")
     signed_out = [r for r in rows if r["reason"] == "sign-in"]
     # A Google calendar signs in again from the chat (google_signin.py):
-    # Connect sends the words that ask for the link. Outlook still needs
-    # the computer.
+    # Connect sends the words that ask for the link. Outlook does too
+    # (outlook_signin.py), except where an older Graph gate holds its sign-in;
+    # one button per condition, Google's first.
     google_out = any(r["kind"] == "google" for r in signed_out)
     outlook_out = [r for r in signed_out if r["kind"] == "outlook"]
-    action = {"label": "Connect", "say": "connect Google Calendar"} if google_out else None
+    outlook_chat = bool(outlook_out) and _outlook_from_chat()
+    action = ({"label": "Connect", "say": "connect Google Calendar"} if google_out
+              else dict(OUTLOOK_CHAT_ACTION) if outlook_chat else None)
     if google_out:
         todo = f"Tap Connect, and {_brand.product()} sends you a link to sign in to Google again."
-        if outlook_out:
+        if outlook_chat:
+            todo += " To sign in to Outlook again too, say connect Outlook."
+        elif outlook_out:
             todo += (f" {_brand.product()} also needs you to sign in to Outlook again on its "
                      "computer. " + ASK)
+    elif outlook_chat:
+        todo = OUTLOOK_CHAT_TODO
     elif signed_out:
         todo = f"{_brand.product()} needs you to sign in to {_kinds(signed_out)} again on its computer. " + ASK
     elif all(r["reason"] == "service" for r in rows):
@@ -969,11 +1101,114 @@ def _no_working_hours(wh: dict) -> Condition:
         since=wh["since"])
 
 
+# ── the level the owner's PDF reads used ─────────────────────────────
+
+PDF_CHECK = ("Run python3 preprocessor/pdf_child.py --check on the computer; docs/security-model.md, "
+             "Mail attachments, says what each level protects.")
+
+
+def src_pdf(ctx: Ctx) -> list[Condition]:
+    """The level the owner's last PDF read used (pdf_child.record, an
+    owner file): nothing for the sandbox or no record; a warning for the
+    separated fallback and for no read at all. Checked fields only."""
+    try:
+        import pdf_child
+    except ModuleNotFoundError:
+        from preprocessor import pdf_child
+    rec = pdf_child.recorded(_owner_json(ctx.private / pdf_child.RECORD))
+    if rec is None or rec["level"] == pdf_child.SANDBOXED:
+        return []
+    detail = (f"Level: {rec['level']} ({rec['how']}) since {_iso(rec['since'])}; last read "
+              f"{_iso(rec['last'])} (pdf-reader.json, preprocessor/pdf_child.py).\n")
+    if rec["level"] == pdf_child.SEPARATED:
+        return [Condition(
+            "pdf", "warn", "PDFs read with less protection",
+            f"{_brand.product()} reads the PDFs in your mail with a separate, limited program, because "
+            "this computer has no sandbox for them.",
+            f"Nothing to do now. For the full protection, {_brand.product()}'s computer needs a newer "
+            "system. " + ASK, "pdf",
+            detail + "Fix: a Linux kernel with Landlock (5.13 or later, landlock in the lsm list) and "
+            "seccomp, or sandbox-exec on macOS. " + PDF_CHECK, since=rec["since"])]
+    return [Condition(
+        "pdf", "warn", "PDFs in mail are not read",
+        f"{_brand.product()} skips the text of the PDFs in your mail, because this computer can neither "
+        "sandbox nor separately read them.",
+        f"Someone needs to install a PDF reader on {_brand.product()}'s computer. " + ASK, "pdf",
+        detail + "Fix: install poppler-utils (pdftotext), or run on a Linux kernel with Landlock and "
+        "seccomp. " + PDF_CHECK, since=rec["since"])]
+
+
+# ── the resident's network policy on macOS ──────────────────────────
+
+def src_netpolicy(ctx: Ctx, system: str | None = None, state=None) -> list[Condition]:
+    """macOS, where the policy is installed: what its loader found at its
+    last run, a minute old at most (resident_netpolicy.pf_state). A warning
+    when the policy is not in effect (pf off, the anchor not evaluated, lo0
+    skipped, an earlier pass quick, a connect from the assistant that got
+    through), when the loader runs on its fallback, or when it stopped."""
+    import platform
+    try:
+        import resident_netpolicy as NP
+    except ModuleNotFoundError:
+        from preprocessor import resident_netpolicy as NP
+    if (system or platform.system()) != "Darwin" or not Path(NP.PF_RULES_FILE).exists():
+        return []
+    state = state if state is not None else NP.pf_state()
+    if not state.get("problem"):
+        return []
+    return [Condition(
+        "netpolicy", "warn", "The assistant's network limit is not in effect",
+        f"{_brand.product()}'s account may reach this Mac's own services and your local network: "
+        f"{state['problem']}.",
+        "Run sudo bash deploy/enable-resident-netpolicy.sh --status on the computer. " + ASK, "netpolicy",
+        f"{NP.PF_STATE_FILE}: {state.get('why') or state['problem']} (deploy/macos/resident-netpolicy-load.sh, "
+        "docs/security-model.md).")]
+
+
+# ── the web chat's Tailscale sign-in ───────────────────────────────
+
+def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
+    """The running web chat's Tailscale sign-in (tailnet_source.posture,
+    which the chat publishes while it serves): a warning while it runs over
+    loopback TCP, the weaker mode, or is off for this Tailscale, each with
+    its fix; nothing when tailscale serve reaches the chat on its Unix
+    socket, or no web chat runs here."""
+    if posture is None:
+        mod = sys.modules.get("botcore.chat.tailnet_source")
+        posture = mod.current_posture(owner=ctx.store) if mod is not None else None
+    if not posture or posture[0] not in ("warn", "problem"):
+        return []
+    level, detail, fix = posture
+    if level == "problem":
+        return [Condition(
+            "signin", "problem", "Phone sign-in changes soon",
+            f"The sign-in from your phone keeps working only until the day the steps name; then each "
+            f"new browser asks for the sign-in code.",
+            f"Someone at {_brand.product()}'s computer needs to do one of two short steps before then. "
+            + ASK, "signin", f"{detail}. Steps: {fix} (botcore/botcore/chat/tailnet_source.py, "
+            "docs/security-model.md, Web chat).", push=True)]
+    if "pairing token only" in detail or "every browser pairs" in detail:
+        title = "Phones sign in with the code only"
+        line = (f"{_brand.product()} does not take the sign-in from your phone on this computer now, "
+                "so each new browser enters the sign-in code once.")
+    else:
+        title = "Phone sign-in uses the weaker way"
+        line = (f"{_brand.product()} takes the sign-in from your phone through a way that is safe "
+                "only while this computer stays as it is now; a safer way is one short step.")
+    return [Condition(
+        "signin", "warn", title, line,
+        f"Someone at {_brand.product()}'s computer can switch to the safer way. " + ASK, "signin",
+        f"{detail}." + (f" Steps: {fix}" if fix else "") +
+        " (botcore/botcore/chat/tailnet_source.py, docs/security-model.md, Web chat).")]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
-    ("local", src_local), ("relay", src_relay), ("update", src_update), ("drive", src_drive),
+    ("local", src_local), ("relay", src_relay), ("update", src_update), ("resident-packages", src_resident_packages),
+    ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
+    ("pdf", src_pdf), ("netpolicy", src_netpolicy), ("signin", src_signin),
 ]
 
 

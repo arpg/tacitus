@@ -21,7 +21,7 @@ v1.2.0, SETUP.md "The service account").
 ## Why, and what it gives up
 
 The owner's install lives under the owner's home, which is closed to ea-bot
-on purpose (`docs/SECURITY.md`: a prompt-injected EA is an ea-bot shell), so
+on purpose (`docs/security-model.md`: a prompt-injected EA is an ea-bot shell), so
 ea-bot cannot run it.
 
 The first macOS install instead used a root-owned copy at
@@ -91,6 +91,23 @@ and `scripts/ea-bot-shell.sh` all get it with no code change.
   yearly)`; when it lapses, every EA turn fails with an authentication error.
 - ea-bot can read the token, as on Linux, where ea-bot owns its
   `.credentials.json`.
+- **Keep one copy of the token, in this file.** Claude takes
+  `env.CLAUDE_CODE_OAUTH_TOKEN` from its settings over the same name in its
+  environment, and either one over a browser login. A `CLAUDE_CODE_OAUTH_TOKEN`
+  line in the owner's `~/.ea-private/bot.env` or `secrets.env` is a second
+  copy that nothing uses: the service loads every line of those files
+  (systemd `EnvironmentFile=`, or `ea-service-run.sh` on a Mac), but no
+  Claude call the bot makes gets it. Chat turns, the cron lanes, the hosted
+  text calls, the judges and the tuning runs all sign in from this file
+  (a value passed on a `sudo` command line would show in the process list
+  to every local account). The
+  legacy `~/.ea/.env.secrets` is not read for it (`scripts/owner-io.sh` and
+  `owner_trust.SECRET_KEYS` leave the name out), but a hardening run
+  (`owner_trust.py seed`) copies that whole file into `secrets.env` when
+  `secrets.env` is missing, so a token there can stay behind as an old copy.
+  To change accounts, run `scripts/install/ea-bot-token.sh` again, delete the
+  line from `bot.env`, `secrets.env` and `.env.secrets`, then restart the chat
+  bot and the resident.
 - The token covers the model. The claude.ai connectors (Gmail, Google Calendar
   MCP) may not come with it; the EA reads Outlook and the Google calendars
   through its own clients and the mail mediator.

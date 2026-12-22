@@ -66,7 +66,9 @@ what that verb prints and drops nothing:
     from_name, to, cc (addresses), date
 A reply is reply-all unless --sender-only, on both providers, and
 create-reply skips a thread whose latest message is the user's own on
-both (--force overrides).
+both (--force overrides). On Outlook a reply may go under a newer
+message of the same exchange that reaches everyone it reached
+(reply_anchor.py); the answer's `anchor` line says so.
 
 The entry point does what graph_actions.py's does: it resolves a run's
 short id handles, and under mail mediation it forwards the call to the
@@ -617,7 +619,7 @@ def _pick_images(rows: list[dict], args) -> tuple[list[dict], dict]:
 
 
 # ── read-attachment: a document read as text, as the resident ────────
-# No parser runs where the token is (docs/SECURITY.md; the Drive reader
+# No parser runs where the token is (docs/security-model.md; the Drive reader
 # and file_intake.py keep the same rule). The verb is not mediated
 # (LOCAL_VERBS): it runs in the caller's process and makes the provider's
 # own mediated reads, as letters_work.py does. Outlook: get-message lists

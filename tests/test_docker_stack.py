@@ -392,6 +392,27 @@ def test_python_lock_is_exact_and_covers_the_top_level():
     assert wanted - {"pypdf"} <= set(top), sorted(wanted - set(top))
 
 
+def test_the_lock_meets_every_floor_the_host_install_holds():
+    """#874: the image runs no version the host install refuses: each
+    non-optional line of the two requirement files has a lock entry at or
+    above its floor."""
+    sys.path.insert(0, str(ROOT / "scripts" / "install"))
+    import install_plan as ip
+    norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()  # noqa: E731
+    lock = {norm(m.group(1)): m.group(2)
+            for m in (re.match(r"^([A-Za-z0-9._-]+)==(\S+)", ln)
+                      for ln in (DOCKER / "requirements.lock").read_text().splitlines()) if m}
+    short = []
+    for req in ("requirements.txt", "requirements-slack.txt"):
+        for name, floor, optional in ip.requirement_lines((ROOT / req).read_text()):
+            have = lock.get(norm(name))
+            if optional:
+                continue
+            if have is None or (floor and ip.below(have, floor)):
+                short.append((req, name, floor, have))
+    assert not short, short
+
+
 def test_shell_scripts_parse_and_new_files_have_no_dashes():
     for script in ("entrypoint.sh", "lock.sh"):
         r = subprocess.run(["bash", "-n", str(DOCKER / script)], capture_output=True, text=True)
@@ -427,7 +448,7 @@ def test_owner_roles_run_from_the_owner_copy():
     """The bot, the mediator and the scheduler run as the owner, who holds
     the tokens, so their command lines name /opt/ea-system (parent root)
     and never the tree in ea-bot's home, whose parent ea-bot owns and could
-    rename aside to plant code (docs/SECURITY.md, owner services off the
+    rename aside to plant code (docs/security-model.md, owner services off the
     ea-bot tree). The overlay install, which legitimately names the
     ea-bot tree, lives in its own function, not in a role's command."""
     text = (DOCKER / "entrypoint.sh").read_text()
@@ -1096,18 +1117,6 @@ def test_docs_say_how_to_pair_and_put_tls_in_front():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    passed = failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"  ✅ {t.__name__}")
-            passed += 1
-        except pytest.skip.Exception as e:
-            print(f"  ⏭️ {t.__name__}: skipped ({e})")
-        except Exception as e:
-            print(f"  ❌ {t.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-    print(f"\n  {passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

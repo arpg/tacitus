@@ -38,7 +38,7 @@ from . import urgency as _u
 ACTIONS = {
     "send": "Send email", "bulk": "Send emails", "schedule": "Send later",
     "event": "Create meeting", "event_update": "Move meeting", "event_delete": "Delete meeting",
-    "publish": "Publish", "close": "Looks done", "closed": "Done for you",
+    "publish": "Publish", "signin": "Sign in", "close": "Looks done", "closed": "Done for you",
     "replies": "Reply owed", "room": "Pick a room", "invite": "Answer an invite",
     "invite_offer": "Send an invite",
     "letter_ask": "Letter request", "letter": "Letter",
@@ -49,7 +49,7 @@ ACTIONS = {
 # `_reject_if_stale_confirmation` or `request-confirm`): the lock in the app
 # (GATED in app.js).
 GATED = frozenset({"send", "bulk", "schedule", "event", "event_update", "event_delete",
-                   "plugin", "publish", "browser"})
+                   "plugin", "publish", "browser", "signin"})
 # The card kinds Home holds with one list (the web block's `home.one_list`):
 # a reply that waits, a close proposal, a close note and a work case's
 # cards. None needs the token; Home lists each as an item with the card's

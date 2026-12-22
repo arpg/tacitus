@@ -60,6 +60,7 @@ EA_DIR = os.environ.get("EA_DIR", os.path.expanduser("~/.ea"))
 EXPORTS_DIR = os.path.join(EA_DIR, "exports")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import mail_mediation as M  # noqa: E402
 import outbound_log  # noqa: E402
 import owner_trust  # noqa: E402

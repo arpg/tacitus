@@ -102,6 +102,13 @@ TICK_CAP = 40
 RETRY_LIMIT = 3
 # The weekly report's reload line covers this many days.
 RELOAD_DAYS = 7
+# The daily report is a diagnostic: its reader is the health room, in debug
+# mode. These numbers warn on the status light in any mode (breaches): the
+# share of mail whose extraction failed, from WARN_ERRORS_MIN errors up,
+# and the minutes the own model's reloads cost on the last whole day.
+WARN_ERROR_SHARE = 0.05
+WARN_ERRORS_MIN = 20
+WARN_RELOAD_MIN_A_DAY = 60
 SEEN_TTL = timedelta(days=40)
 REPLY_WINDOW = timedelta(days=3)
 COLD_MS = 60_000
@@ -695,6 +702,33 @@ def decision_of(rec: dict | None, *, index: dict | None = None, ctx: dict | None
                                 conv=conv, own=own, ctx=ctx)
 
 
+def files_reach_resident(dec: dict | None, cfg: dict | None = None) -> bool:
+    """Whether the keep gate hands a lane (the assistant account) the
+    files of a message with this keep decision: the gate is off, or the
+    decision keeps no file. False on any error. The owner's PDF reads on a
+    host with no sandbox run as that account only for such files
+    (pdf_child.extract)."""
+    try:
+        return not remote_llm.enforcing("mail", cfg) or not (dec or {}).get("files_kept", True)
+    except Exception:
+        return False
+
+
+def message_files_reach_resident(message_id: str, *, index: dict | None = None,
+                                 cfg: dict | None = None) -> bool:
+    """files_reach_resident for a message by its id, as the gate decides a
+    lane's file read (release_precheck): the gate is off, no record names
+    the message yet, or its record keeps no file. False on any error."""
+    try:
+        if not remote_llm.enforcing("mail", cfg):
+            return True
+        index = index if index is not None else load_index()
+        rec = index["by_id"].get(message_id) if message_id else None
+        return rec is None or not decision_of(rec, index=index)["files_kept"]
+    except Exception:
+        return False
+
+
 def level_of(rec: dict | None, *, index: dict | None = None, ctx: dict | None = None) -> str:
     return decision_of(rec, index=index, ctx=ctx)["level"]
 
@@ -761,14 +795,20 @@ def _verbatim_times(times: list[str], text: str) -> list[str]:
     return out
 
 
-def attachments_of(msg: dict, graph, html: str = "") -> tuple[list[dict], str]:
+def attachments_of(msg: dict, graph, html: str = "", *, resident_ok: bool = False) -> tuple[list[dict], str]:
     """(attachment list, text) for a message with attachments: name, type,
     size, inline (the body shows it) and image for each, and the text of up
     to two PDFs of 2 MB or less, for the model to read beside the body.
     Graph's hasAttachments leaves inline images out, so a body that shows
     one of its own (`cid:` in `html`) is read for its attachments too: a
     schedule pasted into the body is then on the record, and a lane knows
-    to read it (mail_actions.py describe-attachment)."""
+    to read it (mail_actions.py describe-attachment).
+
+    A PDF is read as pdf_utils reads it for an owner process (pdf_child
+    chooses the level); `resident_ok` says the keep gate would hand the
+    assistant account these files (files_reach_resident). A PDF this
+    computer does not read carries pdf_utils.NOT_READ_LINE as its error,
+    and the text says so in its place."""
     import mail_images
     if not msg.get("id") or not (msg.get("hasAttachments") or mail_images.has_cid_images(html)):
         return [], ""
@@ -792,11 +832,15 @@ def attachments_of(msg: dict, graph, html: str = "") -> tuple[list[dict], str]:
                 import pdf_utils
                 raw = a.get("contentBytes")
                 data = base64.b64decode(raw) if raw else graph.download_attachment(msg["id"], a.get("id"))
-                text = " ".join((pdf_utils.extract_text_from_pdf_bytes(data, max_pages=6) or "").split())
+                text, status = pdf_utils.extract_text_from_pdf(data, max_pages=6, resident_ok=resident_ok)
+                text = " ".join((text or "").split())
                 if text:
                     item["text_chars"] = len(text)
                     texts.append(f"[Attachment {name}]\n{text[:ATTACH_TEXT_CHARS]}")
                     pdfs += 1
+                elif status == pdf_utils.NOT_READ:
+                    item["error"] = pdf_utils.NOT_READ_LINE
+                    texts.append(f"[Attachment {name}]\n({pdf_utils.NOT_READ_LINE})")
             except Exception as e:
                 item["error"] = str(e)[:80]
         out.append(item)
@@ -897,7 +941,7 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     fb = (fetched or {}).get("body") if isinstance(fetched, dict) else None
     html = (fb.get("content") or "") if isinstance(fb, dict) and \
         str(fb.get("contentType") or "").lower() == "html" else ""
-    attachments, att_text = attachments_of(msg, graph, html=html)
+    attachments, att_text = attachments_of(msg, graph, html=html, resident_ok=files_reach_resident(dec, cfg))
     model_body = body + ("\n\n" + att_text if att_text else "")
     if own:
         model_body = OWN_NOTE + "\n\n" + model_body
@@ -929,7 +973,10 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
         rec.update(status="error", error=str(e)[:300])
         return rec
     except Exception as e:
-        rec.update(status="error", error=f"frozen setup failed: {str(e)[:250]}")
+        # Anything the endpoint did not raise: the frozen setup's own steps
+        # (thread read, row, answer), or, with none frozen, the extraction's.
+        what = "frozen setup failed" if _frozen_setup() else "extraction failed"
+        rec.update(status="error", error=f"{what}: {str(e)[:250]}")
         return rec
     # What a paraphrase loses, taken from the text in code: the links,
     # a few verbatim sentences with figures or questions, the files.
@@ -2732,10 +2779,12 @@ def _run_claude(prompt: str, model: str, tools: str, *,
     else:
         args += ["--tools", ""]
     # No MCP server and no claude.ai connector; claude_cli.apply adds the
-    # lane permission mode, so a tool outside `tools` is refused.
+    # lane permission mode, so a tool outside `tools` is refused. ea-bot's
+    # claude signs in from its own settings: no login goes on this command
+    # line, which every local account can read in the process list.
     cmd = (["sudo", "-n", "-u", "ea-bot", "env", f"HOME={EA_BOT_HOME}", f"EA_DIR={EA_DIR}",
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
-           + [f"{k}={v}" for k, v in {**claude_cli.no_connector_env(args), **claude_cli.login_env()}.items()]
+           + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()]
            + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
     started = time.time()
@@ -2878,6 +2927,45 @@ def _tagger_states() -> dict:
     return out
 
 
+# The kinds of an extraction error, in the words the report uses: counts
+# only, never the error's text. The first match wins.
+ERROR_KINDS = (
+    ("mail read", ("fetch failed",)),
+    ("breaker open", ("circuit open",)),
+    ("endpoint", ("HTTP ", "request failed", "server error", "no free request slot",
+                  "the remote endpoint", "remote-llm.json", "answered by")),
+    ("frozen setup", ("frozen setup failed",)),
+    ("extraction code", ("extraction failed",)),
+)
+ERROR_KIND_OTHER = "model answer"
+
+
+def error_kind(rec: dict) -> str:
+    """The kind of one errored record, by the first words of its error (a
+    fixed word, never the text). A record the model was still loading for is
+    an endpoint error; a text the model answered badly (not JSON, empty) is
+    the model's answer."""
+    if rec.get("loading"):
+        return "endpoint"
+    text = str(rec.get("error") or "")
+    for kind, starts in ERROR_KINDS:
+        if text.startswith(starts):
+            return kind
+    return ERROR_KIND_OTHER
+
+
+def errors_by_kind(recs) -> dict[str, int]:
+    """{kind: count} of the errored records, kinds with none left out, in
+    the report's order."""
+    counts: dict[str, int] = {}
+    for r in recs:
+        if r.get("status") == "error":
+            k = error_kind(r)
+            counts[k] = counts.get(k, 0) + 1
+    order = [k for k, _ in ERROR_KINDS] + [ERROR_KIND_OTHER]
+    return {k: counts[k] for k in order if k in counts}
+
+
 def measure(*, graph=None, now: datetime | None = None, with_mail: bool = True) -> dict:
     """Every number the reports use, from the store plus three reads:
     sent mail (did the user reply), the ledger and the tagger log."""
@@ -2894,6 +2982,7 @@ def measure(*, graph=None, now: datetime | None = None, with_mail: bool = True) 
     out: dict = {"messages": len(recs),
                  "ok": len(ok),
                  "errors": sum(1 for r in recs if r.get("status") == "error"),
+                 "errors_by_kind": errors_by_kind(recs),
                  "not_yet_redone": sum(1 for r in recs if r.get("status") == "withheld")}
     reasons: dict[str, int] = {}
     levels = {lvl: 0 for lvl in privacy_rules.LEVELS}
@@ -3091,7 +3180,11 @@ def _reload_line(r: dict) -> str:
     if r.get("outages"):
         n = int(r["outages"])
         line += f" ({n} outage{'' if n == 1 else 's'}, {round(r['outage_s'] / 60)} min)"
-    return line + "."
+    line += "."
+    if r.get("grace_s"):
+        line += (f" The status light lets a load run {round(r['grace_s'] / 60)} min "
+                 f"(the loads of the last {remote_llm.GRACE_DAYS} days).")
+    return line
 
 
 def summary_text(m: dict, s: dict, day_n: int, cfg: dict | None = None) -> str:
@@ -3106,7 +3199,9 @@ def summary_text(m: dict, s: dict, day_n: int, cfg: dict | None = None) -> str:
     title = f"Remote LLM shadow run, day {day_n}" if testing else "Remote LLM report"
     lines = [f"*{title}* ({_switch_text(cfg)}; numbers only)"]
     lines.append(
-        f"Mail: {m['messages']} messages. {m['ok']} extracted, {m['errors']} errors. "
+        f"Mail: {m['messages']} messages. {m['ok']} extracted, {m['errors']} errors"
+        + (" (" + ", ".join(f"{k} {v}" for k, v in m["errors_by_kind"].items()) + ")"
+           if m.get("errors_by_kind") else "") + ". "
         f"Warm p95 {_fmt(m.get('latency_p95_s'))} s. {m.get('cold_starts', 0)} cold starts.")
     reload_line = _reload_line(m.get("reloads") or {})
     if reload_line:
@@ -3188,15 +3283,68 @@ def _shadow_last_day(cfg: dict) -> bool:
     return datetime.now().astimezone().date() == until
 
 
+def warn_numbers() -> dict:
+    """The numbers breaches() reads, without the rest of measure(): the
+    messages, their extraction errors (after a freeze, the test window's
+    only) and the own model's reloads."""
+    recs = list(load_index()["by_key"].values())
+    fz = _frozen_setup()
+    if fz and fz.get("frozen_at"):
+        recs = [r for r in recs if str(r.get("received") or "") >= fz["frozen_at"]]
+    out = {"messages": len(recs), "errors": sum(1 for r in recs if r.get("status") == "error")}
+    try:
+        out["reloads"] = remote_llm.reload_stats(days=RELOAD_DAYS)
+    except Exception as e:
+        out["reloads"] = {"error": type(e).__name__}
+    return out
+
+
+def breaches(m: dict, today: date | None = None) -> list[str]:
+    """The report's numbers past a limit, each one plain line; [] for a
+    routine day. Counts and minutes only."""
+    out = []
+    n, err = int(m.get("messages") or 0), int(m.get("errors") or 0)
+    if n and err >= WARN_ERRORS_MIN and err / n >= WARN_ERROR_SHARE:
+        out.append(f"Mail extraction failed on {err} of {n} messages ({err / n:.0%}). "
+                   f"The limit is {WARN_ERROR_SHARE:.0%}.")
+    r = m.get("reloads") if isinstance(m.get("reloads"), dict) else {}
+    day = ((today or datetime.now().astimezone().date()) - timedelta(days=1)).isoformat()
+    lost = round(int(((r.get("by_day") or {}).get(day) or {}).get("lost_s") or 0) / 60)
+    if lost >= WARN_RELOAD_MIN_A_DAY:
+        out.append(f"Own model reloads cost {lost} minutes on {day}. The limit is "
+                   f"{WARN_RELOAD_MIN_A_DAY} minutes a day.")
+    return out
+
+
+def warn_if_breached(m: dict | None = None, cfg: dict | None = None) -> list[str]:
+    """Post the numbers past a limit as one warning the status light keeps
+    in any mode (`remote-warning`, not a diagnostic), while the own model
+    reads mail or scheduling. The lines posted; [] for none."""
+    cfg = cfg if cfg is not None else remote_llm.config()
+    if not (remote_llm.reading("mail", cfg) or remote_llm.reading("scheduling", cfg)):
+        return []
+    lines = breaches(m if m is not None else warn_numbers())
+    if lines:
+        try:
+            import chat_alerts
+            chat_alerts.post_to_chat(chat_alerts.health_channel_key(),
+                                     "Your own AI model's numbers passed a limit:\n"
+                                     + "\n".join(f"- {x}" for x in lines), light="remote-warning")
+        except Exception as e:
+            print(f"mail_privacy: warning post failed: {e}", file=sys.stderr)
+    return lines
+
+
 def report(post: bool = False) -> dict:
     cfg = remote_llm.config()
     if post and not _shadow_last_day(cfg):
         # The posted report's one reader is the health room. With debug
         # mode off nothing posts there, so it is not built. The shadow
-        # run's last day still writes its final report.
+        # run's last day still writes its final report. Numbers past a
+        # limit warn either way.
         import chat_notify
         if chat_notify.diagnostic_muted(chat_notify.health_channel_key(), "the remote model's report"):
-            return {"skipped": "debug mode is off", "text": ""}
+            return {"skipped": "debug mode is off", "text": "", "warned": warn_if_breached(cfg=cfg)}
     m = measure()
     s = _sched_report()
     day_n, _days = _day_numbers(cfg)
@@ -3252,6 +3400,7 @@ def report(post: bool = False) -> dict:
                                              diagnostic=True, light="remote-report")
             except Exception as e:
                 print(f"mail_privacy: post failed: {e}", file=sys.stderr)
+        warn_if_breached(m, cfg)
         if last_day:
             path = final_report(m, s)
             try:

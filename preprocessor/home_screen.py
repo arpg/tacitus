@@ -856,6 +856,7 @@ def _left_all(src: Sources) -> list[dict]:
                     "_lid": lid, "_conv": conv, **mark})
     merged = {o.get("id") for o in (src.briefing or {}).get("open_obligations") or []
               if isinstance(o, dict) and o.get("merged_into")}
+    merged |= {lid for lid, r in rows.items() if isinstance(r, dict) and r.get("merged_into")}
     for t in (src.briefing or {}).get("today_top") or []:
         if not isinstance(t, dict):
             continue
@@ -2496,14 +2497,22 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
     except ModuleNotFoundError:
         from preprocessor import ledger
     rows = ledger.with_owner_decisions(ledger.get_open_entries())
-    replies = ledger.reply_backlog(rows, datetime.fromtimestamp(now, zone).date(), draft_convs=None, zone=zone,
-                                   cap=ledger.REPLY_BACKLOG_CAP,
-                                   min_days=ledger.reply_ladder()["draft"])
-    by_id = {r.get("id"): r for r in rows if r.get("id")}
     cutoff = datetime.fromtimestamp(now - 2 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     conn = ledger.guarded_connect(ledger.DB_PATH, read_only=True)
     try:
         import sqlite3
+        # A row merged into another open row is one item with it
+        # (project_store.merged_into): Home shows the row it joined, as the
+        # briefing's ranking does, and lists no reply for it alone.
+        try:
+            merged = {str(a): str(b) for a, b in conn.execute(
+                "SELECT m.merged_id, m.primary_id FROM item_merges m JOIN ledger p ON p.id = m.primary_id "
+                "WHERE p.status NOT IN ('completed', 'closed')")}
+        except sqlite3.Error:
+            merged = {}
+        for r in rows:
+            if r.get("id") in merged:
+                r["merged_into"] = merged[r["id"]]
         conn.row_factory = sqlite3.Row
         closed = [dict(r) for r in conn.execute(
             "SELECT id, description, closed_at, conversation_id, metadata, last_action FROM ledger WHERE status IN "
@@ -2511,6 +2520,10 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
             + ledger.MADE_ITEM_SQL + " ORDER BY closed_at DESC LIMIT 200", (cutoff,))]
     finally:
         conn.close()
+    replies = ledger.reply_backlog(rows, datetime.fromtimestamp(now, zone).date(), draft_convs=None, zone=zone,
+                                   cap=ledger.REPLY_BACKLOG_CAP,
+                                   min_days=ledger.reply_ladder()["draft"])
+    by_id = {r.get("id"): r for r in rows if r.get("id")}
     return replies, by_id, closed
 
 

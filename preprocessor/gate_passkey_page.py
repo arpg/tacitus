@@ -1,4 +1,4 @@
-"""Settings, "Passkey for Send" (/api/settings/passkey; docs/SECURITY.md,
+"""Settings, "Passkey for Send" (/api/settings/passkey; docs/security-model.md,
 The Graph gate, "The owner's passkey").
 
 The web app makes a passkey on the owner's device and posts its public
@@ -26,6 +26,10 @@ from datetime import datetime
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+try:
+    import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
+except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import release_packages  # noqa: F401
 try:
     import atomic_io
     import graph_gate_client as gate

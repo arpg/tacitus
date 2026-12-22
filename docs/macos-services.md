@@ -19,6 +19,7 @@ The port keeps the hardened behaviour, not the mechanism:
 | Unit files ea-bot cannot edit (`/etc/systemd/system`) | root-owned plists in `/Library/LaunchDaemons` |
 | `SupplementaryGroups=ea` | `UserName` + `InitGroups`: launchd reads the owner's current groups at each start, so no re-login is needed after joining `ea` |
 | Deploy hook restarts via a narrow sudoers grant | the same, for two `launchctl kickstart` commands |
+| The mediator's systemd sandbox (`deploy/mediator-sandbox.sh`: writes only to its roots, `~/.ssh` and `~/.gnupg` hidden) | a sandbox-exec profile with the same roots, which the launcher applies (`deploy/macos/mediator-sandbox.sh`) |
 
 ## What is installed
 
@@ -33,13 +34,15 @@ takes the repository from its own location, and the deployed copy has no
 |---|---|---|
 | `/Library/LaunchDaemons/org.ea-system.ea-chat-bot.plist` | root:wheel 644 | runs `/opt/ea-system/ea-chat-bot.py` as the owner |
 | `/Library/LaunchDaemons/org.ea-system.ea-mail-mediator.plist` | root:wheel 644 | runs `/opt/ea-system/preprocessor/mail_mediator.py` as the owner, with `EA_DIR` set |
-| `/usr/local/libexec/ea-service-run.sh` | root:wheel 755 | loads the env files, then execs the service |
+| `/usr/local/libexec/ea-service-run.sh` | root:wheel 755 | loads the env files, then execs the service (the mediator under its sandbox) |
+| `/usr/local/libexec/ea-mail-mediator.sb` | root:wheel 644 | the mediator's sandbox profile: it writes only under ea-bot's home, `/tmp`, `~/.ea-mediator-staging`, your own temporary and cache folders, `/dev` and `~/.ea-private` (but not the files your other services load from there), cannot read your credential stores, and may not create a launchd job, write a preference or send an Apple Event (docs/security-model.md, "The mediator's sandbox") |
+| `/usr/local/libexec/ea-pdf-read`, `ea-pdf-child.sb` | root:wheel 755, 644 | the PDF reader's child for a process inside the mediator's sandbox, under the PDF reader's own profile |
 | `/opt/ea-system/` | owner:ea 750 | the code both services run; `.deployed-commit` names its commit |
 | `~/.ea-private/bot.env` | owner 600 | `CLAUDE_BIN=/Users/ea-bot/.local/bin/claude`, `EA_MODEL` |
 | `~/.ea-private/secrets.env` | owner 600 | chat token, API secrets (you write it) |
 | `~/.ea-private/chat.json` | owner 600 | the chat block the bot trusts: the frontend, the web chat's settings or Slack's owner id (seeded once) |
 | `~/.ea-private/logs/<label>.launchd.log` | owner 600 | each service's stdout and stderr |
-| `/etc/sudoers.d/ea-services` | root 440 | owner may run `launchctl kickstart -k` for these two labels only |
+| `/etc/sudoers.d/ea-services` | root 440 | owner may run `launchctl kickstart -k` for these two labels only, and `ea-pdf-read` as the owner |
 | `/Library/LaunchDaemons/org.ea-system.tacitus-update.plist` | root:wheel 644 | with an update channel on: runs `/opt/ea-system/scripts/update.py run --jitter 900` as the owner every hour; output in `~/.ea-private/logs/update.log` ([updates.md](updates.md)) |
 
 The labels start with `org.ea-system` on a new install. An install that
@@ -53,7 +56,21 @@ Both plists set `KeepAlive` (restart on exit; throttled to 10 s for the bot,
 The launcher refuses to start a service (exit 78, logged) if an env file, or
 the directory it is in, is not owned by the owner or is group- or
 world-writable, or is a symlink. It reads `KEY=VALUE` lines only and never
-evaluates them as shell.
+evaluates them as shell. For the mediator it then runs
+`/usr/bin/sandbox-exec -f /usr/local/libexec/ea-mail-mediator.sb`, and it
+refuses to start the mediator when that profile is missing, or it or
+`/usr/local/libexec` is not root's alone. It exports only the keys a service takes from the env
+files and names any other on stderr.
+
+**The mediator's sandbox.** The Linux unit's sandbox in macOS's terms
+(docs/security-model.md, "The mediator's sandbox"). macOS starts no setuid
+program from inside a sandbox, so `sudo` (the resident-side file copies run
+through `sudo -u ea-bot`) is the one program the profile starts outside
+itself. A sandboxed process also cannot apply a sandbox of its own, so the
+PDF reader's child, which applies a stricter one, is started from inside
+through `sudo -n -u <you> /usr/local/libexec/ea-pdf-read`, a root-owned
+wrapper that takes a page count and nothing else and runs the child under
+the PDF reader's profile.
 
 ## Order
 
@@ -127,7 +144,9 @@ tail -30 ~/.ea-private/logs/org.ea-system.ea-chat-bot.launchd.log
 ```
 - `last exit code = 78` and an `ea-service-run:` line: an env file or
   `~/.ea-private` has the wrong owner or mode. Fix with `chmod 600` /
-  `chmod 700`; do not loosen the launcher.
+  `chmod 700`; do not loosen the launcher. For the mediator, the line may
+  name its sandbox profile: run `sudo bash deploy/macos/install-services.sh`
+  again, which writes it root-owned.
 - A Python traceback: the service's own error. For the bot, the usual causes
   are a chat platform not configured, or `chat.json` seeded with template
   values (re-seed as in "Order").

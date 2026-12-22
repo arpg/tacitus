@@ -501,7 +501,6 @@ def test_the_bot_keeps_the_typed_words_and_applies_after_every_turn():
     assert on_message.index("_keep_owner_words(ts, text, msg.raw, files=bool(msg.files))") < on_message.index("target=handle_message_async")
     keep = src[src.index("def _keep_owner_words("):]
     assert "_owner_staged.remember(ts, words, started=" in keep[:keep.index("\ndef ")]
-    turn = src[src.index("def handle_message_async("):]
-    turn = turn[:turn.index("\ndef ", 10)]
-    assert "_owner_staged.after_turn(msg_ts, run_id)" in turn
-    assert turn.index("_owner_staged.after_turn(msg_ts, run_id)") < turn.index("said_before_scrub = response")
+    turn = bot_source.turn()
+    assert "_owner_staged.after_turn(msg_ts, st.run_id)" in turn
+    assert turn.index("_owner_staged.after_turn(msg_ts, st.run_id)") < turn.index("said_before_scrub = response")

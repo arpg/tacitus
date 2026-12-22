@@ -50,7 +50,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "botcore"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 from botcore.chat import relay_crypto as rc  # noqa: E402
 from botcore.chat.relay_client import ROTATE_DEVICES, RelayError, main, rotate  # noqa: E402
 

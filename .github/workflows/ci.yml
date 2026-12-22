@@ -14,10 +14,14 @@
 #                       a page that draws a late answer over a new one, fails here
 #   wall                tier 1: the unit wall with no accounts, on
 #                       ubuntu-latest (every pull request), ubuntu-22.04
-#                       (Python 3.10, the floor) and macos-latest (a full run)
+#                       (Python 3.10, the floor) and macos-latest (a full run, or
+#                       a pull request whose diff touches a platform path)
 #   wall-shifted        the wall's files with every clock 40 days on
 #                       (run_wall.py --shift), on ubuntu-latest
-#   wall-docker         the wall in the image, with the two-user layout
+#   wall-docker         the wall in the image, with the two-user layout (a full
+#                       run, or a pull request touching a platform path)
+#   changes             lists the platform paths and says whether a diff
+#                       touches one (the macOS and Docker walls then run)
 #   bootstrap-linux     install.sh as a new user runs it
 #   install-smoke-linux tier 2: the install end to end on a fresh runner
 #                       with no accounts (tests/install/smoke.sh)
@@ -87,6 +91,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Says whether the pull request touches a path the macOS and Docker walls
+    # exist for. The paths are listed here and nowhere else. A push to main,
+    # Run workflow and a pull request with `full-ci` run those legs anyway.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.paths.outputs.platform }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+
+      - name: Does the diff touch a platform path
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # install and setup, deploy (Docker and macOS files included), the
+          # Docker files, run-agent.sh, anything named for macOS, the mediator,
+          # its gates and the sandbox (and its live test), owner trust, native
+          # accounts, the install checks, and this workflow.
+          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe)\.py|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            echo "platform=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$PLATFORM_PATHS"; then
+            echo "platform=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "platform=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint-and-validate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
@@ -194,6 +232,7 @@ jobs:
 
   wall:
     name: wall (${{ matrix.os }})
+    needs: changes
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
@@ -205,9 +244,9 @@ jobs:
     # and skips every step, so its required check still reports (a leg left
     # out of the matrix would never report, and a skipped matrix job reports
     # under an unexpanded name).
-    runs-on: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest') && matrix.os || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.changes.outputs.platform == 'true')) && matrix.os || 'ubuntu-latest' }}
     env:
-      LEG_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest' }}
+      LEG_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.changes.outputs.platform == 'true') }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: env.LEG_TESTS == 'true'
@@ -257,6 +296,36 @@ jobs:
         if: env.LEG_TESTS == 'true'
         run: python3 tests/validate_config.py --ci
 
+  sandbox-live:
+    # The mail mediator's sandbox run for real (tests/test_mediator_guard_live.py):
+    # on Linux a transient systemd unit with the mediator's own lines, with
+    # and without its AppArmor profile, an owner file rewritten from outside;
+    # on macOS the sandbox-exec profile. It needs root and host tools, which
+    # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
+    # so it runs here, outside the wall, on a pull request that touches a
+    # platform path, a full run and main. pytest -s prints each probe's
+    # answers into the log.
+    name: sandbox-live (${{ matrix.os }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.platform == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt pytest
+
+      - name: The mediator's sandbox, run for real
+        run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
+
   wall-shifted:
     # The wall's files (not the browser lane) with every clock 40 days on
     # (run_wall.py --shift): a test that passes only until a date written
@@ -290,11 +359,12 @@ jobs:
         run: python3 tests/run_wall.py --no-browser --shift 40d
 
   wall-docker:
+    needs: changes
     # The whole wall on Linux with the two-user layout: the image holds the
     # owner and ea-bot with the sudoers rule between them, so the tests of
     # the owner-resident boundary run here for real (a bare runner skips
     # them). The build is the same image Docker users run.
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.platform == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -440,7 +510,7 @@ jobs:
     # The one check branch protection requires. always() keeps it running
     # when a job it needs was skipped; the step reads each result.
     if: always()
-    needs: [lint-and-validate, browser, browser-stress, wall, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
+    needs: [changes, lint-and-validate, browser, browser-stress, wall, sandbox-live, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

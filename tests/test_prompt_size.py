@@ -154,8 +154,9 @@ class _Strings(dict):
 
 
 def _handler() -> ast.FunctionDef:
+    """The turn's prompt phase (_turn_prompt), where the templates are."""
     tree = ast.parse(BOT_SRC)
-    return next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "handle_message_async")
+    return next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_turn_prompt")
 
 
 def _blocks(node):
@@ -171,11 +172,22 @@ def _assigns_to(st, name: str) -> bool:
     return isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in st.targets)
 
 
+BUILDERS = ("scheduling_prompt", "reply_prompt", "main_prompt", "continuation_prompt")
+
+
+def _builders() -> list:
+    """The four template builders (turn_prompt.py), in their order there."""
+    tree = ast.parse(BOT_SRC)
+    found = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in BUILDERS}
+    assert sorted(found) == sorted(BUILDERS), sorted(found)
+    return [found[n] for n in BUILDERS]
+
+
 def _template_pairs():
-    """Each `prompt = f"..."` in the handler with the `size_parts = [...]`
+    """Each `prompt = f"..."` in a builder with the `size_parts = [...]`
     that follows it in the same block."""
     pairs = []
-    for stmts in _blocks(_handler()):
+    for stmts in (b for builder in _builders() for b in _blocks(builder)):
         for i, st in enumerate(stmts):
             if _assigns_to(st, "prompt") and isinstance(st.value, ast.JoinedStr):
                 parts = next((s for s in stmts[i + 1:] if _assigns_to(s, "size_parts")), None)
@@ -219,7 +231,7 @@ def test_every_lane_template_names_its_parts():
         prompt = eval(compile(ast.Expression(tmpl.value), "bot-template", "eval"), ns)
         parts = eval(compile(ast.Expression(parts_st.value), "bot-size-parts", "eval"), ns)
         rec = ps.measure(prompt, parts)
-        where = f"template at ea-chat-bot.py:{tmpl.lineno}"
+        where = f"template at turn_prompt.py:{tmpl.lineno}"
         assert rec["unplaced"] == [], (where, rec["unplaced"])
         # The sizes sum to the assembled prompt's size.
         assert sum(rec["parts"].values()) == rec["prompt"] == _nb(prompt), where
@@ -237,7 +249,8 @@ def test_every_block_appended_to_the_prompt_is_named():
     """`prompt = prompt + ... + X` for content X is followed by
     size_parts.append((name, X)); the notes the bot writes itself stay
     wrapper."""
-    notes = {"prompt", "STAGE_TOKEN_NOTE", "ROOM_ROTATION_NOTE", "SIDE_HISTORY_NOTE", "stopped_note", "stage_tok"}
+    # (the staging token is the turn state's: st.stage_tok)
+    notes = {"prompt", "STAGE_TOKEN_NOTE", "ROOM_ROTATION_NOTE", "SIDE_HISTORY_NOTE", "stopped_note", "st"}
     checked = 0
     for stmts in _blocks(_handler()):
         for i, st in enumerate(stmts):
@@ -254,8 +267,7 @@ def test_every_block_appended_to_the_prompt_is_named():
 
 
 def test_the_record_rides_on_the_dispatch_row_and_the_work_record():
-    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
-    body = body[:body.index("\ndef on_message(")]
+    body = bot_source.turn()
     assert '"thread": thread_ts, "prompt_size": prompt_rec}' in body
     assert "prompt_size=(dict(prompt_rec, harness=_routing.harness_of(tier_name) or \"local\")" in body
     # measured after the last change to the prompt it sends, and again when

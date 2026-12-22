@@ -342,8 +342,15 @@ signed release once nothing is running, and switches back on its own
 when the release does not come up healthy. The morning briefing says
 `Updated to vX.Y.Z` once, the doctor's `updates` row and the `version`
 chat command say what runs, and `python3 /opt/ea-system/scripts/update.py
-status` says the rest. [docs/updates.md](updates.md) is the design, and
-says how to turn updates on for an install made before them.
+status` says the rest. A release that needs a Python package the install
+lacks installs it from the release's own signed list of exact versions
+and hashes, into that release's folder; a package the list does not
+cover waits, and the doctor and the briefing name the one command that
+installs it, after which the next hourly run installs the release
+(`"packages": "off"` in `~/.ea-private/update.json` makes every such
+release wait).
+[docs/updates.md](updates.md) is the design, and says how to turn updates
+on for an install made before them.
 
 An install with no channel (no `update` key in `ea-config.json`) updates
 from its checkout. From your checkout, on `main`:
@@ -366,8 +373,10 @@ steps are done (the service account, the overlay, the Claude login, the
 web chat's address, the hardening, the cron lines); `--plan` lists each
 one as done. Then it runs the
 boundary audit, runs only the root scripts whose checks fail (hardening,
-mail mediation, the auth pin, the network policy, ssh, the process view),
-says in plain words what each one does and why, and checks again.
+mail mediation, the auth pin, the network policy, ssh, the process view;
+on a Mac the auth pin and the process view have no form and are listed as
+not available), says in plain words what each one does and why, and
+checks again.
 `--plan` shows what it would run and changes nothing.
 
 The pull runs the post-merge hook (setup turned it on with
