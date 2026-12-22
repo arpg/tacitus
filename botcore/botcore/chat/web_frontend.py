@@ -1705,7 +1705,7 @@ class WebStore:
             reply_count = int(t["n"]) - 1 if t and t["first"] == row["seq"] else 0
         return {"seq": row["seq"], "channel": row["channel"], "id": row["id"],
                 "thread_key": row["thread_key"], "author": row["author"], "kind": row["kind"],
-                "text": row["text"] or "", "card": _loads(row["card"]),
+                "text": row["text"] or "", "card": _requests.lock(_loads(row["card"])),
                 "file": _loads(row["file"]), "reactions": _loads(row["reactions"]) or [],
                 "owner_reactions": _loads(row["owner_reactions"]) or [],
                 "deleted": row["deleted_at"] is not None,

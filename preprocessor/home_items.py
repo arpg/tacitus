@@ -135,6 +135,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -148,7 +149,12 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.home_items
     from preprocessor import brand as _brand
 
-log = logging.getLogger("chat.web.home.items")
+_BOTCORE = str(Path(__file__).resolve().parents[1] / "botcore")
+if _BOTCORE not in sys.path:
+    sys.path.insert(0, _BOTCORE)
+from botcore.chat.action_requests import GATED as _GATED  # noqa: E402
+
+log =logging.getLogger("chat.web.home.items")
 
 # How long Undo takes back a Done, No reply needed, Waiting or Later; the ledger
 # write waits this long.
@@ -208,10 +214,9 @@ WAITING = {"id": "waiting", "label": "Later: waiting on them"}
 # goes to that conversation.
 OPEN = {"id": "open", "label": "Open the card", "style": "primary"}
 OPEN_THERE = {"id": "open", "label": "Open it in its conversation", "style": "primary"}
-# The card kinds whose press passes the bot's confirmation gate
-# (botcore's action_requests.GATED).
-GATED_CARDS = frozenset({"send", "bulk", "schedule", "event", "event_update", "event_delete",
-                         "plugin", "publish", "browser"})
+# The card kinds whose press passes the bot's confirmation gate: botcore's
+# action_requests.GATED itself, the one list.
+GATED_CARDS = _GATED
 OUTLOOK = {"id": "outlook", "label": "Open in Outlook", "style": "primary"}
 REOPEN = {"id": "reopen", "label": "Not done"}
 # A close proposal's answers on Home (one list): Done confirms it, after the

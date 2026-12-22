@@ -320,6 +320,16 @@ def details_at(text: str) -> int | None:
     return at(text)
 
 
+def lock(card: dict | None) -> dict | None:
+    """A card as the bot hands it to a page: `locked` on a gated kind
+    (botcore's action_requests.lock), the app's only source for the lock."""
+    import sys
+    if str(WEBUI.parents[2]) not in sys.path:
+        sys.path.insert(0, str(WEBUI.parents[2]))
+    from botcore.chat.action_requests import lock as mark
+    return mark(card)
+
+
 def outcome_of(text: str | None) -> str:
     """A card's status line outcome, as the bot reads it (thread_state.outcome)."""
     import sys
@@ -741,7 +751,7 @@ class Stub:
             now = at or time.time()
             m = {"seq": self.seq, "channel": channel, "id": f"w{self.seq}",
                  "thread_key": thread_key or f"t{self.seq}", "author": author, "kind": kind,
-                 "text": text, "card": card, "file": file, "reactions": list(reactions or []),
+                 "text": text, "card": lock(card), "file": file, "reactions": list(reactions or []),
                  "owner_reactions": [], "deleted": False, "posted_at": now, "updated_at": now}
             if author == "bot" and kind == "message" and text:
                 at = details_at(text)

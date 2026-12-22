@@ -989,13 +989,13 @@ const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on 
 
 // The lock marks a card whose press passes the bot's confirmation gate (its token or its stale-card check: a send, a
 // meeting, a publish, a plugin's or the browser's write); any other card keeps its own leading emoji.
-const GATED = new Set(['send', 'bulk', 'schedule', 'event', 'event_update', 'event_delete', 'plugin', 'publish', 'browser', 'signin']);
+// The bot says which: it sends `locked` on the card (action_requests.lock), and the app keeps no list of kinds.
 function renderCard(msg) {
   const c = msg.card || {};
   const box = h('div', { class: 'card', 'data-kind': c.kind || '' });
   const title = String(c.title || '').replace(/^\s*:(?:lock|locked):\s*/, '');
   const head = cardText(title || 'Confirm', 'card-title');
-  if (GATED.has(c.kind)) head.prepend(emojiNode('lock'), ' ');
+  if (c.locked === true) head.prepend(emojiNode('lock'), ' ');
   box.append(head);
   if ((c.fields || []).length) {
     const dl = h('dl', { class: 'card-fields' });
