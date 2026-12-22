@@ -569,8 +569,8 @@ def test_a_resident_tree_without_the_helper_gets_its_text_on_stdin(tmp_path):
     assert len(runs) == 2
     for cmd in runs:
         assert cmd[cmd.index("-S") + 1] == "-"
-        helper = cmd[:cmd.index("--")]
-        assert max(len(a) for a in helper) < 300, "program text on the sudo line"
+        assert not [a for a in cmd if "def main(" in a or "DENIED = re.compile" in a], \
+            "program text on the sudo line"
     for cmd in got["calls"]:
         assert not [a for a in cmd if PLUGIN_SECRET in a or UNDECLARED_NAME in a]
 
