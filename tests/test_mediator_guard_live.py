@@ -479,14 +479,83 @@ def test_the_profile_alone_refuses_a_look_into_another_process(homes):
     _work_runs(homes, got)
 
 
+def _ping(queue: Path, journal, wait: float = 60) -> dict:
+    """One request that names no tool, put in the mediator's queue; its
+    answer."""
+    rid = f"{int(time.time() * 1000)}-ping-{secrets.token_hex(6)}"
+    tmp = queue / f".req-{rid}.tmp"
+    tmp.write_text(json.dumps({"tool": "mediator", "verb": "ping", "argv": [], "ts": time.time(), "run_id": ""}))
+    os.replace(tmp, queue / f"req-{rid}.json")
+    resp = queue / f"resp-{rid}.json"
+    deadline = time.time() + wait
+    while not resp.exists():
+        assert time.time() < deadline, f"no answer: {journal()}"
+        time.sleep(0.2)
+    time.sleep(0.5)
+    return json.loads(resp.read_text())
+
+
+def _children(pid: int) -> dict[int, tuple[str, str]]:
+    """{pid: (state, program)} of each process whose parent is `pid`, read
+    from this host's /proc."""
+    out = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            head, _, rest = Path(f"/proc/{name}/stat").read_text().rpartition(")")
+        except OSError:
+            continue
+        fields = rest.split()
+        if int(fields[1]) == pid:
+            out[int(name)] = (fields[0], head.partition("(")[2])
+    return out
+
+
+def _a_process_left_behind_is_cleared(first: int, queue: Path, unit: str) -> None:
+    """#965, in a unit with a process list of its own: the unit's process 1
+    is the small first process and the mediator is its child. A program
+    started in that process list leaves a child behind; the first process
+    is handed it and clears it when it ends, so no zombie stays, and the
+    mediator still reads its own children's exit status (its answer to a
+    request is written by one)."""
+    deadline = time.time() + 10
+    while time.time() < deadline and len(_children(first)) != 1:
+        time.sleep(0.2)
+    before = _children(first)
+    print(f"\nthe first process {first} and its children: {before}")
+    assert len(before) == 1 and all(state != "Z" for state, _ in before.values()), before
+    service = next(iter(before))
+    assert "mail_mediator.py" in Path(f"/proc/{service}/cmdline").read_text().replace("\0", " ")
+    assert "mail_mediator.py" in Path(f"/proc/{first}/cmdline").read_text().replace("\0", " ")
+    _root("nsenter", "-t", str(first), "-p", "-m", "/bin/sh", "-c", "sleep 3 >/dev/null 2>&1 &")
+    deadline, handed = time.time() + 3, {}
+    while time.time() < deadline and not handed:
+        handed = {p: v for p, v in _children(first).items() if p != service}
+        time.sleep(0.05)
+    print(f"handed to the first process: {handed}")
+    assert len(handed) == 1 and next(iter(handed.values()))[1] == "sleep", (handed, _journal(unit))
+    deadline = time.time() + 20
+    while time.time() < deadline and set(_children(first)) != {service}:
+        time.sleep(0.2)
+    after = _children(first)
+    print(f"after it ended: {after}")
+    assert set(after) == {service} and after[service][0] != "Z", (after, _journal(unit))
+    answer = _ping(queue, lambda: _journal(unit))
+    assert answer["rc"] == 2 and "mediator refused" in answer["stderr"], answer
+    assert all(state != "Z" for state, _ in _children(service).values()), _children(service)
+
+
 @pytest.mark.parametrize("apparmor", [False, True], ids=["mounts-alone", "apparmor"])
 def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, apparmor):
     """mail_mediator.py as the unit's main process, with the unit's lines:
     it starts, answers a request put in its queue (a refusal: the request
     names no tool) and writes its log. The boundary audit's reading of the
-    running unit (mediator_guard) gives the level this host has. A stop
-    takes moments: with a process list of its own the mediator is process
-    1 there, which gets SIGTERM only because it handles it. The web chat's
+    running unit (mediator_guard) gives the level this host has. With a
+    process list of its own the unit's process 1 is the mediator's small
+    first process (preprocessor/first_process.py): it clears a process
+    left behind there, and a stop takes moments because it passes SIGTERM
+    on to the mediator. The web chat's
     socket is read from the mediator's mount table: guarded while its
     mount is on it, named once the bot has made the socket again."""
     owner, bot = homes["owner"], homes["bot"]
@@ -514,20 +583,13 @@ def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, app
             while not queue.is_dir():
                 assert time.time() < deadline, f"no queue: {_journal(unit)}"
                 time.sleep(0.2)
-            rid = f"{int(time.time() * 1000)}-ping-{secrets.token_hex(6)}"
-            tmp = queue / f".req-{rid}.tmp"
-            tmp.write_text(json.dumps({"tool": "mediator", "verb": "ping", "argv": [], "ts": time.time(), "run_id": ""}))
-            os.replace(tmp, queue / f"req-{rid}.json")
-            resp = queue / f"resp-{rid}.json"
-            while not resp.exists():
-                assert time.time() < deadline, f"no answer: {_journal(unit)}"
-                time.sleep(0.2)
-            time.sleep(0.5)
-            answer = json.loads(resp.read_text())
+            answer = _ping(queue, lambda: _journal(unit))
             assert answer["rc"] == 2 and "mediator refused" in answer["stderr"], answer
             log = (owner / ".ea-private" / "logs" / "mail-mediator.log").read_text()
             assert "STARTED" in log and "REFUSED-VERB" in log, log
             pid = int(_root("systemctl", "show", "-p", "MainPID", "--value", unit).stdout.strip())
+            if _own_pids(lines):
+                _a_process_left_behind_is_cleared(pid, queue, unit)
             read_only = next(ln for ln in lines if ln.startswith("ReadOnlyPaths=")).partition("=")[2]
             reading = mediator_guard.inspect(owner, pid, read_only=read_only)
             verdict = mediator_guard.verdict(reading, mediator_guard.profile_matches(owner) if apparmor else None, abi)
