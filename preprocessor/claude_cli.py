@@ -317,8 +317,11 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
 
     A package the release beside `requirements` holds for that venv in
     its own folder, from its pinned list (`.packages.resident`,
-    preprocessor/resident_packages.py), counts as held: ea-bot's
-    processes take that folder (release_packages.py)."""
+    preprocessor/resident_packages.py), counts as held when ea-bot's
+    copy of the code, the folder the venv is in, is at that release's
+    commit: only then do ea-bot's processes take that folder
+    (release_packages.py). At another commit the package counts as
+    missing, and the service's PATH stands."""
     try:
         wanted = [m.group(0) for ln in Path(requirements).read_text().splitlines()
                   if (m := re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", ln.strip()))]
@@ -336,7 +339,7 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
                 import resident_packages
             except ModuleNotFoundError:
                 from preprocessor import resident_packages
-            held = resident_packages.supplied(Path(requirements).parent, venv)
+            held = resident_packages.taken(Path(requirements).parent, venv)
             gone = [n for n in gone if _dist_name(n) not in held]
         except Exception:   # the release's folder never makes this check fail
             pass

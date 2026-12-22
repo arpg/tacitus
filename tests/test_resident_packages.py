@@ -637,3 +637,105 @@ def test_the_doctor_on_the_assistant_s_own_python_says_what_it_takes(world, monk
     mod.check_packages_here()
     [r] = mod.RESULTS
     assert r["status"] == "WARN" and "the folder is for another Python version" in r["detail"]
+
+
+# ── the lanes follow the hook's rule; bounds on what is read ────────
+
+@needs_pip
+def test_the_lanes_count_the_release_s_package_only_while_the_copy_is_at_its_commit(pkg):
+    """The hook takes the folder only when the assistant's copy is at the
+    record's commit. The lanes' PATH check follows the same rule, so a
+    copy the update could not move never leads the PATH with a venv that
+    lacks the package."""
+    venv = fake_venv(pkg["lanes"])
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    assert _apply(pkg) == 0
+    req = pkg["live"] / "requirements.txt"
+    assert rpk.taken(pkg["live"], venv) == {"made-up-client": "1.2.3"}
+    assert claude_cli.resident_venv_missing(venv, req) == []
+    assert claude_cli.resident_path_dirs(venv, "/h/.local/bin", req) == [str(venv / "bin"), "/h/.local/bin"]
+    git(pkg["lanes"], "reset", "-q", "--hard", pkg["first"])
+    _no_group_write(pkg["lanes"] / ".git")
+    assert rpk.supplied(pkg["live"], venv) == {"made-up-client": "1.2.3"}, "the record still names the venv"
+    assert rpk.taken(pkg["live"], venv) == {}
+    assert claude_cli.resident_venv_missing(venv, req) == ["made-up-client"]
+    assert claude_cli.resident_path_dirs(venv, "/h/.local/bin", req) == []
+    # a copy with no .git at all: the hook takes nothing there either
+    os.rename(pkg["lanes"] / ".git", pkg["lanes"] / ".git-away")
+    assert claude_cli.resident_venv_missing(venv, req) == ["made-up-client"]
+
+
+@needs_pip
+def test_a_fill_that_another_try_could_pass_is_kept_as_not_final(pkg):
+    fake_venv(pkg["lanes"])
+    _set_update(pkg, package_index=(pkg["tmp"] / "index-that-is-away").as_uri())
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    assert _apply(pkg) == 0
+    assert us.installed(pkg["live"])["version"] == "v0.1.3"
+    st = _resident_status(pkg)
+    assert "the pinned install failed" in st["why"] and st["final"] is False
+    assert not (pkg["live"] / ".packages.resident").exists()
+
+
+def test_a_version_too_long_to_be_one_is_passed_by_and_never_reported(tmp_path):
+    """A dist-info folder name is the assistant account's to write. Its
+    version reaches the owner's doctor row and status file, so a word
+    longer than a version is no version."""
+    venv = fake_venv(tmp_path, {"made-up-client": "1.0"})
+    site = venv / "lib" / TAG / "site-packages"
+    (site / ("made_up_long-1." + "a" * 200 + ".dist-info")).mkdir()
+    (site / ("made_up_edge-1." + "0" * (rpk.MAX_VERSION - 2) + ".dist-info")).mkdir()
+    got = rpk.read_venv(venv)
+    assert "made-up-long" not in got.versions
+    assert len(got.versions["made-up-edge"]) == rpk.MAX_VERSION == 40
+    assert all(len(v) <= rpk.MAX_VERSION for v in got.versions.values())
+
+
+def test_the_status_entry_keeps_no_long_word_from_the_environment(pkg):
+    fake_venv(pkg["lanes"], {"made-up-client": "1.0!" + "x" * (rpk.MAX_VERSION - 4)})
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-other", "1.0", H))
+    assert _apply(pkg) == 0
+    [word] = _resident_status(pkg)["lacks"]
+    assert word.startswith("made-up-client>=1.2 (installed 1.0 x") and "!" not in word and len(word) < 80
+
+
+def test_record_files_that_name_too_many_things_read_as_no_environment(tmp_path, monkeypatch):
+    """The RECORD files are the assistant account's to write. The owner's
+    process keeps a bounded count of names from them, and past the count
+    the environment reads as none: nothing is installed for it."""
+    lines = "".join(f"made_up_{i}/__init__.py,,\n" for i in range(30))
+    venv = fake_venv(tmp_path, {"made-up-a": "1.0", "made-up-b": "1.0"},
+                     records={"made-up-a": lines, "made-up-b": lines.replace("made_up_", "made_up_b")})
+    assert len(rpk.read_venv(venv).owners) == 60
+    monkeypatch.setattr(rpk, "MAX_TOPS", 40)
+    assert rpk.read_venv(venv) is None
+    monkeypatch.setattr(rpk, "MAX_TOPS", 60)
+    assert rpk.read_venv(venv) is not None
+    monkeypatch.undo()
+    assert rpk.MAX_TOPS <= 50_000 and rpk.MAX_RECORDS_TOTAL <= 16_000_000
+    # a RECORD past the size bound is passed by, and what it names is not kept
+    monkeypatch.setattr(rpk, "MAX_RECORD", 100)
+    got = rpk.read_venv(venv)
+    assert got.versions == {"made-up-a": "1.0", "made-up-b": "1.0"} and "made_up_1" not in got.owners
+
+
+def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, monkeypatch):
+    """pip run as the assistant's account cannot write into a venv folder
+    another account holds: the row says who holds it."""
+    import pwd
+    fake_venv(pkg["lanes"], {"made-up-old": "1.0"})
+    _release(pkg, "v0.1.3", "made-up-old>=2.0\n", entry("made-up-other", "1.0", H))
+    _versions(monkeypatch, {"made-up-old": "2.0"})
+    assert _apply(pkg) == 0
+    rows = _doctor(monkeypatch, pkg, home)
+    real = pwd.getpwnam
+
+    def account(uid):
+        return lambda n: type("P", (), {"pw_uid": uid})() if n == "ea-bot" else real(n)
+    monkeypatch.setattr(pwd, "getpwnam", account(ME))
+    [r] = rows()
+    assert r["status"] == "WARN" and "holds that environment's folder" not in r["detail"]
+    monkeypatch.setattr(pwd, "getpwnam", account(ASSISTANT))
+    [r] = rows()
+    assert r["status"] == "WARN" and "made-up-old>=2.0 (installed 1.0)" in r["detail"]
+    assert f"the account {pwd.getpwuid(ME).pw_name} holds that environment's folder, not ea-bot" in r["detail"]

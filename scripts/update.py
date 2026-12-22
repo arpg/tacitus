@@ -1005,7 +1005,7 @@ def resident_plan(paths: "Paths", commit: str) -> dict | None:
     gone = _install_plan().unmet(_release_requirements(paths, commit), venv.version)
     if not gone:
         return None
-    lacks = [(f"{n}>={floor}" if floor else n) + (f" (installed {have})" if have else " (not installed)")
+    lacks = [(f"{n}>={floor}" if floor else n) + (f" (installed {_plain(have, 40)})" if have else " (not installed)")
              for n, floor, have in gone]
     out = {"venv": venv, "unmet": gone, "lacks": lacks, "todo": None, "why": "", "list_text": "", "quiet": False}
     if packages_setting(paths.private) != "install":
@@ -1116,6 +1116,10 @@ def resident_step(paths: "Paths", staged: Path, commit: str, tag: str) -> dict |
         say(f"the assistant's packages: the pinned install failed [{code}]: {str(e)[:400]}; "
             "the release installs without them")
         entry["why"] = f"the pinned install failed [{code}]: {_plain(e, 200)}"
+        # False: the same release may fill the folder on another try (the
+        # index, the time budget). No run tries again; the entry keeps
+        # which kind it was.
+        entry["final"] = bool(getattr(e, "final", False))
         return entry
     say(f"the assistant's packages: installed {', '.join(_labels(rows))}")
     entry.update(installed=rows, why="")

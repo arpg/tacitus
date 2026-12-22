@@ -33,6 +33,7 @@ Standard library only.
 from __future__ import annotations
 
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -44,12 +45,18 @@ from typing import NamedTuple
 TARGET = ".packages.resident"
 MANIFEST = ".packages.resident.json"
 MAX_NAMES = 20_000
-MAX_RECORD = 8_000_000
-MAX_RECORDS_TOTAL = 64_000_000
+MAX_RECORD = 4_000_000
+MAX_RECORDS_TOTAL = 16_000_000
+# The top-level names kept from every RECORD together; past it the
+# environment reads as none (a real one holds a few thousand).
+MAX_TOPS = 50_000
+# A version longer than this is no version: the folder is passed by, so
+# no long word from the assistant's space reaches the owner's reports.
+MAX_VERSION = 40
 
 _LIB = re.compile(r"^python(3)\.([0-9]{1,3})$")
 _DIST = re.compile(r"^(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._]*[A-Za-z0-9])?)-"
-                   r"(?P<version>[0-9][A-Za-z0-9_.!+]*)\.dist-info$")
+                   r"(?P<version>[0-9][A-Za-z0-9_.!+]{0,%d})\.dist-info$" % (MAX_VERSION - 1))
 _DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 _FILE = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
 
@@ -83,9 +90,17 @@ def _vkey(version: str) -> tuple:
     return tuple(out)
 
 
+class _TooMany(Exception):
+    """The RECORD files name more top-level names than MAX_TOPS."""
+
+
 def _record_tops(site_fd: int, info: str, budget: list) -> list[str]:
     """The top-level names the RECORD of `info` lists; [] when it has no
-    regular RECORD within the bounds."""
+    regular RECORD within the bounds. `budget` is [bytes left, names
+    left] for the whole environment: a RECORD past the bytes is passed
+    by, and names past the count raise _TooMany. The lines are walked
+    one at a time, so the memory held is the file's text and the names
+    kept, never a list of every line."""
     try:
         d = os.open(info, _DIR, dir_fd=site_fd)
     except OSError:
@@ -101,7 +116,9 @@ def _record_tops(site_fd: int, info: str, budget: list) -> list[str]:
                 return []
             budget[0] -= st.st_size
             with os.fdopen(fd, "rb", closefd=False) as fh:
-                text = fh.read(MAX_RECORD + 1).decode("utf-8", errors="replace")
+                data = fh.read(MAX_RECORD + 1)
+            if len(data) > MAX_RECORD:
+                return []
         finally:
             os.close(fd)
     except OSError:
@@ -109,13 +126,16 @@ def _record_tops(site_fd: int, info: str, budget: list) -> list[str]:
     finally:
         os.close(d)
     tops = set()
-    for line in text.splitlines():
-        first = line.split(",", 1)[0].strip().strip('"')
+    for raw in io.BytesIO(data):
+        first = raw.split(b",", 1)[0][:1024].decode("utf-8", errors="replace").strip().strip('"')
         parts = first.split("/")
         top = parts[0]
         if not top or top in ("..", ".", "__pycache__", "bin") or top.endswith((".dist-info", ".data")):
             continue
         tops.add(top if len(parts) > 1 else top.split(".")[0])
+        if len(tops) > budget[1]:
+            raise _TooMany(info)
+    budget[1] -= len(tops)
     return sorted(tops)
 
 
@@ -133,7 +153,8 @@ def _names(fd: int, limit: int = MAX_NAMES) -> list[str] | None:
 def read_venv(venv) -> Venv | None:
     """The assistant's environment at `venv`, read as data (the module's
     docstring); None when there is none to read: no folder, no
-    `bin/python3`, not exactly one `lib/python3.N`, or a link on the way."""
+    `bin/python3`, not exactly one `lib/python3.N`, a link on the way, or
+    more names than the bounds allow."""
     try:
         prefix = os.path.realpath(str(venv))
         top = os.open(prefix, _DIR)
@@ -161,7 +182,7 @@ def read_venv(venv) -> Venv | None:
         versions: dict[str, str] = {}
         owners: dict[str, list[str]] = {}
         claimed: set[str] = set()
-        budget = [MAX_RECORDS_TOTAL]
+        budget = [MAX_RECORDS_TOTAL, MAX_TOPS]
         for n in sorted(names):
             d = _DIST.match(n)
             if not d:
@@ -171,7 +192,11 @@ def read_venv(venv) -> Venv | None:
             # counts, so a floor is never met by the one Python may not load.
             if key not in versions or _vkey(ver) < _vkey(versions[key]):
                 versions[key] = ver
-            for t in _record_tops(site, n, budget):
+            try:
+                tops = _record_tops(site, n, budget)
+            except _TooMany:
+                return None
+            for t in tops:
                 claimed.add(t)
                 if key not in owners.setdefault(t, []):
                     owners[t].append(key)
@@ -258,6 +283,29 @@ def supplied(tree, venv) -> dict[str, str]:
         if isinstance(row, dict) and isinstance(row.get("name"), str) and isinstance(row.get("version"), str):
             out[normalize(row["name"])] = row["version"]
     return out
+
+
+def taken(tree, venv) -> dict[str, str]:
+    """supplied(), when the assistant's processes take the folder as far
+    as the owner can tell: the copy of the code the venv is in
+    (`<venv>/..`) is at the record's commit, read from its `.git/HEAD`
+    with no git run (release_packages.head_commit, the hook's own
+    reading). {} for a copy at another commit, one with no `.git`, or
+    one whose `.git` the owner or root does not hold: the hook takes
+    nothing there, so a package of the folder is not held."""
+    held = supplied(tree, venv)
+    if not held:
+        return {}
+    try:
+        import release_packages
+    except ModuleNotFoundError:
+        from preprocessor import release_packages
+    commit = (record(tree) or {}).get("commit")
+    if not isinstance(commit, str) or not commit:
+        return {}
+    if release_packages.head_commit(os.path.dirname(os.path.abspath(str(venv)))) != commit:
+        return {}
+    return held
 
 
 def write_record(tree, venv: Venv, rows: list[dict], release: str, commit: str, list_sha256: str,

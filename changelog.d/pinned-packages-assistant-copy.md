@@ -9,4 +9,11 @@
   which packages are missing and why. An install with the Graph gate
   shows one doctor line to refresh the gate's copy of the code
   (`sudo bash deploy/enable-graph-gate.sh --update`); the gate works
-  as before until then.
+  as before until then. The `ea-bot: packages` row now also counts
+  the `>=` floors of `requirements.txt`, so it can turn from PASS to
+  WARN on an install whose assistant environment holds a package in a
+  version older than its floor; the row names the packages, the
+  command, and the account that holds the environment when that is not
+  the assistant's. When the fill fails for the assistant (the index
+  was unreachable, the time ran out), the release installs and the
+  fill is not tried again until the next release; the row says why.

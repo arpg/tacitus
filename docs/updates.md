@@ -550,6 +550,14 @@ a second folder of the same release:
   (`resident_packages`). A false listing changes only what verified
   files of the list go into the assistant's own folder. With no list, or
   an empty one, nothing is said at all.
+- **A failed fill is not tried again for that release.** The owner's
+  side holds the release and retries with a backoff; the assistant's
+  side does not hold it, and once the release is installed no later run
+  fills the folder. After a failure that another try could pass (the
+  index was unreachable, the time budget ran out), the assistant's
+  environment stays without the package until the next release or the
+  command below; the status entry keeps `"final": false` for such a
+  failure and the doctor's row says why.
 - **Who takes it.** The hook takes `.packages.resident` only in a
   process whose copy of the code another account (the owner) holds and
   that process's account cannot write: the installed release, every
@@ -563,7 +571,11 @@ a second folder of the same release:
   with the code: the release before has its own, or none.
 - **The lanes.** The chat lanes lead their PATH with the assistant's
   venv when it holds every package of `requirements.txt`; a package the
-  installed release holds for it in this folder counts as held.
+  installed release holds for it in this folder counts as held when the
+  assistant's copy of the code is at that release's commit, the hook's
+  own rule. At another commit (a copy the update could not move) the
+  package counts as missing and the service's PATH stands, as before
+  the folder existed.
 
 The doctor's `ea-bot: packages` row and a status light notice read the
 same listing and, for a package of `requirements.txt` the environment
