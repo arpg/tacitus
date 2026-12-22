@@ -81,6 +81,10 @@ from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 LIST_FILE = "requirements-pinned.txt"
+# The requirement floors the list does not need to cover (what existed when
+# the lint began); `lint` asks an entry only for a name or floor beyond it.
+BASELINE_FILE = "requirements-pinned-baseline.txt"
+REQUIREMENT_FILES = ("requirements.txt", "requirements-slack.txt")
 DEFAULT_INDEX = "https://pypi.org/simple/"
 # The release's own package directory and the record of what went in it,
 # the names preprocessor/release_packages.py reads.
@@ -966,6 +970,50 @@ def write_manifest(tree: Path, doc: dict) -> Path:
 
 # ── the maintainer's side ────────────────────────────────────────────
 
+def requirement_floors(text: str) -> dict[str, tuple[str, str]]:
+    """{normalized name: (name, `>=` floor or '')} for the lines of a
+    requirements file the updater checks: a comment, a blank line and a
+    line that ends in `# optional` are not read."""
+    out: dict[str, tuple[str, str]] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "-")):
+            continue
+        body, _, comment = line.partition("#")
+        if comment.strip().startswith("optional"):
+            continue
+        req = requirement(body)
+        if req is None:
+            continue
+        name, spec, _marker = req
+        m = re.search(r">=\s*([0-9][A-Za-z0-9.!+]*)", spec)
+        out[normalize(name)] = (name, m.group(1) if m else "")
+    return out
+
+
+def lint(requirements_text: str, baseline_text: str, pinned_text: str) -> list[str]:
+    """What a pull request must add to the pinned list: one message for
+    each requirement whose name is not in the baseline or whose floor is
+    above the baseline's, and that has no entry in `pinned_text` at or
+    above its floor. Each message names the command that makes the entry."""
+    have = {e.key: e for e in parse(pinned_text)}
+    base = requirement_floors(baseline_text)
+    out = []
+    for key, (name, floor) in sorted(requirement_floors(requirements_text).items()):
+        old = base.get(key)
+        if old is not None and not (floor and (not old[1] or below(old[1], floor))):
+            continue
+        entry = have.get(key)
+        if entry is not None and not (floor and below(entry.version, floor)):
+            continue
+        why = "is new" if old is None else f"is raised to {floor}"
+        want = f"{name}=={floor}" if floor else f"{name}==<version>"
+        out.append(f"{name} {why} and has no entry in {LIST_FILE} at or above "
+                   f"{floor or 'any version'}: run `python3 scripts/pinned_packages.py line {want}` "
+                   f"and add its output, and one entry for each dependency an install may lack")
+    return out
+
+
 def _fetch_json(url: str) -> dict:
     import urllib.request
     with urllib.request.urlopen(url, timeout=30) as resp:
@@ -996,8 +1044,19 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("file", nargs="?", default=str(HERE.parent / LIST_FILE))
     ln = sub.add_parser("line", help="the entry for NAME==VERSION, from PyPI")
     ln.add_argument("spec")
+    lt = sub.add_parser("lint", help="every new or raised requirement has an entry")
+    lt.add_argument("--root", default=str(HERE.parent))
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "lint":
+            root = Path(a.root)
+            reqs = "".join((root / f).read_text(encoding="utf-8") + "\n"
+                           for f in REQUIREMENT_FILES if (root / f).exists())
+            problems = lint(reqs, (root / BASELINE_FILE).read_text(encoding="utf-8"),
+                            (root / LIST_FILE).read_text(encoding="utf-8"))
+            for p in problems:
+                print(f"pinned_packages: {p}", file=sys.stderr)
+            return 1 if problems else 0
         if a.cmd == "check":
             entries = parse(Path(a.file).read_text(encoding="utf-8"))
             print(f"{a.file}: {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
