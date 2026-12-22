@@ -401,19 +401,32 @@ echo "[services] 7/7  load and verify"
 # leave the job unloaded (2026-11-09). A job the helper cannot load is
 # reported and the other jobs are still loaded; the script exits 1 below.
 ok=1
+MED_FAILED=""
 for j in $JOBS; do
     "$RELOAD" "$j" "$(plist_of "$j")" || ok=0
 done
-for j in $JOBS; do
-    pid=""
+# A job's pid, once it has one and keeps it: KeepAlive restarts a job that
+# crashes at start, so a pid seen once can be a crash loop. The same pid
+# five seconds apart is a job that runs. Prints nothing for a job that
+# does not run.
+steady_pid() {
+    local pid="" again
     for _ in $(seq 1 30); do
-        pid="$(launchctl print "system/$j" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
+        pid="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
         [ -n "$pid" ] && break
         sleep 2
     done
-    if [ -z "$pid" ]; then
+    [ -n "$pid" ] || return 1
+    sleep 5
+    again="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
+    [ "$again" = "$pid" ] || { echo "    $1 restarted (pid $pid, then ${again:-none}): it crashes at start" >&2; return 1; }
+    echo "$pid"
+}
+for j in $JOBS; do
+    if ! pid="$(steady_pid "$j")"; then
         printf '  %-32s NOT RUNNING  %s\n' "$j" "$(job_line "$j")"; ok=0
         tail -5 "$(log_of "$j")" 2>/dev/null | sed 's/^/    /'
+        [ "$j" = "$MED" ] && MED_FAILED="it does not keep running"
         continue
     fi
     user="$(ps -o user= -p "$pid" | tr -d ' ')"
@@ -423,6 +436,27 @@ for j in $JOBS; do
     case "$cmd" in *"$LIVE/"*) ;; *) echo "    not running from $LIVE: $cmd" >&2; ok=0 ;; esac
     case "$cmd" in *"$EABOT_HOME/"*) echo "    command line names ea-bot space: $cmd" >&2; ok=0 ;; esac
 done
+
+# The mediator in its sandbox must still answer: one harmless request
+# through its queue, as ea-bot (preprocessor/mediator_ping.py). When it does
+# not keep running or does not answer, the mediator goes back to the
+# launcher without the sandbox, and this step fails and says so.
+if [ -z "${MED_FAILED:-}" ]; then
+    if ! ping_line="$(as_owner "$VENV_PY" -I "$LIVE/preprocessor/mediator_ping.py" --timeout 20 2>&1)"; then
+        MED_FAILED="${ping_line:-it did not answer a request}"
+    else
+        echo "  $MED: $ping_line, inside its sandbox"
+    fi
+fi
+if [ -n "${MED_FAILED:-}" ]; then
+    echo "[services] the mail mediator failed inside its sandbox: $MED_FAILED." >&2
+    echo "[services] it runs again without the sandbox, as before; the doctor's hardening line says so." >&2
+    write_plist "$MED" preprocessor/mail_mediator.py "
+        <key>EA_DIR</key><string>$EA_TREE</string>" 5
+    "$RELOAD" "$MED" "$(plist_of "$MED")" || true
+    echo "[services] logs: $(log_of "$MED"). Report it with: $VENV_PY $REPO_DIR/scripts/ea-doctor.py --share" >&2
+    ok=0
+fi
 
 if [ "$ok" = 1 ]; then
     echo "[services] done. The jobs ($JOBS) run as $OWNER from $LIVE with owner-private environment files only."

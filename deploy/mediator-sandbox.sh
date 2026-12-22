@@ -15,10 +15,19 @@
 #     follows a symlink in ReadWritePaths= and /home/ea-bot is the one entry
 #     there the resident cannot replace with one;
 #   * /tmp, an allowed root the resident shares with the mediator;
-#   * the owner-private directory (logs, secrets, plugin state, the remote
-#     writer's store) and the mediator's staging root;
+#   * the owner-private directory (logs, plugin state, the remote writer's
+#     store), but not what an owner process outside the sandbox loads from
+#     there as code, environment, settings or gate state (PRIVATE_READONLY,
+#     each a read-only mount, so it can be neither written, replaced nor
+#     removed): the services' env files, the chat settings, the plugin lock
+#     and the owner's plugins, the card and confirmation stores, the web
+#     chat's store and keys. A name in the list that does not exist yet is
+#     skipped, and the mediator could create it;
+#   * the mediator's staging root;
 #   * sudo's own state directories, written by the setuid sudo only.
-# The owner's ~/.ssh and ~/.gnupg are hidden.
+# The owner's credential stores (HIDDEN: ~/.ssh, ~/.gnupg, cloud and
+# developer tool logins, browser profiles, the keyring, the owner's own
+# Claude login) are hidden.
 #
 # NoNewPrivileges= stays off: the copy of a resident-named file in and out of
 # staging runs through `sudo -u ea-bot`, and no_new_privs stops sudo. The
@@ -35,8 +44,31 @@
 # object of the owner when the unit stops. ProtectProc= stays off: the deck
 # route check reads the resident's listener in /proc.
 
+# Under the owner-private directory: what owner processes outside the
+# sandbox trust. The macOS profile (deploy/macos/mediator-sandbox.sh) names
+# the same, with a prefix for the plugin* and webchat* names.
+PRIVATE_READONLY="bot.env secrets.env chat.json routing.json calendars.json profile.json policy.json
+autonomy-tiers.json owner-rules.json privacy-rules.json remote-llm.json apply-host-confirmed.json
+button-payloads.json draft-confirmations.json pending-confirmations.json tool-gateway.token
+gate-passkey-origins.json plugins plugins.lock.json plugins-policy.json plugins-staging plugin-backups
+plugin-card-tokens.json plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
+webchat-owner-ids.json webchat-pair.token webchat-vapid.json webchat-relay.json webchat-files
+release-signing update"
+# Under the owner's home: credential stores.
+HIDDEN=".ssh .gnupg .aws .azure .config/gcloud .config/gh .config/op .docker .kube .netrc .git-credentials
+.npmrc .pypirc .claude .claude.json .mozilla .config/google-chrome .config/chromium .config/BraveSoftware
+.local/share/keyrings .password-store"
+
 mediator_sandbox_dirs() {
     install -d -o "$1" -g "$(id -gn "$1")" -m 700 "$2/.ea-private" "$2/.ea-mediator-staging"
+}
+
+# _sandbox_paths <base> <word list>: each word under base, with systemd's
+# "-" (a path that does not exist is skipped).
+_sandbox_paths() {
+    local w out=""
+    for w in $2; do out="$out -$1/$w"; done
+    printf '%s' "${out# }"
 }
 
 mediator_sandbox() {
@@ -45,6 +77,7 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=$2 /tmp $1/.ea-private $1/.ea-mediator-staging
 ReadWritePaths=-/run/sudo -/run/sudo-rs -/var/lib/sudo
-InaccessiblePaths=-$1/.ssh -$1/.gnupg
+ReadOnlyPaths=$(_sandbox_paths "$1/.ea-private" "$PRIVATE_READONLY")
+InaccessiblePaths=$(_sandbox_paths "$1" "$HIDDEN")
 EOF
 }

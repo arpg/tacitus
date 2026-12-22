@@ -79,7 +79,17 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     # no other path under the owner's home is writable
     assert not [p for p in writable if p.startswith("/home/owner")
                 and p not in ("/home/owner/.ea-private", "/home/owner/.ea-mediator-staging")]
-    assert "InaccessiblePaths=-/home/owner/.ssh -/home/owner/.gnupg" in lines
+    (hidden,) = [ln for ln in lines if ln.startswith("InaccessiblePaths=")]
+    for name in (".ssh", ".gnupg", ".aws", ".config/gh", ".netrc", ".docker", ".kube", ".claude",
+                 ".mozilla", ".local/share/keyrings"):
+        assert f"-/home/owner/{name}" in hidden.split("=", 1)[1].split(), name
+    # What owner processes outside the sandbox load from the owner-private
+    # directory is a read-only mount: the services' env files, the chat
+    # settings, the plugin lock and the plugins, the card stores.
+    (readonly,) = [ln for ln in lines if ln.startswith("ReadOnlyPaths=")]
+    for name in ("bot.env", "secrets.env", "chat.json", "plugins.lock.json", "plugins", "button-payloads.json",
+                 "draft-confirmations.json", "webchat.sqlite", "webchat-owner-ids.json"):
+        assert f"-/home/owner/.ea-private/{name}" in readonly.split("=", 1)[1].split(), name
     # sudo -u ea-bot carries the resident-side file copies, and no_new_privs
     # stops sudo; /tmp is an allowed root the resident must see
     for off in ("NoNewPrivileges", "PrivateTmp", "SystemCallFilter", "PrivateDevices",

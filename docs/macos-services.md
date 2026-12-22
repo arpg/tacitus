@@ -35,7 +35,7 @@ takes the repository from its own location, and the deployed copy has no
 | `/Library/LaunchDaemons/org.ea-system.ea-chat-bot.plist` | root:wheel 644 | runs `/opt/ea-system/ea-chat-bot.py` as the owner |
 | `/Library/LaunchDaemons/org.ea-system.ea-mail-mediator.plist` | root:wheel 644 | runs `/opt/ea-system/preprocessor/mail_mediator.py` as the owner, with `EA_DIR` set |
 | `/usr/local/libexec/ea-service-run.sh` | root:wheel 755 | loads the env files, then execs the service (the mediator under its sandbox) |
-| `/usr/local/libexec/ea-mail-mediator.sb` | root:wheel 644 | the mediator's sandbox profile: it writes only to ea-bot's home, `/tmp`, `~/.ea-private`, `~/.ea-mediator-staging`, your own temporary and cache folders and `/dev`, and cannot read `~/.ssh` or `~/.gnupg` |
+| `/usr/local/libexec/ea-mail-mediator.sb` | root:wheel 644 | the mediator's sandbox profile: it writes only under ea-bot's home, `/tmp`, `~/.ea-mediator-staging`, your own temporary and cache folders, `/dev` and `~/.ea-private` (but not the files your other services load from there), cannot read your credential stores, and may not create a launchd job, write a preference or send an Apple Event (docs/SECURITY.md, "The mediator's sandbox") |
 | `/usr/local/libexec/ea-pdf-read`, `ea-pdf-child.sb` | root:wheel 755, 644 | the PDF reader's child for a process inside the mediator's sandbox, under the PDF reader's own profile |
 | `/opt/ea-system/` | owner:ea 750 | the code both services run; `.deployed-commit` names its commit |
 | `~/.ea-private/bot.env` | owner 600 | `CLAUDE_BIN=/Users/ea-bot/.local/bin/claude`, `EA_MODEL` |
@@ -59,7 +59,8 @@ world-writable, or is a symlink. It reads `KEY=VALUE` lines only and never
 evaluates them as shell. For the mediator it then runs
 `/usr/bin/sandbox-exec -f /usr/local/libexec/ea-mail-mediator.sb`, and it
 refuses to start the mediator when that profile is missing, or it or
-`/usr/local/libexec` is not root's alone.
+`/usr/local/libexec` is not root's alone. It exports only the keys a service takes from the env
+files and names any other on stderr.
 
 **The mediator's sandbox.** The Linux unit's sandbox in macOS's terms
 (docs/SECURITY.md, "The mediator's sandbox"). macOS starts no setuid

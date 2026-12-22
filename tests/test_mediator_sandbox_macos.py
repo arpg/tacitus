@@ -62,20 +62,62 @@ def test_the_profile_writes_where_the_linux_unit_writes_and_hides_ssh_and_gnupg(
     assert linux == ["$2", "/tmp", "$1/.ea-private", "$1/.ea-mediator-staging"], linux
     mac = {"$2": BOT, "/tmp": "/private/tmp", "$1/.ea-private": f"{OWNER}/.ea-private",
            "$1/.ea-mediator-staging": f"{OWNER}/.ea-mediator-staging"}
-    grants = prof[prof.index("(allow file-write*"):prof.index("(deny file-read* file-write*")]
+    grants = prof[prof.index("(allow file-write*"):prof.index("(deny file-write*\n")]
     for root in linux:
         assert f'(subpath "{mac[root]}")' in grants, root
     assert '(subpath "/private/var/folders/x/T")' in grants and '(subpath "/dev")' in grants
-    # Every write is denied first; the grants follow, the hidden folders last.
+    # Every write is denied first; the grants follow, then the owner-private
+    # files outside services trust, then the hidden credential stores.
     assert prof.index('(deny file-write* (subpath "/"))') < prof.index("(allow file-write*") \
-        < prof.index("(deny file-read* file-write*")
-    hidden = prof[prof.index("(deny file-read* file-write*"):]
-    assert f'(subpath "{OWNER}/.ssh")' in hidden and f'(subpath "{OWNER}/.gnupg")' in hidden
+        < prof.index("(deny file-write*\n") < prof.index("(deny file-read* file-write*")
+    hidden = prof[prof.index("(deny file-read* file-write*"):prof.index("(deny job-creation)")]
+    for name in (".ssh", ".gnupg", ".aws", ".config/gh", ".docker", ".kube", ".claude",
+                 "Library/Keychains", "Library/Application Support/Google"):
+        assert f'(subpath "{OWNER}/{name}")' in hidden, name
+    for name in (".netrc", ".git-credentials", ".claude.json"):
+        assert f'(literal "{OWNER}/{name}")' in hidden, name
     assert prof.startswith("(version 1)") and "(allow default)" in prof
     # The one program it starts outside itself.
     assert re.findall(r"\(with no-sandbox\)", prof) == ["(with no-sandbox)"]
     assert '(allow process-exec (literal "/usr/bin/sudo") (with no-sandbox))' in prof
     assert '(subpath "/")' not in grants and OWNER + '")' not in grants
+
+
+def test_what_services_outside_the_sandbox_trust_is_read_only_to_the_mediator():
+    """A fault in the mediator could otherwise write the bot's env file or
+    the chat settings, which an owner process with no sandbox loads (#920).
+    The Linux unit names the same files as read-only mounts."""
+    prof = _profile()
+    ro = prof[prof.index("(deny file-write*\n"):prof.index("(deny file-read* file-write*")]
+    priv = f"{OWNER}/.ea-private"
+    for name in ("bot.env", "secrets.env", "chat.json", "calendars.json", "profile.json", "policy.json",
+                 "button-payloads.json", "draft-confirmations.json", "pending-confirmations.json"):
+        assert f'(literal "{priv}/{name}")' in ro, name
+    for name in ("plugin", "webchat"):
+        assert f'(prefix "{priv}/{name}")' in ro, name
+    for name in ("release-signing", "update"):
+        assert f'(subpath "{priv}/{name}")' in ro, name
+    linux = re.search(r'^PRIVATE_READONLY="([^"]*)"', LINUX_SH.read_text(), re.M).group(1).split()
+    mac = re.search(r'^PRIVATE_READONLY="([^"]*)"', SANDBOX_SH.read_text(), re.M).group(1).split("\n")
+    for word in mac:
+        stem = word.rstrip("/*")
+        assert any(w == stem or (word.endswith("*") and w.startswith(stem)) for w in linux), word
+    for w in linux:
+        assert any(w == m.rstrip("/*") or (m.endswith("*") and w.startswith(m[:-1])) for m in mac), w
+
+
+def test_the_profile_denies_the_macos_services_a_mediator_never_needs():
+    prof = _profile()
+    for rule in ("(deny job-creation)", "(deny user-preference-write)", "(deny appleevent-send)"):
+        assert rule in prof
+    services = prof[prof.index("(deny mach-lookup"):prof.index("(deny process-exec")]
+    for name in ("com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.securityd.xpc",
+                 "com.apple.coreservices.appleevents"):
+        assert f'(global-name "{name}")' in services, name
+    tools = prof[prof.index("(deny process-exec"):prof.index("(allow process-exec")]
+    for tool in ("/bin/launchctl", "/usr/bin/osascript", "/usr/bin/open", "/usr/bin/defaults", "/usr/bin/security"):
+        assert f'(literal "{tool}")' in tools, tool
+    assert prof.rstrip().endswith('(allow process-exec (literal "/usr/bin/sudo") (with no-sandbox))')
 
 
 def _linux_roots() -> list[str]:
@@ -94,9 +136,12 @@ def test_a_home_with_a_quote_stays_one_string():
 @needs_sandbox_exec
 def test_on_macos_the_profile_refuses_writes_outside_its_roots(tmp_path):
     owner, bot = tmp_path / "owner", tmp_path / "ea-bot"
-    for d in (owner / ".ea-private", owner / ".ea-mediator-staging", owner / ".ssh", bot):
+    for d in (owner / ".ea-private", owner / ".ea-mediator-staging", owner / ".ssh", bot,
+              owner / "Library" / "Keychains"):
         d.mkdir(parents=True)
     (owner / ".ssh" / "id_made_up").write_text("made-up key\n")
+    (owner / "Library" / "Keychains" / "made-up.keychain-db").write_text("made-up\n")
+    (owner / ".ea-private" / "bot.env").write_text("EA_MODEL=made-up\n")
     prof = tmp_path / "mediator.sb"
     prof.write_text(_profile(os.path.realpath(owner), os.path.realpath(bot)))
 
@@ -109,7 +154,13 @@ def test_on_macos_the_profile_refuses_writes_outside_its_roots(tmp_path):
     assert not ran(f"touch {tmp_path}/beside")
     assert not ran(f"cat {owner}/.ssh/id_made_up") and not ran(f"touch {owner}/.ssh/planted")
     assert not ran(f"mkdir {owner}/.gnupg")
+    assert not ran(f"cat {owner}/Library/Keychains/made-up.keychain-db")
+    assert ran(f"cat {owner}/.ea-private/bot.env >/dev/null")
+    assert not ran(f"echo DYLD_INSERT_LIBRARIES=/tmp/x >> {owner}/.ea-private/bot.env")
+    assert not ran(f"mv {owner}/.ea-private/bot.env {owner}/.ea-private/moved")
+    assert not ran(f"touch {owner}/.ea-private/plugins.lock.json")
     assert ran("echo made-up > /dev/null")
+    assert not ran("/usr/bin/osascript -e 1") and not ran("/bin/launchctl list")
     assert not (owner / "not-a-root").exists() and not (owner / ".ssh" / "planted").exists()
 
 
@@ -205,6 +256,86 @@ def test_on_macos_the_launcher_will_not_run_the_service_with_a_loose_profile(tmp
     assert _launch(tmp_path).stdout.strip() == "ran", "with no --sandbox it runs as before"
 
 
+def _launch_env(tmp_path, *lines):
+    env = tmp_path / "priv" / "bot.env"
+    env.parent.mkdir(mode=0o700)
+    env.write_text("\n".join(lines) + "\n")
+    env.chmod(0o600)
+    return env
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the launcher reads BSD stat")
+def test_on_macos_the_launcher_exports_only_the_keys_a_service_takes(tmp_path):
+    env = _launch_env(tmp_path, "EA_MODEL=made-up", "DYLD_INSERT_LIBRARIES=/tmp/made-up.dylib",
+                      "PYTHONPATH=/tmp", "HTTPS_PROXY=http://127.0.0.1:9", "BASH_ENV=/tmp/x")
+    r = subprocess.run(["bash", str(LAUNCHER), "--env", str(env), "--", "/usr/bin/env"], capture_output=True,
+                       text=True)
+    assert r.returncode == 0, r.stderr
+    assert "EA_MODEL=made-up" in r.stdout
+    for key in ("DYLD_INSERT_LIBRARIES", "PYTHONPATH", "HTTPS_PROXY", "BASH_ENV"):
+        assert f"{key}=" not in r.stdout and f"{key} is not a key a service takes" in r.stderr, key
+
+
+def test_the_launchers_keys_are_the_ones_owner_trust_reads():
+    import owner_trust
+    src = LAUNCHER.read_text()
+    keys = set(re.search(r'^ALLOWED_KEYS="([^"]*)"', src, re.M).group(1).split())
+    want = {"CLAUDE_BIN", "EA_MODEL"} | set(owner_trust.SECRET_KEYS) | set(owner_trust.DOTENV_SETTING_KEYS) \
+        | set(owner_trust.PRIVATE_SETTING_KEYS)
+    assert keys == want
+
+
+# ── the round trip ───────────────────────────────────────────────────
+
+def test_the_ping_is_a_request_the_mediator_refuses_and_runs_nothing_for():
+    import mail_mediation as mm
+    import mediator_ping
+    req = mediator_ping.REQUEST
+    assert not mm.is_allowed(req["tool"], req["verb"], req["argv"], owner=True)
+    assert not mm.is_plugin_tool(req["tool"])
+    seen = {}
+
+    def answered(argv):
+        seen["argv"] = argv
+        return subprocess.CompletedProcess(argv, 0, stdout='{"answered": true, "rc": 2}\n', stderr="")
+    assert mediator_ping.ping(5, runner=answered) == (True, "the mediator answered a request within 5 s")
+    assert seen["argv"][1:3] == ["-I", "-c"]
+    silent = lambda argv: subprocess.CompletedProcess(argv, 0, stdout='{"answered": false}\n', stderr="")  # noqa: E731
+    assert mediator_ping.ping(5, runner=silent) == (False, "the mediator did not answer a request within 5 s")
+    broken = lambda argv: subprocess.CompletedProcess(argv, 1, stdout="", stderr="boom")  # noqa: E731
+    assert mediator_ping.ping(5, runner=broken)[0] is False
+
+
+def test_the_ping_program_writes_one_request_and_reads_its_answer(tmp_path):
+    """The program the resident runs, against a queue folder and a stand-in
+    mediator that answers the request it finds."""
+    import json as _json
+    import threading
+    import mediator_ping
+    queue = tmp_path / "queue"
+    queue.mkdir()
+
+    def mediator():
+        import time as _t
+        for _ in range(100):
+            reqs = list(queue.glob("req-*.json"))
+            if reqs:
+                rid = reqs[0].name[len("req-"):-len(".json")]
+                assert _json.loads(reqs[0].read_text())["tool"] == "mediator"
+                reqs[0].unlink()
+                (queue / f"resp-{rid}.json").write_text('{"rc": 2}')
+                return
+            _t.sleep(0.05)
+    t = threading.Thread(target=mediator)
+    t.start()
+    spec = {"queue": str(queue), "timeout": 5, "request": mediator_ping.REQUEST}
+    r = subprocess.run([sys.executable, "-I", "-c", mediator_ping.PROGRAM, _json.dumps(spec)],
+                       capture_output=True, text=True, timeout=30)
+    t.join()
+    assert _json.loads(r.stdout) == {"answered": True, "rc": 2}
+    assert not list(queue.iterdir())
+
+
 # ── what install-services.sh writes ──────────────────────────────────
 
 def test_the_mediator_job_names_its_sandbox_and_sudo_lets_out_only_the_wrapper():
@@ -216,6 +347,13 @@ def test_the_mediator_job_names_its_sandbox_and_sudo_lets_out_only_the_wrapper()
     # The bot's job gets no sandbox (it has none on Linux either).
     assert re.search(r'write_plist "\$BOT" ea-chat-bot\.py "" 10 ;;', src)
     assert '"$MED_PROFILE" "$PDF_WRAPPER" "$PDF_PROFILE" "$SUDOERS"' in src   # --remove takes them
+    # After the switch: the mediator must keep its pid and answer, else it
+    # goes back to the launcher without the sandbox and the step fails.
+    assert "steady_pid" in src and 'mediator_ping.py" --timeout 20' in src
+    fallback = src[src.index('if [ -n "${MED_FAILED:-}" ]; then'):]
+    assert "it runs again without the sandbox, as before" in fallback
+    assert re.search(r'write_plist "\$MED" preprocessor/mail_mediator\.py "\n\s+<key>EA_DIR</key><string>\$EA_TREE</string>" 5\n', fallback)
+    assert "ok=0" in fallback
 
 
 # ── the doctor ───────────────────────────────────────────────────────
@@ -225,6 +363,35 @@ def _doctor():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_the_doctor_wants_an_answer_from_the_mediator_in_its_sandbox(monkeypatch, tmp_path):
+    doctor = _doctor()
+    import plistlib
+    import pwd
+    me = pwd.getpwuid(os.getuid())
+    monkeypatch.setattr(doctor.pwd, "getpwnam", lambda name: me)
+    roots = next((p for p in ("/etc/hosts", "/etc/passwd") if os.path.isfile(p)
+                  and os.lstat(p).st_uid == 0 and not os.lstat(p).st_mode & 0o022), None)
+    if roots is None or os.geteuid() == 0:
+        pytest.skip("needs a root-owned file and a test that is not root")
+    plist = tmp_path / "med.plist"
+    plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+        "/bin/bash", "/usr/local/libexec/ea-service-run.sh", "--sandbox", roots, "--",
+        "/made/up/python3", "/opt/ea-system/preprocessor/mail_mediator.py"]}))
+    monkeypatch.setattr(doctor, "_launchd_jobs", lambda: (("org.ea-system.ea-mail-mediator", False),))
+    monkeypatch.setattr(doctor, "LAUNCHD_PLIST", str(plist))   # no {}: every label reads this plist
+    st = os.stat(plist)
+    monkeypatch.setattr(doctor.Path, "stat", lambda self: os.stat_result((st.st_mode & ~0o022, *st[1:4], 0, *st[5:]))
+                        if str(self) == str(plist) else os.stat(self))
+    doctor.RESULTS.clear()
+    doctor.check_launchd_hardening(ping=lambda: (True, "the mediator answered a request within 10 s"))
+    (row,) = doctor.RESULTS
+    assert row["status"] == "PASS" and "answered a request" in row["detail"], row
+    doctor.RESULTS.clear()
+    doctor.check_launchd_hardening(ping=lambda: (False, "the mediator did not answer a request within 10 s"))
+    (row,) = doctor.RESULTS
+    assert row["status"] == "WARN" and "did not answer" in row["detail"], row
 
 
 def test_the_doctor_names_the_sandbox_or_says_it_is_missing(tmp_path):

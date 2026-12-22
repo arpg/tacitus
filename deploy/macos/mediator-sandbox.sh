@@ -9,33 +9,110 @@
 #     pdf_read_wrapper <python> <live tree> <pdf profile>
 #                                     # the PDF reader's door out of it (ea-pdf-read)
 #
-# The Linux unit's sandbox (deploy/mediator-sandbox.sh) in macOS's terms.
-# The mediator runs as the owner and holds the mail tokens, so a fault in
-# it, or in a tool it runs, reaches whatever the owner may write. The
-# profile lets it read as before and write only to:
+# The Linux unit's sandbox (deploy/mediator-sandbox.sh) in macOS's terms,
+# narrowed further. The mediator runs as the owner and holds the mail
+# tokens, so a fault in it, or in a tool it runs, reaches whatever the owner
+# may reach. The profile lets it write only to:
 #   * the resident's home: the request queue, the token files, and every
 #     root a mediated file may be delivered to;
 #   * /private/tmp (/tmp), an allowed root the resident shares with it;
-#   * the owner-private directory and the mediator's staging root;
+#   * the owner-private directory and the mediator's staging root, but not
+#     what an owner process outside the sandbox loads from there as code,
+#     environment, settings or gate state (PRIVATE_READONLY): the services'
+#     env files, the chat settings, the plugin lock and the owner's plugins,
+#     the card and confirmation stores, the web chat's store and keys;
 #   * the owner's own temporary and cache folders (`getconf
-#     DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`), which macOS gives
-#     each user beside /tmp;
+#     DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`);
 #   * /dev (the terminal, /dev/null), which Linux leaves writable too.
-# The owner's ~/.ssh and ~/.gnupg can be neither read nor written.
+# It reads as before, except the owner's credential stores (HIDDEN): the
+# keychains, ~/.ssh, ~/.gnupg, browser profiles, cloud and developer tool
+# logins, the owner's own Claude login. Nor may it create a launchd job,
+# write a preference, send an Apple Event, reach the keychain's services
+# or start launchctl, osascript, open, defaults or security. Its network
+# stays open, as the Linux unit's: a profile names a remote address only as
+# localhost or any, so the hosts it calls cannot be listed.
 #
 # A sandboxed process may not start a setuid program, so sudo, which the
 # resident-side file copies run through (`sudo -u ea-bot`), is the one
-# program it starts outside the sandbox (`with no-sandbox`). sudo then
-# runs only what the owner's sudoers rules allow without a password:
-# commands as ea-bot, which write only where ea-bot may; the restart of
-# the two services; and, as the owner, the PDF reader's wrapper below. A
-# sandboxed process also may not apply a sandbox of its own, so the PDF
-# reader's child, which applies its own stricter one (no write, no
-# network, reads only the system and Python folders), is started from in
-# here through that wrapper. A later rule wins over an earlier one, so the
-# grants follow the denial of every write and the hidden folders come last.
+# program it starts outside the sandbox (`with no-sandbox`); a profile
+# cannot narrow which sudo command that is. sudo runs only what the owner's
+# sudoers rules allow without a password: commands as ea-bot, with ea-bot's
+# own rights, outside this sandbox; the restart of the two services; and,
+# as the owner, the PDF reader's wrapper below. A sandboxed process also may
+# not apply a sandbox of its own, so the PDF reader's child, which applies
+# its own stricter one (no write, no network, reads only the system and
+# Python folders), is started from in here through that wrapper. A later
+# rule wins over an earlier one, so each denial follows the grant it
+# narrows.
+
+# Under the owner-private directory: what owner processes outside the
+# sandbox trust, one a line. "name/" is a folder, "name*" every name it
+# begins; the Linux unit's list (deploy/mediator-sandbox.sh) is the same.
+PRIVATE_READONLY="bot.env
+secrets.env
+chat.json
+routing.json
+calendars.json
+profile.json
+policy.json
+autonomy-tiers.json
+owner-rules.json
+privacy-rules.json
+remote-llm.json
+apply-host-confirmed.json
+button-payloads.json
+draft-confirmations.json
+pending-confirmations.json
+tool-gateway.token
+gate-passkey-origins.json
+plugin*
+webchat*
+release-signing/
+update/"
+# Under the owner's home: credential stores, neither read nor written.
+HIDDEN=".ssh/
+.gnupg/
+.aws/
+.azure/
+.config/gcloud/
+.config/gh/
+.config/op/
+.docker/
+.kube/
+.netrc
+.git-credentials
+.npmrc
+.pypirc
+.claude/
+.claude.json
+Library/Keychains/
+Library/Cookies/
+Library/Safari/
+Library/Mail/
+Library/Messages/
+Library/Containers/
+Library/Group Containers/
+Library/Application Support/Google/
+Library/Application Support/Firefox/
+Library/Application Support/Microsoft Edge/
+Library/Application Support/BraveSoftware/
+Library/Application Support/Arc/
+Library/Application Support/com.apple.TCC/"
 
 _sbpl_quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# _sbpl_paths <base> <list, one a line>: one filter a line for each entry.
+_sbpl_paths() {
+    local base="$1" w
+    printf '%s\n' "$2" | while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        case "$w" in
+            */) printf '    (subpath %s)\n' "$(_sbpl_quote "$base/${w%/}")" ;;
+            *\*) printf '    (prefix %s)\n' "$(_sbpl_quote "$base/${w%\*}")" ;;
+            *) printf '    (literal %s)\n' "$(_sbpl_quote "$base/$w")" ;;
+        esac
+    done
+}
 
 mediator_sandbox_profile() {
     local owner="$1" bot="$2" tmp="${3:-}" cache="${4:-}" p roots=""
@@ -51,9 +128,22 @@ mediator_sandbox_profile() {
 (deny file-write* (subpath "/"))
 (allow file-write*$roots
     (subpath "/dev"))
+(deny file-write*
+$(_sbpl_paths "$owner/.ea-private" "$PRIVATE_READONLY"))
 (deny file-read* file-write*
-    (subpath $(_sbpl_quote "$owner/.ssh"))
-    (subpath $(_sbpl_quote "$owner/.gnupg")))
+$(_sbpl_paths "$owner" "$HIDDEN"))
+(deny job-creation)
+(deny user-preference-write)
+(deny appleevent-send)
+(deny mach-lookup
+    (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent")
+    (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
+    (global-name "com.apple.security.agent") (global-name "com.apple.security.authhost")
+    (global-name "com.apple.coreservices.appleevents"))
+(deny process-exec
+    (literal "/bin/launchctl") (literal "/usr/bin/osascript") (literal "/usr/bin/osacompile")
+    (literal "/usr/bin/automator") (literal "/usr/bin/open") (literal "/usr/bin/defaults")
+    (literal "/usr/bin/security"))
 (allow process-exec (literal "/usr/bin/sudo") (with no-sandbox))
 EOF
 }
