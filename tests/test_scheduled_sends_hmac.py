@@ -602,6 +602,52 @@ def test_check_keeps_an_entry_the_send_did_not_send():
         assert any("not sent yet" in p for p in posts), posts
 
 
+def test_a_sent_entry_closes_only_the_rows_the_owners_record_names():
+    """The queue entry's `ledger_id` comes from the file the resident
+    staged and sits in a file the resident can write. Before, the send
+    closed whatever row it named. The rows the owner's record of the draft
+    names close; a row only the entry names is proposed, for his tap."""
+    import sqlite3
+    import closure
+    import ledger
+    with _sandbox() as (tmp, _posts):
+        db_path = tmp / "state" / "obligations-ledger.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript(ledger.SCHEMA)
+        for m in ledger.MIGRATIONS:
+            try:
+                conn.execute(m)
+            except sqlite3.OperationalError:
+                pass
+        now = "2026-11-20T17:00:00Z"
+        for rid, desc in (("task-named", "Send the agenda"), ("task-staged", "Renew the parking permit")):
+            conn.execute("INSERT INTO ledger (id, type, status, description, conversation_id, "
+                         "source_message_id, date_identified, last_action, metadata, created_at, "
+                         "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (rid, "task", "open", desc, "", "", now, "", "{}", now, now))
+        conn.commit()
+        conn.close()
+        old = (ledger.DB_PATH, S._owner_rows, ledger._row_written)
+        ledger.DB_PATH = db_path
+        ledger._row_written = lambda rid, created: None
+        S._owner_rows = lambda draft_id: ["task-named"] if draft_id == DRAFT else []
+        try:
+            tok = S.make_send_token(DRAFT, WHEN, FP)
+            S._save_sends([_entry(tok, ledger_id="task-staged")])
+            with _fake_graph_client():
+                out = _run_check()
+            assert out["sent"] == 1
+            named, staged = ledger.get_entry("task-named"), ledger.get_entry("task-staged")
+        finally:
+            ledger.DB_PATH, S._owner_rows, ledger._row_written = old
+        assert named["status"] == "completed"
+        assert named["closed_by"]["signal"] == "linked_scheduled_send"
+        assert staged["status"] == "open"
+        assert staged["close_proposal"]["signal"] == "linked_scheduled_send"
+        assert staged["close_proposal"]["why"] == S.STAGED_ROW_WHY
+        assert closure.LINKED_SIGNALS >= {"linked_scheduled_send"}
+
+
 if __name__ == "__main__":
     import pytest
 

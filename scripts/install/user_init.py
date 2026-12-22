@@ -306,6 +306,29 @@ def record_switches(values: dict) -> bool:
     return policy_switches.record_setup(values)
 
 
+def record_identity(addresses=(), domains=(), related_domains=()) -> bool:
+    """The addresses and mail domains the person gave at setup, into the
+    owner's own copy of them too (preprocessor/owner_identity.py), so the
+    answer holds: an owner process counts an address as the person's, or a
+    domain as internal, only when the owner's copy names it. Nothing
+    happens outside the install's owner process (a scratch tree, a test,
+    the resident's setup in a container), where the first owner read
+    copies the profile."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    try:
+        import owner_identity
+        return owner_identity.record_setup({
+            "addresses": [a for a in addresses if isinstance(a, str) and "@" in a],
+            "domains": [d for d in domains if isinstance(d, str) and d.strip()],
+            "related_domains": [d for d in related_domains if isinstance(d, str) and d.strip()]})
+    except Exception as e:
+        print(f"  Your own copy of your addresses was not updated ({str(e)[:120]}). "
+              f"Run: python3 preprocessor/owner_identity.py show")
+        return False
+
+
 def has_chat(ctx: dict) -> bool:
     """The install's mode has a chat (assistant or collaborator)."""
     return ctx.get("profile") != "reviewer"
@@ -874,6 +897,8 @@ def write_identity(values: dict, ctx: dict) -> dict:
     merged = dict(kept)
     merged.update(profile)
     save_config(Q.PROFILE_FILE, merged)
+    record_identity([profile["email"], *(others if isinstance(others, list) else [])],
+                    profile["institution"]["domains"], profile["institution"]["related_domains"])
     choose_pack(values.get("work-kind"))
     adopt_role_vocabulary(earlier=_is_address(kept.get("email")))
     return merged
@@ -1256,9 +1281,11 @@ def add_gmail_account_to_profile(account: str, key: str = "gmail_accounts") -> N
     listed = prof.get(key)
     listed = [a for a in listed if isinstance(a, str)] if isinstance(listed, list) else []
     if account.strip().lower() in {a.strip().lower() for a in listed}:
+        record_identity([account])
         return
     prof[key] = listed + [account]
     save_config(Q.PROFILE_FILE, prof)
+    record_identity([account])
 
 
 def write_backend_choice(choice: dict, availability: str) -> dict:

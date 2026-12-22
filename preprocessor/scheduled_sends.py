@@ -293,19 +293,45 @@ def _post_slack(text: str):
     chat_notify.post_as_bot(os.environ.get("EA_SLACK_CHANNEL_ID", ""), text)
 
 
-def _update_ledger(ledger_id: str, description: str):
-    """Close the row the scheduled send names, now that it went out. The
-    closure policy decides (a row waiting on someone else stays open)."""
-    if not ledger_id:
-        return
-    if not ledger_mod.entry_exists(ledger_id):
+def _owner_rows(draft_id: str) -> list[str]:
+    """The rows the owner's record says the draft delivers (the
+    `--ledger-id` of the draft verbs the mediator or the bot ran,
+    draft_events.owner_ledger_ids); [] when there is none."""
+    try:
+        import draft_events
+        return list(draft_events.owner_ledger_ids(draft_id))
+    except Exception:
+        return []
+
+
+# The proposal line for a row only the queue entry names.
+STAGED_ROW_WHY = "a scheduled draft said to be written for it was sent"
+
+
+def _update_ledger(ledger_id: str, description: str, draft_id: str = ""):
+    """Settle the rows of a scheduled send, now that it went out. The rows
+    the owner's record of the draft names close, as a card send's do; the
+    closure policy decides (a row waiting on someone else stays open). The
+    queue entry's own `ledger_id` came from the file the resident staged
+    and sits in a file the resident can write, so a row only it names is
+    proposed, and the owner confirms it on the card."""
+    owner = _owner_rows(draft_id)
+    staged = [ledger_id] if ledger_id and ledger_id not in owner else []
+    rows = [(lid, True) for lid in owner] + [(lid, False) for lid in staged]
+    rows = [(lid, named) for lid, named in rows if ledger_mod.entry_exists(lid)]
+    if not rows:
         return
     import closure
     db = ledger_mod._get_db()
     try:
-        closure.settle(db, ledger_id, signal="linked_scheduled_send", actor="scheduled_sends",
-                       note=f"Scheduled send delivered: {description}")
-        db.commit()
+        for lid, named in rows:
+            if named:
+                closure.settle(db, lid, signal="linked_scheduled_send", actor="scheduled_sends",
+                               note=f"Scheduled send delivered: {description}")
+            else:
+                closure.propose(db, lid, signal="linked_scheduled_send", actor="scheduled_sends",
+                                note=STAGED_ROW_WHY, evidence={"draft": draft_id[-30:]})
+            db.commit()
     finally:
         db.close()
 
@@ -467,7 +493,7 @@ def _check_pass() -> dict:
                     continue
                 sent_count += 1
                 # Update ledger
-                _update_ledger(entry.get("ledger_id", ""), description)
+                _update_ledger(entry.get("ledger_id", ""), description, draft_id)
                 # Silent - next morning briefing will report it
             except Exception as e:
                 attempts = int(entry.get("attempts") or 0) + 1

@@ -3132,8 +3132,9 @@ def cmd_update(args) -> int:
 #                  stays a proposal; in a lane no owner step follows (a
 #                  plugin's run, a shell), and for any other id, a proposal;
 #   --duplicate-of closes at once when the two rows share a conversation
-#                  or a work case and the row it repeats is open; any
-#                  other repeat is a proposal, which a confirm folds.
+#                  or a work case, the row it repeats is open and that
+#                  row was on the list first (_stands_before); any other
+#                  repeat is a proposal, which a confirm folds.
 # Everything else a model lane closes is a proposal (llm:<lane>).
 
 
@@ -3218,11 +3219,41 @@ def find_rule(rule_id: str) -> dict | None:
     return None
 
 
+def _thread_set_by_lane(db, entry_id: str) -> bool:
+    """Whether a write that was not the owner's gave the row the thread it
+    is on now: an `update` event that set its conversation id from a
+    process that was not his (record_change keeps the ids whole and says
+    whose process wrote, `via.owner`). The thread a row was added with, or
+    one an owner process set, is its own. A history that cannot be read
+    counts as set by a lane."""
+    try:
+        now = str((_read_row(db, entry_id) or {"conversation_id": ""})["conversation_id"] or "").strip()
+        events = db.execute(
+            "SELECT evidence FROM ledger_events WHERE entry_id = ? AND kind = 'update' "
+            "AND evidence LIKE '%conversation_id%' ORDER BY seq DESC", (entry_id,)).fetchall()
+    except sqlite3.Error as e:
+        # No event was ever written: the row is as it was added.
+        return "no such table" not in str(e)
+    for (raw,) in events:
+        try:
+            ev = json.loads(raw or "{}")
+        except ValueError:
+            return True
+        change = (ev.get("changed") or {}).get("conversation_id") if isinstance(ev, dict) else None
+        if not isinstance(change, list) or len(change) != 2:
+            continue
+        if str(change[1] or "").strip() != now:
+            continue            # an older move, since replaced
+        return not (isinstance(ev.get("via"), dict) and ev["via"].get("owner") is True)
+    return False
+
+
 def _same_item(db, row, other) -> bool:
     """Whether two rows share a mail conversation or a work case: the
     repeats a model lane may fold at once."""
     conv = str(row["conversation_id"] or "").strip()
-    if conv and conv == str(other["conversation_id"] or "").strip():
+    if conv and conv == str(other["conversation_id"] or "").strip() \
+            and not _thread_set_by_lane(db, row["id"]) and not _thread_set_by_lane(db, other["id"]):
         return True
     try:
         mine = _cases.case_for_row(db, row["id"])
@@ -3230,6 +3261,34 @@ def _same_item(db, row, other) -> bool:
     except Exception:
         return False
     return bool(mine and theirs and mine.get("id") and mine.get("id") == theirs.get("id"))
+
+
+def _when(value) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def _stands_before(db, row, other) -> bool:
+    """Whether `other` was on the list before `row`, so that folding `row`
+    into it loses nothing the list held: `other` is the older row, or, of
+    two written in the same second, the one written first. A row a lane
+    adds next to an older one is not that older row's survivor. No verb
+    sets when a row was written (PATCH_COLUMNS); a date that cannot be
+    read is not taken as older."""
+    mine, theirs = _when(row["created_at"]), _when(other["created_at"])
+    if mine is None or theirs is None or theirs > mine:
+        return False
+    if theirs < mine:
+        return True
+    try:
+        order = dict(db.execute("SELECT id, rowid FROM ledger WHERE id IN (?, ?)",
+                                (row["id"], other["id"])).fetchall())
+        return order[other["id"]] < order[row["id"]]
+    except (sqlite3.Error, KeyError, TypeError, ValueError):
+        return False
 
 
 class CloseRequest(NamedTuple):
@@ -3295,11 +3354,12 @@ def _close_request(db, args, row) -> CloseRequest:
         if resident:
             other = _read_row(db, dup) if db is not None else None
             same = other is not None and other["status"] in OPEN_STATUSES \
-                and _same_item(db, row, other)
+                and _same_item(db, row, other) and _stands_before(db, row, other)
             if same:
-                # A repeat on the same thread or case loses no obligation:
-                # it closes now; his words, if given, are a claim on the
-                # row it folds into.
+                # A repeat on the same thread or case, folded into the row
+                # that was there first, loses no obligation: it closes
+                # now; his words, if given, are a claim on the row it
+                # folds into.
                 return CloseRequest("settle", "duplicate_of", evidence,
                                     then_claim=dup if quote else "", quote=quote)
             if quote:

@@ -849,9 +849,11 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
     files = bool(topic and _first(rules, "attachments"))
     for i, r in enumerate(rules):
         if r.get("match") in PERSON_MATCHES and _matches(r, sender=sender, name=name, people=people):
-            if r.get("match") == "name":
-                # The sender chooses the name: the rule applies only where
-                # it keeps the mail closer than the decision without it.
+            if r.get("match") != "person" or sender != str(r.get("value") or ""):
+                # The sender chooses the name, and who else is on the
+                # message: a rule by name, a rule for a domain, and a rule
+                # for a person who is not the sender apply only where they
+                # keep the mail closer than the decision without them.
                 other = decide(facts, sender=sender, name=name, conv=conv, own=own,
                                ctx={**ctx, "rules": rules[:i] + rules[i + 1:]})
                 if rank(r["level"]) >= rank(other["level"]):

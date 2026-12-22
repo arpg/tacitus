@@ -1029,6 +1029,49 @@ def check_backends(ea_dir: Path, owner: bool | None = None) -> None:
         ok("backend choice", "ea-config.json and the owner's copy agree")
 
 
+def check_owner_identity() -> None:
+    """The owner's own copy of his addresses and his institution's domains
+    (preprocessor/owner_identity.py) against user-profile.json, in an owner
+    process: a WARN row counts the values the profile names that the copy
+    does not hold, which no owner process counts as his. The row gives
+    counts, never the values: the doctor's output is shared."""
+    try:
+        import owner_identity
+        if not owner_identity._owner():
+            return
+        rep = owner_identity.report()
+    except Exception as e:
+        warn("your addresses and domains", f"check failed: {e}")
+        return
+    show = "python3 preprocessor/owner_identity.py show"
+    if rep["refused"]:
+        warn("your addresses and domains",
+             "your own copy cannot be read, so no address counts as yours and no domain as "
+             "internal", f"{show} says why")
+        return
+    waiting = rep.get("waiting") or {}
+    bad = int(rep.get("malformed") or 0)
+    if bad:
+        warn("your addresses and domains",
+             f"user-profile.json holds {bad} entries that are not an address or a domain; they "
+             "count for nothing",
+             "read ~/.ea/config/user-profile.json in an editor (email, alt_emails, "
+             "institution.domains, institution.related_domains) and take them out")
+    if waiting:
+        n = sum(len(v) for v in waiting.values())
+        warn("your addresses and domains",
+             f"user-profile.json names {n} address(es) or domain(s) your own copy does not "
+             "hold; mail from them does not count as yours or as internal until you accept them",
+             f"{show} lists them; python3 preprocessor/owner_identity.py accept --all takes "
+             "them all, after you have read the list")
+    elif rep["owner"] is not None:
+        ok("your addresses and domains", "user-profile.json and your own copy agree")
+    else:
+        info("your addresses and domains",
+             "your own copy is not made yet, so user-profile.json alone decides; the next "
+             "scheduled run makes it (python3 preprocessor/owner_identity.py adopt makes it now)")
+
+
 def check_native_accounts(ea_dir: Path) -> None:
     """The macOS native-accounts backend (docs/macos-native-accounts.md): one
     PASS row when no backend is macos; else the helper agent, its three
@@ -3002,6 +3045,7 @@ def main() -> int:
             check_private(ea_dir)
         env = check_env(ea_dir)
         check_backends(ea_dir)
+        check_owner_identity()
         check_auth(ea_dir, env)
         check_native_accounts(ea_dir)
         check_outlook_web_path(env)

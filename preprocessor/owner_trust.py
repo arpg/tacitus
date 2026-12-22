@@ -137,9 +137,38 @@ def owner_home() -> Path:
     return Path(pwd.getpwuid(os.geteuid()).pw_dir)
 
 
+# Where the private dir is for a test file run by hand: a path that can
+# never exist, so nothing is read from it and nothing is written to it.
+NO_PRIVATE_DIR = os.path.join(os.devnull, "ea-private")
+
+
+def hand_run_test() -> bool:
+    """True when this process is one of this checkout's test files run by
+    hand (`python3 tests/test_x.py`) with neither EA_DIR nor EA_PRIVATE_DIR
+    set. The wall and pytest give each test a scratch tree
+    (tests/run_wall.py, tests/conftest.py); a file run by hand as the owner
+    would be an owner process against the live tree."""
+    if os.environ.get("EA_DIR") or os.environ.get("EA_PRIVATE_DIR"):
+        return False
+    main = getattr(sys.modules.get("__main__"), "__file__", None)
+    if not main:
+        return False
+    try:
+        script = Path(os.path.realpath(main))
+        tests = Path(os.path.realpath(__file__)).parent.parent / "tests"
+    except (OSError, ValueError):
+        return False
+    return script.parent == tests and script.name.startswith("test_")
+
+
 def default_private_dir() -> str:
     """`.ea-private` in the euid's passwd home: the default for
-    EA_PRIVATE_DIR, shared by every module that spells the default."""
+    EA_PRIVATE_DIR, shared by every module that spells the default. For a
+    test file run by hand with no tree named (hand_run_test) it is
+    NO_PRIVATE_DIR: such a process is never the owner's, and reaches none
+    of the owner's files."""
+    if hand_run_test():
+        return NO_PRIVATE_DIR
     return str(owner_home() / ".ea-private")
 
 
