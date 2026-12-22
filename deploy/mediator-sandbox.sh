@@ -191,8 +191,8 @@ _tmux_dir() {
 # "default", so the drop-in undoes what a unit file written without the
 # profile set.
 mediator_sandbox() {
-    local hidden
-    hidden="$(_sandbox_paths "" "$SESSION_HIDDEN")"
+    local hidden="" w
+    for w in $SESSION_HIDDEN; do hidden="$hidden -$w"; done
     cat <<EOF
 ProtectSystem=strict
 ProtectHome=read-only
@@ -200,7 +200,7 @@ ReadWritePaths=$2 /tmp $1/.ea-private $1/.ea-mediator-staging
 ReadWritePaths=-/run/sudo -/run/sudo-rs -/var/lib/sudo
 ReadOnlyPaths=$(_sandbox_paths "$1/.ea-private" "$PRIVATE_READONLY")
 InaccessiblePaths=$(_sandbox_paths "$1" "$HIDDEN")
-InaccessiblePaths=${hidden//-\/\//-\/}$(_tmux_dir "$1")
+InaccessiblePaths=${hidden# }$(_tmux_dir "$1")
 EOF
     if [ -n "${3:-}" ]; then echo "ProtectProc=default"; else echo "ProtectProc=invisible"; fi
     if mediator_private_pids; then echo "PrivatePIDs=yes"; fi
