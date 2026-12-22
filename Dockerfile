@@ -43,10 +43,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Debian python3; the host tools name /usr/bin/python3 (the doctor's
 # ea-bot probes, run-plugin.sh, the sudoers render line), so the image
 # gives that path to the same interpreter rather than a second one
-# without the pinned packages.
+# without the pinned packages. libatomic1 is what the Playwright driver's
+# own node needs (1.65 and later).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        ca-certificates curl git jq less poppler-utils procps rsync sudo tmux tzdata \
+        ca-certificates curl git jq less libatomic1 poppler-utils procps rsync sudo tmux tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/local/bin/python3 /usr/bin/python3
 
