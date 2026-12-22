@@ -1377,13 +1377,36 @@ function markBack(box, m) {
   const el = rowEl(m.ch, m.tk), d = el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top - m.at : 0;
   if (Math.abs(d) <= DRIFT) box.scrollTop += d;
 }
+// The filter reads a thread's title, its first message and its latest reply as loaded; each word it does not find there
+// is looked up by the server's full-text index (the Find search), which reads every message of every thread, cards
+// included. A word counts when a message of the thread holds it, so the words of one thread may sit in different messages.
+const TALKQ = { hit: new Map(), timer: 0 }; // `${list}\n${word}` -> the tkeys of the threads with a message holding it
+function rowFits(key, terms, p) {
+  const hay = `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`, tk = tkey(p.channel || S.channel, threadOf(p));
+  return terms.every((t) => fits([t], hay) || (TALKQ.hit.get(`${key}\n${t}`) || new Set()).has(tk));
+}
+function talkSearchSoon() {
+  clearTimeout(TALKQ.timer);
+  TALKQ.timer = setTimeout(async () => {
+    const key = listKey(), q = $('talk-q').value;
+    for (const t of wordsOf(fold(q.trim()))) {
+      const id = `${key}\n${t}`;
+      if (TALKQ.hit.has(id)) continue;
+      let got = null;
+      try { got = await call('GET', `/search?q=${enc(t)}&limit=200${key === EVERY ? '' : `&channel=${enc(key)}`}`); } catch (e) { return; }
+      TALKQ.hit.set(id, new Set(((got || {}).results || []).map((r) => tkey(r.channel, r.thread_key))));
+      if ($('talk-q').value !== q) return; // the words changed; the newer look draws
+    }
+    drawRows();
+  }, 200);
+}
 function drawRows() { if (S.halted) return; // the refusal took the page
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
   const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
-    .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
+    .filter((p) => !terms.length || rowFits(key, terms, p));
   const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
@@ -1468,7 +1491,7 @@ function drawActive() {
 function talkFind(on) {
   $('thread').classList.toggle('searching', on);
   $('talk-find').setAttribute('aria-expanded', String(on));
-  if (on) $('talk-q').focus(); else { $('talk-q').value = ''; drawRows(); }
+  if (on) $('talk-q').focus(); else { $('talk-q').value = ''; TALKQ.hit.clear(); drawRows(); }
 }
 
 /* -- Action requests: each request's card, opened in place on Home ----- */
@@ -5955,7 +5978,7 @@ async function init() {
   $('messages').addEventListener('scroll', () => { if (!inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goTo(backHash()));
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
-  $('talk-q').addEventListener('input', drawRows);
+  $('talk-q').addEventListener('input', () => { drawRows(); talkSearchSoon(); });
   $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
   $('all-rooms').addEventListener('click', () => openExplorer());
   $('give-file').addEventListener('click', () => $('give-input').click());

@@ -341,6 +341,31 @@ def test_reduce_briefing_replaces_previews_and_stubs_confidential(priv):
     assert reduced["todays_events"][0]["title"] == "Lab meeting"
 
 
+def test_the_reports_errors_are_split_by_kind_in_fixed_words():
+    """#882: counts and fixed words only, from the first words of each
+    record's error; no error text reaches the report."""
+    recs = [{"status": "error", "error": "fetch failed: secret subject line"},
+            {"status": "error", "error": "fetch failed: 504"},
+            {"status": "error", "error": "circuit open after repeated failures"},
+            {"status": "error", "error": "HTTP 503: private detail"},
+            {"status": "error", "error": "model is loading", "loading": True},
+            {"status": "error", "error": "frozen setup failed: KeyError"},
+            {"status": "error", "error": "extraction failed: ValueError"},
+            {"status": "error", "error": "response is not JSON"},
+            {"status": "ok"}]
+    assert mp.errors_by_kind(recs) == {"mail read": 2, "breaker open": 1, "endpoint": 2, "frozen setup": 1,
+                                       "extraction code": 1, "model answer": 1}
+    assert mp.errors_by_kind([{"status": "ok"}]) == {}
+    m = {"messages": 9, "ok": 1, "errors": 8, "errors_by_kind": mp.errors_by_kind(recs), "confidential": 0,
+         "tone_flags": 0, "chat_reads": 0, "chat_reads_flagged": 0}
+    text = mp.summary_text(m, {}, 1, cfg={"mail": "enforce", "scheduling": "off", "drafting": "remote"})
+    assert ("1 extracted, 8 errors (mail read 2, breaker open 1, endpoint 2, frozen setup 1, "
+            "extraction code 1, model answer 1).") in text
+    assert "secret" not in text and "private" not in text
+    m["errors"], m["errors_by_kind"] = 0, {}
+    assert "0 errors." in mp.summary_text(m, {}, 1, cfg={"mail": "enforce", "scheduling": "off", "drafting": "remote"})
+
+
 def test_measure_without_mail_reads(priv):
     mp.tick(graph=FakeGraph([_msg(1), _msg(2, cc=["user@army.mil"])]), chat=_chat(), now=NOW)
     m = mp.measure(with_mail=False, now=NOW)
