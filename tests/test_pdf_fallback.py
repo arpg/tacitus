@@ -341,3 +341,51 @@ def test_the_probe_names_what_holds_here():
         assert how.startswith("nnp+") and how.split("+")[1] in ("seccomp", "netns", "net-open")
     else:
         assert "net-open" in how
+
+
+# ── macOS: the owner watches the memory the kernel will not limit ────
+
+def test_the_separated_read_hands_the_runner_the_sandboxed_readers_watch(monkeypatch):
+    seen = {}
+
+    def runner(cmd, **kw):
+        seen.update(kw)
+        return SimpleNamespace(returncode=0, stdout=b"hello\n", stderr=b"PDF-SEPARATED nnp+unbounded-as\n",
+                               problem="")
+
+    monkeypatch.setattr(pdf_child, "_watch_here", lambda: False)
+    assert F.read(CALL, 6, tool_path="/usr/bin/pdftotext", runner=runner)[2] == "nnp+unbounded-as"
+    assert "watch" not in seen
+    monkeypatch.setattr(pdf_child, "_watch_here", lambda: True)
+    text, status, how = F.read(CALL, 6, tool_path="/usr/bin/pdftotext", runner=runner)
+    assert callable(seen["watch"]) and seen["watch_every"] == pdf_child.WATCH_EVERY_S
+    assert (text.strip(), status, how) == ("hello", "ok", "nnp+rss-watch")
+
+
+@needs_py
+def test_a_separated_read_past_the_memory_bound_is_ended_with_the_sandboxed_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(pdf_child, "_watch_here", lambda: True)
+    monkeypatch.setattr(pdf_child, "group_memory", lambda pid: 2 * pdf_child.MEMORY_BYTES)
+    tool = stand_in(tmp_path, "sleeper", f"#!{PY}\nimport time\ntime.sleep(30)\n")
+    started = time.monotonic()
+    assert F.read(CALL, 6, tool_path=tool)[:2] == ("", pdf_child.MEMORY_FAILED)
+    assert time.monotonic() - started < 15
+
+
+def test_the_group_reader_asks_ps_for_a_process_libproc_cannot_read(monkeypatch):
+    """The program runs as the assistant account through sudo: libproc
+    reads none of its processes, so each one is read by ps."""
+    monkeypatch.setattr(pdf_child, "group_pids", lambda pgid: [11, 12])
+    monkeypatch.setattr(pdf_child, "process_memory", lambda pid: None)
+    monkeypatch.setattr(pdf_child, "_ps_memory", lambda pid: {11: 5, 12: 7}[pid])
+    assert pdf_child.group_memory(11) == 12
+    monkeypatch.setattr(pdf_child, "_ps_memory", lambda pid: None)
+    assert pdf_child.group_memory(11) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not os.path.exists("/usr/bin/perl"),
+                    reason="the kernel limit is macOS's to refuse")
+def test_on_macos_a_separated_read_that_grows_is_ended(tmp_path, monkeypatch):
+    monkeypatch.setattr(pdf_child, "MEMORY_BYTES", 200 << 20)
+    tool = stand_in(tmp_path, "grower", '#!/usr/bin/perl\n$x = "a" x 400000000; sleep 30;\n')
+    assert F.read(CALL, 6, tool_path=tool)[:2] == ("", pdf_child.MEMORY_FAILED)

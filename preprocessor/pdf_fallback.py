@@ -22,7 +22,9 @@ stdin. Before pdftotext starts:
 - limits bound memory (1 GB), CPU time (60 s), the size of a file it may
   write (none), open files (64), processes (it can start none) and core
   files (none); a wall clock bound ends the read in the program and, a
-  little later, in the owner.
+  little later, in the owner. On macOS, which refuses the memory limit,
+  the owner watches the child's memory instead (pdf_child.memory_watch)
+  and ends it past the bound.
 
 The program runs as the assistant account when the caller says the
 resident may hold these bytes (the keep gate would hand that account the
@@ -220,11 +222,16 @@ def resident_user(tool_path: str) -> str:
 
 # ── the owner side ───────────────────────────────────────────────────
 
-def _seccomp_table() -> dict:
+def _child():
     try:
         import pdf_child
     except ModuleNotFoundError:
         from preprocessor import pdf_child
+    return pdf_child
+
+
+def _seccomp_table() -> dict:
+    pdf_child = _child()
     return {m: [tag, sorted(calls.values())] for m, (tag, calls) in pdf_child._ARCH.items()}
 
 
@@ -385,9 +392,16 @@ def read(pdf_bytes: bytes, max_pages: int, *, tool_path: str, user: str = "",
     pdf_utils's: "ok", "empty" or "failed: <why>"."""
     if not tool_path:
         return "", "failed: no pdftotext on this computer", ""
+    child = _child()
+    watch = ({"watch": child.memory_watch(), "watch_every": child.WATCH_EVERY_S}
+             if child._watch_here() else {})
     r = (runner or run_capped)(command(tool_path, max_pages, user=user), input=bytes(pdf_bytes),
-                               timeout=TIMEOUT_S, cap=MAX_TEXT_BYTES, env=dict(ENV))
+                               timeout=TIMEOUT_S, cap=MAX_TEXT_BYTES, env=dict(ENV), **watch)
     how = how_of(r.stderr)
+    if watch:
+        how = child.with_watch(how)
+    if r.problem == "memory":
+        return "", child.MEMORY_FAILED, how
     if r.problem == "timeout" or r.returncode == TIMED_OUT:
         return "", f"failed: the PDF reader ran past its time ({TIMEOUT_S} s)", how
     if r.problem == "flood" or len(r.stdout) > MAX_TEXT_BYTES:
@@ -412,4 +426,7 @@ def probe(user: str = "", runner=None) -> str:
         return ""
     r = (runner or run_capped)(command(stand_in, 1, user=user), input=b"", timeout=TIMEOUT_S,
                                cap=1024, env=dict(ENV))
-    return how_of(r.stderr) if r.returncode == 0 and not r.problem else ""
+    if r.returncode != 0 or r.problem:
+        return ""
+    how = how_of(r.stderr)
+    return _child().with_watch(how) if how and _child()._watch_here() else how
