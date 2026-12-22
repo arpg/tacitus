@@ -515,14 +515,66 @@ read. The test in `tests/test_update_packages.py` runs it, so a pull
 request that adds or raises a requirement without its entry fails the
 wall. Leave the baseline as it is.
 
-The assistant's account has its own environment
-(`<its home>/ea-system/.venv`), which neither the check nor the install
-touches. The doctor's `ea-bot: packages` row and a status light notice
-read the names of that environment's installed packages (never running
-its Python or pip) and, for a package of `requirements.txt` it lacks,
-name `sudo -u ea-bot <venv>/bin/python3 -m pip install -r
-requirements.txt`. It never holds an update: a resident could fake that
-listing.
+**The assistant's copy.** The assistant's account runs its tool calls
+from its own copy of the code (`<its home>/ea-system`) on its own
+environment (`<its home>/ea-system/.venv`), so `.packages`, which is for
+the services' environment, is not for it. After the owner's part of a
+release is staged, the updater does the same for that environment, into
+a second folder of the same release:
+
+```
+/opt/ea-system.releases/vX.Y.Z/
+    .packages.resident/         what the assistant's environment lacks, from the same pinned list
+    .packages.resident.json     the record: that environment, the release, its commit
+```
+
+- **What it lacks** is read as data, never by running that Python or
+  its pip (the environment is in the assistant's home, where its account
+  writes): the one `lib/python3.N` folder, the names of the
+  `<name>-<version>.dist-info` folders in its `site-packages`, and the
+  first field of their `RECORD` lines (which top-level name each
+  provides), each opened with no link followed
+  (`preprocessor/resident_packages.py`). A package absent or below its
+  floor counts, as in the owner's check.
+- **The install** is steps 1 to 6 above, as the owner, on the updater's
+  interpreter, from the same list with the same checks of each file and
+  of the folder, with the assistant's environment in place of the
+  interpreter's (what it holds, what would be hidden). So it runs only
+  when that environment has the updater's Python version; another
+  version gets no folder. There is no import check: that would run the
+  assistant's interpreter.
+- **It never holds a release.** What the assistant's space says cannot
+  stop an update: a list that does not cover a package, another Python
+  version, a refused wheel or a failed download leaves no folder, the
+  release installs, and the reason is kept in the status file
+  (`resident_packages`). A false listing changes only what verified
+  files of the list go into the assistant's own folder. With no list, or
+  an empty one, nothing is said at all.
+- **Who takes it.** The hook takes `.packages.resident` only in a
+  process whose copy of the code another account (the owner) holds and
+  that process's account cannot write: the installed release, every
+  folder above it, the folder and its record must be the owner's or
+  root's alone; the record must name that process's Python version,
+  platform, machine and environment (the venv's folder, links
+  resolved); and the record's commit must be the commit the copy is at
+  (`.git/HEAD`), so code and packages are of one release. The owner's
+  processes and root never look at it, and no process ever takes a
+  folder its own account could write. A rollback takes the folder back
+  with the code: the release before has its own, or none.
+- **The lanes.** The chat lanes lead their PATH with the assistant's
+  venv when it holds every package of `requirements.txt`; a package the
+  installed release holds for it in this folder counts as held.
+
+The doctor's `ea-bot: packages` row and a status light notice read the
+same listing and, for a package of `requirements.txt` the environment
+lacks (or holds below its floor, the doctor only) and the release's
+folder does not bring, name `sudo -u ea-bot <venv>/bin/python3 -m pip
+install -r requirements.txt`. The doctor's row adds why the update left
+it out, names what came from the list, and says when the copy is at
+another commit than the installed release. `sudo -u ea-bot
+<venv>/bin/python3 <its home>/ea-system/preprocessor/release_packages.py`
+prints which folder the assistant's own Python takes, or the reason it
+takes none.
 
 ### Where it does nothing
 

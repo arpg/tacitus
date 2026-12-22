@@ -313,7 +313,12 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
 
     Read from the names of the venv's *.dist-info directories. The venv
     is in ea-bot's home, so the owner reads the listing and never runs
-    that interpreter; a false listing changes only ea-bot's own PATH."""
+    that interpreter; a false listing changes only ea-bot's own PATH.
+
+    A package the release beside `requirements` holds for that venv in
+    its own folder, from its pinned list (`.packages.resident`,
+    preprocessor/resident_packages.py), counts as held: ea-bot's
+    processes take that folder (release_packages.py)."""
     try:
         wanted = [m.group(0) for ln in Path(requirements).read_text().splitlines()
                   if (m := re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", ln.strip()))]
@@ -324,7 +329,18 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
         have = {_dist_name(d.name.split("-", 1)[0]) for s in sites for d in s.glob("*.dist-info")}
     except OSError:
         return None
-    return [n for n in wanted if _dist_name(n) not in have]
+    gone = [n for n in wanted if _dist_name(n) not in have]
+    if gone:
+        try:
+            try:
+                import resident_packages
+            except ModuleNotFoundError:
+                from preprocessor import resident_packages
+            held = resident_packages.supplied(Path(requirements).parent, venv)
+            gone = [n for n in gone if _dist_name(n) not in held]
+        except Exception:   # the release's folder never makes this check fail
+            pass
+    return gone
 
 
 def resident_install_command(venv, requirements) -> str:
