@@ -66,6 +66,9 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 
 REDIRECT_URI = "http://localhost:8400"
 PENDING_TTL_S = 2 * 24 * 3600
+# How long a used link's mark stays, so a second paste of its address hears
+# it was used: an hour after the claim (its time of change).
+USED_TTL_S = 3600
 _STATE_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
 _EMAIL_RE = re.compile(r"^[^@\s/\\<>]+@[^@\s/\\<>]+\.[^@\s/\\<>]+$")
 # The bot's own command: "connect Google Drive you@gmail.com", "connect
@@ -377,9 +380,11 @@ def _take(state: str) -> dict | None:
     is renamed to `<state>.used` first, in the checked folder, so of two
     pastes one rename wins and the other finds the file gone (as
     outlook_signin._take does). The winner reads the record from its new
-    name, which then keeps only the mark that the link was ours and is
-    done, never the verifier. None when the link was not waiting; {} when
-    its record cannot be read."""
+    name, which is then replaced, atomically, by one that keeps only the
+    mark that the link was ours and is done, never the verifier; when that
+    cannot be written, the file goes. A claim cut off between the rename
+    and the replace leaves the verifier at most USED_TTL_S (_prune). None
+    when the link was not waiting; {} when its record cannot be read."""
     if not _STATE_RE.fullmatch(state or ""):
         return None
     d = _pending_dir()
@@ -393,9 +398,13 @@ def _take(state: str) -> dict | None:
     except (FileNotFoundError, ValueError, OSError, _owner_trust.OwnerTrustError):
         record = None
     try:
-        _owner_trust.write_owner_file(d / f"{state}.used", "{}")
+        _owner_trust.write_owner_file(d / f"{state}.used", json.dumps({"state": state, "used": time.time()}))
     except (OSError, _owner_trust.OwnerTrustError):
-        pass
+        try:
+            (d / f"{state}.used").unlink()
+        except OSError:
+            pass
+    _prune()
     if not isinstance(record, dict) or record.get("state") != state:
         return {}
     return record
@@ -406,12 +415,22 @@ def _was_ours(state: str) -> bool:
 
 
 def _prune() -> None:
-    """Forget links older than PENDING_TTL_S, and their done marks."""
-    cutoff = time.time() - PENDING_TTL_S
+    """Forget links older than PENDING_TTL_S, and done marks claimed more
+    than USED_TTL_S ago (the later of their times of change and of
+    writing: the claim's rename moves the first, so a mark just claimed
+    stays, and one a claim left with its verifier goes within the hour)."""
+    now = time.time()
     try:
-        for path in [*_pending_dir().glob("*.json"), *_pending_dir().glob("*.used")]:
+        for path in _pending_dir().glob("*.json"):
             try:
-                if path.stat().st_mtime < cutoff:
+                if path.stat().st_mtime < now - PENDING_TTL_S:
+                    path.unlink()
+            except OSError:
+                pass
+        for path in _pending_dir().glob("*.used"):
+            try:
+                st = path.stat()
+                if max(st.st_mtime, st.st_ctime) < now - USED_TTL_S:
                     path.unlink()
             except OSError:
                 pass

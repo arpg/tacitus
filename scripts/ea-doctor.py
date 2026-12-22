@@ -2172,6 +2172,57 @@ def check_plugins(ea_dir: Path):
              f"as the owner: python3 {REPO}/scripts/ea-plugin.py adopt {r['dir']} --accept-capabilities")
 
 
+SECRETS_OFF_ARGV_MARK = ".secrets-off-argv"
+_LOG_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})\.log")
+
+
+def check_plugin_secret_rotation(ea_dir: Path, private: Path | None = None) -> None:
+    """Scheduled plugin runs before the runner kept a plugin's secrets off
+    the command line (#848) passed each value as an argument of sudo, and
+    sudo writes its command lines to the system's log (the auth log or the
+    journal), which an administrator group can read. One WARN per plugin
+    that still has the same `.env.secrets` as on such a run: it ran then
+    (an owner-private run log dated before its first run on the new runner,
+    run-plugin.sh's mark), and the file is older than its last such run.
+    The line goes once the secrets are rotated. Reads names and times only:
+    never the file, never a system log."""
+    import time as _time
+    plugins = ea_dir / "plugins"
+    # The owner-private run logs run-plugin.sh writes (never the shared folder).
+    logs = (private or _private_dir()).joinpath("logs", "plugins")
+    try:
+        dirs = sorted(p for p in plugins.iterdir() if p.is_dir() and not p.is_symlink())
+    except OSError:
+        return
+    for d in dirs:
+        try:
+            st = os.lstat(d / ".env.secrets")
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            days = sorted(m.group(1) for m in map(_LOG_DAY.fullmatch, os.listdir(logs / d.name)) if m)
+        except OSError:
+            continue
+        try:
+            switched = os.stat(logs / d.name / SECRETS_OFF_ARGV_MARK).st_mtime
+        except OSError:
+            switched = None
+        cutoff = _time.strftime("%Y-%m-%d", _time.localtime(switched)) if switched is not None else None
+        before = [day for day in days if cutoff is None or day < cutoff]
+        if not before:
+            continue
+        try:
+            last = os.stat(logs / d.name / f"{before[-1]}.log").st_mtime
+        except OSError:
+            continue
+        if st.st_mtime > last:
+            continue
+        warn(f"plugin {d.name}: rotate its secrets",
+             f"its scheduled runs until {before[-1]} passed its secrets on sudo's command line, which "
+             f"the system's sudo log keeps where administrators can read it",
+             f"make new values at each service it signs in to and put them in {d / '.env.secrets'}; "
+             f"this line goes once that file is newer than {before[-1]}")
+
+
 def check_remote_llm():
     """The optional remote-LLM layer (docs/llm-lanes.md): the email writer
     and, beyond it, the mail gate, digests, briefings and scheduling agent
@@ -2691,6 +2742,7 @@ def main() -> int:
         check_hardening()
         check_decks(ea_dir)
         check_plugins(ea_dir)
+        check_plugin_secret_rotation(ea_dir)
         check_remote_llm()
         check_privacy_rules()
         check_pdf_reader()

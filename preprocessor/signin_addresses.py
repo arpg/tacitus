@@ -70,10 +70,17 @@ def _is_signin(q: dict) -> bool:
     return "code" in q or "state" in q
 
 
+def _normal(text: str) -> str:
+    """The text both sign-ins and `redact` read: HTML entities decoded
+    (Slack writes `&` as `&amp;`, and a paste may carry other entities), so
+    what a sign-in would trade is exactly what `redact` leaves out."""
+    return html.unescape(text or "")
+
+
 def queries(text: str) -> list[dict]:
     """Each sign-in address in `text`, as its query, in order."""
     out = []
-    for m in ADDRESS_RE.finditer(html.unescape(text or "")):
+    for m in ADDRESS_RE.finditer(_normal(text)):
         q = _query(m.group(0))
         if _is_signin(q):
             out.append(q)
@@ -86,14 +93,19 @@ def has_address(text: str) -> bool:
 
 
 def redact(text: str) -> str:
-    """`text` with each sign-in address in place of LEFT_OUT; every other
-    character as it was."""
+    """`text` with each sign-in address in place of LEFT_OUT, read as
+    queries() reads it (_normal): an address written with HTML entities is
+    left out too. Text with no sign-in address comes back as it was; text
+    with one comes back with its entities decoded and LEFT_OUT in each
+    address's place."""
     if not text:
         return text
-    low = text.lower()
+    plain = _normal(text)
+    low = plain.lower()
     if "localhost" not in low and "127.0.0.1" not in low:
         return text
-    return ADDRESS_RE.sub(lambda m: LEFT_OUT if _is_signin(_query(m.group(0))) else m.group(0), text)
+    out = ADDRESS_RE.sub(lambda m: LEFT_OUT if _is_signin(_query(m.group(0))) else m.group(0), plain)
+    return text if out == plain else out
 
 
 def unmatched_text() -> str:
