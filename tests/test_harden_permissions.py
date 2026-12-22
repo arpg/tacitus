@@ -84,7 +84,11 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     hidden, session, daemons = [ln for ln in lines if ln.startswith("InaccessiblePaths=")]
     # The owner's session sockets (#941): the folders that hold them are
     # hidden whole, so a session's folder made again later stays hidden.
-    assert session == "InaccessiblePaths=-/run/user -/run/screen -/tmp/.X11-unix -/tmp/.ICE-unix"
+    # (A made-up home that exists, as in the Docker image, adds its owner's
+    # tmux folder: test_the_owners_tmux_folder_is_hidden_by_the_uid_that_owns_the_home.)
+    session = session.split("=", 1)[1].split()
+    assert session[:4] == ["-/run/user", "-/run/screen", "-/tmp/.X11-unix", "-/tmp/.ICE-unix"]
+    assert not [w for w in session[4:] if not w.startswith("-/tmp/tmux-")], session
     # Daemons that act as root for whoever connects, which a group of the
     # owner's may open (systemd's User= gives the unit every group).
     for path in ("/run/docker.sock", "/run/containerd", "/run/podman", "/run/libvirt", "/run/incus",

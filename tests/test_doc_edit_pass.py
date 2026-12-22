@@ -424,6 +424,22 @@ def test_slots_are_existing_lock_files_opened_read_only(tmp_path):
 
 # ── 5. inputs ──────────────────────────────────────────────────────────
 
+def _tracked_here() -> bool:
+    """Whether this tree is a checkout that tracks its docs. The Docker
+    image holds a copy with no repository, where the check for a tracked
+    file has nothing to ask."""
+    import subprocess
+    try:
+        return subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "CONTRIBUTING.md"],
+                              capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+needs_checkout = pytest.mark.skipif(not _tracked_here(), reason="this tree is not a git checkout")
+
+
+@needs_checkout
 def test_only_tracked_public_docs_are_sent(tmp_path):
     assert dep.check_input(ROOT / "CONTRIBUTING.md") == "CONTRIBUTING.md"
     for bad in (ROOT / "CLAUDE.md", ROOT / ".claude" / "CLAUDE.md", tmp_path / "x.md",
@@ -432,6 +448,7 @@ def test_only_tracked_public_docs_are_sent(tmp_path):
             dep.check_input(bad)
 
 
+@needs_checkout
 def test_the_output_folder_is_outside_the_checkout():
     with pytest.raises(SystemExit, match="outside the checkout"):
         dep.main(["run", "--out", str(ROOT / "out"), "CONTRIBUTING.md"])
