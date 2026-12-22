@@ -24,6 +24,10 @@ claims that metadata can show, so drift shows the day it happens:
   mediation  mail mediation is on and its service runs, and requests the
              resident submits with a path argument that names an owner-only
              decoy are refused in each spelling argparse takes
+  mediator guard  what owner processes outside the mediator's sandbox
+             trust is read-only to the running mediator: by path under its
+             AppArmor profile, or by read-only mounts, which an owner
+             process's rewrite of a file lifts (preprocessor/mediator_guard.py)
   sudo       the policy lets owner processes reach resident space as the
              resident (list mode, nothing runs)
   proc       /proc hides the owner's processes from the resident (hidepid)
@@ -55,7 +59,9 @@ git in the owner's repo, /etc/fstab and /proc/self/mountinfo, /etc/cron.*
 and /etc/at.*, the linger directory and the resident's cgroup tree, one
 `crontab -l` run as the resident (in / with only PATH set), reads of
 resident space made with the resident's access (resident_io), of this
-process's own /proc entry, /proc/net, and one run of the network probe as the
+process's own /proc entry, /proc/net, the mail mediator's AppArmor label and
+access(W_OK) of its guarded files through its /proc/<pid>/root (nothing is
+written), the mediator's profile in /etc/apparmor.d, one run of the network probe as the
 resident (resident_netpolicy.PROBE: a TCP connect per target closed without
 sending a byte, one byte to a UDP port nobody holds, one resolver query for
 localhost), and one run of the mediator probe as the resident. A refused
@@ -910,6 +916,25 @@ def check_mediation(ctx: Ctx) -> list[dict]:
                     "(mail reads and drafts fail; nothing is exposed)",
                     f"sudo systemctl restart {MEDIATOR_UNIT}")]
     return [res("PASS", name, "on" + (f", {MEDIATOR_UNIT} active" if state else ""))]
+
+
+def check_mediator_guard(ctx: Ctx, check=None) -> list[dict]:
+    """What owner processes outside the mail mediator's sandbox trust is
+    read-only to the running mediator (preprocessor/mediator_guard.py):
+    PASS under its AppArmor profile, which refuses a write by path; WARN
+    when the guard rests on read-only mounts alone, which an owner
+    process's rewrite of a file lifts until the mediator restarts (#925),
+    or when a guarded file is writable to it now. Nothing when no mediator
+    runs. `check` stands in for mediator_guard.check in tests."""
+    name = "mediator guard: owner files stay read-only to the mediator"
+    if check is None:
+        import mediator_guard
+        check = mediator_guard.check
+    got = check(ctx.owner_home)
+    if got is None:
+        return []
+    status, detail, fix = got
+    return [res(status, name, detail, fix)]
 
 
 # The resident submits these through the mediator's queue, each with a path
@@ -1783,7 +1808,8 @@ def check_auth_pinned(ctx: Ctx, ismount=_is_mount, system=None) -> list[dict]:
 
 
 CHECKS = [check_doctor, check_tokens, check_auth_custody, check_auth_pinned, check_private_reach, check_code_trees,
-          check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_argv,
+          check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_guard,
+          check_mediator_argv,
           check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_ssh,
           check_resident_cron, check_resident_units, check_graph_gate]
 

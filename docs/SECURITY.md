@@ -981,19 +981,47 @@ only, so no Gmail send or calendar write rests on the verb check alone.
 read-only to it except ea-bot's home (the queue, the token files and the
 allowed roots), `/tmp`, sudo's state, its staging root and the
 owner-private directory, and of that directory what owner processes
-outside the sandbox load and trust stays read-only (`ReadOnlyPaths=`, a
-mount each, so it can be neither written, replaced nor removed): the
-services' env files, the chat settings, the plugin lock and the owner's
-plugins, the card and confirmation stores, the web chat's store and keys
-(#920). A name on that list that does not exist yet is skipped, so the
-mediator could create it. The owner's credential stores are hidden
-(`InaccessiblePaths=`: `~/.ssh`, `~/.gnupg`, cloud and developer tool
-logins, browser profiles, the keyring, the owner's own Claude login). Its
-network is not limited. `NoNewPrivileges=` and the options that imply it
-stay off, because the resident-side file copies run through `sudo -u
-ea-bot`. `deploy/mediator-sandbox.sh` holds the lines;
+outside the sandbox load and trust stays read-only: the services' env
+files, the chat settings, the plugin lock and its policy, the card and
+confirmation stores, the web chat's store and keys (#920). The owner's
+credential stores are hidden (`~/.ssh`, `~/.gnupg`, cloud and developer
+tool logins, browser profiles, the keyring, the owner's own Claude
+login). Its network is not limited. `NoNewPrivileges=` and the options
+that imply it stay off, because the resident-side file copies run through
+`sudo -u ea-bot`. `deploy/mediator-sandbox.sh` holds the lines;
 `enable-mail-mediation.sh` writes them into the unit and
 `harden-permissions.sh` into its drop-in.
+
+Two guards keep those owner files read-only (#925). The first is a
+read-only mount of each (`ReadOnlyPaths=`; the credential stores,
+`InaccessiblePaths=`). A mount sits on the file it was made on, and owner
+processes rewrite these files by rename (`owner_trust.write_owner_file`):
+the kernel's `vfs_rename` calls `detach_mounts` on the replaced file,
+which unmounts every mount on it in every mount namespace, so after the
+first rewrite the new file is writable to the mediator until the unit
+restarts. A name that does not exist when the unit starts gets no mount.
+`tests/test_mediator_guard_live.py` shows both on a real unit, on a
+disposable GitHub-hosted runner only. The second guard holds where
+AppArmor 4 or later runs (Ubuntu, Debian, SUSE): the unit runs under the
+profile `ea-mail-mediator` (`/etc/apparmor.d/ea-mail-mediator`, written
+and loaded by the same two scripts). It allows what an unconfined process
+may do except leaving the profile, loading policy, making a user
+namespace or changing mounts, and it refuses a write, a new file, a rename
+onto or away, a removal and a hard link at each listed name by its path,
+and any read of the credential stores. A path rule does not care which
+file sits at the name, so a rewrite, a name made later and a path through
+another process's `/proc/<pid>/root` change nothing. Where the profile
+cannot load (no AppArmor, an older parser, a home path a profile cannot
+carry plainly), the unit keeps the mounts alone. After the restart,
+`harden-permissions.sh` checks the mediator's label and one harmless
+request through its queue; when it answers only without the profile, it
+keeps the mounts alone and fails, saying so. The boundary audit and the
+doctor read the guard on the running unit (`preprocessor/mediator_guard.py`:
+the mediator's AppArmor label, and `access(W_OK)` of each listed file
+through its `/proc/<pid>/root`, which answers from the mediator's own
+mounts and writes nothing): a pass under the profile, a warning that names
+each file writable to the mediator, or one that says the guard rests on
+mounts alone.
 
 On macOS the mediator's LaunchDaemon starts it through the root-owned
 launcher with `--sandbox`, which runs it under `sandbox-exec` with a
@@ -1001,7 +1029,9 @@ root-owned profile (`deploy/macos/mediator-sandbox.sh`, written by
 `deploy/macos/install-services.sh`). The profile allows by default and
 denies what it names: writes outside the same roots (plus the owner's own
 temporary and cache folders, which macOS keeps per user, and `/dev`), the
-same read-only owner-private files, reads and writes of the owner's
+same read-only owner-private files (matched by path, so an owner
+process's rewrite of one leaves it read-only; `tests/test_mediator_guard_live.py`
+shows it on a GitHub-hosted Mac), reads and writes of the owner's
 credential stores (the keychains, `~/.ssh`, `~/.gnupg`, browser profiles,
 cloud and developer tool logins), launchd job creation, preference
 writes, Apple Events, the keychain's services and starting `launchctl`,
