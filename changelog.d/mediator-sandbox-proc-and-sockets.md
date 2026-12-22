@@ -11,3 +11,6 @@
   RHEL cannot run the profile, so the guard there is the read-only mounts, which a rewrite of a settings file
   lifts until the mediator restarts. The doctor, the boundary audit and the status light now say that with
   the reason, name what is open, and name a fix only when one helps.
+- **On Ubuntu 24.04 with a much newer kernel the mail helper gets its unix sockets back.** Under AppArmor 4.0
+  with such a kernel the mediator's profile refused it every unix socket (the Tailscale route check for a
+  deck, sudo's log line). The same step now tests each form of the profile and uses the one that works.
