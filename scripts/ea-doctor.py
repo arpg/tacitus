@@ -1558,7 +1558,31 @@ def web_unix_socket(wcfg: dict, store_dir: Path) -> str:
     return str(store_dir / WEB_UNIX_SOCKET) if sock is None else str(sock or "").strip()
 
 
-def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None) -> None:
+WEB_GRACE_KEY = "tcp_header_grace_from"
+WEB_GRACE_S = 7 * 86400
+
+
+def web_tcp_grace_until(store: Path | None) -> float | None:
+    """When this install's grace for the header over TCP ends, from the
+    store's meta (web_frontend.TCP_GRACE_KEY), read through a read-only
+    connection; None for none or no store."""
+    if store is None or not store.exists():
+        return None
+    import sqlite3
+    import urllib.parse
+    try:
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(str(store))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key=?", (WEB_GRACE_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return float(row[0]) + WEB_GRACE_S if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
+def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None,
+                             store: Path | None = None) -> None:
     """The `web chat: Tailscale sign-in` row (docs/SECURITY.md, Web chat):
     PASS when tailscale serve reaches the chat on its Unix socket; WARN
     while header sign-in runs over loopback TCP, the weaker mode, or is off
@@ -1591,7 +1615,8 @@ def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = 
         except Exception:
             resident = "ea-bot"
         level, detail, fix = ts.posture(facts, why, socket_path=sock, tcp_mode=tcp,
-                                        blocked=ts.resident_blocked(resident), serve_line=line)
+                                        blocked=ts.resident_blocked(resident), serve_line=line,
+                                        grace_until=web_tcp_grace_until(store))
     except Exception as e:  # a row, never a crash
         warn(name, f"the Tailscale check did not run ({e})")
         return
@@ -1714,7 +1739,7 @@ def check_web(wcfg: dict) -> None:
              f"set web.tailscale_login in {chat_json} to your login (`tailscale whois` shows "
              f"it), or start the bot once: it writes the pairing token there; {restart}")
     if login and header_on and not container:
-        check_web_tailnet_header(wcfg, store_dir)
+        check_web_tailnet_header(wcfg, store_dir, store)
 
     # the store, and what it holds
     facts = _check_web_store(store, store_dir, ot.inside_roots(store, roots), chat_json, restart)

@@ -455,6 +455,25 @@ def test_the_tailscale_sign_in_row_names_the_transport_and_the_fixes(monkeypatch
     assert got["status"] == "WARN" and "tailscale status" in got["detail"]
     got = row((None, ts.NO_CLI))
     assert got["status"] == "INFO" and "pairing token only" in got["detail"]
+    # an install in its grace: the row warns with the date it ends
+    import sqlite3
+    import time as _time
+    store_dir.mkdir(parents=True, exist_ok=True)
+    store = store_dir / "webchat.sqlite"
+    con = sqlite3.connect(store)
+    con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO meta VALUES ('tcp_header_grace_from', ?)", (str(_time.time()),))
+    con.commit()
+    con.close()
+    until = doctor.web_tcp_grace_until(store)
+    assert until is not None and until - _time.time() > 6 * 86400
+    monkeypatch.setattr(ts, "read_facts", lambda: (ts.NodeFacts(own, "1.106.6", True, frozenset()), ""))
+    doctor.RESULTS.clear()
+    doctor.check_web_tailnet_header(wcfg, store_dir, store)
+    got = doctor.RESULTS[-1]
+    assert got["status"] == "WARN" and ts.grace_date(until) in got["detail"]
+    assert line in got["fix"] and ts.LOCAL_API_STEP in got["fix"]
+    assert doctor.web_tcp_grace_until(store_dir / "missing.sqlite") is None
     assert doctor.web_unix_socket({"unix_socket": ""}, store_dir) == ""
     monkeypatch.setattr(sys, "platform", "darwin")
     assert doctor.web_unix_socket({}, store_dir) == ""

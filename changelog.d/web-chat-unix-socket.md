@@ -12,6 +12,9 @@
   once with the token, and the sign-in page names where the token is.
   Switching to the private socket, or running `sudo bash
   deploy/enable-resident-netpolicy.sh` again, brings the sign-in back.
+  An install that already used the Tailscale sign-in keeps it for seven
+  days after the update, with a red light and a notice that names the
+  two steps and the day it stops; a new install starts without it.
 - **The root step for the assistant's network limit now also keeps the
   assistant's account out of Tailscale's local controls**, and keeps it
   that way when Tailscale restarts; the daily safety check tests it. The

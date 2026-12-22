@@ -595,14 +595,23 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS) -> bool | None:
 
 # ── the sign-in's standing, for the doctor and the status light ───────
 
+def grace_date(until: float) -> str:
+    """The day a grace ends, as the owner reads it (local time)."""
+    return time.strftime("%Y-%m-%d", time.localtime(until))
+
+
 def posture(facts: NodeFacts | None, why: str = "", *, socket_path: str = "",
             tcp_mode: str = "auto", blocked: bool | None = None,
-            serve_line: str = "") -> tuple[str, str, str]:
-    """(level, detail, fix): "ok", "info" (no Tailscale here) or "warn".
+            serve_line: str = "", grace_until: float | None = None,
+            now: float | None = None) -> tuple[str, str, str]:
+    """(level, detail, fix): "ok", "info" (no Tailscale here), "warn", or
+    "problem" while an install's grace keeps header sign-in over TCP on a
+    release the chat would otherwise refuse there (it ends on a date).
     `socket_path` is the chat's Unix socket ("" when it has none),
     `tcp_mode` the web block's tailscale_header_tcp ("auto", "on", "off"),
     `blocked` resident_blocked's answer, `serve_line` the command that
-    points tailscale serve at the socket."""
+    points tailscale serve at the socket, `grace_until` when the grace
+    ends (None for none)."""
     switch = f"switch tailscale serve to the chat's Unix socket: {serve_line}" if serve_line \
         else "switch tailscale serve to the chat's Unix socket"
     if facts is None:
@@ -627,9 +636,14 @@ def posture(facts: NodeFacts | None, why: str = "", *, socket_path: str = "",
         return ("warn", f"{v}: header sign-in over TCP is off and tailscale serve does not reach "
                 "the chat's Unix socket, so every browser pairs with the token", switch)
     problem, _fix = daemon_problem(facts, transport="tcp", blocked=bool(blocked))
+    both = f"{switch}; or run {LOCAL_API_STEP}" if socket_path else f"run {LOCAL_API_STEP}"
+    if problem and grace_until is not None and (time.time() if now is None else now) < grace_until \
+            and not daemon_problem(facts, transport="tcp", blocked=True)[0]:
+        return ("problem", f"{v}: header sign-in over loopback TCP still works on this install's "
+                f"old checks until {grace_date(grace_until)} only; from then the web chat takes the "
+                "pairing token only, unless one of the two steps is done", both)
     if problem:
-        return ("warn", f"{problem}, so the web chat takes the pairing token only",
-                f"{switch}; or run {LOCAL_API_STEP}" if socket_path else f"run {LOCAL_API_STEP}")
+        return ("warn", f"{problem}, so the web chat takes the pairing token only", both)
     basis = ("the assistant's account cannot use tailscaled's local API" if blocked
              else f"{v} is a release the chat trusts over TCP")
     return ("warn", f"{v}: {TCP_WEAK} ({basis}); {tail}", switch if socket_path else "")

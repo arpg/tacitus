@@ -2231,7 +2231,14 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
      tailscale serve routes the chat to its Unix socket, the header over
      TCP stops counting (`web.tailscale_header_tcp`: `"auto"`, the
      default; `"on"` keeps it, as the owner's explicit choice; `"off"`
-     never takes it). Off Linux this path is off.
+     never takes it). An install that already ran the header over TCP
+     (its store was there before this code first started) keeps it on
+     the earlier checks for seven days from that start (the store's
+     `tcp_header_grace_from`), so an owner away from the computer with an
+     unpaired phone is not shut out at once; the status light shows it as
+     a problem, a must-read notice names the two steps and the end date,
+     and the doctor row says the date. A new install gets no grace. Off
+     Linux this path is off.
 
    Either way the request must come from another device of the tailnet:
    tailscaled is 1.98 or newer; `X-Forwarded-For` holds exactly one

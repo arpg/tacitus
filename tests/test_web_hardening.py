@@ -445,6 +445,91 @@ def test_a_refused_header_is_logged_once_per_reason(serve, caplog, monkeypatch):
     assert len(lines) == 1 and OWN4 not in lines[0].getMessage()
 
 
+
+# The grace for an install that ran the header over TCP before the release
+# table and the local API proof.
+
+def _grace_install(tmp_path, monkeypatch, *, old: bool):
+    """A frontend on an UNLISTED release whose local API is open to the
+    assistant and whose serve route is TCP. `old`: the store was there
+    before this code first started (its grace key is absent), as on an
+    install that ran the header over TCP; else a new install."""
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (UNLISTED, ""))
+    monkeypatch.setattr(ts, "TTL_S", 0.0)
+    monkeypatch.setattr(ts, "RETRY_S", 0.0)
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: False)
+    if old:
+        first = make(tmp_path, unix_socket="")
+        first.start()
+        first.stop()
+        first.store._conn.execute("DELETE FROM meta WHERE key=?", (wf.TCP_GRACE_KEY,))
+        first.store._conn.commit()
+    f = make(tmp_path, unix_socket="")
+    del f.header_refusal
+    f.start()
+    return f
+
+
+def test_an_install_that_ran_the_header_keeps_it_over_tcp_for_seven_days(tmp_path, monkeypatch):
+    """Its first start on this code begins a grace: the header still counts
+    over TCP on #943's checks, the posture is a problem with the end date,
+    a must-read notice names both steps once; after seven days the rules
+    hold and the cookie stays the way in."""
+    f = _grace_install(tmp_path, monkeypatch, old=True)
+    try:
+        start = float(f.store._meta_get(wf.TCP_GRACE_KEY))
+        assert abs(start - time.time()) < 60
+        assert f.tcp_grace_until() == start + wf.TCP_GRACE_S
+        assert via(f, PEER4)[0] == 200                            # the grace
+        assert via(f, OWN4)[0] == 401                             # #943's checks hold
+        level, detail, fix = f.signin_posture()
+        day = ts.grace_date(start + wf.TCP_GRACE_S)
+        assert level == "problem" and day in detail and ts.LOCAL_API_STEP in fix
+        for _ in range(100):
+            notes = [n for n in f.store.light_notices(unread=True) if n["kind"] == wf.TCP_GRACE_NOTICE]
+            if notes:
+                break
+            time.sleep(0.05)
+        assert len(notes) == 1 and day in notes[0]["text"] and ts.LOCAL_API_STEP in notes[0]["text"]
+        assert wf.PAIR_FILE in notes[0]["text"]
+        f._grace_notice()                                          # once per install
+        assert len([n for n in f.store.light_notices(unread=True)
+                    if n["kind"] == wf.TCP_GRACE_NOTICE]) == 1
+        f.store._meta_set(wf.TCP_GRACE_KEY, str(time.time() - wf.TCP_GRACE_S - 60))
+        status, _h, body = via(f, PEER4)
+        assert status == 401 and "cannot use tailscaled's local API" in json.loads(body)["hint"]
+        assert via(f, PEER4, **cookie_of(f))[0] == 200
+        assert f.signin_posture()[0] == "warn"
+    finally:
+        f.stop()
+
+
+def test_a_new_install_gets_no_grace(tmp_path, monkeypatch):
+    f = _grace_install(tmp_path, monkeypatch, old=False)
+    try:
+        assert f.store._meta_get(wf.TCP_GRACE_KEY) == "none" and f.tcp_grace_until() is None
+        status, _h, body = via(f, PEER4)
+        assert status == 401 and "cannot use tailscaled's local API" in json.loads(body)["hint"]
+        assert via(f, PEER4, **cookie_of(f))[0] == 200
+        time.sleep(0.3)
+        assert not [n for n in f.store.light_notices(unread=True)
+                    if n["kind"] == wf.TCP_GRACE_NOTICE]
+    finally:
+        f.stop()
+
+
+def test_the_grace_posture_and_its_end(monkeypatch):
+    until = 2_000_000_000.0
+    level, detail, fix = ts.posture(UNLISTED, socket_path="/s.sock", serve_line="LINE",
+                                    blocked=False, grace_until=until, now=until - 10)
+    assert level == "problem" and ts.grace_date(until) in detail and "LINE" in fix
+    assert ts.posture(UNLISTED, socket_path="/s.sock", serve_line="LINE", blocked=False,
+                      grace_until=until, now=until + 10)[0] == "warn"
+    # the grace never covers what the floor or the TUN check refuse
+    assert ts.posture(ts.NodeFacts(ADDRS, "1.106.0", False), grace_until=until,
+                      now=until - 10)[0] == "warn"
+
+
 # The Unix socket tailscale serve reaches the chat on.
 
 @pytest.fixture

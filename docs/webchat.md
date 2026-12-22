@@ -143,7 +143,12 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    local API (`resident_blocked`). `tailscale_header_tcp` (`"auto"`,
    `"on"`, `"off"`) says whether the header counts over TCP at all;
    `"auto"` stops taking it once tailscale serve routes the chat to the
-   Unix socket. Then the request must come from another device of the
+   Unix socket. An install whose store was there before this code first
+   started keeps the header over TCP on the earlier checks for seven days
+   from that start (`TCP_GRACE_S`, the meta key `tcp_header_grace_from`),
+   with a red status light condition and a must-read notice
+   (`signin-grace`) that name the two steps and the end date; a new
+   install gets none. Then the request must come from another device of the
    tailnet (`tailnet_source.refusal`): tailscaled 1.98 or newer, and an
    `X-Forwarded-For` that tailscale serve set to an address in the
    tailnet's ranges that is none of this machine's (its tailnet addresses

@@ -329,6 +329,14 @@ TCP_HEADER_MODES = ("auto", "on", "off")
 # Seconds a reading of whether the assistant's account can use tailscaled's
 # local API is kept.
 BLOCKED_TTL_S = 10.0
+# An install that ran the header over TCP before the release table and the
+# local API proof keeps it on its earlier checks this long from its first
+# start on this code (the store's meta TCP_GRACE_KEY), then the rules hold.
+TCP_GRACE_S = 7 * 86400
+TCP_GRACE_KEY = "tcp_header_grace_from"
+TCP_GRACE_NOTICE_KEY = "tcp_header_grace_noticed"
+# The must-read notice the light shows for that grace (status_light).
+TCP_GRACE_NOTICE = "signin-grace"
 # The primary ids of the owner's web messages (shadow mode), which the
 # primary holds as the bot's: the history copy and chat_read take them as
 # the owner's from this list, never from the text.
@@ -3558,6 +3566,10 @@ class WebFrontend(ChatFrontend):
         # on more daemon releases once this account provably cannot use
         # tailscaled's local API (tailnet_source.resident_blocked).
         self.resident_user = str(resident_user or "")
+        # Whether the store was there before this process: an install that
+        # already ran gets the TCP grace on its first start on this code; a
+        # new one does not.
+        self._store_preexisted = Path(store_path).exists()
         self._blocked_seen: tuple[float, bool] = (0.0, False)
         self._unix_server: _UnixServer | None = None
         self._unix_thread: threading.Thread | None = None
@@ -4110,8 +4122,11 @@ class WebFrontend(ChatFrontend):
                 self.push.start()
             log.info("web chat serving on %s:%d%s/", self.bind, self.port, self.base_path)
             self._start_unix()
+            self._mark_tcp_grace()
             if self.tailscale_login and self.trust_tailscale_header:
                 tailnet_source.publish_posture(self.signin_posture)
+                threading.Thread(target=self._grace_notice, name="webchat-grace",
+                                 daemon=True).start()
             log.info("web chat search reads %s", "the FTS5 index" if self.store.search_mode == "fts5"
                      else "each message (no FTS5 in this SQLite)")
             self._start_relay()
@@ -4602,6 +4617,51 @@ class WebFrontend(ChatFrontend):
         return (f"sudo tailscale serve --bg --https={port} --set-path {self.base_path or '/'} "
                 f"unix:{self.unix_path}")
 
+    def _mark_tcp_grace(self) -> None:
+        """On the first start on this code, record when the TCP grace began:
+        now for an install whose store was already there and that takes the
+        header, "none" for any other (a new install gets no grace)."""
+        try:
+            if self.store._meta_get(TCP_GRACE_KEY) is None:
+                old = self._store_preexisted and bool(self.tailscale_login) \
+                    and self.trust_tailscale_header
+                self.store._meta_set(TCP_GRACE_KEY, str(time.time()) if old else "none")
+        except Exception as e:  # the grace is a convenience; never stop the start for it
+            log.warning("web chat: the TCP grace was not recorded: %s", e)
+
+    def tcp_grace_until(self) -> float | None:
+        """When this install's TCP grace ends; None for none."""
+        try:
+            return float(self.store._meta_get(TCP_GRACE_KEY) or "") + TCP_GRACE_S
+        except (TypeError, ValueError, ChatError, sqlite3.Error):
+            return None
+
+    def _in_grace(self) -> bool:
+        until = self.tcp_grace_until()
+        return until is not None and time.time() < until
+
+    def _grace_notice(self) -> None:
+        """Once per install, while its grace is what keeps the header working
+        over TCP: a must-read notice that names the two steps and the day the
+        grace ends (the status light shows it, and pushes)."""
+        try:
+            if self.store._meta_get(TCP_GRACE_NOTICE_KEY):
+                return
+            level, detail, fix = self.signin_posture()
+            if level != "problem":
+                return
+            until = self.tcp_grace_until()
+            day = tailnet_source.grace_date(until) if until else ""
+            self.store.light_notice_add(
+                TCP_GRACE_NOTICE,
+                f"The sign-in from your phone keeps working until {day} on the earlier checks. "
+                f"Before then do one of the two steps on the computer: {fix}. After {day} each "
+                f"browser that is not paired asks for the sign-in code ({self.pair_text()}). "
+                f"({detail})")
+            self.store._meta_set(TCP_GRACE_NOTICE_KEY, str(time.time()))
+        except Exception as e:  # a notice that fails is logged; the light still warns
+            log.warning("web chat: the TCP grace notice was not posted: %s", e)
+
     def _blocked(self) -> bool:
         """resident_blocked for the assistant's account, kept BLOCKED_TTL_S."""
         at, seen = self._blocked_seen
@@ -4630,7 +4690,8 @@ class WebFrontend(ChatFrontend):
             facts, tailnet_source.last_problem(),
             socket_path=self.unix_path if self._unix_server is not None else "",
             tcp_mode=self.tcp_header, blocked=self._blocked(),
-            serve_line=self.serve_line() if self._unix_server is not None else "")
+            serve_line=self.serve_line() if self._unix_server is not None else "",
+            grace_until=self.tcp_grace_until())
 
     def ping(self) -> bool:
         if self.refused or not self.store.ok():
@@ -4796,7 +4857,9 @@ class WebFrontend(ChatFrontend):
         tailscale_header_tcp, and in "auto" no header once tailscale serve
         reaches the chat on its Unix socket. A daemon that could not be
         read, or did not qualify, is read again (rate-limited)."""
-        blocked = transport == "tcp" and self._blocked()
+        # During an install's grace the release table does not apply over
+        # TCP (the floor, the TUN check and the source checks do).
+        blocked = transport == "tcp" and (self._blocked() or self._in_grace())
         facts = tailnet_source.node_facts()
         if facts is None or tailnet_source.daemon_problem(
                 facts, transport=transport, blocked=blocked)[0]:

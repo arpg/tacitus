@@ -559,6 +559,12 @@ NOTICE_WORDS = {
     "outbound-check": ("warn", "Web requests to check",
                        f"The daily check of what {_brand.product()} fetched from the web found requests to look at.",
                        "Most are harmless: a new site, a long address. Read the list. Tap Got it once you have.", False),
+    "signin-grace": ("problem", "Phone sign-in changes soon",
+                     f"The sign-in from your phone keeps working for a few days only, until a safer way "
+                     f"is set up on {_brand.product()}'s computer.",
+                     f"Someone at {_brand.product()}'s computer needs to do one of two short steps before "
+                     f"the day this names. If someone set {_brand.product()} up for you, show them this. "
+                     "Tap Got it once you have.", True),
     "preferences": ("warn", "Your rules changed",
                     f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
                     f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "
@@ -1170,21 +1176,30 @@ def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
     if posture is None:
         mod = sys.modules.get("botcore.chat.tailnet_source")
         posture = mod.current_posture() if mod is not None else None
-    if not posture or posture[0] != "warn":
+    if not posture or posture[0] not in ("warn", "problem"):
         return []
-    _level, detail, fix = posture
+    level, detail, fix = posture
+    if level == "problem":
+        return [Condition(
+            "signin", "problem", "Phone sign-in changes soon",
+            f"The sign-in from your phone keeps working only until the day the steps name; then each "
+            f"new browser asks for the sign-in code.",
+            f"Someone at {_brand.product()}'s computer needs to do one of two short steps before then. "
+            + ASK, "signin", f"{detail}. Steps: {fix} (botcore/botcore/chat/tailnet_source.py, "
+            "docs/SECURITY.md, Web chat).", push=True)]
     if "pairing token only" in detail or "every browser pairs" in detail:
         title = "Phones sign in with the code only"
-        line = (f"{_brand.product()} does not take your Tailscale sign-in on this computer now, "
+        line = (f"{_brand.product()} does not take the sign-in from your phone on this computer now, "
                 "so each new browser enters the sign-in code once.")
     else:
-        title = "The Tailscale sign-in uses the weaker way"
-        line = (f"{_brand.product()} takes your Tailscale sign-in through a way that is safe only "
-                "while this computer stays as it is now; a safer way is one command.")
+        title = "Phone sign-in uses the weaker way"
+        line = (f"{_brand.product()} takes the sign-in from your phone through a way that is safe "
+                "only while this computer stays as it is now; a safer way is one short step.")
     return [Condition(
         "signin", "warn", title, line,
-        (f"On the computer: {fix}. " if fix else "") + ASK, "signin",
-        f"{detail} (botcore/botcore/chat/tailnet_source.py, docs/SECURITY.md, Web chat).")]
+        f"Someone at {_brand.product()}'s computer can switch to the safer way. " + ASK, "signin",
+        f"{detail}." + (f" Steps: {fix}" if fix else "") +
+        " (botcore/botcore/chat/tailnet_source.py, docs/SECURITY.md, Web chat).")]
 
 
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
