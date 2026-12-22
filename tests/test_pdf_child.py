@@ -620,6 +620,122 @@ def test_a_child_that_hangs_floods_or_cannot_start_is_a_failed_read():
         "", "failed: the PDF is too large to read")
 
 
+# ── the memory bound on macOS (#847) ─────────────────────────────────
+
+SLEEPER = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+
+def test_the_watch_ends_a_child_past_its_bound_and_the_read_fails(monkeypatch):
+    """macOS refuses RLIMIT_AS, so the owner watches the child's memory and
+    ends its process group past the bound. A reader that says the child
+    holds twice the bound stands in for a child that grew; on a Mac the
+    next test grows a real one."""
+    monkeypatch.setattr(pdf_child, "_watch_here", lambda: True)
+    monkeypatch.setattr(pdf_child, "group_memory", lambda pid: 2 * pdf_child.MEMORY_BYTES)
+    monkeypatch.setattr(pdf_child, "command", lambda max_pages: list(SLEEPER))
+    started = time.monotonic()
+    assert pdf_child.read_sandboxed(CALL, 6) == ("", pdf_child.MEMORY_FAILED)
+    assert time.monotonic() - started < 10
+    # Under the bound, or with nothing read, the watch lets the child run.
+    assert pdf_child.memory_watch(bound=100, reader=lambda pid: 100)(1) == ""
+    assert pdf_child.memory_watch(bound=100, reader=lambda pid: None)(1) == ""
+    assert pdf_child.memory_watch(bound=100, reader=lambda pid: 101)(1) == "memory"
+
+
+def test_the_watch_runs_only_where_the_kernel_holds_no_limit(monkeypatch):
+    seen = {}
+
+    def runner(cmd, **kw):
+        seen.update(kw)
+        return SimpleNamespace(returncode=0, stderr=b"", stdout=_frame(
+            {"status": "ok", "bytes": 2, "confined": FULL}, b"hi"))
+    pdf_child.read_sandboxed(CALL, 6, runner=runner)
+    assert ("watch" in seen) is (sys.platform == "darwin")
+    monkeypatch.setattr(pdf_child, "_watch_here", lambda: False)
+    seen.clear()
+    pdf_child.read_sandboxed(CALL, 6, runner=runner)
+    assert "watch" not in seen
+    assert pdf_child.watches_memory() is (sys.platform == "darwin")
+
+
+@pytest.mark.parametrize("word, held", [
+    ("sandbox-exec+unbounded-as", "sandbox-exec+rss-watch"),
+    ("sandbox-exec+unbounded-as.cpu", "sandbox-exec+unbounded-cpu+rss-watch"),
+    ("sandbox-exec", "sandbox-exec"),
+    ("landlock-8+seccomp", "landlock-8+seccomp"),
+    ("no-sandbox-exec+unbounded-as", "no-sandbox-exec+rss-watch"),
+])
+def test_the_word_names_the_watch_in_place_of_the_refused_limit(word, held):
+    assert pdf_child.with_watch(word) == held
+    assert pdf_child.full(held) is pdf_child.full(word)
+
+
+def test_the_level_names_the_watch_where_the_owner_watches(monkeypatch, capsys):
+    _choice(monkeypatch, "sandbox-exec+unbounded-as")
+    monkeypatch.setattr(pdf_child, "watches_memory", lambda: True)
+    assert pdf_child.main(["--check"]) == 0
+    assert capsys.readouterr().out.strip() == "sandboxed (sandbox-exec+rss-watch)"
+    monkeypatch.setattr(pdf_child, "watches_memory", lambda: False)
+    pdf_child.main(["--check"])
+    assert capsys.readouterr().out.strip() == "sandboxed (sandbox-exec+unbounded-as)"
+
+
+GROW = "import sys, time; x = b'x' * (int(sys.argv[1]) << 20); time.sleep(30)"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the memory watch is macOS's")
+@pytest.mark.parametrize("via_grandchild", [False, True])
+def test_on_macos_a_child_that_grows_past_the_bound_is_ended(monkeypatch, via_grandchild):
+    """A stand-in child writes 600 MB under a 200 MB bound; the read fails
+    with the memory status within seconds. A child that leaves the growing
+    to a program it starts is ended too: the watch adds up the group."""
+    grow = [sys.executable, "-c", GROW, "600"]
+    cmd = ([sys.executable, "-c", "import subprocess, sys; subprocess.run(sys.argv[1:])", *grow]
+           if via_grandchild else grow)
+    monkeypatch.setattr(pdf_child, "MEMORY_BYTES", 200 << 20)
+    monkeypatch.setattr(pdf_child, "command", lambda max_pages: list(cmd))
+    started = time.monotonic()
+    assert pdf_child.read_sandboxed(CALL, 6) == ("", pdf_child.MEMORY_FAILED)
+    assert time.monotonic() - started < 20
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="libproc is macOS's")
+def test_on_macos_the_owner_reads_a_childs_memory_without_privilege():
+    p = subprocess.Popen([sys.executable, "-c", GROW, "300"], start_new_session=True)
+    try:
+        deadline = time.monotonic() + 20
+        used = 0
+        while time.monotonic() < deadline and used < (300 << 20):
+            used = pdf_child.group_memory(p.pid) or 0
+            time.sleep(0.2)
+        assert used >= 300 << 20
+        assert p.pid in pdf_child.group_pids(p.pid)
+        assert pdf_child.process_memory(p.pid) >= 300 << 20
+    finally:
+        p.kill()
+        p.wait()
+
+
+CPU_SPIN = r"""
+import sys
+sys.path.insert(0, {here!r})
+import pdf_child
+pdf_child.CPU_SECONDS = 1
+pdf_child.confine()
+while True:
+    pass
+"""
+
+
+def test_the_cpu_bound_ends_a_child_that_spins():
+    """RLIMIT_CPU holds on Linux and on macOS: the kernel ends a child past
+    its CPU time (SIGXCPU, or SIGKILL at the hard limit)."""
+    import signal
+    r = subprocess.run([sys.executable, "-I", "-c", CPU_SPIN.format(here=str(ROOT / "preprocessor"))],
+                       capture_output=True, timeout=60, cwd="/")
+    assert r.returncode in (-signal.SIGXCPU, -signal.SIGKILL), r
+
+
 PROBE = r"""
 import json, os, resource, socket, sys
 sys.path.insert(0, {here!r})
@@ -723,6 +839,8 @@ def test_on_macos_the_child_reads_a_prefix_but_not_its_var_or_etc(tmp_path):
 
 @pytest.mark.skipif(not os.path.exists(pdf_child.SANDBOX_EXEC), reason="sandbox-exec is macOS's")
 def test_on_macos_the_level_is_sandboxed():
-    """A Mac as it ships has sandbox-exec, so it reads in the sandbox."""
+    """A Mac as it ships has sandbox-exec, so it reads in the sandbox, and
+    the owner's watch holds the memory bound the kernel refuses."""
     c = pdf_child.choose(refresh=True)
     assert c["level"] == pdf_child.SANDBOXED and c["confined"].startswith("sandbox-exec"), c
+    assert "rss-watch" in c["confined"].split("+") and "unbounded-as" not in c["confined"], c
