@@ -12,7 +12,7 @@ this directory first on PATH, they get:
         read (the status reads without the peer list) and the shim prints
         its output and exits with its code. ea-bot itself never uses
         tailscaled's local API, so the root step may take it away
-        (docs/SECURITY.md, Web chat).
+        (docs/security-model.md, Web chat).
   serve [--bg] --https=443 --set-path=/<slug> http://127.0.0.1:<port>/<slug>
         deck_serve.py serve --slug <slug> --port <port>
   serve --https=443 --set-path=/<slug> off

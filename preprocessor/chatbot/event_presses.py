@@ -1,4 +1,4 @@
-"""The Create, Reschedule and Delete presses (docs/SECURITY.md): each reads
+"""The Create, Reschedule and Delete presses (docs/security-model.md): each reads
 its payload from the owner-side store, refuses a stale card, checks at
 the press that the event still reads as its card showed, mints a one-time
 token and runs the calendar verb; Cancel drops the payload.

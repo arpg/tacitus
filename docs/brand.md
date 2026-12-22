@@ -59,7 +59,7 @@ install's brand only from the owner-private `brand.json`, after the owner
 checks on its directory and on the file (owned by the owner, not a link,
 not writable by another user). It never reads the copy in `~/.ea`: the
 resident can write that copy, and an owner process takes nothing from the
-resident's space on trust (docs/SECURITY.md, Owner trust rules). A name
+resident's space on trust (docs/security-model.md, Owner trust rules). A name
 the resident chose would otherwise reach the owner's push notifications
 and the app's title. `EA_BRAND_FILE` is not one of the settings
 `~/.ea/.env` may give an owner process, and an owner process applies the

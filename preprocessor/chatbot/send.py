@@ -1,4 +1,4 @@
-"""Send execution (docs/SECURITY.md): a press on Send reads the draft again
+"""Send execution (docs/security-model.md): a press on Send reads the draft again
 and sends only what its card showed (the fingerprint), through the
 preflight, a one-time token and the send verb, and a draft that changed
 gets a new card instead; a press on Schedule signs its queue entry the same
@@ -706,7 +706,7 @@ def _card_value(ev) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# The owner's passkey for a send (the Graph gate, docs/SECURITY.md)
+# The owner's passkey for a send (the Graph gate, docs/security-model.md)
 # ---------------------------------------------------------------------------
 def _gate_proof(ev, answer):
     """The web chat's hook for a tap (WebFrontend.proof): the request the

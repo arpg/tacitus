@@ -2,7 +2,7 @@
 
 scripts/install/setup-ea-user.sh, scripts/install/setup-ea-user-macos.sh and deploy/enable-mail-mediation.sh
 run as root over ea-bot space, where ea-bot can rename or replace any entry
-(docs/SECURITY.md "Owner trust rules"). deploy/tree-custody.sh holds the
+(docs/security-model.md "Owner trust rules"). deploy/tree-custody.sh holds the
 rules they share:
 
 - the auth directory and every token in it are never ea-bot's, at any

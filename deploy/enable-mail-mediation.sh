@@ -5,7 +5,7 @@
 # and moves the Graph/Google tokens out of the resident (ea-bot) user's reach. After
 # this, ea-bot can no longer read the raw tokens or send mail: SAFE ops (read / draft
 # / search / reversible inbox) are forwarded to the mediator, GATED ops (send /
-# calendar mutate) are refused. See docs/SECURITY.md and docs/mail-mediation-spec.md.
+# calendar mutate) are refused. See docs/security-model.md and docs/mail-mediation-spec.md.
 #
 # This is NOT a "phase" you bolt on afterward. It is the mediation install step:
 #   * scripts/install/setup-ea-user.sh calls it during a fresh hardened install, and

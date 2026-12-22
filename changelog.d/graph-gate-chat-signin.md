@@ -8,6 +8,6 @@
   in its own home, for the account it already held only. The flag says
   what it trades before it asks: pasting a sign-in address into the chat
   becomes the routine way back, and a program running as your user that
-  is set against you could post a look-alike link (docs/SECURITY.md,
+  is set against you could post a look-alike link (docs/security-model.md,
   Layer 6). `--update` now finishes when the gate's sign-in is gone, and
   the gate's status answer no longer waits on Microsoft.

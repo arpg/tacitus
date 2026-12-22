@@ -384,7 +384,7 @@ services on the tailnet, so the source polls instead: every few minutes,
 into the same offer step as a watched file, with `source` `zoom`.
 
 **Where the token lives.** With the owner-side key holder, never with the
-resident, as the mail tokens are (docs/SECURITY.md, "Token custody"): the
+resident, as the mail tokens are (docs/security-model.md, "Token custody"): the
 app's client secret and the refresh token in the owner-private directory
 at mode 0600, the poll and the download in an owner process, and only the
 transcript's copy crossing into `uploads/transcripts/`, as from a folder.

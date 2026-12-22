@@ -7,7 +7,7 @@ room it took over from the registry once, the first time it ran with the
 record (`how: "adopted"`: a private room whose members were exactly the
 owner and the bot). The bot serves, posts in, archives or unarchives a
 registered room only when this record names it and the live checks pass
-(docs/SECURITY.md, "Owner trust rules").
+(docs/security-model.md, "Owner trust rules").
 
 Only owner processes read or write it; the reads and writes go through
 owner_trust, so a file that fails the owner checks counts as no record.
