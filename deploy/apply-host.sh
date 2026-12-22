@@ -59,11 +59,12 @@ esac
 ORDER="harden-permissions deny-resident-cron enable-mail-mediation pin-auth-dir enable-resident-netpolicy ssh-deny-resident stage-proc-hidepid enable-graph-gate"
 
 # On macOS the services are LaunchDaemons that deploy/macos/install-services.sh
-# writes. Three scripts run there as on Linux: mail mediation, ssh's DenyUsers
+# writes. Four scripts run there as on Linux: mail mediation, the network
+# policy (pf rules there: deploy/macos/resident-netpolicy.sh), ssh's DenyUsers
 # drop-in (macOS includes sshd_config.d too) and the cron and at deny lines
 # (deny-resident-cron.sh, the Mac form of the hardening's scheduling step;
 # on Linux the hardening does it and the audit names that). The others have
-# no macOS form: they call systemctl, nft, bind mounts or /proc, and would
+# no macOS form: they call systemctl, bind mounts or /proc, and would
 # stop part-way or change the wrong thing, so the audit's findings for them
 # are printed as not available, not as steps, except a hardening line about
 # the services, whose macOS fix is printed to do by hand. The install's own
@@ -72,7 +73,7 @@ ORDER="harden-permissions deny-resident-cron enable-mail-mediation pin-auth-dir 
 OS="$(uname -s)"
 OS_LABEL="$OS"
 RUNNABLE="$ORDER"
-[ "$OS" = Darwin ] && { RUNNABLE="deny-resident-cron enable-mail-mediation ssh-deny-resident"; OS_LABEL=macOS; }
+[ "$OS" = Darwin ] && { RUNNABLE="deny-resident-cron enable-mail-mediation enable-resident-netpolicy ssh-deny-resident"; OS_LABEL=macOS; }
 what(){
   case "$1" in
     harden-permissions)        echo "runs your services from /opt with your private settings files, and denies cron to $PRODUCT's user, ea-bot" ;;
@@ -454,8 +455,8 @@ else
   printf '%s\n' "$after" | awk -F'\t' "$BY_HAND"
 fi
 [ -z "$failed" ] || { red "failed:$failed"; exit 1; }
-# A line whose script has no form on this system (on macOS: the network
-# policy, the process view, the auth pin) stays after every run there, as
+# A line whose script has no form on this system (on macOS: the process
+# view, the auth pin) stays after every run there, as
 # it does before one, and does not fail this command either way.
 left="$(printf '%s\n' "$after" | awk -F'\t' -v order=" $ORDER " -v runnable=" $RUNNABLE " '
   NF && !(index(order, " " $2 " ") && !index(runnable, " " $2 " "))')"

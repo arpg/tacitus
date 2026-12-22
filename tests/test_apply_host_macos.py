@@ -183,13 +183,13 @@ def _installed_mac(tmp_path):
 
 def _every_mac(tmp_path):
     """The audit's lines every Mac shows once its scripts ran: those whose
-    fix has no macOS form (the network policy, /proc, the auth pin)."""
-    return [r for r in mac_audit(tmp_path) if not r["name"].startswith(("resident cron", "ssh"))]
+    fix has no macOS form (/proc, the auth pin)."""
+    return [r for r in mac_audit(tmp_path) if not r["name"].startswith(("resident cron", "ssh", "netpolicy"))]
 
 
 def test_a_healthy_mac_full_run_exits_0(tmp_path):
     """#511: on a Mac with every step done, the audit's lines are the ones
-    every Mac shows (the network policy, /proc, the auth pin). The /proc
+    every Mac shows (/proc, the auth pin). The /proc
     line had no fix and landed by hand, so a run without --plan ended 1;
     now each one is not available on macOS and the run exits 0."""
     script, env, log, state, owner = _installed_mac(tmp_path)
@@ -211,19 +211,22 @@ def test_a_healthy_mac_full_run_exits_0(tmp_path):
     assert "      found: the owner's home is searchable by the resident" in r.stdout
 
 
-def test_a_new_mac_runs_its_cron_and_ssh_scripts_then_audits_again(tmp_path):
-    """On a Mac, ea-bot's cron and at lines (deploy/deny-resident-cron.sh)
+def test_a_new_mac_runs_its_cron_netpolicy_and_ssh_scripts_then_audits_again(tmp_path):
+    """On a Mac, ea-bot's cron and at lines (deploy/deny-resident-cron.sh),
+    its network policy (deploy/enable-resident-netpolicy.sh, pf rules there)
     and ssh's DenyUsers drop-in (deploy/ssh-deny-resident.sh) have a Mac
-    form: on the test Mac ea-bot installed a crontab before it, and logged
-    in with a key it planted once its shell and group allowed. Both run
-    here; the stubs clear their own line from the audit, so the second
-    audit shows only what every Mac shows, and the run exits 0."""
+    form: on the test Mac ea-bot installed a crontab before it, reached the
+    web chat's loopback port, and logged in with a key it planted once its
+    shell and group allowed. All three run here; the stubs clear their own
+    line from the audit, so the second audit shows only what every Mac
+    shows, and the run exits 0."""
     script, env, log, state, owner = _installed_mac(tmp_path)
     code = script.parent.parent
     drop = ("import json, sys; p = sys.argv[1]; d = json.load(open(p)); "
             "d['results'] = [r for r in d['results'] if not r['name'].startswith(sys.argv[2])]; "
             "json.dump(d, open(p, 'w'))")
-    for name, line in (("deny-resident-cron", "resident cron"), ("ssh-deny-resident", "ssh")):
+    for name, line in (("deny-resident-cron", "resident cron"), ("enable-resident-netpolicy", "netpolicy"),
+                       ("ssh-deny-resident", "ssh")):
         _sh(code / "deploy" / f"{name}.sh",
             f'echo "{name} $*" >> {log}\npython3 -c "{drop}" {state}/audit.json "{line}"\n')
     (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path)}))
@@ -231,11 +234,13 @@ def test_a_new_mac_runs_its_cron_and_ssh_scripts_then_audits_again(tmp_path):
                        stdin=subprocess.DEVNULL)
     assert r.returncode == 0, r.stdout + r.stderr
     ran = _logged(log)[8:]
-    assert ran == ["deny-resident-cron ", "ssh-deny-resident "], ran
+    assert ran == ["deny-resident-cron ", "enable-resident-netpolicy ", "ssh-deny-resident "], ran
     steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
     assert "deny-resident-cron" in steps and "ssh-deny-resident" in steps
+    assert "enable-resident-netpolicy" in steps
     again = r.stdout.split("Checking again", 1)[1]
-    assert "resident cron" not in again and "ssh:" not in again and "proc:" in again
+    assert "resident cron" not in again and "ssh:" not in again and "netpolicy:" not in again
+    assert "proc:" in again
 
 
 def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):

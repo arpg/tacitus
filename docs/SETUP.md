@@ -1512,13 +1512,15 @@ order (`deploy/apply-host-macos.sh`, behind the same one screen): the
 service account (`scripts/install/setup-ea-user-macos.sh`), the overlay,
 ea-bot's token login, the `tailscale serve` line, the LaunchDaemons
 (`deploy/macos/install-services.sh --confirmed`, [launchd](#launchd)),
-mail mediation and the cron lines. Of the audit's scripts it runs three
-there: mail mediation, ssh's `DenyUsers` drop-in
+mail mediation and the cron lines. Of the audit's scripts it runs four
+there: mail mediation, the network policy (pf rules in place of
+nftables: `deploy/enable-resident-netpolicy.sh` runs
+`deploy/macos/resident-netpolicy.sh`), ssh's `DenyUsers` drop-in
 (`deploy/ssh-deny-resident.sh`; macOS includes `sshd_config.d` too) and
 the lines that deny cron and `at` to ea-bot (`deploy/deny-resident-cron.sh`,
 in `/usr/lib/cron`, the Mac form of the hardening's scheduling step). It
 prints the others as not available (they are Linux-only: the auth pin,
-the network policy, the process view), each with what the audit found,
+the process view), each with what the audit found,
 and they do not fail the command; a hardening line about the services
 themselves is printed to do by hand, with its macOS fix,
 `deploy/macos/install-services.sh`. [macos-parity.md](dev/macos-parity.md)

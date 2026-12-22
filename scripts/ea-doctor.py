@@ -1948,6 +1948,65 @@ def check_launchd_hardening():
             ok(f"hardening: {label}", "root-owned plist, code in /opt/ea-system, owner-private env")
 
 
+NETPOLICY_FIX = "sudo bash deploy/apply-host.sh (or sudo bash deploy/enable-resident-netpolicy.sh)"
+
+
+def check_launchd_netpolicy(job=None, state=None):
+    """macOS: the resident's network policy (pf rules, deploy/macos/
+    resident-netpolicy.sh) is installed: its rules file and LaunchDaemon
+    plist root's alone, the job loaded, and the loader's last run clean
+    (it exits 1 when it loaded its fallback or found the policy not in
+    effect), and what the loader found at its last run (NP.pf_state, a
+    minute old at most). The boundary audit also probes the policy as
+    ea-bot; this reads files and launchctl only. `job` and `state` stand in
+    for (label, plist, launchctl print text or None) and the state in tests."""
+    import launchd_labels
+    import resident_netpolicy as NP
+    try:
+        pwd.getpwnam("ea-bot")
+    except KeyError:
+        return
+    name = "network policy"
+    if job is None:
+        label = NP.PF_LABEL
+        r = subprocess.run(["launchctl", "print", f"system/{label}"], capture_output=True, text=True)
+        job = (label, launchd_labels.plist_path(label), r.stdout if r.returncode == 0 else None)
+    label, plist, shown = job
+    rules = Path(NP.PF_RULES_FILE)
+    if not plist.exists() and not rules.exists():
+        warn(name, "not installed: ea-bot can open connections to this Mac's own services and to "
+             "your local network", NETPOLICY_FIX)
+        return
+    bad = []
+    for p in (plist, rules):
+        try:
+            st = p.lstat()
+        except OSError:
+            bad.append(f"{p} is missing")
+            continue
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            bad.append(f"{p} is not root's alone")
+    if shown is None:
+        bad.append(f"{label} is not loaded, so nothing loads the rules")
+    else:
+        m = re.search(r"^\s*last exit code = (\d+)", shown, re.M)
+        if m and m.group(1) != "0":
+            bad.append(f"the loader's last run exited {m.group(1)}: the policy was not in effect, or "
+                       "the fallback (every local range refused, no allowlist) is loaded; see "
+                       "/var/log/ea-resident-netpolicy.log")
+    # What the loader found at its last run, a minute ago at most: the policy
+    # in effect, not only loaded.
+    state = state if state is not None else NP.pf_state()
+    if state.get("problem"):
+        bad.append(state["problem"])
+    if bad:
+        warn(name, "; ".join(bad), NETPOLICY_FIX)
+    else:
+        refused = state.get("refused") or "0"
+        ok(name, f"{label} keeps {rules} in effect (checked every minute; {refused} packet(s) of "
+                 "ea-bot refused since the rules loaded)")
+
+
 def check_services():
     if sys.platform == "darwin":
         check_launchd_services()
@@ -2023,6 +2082,7 @@ def check_hardening():
     it (see docs/SECURITY.md, "Owner services off the ea-bot tree")."""
     if sys.platform == "darwin":
         check_launchd_hardening()
+        check_launchd_netpolicy()
         return
     if not shutil.which("systemctl"):
         return

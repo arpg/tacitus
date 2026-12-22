@@ -96,10 +96,12 @@ FAMILIES = {
             "/Library/LaunchDaemons/org.ea-system.tacitus-update.plist",
             "/etc/sudoers.d/ea-bot", "/etc/sudoers.d/ea-services",
             "/usr/local/libexec/ea-service-run.sh",
-            # The root step's audit fixes on a Mac: ssh's drop-in and the
-            # cron and at deny lines for ea-bot.
+            # The root step's audit fixes on a Mac: ssh's drop-in, the
+            # cron and at deny lines for ea-bot, and its network policy.
             "/etc/ssh/sshd_config.d/01-ea-deny-resident.conf",
             "/usr/lib/cron/cron.deny", "/usr/lib/cron/at.deny",
+            "/Library/LaunchDaemons/org.ea-system.ea-resident-netpolicy.plist",
+            "/etc/ea/resident-netpolicy.pf", "/usr/local/libexec/ea-resident-netpolicy-load.sh",
         ],
         "account": "dscl . -read /Users/ea-bot UniqueID PrimaryGroupID NFSHomeDirectory 2>/dev/null | tr '\\n' ' '",
         "has_expect": "test -x /usr/bin/expect",
@@ -110,6 +112,12 @@ FAMILIES = {
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-services",
             "sudo -n rm -f /etc/ssh/sshd_config.d/01-ea-deny-resident.conf",
             "for f in /usr/lib/cron/cron.deny /usr/lib/cron/at.deny; do [ -f \"$f\" ] && sudo -n sed -i '' '/^ea-bot$/d' \"$f\"; done; true",
+            "sudo -n launchctl bootout system/org.ea-system.ea-resident-netpolicy 2>/dev/null; "
+            "sudo -n pfctl -a com.apple/250.ea-resident -F all >/dev/null 2>&1; "
+            "t=/var/run/ea-resident-netpolicy.token; tok=\"$(sudo -n cat \"$t\" 2>/dev/null)\"; [ -n \"$tok\" ] && sudo -n pfctl -X \"$tok\" >/dev/null 2>&1; "
+            "sudo -n rm -f /Library/LaunchDaemons/org.ea-system.ea-resident-netpolicy.plist \"$t\" "
+            "/etc/ea/resident-netpolicy.pf /usr/local/libexec/ea-resident-netpolicy-load.sh; "
+            "sudo -n rmdir /etc/ea 2>/dev/null; true",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
             "sudo -n dscl . -delete /Users/ea-bot 2>/dev/null; sudo -n dscl . -delete /Groups/ea 2>/dev/null; sudo -n rm -rf /Users/ea-bot; true",
             "rm -rf ~/.ea ~/.ea-private ~/ea-system ~/.local/share/ea-system ~/crontab.master",
@@ -461,7 +469,7 @@ PRESENCE = r"""
 for p in ~/.ea ~/.ea-private /opt/ea-system /Users/ea-bot /home/ea-bot; do [ -e "$p" ] && echo "found: $p"; done
 id ea-bot >/dev/null 2>&1 && echo "found: the ea-bot account"
 crontab -l 2>/dev/null | grep -q 'EA System' && echo "found: Tacitus cron lines"
-for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service /etc/ssh/sshd_config.d/01-ea-deny-resident.conf; do [ -e "$f" ] && echo "found: $f"; done
+for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service /etc/ssh/sshd_config.d/01-ea-deny-resident.conf /etc/ea/resident-netpolicy.pf; do [ -e "$f" ] && echo "found: $f"; done
 grep -qx ea-bot /usr/lib/cron/cron.deny /usr/lib/cron/at.deny 2>/dev/null && echo "found: ea-bot in a cron or at deny file"
 true
 """

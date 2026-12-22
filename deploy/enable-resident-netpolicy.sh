@@ -49,10 +49,16 @@
 #     bash deploy/enable-resident-netpolicy.sh --print [--facts FILE]
 #                                                  # the rules it would load; no root, changes nothing
 #
+# On macOS the same command loads the same policy as pf rules
+# (deploy/macos/resident-netpolicy.sh, which this script runs there).
+#
 set -euo pipefail
 
 RESIDENT=ea-bot
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ "$(uname -s)" = Darwin ]; then
+    exec /bin/bash "$REPO_DIR/deploy/macos/resident-netpolicy.sh" "$@"
+fi
 POLICY_PY="$REPO_DIR/preprocessor/resident_netpolicy.py"
 RULES_DIR=/etc/ea
 RULES="$RULES_DIR/resident-netpolicy.nft"

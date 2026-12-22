@@ -46,7 +46,9 @@ claims that metadata can show, so drift shows the day it happens:
   netpolicy  the resident's network policy (deploy/enable-resident-netpolicy.sh)
              is loaded at boot and matches this host, and probes made as the
              resident show that this host and local networks refuse it while
-             its allowlist (the resolver, its deck servers) still answers
+             its allowlist (the resolver, its deck servers) still answers; on
+             macOS the policy is pf rules, its boot job a LaunchDaemon whose
+             last run must be clean, and the probes read pf's refusals
 
 The probes read only: lstat and stat, systemctl show, sudo -n -l, crontab -l,
 git in the owner's repo, /etc/fstab and /proc/self/mountinfo, /etc/cron.*
@@ -1561,10 +1563,10 @@ NETPOLICY_OWNER_UID = 0
 NETPOLICY_FIX = "sudo bash deploy/enable-resident-netpolicy.sh"
 
 
-def _netpolicy_file(ctx: Ctx, NP) -> tuple[list[str], dict | None]:
+def _netpolicy_file(ctx: Ctx, NP, rules: Path | None = None) -> tuple[list[str], dict | None]:
     """Problems with the policy's rules file, and the facts it was rendered
     from (None when it cannot be trusted or read)."""
-    path = str(NP.RULES_FILE)
+    path = str(rules or NP.RULES_FILE)
     st = _lstat(path)
     if st is None:
         return [f"{path} is missing, so a boot loads no policy"], None
@@ -1585,26 +1587,82 @@ def _netpolicy_file(ctx: Ctx, NP) -> tuple[list[str], dict | None]:
     return [], facts
 
 
-def check_netpolicy(ctx: Ctx) -> list[dict]:
+def _pf_job(NP) -> tuple[str, Path, str | None]:
+    """macOS: the policy's LaunchDaemon label, its plist, and what
+    `launchctl print` says of it (None when the job is not loaded)."""
+    import launchd_labels
+    label = NP.PF_LABEL
+    try:
+        r = subprocess.run(["launchctl", "print", f"system/{label}"], capture_output=True,
+                           text=True, timeout=15)
+        shown = r.stdout if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        shown = None
+    return label, launchd_labels.plist_path(label), shown
+
+
+def _pf_job_problems(NP, job=None) -> list[str]:
+    """macOS: what keeps the boot job from loading the policy: its plist
+    missing or not root's alone, the job not loaded, or its last run's exit
+    (the loader exits 1 when it loaded its fallback or pf held no
+    reference for it)."""
+    label, plist, shown = job or _pf_job(NP)
+    out = []
+    st = _lstat(str(plist))
+    if st is None:
+        out.append(f"{plist} is missing, so a boot loads no policy")
+    elif not stat.S_ISREG(st.st_mode) or st.st_uid != NETPOLICY_OWNER_UID or st.st_mode & 0o022:
+        out.append(f"{plist} is not root's alone")
+    if shown is None:
+        out.append(f"{label} is not loaded")
+    else:
+        m = re.search(r"^\s*last exit code = (\d+)", shown, re.M)
+        if m and m.group(1) != "0":
+            out.append(f"the loader's last run exited {m.group(1)} (the policy was not in effect, or the "
+                       "fallback that refuses every local range with no allowlist is loaded; see "
+                       "/var/log/ea-resident-netpolicy.log)")
+    return out
+
+
+def check_netpolicy(ctx: Ctx, system: str | None = None, job=None, state=None) -> list[dict]:
     """The resident's network policy: installed and matching this host, and,
     from probes made as the resident, refusing this host and local networks
-    while its allowlist still answers."""
+    while its allowlist still answers. On macOS the policy is pf rules
+    (NP.PF_RULES_FILE) loaded by a LaunchDaemon; `job` and `state` stand in
+    for its launchctl state and its loader's state file in tests."""
     import resident_io as rio
     import resident_netpolicy as NP
     inst = "netpolicy: the resident's network policy is installed"
     deny = "netpolicy: this host and local networks refuse the resident"
     allow = "netpolicy: the resident reaches what the EA needs"
     who = ctx.resident
+    mac = NP.darwin(system)
     if who is None:
         return [res("WARN", inst, f"no {RESIDENT_USER} user; nothing to judge")]
-    enabled = _systemctl("is-enabled", NP.UNIT)
-    active = _systemctl("is-active", NP.UNIT)
-    if _lstat(str(NP.RULES_FILE)) is None and enabled in ("", "not-found"):
-        return [res("WARN", inst, "not installed: the resident can open connections to this "
-                    "host and to local networks", NETPOLICY_FIX)]
+    if mac:
+        rules = NP.PF_RULES_FILE
+        job = job or _pf_job(NP)
+        if _lstat(str(rules)) is None and _lstat(str(job[1])) is None:
+            return [res("WARN", inst, "not installed: the resident can open connections to this "
+                        "Mac and to local networks", NETPOLICY_FIX)]
+    else:
+        rules = NP.RULES_FILE
+        enabled = _systemctl("is-enabled", NP.UNIT)
+        active = _systemctl("is-active", NP.UNIT)
+        if _lstat(str(rules)) is None and enabled in ("", "not-found"):
+            return [res("WARN", inst, "not installed: the resident can open connections to this "
+                        "host and to local networks", NETPOLICY_FIX)]
     live = NP.system_facts()
-    problems, stored = _netpolicy_file(ctx, NP)
-    if shutil.which("systemctl"):
+    problems, stored = _netpolicy_file(ctx, NP, rules)
+    if mac:
+        problems += _pf_job_problems(NP, job)
+        # Within one loader interval: what the loader found at its last
+        # run, the policy in effect or not (pf on, the anchor evaluated, lo0
+        # not skipped, no earlier pass quick, a connect from ea-bot refused).
+        state = state if state is not None else NP.pf_state()
+        if state.get("problem"):
+            problems.append(state["problem"])
+    elif shutil.which("systemctl"):
         if enabled != "enabled":
             problems.append(f"{NP.UNIT} is {enabled or 'not installed'}, so a boot does not load it")
         if active != "active":
@@ -1613,27 +1671,30 @@ def check_netpolicy(ctx: Ctx) -> list[dict]:
     if stored is not None:
         if int(stored.get("uid", -1)) != who.uid:
             problems.append(f"the rules filter uid {stored.get('uid')}, the resident is uid {who.uid}")
-        drifted = NP.drift(dict(stored, uid=live["uid"]), live)
+        drifted = NP.drift(dict(stored, uid=live["uid"]), live, onlink=not mac)
     if problems:
         out = [res("FAIL", inst, "; ".join(problems), NETPOLICY_FIX)]
     elif drifted:
         out = [res("WARN", inst, "the rules no longer match this host: " + "; ".join(drifted),
                    f"{NETPOLICY_FIX} (renders them again)")]
+    elif mac:
+        out = [res("PASS", inst, f"{job[0]} loaded, its last run clean and the policy in effect; "
+                   f"{rules} is root's alone, for uid {who.uid}")]
     else:
         out = [res("PASS", inst, f"{NP.UNIT} enabled and active; {NP.RULES_FILE} is root's "
                    f"alone, for uid {who.uid}")]
 
     socks = NP.sockets()
-    targets = NP.probe_targets(live, socks)
+    targets = NP.probe_targets(live, socks, system="Darwin" if mac else "Linux")
     if not rio._policy_allows(NP.probe_argv(targets)):
         why = "the sudo policy does not let the owner run the probe as the resident"
         fix = f"allow the owner to run {NP.PYTHON} -I as {RESIDENT_USER} in sudoers"
         return out + [res("WARN", deny, why, fix), res("WARN", allow, why, fix)]
     try:
-        results = NP.run_probes(targets, [rio._sudo(), "-n", "-u", RESIDENT_USER])
+        targets, results = NP.run_listened(targets, [rio._sudo(), "-n", "-u", RESIDENT_USER])
     except NP.ProbeError as e:
         return out + [res("WARN", deny, str(e)), res("WARN", allow, str(e))]
-    j = NP.judge(targets, results)
+    j = NP.judge(targets, results, system="Darwin" if mac else "Linux")
 
     if j["deny_fail"]:
         out.append(res("FAIL", deny, f"{len(j['deny_fail'])} of {j['host'] + j['net']} probe(s) got "
@@ -1644,8 +1705,12 @@ def check_netpolicy(ctx: Ctx) -> list[dict]:
                        "sudo bash deploy/enable-resident-netpolicy.sh --status"))
     else:
         noroute = f"; {j['noroute']} had no route" if j["noroute"] else ""
+        # Nothing hidden: on a Mac, pf cannot match these to the resident.
+        reached = f" ({', '.join(j['gaps'])} got through)" if j["gaps"] else ""
+        outside = ("; outside pf's reach on macOS: ICMP, multicast and the local network's IPv6 "
+                   f"link-local addresses{reached}" if mac else "")
         out.append(res("PASS", deny, f"{j['refused']} probe(s) refused: loopback, this host's "
-                       f"addresses and {j['net']} local range(s){noroute}"))
+                       f"addresses and {j['net']} local range(s){noroute}{outside}"))
 
     theirs = NP.other_listeners(live, socks)
     if j["allow_fail"]:

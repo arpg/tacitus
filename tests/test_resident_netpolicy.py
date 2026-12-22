@@ -59,6 +59,13 @@ if audit is None:
 SCRIPT = ROOT / "deploy" / "enable-resident-netpolicy.sh"
 STRANGER = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
 
+
+@pytest.fixture(autouse=True)
+def _linux_form(monkeypatch):
+    """These cases pin the Linux form on every host, the macOS wall's too;
+    tests/test_resident_netpolicy_macos.py pins the macOS one."""
+    monkeypatch.setattr(NP, "SYSTEM", "Linux")
+
 FACTS = {
     "user": "ea-bot", "uid": 997,
     "nameservers": ["127.0.0.53"],
@@ -344,12 +351,15 @@ def test_a_refused_target_is_probed_on_a_port_nobody_holds():
 def test_the_probes_cover_each_class_and_agree_with_the_rules():
     targets = NP.probe_targets(FACTS, SOCKS)
     hosts = [t["host"] for t in targets if t["kind"] == "host"]
-    assert hosts == ["127.0.0.1", "::1", "0.0.0.0", "::", "127.0.0.1", "203.0.113.7",
+    assert hosts == ["127.0.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "127.0.0.1", "203.0.113.7",
                      "fe80::200:ff:fe00:1%eth0", "172.17.0.1", "100.101.102.103",
                      "fd7a:115c:a1e0::1:2"]
     assert not [t for t in targets if t["port"] == 443]
+    # An IPv4-mapped local range and link-scope multicast, which the
+    # kernel sends as IPv4 and the policy refuses (fib type multicast).
     assert [t["host"] for t in targets if t["kind"] == "net"] == \
-        [h for h, _ in NP.REMOTE_PROBES] + [NP.TAILNET_V6_PROBE[0]]
+        [h for h, _ in NP.REMOTE_PROBES] + [h for h, _ in NP.MAPPED_PROBES] + [NP.TAILNET_V6_PROBE[0]] \
+        + [NP.MULTICAST_PROBE[0]]
     allow = [(t["host"], t["proto"], t["port"]) for t in targets if t["kind"] == "allow"]
     assert allow == [("127.0.0.53", "tcp", 53), ("127.0.0.53", "udp", 53), ("127.0.0.1", "tcp", 3052)]
     for t in targets:
@@ -531,7 +541,8 @@ def test_print_renders_the_rules_without_root(tmp_path):
     f.write_text(json.dumps(FACTS))
     r = _run("--print", "--facts", str(f))
     assert r.returncode == 0, r.stderr
-    assert r.stdout == NP.render(FACTS)
+    # On a Mac the same command renders the pf form (deploy/macos/resident-netpolicy.sh).
+    assert r.stdout == (NP.render_pf(FACTS) if sys.platform == "darwin" else NP.render(FACTS))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="runs as root")
@@ -732,3 +743,28 @@ def test_no_resident_is_a_warning():
 
 def test_the_audit_runs_the_check():
     assert audit.check_netpolicy in audit.CHECKS
+
+
+# ── an IPv6 scope id goes into the rules as text ─────────────────────
+
+@pytest.mark.parametrize("daddr, ok", [
+    ("fe80::1%en0", True), ("fe80::1%eth0.100", True), ("fe80::1%br-1a2b3c", True), ("127.0.0.1", True),
+    ("fe80::1%en0\npass out all", False), ("fe80::1%en0 }", False), ("fe80::1%#x", False),
+    ("fe80::1%" + "a" * 16, False), ("fe80::1%", False), ("127.0.0.1%en0", False), ("not-an-ip", False),
+])
+def test_a_scope_id_only_of_an_interface_names_form(daddr, ok):
+    """ipaddress takes any scope id but '%', a line break included, and the
+    rules are text: a manifest's endpoint with one would write a rule of its
+    own into the resident's policy. Both checks refuse it."""
+    import plugin_manifest
+    assert NP.ip_literal(daddr) is ok
+    entry = {"name": "plugin:made-up", "daddr": daddr, "proto": "tcp", "ports": "8123"}
+    facts = dict(FACTS, plugin_allows=[entry])
+    assert bool(NP._plugin_entries(facts)) is ok
+    for text in (NP.render(facts), NP.render_pf(facts)):
+        assert "pass out all" not in text and "#x" not in text
+    errors: list = []
+    plugin_manifest._norm_network({"local": [{"daddr": daddr, "proto": "tcp", "ports": "8123",
+                                              "reason": "made up"}]}, errors)
+    refused = any("is not an IP address" in e for e in errors)
+    assert refused is (not ok)
