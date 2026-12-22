@@ -713,11 +713,24 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    `web chat:` rows check the settings, the sign-in, the store (its size,
    its messages, the newest one's age), the nightly backup, the push
    subscriptions and the relay.
-2. **Publish it on your tailnet**, on an HTTPS port of its own:
+2. **Publish it on your tailnet**, on an HTTPS port of its own. On
+   Linux point tailscale serve at the chat's Unix socket, which the bot
+   opens beside its store once it runs (step 3):
 
    ```bash
-   sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat   # the chat's own HTTPS origin on your tailnet
+   sudo tailscale serve --bg --https=8444 --set-path /chat unix:$HOME/.ea-private/webchat-serve.sock   # Linux: the strong way
+   sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat               # macOS, or before the bot has run
    ```
+
+   The doctor's `web chat: Tailscale sign-in` row prints the first line
+   with this install's own path. On the Unix socket the kernel tells the
+   bot which process connected, and only the Tailscale daemon counts;
+   over loopback TCP the bot can tell only that a socket of tailscaled's
+   connected, the weaker mode, which the doctor and the status light name
+   until you switch. Switching is the same command with the `unix:`
+   target: it replaces the route, and the TCP port keeps serving the
+   paired browsers and the relay. Until then the install works as before,
+   with the limits below.
 
    `sudo` is not needed when `tailscale set --operator=<you>` has made
    you this machine's Tailscale operator. The chat needs its own origin:
@@ -732,8 +745,12 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    browser, your laptop's too, pairs by token once (step 4), and the 401
    a tailnet device gets before that says so. The header counts only for
    a request from another device of your tailnet, with Tailscale 1.98 or
-   newer; the doctor's `web chat: Tailscale sign-in` row shows the
-   version and the upgrade step.
+   newer. Over loopback TCP it counts only on a Tailscale release the bot
+   lists as safe for that, or once the assistant's account cannot use
+   tailscaled's local API (`sudo bash deploy/enable-resident-netpolicy.sh`
+   denies it); otherwise each browser pairs once until you switch to the
+   Unix socket. The doctor's `web chat: Tailscale sign-in` row shows the
+   way in use, the version and the fix.
 3. **Start the bot.** On a new install the hardening step starts it. On
    a running install, `sudo systemctl restart ea-chat-bot` makes it read
    the new settings. Then open the `public_url` on your phone and add it

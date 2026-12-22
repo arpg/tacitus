@@ -348,7 +348,7 @@ def web_env(env, monkeypatch):
     if not wf.PROC_NET[0].exists():
         monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
     # each request is one from another device of the tailnet
-    monkeypatch.setattr(wf.WebFrontend, "header_refusal", lambda self, forwarded: "")
+    monkeypatch.setattr(wf.WebFrontend, "header_refusal", lambda self, forwarded, **kw: "")
 
     def block(web: dict) -> None:
         (private / "chat.json").write_text(json.dumps({"frontend": "web", "web": web}))

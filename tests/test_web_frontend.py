@@ -48,7 +48,7 @@ def as_tailscaled(f: WebFrontend) -> WebFrontend:
         f.peer_is_tailscaled = lambda peer, local: wf.peer_uid(peer, local) == uid
     else:
         f.peer_is_tailscaled = lambda peer, local: True
-    f.header_refusal = lambda forwarded: ""
+    f.header_refusal = lambda forwarded, **kw: ""
     return f
 
 

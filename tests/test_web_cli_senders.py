@@ -43,7 +43,7 @@ def _tailscaled_is_this_process(monkeypatch):
     /proc/net/tcp; without /proc, as on macOS, every peer is this user's),
     each request as one from another device of the tailnet."""
     monkeypatch.setattr(wf, "tailscaled_uid", lambda refresh=False: os.geteuid())
-    monkeypatch.setattr(WebFrontend, "header_refusal", lambda self, forwarded: "")
+    monkeypatch.setattr(WebFrontend, "header_refusal", lambda self, forwarded, **kw: "")
     if not wf.PROC_NET[0].exists():
         monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
 

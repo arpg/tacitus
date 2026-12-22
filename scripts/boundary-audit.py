@@ -53,6 +53,10 @@ claims that metadata can show, so drift shows the day it happens:
              its allowlist (the resolver, its deck servers) still answers; on
              macOS the policy is pf rules, its boot job a LaunchDaemon whose
              last run must be clean, and the probes read pf's refusals
+  tailscaled the resident cannot use tailscaled's local API (Linux): each
+             daemon socket's directory refuses it, the daemon started after
+             the root step's drop-in denied it, the path unit backs it up, and
+             a connect made as the resident fails
 
 The probes read only: lstat and stat, systemctl show, sudo -n -l, crontab -l,
 git in the owner's repo, /etc/fstab and /proc/self/mountinfo, /etc/cron.*
@@ -64,7 +68,8 @@ access(W_OK) of its guarded files through its /proc/<pid>/root (nothing is
 written), the mediator's profile in /etc/apparmor.d, one run of the network probe as the
 resident (resident_netpolicy.PROBE: a TCP connect per target closed without
 sending a byte, one byte to a UDP port nobody holds, one resolver query for
-localhost), and one run of the mediator probe as the resident. A refused
+localhost), one connect to tailscaled's local API sockets as the resident
+(closed without a byte), and one run of the mediator probe as the resident. A refused
 target is probed on a port nobody listens on, so no probe reaches a service
 even when the policy is missing.
 
@@ -1807,10 +1812,104 @@ def check_auth_pinned(ctx: Ctx, ismount=_is_mount, system=None) -> list[dict]:
     return [res("PASS", name, f"{real[0]} and {real[1]} are mount points")]
 
 
+# A connect to each socket named on its command line, as whoever runs it:
+# one line of JSON, each path's errno name, or "open".
+API_PROBE = r"""
+import errno, json, socket, sys
+out = {}
+for p in sys.argv[1:]:
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(3)
+    try:
+        s.connect(p)
+        out[p] = "open"
+    except OSError as e:
+        out[p] = errno.errorcode.get(e.errno, str(e.errno))
+    finally:
+        s.close()
+print(json.dumps(out))
+"""
+API_REFUSED = frozenset({"EACCES", "EPERM"})
+API_UNIT = "ea-tailscaled-api-deny.path"
+
+
+def _tailnet_source():
+    """botcore/botcore/chat/tailnet_source.py from this checkout, by path
+    (standard library only)."""
+    name = "_audit_tailnet_source"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "botcore" / "botcore" / "chat" / "tailnet_source.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _api_probe(paths: list[str]) -> dict | None:
+    """{path: "open" or an errno name} from one connect per socket made as
+    the resident; None when the probe cannot run as the resident."""
+    import resident_io as rio
+    import resident_netpolicy as NP
+    argv = [NP.PYTHON, "-I", "-c", API_PROBE, *paths]
+    try:
+        if not (rio.is_owner() and rio._policy_allows(argv)):
+            return None
+        r = subprocess.run([rio._sudo(), "-n", "-u", RESIDENT_USER, *argv], capture_output=True,
+                           timeout=30, cwd="/", env={"PATH": "/usr/bin:/bin"},
+                           stdin=subprocess.DEVNULL)
+        got = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
+                         blocked=None) -> list[dict]:
+    """The resident cannot use tailscaled's local API: every daemon socket's
+    directory refuses it, the daemon started after the root step's drop-in
+    put that deny in place, and it opens no proxy listener
+    (tailnet_source.resident_blocked, read as the owner); the path unit
+    that backs it up is enabled; and a connect made as the resident fails. The web
+    chat trusts the Tailscale login over loopback TCP on more releases once
+    this holds (docs/SECURITY.md, Web chat). `probe` and `blocked` stand in
+    for the resident's connect and the ACL reading in tests."""
+    name = "tailscaled: the resident cannot use tailscaled's local API"
+    if (system or platform.system()) != "Linux":
+        return []
+    if ctx.resident is None:
+        return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
+    ts = _tailnet_source()
+    paths = [p for p in ts.DAEMON_SOCKETS if _lstat(p) is not None and not os.path.islink(p)]
+    if not paths:
+        return [res("PASS", name, "no tailscaled socket on this host")]
+    verdict = blocked if blocked is not None else ts.resident_blocked(RESIDENT_USER, tuple(paths))
+    got = (probe or _api_probe)(paths)
+    problems = []
+    if verdict is not True:
+        problems.append("the resident is not provably kept out: the socket's directory must refuse "
+                        "it, the daemon must have started after the root step's drop-in denied it, "
+                        "and the daemon must open no proxy listener of its own")
+    if got is None:
+        problems.append("the connect as the resident could not run")
+    else:
+        opened = [p for p in paths if got.get(p) not in API_REFUSED]
+        if opened:
+            problems.append("a connect as the resident to " + ", ".join(
+                f"{p} ({got.get(p, 'no answer')})" for p in opened) + " was not refused")
+    if not problems and shutil.which("systemctl") and _systemctl("is-enabled", API_UNIT) != "enabled":
+        problems.append(f"{API_UNIT} is not enabled, so a daemon restart opens the socket again")
+    if problems:
+        return [res("WARN", name, "; ".join(problems), NETPOLICY_FIX)]
+    return [res("PASS", name, "each tailscaled socket refuses the resident (" +
+                ", ".join(f"{p}: {got[p]}" for p in paths) + f"); {API_UNIT} keeps it")]
+
+
 CHECKS = [check_doctor, check_tokens, check_auth_custody, check_auth_pinned, check_private_reach, check_code_trees,
           check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_guard,
           check_mediator_argv,
-          check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_ssh,
+          check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_tailscaled_api, check_ssh,
           check_resident_cron, check_resident_units, check_graph_gate]
 
 

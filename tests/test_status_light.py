@@ -1381,3 +1381,29 @@ def test_a_failed_run_in_a_log_is_not_a_second_condition_but_a_failed_attempt_fi
     assert "morning-briefing-failed-attempt-20260610.txt" in cond.detail and "OUTPUT VALIDATION" not in cond.detail
     sentinel(ctx, [], cleared=[{"check": "recent_failures", "since": iso(NOW - 3000), "until": iso(NOW - 600)}])
     assert L.sentinel_cleared(ctx) == []
+
+
+def test_the_sign_in_source_speaks_only_for_a_weaker_or_closed_sign_in():
+    """src_signin (tailnet_source.posture, published by the running web
+    chat): nothing when tailscale serve reaches the Unix socket or no chat
+    runs; a warning in plain words with the command in the steps over TCP,
+    and when the sign-in is off for this Tailscale."""
+    assert ("signin", L.src_signin) in L.SOURCES
+    ctx = None
+    assert L.src_signin(ctx, posture=("ok", "Unix socket", "")) == []
+    assert L.src_signin(ctx, posture=("info", "no Tailscale", "")) == []
+    got = L.src_signin(ctx, posture=("warn", "Tailscale 1.98: header sign-in runs over loopback "
+                                     "TCP, the weaker mode", "sudo tailscale serve --bg x"))
+    assert len(got) == 1 and got[0].level == "warn" and "weaker" in got[0].title
+    assert "sudo tailscale serve --bg x" in got[0].detail and got[0].id == "signin"
+    got = L.src_signin(ctx, posture=("warn", "over loopback TCP ..., so the web chat takes the "
+                                     "pairing token only", "fix"))
+    assert "code only" in got[0].title
+    # an install's grace: red, pushes, and the steps in the details
+    got = L.src_signin(ctx, posture=("problem", "works until 2030-01-01 only", "STEPS"))
+    assert got[0].level == "problem" and got[0].push and "STEPS" in got[0].detail
+    assert L.NOTICE_WORDS["signin-grace"][0] == "problem" and L.NOTICE_WORDS["signin-grace"][4]
+    from plain_words import JARGON
+    for c in (got[0], *L.src_signin(ctx, posture=("warn", "weaker mode", "x"))):
+        for words in (c.title, c.line, c.todo):
+            assert not JARGON.search(words), words

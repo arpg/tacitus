@@ -40,6 +40,9 @@ The sources:
               of an EA-Managed calendar it read that holds no working hours
   pdf         the level the owner's last PDF read used (pdf_child.RECORD,
               written by the read): a warning when it was below the sandbox
+  signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
+              warning while it runs over loopback TCP, the weaker mode, or
+              is off for this Tailscale
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -75,6 +78,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -555,6 +559,12 @@ NOTICE_WORDS = {
     "outbound-check": ("warn", "Web requests to check",
                        f"The daily check of what {_brand.product()} fetched from the web found requests to look at.",
                        "Most are harmless: a new site, a long address. Read the list. Tap Got it once you have.", False),
+    "signin-grace": ("problem", "Phone sign-in changes soon",
+                     f"The sign-in from your phone keeps working for a few days only, until a safer way "
+                     f"is set up on {_brand.product()}'s computer.",
+                     f"Someone at {_brand.product()}'s computer needs to do one of two short steps before "
+                     f"the day this names. If someone set {_brand.product()} up for you, show them this. "
+                     "Tap Got it once you have.", True),
     "preferences": ("warn", "Your rules changed",
                     f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
                     f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "
@@ -1155,13 +1165,50 @@ def src_netpolicy(ctx: Ctx, system: str | None = None, state=None) -> list[Condi
         "docs/SECURITY.md).")]
 
 
+# ── the web chat's Tailscale sign-in ───────────────────────────────
+
+def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
+    """The running web chat's Tailscale sign-in (tailnet_source.posture,
+    which the chat publishes while it serves): a warning while it runs over
+    loopback TCP, the weaker mode, or is off for this Tailscale, each with
+    its fix; nothing when tailscale serve reaches the chat on its Unix
+    socket, or no web chat runs here."""
+    if posture is None:
+        mod = sys.modules.get("botcore.chat.tailnet_source")
+        posture = mod.current_posture(owner=ctx.store) if mod is not None else None
+    if not posture or posture[0] not in ("warn", "problem"):
+        return []
+    level, detail, fix = posture
+    if level == "problem":
+        return [Condition(
+            "signin", "problem", "Phone sign-in changes soon",
+            f"The sign-in from your phone keeps working only until the day the steps name; then each "
+            f"new browser asks for the sign-in code.",
+            f"Someone at {_brand.product()}'s computer needs to do one of two short steps before then. "
+            + ASK, "signin", f"{detail}. Steps: {fix} (botcore/botcore/chat/tailnet_source.py, "
+            "docs/SECURITY.md, Web chat).", push=True)]
+    if "pairing token only" in detail or "every browser pairs" in detail:
+        title = "Phones sign in with the code only"
+        line = (f"{_brand.product()} does not take the sign-in from your phone on this computer now, "
+                "so each new browser enters the sign-in code once.")
+    else:
+        title = "Phone sign-in uses the weaker way"
+        line = (f"{_brand.product()} takes the sign-in from your phone through a way that is safe "
+                "only while this computer stays as it is now; a safer way is one short step.")
+    return [Condition(
+        "signin", "warn", title, line,
+        f"Someone at {_brand.product()}'s computer can switch to the safer way. " + ASK, "signin",
+        f"{detail}." + (f" Steps: {fix}" if fix else "") +
+        " (botcore/botcore/chat/tailnet_source.py, docs/SECURITY.md, Web chat).")]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("resident-packages", src_resident_packages),
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
-    ("pdf", src_pdf), ("netpolicy", src_netpolicy),
+    ("pdf", src_pdf), ("netpolicy", src_netpolicy), ("signin", src_signin),
 ]
 
 
