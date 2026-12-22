@@ -142,6 +142,7 @@ def test_every_answer_is_same_origin_only(fe):
 
 
 def test_the_header_is_ignored_from_a_peer_that_is_not_tailscaled(tmp_path, monkeypatch):
+    monkeypatch.setattr(wf, "DARWIN", False)       # the uid check; a Mac's is below
     f = make(tmp_path, tailscaled=False)
     if not wf.PROC_NET[0].exists():
         # no /proc (macOS): stand in for the socket table
@@ -235,49 +236,60 @@ def test_tailscaled_uid_is_kept_and_looked_up_again_on_request(monkeypatch):
     assert wf.tailscaled_uid(refresh=True) == 0 and len(calls) == 2   # rate-limited
 
 
+STANDALONE_BIN = ("/Library/SystemExtensions/0F0F0F0F-0000-4000-8000-000000000000/"
+                  "io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/"
+                  "io.tailscale.ipn.macsys.network-extension")
+
+
 @pytest.fixture
 def mac(tmp_path, monkeypatch):
-    """A frontend as on a Mac (mac_peer): no /proc, the client socket's uid
-    from `sock["uid"]` in place of the kernel's list, and a Tailscale
-    daemon running as root until a test says otherwise."""
+    """A frontend as on a Mac (mac_peer): no /proc; the client socket in
+    place of the kernel's list is `now["sock"]`, and the process table is
+    `procs` ({pid: (euid, path)}), with the standalone app's extension
+    running as root (pid 495) until a test says otherwise."""
+    mp = wf.mac_peer
     monkeypatch.setattr(wf, "DARWIN", True)
+    monkeypatch.setattr(mp, "DARWIN", True)
     monkeypatch.setattr(wf, "PROC_NET", (tmp_path / "no" / "tcp", tmp_path / "no" / "tcp6"))
-    monkeypatch.setitem(wf._ts_cache, "uid", None)
-    monkeypatch.setitem(wf._ts_cache, "at", 0.0)
-    monkeypatch.setattr(wf, "TAILSCALED_RECHECK_S", 0.0)
-    sock = {"uid": 0, "daemon": 0}
-    monkeypatch.setattr(wf.mac_peer, "peer_uid", lambda peer, local: sock["uid"])
-    monkeypatch.setattr(wf.mac_peer, "tailscaled_uid", lambda: sock["daemon"])
+    procs = {495: (0, STANDALONE_BIN), 32550: (497, "/usr/bin/python3"),
+             77: (0, "/usr/sbin/cupsd"), os.getpid(): (os.geteuid(), "/usr/bin/python3")}
+    now = {"sock": mp.Sock(True, b"", 0, b"", 0, mp.TCPS_ESTABLISHED, 0, 495, 0)}
+    monkeypatch.setattr(mp, "client_socket", lambda peer, local, socks=None: now["sock"])
+    monkeypatch.setattr(mp, "proc_uid", lambda pid: procs.get(pid, (None, ""))[0])
+    monkeypatch.setattr(mp, "pid_path", lambda pid: procs.get(pid, (None, ""))[1])
+    monkeypatch.setattr(mp, "signed_by_tailscale", lambda path: True)
+    monkeypatch.setattr(mp, "warm", lambda: None)
     f = make(tmp_path, tailscaled=False)
     f.start()
-    yield f, sock
+    yield f, now, procs
     f.stop()
 
 
-def test_on_a_mac_the_header_counts_only_on_a_root_tailscale_daemons_connection(mac, monkeypatch):
-    """The owner's own processes, another account's, a connection gone
-    before the lookup and a Mac whose Tailscale does not run as root (the
-    App Store app) are refused, each with the hint to pair; the cookie
-    still signs in."""
-    f, sock = mac
-    assert owner(f, "GET", "/api/me")[0] == 200                  # tailscale serve's connection
-    for uid in (os.geteuid(), os.geteuid() + 1, 497):
-        sock["uid"] = uid
+def _client(uid, pid, epid=0):
+    return wf.mac_peer.Sock(True, b"", 0, b"", 0, wf.mac_peer.TCPS_ESTABLISHED, uid, pid, epid)
+
+
+def test_on_a_mac_the_header_counts_only_on_tailscales_root_daemons_connection(mac, monkeypatch):
+    """tailscale serve's connection is the owner's. A socket root made for
+    a user's process (a launchd socket the user's job writes on), another
+    root process's, the owner's own processes', a delegate's, a socket
+    whose daemon stopped and a connection gone before the lookup are
+    refused, each with the hint to pair; the cookie still signs in."""
+    f, now, procs = mac
+    assert owner(f, "GET", "/api/me")[0] == 200
+    for client in (_client(0, 32550), _client(0, 77), _client(os.geteuid(), os.getpid()),
+                   _client(497, 495), _client(0, 495, epid=32550), None):
+        now["sock"] = client
         status, _h, body = owner(f, "GET", "/api/me")
-        assert status == 401 and json.loads(body)["hint"] == wf.MAC_HINT, uid
-    sock["uid"] = 0
+        assert status == 401 and json.loads(body)["hint"] == wf.MAC_HINT, client
+    now["sock"] = _client(0, 495)
+    del procs[495]
+    assert owner(f, "GET", "/api/me")[0] == 401
+    procs[495] = (0, STANDALONE_BIN)
+    assert owner(f, "GET", "/api/me")[0] == 200
     monkeypatch.setattr(wf.mac_peer, "connection_up", lambda conn: False)
     status, _h, body = owner(f, "GET", "/api/me")
     assert status == 401 and json.loads(body)["hint"] == wf.MAC_HINT
-
-
-def test_on_a_mac_without_tailscale_as_root_the_header_is_refused(mac):
-    f, sock = mac
-    sock["daemon"] = None
-    for uid in (0, os.geteuid()):
-        sock["uid"] = uid
-        status, _h, body = owner(f, "GET", "/api/me")
-        assert status == 401 and json.loads(body)["hint"] == wf.MAC_HINT
     assert call(f, "GET", "/api/me", headers={"Cookie": f"ea_web={f.pair_token()}"})[0] == 200
     status, _h, body = call(f, "GET", "/api/me", headers={"Tailscale-User-Login": "x@example.test"})
     assert status == 401 and json.loads(body) == {"error": "not the owner"}
@@ -285,27 +297,27 @@ def test_on_a_mac_without_tailscale_as_root_the_header_is_refused(mac):
 
 def test_on_a_mac_a_request_whose_connection_resets_before_the_lookup_is_refused(mac, monkeypatch):
     """The race (mac_peer): a client sends the owner's login, then resets
-    its connection, which frees the address pair; a root socket that takes
-    the pair before the lookup would answer it. Here the lookup waits for
-    the reset and then answers root's uid: the check that the connection
-    is still up refuses the request, and nothing is posted. The same
-    request on a connection that stays up is the owner's."""
+    its connection, which frees the address pair; a socket that takes the
+    pair before the lookup would answer for it. Here the lookup waits for
+    the reset and then answers Tailscale's own socket: the check that the
+    connection is still up refuses the request, and nothing is posted.
+    The same request on a connection that stays up is the owner's."""
     from test_web_frontend import catcher
-    f, sock = mac
+    f, now, _procs = mac
     got, ev = catcher(f)
     in_lookup, reset, decided = threading.Event(), threading.Event(), []
 
-    def lookup(peer, local):
+    def lookup(peer, local, socks=None):
         in_lookup.set()
         reset.wait(5)
         time.sleep(0.2)                       # the reset has reached this end
-        return 0
+        return _client(0, 495)
     real_up = wf.mac_peer.connection_up
 
     def up(conn):
         decided.append(real_up(conn))
         return decided[-1]
-    monkeypatch.setattr(wf.mac_peer, "peer_uid", lookup)
+    monkeypatch.setattr(wf.mac_peer, "client_socket", lookup)
     monkeypatch.setattr(wf.mac_peer, "connection_up", up)
     body = json.dumps({"text": "a forged post"}).encode()
     head = _post_head(f, "/api/channels/main/messages",
@@ -323,9 +335,8 @@ def test_on_a_mac_a_request_whose_connection_resets_before_the_lookup_is_refused
     assert decided == [False]
     assert not ev.wait(0.5) and not got
     # the same request on a connection that stays up
-    reset.set()
-    status, answer = raw(f, _post_head(f, "/api/channels/main/messages",
-                                       f"Content-Length: {len(body)}\n"), body)
+    status, _answer = raw(f, _post_head(f, "/api/channels/main/messages",
+                                        f"Content-Length: {len(body)}\n"), body)
     assert status == 200 and decided[-1] is True and ev.wait(5)
 
 

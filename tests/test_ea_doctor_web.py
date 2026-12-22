@@ -419,9 +419,14 @@ def test_on_a_mac_the_sign_in_row_says_whether_a_browser_must_pair(monkeypatch):
     assert doctor._mac_tailscale_note() == ""
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(doctor, "_mac_peer", lambda: mp)
-    for daemons, want in (([D(495, 0, mp.STANDALONE)], "signs in without pairing"),
-                          ([D(381, 0, mp.OPEN_SOURCE)], "signs in without pairing"),
-                          ([D(700, 501, "IPNExtension")],
+    standalone = ("/Library/SystemExtensions/0F0F0F0F-0000-4000-8000-000000000000/"
+                  "io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/"
+                  "io.tailscale.ipn.macsys.network-extension")
+    brew = "/opt/homebrew/Cellar/tailscale/1.106.4/bin/tailscaled"
+    for daemons, want in (([D(495, 0, standalone)], "signs in without pairing"),
+                          ([D(381, 0, brew)], "tailscaled 1.106.4 (root): a browser on your "
+                                              "tailnet signs in without pairing"),
+                          ([D(700, 501, "/Applications/Tailscale.app/IPNExtension")],
                            "the App Store app (as a user): Tailscale does not run as root"),
                           ([], "pair each browser with the token")):
         monkeypatch.setattr(mp, "tailscale_daemons", lambda d=daemons: d)

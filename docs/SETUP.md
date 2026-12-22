@@ -721,7 +721,10 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    services start tailscale`. The App Store app runs as you, so with it
    every browser, your laptop's too, pairs by token once (step 4), and the
    401 a tailnet device gets before that says so. The doctor's `web chat:
-   sign-in` row names the Tailscale this Mac runs.
+   sign-in` row names the Tailscale this Mac runs. Use only this HTTPS
+   proxy form of `tailscale serve`: a raw TCP forward (`--tcp`) to the
+   chat's port would let any device on the tailnet send the sign-in
+   header.
 3. **Start the bot.** On a new install the hardening step starts it. On
    a running install, `sudo systemctl restart ea-chat-bot` makes it read
    the new settings. Then open the `public_url` on your phone and add it

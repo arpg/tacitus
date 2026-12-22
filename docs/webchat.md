@@ -131,13 +131,17 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    reaches it. So the header counts only when the client end of the TCP
    connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, belongs
    to tailscaled's uid (`peer_uid`, `tailscaled_uid`). On macOS the
-   client socket's uid comes from the kernel's socket list
-   (`net.inet.tcp.pcblist_n`, `mac_peer.peer_uid`) and must be root's
-   while a Tailscale daemon runs as root (the standalone app, or
-   tailscaled started with sudo; `mac_peer.tailscaled_uid`), and the
-   connection must still be up after the lookup
-   (`mac_peer.connection_up`). With the App Store app, on other systems
-   and with `"trust_tailscale_header": false`, this path is off. Or:
+   client socket comes from the kernel's socket list
+   (`net.inet.tcp.pcblist_n`, `mac_peer.client_socket`): root must have
+   made it, and the process that last used it must be, at that moment,
+   Tailscale's daemon running as root from its installed path (the
+   standalone app, its signature checked, or tailscaled started with
+   sudo; `mac_peer.opened_by_tailscale`), and the connection must still
+   be up after the lookup (`mac_peer.connection_up`). With the App Store
+   app, on other systems and with `"trust_tailscale_header": false`,
+   this path is off. Only the HTTP(S) proxy form of `tailscale serve`
+   fronts the chat: a raw TCP forward (`--tcp`) would pass any tailnet
+   peer's header through on tailscaled's own connection. Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
    `{"token": "..."}` matching `pair_token_file` sets the cookie
    (HttpOnly, SameSite=Strict, Secure when `public_url` is https). A

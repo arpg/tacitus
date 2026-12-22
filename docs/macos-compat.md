@@ -135,9 +135,11 @@ show "Bolt app is running" but no "RAW message event" lines appear.
 The web chat takes the `Tailscale-User-Login` header only when the
 connection's client end belongs to Tailscale's own daemon. Linux reads
 `/proc/net/tcp`; a Mac has no `/proc`, so the bot reads the kernel's TCP
-socket list (`net.inet.tcp.pcblist_n`) for the uid that made the client
-socket (`botcore/botcore/chat/mac_peer.py`). Which Tailscale you run
-decides:
+socket list (`net.inet.tcp.pcblist_n`) for the client socket's record:
+root must have made it, and the process that last used it must be
+Tailscale's daemon running as root from where it is installed
+(`botcore/botcore/chat/mac_peer.py`; docs/SECURITY.md "Web chat" has the
+whole rule). Which Tailscale you run decides:
 
 - **The standalone app** (from tailscale.com): its network extension
   `io.tailscale.ipn.macsys.network-extension` runs as root. A browser on
@@ -152,8 +154,11 @@ decides:
   browser once with `~/.ea-private/webchat-pair.token` (SETUP.md "Web
   chat", step 4); the `ea_web` cookie keeps it signed in.
 
-The doctor's `web chat: sign-in` row names the Tailscale it finds. The
-`tailscale serve` line is the same for all three. A Unix socket target
+The doctor's `web chat: sign-in` row names the Tailscale it finds and its
+version. The `tailscale serve` line is the same for all three, and only
+its HTTP(S) proxy form is supported: a raw TCP forward (`tailscale serve
+--tcp`) to the chat's port would let any tailnet peer send the sign-in
+header. A Unix socket target
 (`tailscale serve unix:<path>`) is no way round this: the standalone
 app's extension runs in Apple's app sandbox, which refuses it a connect
 to a socket outside its own containers.

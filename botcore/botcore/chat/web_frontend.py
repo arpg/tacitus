@@ -881,7 +881,7 @@ def _write_private(path: Path, data: bytes) -> None:
 # who is on the other end of a loopback connection (Linux; macOS in mac_peer)
 
 PROC_NET = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))
-# A Mac: the client socket's uid and tailscaled's come from mac_peer.
+# A Mac: the client socket and Tailscale's daemon come from mac_peer.
 DARWIN = mac_peer.DARWIN
 # The 401 body's hint when the owner's Tailscale login arrives on a host
 # that is neither Linux nor macOS, where the header can never be trusted.
@@ -960,10 +960,8 @@ def peer_uid(peer: tuple, local: tuple) -> int | None:
 def _lookup_tailscaled_uid() -> int | None:
     """tailscaled's uid: the effective uid of the `tailscaled` processes in
     /proc, else the owner of its control socket. When the processes run as
-    several users, the socket's owner decides among them. On a Mac, 0
-    while a Tailscale daemon runs as root, else None (mac_peer)."""
-    if DARWIN:
-        return mac_peer.tailscaled_uid()
+    several users, the socket's owner decides among them. A Mac does not
+    use it: its check names the daemon's process (mac_peer)."""
     procs: set[int] = set()
     try:
         entries = [e for e in os.listdir("/proc") if e.isdigit()]
@@ -3996,6 +3994,11 @@ class WebFrontend(ChatFrontend):
             self._tail = threading.Thread(target=self._tail_events, name="webchat-tail",
                                           daemon=True)
             self._tail.start()
+            if DARWIN and self.tailscale_login and self.trust_tailscale_header:
+                # The standalone app's code signature takes seconds to check;
+                # check it now, not on the first request (mac_peer.warm).
+                threading.Thread(target=mac_peer.warm, name="webchat-mac-peer",
+                                 daemon=True).start()
             if web_push.AVAILABLE:
                 self.push.prune()
                 self.push.start()
@@ -4586,9 +4589,12 @@ class WebFrontend(ChatFrontend):
 
     def peer_is_tailscaled(self, peer: tuple, local: tuple) -> bool:
         """True when the client end of this connection belongs to
-        tailscaled's uid (Linux; on a Mac, root's while a Tailscale daemon
-        runs as root): only then is the identity header the proxy's. A
-        mismatch looks tailscaled up again (rate-limited)."""
+        tailscaled's uid: only then is the identity header the proxy's. A
+        mismatch looks tailscaled up again (rate-limited). On a Mac the
+        socket must also have been last used by Tailscale's daemon running
+        as root, checked at each request (mac_peer.opened_by_tailscale)."""
+        if DARWIN:
+            return mac_peer.opened_by_tailscale(peer, local)
         uid = peer_uid(peer, local)
         if uid is None:
             return False

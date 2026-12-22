@@ -3,43 +3,50 @@
 The web chat takes the Tailscale login header only on a connection that
 Tailscale's own daemon opened (web_frontend, docs/SECURITY.md "Web
 chat"). On Linux the client socket's uid comes from /proc/net/tcp. A Mac
-has no /proc. Its kernel lists every TCP socket, with the uid of the
-process that created it, in the sysctl `net.inet.tcp.pcblist_n`, which
-any user may read (netstat reads it). This module reads that list and the
-process list through ctypes, with the standard library only.
+has no /proc. Its kernel lists every TCP socket in the sysctl
+`net.inet.tcp.pcblist_n`, which any user may read (netstat reads it):
+the addresses, the state, the uid that made the socket and the process
+that last used it. This module reads that list and the process table
+through ctypes, with the standard library only.
 
 The list's records are xnu's private structs (bsd/netinet/in_pcblist.c,
-get_pcblist_n): per socket an xinpcb_n, an xsocket_n, two xsockbuf_n, an
-xsockstat_n and an xtcpcb_n, each starting with its length and its kind,
-padded to 8 bytes, under `#pragma pack(4)`. The offsets below are those
-structs', the same on arm64 and x86_64. A record of another length or
-kind, or a list that does not parse, gives no answer: the header is then
-not taken, and pairing by token still signs a browser in.
+get_pcblist_n): a head, per socket an xinpcb_n, an xsocket_n, two
+xsockbuf_n, an xsockstat_n and an xtcpcb_n, each starting with its
+length and its kind, padded to 8 bytes, under `#pragma pack(4)`, and a
+tail that repeats the head's counts. The offsets below are those
+structs', the same on arm64 and x86_64 (checked on a Mac by compiling
+against them; tests/test_mac_peer.py reads the kernel's own list there).
+A record of another length or kind, a tail that does not match the head,
+or a list that does not parse gives no answer: the header is then not
+taken, and pairing by token still signs a browser in.
 
-A user-space network stack's flow (Skywalk) is in the list too, built
-from the stack's own report: its xsocket_n carries no uid (0, root's) and
-no kernel handle. Such a record never counts, and one that names the
-connection makes the answer None.
+opened_by_tailscale() is the check. Every part must hold:
 
-The uid is the socket creator's, fixed when the socket is made. A client
-that resets its connection after sending its request frees the address
-pair, and a socket made after that could take the same pair before the
+- the client end of the address pair is exactly one established kernel
+  socket. A user-space network stack's flow (Skywalk) is listed too,
+  built from the stack's own report, with no uid (0, root's) and no
+  kernel handle: one that names the pair makes the answer no;
+- root made it (so_uid 0);
+- the process that last used it (so_last_pid) is, when the check runs, a
+  root process running Tailscale's daemon from its installed path: the
+  standalone app's network extension, whose bundle must also carry
+  Tailscale's code signature, or `tailscaled`. The uid alone is not
+  enough: launchd and other root services make sockets for a user's
+  processes, and those carry uid 0; the process that then writes on such
+  a socket is the user's, and so_last_pid names it;
+- the socket is no other process's delegate (so_e_pid is 0 or that pid).
+
+A client that resets its connection after its request frees the address
+pair, and a socket made after that could take the pair before the
 lookup. So the caller looks up, then checks that its own connection is
 still up (connection_up): while it is, no other socket can hold the pair.
 
-Tailscale on a Mac comes three ways (docs/macos-compat.md D):
-
-- the standalone app: its network extension
-  `io.tailscale.ipn.macsys.network-extension` runs as root;
-- the open-source `tailscaled` (Homebrew's formula, started with sudo),
-  as root;
-- the App Store app: its extension runs as the signed-in user, so its
-  sockets carry the uid every process of that user has. No check can
-  tell it from such a process, and the header is not taken.
-
-tailscaled_uid() is 0 while a Tailscale daemon runs as root, and None
-otherwise. A root process holds every credential of the owner already
-(it can read the pairing token), so taking a root socket's header gives
+Tailscale on a Mac comes three ways (docs/macos-compat.md D): the
+standalone app (its extension runs as root) and `tailscaled` started
+with sudo pass; the App Store app's extension runs as the signed-in
+user, so its sockets carry the uid every process of that user has, and
+it never passes. A root process holds every credential of the owner
+already (it can read the pairing token), so a root daemon's socket gives
 nothing away.
 """
 
@@ -47,9 +54,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import socket
 import struct
+import subprocess
 import sys
+import threading
 from typing import NamedTuple
 
 log = logging.getLogger("chat.web")
@@ -61,7 +71,8 @@ PCBLIST = b"net.inet.tcp.pcblist_n"
 XSO_SOCKET, XSO_RCVBUF, XSO_SNDBUF, XSO_STATS, XSO_INPCB, XSO_TCPCB = (
     0x001, 0x002, 0x004, 0x008, 0x010, 0x020)
 _ALL_TCP = XSO_SOCKET | XSO_RCVBUF | XSO_SNDBUF | XSO_STATS | XSO_INPCB | XSO_TCPCB
-# sizeof(struct xinpgen), the list's head and tail.
+# sizeof(struct xinpgen), the list's head and tail: xig_len, xig_count,
+# xig_gen (the PCB generation, 8 bytes at 8).
 XIG_LEN = 24
 # The lengths this code knows; another one is a layout it does not.
 XINPCB_LEN, XSOCKET_LEN, XTCPCB_LEN = 104, 104, 204
@@ -70,32 +81,50 @@ XINPCB_LEN, XSOCKET_LEN, XTCPCB_LEN = 104, 104, 204
 # address is the last 4 of its in_addr_4in6).
 _INP_INPP, _INP_FPORT, _INP_GENCNT, _INP_VFLAG, _INP_FADDR, _INP_LADDR = 8, 16, 28, 44, 48, 64
 _INP_IPV4 = 0x1
-# struct xsocket_n: xso_so, so_pcb, so_uid.
-_SO_SO, _SO_PCB, _SO_UID = 8, 28, 64
+# struct xsocket_n: xso_so, so_pcb, so_uid, so_last_pid, so_e_pid.
+_SO_SO, _SO_PCB, _SO_UID, _SO_LAST_PID, _SO_E_PID = 8, 28, 64, 68, 72
 # struct xtcpcb_n: t_state.
 _TCP_STATE = 36
-TCPS_CLOSED, TCPS_LISTEN, TCPS_TIME_WAIT = 0, 1, 10
+TCPS_ESTABLISHED = 4
 _V4MAPPED = b"\x00" * 10 + b"\xff\xff"
 
-# The process list: sysctl {CTL_KERN, KERN_PROC, KERN_PROC_ALL}, an array
-# of struct kinfo_proc (<sys/sysctl.h>): p_pid, p_comm (the executable's
-# name, cut to 16 bytes) and the effective uid (kp_eproc.e_ucred.cr_uid).
-_KERN_PROC_ALL = (1, 14, 0)
+# The process table: sysctl {CTL_KERN, KERN_PROC, KERN_PROC_ALL} (or
+# KERN_PROC_PID and a pid), struct kinfo_proc (<sys/sysctl.h>): p_pid,
+# p_comm (the executable's name, cut to 16 bytes) and the effective uid
+# (kp_eproc.e_ucred.cr_uid).
+_KERN_PROC, _KERN_PROC_ALL, _KERN_PROC_PID = (1, 14), 0, 1
 KINFO_LEN = 648
 _KP_PID, _KP_COMM, _KP_UID = 40, 243, 420
-# Tailscale's daemons by executable name (module docstring).
+# Tailscale's daemons by installed path. The standalone app's extension
+# lives where macOS puts system extensions; tailscaled where Homebrew's
+# formula or Tailscale's own install puts it (proc_pidpath gives the
+# path with its links resolved). The App Store app is named for the
+# doctor's words only: it never passes.
 STANDALONE = "io.tailscale.ipn.macsys.network-extension"
 OPEN_SOURCE = "tailscaled"
+STANDALONE_PATH = re.compile(
+    r"/Library/SystemExtensions/[0-9A-Fa-f-]{36}/io\.tailscale\.ipn\.macsys\.network-extension"
+    r"\.systemextension/Contents/MacOS/io\.tailscale\.ipn\.macsys\.network-extension")
+OPEN_SOURCE_PATH = re.compile(
+    r"(?:/opt/homebrew|/usr/local)/Cellar/tailscale/[0-9A-Za-z._-]+/bin/tailscaled"
+    r"|/usr/local/bin/tailscaled|/opt/homebrew/bin/tailscaled")
 APP_STORE = ("IPNExtension", "io.tailscale.ipn.macos.network-extension")
-ROOT_DAEMONS = (STANDALONE, OPEN_SOURCE)
+# The standalone app's signature: Apple's chain to Tailscale's developer
+# team (the team id every Tailscale macOS build is signed with).
+TAILSCALE_TEAM = "W5364U7YZB"
+_REQUIREMENT = f'anchor apple generic and certificate leaf[subject.OU] = "{TAILSCALE_TEAM}"'
+CODESIGN = "/usr/bin/codesign"
 
 _libc = None
 _layout_logged: list[str] = []
+_sig_lock = threading.Lock()
+_sig_cache: dict[tuple, bool] = {}
 
 
 class Sock(NamedTuple):
     """One TCP socket of the list: `kernel` is False for a user-space
-    stack's flow."""
+    stack's flow; `pid` is the process that last used it, `epid` the one
+    it is a delegate for (0 when none)."""
     kernel: bool
     laddr: bytes
     lport: int
@@ -103,12 +132,14 @@ class Sock(NamedTuple):
     fport: int
     state: int
     uid: int
+    pid: int
+    epid: int
 
 
 class Daemon(NamedTuple):
     pid: int
     uid: int
-    name: str
+    path: str
 
 
 def _lib():
@@ -136,6 +167,11 @@ def _layout(why: str) -> None:
                     "sign-in header is not taken, and pairing by token still works", why)
 
 
+class Changed(ValueError):
+    """The list changed while the kernel wrote it (the tail's counts are
+    not the head's): read it again."""
+
+
 def ip_key(ip: str) -> bytes | None:
     """An address as packed bytes: 4 for IPv4 and an IPv4-mapped IPv6
     address, 16 for other IPv6; None when it is not an address."""
@@ -155,10 +191,12 @@ def _addr(raw: bytes, v4: bool) -> bytes:
 
 
 def parse_pcblist(buf: bytes) -> list[Sock]:
-    """The sockets of a `net.inet.tcp.pcblist_n` answer. ValueError when
-    it is not one in the layout this code knows."""
+    """The sockets of a `net.inet.tcp.pcblist_n` answer. Changed when the
+    tail's count or generation is not the head's; ValueError when it is
+    not a list in the layout this code knows."""
     if len(buf) < XIG_LEN or struct.unpack_from("=I", buf, 0)[0] != XIG_LEN:
         raise ValueError("no list head")
+    head = struct.unpack_from("=IQ", buf, 4)
     out: list[Sock] = []
     off, seen, at = XIG_LEN, 0, {}
     while True:
@@ -166,6 +204,11 @@ def parse_pcblist(buf: bytes) -> list[Sock]:
             raise ValueError("no list tail")
         size, kind = struct.unpack_from("=II", buf, off)
         if size <= XIG_LEN:
+            # The tail: a whole xinpgen that ends the answer.
+            if size != XIG_LEN or off + XIG_LEN != len(buf):
+                raise ValueError("a short record before the end")
+            if struct.unpack_from("=IQ", buf, off + 4) != head:
+                raise Changed("the list changed while it was read")
             break
         if off + size > len(buf):
             raise ValueError("a record runs past the end")
@@ -192,11 +235,12 @@ def _sock(buf: bytes, inp: int, so: int, tcp: int) -> Sock:
                struct.unpack_from("=Q", buf, inp + _INP_GENCNT)[0],
                struct.unpack_from("=Q", buf, so + _SO_SO)[0],
                struct.unpack_from("=Q", buf, so + _SO_PCB)[0])
+    uid, pid, epid = struct.unpack_from("=Iii", buf, so + _SO_UID)
     return Sock(kernel=all(handles),
                 laddr=_addr(bytes(buf[inp + _INP_LADDR:inp + _INP_LADDR + 16]), v4), lport=lport,
                 faddr=_addr(bytes(buf[inp + _INP_FADDR:inp + _INP_FADDR + 16]), v4), fport=fport,
                 state=struct.unpack_from("=i", buf, tcp + _TCP_STATE)[0],
-                uid=struct.unpack_from("=I", buf, so + _SO_UID)[0])
+                uid=uid, pid=pid, epid=epid)
 
 
 def socket_table() -> bytes | None:
@@ -220,39 +264,51 @@ def socket_table() -> bytes | None:
     return None
 
 
-def peer_uid(peer: tuple, local: tuple, table: bytes | None = None) -> int | None:
-    """The uid that made the client socket of a TCP connection: the
-    kernel socket whose local end is `peer` and whose remote end is
-    `local` (this server's end). None when no live kernel socket
-    matches, when the matches disagree, when a user-space flow names the
-    pair, or when the list does not parse. `table` stands in for the
-    kernel's list (tests)."""
-    try:
-        pkey, pport = ip_key(str(peer[0])), int(peer[1])
-        lkey, lport = ip_key(str(local[0])), int(local[1])
-    except (IndexError, TypeError, ValueError):
-        return None
-    if pkey is None or lkey is None:
-        return None
-    if table is None:
+def sockets() -> list[Sock] | None:
+    """The kernel's TCP sockets, read again (up to three times) while the
+    list changes under the read; None when it cannot be read or parsed."""
+    for _ in range(3):
         table = socket_table()
         if table is None:
             return None
-    try:
-        socks = parse_pcblist(table)
-    except (ValueError, struct.error) as e:
-        _layout(str(e))
-        return None
-    uids: set[int] = set()
-    for s in socks:
-        if (s.laddr, s.lport, s.faddr, s.fport) != (pkey, pport, lkey, lport):
+        try:
+            return parse_pcblist(table)
+        except Changed:
             continue
-        if not s.kernel:
+        except (ValueError, struct.error) as e:
+            _layout(str(e))
             return None
-        if s.state in (TCPS_CLOSED, TCPS_LISTEN, TCPS_TIME_WAIT):
-            continue
-        uids.add(s.uid)
-    return uids.pop() if len(uids) == 1 else None
+    return None
+
+
+def client_socket(peer: tuple, local: tuple, socks: list[Sock] | None = None) -> Sock | None:
+    """The client socket of a TCP connection: the one established kernel
+    socket whose local end is `peer` and whose remote end is `local`
+    (this server's end). None when there is none or more than one, when
+    a user-space flow names the pair, or when the list cannot be read.
+    `socks` stands in for the kernel's list (tests)."""
+    try:
+        key = (ip_key(str(peer[0])), int(peer[1]), ip_key(str(local[0])), int(local[1]))
+    except (IndexError, TypeError, ValueError):
+        return None
+    if key[0] is None or key[2] is None:
+        return None
+    if socks is None:
+        socks = sockets()
+        if socks is None:
+            return None
+    matches = [s for s in socks if (s.laddr, s.lport, s.faddr, s.fport) == key]
+    if any(not s.kernel for s in matches):
+        return None
+    live = [s for s in matches if s.state == TCPS_ESTABLISHED]
+    return live[0] if len(live) == 1 else None
+
+
+def peer_uid(peer: tuple, local: tuple, socks: list[Sock] | None = None) -> int | None:
+    """The uid that made the client socket of a TCP connection
+    (client_socket), or None."""
+    s = client_socket(peer, local, socks)
+    return s.uid if s is not None else None
 
 
 def connection_up(conn: socket.socket) -> bool:
@@ -267,6 +323,8 @@ def connection_up(conn: socket.socket) -> bool:
     return True
 
 
+# the process table
+
 def parse_kinfo(buf: bytes) -> list[tuple[int, int, str]]:
     """(pid, effective uid, p_comm) per struct kinfo_proc in `buf`."""
     out = []
@@ -279,33 +337,142 @@ def parse_kinfo(buf: bytes) -> list[tuple[int, int, str]]:
     return out
 
 
-def _proc_list() -> bytes | None:
+def _kern_proc(which: int, arg: int | None) -> bytes | None:
     import ctypes
     lib = _lib()
-    mib = (ctypes.c_int * 3)(*_KERN_PROC_ALL)
+    names = [*_KERN_PROC, which] + ([arg] if arg is not None else [])
+    mib = (ctypes.c_int * len(names))(*names)
     for _ in range(4):
         size = ctypes.c_size_t(0)
-        if lib.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
+        if lib.sysctl(mib, len(names), None, ctypes.byref(size), None, 0) != 0:
             return None
         cap = size.value + 32 * KINFO_LEN
         buf = ctypes.create_string_buffer(cap)
         size = ctypes.c_size_t(cap)
-        if lib.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) == 0:
+        if lib.sysctl(mib, len(names), buf, ctypes.byref(size), None, 0) == 0:
             return buf.raw[:size.value]
         if ctypes.get_errno() != 12:
             return None
     return None
 
 
-def _pid_name(pid: int) -> str:
-    """The executable's file name of a process (proc_pidpath, which any
-    user may call), "" when it is gone."""
+def _proc_list() -> bytes | None:
+    return _kern_proc(_KERN_PROC_ALL, None)
+
+
+def proc_uid(pid: int) -> int | None:
+    """The effective uid of a running process (KERN_PROC_PID, which any
+    user may read), None when it is gone."""
+    buf = _kern_proc(_KERN_PROC_PID, pid)
+    if not buf or len(buf) < KINFO_LEN:
+        return None
+    got = parse_kinfo(buf[:KINFO_LEN])
+    return got[0][1] if got and got[0][0] == pid else None
+
+
+def pid_path(pid: int) -> str:
+    """The executable's path of a process (proc_pidpath, which any user
+    may call), "" when it is gone."""
     import ctypes
     path = ctypes.create_string_buffer(4096)
     if _lib().proc_pidpath(pid, path, 4096) <= 0:
         return ""
-    return os.path.basename(path.value.decode("utf-8", "replace"))
+    return path.value.decode("utf-8", "replace")
 
+
+def _bundle(path: str) -> str:
+    return path.split("/Contents/MacOS/", 1)[0]
+
+
+def signed_by_tailscale(path: str) -> bool:
+    """True when the bundle of `path` carries Tailscale's code signature
+    (codesign against _REQUIREMENT). The check hashes the whole binary
+    and takes seconds, so the answer is kept per file, by its inode, size
+    and time: a new build is checked again. One check runs at a time; a
+    request that needs it meanwhile waits for its answer."""
+    bundle = _bundle(path)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    key = (bundle, st.st_ino, st.st_size, st.st_mtime_ns)
+    with _sig_lock:
+        if key not in _sig_cache:
+            try:
+                r = subprocess.run([CODESIGN, "--verify", f"-R={_REQUIREMENT}", bundle],
+                                   capture_output=True, timeout=30, check=False)
+            except (OSError, subprocess.SubprocessError):
+                return False
+            _sig_cache[key] = r.returncode == 0
+        return _sig_cache[key]
+
+
+def warm() -> None:
+    """Check the signature of each running standalone app now, so the
+    first request does not wait for it (web_frontend starts this)."""
+    for d in tailscale_daemons():
+        if d.uid == 0 and daemon_kind(d.path) == STANDALONE:
+            signed_by_tailscale(d.path)
+
+
+def daemon_version(path: str) -> str:
+    """The version of the daemon installed at `path`: the standalone
+    app's from its bundle's Info.plist, Homebrew's tailscaled's from its
+    Cellar directory; "" when it cannot be read."""
+    kind = daemon_kind(path)
+    if kind == STANDALONE:
+        import plistlib
+        try:
+            with open(_bundle(path) + "/Contents/Info.plist", "rb") as f:
+                got = plistlib.load(f).get("CFBundleShortVersionString")
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            return ""
+        return got if isinstance(got, str) else ""
+    m = re.fullmatch(r"(?:/opt/homebrew|/usr/local)/Cellar/tailscale/([0-9][0-9A-Za-z._-]*)/bin/"
+                     r"tailscaled", path) if kind == OPEN_SOURCE else None
+    return m.group(1) if m else ""
+
+
+def daemon_kind(path: str) -> str:
+    """STANDALONE or OPEN_SOURCE when `path` is where that daemon is
+    installed; "" otherwise."""
+    if STANDALONE_PATH.fullmatch(path):
+        return STANDALONE
+    if OPEN_SOURCE_PATH.fullmatch(path):
+        return OPEN_SOURCE
+    return ""
+
+
+def is_root_daemon(pid: int) -> bool:
+    """True when `pid` is, now, a root process running Tailscale's daemon
+    from its installed path (the standalone app's also signed by
+    Tailscale). Read at each check, so a daemon that stopped, or a pid
+    another process took, fails."""
+    if pid <= 0 or proc_uid(pid) != 0:
+        return False
+    path = pid_path(pid)
+    kind = daemon_kind(path)
+    if not kind:
+        return False
+    if kind == STANDALONE and not signed_by_tailscale(path):
+        return False
+    # the same process still: its uid and its path, read again
+    return proc_uid(pid) == 0 and pid_path(pid) == path
+
+
+def opened_by_tailscale(peer: tuple, local: tuple) -> bool:
+    """True when the client socket of this connection was made by root
+    and last used by Tailscale's daemon running as root, as the module
+    docstring says. False off macOS."""
+    if not DARWIN:
+        return False
+    s = client_socket(peer, local)
+    if s is None or s.uid != 0 or s.epid not in (0, s.pid):
+        return False
+    return is_root_daemon(s.pid)
+
+
+# what the doctor says
 
 def _is_tailscale(comm: str) -> bool:
     return comm in (OPEN_SOURCE, "IPNExtension") or comm.startswith("io.tailscale.ip")
@@ -313,7 +480,8 @@ def _is_tailscale(comm: str) -> bool:
 
 def tailscale_daemons() -> list[Daemon]:
     """The running Tailscale daemons of any of the three kinds, with their
-    effective uid; [] off macOS or when the process list cannot be read."""
+    effective uid and path; [] off macOS or when the process table
+    cannot be read."""
     if not DARWIN:
         return []
     buf = _proc_list()
@@ -323,36 +491,28 @@ def tailscale_daemons() -> list[Daemon]:
     for pid, uid, comm in parse_kinfo(buf):
         if not _is_tailscale(comm):
             continue
-        name = _pid_name(pid)
-        if name in ROOT_DAEMONS or name in APP_STORE:
-            out.append(Daemon(pid, uid, name))
+        path = pid_path(pid)
+        if daemon_kind(path) or os.path.basename(path) in APP_STORE:
+            out.append(Daemon(pid, uid, path))
     return out
 
 
 def root_daemon_uid(daemons: list[Daemon]) -> int | None:
     """0 when one of `daemons` is the standalone app's extension or
-    tailscaled running as root; else None (the App Store app, a daemon
-    run as a user, none)."""
-    return 0 if any(d.uid == 0 and d.name in ROOT_DAEMONS for d in daemons) else None
-
-
-def tailscaled_uid() -> int | None:
-    """The uid whose sockets carry Tailscale's identity header here: 0
-    while a Tailscale daemon runs as root, else None."""
-    return root_daemon_uid(tailscale_daemons())
+    tailscaled, installed where it belongs and running as root; else None
+    (the App Store app, a daemon run as a user, none)."""
+    return 0 if any(d.uid == 0 and daemon_kind(d.path) for d in daemons) else None
 
 
 def variant(daemons: list[Daemon]) -> str:
     """Which Tailscale this Mac runs, in words for the doctor."""
     names = []
     for d in daemons:
-        if d.name == STANDALONE:
-            what = "the standalone app"
-        elif d.name == OPEN_SOURCE:
-            what = "tailscaled"
-        else:
-            what = "the App Store app"
-        what += " (root)" if d.uid == 0 else " (as a user)"
+        kind = daemon_kind(d.path)
+        what = ("the standalone app" if kind == STANDALONE else
+                "tailscaled" if kind == OPEN_SOURCE else "the App Store app")
+        version = daemon_version(d.path)
+        what += (f" {version}" if version else "") + (" (root)" if d.uid == 0 else " (as a user)")
         if what not in names:
             names.append(what)
     return ", ".join(names) or "no Tailscale daemon running"

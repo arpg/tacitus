@@ -2152,14 +2152,20 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
    connection in `/proc/net/tcp` and `/proc/net/tcp6` and requires the
    uid of the `tailscaled` process (its `/proc/<pid>/status`, else the
    owner of its control socket; kept, and looked up again on a
-   mismatch). On macOS (`botcore/botcore/chat/mac_peer.py`) the client
-   socket's uid comes from the kernel's TCP socket list
-   (`net.inet.tcp.pcblist_n`, which any user may read), and it must be
-   root's while a Tailscale daemon runs as root: the standalone app's
-   network extension, or `tailscaled` started with sudo. A root process
-   can read the pairing token already, so a root socket gains nothing it
-   lacks. Only a kernel socket counts (a user-space network stack's flow
-   is listed with no uid and never counts), and after the lookup the bot
+   mismatch). On macOS (`botcore/botcore/chat/mac_peer.py`) the kernel's
+   TCP socket list (`net.inet.tcp.pcblist_n`, which any user may read)
+   gives the client socket's record, and every part of this must hold at
+   each request: the pair has exactly one established kernel socket (a
+   user-space network stack's flow is listed with no uid and makes the
+   answer no); root made it; the process that last used it is, at that
+   moment, a root process running Tailscale's daemon from its installed
+   path (the standalone app's network extension, whose bundle must carry
+   Tailscale's code signature, or `tailscaled`); and it is
+   no other process's delegate. Root alone is not enough: launchd and
+   other root services make sockets for a user's processes, and the
+   process that writes on such a socket is the user's, which the record
+   names. A root process can read the pairing token already, so the
+   daemon's own socket gains nothing it lacks. After the lookup the bot
    checks that its own end of the connection is still connected: a client
    that resets its connection after its request frees the address pair,
    and a socket that takes the pair before the lookup would otherwise
@@ -2168,14 +2174,16 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
    with it, and on other systems, this path is off and each browser
    pairs. `web.trust_tailscale_header: false` turns it off.
 
+   Only the HTTP(S) proxy form of `tailscale serve` is supported (`--https`
+   or `--http` with an `http://` target). A raw TCP forward to the chat's
+   port (`tailscale serve --tcp`) passes each tailnet peer's bytes through
+   unchanged on tailscaled's own connection, so any peer on the tailnet
+   could send the header.
+
    A request that reaches `tailscale serve` from this machine itself,
    through its own tailnet address, comes with the node owner's login on
    tailscaled's own connection, on Linux and on a Mac alike: the check
-   cannot tell it from the owner's phone. The resident's network policy
-   (nftables, pf on a Mac) refuses ea-bot at every address of this host,
-   the tailnet ones too, so ea-bot cannot take that path while the policy
-   is in effect; the doctor and the boundary audit say when it is not.
-   #937 weighs refusing the login on that path.
+   cannot tell it from the owner's phone. #937 holds the fix.
 2. The `ea_web` cookie equal to the pairing token in `pair_token_file`
    (HttpOnly, SameSite=Strict, Secure on https). A token file shorter
    than 16 characters is refused with a log line. Pairing attempts run
@@ -2469,7 +2477,7 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `ea-chat-bot.py` | Button handlers, token issuance, user verification |
 | `preprocessor/chat/` | Chat frontends; the owner check on Slack; the card registry |
 | `botcore/botcore/chat/web_frontend.py` | Web chat: serves only the owner-private block and files; Host, Sec-Fetch-Site and Origin checks; the login header only on tailscaled's connection (Web chat, above) |
-| `botcore/botcore/chat/mac_peer.py` | On macOS, the client socket's uid from the kernel's TCP socket list, Tailscale's daemon from the process list, and the check that a connection is still up after the lookup (Web chat, above) |
+| `botcore/botcore/chat/mac_peer.py` | On macOS, the client socket's record from the kernel's TCP socket list (its creator's uid and the process that last used it), that process checked as Tailscale's root daemon at each request (path, uid, the standalone app's signature), and the check that a connection is still up after the lookup (Web chat, above) |
 | `/home/<you>/.ea-private/` | owner-only `0700`: card registry, the web chat's store, button stores, Slack webhook file |
 | `preprocessor/graph_actions.py` | CLI-level token validation (defense layer 1) |
 | `preprocessor/graph_client.py` | Library-level token validation (defense layer 2) |
