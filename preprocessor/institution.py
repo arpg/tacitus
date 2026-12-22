@@ -68,6 +68,16 @@ OWNER_ADDRESS_KEYS = ("email", "secondary_email", "work_email", "personal_email"
                       "alt_emails", "aliases", "gmail_accounts")
 
 
+def _identity():
+    """owner_identity.py: the owner's own copy of his addresses and his
+    institution's domains, which an owner process applies over the file."""
+    try:
+        import owner_identity
+    except ModuleNotFoundError:  # imported as preprocessor.institution
+        from preprocessor import owner_identity
+    return owner_identity
+
+
 def owner_addresses(prof: dict | None = None) -> set[str]:
     """The user's own mail addresses, lowercased: every string with an '@'
     under OWNER_ADDRESS_KEYS. The one answer every lane takes to "is this
@@ -77,8 +87,17 @@ def owner_addresses(prof: dict | None = None) -> set[str]:
 
     `prof` is a profile the caller already read (the scheduling acceptance
     pass reads it with the resident's access); else user-profile.json, read
-    as every other reader here reads it. A profile the owner holds is read
-    here instead."""
+    as every other reader here reads it. The file is the resident's to
+    write, so an owner process counts only the addresses the owner's own
+    copy holds too (owner_identity.py); any other process reads the file
+    alone."""
+    return set(_identity().allowed("addresses", sorted(resident_addresses(prof))))
+
+
+def resident_addresses(prof: dict | None = None) -> set[str]:
+    """owner_addresses as the profile alone names them, with no owner copy
+    applied: what the owner's copy starts from, and what the doctor
+    compares it with."""
     data = profile() if prof is None else prof if isinstance(prof, dict) else {}
     out: set[str] = set()
     for key in OWNER_ADDRESS_KEYS:
@@ -95,7 +114,15 @@ def _clean_domain(value: str) -> str:
 
 
 def own_domain() -> str:
-    """The domain of the user's own address, '' when there is none."""
+    """The domain of the user's own address, '' when there is none (in an
+    owner process, also when the owner's copy does not hold the address)."""
+    email = str(profile().get("email") or "").strip().lower()
+    if "@" not in email or not _identity().allowed("addresses", [email]):
+        return ""
+    return _clean_domain(email.rsplit("@", 1)[-1])
+
+
+def _resident_own_domain() -> str:
     email = str(profile().get("email") or "")
     return _clean_domain(email.rsplit("@", 1)[-1]) if "@" in email else ""
 
@@ -116,16 +143,33 @@ def _domain_list(key: str) -> tuple[str, ...]:
 
 def domains() -> tuple[str, ...]:
     """The internal mail domains, lowercase, no '@'. Falls back to the
-    domain of the user's own address."""
+    domain of the user's own address. An owner process counts only the
+    domains the owner's own copy holds too (owner_identity.py)."""
+    return tuple(_identity().allowed("domains", resident_domains()))
+
+
+def resident_domains() -> tuple[str, ...]:
+    """domains() as the profile alone names them, with no owner copy
+    applied."""
     listed = _domain_list("domains")
     if listed:
         return listed
-    own = own_domain()
+    own = _resident_own_domain()
     return (own,) if own else ()
 
 
 def related_domains() -> tuple[str, ...]:
-    return tuple(d for d in _domain_list("related_domains") if d not in domains())
+    """The related campuses' domains (internal for the admissions filter);
+    in an owner process, those the owner's own copy holds too."""
+    internal = domains()
+    return tuple(d for d in _identity().allowed("related_domains", resident_related_domains())
+                 if d not in internal)
+
+
+def resident_related_domains() -> tuple[str, ...]:
+    """related_domains() as the profile alone names them."""
+    internal = resident_domains()
+    return tuple(d for d in _domain_list("related_domains") if d not in internal)
 
 
 def all_domains() -> tuple[str, ...]:

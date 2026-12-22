@@ -359,8 +359,12 @@ def test_a_duplicate_folds_into_a_row_that_exists(tmp_path):
         _cli(ea, "add", "--id", rid, "--type", "task", "--description", rid,
              "--conversation-id", "conv-ab")
     assert "error" in _cli(ea, "close", "--id", "a", "--duplicate-of", "nope", ok=False)
+    # The later row folds at once into the one written first; the reverse
+    # is a proposal (tests/test_ledger_policy_checks.py).
     out = _cli(ea, "close", "--id", "a", "--duplicate-of", "b", "--skip-archive")
-    assert out["action"] == "closed" and _cli(ea, "get", "--id", "b")["status"] == "open"
+    assert out["action"] == "proposed" and _cli(ea, "get", "--id", "a")["status"] == "open"
+    out = _cli(ea, "close", "--id", "b", "--duplicate-of", "a", "--skip-archive")
+    assert out["action"] == "closed" and _cli(ea, "get", "--id", "a")["status"] == "open"
 
 
 def test_a_resident_cannot_name_an_owner_signal_or_confirm(tmp_path):
@@ -387,9 +391,9 @@ def test_closes_on_is_checked_and_stored(tmp_path):
 
 def test_a_reopen_through_update_records_the_event_and_the_veto(tmp_path):
     ea = _ea(tmp_path)
+    _cli(ea, "add", "--id", "t2", "--type", "task", "--description", "y", "--conversation-id", "c12")
     _cli(ea, "add", "--id", "t1", "--type", "task", "--description", "x", "--conversation-id", "c12")
     _cli(ea, "close", "--id", "t1", "--duplicate-of", "t1", ok=False)
-    _cli(ea, "add", "--id", "t2", "--type", "task", "--description", "y", "--conversation-id", "c12")
     _cli(ea, "close", "--id", "t1", "--duplicate-of", "t2", "--skip-archive")
     out = _cli(ea, "update", "--id", "t1", "--status", "open")
     assert "duplicate_of" in out["entry"]["close_vetoes"]

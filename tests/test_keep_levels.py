@@ -308,6 +308,27 @@ def test_a_rule_by_address_still_opens_mail(env):
     assert _decide(other, sender="someone@mail.example.net")["level"] == "local"
 
 
+def test_who_a_sender_copies_never_opens_their_mail(env):
+    """A rule for a domain, or for a person who is not the sender, matches
+    anyone on the message, and the sender chooses who that is. Such a rule
+    keeps mail closer; it never lifts mail the other rules keep closer
+    still (applicant mail stays on the machine)."""
+    _rules({"text": "Facts only for partner.example.org.", "match": "domain:partner.example.org",
+            "level": "facts"},
+           {"text": "Facts only for Pat.", "match": "person:pat@other.example.org", "level": "facts",
+            "date": "2026-11-02"})
+    plain = pr.message_facts(_msg("m3", "c3", frm=COLLEAGUE, subject="Lunch"), "See you at noon.", rl.config())
+    assert _decide(plain, sender=COLLEAGUE)["level"] == "facts", "the rule still keeps mail closer"
+    for cc in (COLLEAGUE, "pat@other.example.org"):
+        copied = pr.message_facts(_msg("m7", "c7", cc=[cc]), APPLY_BODY, rl.config())
+        assert copied["topic"]
+        d = _decide(copied)
+        assert (d["level"], d["rule"]) == ("local", "privacy-applicant-mail"), cc
+    # the rule for a person still decides for mail that person sends
+    own = pr.message_facts(_msg("m8", "c8", frm="pat@other.example.org"), APPLY_BODY, rl.config())
+    assert _decide(own, sender="pat@other.example.org")["level"] == "facts"
+
+
 def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, capsys):
     assert prefs.main(["list", "--scope", "privacy"]) == 0
     out = capsys.readouterr().out

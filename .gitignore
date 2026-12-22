@@ -42,3 +42,5 @@ deploy/macos/tacitus-native/build/
 # writes into the release folder (scripts/pinned_packages.py); never tracked.
 /.packages/
 /.packages.json
+/.packages.resident/
+/.packages.resident.json

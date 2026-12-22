@@ -110,6 +110,10 @@ RELAY_HEALTH = "http://127.0.0.1:8471/healthz"
 # update.json, "install" (the default) or "off".
 PINNED_FILE = "requirements-pinned.txt"
 PACKAGE_SETTINGS = ("install", "off")
+# The assistant account's folder of a release (install_resident) gets this
+# long, apart from the owner's budget: the two, the idle wait and the
+# health gate stay inside the timer unit's TimeoutStartSec.
+RESIDENT_BUDGET_S = 300
 
 
 class UpdateError(Exception):
@@ -836,6 +840,20 @@ def _install_plan():
     return install_plan
 
 
+def _release_requirements(paths: "Paths", commit: str) -> list:
+    """The requirement rows of the release at `commit`, from the verified
+    cache: requirements.txt, and requirements-slack.txt when the
+    owner-private chat.json names Slack."""
+    ip = _install_plan()
+    files = [ip.BASE_FILE] + ([ip.SLACK_FILE] if ip.owner_uses_slack(paths.private) else [])
+    reqs = []
+    for name in files:
+        r = git(paths.cache, "show", f"{commit}:{name}", check=False)
+        if r.returncode == 0:
+            reqs += ip.requirement_lines(r.stdout)
+    return reqs
+
+
 def package_gap(paths: "Paths", commit: str) -> dict | None:
     """What the release at `commit` needs that the interpreter this runs on
     (the timer's: the services' interpreter) lacks. Its requirement lists
@@ -846,13 +864,7 @@ def package_gap(paths: "Paths", commit: str) -> dict | None:
     None when nothing is missing, else {"packages": [what is missing],
     "command": the one command that installs them, which this never runs}."""
     ip = _install_plan()
-    files = [ip.BASE_FILE] + ([ip.SLACK_FILE] if ip.owner_uses_slack(paths.private) else [])
-    reqs = []
-    for name in files:
-        r = git(paths.cache, "show", f"{commit}:{name}", check=False)
-        if r.returncode == 0:
-            reqs += ip.requirement_lines(r.stdout)
-    gone = ip.unmet(reqs)
+    gone = ip.unmet(_release_requirements(paths, commit))
     if not gone:
         return None
     specs = [f"{n}>={floor}" if floor else n for n, floor, _have in gone]
@@ -965,6 +977,153 @@ def install_pinned(paths: "Paths", staged: Path, needed: list, list_text: str, t
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return rows
+
+
+# ── the same for the assistant account's environment ─────────────────
+
+def _resident_packages():
+    """preprocessor/resident_packages.py of the running release: how the
+    owner reads the assistant's environment as data."""
+    import resident_packages
+    return resident_packages
+
+
+def resident_plan(paths: "Paths", commit: str) -> dict | None:
+    """What the release at `commit` (verified) needs that the assistant
+    account's own Python environment, `<its copy>/.venv`, lacks, and the
+    pinned entries that cover it. The environment is read as data
+    (preprocessor/resident_packages.py); its interpreter never runs here.
+    None when there is no such environment or it lacks nothing. Else
+    {"venv", "unmet", "lacks": [words], "todo": the entries or None,
+    "why": why there are none, "list_text", "quiet": nothing was offered
+    (no list, or an empty one)}. Nothing here holds a release."""
+    if paths.lanes is None:
+        return None
+    venv = _resident_packages().read_venv(paths.lanes / ".venv")
+    if venv is None:
+        return None
+    gone = _install_plan().unmet(_release_requirements(paths, commit), venv.version)
+    if not gone:
+        return None
+    lacks = [(f"{n}>={floor}" if floor else n) + (f" (installed {_plain(have, 40)})" if have else " (not installed)")
+             for n, floor, have in gone]
+    out = {"venv": venv, "unmet": gone, "lacks": lacks, "todo": None, "why": "", "list_text": "", "quiet": False}
+    if packages_setting(paths.private) != "install":
+        out["why"] = "package installs are off (\"packages\": \"off\" in update.json)"
+        return out
+    if os.geteuid() == 0:
+        out["why"] = "the updater installs packages only as the owner, never as root"
+        return out
+    pp = _pinned()
+    r = git(paths.cache, "show", f"{commit}:{PINNED_FILE}", check=False)
+    if r.returncode != 0:
+        out.update(why=f"the release has no {PINNED_FILE}", quiet=True)
+        return out
+    try:
+        entries = pp.parse(r.stdout)
+    except pp.ListError as e:
+        out["why"] = f"its {PINNED_FILE} is refused: {e}"
+        return out
+    if not entries:
+        out.update(why=f"its {PINNED_FILE} names no package", quiet=True)
+        return out
+    mine = sys.implementation.cache_tag
+    if venv.python != mine:
+        out["why"] = (f"the assistant's environment is {venv.python} and the updater runs on {mine}; "
+                      "it installs files for its own Python version only")
+        return out
+    todo, uncovered = pp.plan(entries, gone, venv.version)
+    if uncovered:
+        out["why"] = f"its {PINNED_FILE} does not cover " + ", ".join(uncovered)
+    elif not todo:
+        out["why"] = f"its {PINNED_FILE} has nothing to install for them"
+    else:
+        out.update(todo=todo, list_text=r.stdout)
+    return out
+
+
+def install_resident(paths: "Paths", staged: Path, plan: dict, commit: str, tag: str) -> list[dict]:
+    """Install the plan's entries, and the dependencies they need in the
+    assistant's environment, into the staged release's second folder,
+    `<staged>/.packages.resident`: the same pinned list, the same pip
+    steps and the same checks of each file and of the folder as
+    install_pinned, run as the owner on the updater's interpreter, with
+    the assistant's environment (what it holds, which names it provides)
+    in place of this interpreter's. Then the record the hook reads in the
+    assistant's processes, which names that environment and `commit`.
+    There is no import check: it would run the assistant's interpreter.
+    On any failure the folder and the record are removed and the error
+    is raised; the caller goes on with the release."""
+    pp, rpk = _pinned(), _resident_packages()
+    venv = plan["venv"]
+    paths.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".pinned-", dir=str(paths.dir)))
+    cache = paths.dir / "pip-cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    target = staged / rpk.TARGET
+    try:
+        rows = pp.install(pp.parse(plan["list_text"]), plan["todo"], target, work,
+                          index=package_index(paths.private), cache=cache, version=venv.version,
+                          owners=venv.owners, deadline=pp.deadline_in(RESIDENT_BUDGET_S))
+        have = {pp.normalize(r["name"]): r["version"] for r in rows}
+        short = [n for n, floor, _was in plan["unmet"]
+                 if pp.normalize(n) not in have or (floor and pp.below(have[pp.normalize(n)], floor))]
+        if short:
+            raise pp.InstallError("unmet", "the install does not meet " + ", ".join(short), final=True)
+        rpk.open_to_readers(target)
+        rpk.write_record(staged, venv, rows, tag, commit,
+                         hashlib.sha256(plan["list_text"].encode()).hexdigest(), now_iso())
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        try:
+            (staged / rpk.MANIFEST).unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return rows
+
+
+def resident_step(paths: "Paths", staged: Path, commit: str, tag: str) -> dict | None:
+    """The assistant's packages for a staged release: plan, install, and
+    the status entry `resident_packages` (None when its environment lacks
+    nothing or there is none). Every failure ends here as the entry's
+    `why`, which the doctor's `ea-bot: packages` row reads: the owner's
+    side of the release is whole without this folder, and what the
+    assistant's space says never holds an update."""
+    try:
+        plan = resident_plan(paths, commit)
+    except Exception as e:
+        say(f"the assistant's packages: the check did not run ({type(e).__name__}: {str(e)[:200]}); going on")
+        return {"version": tag, "at": now_iso(), "lacks": [], "installed": [],
+                "why": f"the check did not run ({type(e).__name__})"}
+    if plan is None:
+        return None
+    entry = {"version": tag, "at": now_iso(), "lacks": plan["lacks"][:20], "installed": [],
+             "why": _plain(plan["why"], 300)}
+    if plan["todo"] is None:
+        if not plan["quiet"]:
+            say(f"the assistant's packages: its environment lacks {', '.join(plan['lacks'])} "
+                f"({entry['why']}); the release installs without them")
+        return entry
+    say(f"the assistant's packages: installing {', '.join(e.label for e in plan['todo'])} from the "
+        f"pinned list into {tag}/{_resident_packages().TARGET}")
+    try:
+        rows = install_resident(paths, staged, plan, commit, tag)
+    except Exception as e:
+        code = getattr(e, "code", "error")
+        say(f"the assistant's packages: the pinned install failed [{code}]: {str(e)[:400]}; "
+            "the release installs without them")
+        entry["why"] = f"the pinned install failed [{code}]: {_plain(e, 200)}"
+        # False: the same release may fill the folder on another try (the
+        # index, the time budget). No run tries again; the entry keeps
+        # which kind it was.
+        entry["final"] = bool(getattr(e, "final", False))
+        return entry
+    say(f"the assistant's packages: installed {', '.join(_labels(rows))}")
+    entry.update(installed=rows, why="")
+    return entry
 
 
 # A pinned install's work folder older than this is a run that was killed.
@@ -1571,6 +1730,8 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
                                         f"{str(e)[:300]}")
                 elif gap:
                     problems.append("packages missing")
+                if not problems:
+                    resident_step(paths, staged, commit, new_tag)
                 problems = smoke(staged) + problems
                 say("smoke: " + ("passed" if not problems else "; ".join(problems)))
                 notes = release_notes(paths, new_tag, old_tag)
@@ -1642,6 +1803,9 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
                                                                           timezone.utc)
                                     .strftime("%Y-%m-%dT%H:%M:%SZ")})
             say(f"packages: installed {', '.join(_labels(installed_rows))}; each imports")
+        # The assistant account's environment, into the release's second
+        # folder: it never holds the release.
+        resident_entry = resident_step(paths, staged, commit, new_tag)
         problems = smoke(staged)
         if problems:
             shutil.rmtree(staged, ignore_errors=True)
@@ -1711,6 +1875,10 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
                 st["packages"] = {"version": new_tag, "at": now_iso(), "installed": installed_rows}
             else:
                 st.pop("packages", None)
+            if resident_entry:
+                st["resident_packages"] = resident_entry
+            else:
+                st.pop("resident_packages", None)
             if (st.get("held_back") or {}).get("version") and \
                     us.version_key(st["held_back"]["version"]) and \
                     us.version_key(st["held_back"]["version"]) <= us.version_key(new_tag):

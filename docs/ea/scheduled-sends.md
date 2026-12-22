@@ -10,15 +10,17 @@ create the draft as usual, then STAGE the request: write
 ```
 A JSON array stages several at once. The bot posts a `:lock:`
 Schedule/Cancel block; the click is what queues the send. Do NOT call
-`graph_actions.py schedule-send` or `scheduled_sends.py add` — both are
+`graph_actions.py schedule-send` or `scheduled_sends.py add`: both are
 denied, and the button is the only thing that mints the token.
 
 Never pick the time yourself: if the user did not give one, ask.
 
 The draft stays in Outlook Drafts. The morning briefing previews it the
-day it is due. A cron then sends it at the scheduled time; the ledger
-entry is marked completed and the send is noted silently in the next
-briefing. To cancel a queued send:
+day it is due. A cron then sends it at the scheduled time; the rows the
+draft names (`--ledger-id` on the draft verb, rule 4a) close, and the
+send is noted silently in the next briefing. A row only the staged
+file's `ledger_id` names does not close: the user is asked to confirm
+it. To cancel a queued send:
 ```bash
 python3 /home/ea-bot/ea-system/preprocessor/scheduled_sends.py cancel --draft-id <id>
 ```

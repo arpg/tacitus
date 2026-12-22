@@ -2145,6 +2145,20 @@ rules, and where each is enforced:
   `deploy/harden-permissions.sh`, both services' `EnvironmentFile`s are
   in `~/.ea-private`; the script refuses to finish if a unit still loads a
   file in ea-bot space.
+- **Packages go one way: from the owner's release to ea-bot, read
+  only.** A release's Python packages come from its signed pinned list
+  into the release's own folders, which the owner holds
+  (docs/updates.md, "New packages"). An owner or root process takes only
+  `.packages` of its own release. The second folder, for ea-bot's own
+  environment, is taken only by a process whose copy of the code another
+  account holds, and only when the folder, its record and every folder
+  above them are that owner's or root's alone and the record names that
+  process's interpreter and the commit its copy is at
+  (`preprocessor/release_packages.py`). To fill it the owner reads
+  ea-bot's environment as a listing (folder names and `RECORD` lines,
+  no link followed) and never runs its interpreter or pip
+  (`preprocessor/resident_packages.py`); a false listing changes which
+  verified files go into ea-bot's folder and never holds an update.
 - **Trust anchors are checked where they are used.** The scheduled-send
   HMAC key, the token files and the auth directory must be owned by this
   user, not symlinks, and not writable by any other user, and a file must
@@ -2169,6 +2183,28 @@ rules, and where each is enforced:
   holds it) from `~/.ea-private/calendars.json` only, and write no
   calendar without it. scheduling-preferences.json keeps a copy for the
   lanes' wording.
+- **Whose mail is the owner's comes from the owner.** user-profile.json
+  names the owner's addresses and the institution's mail domains, and the
+  resident can write it. An owner process counts an address as his, or a
+  domain as internal or related, only when `~/.ea-private/identity.json`
+  names it too (`preprocessor/owner_identity.py`): the resident's file
+  can take a value away, never add one. Each scheduled run makes that
+  copy once from the profile (`adopt`); setup accepts the answers it
+  writes; `owner_identity.py accept` takes a later one, and the doctor
+  says when a value waits. A copy that fails the checks counts nothing.
+- **The owner's pause is the owner's.** `ea_enabled` in ea-config.json
+  pauses every model run, and the resident can lift a pause set there.
+  `policy_switches.py pause` writes a pause into
+  `~/.ea-private/policy.json`, which the bot and the scheduled runs read
+  whatever the resident's file says; `policy_switches.py resume` lifts
+  both.
+- **A close on the owner's word is checked against his words.** A quote
+  under three words in a row counts only in his newest message
+  (`closure.claim_heard`). A row a lane moved to another thread
+  does not fold at once into a row of that thread, and a repeat folds at
+  once only into the row that was on the list first. A scheduled send
+  closes the rows the owner's record of the draft names and proposes a
+  row only the staged file names.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the

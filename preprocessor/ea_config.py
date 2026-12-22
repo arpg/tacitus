@@ -288,8 +288,20 @@ def load(config_path: Path | None = None) -> dict:
 
 
 def is_ea_enabled(config_path: Path | None = None) -> bool:
-    """Master switch. When False, cron agents and chat Claude calls pause."""
-    return bool(load(config_path).get("ea_enabled", True))
+    """Master switch. When False, cron agents and chat Claude calls pause.
+    ea-config.json is the resident's to write, so a pause set there is one
+    the resident can lift. An owner process reading the install's own file
+    is also paused by the owner's own pause (policy_switches.py pause),
+    which only the owner lifts."""
+    if not bool(load(config_path).get("ea_enabled", True)):
+        return False
+    if config_path is not None:
+        return True
+    try:
+        import policy_switches
+    except ModuleNotFoundError:  # imported as preprocessor.ea_config
+        from preprocessor import policy_switches
+    return not policy_switches.owner_paused()
 
 
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:

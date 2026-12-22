@@ -1710,7 +1710,7 @@ own checks and reports ([docs/webchat.md](webchat.md#debug-mode)). The web chat'
 `diagnostics` count only in the owner-private `chat.json`. The web chat's Settings and
 `chat_notify.py debug on|off` write that file. The operational toggles: `ea_enabled` (the master
 pause: cron agents exit at once and the bot answers "EA is paused"; token refresh and ledger sync
-continue). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
+continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
 the bot needs a restart for this one). `quiet_hours` and `travel_mode`. `admissions_filter`.
 `mail_gate`. `priority_alerts.mode`, which controls what new mail breaks through as a priority
 alert: `"people"` (the default: mail from someone in `vip_senders.txt` and mail you flagged),
