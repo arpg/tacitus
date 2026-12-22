@@ -1536,7 +1536,7 @@ def _tailnet_source():
     spec = importlib.util.spec_from_file_location(
         name, REPO / "botcore" / "botcore" / "chat" / "tailnet_source.py")
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod                  # its dataclass looks itself up there
+    sys.modules[name] = mod                  # registered before it runs, as an import does
     try:
         spec.loader.exec_module(mod)
     except BaseException:
