@@ -268,6 +268,7 @@ from typing import Any
 
 from . import files as _files
 from . import find as _find
+from . import mac_peer
 from . import names as _names
 from . import owner_text as _owner_text
 from . import relay_crypto, web_bundle, web_push, web_push_policy
@@ -877,13 +878,20 @@ def _write_private(path: Path, data: bytes) -> None:
         raise
 
 
-# who is on the other end of a loopback connection (Linux)
+# who is on the other end of a loopback connection (Linux; macOS in mac_peer)
 
 PROC_NET = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))
+# A Mac: the client socket's uid and tailscaled's come from mac_peer.
+DARWIN = mac_peer.DARWIN
 # The 401 body's hint when the owner's Tailscale login arrives on a host
-# without /proc, where the header can never be trusted.
-HEADER_OFF_HINT = ("the Tailscale sign-in header is trusted on Linux only (it needs /proc); "
+# that is neither Linux nor macOS, where the header can never be trusted.
+HEADER_OFF_HINT = ("the Tailscale sign-in header is trusted on Linux and macOS only; "
                    "on this host pair this browser once with the pairing token")
+# The hint on a Mac, where only a Tailscale daemon that runs as root can
+# open a trusted connection (mac_peer).
+MAC_HINT = ("on a Mac the Tailscale sign-in header is trusted only from Tailscale running as "
+            "root (the standalone app, or tailscaled started with sudo); with the App Store "
+            "app pair this browser once with the pairing token")
 TAILSCALED_SOCKETS = ("/run/tailscale/tailscaled.sock", "/var/run/tailscale/tailscaled.sock",
                       "/var/snap/tailscale/common/socket/tailscaled.sock")
 # Seconds between two lookups of tailscaled's uid after a mismatch.
@@ -914,8 +922,11 @@ def _proc_hex(ip: str) -> list[tuple[int, str]]:
 def peer_uid(peer: tuple, local: tuple) -> int | None:
     """The uid owning the client socket of a TCP connection, from
     /proc/net/tcp and /proc/net/tcp6: the entry whose local end is `peer`
-    and whose remote end is `local` (this server's end). None off Linux,
+    and whose remote end is `local` (this server's end). None on a host
+    with neither /proc nor the Mac's socket list (mac_peer.peer_uid),
     when no live entry matches, or when the matches disagree."""
+    if DARWIN:
+        return mac_peer.peer_uid(peer, local)
     try:
         pip, pport = str(peer[0]), int(peer[1])
         lip, lport = str(local[0]), int(local[1])
@@ -949,7 +960,10 @@ def peer_uid(peer: tuple, local: tuple) -> int | None:
 def _lookup_tailscaled_uid() -> int | None:
     """tailscaled's uid: the effective uid of the `tailscaled` processes in
     /proc, else the owner of its control socket. When the processes run as
-    several users, the socket's owner decides among them."""
+    several users, the socket's owner decides among them. On a Mac, 0
+    while a Tailscale daemon runs as root, else None (mac_peer)."""
+    if DARWIN:
+        return mac_peer.tailscaled_uid()
     procs: set[int] = set()
     try:
         entries = [e for e in os.listdir("/proc") if e.isdigit()]
@@ -984,7 +998,7 @@ def _lookup_tailscaled_uid() -> int | None:
 def tailscaled_uid(refresh: bool = False) -> int | None:
     """tailscaled's uid, looked up once and kept; `refresh` looks again
     (at most once in TAILSCALED_RECHECK_S), for a mismatch that a restarted
-    daemon may explain. None off Linux or when it cannot be found."""
+    daemon may explain. None when it cannot be found."""
     now = time.monotonic()
     with _ts_lock:
         have = _ts_cache["at"] > 0
@@ -995,6 +1009,16 @@ def tailscaled_uid(refresh: bool = False) -> int | None:
         _ts_cache["uid"] = _lookup_tailscaled_uid()
         _ts_cache["at"] = now
         return _ts_cache["uid"]
+
+
+def header_off_hint() -> str:
+    """The 401 body's hint when the owner's login came on a connection the
+    peer check refused: none on Linux, where the check ran and said no;
+    MAC_HINT on a Mac; HEADER_OFF_HINT on any other host, where no check
+    can run."""
+    if any(p.exists() for p in PROC_NET):
+        return ""
+    return MAC_HINT if DARWIN else HEADER_OFF_HINT
 
 
 # the owner checks on the store and the pairing token
@@ -4562,8 +4586,9 @@ class WebFrontend(ChatFrontend):
 
     def peer_is_tailscaled(self, peer: tuple, local: tuple) -> bool:
         """True when the client end of this connection belongs to
-        tailscaled's uid (Linux): only then is the identity header the
-        proxy's. A mismatch looks tailscaled up again (rate-limited)."""
+        tailscaled's uid (Linux; on a Mac, root's while a Tailscale daemon
+        runs as root): only then is the identity header the proxy's. A
+        mismatch looks tailscaled up again (rate-limited)."""
         uid = peer_uid(peer, local)
         if uid is None:
             return False
@@ -7170,15 +7195,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     local = self.connection.getsockname()
                 except OSError:
                     local = None
-                if local is not None and fe.peer_is_tailscaled(self.client_address, local):
+                # On a Mac the lookup is followed by a check that this
+                # connection is still up: a client that resets its
+                # connection after its request frees the address pair, and a
+                # socket that takes the pair before the lookup would answer
+                # for it (mac_peer). The Linux lookup has no such check.
+                if local is not None and fe.peer_is_tailscaled(self.client_address, local) \
+                        and (not DARWIN or mac_peer.connection_up(self.connection)):
                     self._credential = "header"
                     return True
-                if not any(p.exists() for p in PROC_NET):
-                    # The owner's own login, forwarded by tailscale serve, on
-                    # a host with no /proc: the peer check cannot run, so the
-                    # header is never trusted here (macOS, 2026-11-09). The
-                    # 401 says what to do instead of "not the owner" alone.
-                    self._denied_hint = HEADER_OFF_HINT
+                # The owner's own login, refused: off Linux the 401 says
+                # what to do instead of "not the owner" alone.
+                self._denied_hint = header_off_hint()
         token = fe.pair_token()
         if token:
             cookie = self._cookie(COOKIE)
