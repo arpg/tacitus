@@ -433,6 +433,117 @@ def test_an_owner_process_folds_any_repeat_as_before(led, monkeypatch, capsys):
     assert out["action"] == "closed" and row("task-b2")["status"] == "open"
 
 
+def test_a_row_a_lane_moved_to_a_thread_does_not_fold_at_once(led, monkeypatch, capsys):
+    """Bypass: a lane moved a row onto another row's thread (`update
+    --conversation-id`), and the two then counted as one thread, so the
+    fold closed it at once. A thread a lane gave a row is not its own: the
+    fold is a proposal. A row with no thread tied to one is the same."""
+    in_chat_turn(monkeypatch)
+    for rid, target in (("task-b1", "conv-3"), ("demo-none", "conv-3")):
+        if rid == "demo-none":
+            conn = sqlite3.connect(str(led["path"]))
+            conn.execute("INSERT INTO ledger (id, type, status, description, conversation_id, "
+                         "source_message_id, date_identified, last_action, metadata, created_at, "
+                         "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (rid, "task", "open", "Order the easel", "", "", NOW, "", "{}", NOW, NOW))
+            conn.commit()
+            conn.close()
+        rc, out = cli(monkeypatch, capsys, "update", "--id", rid, "--conversation-id", target)
+        assert rc == 0 and row(rid)["conversation_id"] == target
+        rc, out = cli(monkeypatch, capsys, "close", "--id", rid, "--duplicate-of", "task-b2")
+        assert out["action"] == "proposed" and row(rid)["status"] == "open", rid
+    # The row it was moved onto does not fold into the moved row either.
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "proposed" and row("task-b2")["status"] == "open"
+
+
+def test_a_thread_the_owner_set_or_a_lane_moved_back_still_folds(led, monkeypatch, capsys):
+    """Honest flows: the owner's own process moves a row to a thread, and
+    the fold then closes at once; a lane that moved a row away and an
+    owner process that set it back leaves the row on a thread of its own."""
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "update", "--id", "task-b1", "--conversation-id", "conv-3")
+    led["owner"]["is"] = False
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--duplicate-of", "task-b2",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("task-b2")["status"] == "open"
+    cli(monkeypatch, capsys, "update", "--id", "response-a2", "--conversation-id", "conv-9")
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "update", "--id", "response-a2", "--conversation-id", "conv-1")
+    led["owner"]["is"] = False
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of",
+                  "response-a1", "--skip-archive")
+    assert out["action"] == "closed"
+
+
+def test_a_short_quote_counts_in_his_newest_message_or_with_a_word_of_the_item(
+        led, monkeypatch, capsys):
+    """Bypass: a one-word quote ("done", "yes") counted when the owner had
+    typed the word anywhere in the conversation. A quote under three words
+    counts in the newest of his messages, or when it holds a word of the
+    item; anywhere else the row stays open on its proposal."""
+    said = ["yes, please book the room", "what is on my list for Friday?"]
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "yes")
+    res = check(monkeypatch, capsys, led, said)
+    assert res["closed"] == [] and [k["id"] for k in res["kept"]] == ["task-b1"]
+    assert row("task-b1")["status"] == "open"
+    assert row("task-b1")["close_proposal"]["why"].startswith("not found in your messages")
+    # the same word in the message the turn answers is his word on it
+    in_chat_turn(monkeypatch, OTHER_RUN)
+    cli(monkeypatch, capsys, "close", "--id", "task-b2", "--user-said", "done")
+    res = check(monkeypatch, capsys, led, said + ["Done"], run=OTHER_RUN)
+    assert [c["id"] for c in res["closed"]] == ["task-b2"]
+    # a short quote that names the item counts wherever he typed it
+    assert closure.claim_heard("poster sent", ["poster sent yesterday", "and what about lunch?"],
+                               {"description": "Send the poster file to the printer"})
+    assert not closure.claim_heard("it's sent", ["it's sent", "and what about lunch?"],
+                                   {"description": "Send the poster file to the printer"})
+    # three words or more count as before
+    assert closure.claim_heard("book the room", said, {"description": "Lab tour dates"})
+    # a reject on his word is held to the same test
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "propose", "--id", "response-a1", "--signal", "reply_in_thread",
+        "--why", "a reply in its thread")
+    led["owner"]["is"] = False
+    in_chat_turn(monkeypatch, "18c0ffee222-aaaaaa111111")
+    cli(monkeypatch, capsys, "reject", "--id", "response-a1", "--user-said", "yes")
+    res = check(monkeypatch, capsys, led, said, run="18c0ffee222-aaaaaa111111")
+    assert res["rejected"] == [] and [k["id"] for k in res["unheard"]] == ["response-a1"]
+
+
+def test_a_claim_not_found_on_a_work_case_row_leaves_its_proposal(led, monkeypatch, capsys):
+    """A work case takes no model's reading, so a claim on a case row used
+    to leave no proposal: when its words were not found the owner was told
+    the row waited for his OK, and nothing did. The claim's proposal now
+    stands on a case row as on any other; evidence a model read still
+    proposes nothing there."""
+    import cases
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    cid = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
+    assert cases.link_row(conn, "task-b1", cid)
+    conn.commit()
+    assert closure.propose(conn, "task-b1", signal="llm:reconcile", actor="t",
+                           note="looks answered")["action"] == "skipped"
+    conn.commit()
+    conn.close()
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said",
+                  "the letter went out this morning")
+    assert out["action"] == "claimed"
+    res = check(monkeypatch, capsys, led, ["can you look at the lab tour thread?"])
+    assert [k["id"] for k in res["kept"]] == ["task-b1"]
+    r = row("task-b1")
+    assert r["status"] == "open"
+    assert r["close_proposal"]["why"].startswith("not found in your messages")
+    # his tap on that proposal closes the case row on his word
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "confirm", "--id", "task-b1", "--skip-archive")
+    assert out["action"] == "closed" and row("task-b1")["closed_by"]["signal"] == "user_confirmed"
+
+
 # ── 2. a row's source ─────────────────────────────────────────────────
 
 def test_no_update_retags_a_rows_source(led, monkeypatch, capsys):

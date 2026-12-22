@@ -3218,11 +3218,41 @@ def find_rule(rule_id: str) -> dict | None:
     return None
 
 
+def _thread_set_by_lane(db, entry_id: str) -> bool:
+    """Whether a write that was not the owner's gave the row the thread it
+    is on now: an `update` event that set its conversation id from a
+    process that was not his (record_change keeps the ids whole and says
+    whose process wrote, `via.owner`). The thread a row was added with, or
+    one an owner process set, is its own. A history that cannot be read
+    counts as set by a lane."""
+    try:
+        now = str((_read_row(db, entry_id) or {"conversation_id": ""})["conversation_id"] or "").strip()
+        events = db.execute(
+            "SELECT evidence FROM ledger_events WHERE entry_id = ? AND kind = 'update' "
+            "AND evidence LIKE '%conversation_id%' ORDER BY seq DESC", (entry_id,)).fetchall()
+    except sqlite3.Error as e:
+        # No event was ever written: the row is as it was added.
+        return "no such table" not in str(e)
+    for (raw,) in events:
+        try:
+            ev = json.loads(raw or "{}")
+        except ValueError:
+            return True
+        change = (ev.get("changed") or {}).get("conversation_id") if isinstance(ev, dict) else None
+        if not isinstance(change, list) or len(change) != 2:
+            continue
+        if str(change[1] or "").strip() != now:
+            continue            # an older move, since replaced
+        return not (isinstance(ev.get("via"), dict) and ev["via"].get("owner") is True)
+    return False
+
+
 def _same_item(db, row, other) -> bool:
     """Whether two rows share a mail conversation or a work case: the
     repeats a model lane may fold at once."""
     conv = str(row["conversation_id"] or "").strip()
-    if conv and conv == str(other["conversation_id"] or "").strip():
+    if conv and conv == str(other["conversation_id"] or "").strip() \
+            and not _thread_set_by_lane(db, row["id"]) and not _thread_set_by_lane(db, other["id"]):
         return True
     try:
         mine = _cases.case_for_row(db, row["id"])

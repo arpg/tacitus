@@ -924,7 +924,12 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     if row is None or row["status"] not in _ledger.OPEN_STATUSES:
         return {"action": "skipped", "why": "not an open row"}
     entry = _ledger._row_to_dict(row)
-    if not cases.signal_allowed(signal, entry, note=note):
+    claimed = _claimed(evidence) and str(signal).startswith("llm:")
+    if not claimed and not cases.signal_allowed(signal, entry, note=note):
+        # A work case takes no model's reading of evidence. A model lane's
+        # claim of the owner's words or his rule is his word, proposed
+        # until it is found: without the proposal a claim that is not
+        # found would leave him nothing to tap.
         return {"action": "skipped", "why": cases.refusal(entry)}
     if _ledger.is_item(entry) and not cases.is_case_row(entry) and not _claimed(evidence):
         # An item takes no evidence; a model lane's claim of the owner's
@@ -1082,6 +1087,40 @@ def said_in(quote: str, texts) -> bool:
     return False
 
 
+# A claim's quote this short says little by itself: "done" or "yes" stands
+# somewhere in most conversations. It counts only in the newest of his
+# messages (the one the turn answers), or when it holds a word of the item
+# it is claimed for.
+CLAIM_MIN_WORDS = 3
+ITEM_WORD_CHARS = 4
+
+
+def _item_words(row) -> set[str]:
+    """The words that name a row: those of its description and its
+    sender's name, ITEM_WORD_CHARS letters or more."""
+    if row is None:
+        return set()
+    keys = row.keys() if hasattr(row, "keys") else ()
+    text = " ".join(str(row[k] or "") for k in ("description", "from_name") if k in keys)
+    return {w for w in _words(text).split() if len(w) >= ITEM_WORD_CHARS}
+
+
+def claim_heard(quote: str, said, row=None) -> bool:
+    """Whether a claim's `quote` counts as the user's word on `row`: his
+    words (said_in), and for a quote under CLAIM_MIN_WORDS words also that
+    it stands in the newest of his messages or holds a word of the item
+    (_item_words). `said` is his messages, oldest first."""
+    said = [t for t in (said or ()) if isinstance(t, str)]
+    if not said_in(quote, said):
+        return False
+    # Words as he typed them: "it's done" is two.
+    typed = [t for t in _ELLIPSIS.sub(" ", str(quote or "")).split() if _words(t)]
+    if len(typed) >= CLAIM_MIN_WORDS:
+        return True
+    mine = set(_words(" ".join(typed)).split())
+    return said_in(quote, said[-1:]) or bool(mine & _item_words(row))
+
+
 def _cut(text: str, n: int = 160) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
@@ -1179,7 +1218,9 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
     (none for a scheduled run). Only an owner process calls it (ledger.py
     check-claims).
 
-    A close claim whose words are found closes its row on them (settle,
+    A close claim whose words are found (claim_heard: his words, and a
+    short quote only in his newest message or with a word of the item)
+    closes its row on them (settle,
     user_stated; duplicate_of with them when the claim named a repeat), as
     the lane's own close did before claims; one whose words are not found
     leaves the row open with its proposal, the line saying so, and an
@@ -1203,7 +1244,7 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
         if not isinstance(c, dict):
             continue
         quote = str(c.get("quote") or "")
-        heard = said_in(quote, said)
+        heard = claim_heard(quote, said, row)
         actor = str(c.get("actor") or checker)
         if kind == "close" and row["status"] not in _ledger.OPEN_STATUSES:
             _write_meta(conn, rid, meta, row)   # closed another way meanwhile
