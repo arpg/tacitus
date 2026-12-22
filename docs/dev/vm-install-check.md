@@ -52,7 +52,8 @@ python3 scripts/dev/vm_install_check.py --list-steps --target ubuntu-24.04
 Each step has a stable id, the exact command (in the report), a time
 limit and one of four results: **pass**; **person**, where it stopped at a
 point only a person can pass, which the step declares in advance; **fail**,
-with the last lines of output in the report; **skip**, when it does not
+with the last lines of output in the report (for the `root` step also the
+own lines of each unit it reports as failed); **skip**, when it does not
 apply or a step it needs did not pass. The run exits 0 only when no step
 failed.
 

@@ -545,6 +545,30 @@ def _tail(text: str, n: int = TAIL_LINES) -> str:
     return "\n".join(lines[-n:])
 
 
+def failed_sections(out: str, head: int = 4, tail: int = 12) -> str:
+    """The output of each step a root run reports as failed: the `Step i of
+    n: <title>` line, its first `head` lines and its last `tail` lines. The
+    end of a whole run holds the audit scripts' lines, long after an early
+    step ran; this keeps what the failing step itself printed."""
+    out = _clean(out)
+    sections: list = []
+    for ln in out.splitlines():
+        if re.match(r"^Step \d+ of \d+: ", ln):
+            sections.append([ln.rstrip()])
+        elif sections:
+            sections[-1].append(ln.rstrip())
+    kept = []
+    for sec in sections:
+        title = sec[0].split(": ", 1)[1].strip()
+        if not any(re.match(rf"^\s*{re.escape(title)}: failed", ln) for ln in sec[1:]):
+            continue
+        body = [ln for ln in sec[1:] if ln.strip() and len(ln.strip()) > 1]
+        if len(body) > head + tail:
+            body = body[:head] + [f"  ... {len(body) - head - tail} lines left out ..."] + body[-tail:]
+        kept.append("\n".join([sec[0]] + body))
+    return "\n".join(kept)
+
+
 def _has_chat(mode: str) -> bool:
     return mode in ("assistant", "collaborator")
 
@@ -794,6 +818,7 @@ def _root(again: bool):
         if failed and failed <= set(PERSON_UNITS):
             return "person", (f"stops only at {', '.join(sorted(failed))}"
                               + ("; nothing else ran or changed" if again else ran_note)), r, cmd
+        run.data["root_tail"] = failed_sections(r.out)
         return "fail", f"exit {r.rc}; failed: {', '.join(sorted(failed)) or '?'}", r, cmd
     return fn
 
@@ -909,6 +934,9 @@ def run_steps(runner, opts) -> Run:
             row.result, row.note = "fail", f"timed out after {step.timeout} s"
         if row.result in ("fail", "person"):
             row.tail = _tail(r.out if r is not None else "")
+            early = _tail(run.data.pop("root_tail", ""), 60) if row.id == "root" else ""
+            if early:
+                row.tail = early + "\n--- the end of the run ---\n" + row.tail
         print(f"  {row.result:6} {row.id:20} {row.seconds:7.1f}s  {row.note}", flush=True)
     return run
 

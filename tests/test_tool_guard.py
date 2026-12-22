@@ -299,3 +299,73 @@ def test_a_sandboxed_pip_writes_and_reads_only_in_the_box_and_reads_no_configura
                  "./made_up_client-1.0-py3-none-any.whl\n"):
         req.write_text(text)
         assert not g.sandboxed_pip(base, inside), text
+
+
+def test_the_static_guard_has_an_entry_for_every_guarded_tool():
+    sys.path.insert(0, str(TESTS / "live_paths"))
+    import _tool_guard
+    missing = [t for t in _tool_guard.TOOLS if not (host_tools.GUARD / t).is_file()]
+    assert not missing, missing
+    assert "systemctl" in _tool_guard.TOOLS and "tailscale" in _tool_guard.TOOLS
+
+
+def _guard(tool, *args, reads=False):
+    env = {"PATH": os.pathsep.join([str(host_tools.GUARD), "/usr/bin", "/bin"])}
+    if reads:
+        env["WALL_GUARD_READS"] = "1"
+    return subprocess.run(["/bin/sh", str(host_tools.GUARD / tool), *args], env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_the_guard_refuses_tailscale_and_systemctl_and_answers_a_read_as_a_clean_host():
+    for tool, args in (("tailscale", ("up",)), ("tailscale", ("serve", "--bg", "8080")),
+                       ("systemctl", ("restart", "x.service"))):
+        for reads in (False, True):
+            r = _guard(tool, *args, reads=reads)
+            assert r.returncode == 126 and "not for tests" in r.stderr, (tool, args, reads, r.stderr)
+    assert _guard("tailscale", "status", "--json").returncode == 126
+    for args in (("status", "--json"), ("ip", "-4"), ("serve", "status", "--json")):
+        r = _guard("tailscale", *args, reads=True)
+        assert r.returncode == 1 and "tailscaled" in r.stderr, (args, r.stderr)
+    r = _guard("systemctl", "show", "tailscaled.service", "-p", "MainPID", reads=True)
+    assert r.returncode == 0 and r.stdout.strip() == "0"
+
+
+def test_the_hook_refuses_the_host_systemctl_and_tailscale_by_path(tmp_path):
+    host = _fake_host(tmp_path, "systemctl", "tailscale")
+    (tmp_path / "sandbox").mkdir()
+    log = tmp_path / "sandbox" / "live-paths"
+    marks = tmp_path / "marks"
+    guard = str(host_tools.GUARD)
+    code = ("import subprocess, sys, json\n"
+            "out = {}\n"
+            "for tool in ('systemctl', 'tailscale'):\n"
+            "    try:\n"
+            "        subprocess.run([sys.argv[1] + '/' + tool, 'show'], capture_output=True)\n"
+            "        out[tool] = 'ran'\n"
+            "    except PermissionError:\n"
+            "        out[tool] = 'refused'\n"
+            "print(json.dumps(out))\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WALL_")}
+    env.update(PYTHONPATH=str(TESTS / "live_paths"), WALL_TOOL_GUARD=guard, WALL_LIVE_LOG=str(log),
+               WALL_LIVE_REPO=str(tmp_path / "repo"), HOST_MARKS=str(marks),
+               TMPDIR=str(tmp_path / "sandbox"),
+               PATH=os.pathsep.join([guard, "/usr/bin", "/bin"]))
+    r = subprocess.run([sys.executable, "-c", code, str(host)], env=env, capture_output=True,
+                       text=True, timeout=60)
+    assert json.loads(r.stdout) == {"systemctl": "refused", "tailscale": "refused"}, r.stderr
+    assert not marks.exists(), "a host tool ran"
+
+
+def test_the_tailnet_source_file_loaded_by_path_gets_the_stand_in_readers():
+    """A script that loads the module from its file under a name of its own
+    (the doctor does) reads no host daemon and no systemd unit."""
+    import importlib.util
+    src = TESTS.parent / "botcore" / "botcore" / "chat" / "tailnet_source.py"
+    spec = importlib.util.spec_from_file_location("_tailnet_source_by_path_test", src)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.read_facts() == (None, "no daemon in tests")
+    assert mod.unit_show("tailscaled.service", ("MainPID",)) is None
+    assert mod.daemon_main_pids() == frozenset()
+    assert set(mod._REAL) >= {"read_facts", "unit_show", "daemon_main_pids"}

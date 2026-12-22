@@ -46,7 +46,7 @@ import os
 import sys
 
 TOOLS = ("crontab", "systemctl", "loginctl", "launchctl", "pip", "pip3", "sudo", "docker",
-         "timedatectl", "apt", "apt-get", "brew", "useradd", "usermod", "visudo")
+         "timedatectl", "apt", "apt-get", "brew", "useradd", "usermod", "visudo", "tailscale")
 PIP_WRITES = ("install", "uninstall", "download")
 
 

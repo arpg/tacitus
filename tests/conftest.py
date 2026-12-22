@@ -133,6 +133,33 @@ class _NoDaemon(_importlib_abc.MetaPathFinder):
 if not any(getattr(f, "KIND", None) == "_NoDaemon" for f in _sys.meta_path):
     _sys.meta_path.insert(0, _NoDaemon())
 
+# A script that loads tailnet_source from its file (the doctor does, under a
+# name of its own) never meets the finder above. Loading that file by path
+# gets the same stand-in readers, under any name.
+import importlib.util as _importlib_util
+
+_TAILNET_SOURCE_FILE = os.path.realpath(os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "botcore", "botcore", "chat", "tailnet_source.py"))
+_real_spec_from_file_location = _importlib_util.spec_from_file_location
+
+
+def _spec_from_file_location(name, location=None, *args, **kwargs):
+    spec = _real_spec_from_file_location(name, location, *args, **kwargs)
+    try:
+        if (spec is not None and spec.loader is not None and location is not None
+                and not isinstance(spec.loader, _NoDaemonLoader)
+                and os.path.realpath(os.fspath(location)) == _TAILNET_SOURCE_FILE):
+            spec.loader = _NoDaemonLoader(spec.loader)
+    except (TypeError, OSError):
+        pass
+    return spec
+
+
+_spec_from_file_location.KIND = "_NoDaemonByPath"
+if getattr(_importlib_util.spec_from_file_location, "KIND", None) != "_NoDaemonByPath":
+    _importlib_util.spec_from_file_location = _spec_from_file_location
+
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in
 # it) then disagrees with a test holding the unresolved name. Every test,
