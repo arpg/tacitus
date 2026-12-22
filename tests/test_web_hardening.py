@@ -247,7 +247,7 @@ def test_tailscaled_uid_is_kept_and_looked_up_again_on_request(monkeypatch):
 # device's in the tailnet's ranges, the rest in the documentation ranges.
 
 OWN4, OWN6 = "100.64.0.1", "fd7a:115c:a1e0::1"
-PEER4, PEER6 = "100.64.0.10", "fd7a:115c:a1e0::10"
+PEER4, PEER6 = "100.101.102.103", "fd7a:115c:a1e0::10"
 FACTS = ts.NodeFacts(frozenset({ipaddress.ip_address(OWN4), ipaddress.ip_address(OWN6)}),
                      "1.106.0-tabc123")
 
