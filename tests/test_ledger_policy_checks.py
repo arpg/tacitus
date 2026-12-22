@@ -477,12 +477,33 @@ def test_a_thread_the_owner_set_or_a_lane_moved_back_still_folds(led, monkeypatc
     assert out["action"] == "closed"
 
 
-def test_a_short_quote_counts_in_his_newest_message_or_with_a_word_of_the_item(
+def test_a_word_a_lane_wrote_into_the_item_does_not_carry_a_short_quote(
         led, monkeypatch, capsys):
+    """Bypass: a lane wrote the owner's earlier word into the row's
+    description, then claimed that word for the row. The row's words do
+    not count for a claim, so the row stays open on its proposal."""
+    said = ["ok done, thanks", "what is on my list for Friday?"]
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "update", "--id", "task-b1", "--description",
+        "Send the poster file to the printer (done?)")
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "done")
+    res = check(monkeypatch, capsys, led, said)
+    assert res["closed"] == [] and [k["id"] for k in res["kept"]] == ["task-b1"]
+    assert row("task-b1")["status"] == "open" and led["archived"] == []
+    assert row("task-b1")["close_proposal"]["why"].startswith("not found in your messages")
+    # scattered single words of an earlier message, on a row they do not name
+    in_chat_turn(monkeypatch, OTHER_RUN)
+    cli(monkeypatch, capsys, "close", "--id", "task-b2", "--user-said", "ok ... thanks")
+    res = check(monkeypatch, capsys, led, said, run=OTHER_RUN)
+    assert res["closed"] == [] and row("task-b2")["status"] == "open" and led["archived"] == []
+
+
+def test_a_short_quote_counts_only_in_his_newest_message(led, monkeypatch, capsys):
     """Bypass: a one-word quote ("done", "yes") counted when the owner had
     typed the word anywhere in the conversation. A quote under three words
-    counts in the newest of his messages, or when it holds a word of the
-    item; anywhere else the row stays open on its proposal."""
+    counts in the newest of his messages; anywhere else the row stays
+    open on its proposal. Nothing of the row lifts that, and an ellipsis
+    does not make a quote longer."""
     said = ["yes, please book the room", "what is on my list for Friday?"]
     in_chat_turn(monkeypatch)
     cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "yes")
@@ -495,11 +516,20 @@ def test_a_short_quote_counts_in_his_newest_message_or_with_a_word_of_the_item(
     cli(monkeypatch, capsys, "close", "--id", "task-b2", "--user-said", "done")
     res = check(monkeypatch, capsys, led, said + ["Done"], run=OTHER_RUN)
     assert [c["id"] for c in res["closed"]] == ["task-b2"]
-    # a short quote that names the item counts wherever he typed it
-    assert closure.claim_heard("poster sent", ["poster sent yesterday", "and what about lunch?"],
-                               {"description": "Send the poster file to the printer"})
-    assert not closure.claim_heard("it's sent", ["it's sent", "and what about lunch?"],
-                                   {"description": "Send the poster file to the printer"})
+    # the row's own words do not lift it: a lane writes the description
+    # and a sender chooses the name
+    poster = {"description": "Send the poster file to the printer", "from_name": "Sent Poster"}
+    assert not closure.claim_heard("poster sent", ["poster sent yesterday", "and what about lunch?"],
+                                   poster)
+    assert not closure.claim_heard("it's sent", ["it's sent", "and what about lunch?"], poster)
+    assert closure.claim_heard("poster sent", ["and what about lunch?", "poster sent"], poster)
+    # single words on either side of an ellipsis are still a short quote
+    earlier = ["I'm done with the budget draft for now, thanks", "what is next?"]
+    assert not closure.claim_heard("done ... the ... thanks", earlier)
+    assert not closure.claim_heard("done \u2026 thanks", earlier)
+    assert not closure.claim_heard("I'm done ... draft for ... thanks", earlier)
+    assert closure.claim_heard("done ... the ... thanks", earlier[:1])
+    assert closure.claim_heard("done with the ... thanks", earlier)
     # three words or more count as before
     assert closure.claim_heard("book the room", said, {"description": "Lab tour dates"})
     # a reject on his word is held to the same test

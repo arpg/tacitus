@@ -1887,8 +1887,8 @@ rules, and where each is enforced:
   whatever the resident's file says; `policy_switches.py resume` lifts
   both.
 - **A close on the owner's word is checked against his words.** A quote
-  under three words counts only in his newest message or with a word of
-  the item (`closure.claim_heard`). A row a lane moved to another thread
+  under three words in a row counts only in his newest message
+  (`closure.claim_heard`). A row a lane moved to another thread
   does not fold at once into a row of that thread. A scheduled send
   closes the rows the owner's record of the draft names and proposes a
   row only the staged file names.

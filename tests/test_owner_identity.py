@@ -157,6 +157,70 @@ def test_the_owner_accepts_and_drops_a_value(tree, monkeypatch, capsys):
     assert institution.owner_addresses() == {ME, ALIAS}
 
 
+# Values a hijacked assistant could write into the profile: each would
+# run as a command, or drive the terminal, if `show` printed it into the
+# line it tells the owner to paste.
+HOSTILE = ["c@d.example; echo hi #", "a@b.example;touch", "x@y.example\x1b[2Jz", "a b@c.example",
+           "$(id)@c.example", "a@b.example\nid", "`id`@c.example", "a@b.example|id", "a@@b.example"]
+HOSTILE_DOMAINS = ["x.example;id", "y.example && id", "z.example\x1b]0;t\x07", "$(id).example",
+                   "w.example\nid"]
+
+
+def test_show_never_prints_a_value_that_is_not_an_address_or_a_domain(tree, monkeypatch, capsys):
+    """Bypass: `show` built the command it tells the owner to paste from
+    the profile's text as written. Only an address or a domain is shown
+    or offered; the rest is a count."""
+    for v in HOSTILE:
+        assert not oi._valid("addresses", oi._clean("addresses", v)), v
+    for v in HOSTILE_DOMAINS + ["a@b.example", "nodot", "-", ""]:
+        assert not oi._valid("domains", oi._clean("domains", v)), v
+    assert oi._valid("addresses", "first.last+tag@mail.example.net")
+    assert oi._valid("domains", "med.example.edu")
+    _as_owner(monkeypatch)
+    assert oi.adopt()["written"]
+    _profile(tree, email=ME, alt_emails=[ALIAS, PLANTED, *HOSTILE],
+             institution={"domains": ["example.edu", *HOSTILE_DOMAINS],
+                          "related_domains": ["med.example.edu", "v.example;id"]})
+    assert oi.waiting() == {"addresses": [PLANTED]}
+    for argv in (["show"], ["show", "--json"]):
+        assert oi.main(argv) == 0
+        out = capsys.readouterr().out
+        assert "\x1b" not in out and "\x07" not in out
+        for mark in (";", "echo hi", "touch", "$(", "`", "&&", "|id", "a b@"):
+            assert mark not in out, (argv, mark)
+        assert PLANTED in out
+    assert oi.main(["show"]) == 0
+    out = capsys.readouterr().out
+    n = len(HOSTILE) + len(HOSTILE_DOMAINS) + 1
+    assert f"{n} entries in user-profile.json are not an address or a domain" in out
+    assert f"accept --address {PLANTED}" in out
+    # accept refuses one by hand and says how many, never which
+    assert oi.main(["accept", "--address", "a@b.example;touch"]) == 1
+    out = capsys.readouterr().out
+    assert "Nothing changed: 1 of the values" in out and "touch" not in out
+    # accept --all takes the address that waits and none of the rest
+    assert oi.main(["accept", "--all"]) == 0
+    capsys.readouterr()
+    assert sorted(_copy()["addresses"]) == sorted([ME, ALIAS, PLANTED])
+    assert _copy()["domains"] == ["example.edu"]
+    # the first copy takes no malformed value either
+    oi.path().unlink()
+    assert oi.adopt()["written"]
+    assert sorted(_copy()["addresses"]) == sorted([ME, ALIAS, PLANTED])
+    assert _copy()["domains"] == ["example.edu"] and _copy()["related_domains"] == ["med.example.edu"]
+    # a value already in the owner's copy that is not one is counted, not shown
+    doc = _copy()
+    doc["addresses"].append("q@r.example; echo hi")
+    oi.path().write_text(json.dumps(doc))
+    oi.path().chmod(0o600)
+    assert oi.main(["show"]) == 0
+    out = capsys.readouterr().out
+    assert "echo hi" not in out and "1 entries in your copy" in out
+    assert oi.main(["drop", "--address", "q@r.example; echo hi"]) == 0
+    capsys.readouterr()
+    assert oi.report()["owner_malformed"] == 0
+
+
 def test_a_copy_that_fails_the_checks_counts_nothing(tree, monkeypatch, capsys):
     _as_owner(monkeypatch)
     oi.path().write_text("{broken")
@@ -235,6 +299,13 @@ def test_the_doctor_counts_what_waits_and_prints_no_value(tree, monkeypatch):
     assert row["status"] == "WARN" and "2 address(es) or domain(s)" in row["detail"]
     assert PLANTED not in json.dumps(row) and "elsewhere.example.org" not in json.dumps(row)
     assert "owner_identity.py show" in row["fix"]
+    doctor.RESULTS.clear()
+    _profile(tree, email=ME, alt_emails=[ALIAS, "c@d.example; echo hi #"],
+             institution={"domains": ["example.edu"], "related_domains": ["med.example.edu"]})
+    doctor.check_owner_identity()
+    assert [r["status"] for r in doctor.RESULTS] == ["WARN", "PASS"]
+    assert "1 entries that are not an address or a domain" in doctor.RESULTS[0]["detail"]
+    assert "echo" not in json.dumps(doctor.RESULTS)
 
 
 if __name__ == "__main__":

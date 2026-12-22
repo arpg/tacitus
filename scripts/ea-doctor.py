@@ -1033,6 +1033,13 @@ def check_owner_identity() -> None:
              "internal", f"{show} says why")
         return
     waiting = rep.get("waiting") or {}
+    bad = int(rep.get("malformed") or 0)
+    if bad:
+        warn("your addresses and domains",
+             f"user-profile.json holds {bad} entries that are not an address or a domain; they "
+             "count for nothing",
+             "read ~/.ea/config/user-profile.json in an editor (email, alt_emails, "
+             "institution.domains, institution.related_domains) and take them out")
     if waiting:
         n = sum(len(v) for v in waiting.values())
         warn("your addresses and domains",

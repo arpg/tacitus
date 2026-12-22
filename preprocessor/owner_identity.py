@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -106,10 +108,20 @@ def _clean(name: str, value) -> str:
     return v if name == "addresses" else v.lstrip("@")
 
 
+# What an address and a domain are made of, whole value: letters, digits
+# and the few marks a mailbox or a host name takes. A value is shown to
+# the owner and offered back to him as a command to run, so nothing a
+# shell or a terminal reads as more than text may pass.
+_DOMAIN = r"[a-z0-9-]+(?:\.[a-z0-9-]+)+"
+_ADDRESS_RE = re.compile(rf"[a-z0-9._%+-]+@{_DOMAIN}")
+_DOMAIN_RE = re.compile(_DOMAIN)
+MAX_VALUE_CHARS = 254
+
+
 def _valid(name: str, value: str) -> bool:
-    if name == "addresses":
-        return "@" in value and not value.startswith("@") and " " not in value
-    return bool(value) and "@" not in value and " " not in value
+    if not isinstance(value, str) or len(value) > MAX_VALUE_CHARS:
+        return False
+    return bool((_ADDRESS_RE if name == "addresses" else _DOMAIN_RE).fullmatch(value))
 
 
 def resident_values() -> dict[str, list[str]]:
@@ -276,31 +288,63 @@ def record_setup(values: dict) -> bool:
 
 def waiting() -> dict[str, list[str]]:
     """What user-profile.json names that the owner's copy does not hold:
-    values no owner process counts yet. {} in any process that is not the
-    owner's and when the copy cannot be used."""
+    values no owner process counts yet. Only values that are an address
+    or a domain (_valid): the rest can never be accepted, and malformed()
+    counts them. {} in any process that is not the owner's and when the
+    copy cannot be used."""
     mine = held() if _owner() else None
     if mine is None:
         return {}
     res = resident_values()
-    out = {n: [v for v in dict.fromkeys(_clean(n, x) for x in res[n]) if v and v not in mine[n]]
+    out = {n: [v for v in dict.fromkeys(_clean(n, x) for x in res[n])
+               if _valid(n, v) and v not in mine[n]]
            for n in LISTS}
     return {n: v for n, v in out.items() if v}
+
+
+def _well_formed(values: dict) -> dict[str, list[str]]:
+    """`values` ({list name: [values]}) less what is not an address or a
+    domain."""
+    return {n: [v for v in (_clean(n, x) for x in (values or {}).get(n) or ()) if _valid(n, v)]
+            for n in LISTS}
+
+
+def malformed(values: dict | None = None) -> int:
+    """How many entries of user-profile.json (or of `values`) are not an
+    address or a domain. A count, never the entries: their text is not
+    safe to show."""
+    res = resident_values() if values is None else values
+    return sum(1 for n in LISTS for x in (res.get(n) or ())
+               if str(x or "").strip() and not _valid(n, _clean(n, x)))
 
 
 # ── the CLI ───────────────────────────────────────────────────────────
 
 def report() -> dict:
-    res = resident_values()
-    owner, why = None, ""
+    """What `show` and the doctor say. Every value in it is an address or
+    a domain (_valid); `malformed` counts the profile's entries that are
+    not, and `owner_malformed` those of the owner's copy."""
+    raw = resident_values()
+    owner, why, owner_bad = None, "", 0
     if _owner():
         try:
             mine = owner_copy()
-            owner = {n: sorted(v) for n, v in mine.items()} if mine is not None else None
+            if mine is not None:
+                listed = {n: sorted(v) for n, v in mine.items()}
+                owner, owner_bad = _well_formed(listed), malformed(listed)
         except Refused as e:
             why = str(e)
-    return {"owner_process": _owner(), "refused": why, "owner": owner, "resident": res,
+    return {"owner_process": _owner(), "refused": why, "owner": owner,
+            "resident": _well_formed(raw), "malformed": malformed(raw),
+            "owner_malformed": owner_bad,
             "waiting": waiting() if owner is not None else {},
             "file": str(path()) if _owner() else ""}
+
+
+def _shown(name: str, values) -> list[str]:
+    """`values` as a line for the owner may carry them: addresses and
+    domains only, so nothing else reaches his terminal."""
+    return [v for v in (values or ()) if _valid(name, v)]
 
 
 def render(rep: dict) -> str:
@@ -315,13 +359,22 @@ def render(rep: dict) -> str:
                      "scheduled run makes it; `owner_identity.py adopt` makes it now.")
     shown = rep["owner"] if rep["owner"] is not None else rep["resident"]
     for n in LISTS:
-        lines.append(f"{SAYS[n]}: {', '.join(shown[n]) or 'none'}")
-    for n, values in (rep.get("waiting") or {}).items():
+        lines.append(f"{SAYS[n]}: {', '.join(_shown(n, shown.get(n))) or 'none'}")
+    for n in LISTS:
+        values = _shown(n, (rep.get("waiting") or {}).get(n))
+        if not values:
+            continue
         flag = {"addresses": "--address", "domains": "--domain",
                 "related_domains": "--related-domain"}[n]
         lines.append(f"In user-profile.json but not in your copy, so not counted as "
                      f"{SAYS[n]}: {', '.join(values)}. If they are yours: owner_identity.py "
-                     f"accept " + " ".join(f"{flag} {v}" for v in values))
+                     f"accept " + " ".join(f"{flag} {shlex.quote(v)}" for v in values))
+    if rep.get("malformed"):
+        lines.append(f"{rep['malformed']} entries in user-profile.json are not an address or a "
+                     f"domain. They count for nothing and are not shown.")
+    if rep.get("owner_malformed"):
+        lines.append(f"{rep['owner_malformed']} entries in your copy are not an address or a "
+                     f"domain. They count for nothing and are not shown; `drop` takes one out.")
     return "\n".join(lines)
 
 
@@ -354,14 +407,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"owner_identity: {'copy made' if res['written'] else 'nothing written'} "
                   f"({res['why']})")
         return 0
-    given ={"addresses": a.address, "domains": a.domain, "related_domains": a.related_domain}
+    given = {"addresses": a.address, "domains": a.domain, "related_domains": a.related_domain}
     try:
         if a.cmd == "accept" and a.all:
             for n, values in waiting().items():
                 given[n] = [*given[n], *values]
+        # A drop takes any value out, so a malformed one can leave the copy.
         bad = [v for n in LISTS for v in given[n] if not _valid(n, _clean(n, v))]
-        if bad:
-            print(f"Nothing changed: not an address or a domain: {', '.join(bad)}.")
+        if bad and a.cmd == "accept":
+            print(f"Nothing changed: {len(bad)} of the values given are not an address or a "
+                  f"domain.")
             return 1
         if not any(given.values()):
             print("Nothing to change.")

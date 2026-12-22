@@ -12,7 +12,7 @@
   that file, so use `pause` when the stop must hold.
 - **"Done" closes an item only where you said it.** When you say a short
   word like "done" or "yes", it closes an item only in the message you
-  just sent, or when your words name the item. A short word from earlier
+  just sent. A short word from earlier
   in the conversation leaves the item open with a card to confirm.
 - **A scheduled email closes the items its draft was written for.** An
   item named only in the scheduling request is not closed when the email
