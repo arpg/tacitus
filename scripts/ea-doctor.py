@@ -107,6 +107,11 @@ def warn(name, detail="", fix=""):
     rec("WARN", name, detail, fix)
 
 
+def info(name, detail="", _fix=""):
+    """An optional setting left at its default: shown, never a warning."""
+    rec("INFO", name, detail)
+
+
 def fail(name, detail="", fix=""):
     rec("FAIL", name, detail, fix)
 
@@ -548,7 +553,7 @@ def check_config(ea_dir: Path):
         ok(f"config: {name}")
     for name in OPTIONAL_CONFIG:
         p = _config_file(cfg, name)
-        (ok if p.exists() else warn)(f"config (optional): {name}",
+        (ok if p.exists() else info)(f"config (optional): {name}",
                                      "" if p.exists() else "absent; defaults apply",
                                      f"cp {REPO}/config/{name} {p} to customise")
     eac = cfg / "ea-config.json"
@@ -679,7 +684,7 @@ def check_env(ea_dir: Path) -> dict:
         (ok if env.get(k) else fail)(f"env: {k}", "" if env.get(k) else "unset",
                                      "add it to ~/.ea/.env (docs/SETUP.md 'The Slack environment files'); EA_SLACK_OWNER_ID is your Slack member id")
     for k in OPTIONAL_ENV:
-        (ok if env.get(k) else warn)(f"env (optional): {k}", "" if env.get(k) else "unset; default applies")
+        (ok if env.get(k) else info)(f"env (optional): {k}", "" if env.get(k) else "unset; default applies")
     secrets, source = _owner_secrets(ea_dir)
     if source is None:
         (fail if REQUIRED_SECRETS else warn)(
@@ -2821,6 +2826,7 @@ def main() -> int:
             check_codex_probe()
     fails = [r for r in RESULTS if r["status"] == "FAIL"]
     warns = [r for r in RESULTS if r["status"] == "WARN"]
+    infos = [r for r in RESULTS if r["status"] == "INFO"]
     # An expected miss is a FAIL whose name starts with one of the given
     # names; the exit code counts only the others. A name that matched no
     # FAIL is reported, not an error: in the reviewer mode the EA-Managed
@@ -2830,24 +2836,25 @@ def main() -> int:
     unmatched = [n for n in expected if not any(r["name"].startswith(n) for r in fails)]
     out: list[str] = []
     if a.json:
-        doc = {"results": RESULTS, "fail": len(fails), "warn": len(warns),
-               "pass": len(RESULTS) - len(fails) - len(warns)}
+        doc = {"results": RESULTS, "fail": len(fails), "warn": len(warns), "info": len(infos),
+               "pass": len(RESULTS) - len(fails) - len(warns) - len(infos)}
         if expected:
             doc["expected_missing"] = expected
             doc["unexpected_fail"] = [r["name"] for r in unexpected]
             doc["expected_missing_unmatched"] = unmatched
         out.append(json.dumps(doc, indent=1))
     else:
-        mark = {"PASS": "  ok  ", "WARN": " warn ", "FAIL": " FAIL "}
+        mark = {"PASS": "  ok  ", "INFO": " info ", "WARN": " warn ", "FAIL": " FAIL "}
         out.append(header())
         for r in RESULTS:
             line = f"[{mark[r['status']]}] {r['name']}"
             if r["detail"]:
                 line += f"  ({r['detail']})"
             out.append(line)
-            if r["status"] != "PASS" and r["fix"]:
+            if r["status"] in ("WARN", "FAIL") and r["fix"]:
                 out.append(f"           fix: {r['fix']}")
-        out.append(f"\n{len(RESULTS) - len(fails) - len(warns)} ok, {len(warns)} warn, {len(fails)} FAIL"
+        out.append(f"\n{len(RESULTS) - len(fails) - len(warns) - len(infos)} ok, {len(warns)} warn, {len(fails)} FAIL"
+                   + (f", {len(infos)} info" if infos else "")
                    + ("" if a.ci else f"  ({ea_dir})"))
         if expected:
             out.append(f"expected missing: {', '.join(expected)}"

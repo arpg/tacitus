@@ -379,16 +379,16 @@
     $('again').disabled = false;
     if (!r.ok) { $('summary').textContent = r.data.error || 'The checklist did not run.'; return; }
     const d = r.data;
-    $('summary').textContent = `${d.pass} ok, ${d.warn} to look at, ${d.fail} to fix`;
-    const mark = { PASS: 'ok', WARN: 'warn', FAIL: 'fail' };
+    $('summary').textContent = `${d.pass} ok, ${d.warn} to look at, ${d.fail} to fix` + (d.info ? `, ${d.info} left at their defaults` : '');
+    const mark = { PASS: 'ok', INFO: 'ok', WARN: 'warn', FAIL: 'fail' };
     // What to fix first: the FAIL rows, then the warnings, in the doctor's order.
-    const rank = { FAIL: 0, WARN: 1, PASS: 2 };
+    const rank = { FAIL: 0, WARN: 1, INFO: 2, PASS: 3 };
     const rows = d.results.slice().sort((a, b) => (rank[a.status] ?? 1) - (rank[b.status] ?? 1));
     $('rows').replaceChildren(...rows.map((row) => el('li', { class: 'row ' + (mark[row.status] || 'warn') },
-      el('span', { class: 'mark', text: mark[row.status] || row.status }),
+      el('span', { class: 'mark', text: row.status === 'INFO' ? 'info' : mark[row.status] || row.status }),
       el('span', { class: 'name', text: row.name }),
       row.detail ? el('span', { class: 'detail', text: row.detail }) : null,
-      row.status !== 'PASS' && row.fix ? el('span', { class: 'fix', text: 'Fix: ' + row.fix }) : null)));
+      (row.status === 'WARN' || row.status === 'FAIL') && row.fix ? el('span', { class: 'fix', text: 'Fix: ' + row.fix }) : null)));
   }
 
   async function done() {

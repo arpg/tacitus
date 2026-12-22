@@ -484,12 +484,13 @@ def test_crontab_drift_names_the_lines_and_both_fixes():
         assert "crontab -l >" in detail and "if master is" in detail
 
 
-def test_deploy_integrity_drift_and_match():
+def test_deploy_integrity_drift_and_match(monkeypatch):
     # Three-legged check: repo HEAD == deployed HEAD == running-instance
     # commit. Uses two throwaway git repos + a fake instance stamp.
     import subprocess as sp
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
+        monkeypatch.setenv("EA_LIVE_DIR", str(tmp / "no-live"))  # never the host's services tree
         repo, dep = tmp / "repo", tmp / "dep"
         for i, d in enumerate((repo, dep)):
             d.mkdir()
@@ -549,6 +550,39 @@ def test_deploy_integrity_drift_and_match():
         finally:
             (sentinel.REPO_DIR, sentinel.DEPLOY_DIR,
              sentinel.BOT_INSTANCE_FILE) = orig
+
+
+def test_deploy_integrity_on_the_updaters_release_layout(monkeypatch):
+    """With the services' tree a link to a release (docs/updates.md), the
+    release's commit is what the deployed copy must match, not the
+    checkout's HEAD. A temp link and a made-up `.deployed-commit` stand in
+    for the host's /opt/ea-system."""
+    import subprocess as sp
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        repo, dep, release = tmp / "checkout", tmp / "dep", tmp / "releases" / "r1"
+        release.mkdir(parents=True)
+        for i, d in enumerate((repo, dep)):
+            d.mkdir()
+            sp.run(["git", "-C", str(d), "init", "-q"], check=True)
+            d.chmod(0o755)
+            (d / ".git").chmod(0o755)
+            sp.run(["git", "-C", str(d), "-c", "user.email=t@t", "-c", "user.name=t",
+                    "commit", "-q", "--allow-empty", "-m", f"y{i}"], check=True)
+        head = sp.run(["git", "-C", str(dep), "rev-parse", "--short", "HEAD"],
+                      capture_output=True, text=True).stdout.strip()
+        live = tmp / "live"
+        live.symlink_to(release)
+        monkeypatch.setenv("EA_LIVE_DIR", str(live))
+        monkeypatch.setattr(sentinel, "REPO_DIR", repo)  # a checkout at another commit
+        monkeypatch.setattr(sentinel, "DEPLOY_DIR", dep)
+        monkeypatch.setattr(sentinel, "BOT_INSTANCE_FILE", tmp / "bot-instance.json")
+        (release / ".deployed-commit").write_text(head + "\n")
+        ok, msg = sentinel.check_deploy_integrity()
+        assert ok and "no bot-instance stamp" in msg, msg
+        (release / ".deployed-commit").write_text("abcdef0\n")
+        ok, msg = sentinel.check_deploy_integrity()
+        assert not ok and "DEPLOY DRIFT" in msg and "abcdef0" in msg, msg
 
 
 def test_crontab_drift_ignores_self_managed():
@@ -918,13 +952,14 @@ def test_afternoon_deferred_queue_not_alarmed():
 
 
 
-def test_deploy_integrity_tolerates_a_docs_only_gap_but_not_a_runtime_one():
+def test_deploy_integrity_tolerates_a_docs_only_gap_but_not_a_runtime_one(monkeypatch):
     """The deploy hook restarts the bot only for runtime files, so after a
     docs-only commit the running instance is one commit behind by design.
     The sentinel must not page for that, and must still page when a
     runtime file changed in the gap."""
     import subprocess as sp
     with tempfile.TemporaryDirectory() as td:
+        monkeypatch.setenv("EA_LIVE_DIR", str(Path(td) / "no-live"))  # never the host's services tree
         repo = Path(td) / "repo"
         repo.mkdir()
         sp.run(["git", "-C", str(repo), "init", "-q"], check=True)
