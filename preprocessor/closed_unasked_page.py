@@ -61,11 +61,19 @@ log = logging.getLogger("chat.web")
 DAYS = 30
 # The closes one answer holds; `more` counts the older ones past it.
 MAX_CLOSES = 300
+# The kinds of evidence one answer holds, the named ones first.
+MAX_KINDS = 40
+# The most of an unnamed signal's own name the page repeats.
+NAME_CHARS = 40
 AUTO = "auto"
 HANDS = (_cp.HAND_ASK, _cp.QUIET, AUTO)
 
 # Each kind of evidence in a person's words. A signal with no name here
-# reads as its own name with the marks taken out (name()).
+# has the shape of a signal's name or reads "Other evidence" alone; with
+# the shape it reads as the start of its own name, the marks taken out
+# (name()). The ledger's events give the page its signals, and the
+# assistant's account can write those, so no text of theirs reaches the
+# page whole.
 NAMES = {
     "llm:reconcile-elsewhere": "You answered it in another conversation",
     "llm:reconcile-no-ask": "The new mail asks nothing of you",
@@ -105,8 +113,26 @@ def name(signal: str) -> str:
     known = NAMES.get(base)
     if known:
         return known
+    if not _cp._SIGNAL_RE.fullmatch(base):
+        return "Other evidence"
     words = " ".join(base.replace("llm:", "").replace(":", " ").replace("_", " ").replace("-", " ").split())
+    words = words[:NAME_CHARS].strip()
     return f"Other evidence ({words})" if words else "Other evidence"
+
+
+def listed(base: str, data: dict) -> bool:
+    """Whether the page gives this signal a row and a choice: one it has a
+    name for, one the owner's processes make, one that starts out closing
+    without asking, or one the owner's own file holds a hand or a state
+    for. A signal that only the ledger's events name gets neither: the
+    assistant's account can write those."""
+    if not _cp.in_loop(base):
+        return False
+    if (base in NAMES or base in _cp.LLM_LOOP or base in _cp.WATCHED or base in _cp.SEEDED
+            or base in _cp.SEEDED_RENEWED or base in (data.get("hand") or {})):
+        return True
+    return any(_cp.base_signal(k) == base and isinstance(rec, dict) and rec.get("state")
+               for k, rec in (data.get("signals") or {}).items())
 
 
 def _kind(key: str) -> str:
@@ -130,10 +156,16 @@ def _key_line(k: dict, hand: str, does: str, single: bool) -> str:
     head = "" if single and kind == "on other mail" else kind[0].upper() + kind[1:] + ": "
     have = (f"You agreed with {k['confirmed']} of its last {k['decisions']}" if k["decisions"]
             else "You have answered none yet")
+    if does == _cp.PROMOTED and hand == _cp.QUIET:
+        return (f"{head}Closes without asking now, on every item: its record earned that before "
+                f"you chose Close quietly. {have}.")
     if does in _cp.AT_ONCE:
         return f"{head}Closes without asking now. {have}."
     if hand == _cp.HAND_ASK:
         return f"{head}Asks you first, because you set it. {have}."
+    if does == _cp.DEMOTED and hand == _cp.QUIET:
+        return (f"{head}Asks you first, because you opened one of its closes again. "
+                "Close quietly waits until your answers agree with it again.")
     if does == _cp.DEMOTED:
         return (f"{head}Asks you first, because you opened one of its closes again. "
                 "It closes by itself again when your answers agree with it.")
@@ -168,8 +200,9 @@ def _mark_keep(rows: list[dict]) -> None:
             row["keep_level"] = found.get(str(id(row)), "local")
     except Exception as e:
         log.warning("closed without asking: the keep check could not run; mail items read local: %s", e)
+        from_mail = _home()._from_mail
         for row in rows:
-            if row.get("conversation_id") or row.get("source_message_id"):
+            if from_mail(row):
                 row["keep_level"] = "local"
 
 
@@ -182,17 +215,42 @@ def _title(row: dict | None) -> str:
     return hs._plain(row.get("description"), 120) or "An item"
 
 
+def _order(found: list[dict]) -> list[dict]:
+    """The closes that stand first, each newest first."""
+    hs = _home()
+    return sorted(found, key=lambda r: (r["now"] != "closed", -(hs._ts(r["at"]) or 0)))
+
+
+def _found(conn, now) -> list[dict]:
+    return _order(_closure.unasked_closes(conn, since=_cp._iso(now - timedelta(days=DAYS))))
+
+
+def _stands(lid: str) -> bool:
+    """Whether `lid` has a close made without a card that still stands: the
+    events alone, with no row, keep check or decision read."""
+    path = _cp.ledger_path()
+    if not path.exists():
+        return False
+    conn = _ledger.guarded_connect(path, read_only=True)
+    try:
+        return any(r["id"] == lid and r["now"] == "closed" for r in _found(conn, _cp._now_dt()))
+    finally:
+        conn.close()
+
+
 def _read(now=None) -> tuple[list[dict], dict, list]:
-    """(the closes made without a card in the last DAYS days with their
-    rows, {id: row}, the decisions of the lookback) from the ledger."""
+    """(the closes made without a card in the last DAYS days in the page's
+    order, {id: row} for the MAX_CLOSES the page shows, the decisions of
+    the lookback) from the ledger. Only the rows shown are read and put
+    through the keep check."""
     now = now or _cp._now_dt()
     path = _cp.ledger_path()
     if not path.exists():
         return [], {}, []
     conn = _ledger.guarded_connect(path, read_only=True)
     try:
-        found = _closure.unasked_closes(conn, since=_cp._iso(now - timedelta(days=DAYS)))
-        ids = sorted({r["id"] for r in found})
+        found = _found(conn, now)
+        ids = sorted({r["id"] for r in found[:MAX_CLOSES]})
         rows: dict = {}
         conn.row_factory = sqlite3.Row
         for i in range(0, len(ids), 500):
@@ -207,22 +265,23 @@ def _read(now=None) -> tuple[list[dict], dict, list]:
 
 
 def closes(found: list[dict], rows: dict) -> list[dict]:
-    """The page's list: the closes that stand first, each newest first."""
+    """The page's list from the closes in the page's order (_read): the
+    first MAX_CLOSES. A close whose row is no longer in the ledger has no
+    Not done: nothing is left to open."""
     hs = _home()
-    out = [{"id": r["id"], "title": _title(rows.get(r["id"])), "at": hs._ts(r["at"]) or 0,
-            "why": name(r["signal"]), "state": STANDS.get(r["now"], "Open again"),
-            "undo": r["now"] == "closed"} for r in found]
-    out.sort(key=lambda c: (not c["undo"], -c["at"]))
-    return out
+    return [{"id": r["id"], "title": _title(rows.get(r["id"])), "at": hs._ts(r["at"]) or 0,
+             "why": name(r["signal"]), "state": STANDS.get(r["now"], "Open again"),
+             "undo": r["now"] == "closed" and r["id"] in rows} for r in found[:MAX_CLOSES]]
 
 
 def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
     """Each kind of evidence the page shows: one the owner set by hand, one
     with a state in the policy, one that starts out closing without asking
     (closure_policy.seeded), one he has answered a card of, one that
-    closed something in the list, and the watched ones. The ones that
-    close without asking now come first, then the ones with the most
-    answers."""
+    closed something in the list, and the watched ones; of those, only
+    the ones listed() passes, and MAX_KINDS at most, the named ones first.
+    The ones that close without asking now come first, then the ones with
+    the most answers."""
     bases = set(_cp.WATCHED) | set(data.get("hand") or {})
     bases |= {_cp.base_signal(k) for k, rec in (data.get("signals") or {}).items() if rec.get("state")}
     bases |= {_cp.base_signal(d.signal) for d in ds if d.track in _cp.PROPOSING}
@@ -230,7 +289,8 @@ def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
     if data:
         bases |= set(_cp.SEEDED) | set(_cp.SEEDED_RENEWED)
     out = []
-    for base in sorted(b for b in bases if _cp.in_loop(b)):
+    shown = sorted((b for b in bases if listed(b, data)), key=lambda b: (b not in NAMES, b))[:MAX_KINDS]
+    for base in shown:
         p = _cp.progress(base, ds, now=now, data=data)
         hand = p["hand"] or AUTO
         keys = list(p["keys"])
@@ -258,8 +318,7 @@ class WebSettings:
 
     def get(self) -> dict:
         found, rows, ds = _read()
-        listed = closes(found, rows)
-        out = {"days": DAYS, "closes": listed[:MAX_CLOSES], "more": max(0, len(listed) - MAX_CLOSES),
+        out = {"days": DAYS, "closes": closes(found, rows), "more": max(0, len(found) - MAX_CLOSES),
                "signals": [], "on": False}
         if not _cp._owner():
             # The hands are the owner's file's alone: a process that is not
@@ -289,8 +348,7 @@ class WebSettings:
         by = str((who or {}).get("credential") or "unknown")[:20]
         if isinstance(body, dict) and set(body) == {"undo"} and isinstance(body["undo"], str):
             lid = body["undo"]
-            found, _rows, _ds = _read()
-            if not any(r["id"] == lid and r["now"] == "closed" for r in found):
+            if not _stands(lid):
                 raise ValueError(CHANGED)
             said = self._reopen(lid)
             log.info("web chat: a close made without a card was undone (%s): %s", by, lid)
@@ -298,7 +356,7 @@ class WebSettings:
         if (isinstance(body, dict) and set(body) == {"signal", "hand"}
                 and isinstance(body["signal"], str) and body["hand"] in HANDS):
             base = _cp.base_signal(body["signal"])
-            if base != body["signal"] or not _cp.in_loop(base):
+            if base != body["signal"] or not listed(base, _cp.load()):
                 raise ValueError(f"{_brand.assistant()} knows no such kind of evidence to set.")
             got = _cp.set_hand(base, body["hand"])
             if got.get("refused"):

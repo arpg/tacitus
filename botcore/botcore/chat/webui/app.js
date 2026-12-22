@@ -5131,7 +5131,9 @@ async function saveTranscripts(body) {
 // owner's choice for it. Each change is one save the bot's own process applies as the owner's; through the relay the
 // page only reads, and says so.
 const HANDS = [['ask', 'Ask me'], ['quiet', 'Close quietly'], ['auto', 'Let my record decide']];
+let closedShown = null; // the last answer drawn: what the bot holds, as far as this page knows
 function renderClosed(d) {
+  closedShown = d;
   const list = d.closes || [], kinds = d.signals || [], own = !T.relay;
   const day = (at) => new Date(at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
   $('cl-list').replaceChildren(...list.map((c) => h('li', {}, h('span', { class: 'cl-title' }, c.title),
@@ -5160,7 +5162,8 @@ async function saveClosed(body) {
     said = `Not saved: ${e.message}`;
     got = await call('GET', '/settings/closed').catch(() => null);
   }
-  if (got) renderClosed(got); else ctl.forEach((el) => { el.disabled = false; });
+  // Neither the save nor the read after it answered: the last answer drawn again, so no choice shows that was not saved.
+  if (got || closedShown) renderClosed(got || closedShown); else ctl.forEach((el) => { el.disabled = false; });
   (group && $('cl-kinds').querySelector(`[name="${group}"]:checked`) || $('settings-back')).focus(); // the redraw took the focus: back on the choice, or on Back
   $('cl-note').textContent = said;
 }

@@ -939,6 +939,10 @@ copy that reaches the bot through the relay reads the page and shows no
 control. No chat turn and no tool of the assistant's sets a hand: the page
 takes no staged request, and `closure_policy.py hand` refuses a process
 that is not the owner's.
+The ledger's events name the signals, and the assistant's account can
+write those: a signal the page has no name for reads "Other evidence"
+with at most the start of a name in a signal's shape, and only a kind the
+code knows or the owner's own policy file holds gets a row and a choice.
 
 **The deeper briefing** (`preprocessor/home_deeper.py`). Each open
 ledger row has a briefing written ahead of the tap and stored, so an

@@ -8,4 +8,7 @@
   can set each one yourself: Ask me, Close quietly, or Let my record
   decide. Only you can change these, in your own copy of the app on your
   own network; a phone away from home shows the page and no controls, and
-  the assistant cannot set them in a conversation.
+  the assistant cannot set them in a conversation. The page
+  repeats no long text from the list's records as a kind of evidence, and
+  gives a choice only for the kinds Tacitus knows or your own settings
+  hold.

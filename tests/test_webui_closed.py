@@ -125,6 +125,24 @@ def test_a_refused_change_says_why_and_shows_what_the_bot_holds(app):
     assert errors == ["Failed to load resource: the server responded with a status of 400 (Bad Request)"]
 
 
+def test_a_save_that_gets_no_answer_at_all_puts_the_choice_back(app):
+    """The save fails and so does the read after it: the page draws the
+    last answer it has again, so the choice that was not saved is not the
+    one checked, and the controls work."""
+    from playwright.sync_api import expect
+    page, stub, _errors = _open(app, unasked=CLOSED, context={"service_workers": "block"})
+    kinds = page.locator("#cl-kinds li")
+    expect(kinds.nth(1).locator("input[value=auto]")).to_be_checked()
+    page.route("**/api/settings/closed", lambda route: route.abort())
+    kinds.nth(1).locator("label:has-text('Close quietly')").click()
+    expect(page.locator("#cl-note")).to_contain_text("Not saved")
+    expect(kinds.nth(1).locator("input[value=auto]")).to_be_checked()
+    expect(kinds.nth(1).locator("input[value=quiet]")).not_to_be_checked()
+    expect(page.locator("#cl-kinds input:enabled")).to_have_count(6)
+    expect(page.locator("#cl-list button:enabled")).to_have_count(2)
+    assert stub.unasked_posts == []
+
+
 def test_the_empty_page_says_what_will_show_here_in_plain_words(app):
     from playwright.sync_api import expect
     page, _stub, errors = _open(app, unasked={"closes": [], "signals": []},

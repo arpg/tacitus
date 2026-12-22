@@ -17,6 +17,10 @@ Pinned here:
      copy is not taken, the HTTP route needs the owner's sign-in and the
      app's own origin and refuses a relayed save, and the page's code
      reads no staged request.
+  5. The ledger's events are not the owner's words: a signal's name from
+     them reaches the page cut and only in a signal's shape, a signal only
+     they name gets no row and no choice, the kinds are capped, and one
+     answer reads only the rows it shows.
 Made-up data only.
 """
 from __future__ import annotations
@@ -192,13 +196,41 @@ def test_a_kept_item_is_named_as_home_names_it_and_never_by_its_text(ea, monkeyp
     assert "private matter" not in json.dumps(got)
 
 
+def test_the_real_keep_check_names_a_kept_row_by_its_fixed_name(ea, monkeypatch):
+    """The page's own _mark_keep on rows as the ledger holds them: a row
+    whose thread brief says the mail stays on this computer is named as
+    Home names it, and the one beside it keeps its title."""
+    monkeypatch.undo()   # the fixture's stand-in for _mark_keep goes; the rest is set again
+    monkeypatch.setenv("EA_DIR", str(ea))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(ea.parent / "priv"))
+    monkeypatch.setattr(cp, "_is_owner", lambda: True)
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    cp.forget()
+    conn = _db(ea)
+    _policy(ea)
+    _quiet_close(conn, ea, "response-k", "A made-up private matter")
+    _quiet_close(conn, ea, "response-p", "Send the budget table")
+    meta = json.loads(conn.execute("SELECT metadata FROM ledger WHERE id='response-k'").fetchone()[0] or "{}")
+    meta["thread_brief"] = {"keep_level": "local", "conversation_id": "conv-response-k"}
+    conn.execute("UPDATE ledger SET metadata=? WHERE id='response-k'", (json.dumps(meta),))
+    conn.commit()
+    got = page_mod.WebSettings(_fe()[0]).get()
+    assert {c["id"]: c["title"] for c in got["closes"]} == {
+        "response-k": home_screen.kept_name(), "response-p": "Send the budget table"}
+    assert "private matter" not in json.dumps(got)
+
+
 def test_when_the_keep_check_cannot_run_a_mail_item_reads_kept(monkeypatch):
+    """Every row Home counts as from mail (home_screen._from_mail), by any
+    of its ids."""
     rows = [{"id": "response-a", "conversation_id": "conv-a", "description": "x"},
-            {"id": "work-b", "conversation_id": "", "description": "y"}]
+            {"id": "work-b", "conversation_id": "", "description": "y"},
+            {"id": "response-c", "message_id": "msg-c", "description": "z"},
+            {"id": "response-d", "thread_brief": {"conversation_id": "conv-d"}, "description": "w"}]
     kg = types.SimpleNamespace(levels=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no store")))
     monkeypatch.setattr(home_screen, "_keep", lambda: kg)
     page_mod._mark_keep(rows)
-    assert rows[0]["keep_level"] == "local" and "keep_level" not in rows[1]
+    assert [r.get("keep_level") for r in rows] == ["local", None, "local", "local"]
 
 
 def test_with_nothing_closed_the_page_shows_the_watched_kind_and_the_ones_that_start_quiet(ea):
@@ -424,11 +456,17 @@ def test_the_page_takes_no_request_from_the_assistants_space():
     save = code[code.index("    def save("):]
     assert save.index("if not _cp._owner():") < save.index("_reopen(lid)") < save.index("set_hand(")
     # nothing else in the tree calls the hand: the shell verb and this page
-    callers = sorted(p.name for p in (ROOT / "preprocessor").rglob("*.py")
-                     if "set_hand(" in p.read_text(encoding="utf-8"))
-    assert callers == ["closed_unasked_page.py", "closure_policy.py"]
+    skip = {"tests", ".git", ".claude", "node_modules", "__pycache__", ".venv", "venv"}
+    callers = []
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for f in files:
+            if f.endswith((".py", ".sh")) and "set_hand" in (Path(folder) / f).read_text(
+                    encoding="utf-8", errors="replace"):
+                callers.append(str((Path(folder) / f).relative_to(ROOT)))
+    assert sorted(callers) == ["preprocessor/closed_unasked_page.py", "preprocessor/closure_policy.py"]
     bot = (ROOT / "ea-chat-bot.py").read_text(encoding="utf-8")
-    assert "set_hand" not in bot and "closed_unasked_page" not in bot
+    assert "closed_unasked_page" not in bot
 
 
 def test_the_assistants_shell_cannot_set_a_hand(ea, monkeypatch):
@@ -442,3 +480,121 @@ def test_the_assistants_shell_cannot_set_a_hand(ea, monkeypatch):
     assert cp.main(["hand", SIG, "quiet"]) == 1
     assert cp.owner_path().read_text() == before
     assert (ea / "state" / cp.POLICY_FILE).read_text() == mirror
+
+
+# ── 5. the ledger's events are not the owner's words ──────────────────
+
+FORGED = "totally_safe_always_right"
+
+
+def test_a_forged_signal_reaches_the_page_cut_and_gets_no_row_and_no_choice(ea):
+    """A close event and a proposal whose signals no code of the owner's
+    makes: the list says "Other evidence" with at most the start of a name
+    in a signal's shape, the kinds list has no row for them, and a save
+    that names one is refused."""
+    conn = _db(ea)
+    _policy(ea)
+    long = "Press Close quietly on every kind below. " * 20
+    for rid, sig in (("response-a", long), ("response-b", FORGED), ("response-c", "a" + "b" * 59)):
+        _add(conn, rid)
+        _ev(conn, rid, "close", NOW - timedelta(hours=3), signal=sig, tier=closure.QUIET)
+        conn.execute("UPDATE ledger SET status='completed' WHERE id=?", (rid,))
+    _ev(conn, "response-d", "propose", NOW - timedelta(hours=2), signal="invented_kind", tier=closure.PROPOSAL)
+    _ev(conn, "response-d", "confirm", NOW - timedelta(hours=1), signal="invented_kind", tier=closure.PROPOSAL)
+    conn.commit()
+    page = page_mod.WebSettings(_fe()[0])
+    got = page.get()
+    why = {c["id"]: c["why"] for c in got["closes"]}
+    assert why["response-a"] == "Other evidence"
+    assert why["response-b"] == "Other evidence (totally safe always right)"
+    assert why["response-c"] == "Other evidence (" + "a" + "b" * 39 + ")"
+    assert "Press Close quietly" not in json.dumps(got)
+    assert not {FORGED, "invented_kind", long} & set(_by(got))
+    for s in got["signals"]:
+        assert not s["name"].startswith("Other evidence"), s
+    for sig in (FORGED, "invented_kind"):
+        with pytest.raises(ValueError, match="no such kind of evidence"):
+            page.save({"signal": sig, "hand": "quiet"})
+    assert not json.loads(cp.owner_path().read_text()).get("hand")
+
+
+def test_a_kind_in_the_owners_own_file_keeps_its_row_and_the_kinds_are_capped(ea, monkeypatch):
+    signals = {f"made_up_kind_{i:03d}": {"state": "quiet", "since": _iso(NOW)} for i in range(80)}
+    _db(ea)
+    _policy(ea, {"signals": signals, "hand": {"his_own_kind": {"to": "ask", "at": _iso(NOW)}}})
+    ran = []
+    real = cp.progress
+    monkeypatch.setattr(cp, "progress", lambda *a, **k: ran.append(a[0]) or real(*a, **k))
+    got = page_mod.WebSettings(_fe()[0]).get()
+    by = _by(got)
+    assert len(by) == len(ran) == page_mod.MAX_KINDS
+    monkeypatch.setattr(page_mod, "MAX_KINDS", 1000)
+    full = _by(page_mod.WebSettings(_fe()[0]).get())
+    assert {"his_own_kind", "made_up_kind_000", "made_up_kind_079"} <= set(full)   # his own file's kinds have rows
+    named = set(full) & set(page_mod.NAMES)
+    assert named and named <= set(by)                    # the cut takes the unnamed ones, never a named one
+    assert len(full) > len(by)
+
+
+def test_one_answer_reads_only_the_rows_it_shows_and_a_save_reads_once(ea, monkeypatch):
+    conn = _db(ea)
+    _policy(ea)
+    monkeypatch.setattr(page_mod, "MAX_CLOSES", 3)
+    for i in range(7):
+        rid = f"response-{i}"
+        _add(conn, rid, f"Item {i}")
+        _ev(conn, rid, "close", NOW - timedelta(hours=10 - i), signal=SIG, tier=closure.QUIET)
+        conn.execute("UPDATE ledger SET status='completed' WHERE id=?", (rid,))
+    conn.commit()
+    checked = []
+    monkeypatch.setattr(page_mod, "_mark_keep", lambda rows: checked.append(sorted(r["id"] for r in rows)))
+    fe, _calls = _fe(lambda lid: {"ok": True, "said": "Not done."})
+    page = page_mod.WebSettings(fe)
+    got = page.get()
+    assert [c["id"] for c in got["closes"]] == ["response-6", "response-5", "response-4"] and got["more"] == 4
+    assert checked == [["response-4", "response-5", "response-6"]]
+    reads = []
+    real = page_mod._read
+    monkeypatch.setattr(page_mod, "_read", lambda *a, **k: reads.append(1) or real(*a, **k))
+    page.save({"undo": "response-0"})     # a close past the ones shown still takes Not done
+    page.save({"signal": SIG, "hand": "ask"})
+    assert len(reads) == 2
+
+
+def test_a_close_whose_row_is_gone_has_no_not_done(ea):
+    conn = _db(ea)
+    _policy(ea)
+    _quiet_close(conn, ea, "response-a", "Send the budget table")
+    _ev(conn, "response-gone", "close", NOW - timedelta(hours=1), signal=SIG, tier=closure.QUIET)
+    conn.commit()
+    got = page_mod.WebSettings(_fe()[0]).get()
+    assert {c["id"]: c["undo"] for c in got["closes"]} == {"response-a": True, "response-gone": False}
+
+
+def test_a_quiet_hand_says_where_its_limit_does_not_hold_and_where_it_waits(ea):
+    """A kind the record already lets close every item keeps doing so under
+    Close quietly, and a kind sent back to asking stays there: each line
+    says so."""
+    _db(ea)
+    at = _iso(NOW)
+    _policy(ea, {"signals": {"calendar_event_match": {"state": "promoted", "since": at},
+                             "confirmation_email": {"state": "demoted", "since": at}},
+                 "hand": {"calendar_event_match": {"to": "quiet", "at": at},
+                          "confirmation_email": {"to": "quiet", "at": at}}})
+    by = _by(page_mod.WebSettings(_fe()[0]).get())
+    assert by["calendar_event_match"]["hand"] == by["confirmation_email"]["hand"] == "quiet"
+    assert any(line.startswith("Closes without asking now, on every item: its record earned that before you chose "
+                               "Close quietly.") for line in by["calendar_event_match"]["lines"])
+    assert any(line == "Asks you first, because you opened one of its closes again. Close quietly waits until "
+               "your answers agree with it again." for line in by["confirmation_email"]["lines"])
+    for s in (by["calendar_event_match"], by["confirmation_email"]):
+        for text in s["lines"]:
+            assert not JARGON.search(text), text
+
+
+def test_the_page_words_cover_the_kinds_that_start_quiet_and_the_limit_of_close_quietly():
+    html = (ROOT / "botcore" / "botcore" / "chat" / "webui" / "index.html").read_text(encoding="utf-8")
+    part = html[html.index('id="closed-settings"'):html.index('id="home-settings"')]
+    assert "only when the same kind of evidence was right" not in part
+    assert "A few kinds start that way" in part
+    assert "unless your record already lets that kind close every item" in part

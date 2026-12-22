@@ -1,1 +1,2 @@
 +62  the Settings page "Closed without asking" (the menu row, the 30-day list with Not done on each close that stands, each kind of evidence with what it does now, what it still needs and its Ask me, Close quietly or Let my record decide, the empty lines, and the read-only draw through the relay)
++3  the Closed without asking page draws the last answer it has again when a save and the read after it both fail, so no choice shows that was not saved
