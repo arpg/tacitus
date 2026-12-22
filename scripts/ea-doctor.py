@@ -2213,6 +2213,25 @@ def check_hardening():
         ok("hardening: services off the ea-bot tree")
 
 
+def check_mediator_guard(check=None):
+    """Linux: what owner processes outside the mail mediator's sandbox trust
+    is read-only to the running mediator (preprocessor/mediator_guard.py):
+    by path under its AppArmor profile, or by read-only mounts alone, which
+    an owner process's rewrite of a file lifts (#925). Silent when no
+    mediator runs. `check` stands in for mediator_guard.check in tests."""
+    if check is None:
+        try:
+            import mediator_guard
+        except Exception:
+            return
+        check = mediator_guard.check
+    got = check()
+    if got is None:
+        return
+    status, detail, fix = got
+    (ok if status == "PASS" else warn)("hardening: mediator guard", detail, fix)
+
+
 def check_decks(ea_dir: Path):
     """The optional deck lane (the owner's slidev-decks plugin). WARN when it is not
     installed; FAIL only on a half install, which is what would surface to
@@ -2843,6 +2862,7 @@ def main() -> int:
         check_services()
         check_dashboard_bind()
         check_hardening()
+        check_mediator_guard()
         check_decks(ea_dir)
         check_plugins(ea_dir)
         check_plugin_secret_rotation(ea_dir)

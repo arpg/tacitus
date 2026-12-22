@@ -153,6 +153,8 @@ FAMILIES = {
             "sudo -n systemctl disable --now ea-chat-bot ea-mail-mediator tacitus-update.timer 2>/dev/null; true",
             "sudo -n rm -rf /etc/systemd/system/ea-chat-bot.service* /etc/systemd/system/ea-mail-mediator.service* "
             "/etc/systemd/system/tacitus-update.*; sudo -n systemctl daemon-reload; true",
+            "[ -e /etc/apparmor.d/ea-mail-mediator ] && sudo -n apparmor_parser -R /etc/apparmor.d/ea-mail-mediator "
+            "2>/dev/null; sudo -n rm -f /etc/apparmor.d/ea-mail-mediator; true",
             "command -v tailscale >/dev/null && sudo -n tailscale serve --https=8444 off 2>/dev/null; true",
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-chat-bot",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",

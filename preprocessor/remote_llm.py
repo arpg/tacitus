@@ -149,6 +149,21 @@ LOAD_S = 220
 LOAD_MAX_S = 300
 DOWN_AFTER_S = 2 * LOAD_MAX_S
 LOADER_TIMEOUT_S = LOAD_MAX_S + 30
+# How long the status light lets a load run before it says the model is
+# not answering (load_grace_s): the GRACE_PCT percentile of the loads this
+# install measured over the last GRACE_DAYS (each episode that ended in an
+# answer, its length from its start), plus GRACE_PAD_S, never under
+# DOWN_AFTER_S and never over GRACE_MAX_S. On a server that other users
+# switch to other models, a load is often two or three in a row (another
+# model's, then ours, sometimes again), so the loads measured here, not one
+# load's length, say what is normal. With fewer than GRACE_MIN_N loads
+# measured, DOWN_AFTER_S. The state keeps at most LOADS_KEPT of them.
+GRACE_DAYS = 14
+GRACE_PCT = 95
+GRACE_PAD_S = 60
+GRACE_MAX_S = 20 * 60
+GRACE_MIN_N = 10
+LOADS_KEPT = 500
 # A timeout or an unreachable switcher reads as a load when the last call
 # succeeded within this long (the model is evicted while the owner's lanes
 # sleep, so a quiet night's first call finds it gone).
@@ -732,7 +747,49 @@ def _clean_state(raw) -> dict:
         if isinstance(ep.get("form"), str) and ep["form"] in FORM_WORDS:
             clean["form"] = ep["form"]
         out["episode"] = clean
+    loads = raw.get("loads")
+    if isinstance(loads, list):
+        out["loads"] = [[_num(x[0]), _num(x[1])] for x in loads[-LOADS_KEPT:]
+                        if isinstance(x, list) and len(x) == 2 and _num(x[0]) is not None
+                        and _num(x[1]) is not None and _num(x[1]) >= 0]
     return out
+
+
+def keep_load(st: dict, now: float, seconds: float) -> None:
+    """Add one measured load (an episode that ended in an answer, `seconds`
+    from its start) to the state's `loads`, dropping those older than
+    GRACE_DAYS. A long outage counts as GRACE_MAX_S: past the ceiling its
+    length changes no percentile the grace can take."""
+    loads = [x for x in st.get("loads") or [] if now - x[0] <= GRACE_DAYS * 86400]
+    loads.append([round(now), int(round(min(float(seconds), GRACE_MAX_S)))])
+    st["loads"] = loads[-LOADS_KEPT:]
+
+
+def load_grace_s(st: dict | None = None, now: float | None = None) -> float:
+    """How long a load may run before the status light shows the model as
+    not answering: the GRACE_PCT percentile (nearest rank) of the loads
+    measured over the last GRACE_DAYS plus GRACE_PAD_S, within DOWN_AFTER_S
+    and GRACE_MAX_S; DOWN_AFTER_S with fewer than GRACE_MIN_N loads."""
+    st = reload_state() if st is None else st
+    now = _clock() if now is None else now
+    xs = sorted(x[1] for x in st.get("loads") or [] if now - x[0] <= GRACE_DAYS * 86400)
+    if len(xs) < GRACE_MIN_N:
+        return float(DOWN_AFTER_S)
+    rank = max(0, -(-GRACE_PCT * len(xs) // 100) - 1)
+    return float(min(GRACE_MAX_S, max(DOWN_AFTER_S, xs[rank] + GRACE_PAD_S)))
+
+
+def loads_from_log(records: list[dict], now: float) -> list[list[float]]:
+    """The loads of the last GRACE_DAYS in a call log (replay): the state's
+    `loads` for an install whose state predates them."""
+    st: dict = {}
+    for row in replay(records):
+        if now - row["end"] > GRACE_DAYS * 86400 or row["end"] > now + 60:
+            continue
+        for k in ("reload_s", "outage_s"):
+            if row.get(k) is not None:
+                keep_load(st, row["end"], row[k])
+    return st.get("loads") or []
 
 
 def reload_state() -> dict:
@@ -869,6 +926,7 @@ def apply_ok(st: dict, now: float, started: float | None = None) -> dict:
             end = now if asked <= max(until, seen) + RETRY_MAX_S else max(until, seen)
             got["reload_s"] = int(round(max(0.0, min(end, now) - since)))
             st["last_load"] = now
+        keep_load(st, now, got.get("reload_s", got.get("outage_s", 0)))
     st["last_ok"] = now
     return got
 
@@ -889,7 +947,13 @@ def _note_ok(started: float | None = None) -> dict:
     if not st.get("episode") and (st.get("last_ok") or 0) > now - OK_WRITE_S:
         return {}
     got: dict = {}
-    _edit_reload(lambda st: got.update(apply_ok(st, now, started)))
+
+    def edit(st):
+        if st.get("episode") and "loads" not in st:
+            # A state from before the loads were kept: the call log has them.
+            st["loads"] = loads_from_log(read("calls.jsonl"), now)
+        got.update(apply_ok(st, now, started))
+    _edit_reload(edit)
     return got
 
 
@@ -966,16 +1030,22 @@ def replay(records: list[dict]) -> list[dict]:
 def reload_stats(records: list[dict] | None = None, *, days: int = 7, now: float | None = None) -> dict:
     """Reloads apart from failures over the last `days`, counts only:
     {"days", "reloads", "lost_s", "outages", "outage_s", "loading", "down",
-     "error", "by_day": {YYYY-MM-DD: the same counts}}. `loading`, `down`
-    and `error` count failed calls by class; a reload is a load that ended
-    in an answer (apply_ok: its time lost), an outage an episode that went
-    on past DOWN_AFTER_S."""
+     "error", "by_day": {YYYY-MM-DD: the same counts}, "grace_s"}. `loading`,
+    `down` and `error` count failed calls by class; a reload is a load that
+    ended in an answer (apply_ok: its time lost), an outage an episode that
+    went on past DOWN_AFTER_S. `grace_s` is load_grace_s of the log's loads
+    over the last GRACE_DAYS: how long the light lets a load run."""
     now = _clock() if now is None else now
     records = records if records is not None else read("calls.jsonl")
     lo = now - days * 86400
     keys = ("reloads", "lost_s", "outages", "outage_s", "loading", "down", "error")
     out: dict = {"days": days, **{k: 0 for k in keys}, "by_day": {}}
+    measured: dict = {}
     for row in replay(records):
+        if now - GRACE_DAYS * 86400 <= row["end"] <= now + 60:
+            for k in ("reload_s", "outage_s"):
+                if row.get(k) is not None:
+                    keep_load(measured, row["end"], row[k])
         if row["end"] < lo or row["end"] > now + 60:
             continue
         day = datetime.fromtimestamp(row["end"]).astimezone().date().isoformat()
@@ -989,6 +1059,7 @@ def reload_stats(records: list[dict] | None = None, *, days: int = 7, now: float
                 t["outage_s"] += int(row["outage_s"])
             elif not row["ok"]:
                 t[row["class"]] += 1
+    out["grace_s"] = int(load_grace_s(measured, now))
     return out
 
 

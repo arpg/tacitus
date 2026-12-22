@@ -104,9 +104,10 @@ RANK = {"ok": 0, "warn": 1, "problem": 2}
 SENTINEL_STALE_S = 40 * 60
 GRAPH_BREAKERS = ("graph", "graph-background")
 # Readings and outages that must last this long before the light shows them.
-# The owner's own model: as long as its server may take to load it, two slow
-# loads back to back (remote_llm.DOWN_AFTER_S, from the 218 to 287 s
-# measured); a load in progress never shows at all.
+# The owner's own model: as long as a load on its server lasts on this
+# install (remote_llm.load_grace_s: the loads measured over the last two
+# weeks, at least two slow loads back to back, LOCAL_GRACE_S); a load in
+# progress never shows at all.
 LOCAL_GRACE_S = _remote_llm.DOWN_AFTER_S
 RELAY_GRACE_S = 10 * 60
 # A plan reading older than this says nothing about now.
@@ -670,11 +671,24 @@ def _hosted_name(model_routing) -> str:
         return "a hosted model"
 
 
+def local_grace_s() -> float:
+    """How long a load of the owner's own model may run before the light
+    shows it (remote_llm.load_grace_s); LOCAL_GRACE_S when that cannot be
+    read."""
+    try:
+        return float(_remote_llm.load_grace_s())
+    except Exception:
+        return float(LOCAL_GRACE_S)
+
+
 def src_local(ctx: Ctx) -> list[Condition]:
     """The owner's own model, when it is not answering. A load in progress
     (the server swapped another model in, and ours comes back in minutes)
-    is no warning; loading answers that go on past LOCAL_GRACE_S are,
-    shown at once, since the load already used the grace."""
+    is no warning, and neither are loading answers until the episode is
+    older than a load on this install lasts (local_grace_s); past that it
+    shows at once, since the load already used the grace. Not answering
+    with no episode (the breaker paused calls) waits the grace from when
+    the light first sees it."""
     try:
         import model_routing
     except ModuleNotFoundError:
@@ -682,10 +696,12 @@ def src_local(ctx: Ctx) -> list[Condition]:
     st = model_routing.local_status()
     if not st.get("configured") or st.get("loading") or st.get("reachable") is not False:
         return []
-    tech = model_routing.local_status(verbose=True).get("detail") or ""
-    grace = float(LOCAL_GRACE_S)
+    grace = local_grace_s()
     if isinstance(st.get("down_since"), (int, float)):
-        grace = max(0.0, grace - (ctx.now - float(st["down_since"])))
+        if ctx.now - float(st["down_since"]) < grace:
+            return []
+        grace = 0.0
+    tech = model_routing.local_status(verbose=True).get("detail") or ""
     return [Condition("local", "warn", "Your own AI model is not answering",
                       "Your own AI model is not answering, so the work it does for you waits.",
                       "Nothing to do if its server is restarting it. If it lasts, that server needs a look. "
