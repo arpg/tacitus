@@ -104,8 +104,9 @@ def mac_audit(tmp_path):
     """The audit's lines on a new Mac (#511, and the test Mac): ea-bot's cron,
     the network policy, ssh, /proc and the auth pin. Each comes from the
     audit's own check, told it runs on a Mac; the network policy reads this
-    host's systemd, so that one is its text. Two have a Mac script that this
-    command runs (cron and ssh); the other three are not available there."""
+    host's launchd, so that one is its text. Three have a Mac script that
+    this command runs (cron, the network policy and ssh); the other two are
+    not available there."""
     audit = _audit_module()
     who = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
     none = tmp_path / "none"
@@ -121,7 +122,7 @@ def mac_audit(tmp_path):
     results = (audit.check_resident_cron(ctx, probe=lambda: ("none", []), files=files, kinds=["cron"],
                                          system="Darwin")
                + [audit.res("WARN", "netpolicy: the resident's network policy is installed",
-                            "not installed: the resident can open connections to this host and to "
+                            "not installed: the resident can open connections to this Mac and to "
                             "local networks", audit.NETPOLICY_FIX)]
                + audit.check_ssh(ctx)
                + audit.check_proc(ctx, system="Darwin")
@@ -132,26 +133,26 @@ def mac_audit(tmp_path):
 
 def test_on_macos_the_linux_only_scripts_are_not_steps_and_mediation_still_is(tmp_path):
     """On a macOS install (2026-11-09) the audit named Linux-only scripts
-    that call systemctl or nft and stop part-way. They are printed as not
+    that call systemctl and stop part-way. They are printed as not
     available, each with what its audit line found. Mail mediation (which
-    knows launchd) and ssh's drop-in (macOS includes sshd_config.d; proven
-    on the test Mac) are steps. A resident cron line that names the Linux
-    hardening, as an older audit's does, stays not available."""
+    knows launchd), the network policy (pf rules on a Mac, #845) and ssh's
+    drop-in (macOS includes sshd_config.d; proven on the test Mac) are
+    steps. A resident cron line that names the Linux hardening, as an older
+    audit's does, stays not available."""
     r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT)
     assert r.returncode == 0, r.stdout + r.stderr
     steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
     assert "enable-mail-mediation" in steps and "because: mail: off" in steps
     assert "ssh-deny-resident" in steps and "because: ssh: not staged" in steps
-    for s in ("harden-permissions", "enable-resident-netpolicy"):
-        assert s not in steps, s
+    assert "enable-resident-netpolicy" in steps and "because: net: not installed" in steps
+    assert "harden-permissions" not in steps
     unavailable = r.stdout.split("Not available on macOS yet", 1)[1]
-    for line in ("  resident cron: cron would take one", "  net: not installed"):
-        assert line + "\n" in unavailable, line
-    assert "ssh:" not in unavailable
+    assert "  resident cron: cron would take one\n" in unavailable
+    assert "ssh:" not in unavailable and "net:" not in unavailable
 
 
 def test_on_macos_only_unavailable_findings_is_a_clean_exit(tmp_path):
-    r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT[:2])
+    r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT[:1])
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Steps to run" not in r.stdout and "Not available on macOS yet" in r.stdout
 
@@ -174,22 +175,23 @@ def test_the_macos_proc_line_is_not_available_there_not_a_step_by_hand(tmp_path)
 def test_each_macos_line_says_only_what_its_audit_line_found(tmp_path):
     """#511: the hardening line spoke of services in /opt when only the cron
     line named it, and the note pointed at an install step "above" that a
-    run with every step done does not show. The cron and ssh lines are
-    steps on a Mac now, each with what its line found."""
+    run with every step done does not show. The cron, network policy and
+    ssh lines are steps on a Mac now, each with what its line found."""
     r = _run_plan(tmp_path, "Darwin", mac_audit(tmp_path))
     steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
     assert "  deny-resident-cron: denies cron and at to" in steps
     assert ("      because: resident cron: ea-bot has no crontab; cron would accept one from it "
             "(no deny line)") in steps
     assert "  ssh-deny-resident: stops anyone from logging in over ssh" in steps
+    assert "  enable-resident-netpolicy: blocks" in steps
+    assert "      because: netpolicy: not installed: the resident can open connections to this Mac" in steps
     unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("(--plan", 1)[0]
     lines = [ln for ln in unavailable.splitlines() if ln.startswith("  ") and ln.strip()]
     assert lines[0].startswith("  auth: macOS has no bind mount to pin them:")
-    assert lines[1].startswith("  netpolicy: not installed:")
-    assert lines[2].startswith("  proc: macOS has no setting")
-    for word in ("/opt", "services", "above", "Darwin", "resident cron", "ssh"):
+    assert lines[1].startswith("  proc: macOS has no setting")
+    for word in ("/opt", "services", "above", "Darwin", "resident cron", "ssh", "netpolicy"):
         assert word not in unavailable, word
-    assert lines[3:] == ["  The scripts that fix these are written for Linux and do not run on a Mac.",
+    assert lines[2:] == ["  The scripts that fix these are written for Linux and do not run on a Mac.",
                          "  Every Mac shows these lines for now, and this command does not fail on them."]
 
 
@@ -203,7 +205,7 @@ def test_on_macos_a_hardening_line_about_the_services_is_by_hand_with_its_mac_fi
     r = _run_plan(tmp_path, "Darwin", [tree] + mac_audit(tmp_path))
     assert r.returncode == 0, r.stdout + r.stderr
     unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("Not fixed by this command", 1)[0]
-    assert "code:" not in unavailable and "netpolicy:" in unavailable
+    assert "code:" not in unavailable and "proc:" in unavailable and "netpolicy:" not in unavailable
     by_hand = r.stdout.split("Not fixed by this command (do these by hand)", 1)[1]
     assert "  FAIL: code: the services' tree" in by_hand
     assert "      found: /opt above it is not root's alone" in by_hand

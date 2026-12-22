@@ -33,13 +33,13 @@ request that closed the gap.
 | Other users' processes hidden from it | `/proc` with `hidepid=invisible` | none: every account sees every process's arguments (not its environment), so no secret goes on a command line | missing (no Mac setting) | PR #903 |
 | No secret on a command line | the Claude token, the gateway token and the Graph secret go as files; a plugin's secrets reach its commands through `preprocessor/plugin_env.py`, run as the resident | the same; the cron lanes' Graph secret moved to a file | test (`tests/test_no_token_on_argv.py` reads the process list during a plugin run) | PR #903 |
 | The token folder pinned | bind mounts (`pin-auth-dir.sh`) | none: ea-bot can rename `auth/` or `~/.ea` aside, which stops mail and plants nothing; the audit says so | missing | #852 |
-| No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | none; pf with `user ea-bot` in a `com.apple/*` anchor works (shown) | missing | #845 |
+| No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | pf rules per uid in the anchor `com.apple/250.ea-resident` (the same script runs `deploy/macos/resident-netpolicy.sh`); a root job every minute refills this Mac's addresses and networks from the live interfaces and checks the policy is in effect; link-local through lo0 refused to every user; ICMP, multicast and a neighbour's IPv6 link-local are outside pf's `user` match | degraded: on the test Mac ea-bot was refused at the web chat's port, the LAN gateway, this Mac's tailnet and link-local addresses and an IPv4-mapped loopback, and reached the tailnet resolver, names and the internet, while the owner reached all of them; a network joined later (an alias on en0) was refused within the job's next run; the same after a reboot; `pfctl -d` was undone at once; a lo0 skip, a main ruleset without the anchor point and an earlier pass quick each made the job report "not in effect" and the doctor warn; multicast from ea-bot reached a listener | PR #910, #909 |
 | The mediator's writes confined | systemd sandbox (`mediator-sandbox.sh`): its write roots, the owner-private files other services trust read-only, credential stores hidden | a sandbox-exec profile with the same roots, read-only files and hidden stores (`deploy/macos/mediator-sandbox.sh`), applied by the launcher, which exports only the keys a service takes; launchd jobs, preference writes, Apple Events and the keychain's services denied; sudo is let out (a sandbox starts no setuid program), and the PDF reader's child is reached through a root-owned wrapper (a sandbox cannot nest); allow-default, so what it does not name stays open, the network included | proven: the mediator ran sandboxed and answered a request; writes outside its roots, to bot.env, the chat settings and the plugin lock, and reads of the keychains, `~/.ssh` and a cloud login were refused; launchctl, osascript, defaults and security did not start; `sudo -u ea-bot` copies, an https call and a PDF read worked inside the profile; a loader variable planted in bot.env was not exported; a mediator that crashed or did not answer in its sandbox went back out of it and the step failed; no mail account, so no real draft | PR #911, #920, #921 |
 | A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); macOS refuses the memory limit, so the owner watches the child's process group every 100 ms and ends it past 1 GB; the CPU limit holds | proven: a child that wrote 3 GB was ended at 1.2 GB within a second (without the watch it wrote all 3 GB); a CPU-bound child ended at its limit | PR #905 |
 | The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #868 |
 | A second name of a file kept out of `auth/` | `fs.protected_hardlinks` and the link count | the link count (`deploy/tree-custody.sh`) | test | |
 | The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`) | none | missing | #851 |
-| The boundary audit | every check | the same checks; the auth pin, the network policy and the process view say "not available on macOS" | proven | |
+| The boundary audit | every check | the same checks; the auth pin and the process view say "not available on macOS"; the network policy's probes read pf's refusals | proven | |
 
 ## Install, services and the web chat
 
@@ -76,7 +76,7 @@ request that closed the gap.
 
 ## Counts
 
-Of the 36 rows: 17 proven, 10 test, 1 degraded, 7 missing, 1 not
+Of the 36 rows: 17 proven, 10 test, 2 degraded, 6 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
@@ -87,5 +87,5 @@ change for a probe was put back after it. The pull request that closed a
 row names its probe. What stays unproven needs what the test Mac has not:
 a mail or calendar account (the real tokens under mediation, a briefing
 past the Outlook sign-in), a click in its window (the EventKit and
-Mail.app prompts, #520), Chromium (the browser tools) and a reboot after
-a change (a policy that must come back at boot, #845).
+Mail.app prompts, #520) and Chromium (the browser tools). A reboot is
+shown for the network policy, which came back at boot.

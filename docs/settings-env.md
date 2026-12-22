@@ -84,13 +84,17 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_HOME` | `deploy/install-overleaf-token.sh` |  |
 | `EA_ISOLATION_MODE` | `ea-chat-bot.py`, `run-agent.sh`, `scripts/install/setup-ea-user-macos.sh` |  |
 | `EA_LANE_ROOT` | `preprocessor/session_registry.py` |  |
-| `EA_LAUNCHD_DIR` | `deploy/apply-host-macos.sh` | `/Library/LaunchDaemons` |
+| `EA_LAUNCHD_DIR` | `deploy/apply-host-macos.sh`, `deploy/macos/resident-netpolicy.sh` | `/Library/LaunchDaemons` |
+| `EA_LIBEXEC_DIR` | `deploy/macos/resident-netpolicy.sh` | `/usr/local/libexec` |
 | `EA_LITERAL_COMMANDS` | `run-agent.sh`, `run-plugin.sh`, `scripts/ea-doctor.py`, `scripts/owner-io.sh` | `1` |
 | `EA_LIVE_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `preprocessor/sentinel.py`, `preprocessor/status_light.py`, `preprocessor/update_status.py`, `scripts/install/setup.sh` | `/opt/ea-system` |
 | `EA_MAIL_MEDIATION` | `deploy/docker/entrypoint.sh` | `1` |
 | `EA_MANAGED_CALENDAR_ID` | `preprocessor/google_calendar_client.py`, `preprocessor/mail_mediation.py` | `''` |
 | `EA_MEDIATED_VERB` | `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/id_handles.py`, `preprocessor/mail_mediation.py` |  |
 | `EA_MODEL` | `deploy/harden-permissions.sh`, `deploy/macos/install-services.sh`, `ea-chat-bot.py`, `preprocessor/ea_config.py`, `preprocessor/model_tiers.py`, `run-agent.sh`, and 4 more | `'claude-opus-5-5[1m]'` |
+| `EA_NETPOLICY_ETC` | `deploy/macos/resident-netpolicy.sh` | `/etc/ea` |
+| `EA_NETPOLICY_PY` | `deploy/macos/resident-netpolicy.sh` |  |
+| `EA_NETPOLICY_RUN` | `deploy/macos/resident-netpolicy.sh` | `/var/run` |
 | `EA_NONINTERACTIVE` | `scripts/install/setup.sh` | `0` |
 | `EA_OWNER_USER` | `deploy/docker/entrypoint.sh` |  |
 | `EA_PIN_EA_DIR` | `deploy/pin-auth-dir.sh` |  |
