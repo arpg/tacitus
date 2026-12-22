@@ -140,47 +140,59 @@ Without this configuration, the bot connects but receives zero message events.
 The symptom is that logs show "Bolt app is running" but no "RAW message event"
 lines appear.
 
-### D. Web chat: the Tailscale sign-in needs Tailscale running as root
+### D. Web chat: every browser pairs with a one-time code, until a listed Tailscale release
 
 The web chat takes the `Tailscale-User-Login` header only when the
 connection's client end belongs to Tailscale's own daemon. Linux reads
 `/proc/net/tcp`; a Mac has no `/proc`, so the bot reads the kernel's TCP
 socket list (`net.inet.tcp.pcblist_n`) for the client socket's record:
 root must have made it, and the process that last used it must be
-Tailscale's daemon running as root from where it is installed
-(`botcore/botcore/chat/mac_peer.py`; docs/security-model.md "Web chat" has the
-whole rule). Which Tailscale you run decides:
+Tailscale's daemon itself, running as root from where it is installed
+(`botcore/botcore/chat/mac_peer.py`; docs/security-model.md "Web chat"
+has the whole rule). A socket made by root is no proof of who asked for
+it, so the record's last user decides.
+
+That peer check is not enough on its own. On a Mac the header also
+counts only on a Tailscale release the chat lists as safe (the same list
+as Linux, `DIAL_SAFE` in `tailnet_source.py`), with the shared source
+checks (a request from another device of the tailnet, Tailscale 1.98 or
+newer on its TUN device). No other proof lifts that rule on a Mac. So
+on today's releases every browser on a Mac pairs once with a one-time
+code: run `python3 scripts/webchat-pair.py` in a terminal, which prints a
+QR code and a link that work once, for ten minutes, or open Settings,
+then Pair a browser, in a browser already paired. When a release joins
+the list, the sign-in starts to count with no further step. The doctor's
+`web chat: Tailscale sign-in` row says which applies, and why.
+
+Which Tailscale you run decides whether the header can count at all,
+once a listed release runs:
 
 - **The standalone app** (from tailscale.com): its network extension
-  `io.tailscale.ipn.macsys.network-extension` runs as root. A browser on
-  your tailnet signs in without pairing once the checks below hold.
-- **Homebrew's `tailscaled`**, started with `sudo brew services start
-  tailscale`: root too, the same. Started without `sudo` it runs as you,
-  as below.
-- **The App Store app**: its extension runs as you. Every process of
-  yours has that uid, so no check can tell the extension's connection
-  from theirs, and the header is not taken. A tailnet device gets `401
-  {"error": "not the owner", "hint": ...}` until it is paired: pair each
-  browser once with `~/.ea-private/webchat-pair.token` (SETUP.md "Web
-  chat", step 4); the `ea_web` cookie keeps it signed in.
+  `io.tailscale.ipn.macsys.network-extension` runs as root, its bundle
+  signed by Tailscale. It can.
+- **`tailscaled` started with sudo** from folders only root may change
+  (`/usr/local/bin` when root owns it): it can. Homebrew's `tailscaled`
+  lives in folders that belong to the person who installed Homebrew, so
+  it cannot.
+- **The App Store app**: its extension runs as you, so its sockets carry
+  the uid every process of yours has. It cannot.
 
-Over loopback TCP the shared checks then apply as on Linux: Tailscale
-1.98 or newer on its TUN device, a request from another device of the
-tailnet, and a release the chat lists as safe over TCP or proof that the
-assistant's account cannot use the daemon's local API. On a Mac that
-proof comes from the root step for the network policy (`sudo bash
-deploy/enable-resident-netpolicy.sh`): its job puts a deny for the
-assistant on the standalone app's token files and the open-source
-daemon's socket every minute, checks as the assistant that a read and a
-connect fail and that no earlier connection is left, keeps pf refusing
-the assistant this Mac's loopback port, and records it; the chat reads
-that record, at most three minutes old. A Mac install gets no grace. The
-doctor's `web chat: sign-in` row names the Tailscale it finds and its
-version, and its `web chat: Tailscale sign-in` row says whether the
-login counts and the fix. The `tailscale serve` line is the same for all three, and only
-its HTTP(S) proxy form is supported: a raw TCP forward (`tailscale serve
+The `tailscale serve` line is the same for all three, and only its
+HTTP(S) proxy form is supported: a raw TCP forward (`tailscale serve
 --tcp`) to the chat's port would let any tailnet peer send the sign-in
-header. A Unix socket target
-(`tailscale serve unix:<path>`) is no way round this: the standalone
-app's extension runs in Apple's app sandbox, which refuses it a connect
-to a socket outside its own containers.
+header. A Unix socket target (`tailscale serve unix:<path>`) is no way
+round this: the standalone app's extension runs in Apple's app sandbox,
+which refuses it a connect to a socket outside its own containers.
+
+As defence in depth, the root step for the network limit (`sudo bash
+deploy/enable-resident-netpolicy.sh`) denies the assistant's account
+direct access to the Tailscale daemons' local API: its job denies it the
+standalone app's folder, with entries that files made there later
+inherit, so a new token file is born denied; denies it the open-source
+daemon's socket, after the daemon makes it (the socket lives in a shared
+folder no deny may cover, so there is a window until the next run);
+looks, as a best effort, for a connection of the assistant's to that
+socket left from before the deny; and keeps pf refusing it the app's
+loopback port. The boundary audit's line and the doctor's `web chat:
+sign-in` row report it. It covers the account's own reach only, which
+is why it lifts no rule of the web chat's.

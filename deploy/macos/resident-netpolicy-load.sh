@@ -24,17 +24,22 @@
 #      no anchor before ours with a pass quick rule that can match an
 #      outgoing packet, and, at most every five minutes, a connect as ea-bot
 #      to a listener of its own on 127.0.0.1 that must not get through.
-#   4. closes the Tailscale daemons' local API to ea-bot: a deny entry for
-#      it on each of the standalone app's token files (read) and on the
-#      open-source daemon's socket (write, which a connect needs), put back
-#      whenever a daemon makes a new one; then checks that no connection of
-#      ea-bot's to a daemon socket is left from before the deny, and, when
-#      an endpoint is new or at most every five minutes, that a read of
-#      each token, a connect to each socket and a connect to the standalone
-#      app's loopback port fail as ea-bot. localapi=denied names the
-#      endpoints it judged by inode (localapi_judged); the web chat takes
-#      the Tailscale login over loopback TCP on such a Mac only while this
-#      holds (botcore/botcore/chat/tailnet_source.py, resident_blocked_mac).
+#   4. denies ea-bot direct access to the Tailscale daemons' local API, as
+#      defence in depth (it lifts no rule of the web chat's): a deny entry
+#      on the standalone app's folder, which files made there later inherit,
+#      so a new token file is born denied, and on each token file there now;
+#      a deny entry (write, which a connect needs) on the open-source
+#      daemon's socket, put back whenever the daemon makes a new one, since
+#      it lives in a shared folder no deny may cover (between the socket's
+#      making and this run there is a window). Then, as a best effort, it
+#      looks for a connection of ea-bot's to a daemon socket left from
+#      before the deny, and, when an endpoint is new or at most every five
+#      minutes, checks that a read of each token, a connect to each socket
+#      and a connect to the standalone app's loopback port fail as ea-bot.
+#      api_direct=denied names the endpoints it judged by inode
+#      (api_direct_judged); the audit and the doctor read it
+#      (botcore/botcore/chat/tailnet_source.py,
+#      resident_direct_access_denied_mac).
 #   5. writes what it found to STATE_FILE (key=value lines, root's, readable
 #      by all), which the doctor, the status light, the web chat and the
 #      boundary audit read, and logs one line when pf refused ea-bot's
@@ -178,12 +183,17 @@ endpoints(){   # "token PATH" and "socket PATH" lines
   done
   return 0
 }
+# The deny on the standalone app's folder: no listing, no way through, and
+# the same for every file and folder made there later.
+DIR_RIGHTS="list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit"
 # 0 when PATH carries the deny entry for ea-bot naming exactly RIGHTS.
 has_deny(){ ls -led "$1" 2>/dev/null | grep -q "^ *[0-9]*: user:$RESIDENT deny $2\$"; }
-# 0 when a socket of ea-bot's is connected to one the daemon accepted on
-# PATH: lsof names ea-bot's end by its peer's address, and the daemon's by
-# its own address and the path.
-left_over(){
+# 0 when, as far as lsof shows, a socket of ea-bot's is connected to one
+# the daemon accepted on PATH (ea-bot's end named by its peer's address,
+# the daemon's by its own address and the path). A best effort: a
+# connection made in the window and handed to another process, or closed
+# and made again between two runs, is not seen.
+left_over_best_effort(){
   local mine theirs a
   mine="$(lsof -a -u "$RESIDENT" -U -F n 2>/dev/null | sed -n 's/^n->//p')"
   [ -n "$mine" ] || return 1
@@ -206,18 +216,29 @@ as_resident_reaches(){
     port) ( cd / && sudo -n -u "$RESIDENT" /usr/bin/nc -z -G 2 127.0.0.1 "$2" ) >/dev/null 2>&1 ;;
   esac
 }
-# Prints the reasons the local API is open to ea-bot, one a line, and sets
+# Prints the reasons ea-bot's direct access is not denied, one a line; sets
 # api_judged (the endpoints judged closed, "PATH@INODE ...") and api_any.
 local_api(){
   local kind path ino rights port probe_due=0 list
   api_judged=""; api_any=0
+  if [ -d "$TS_DIR" ] && [ ! -L "$TS_DIR" ]; then
+    api_any=1
+    if ! has_deny "$TS_DIR" "$DIR_RIGHTS"; then
+      chmod +a "user:$RESIDENT deny $DIR_RIGHTS" "$TS_DIR" 2>/dev/null
+      if has_deny "$TS_DIR" "$DIR_RIGHTS"; then
+        say "direct API access: put the deny entry for $RESIDENT on $TS_DIR" >&2
+      else
+        echo "no deny entry for $RESIDENT on $TS_DIR"
+      fi
+    fi
+  fi
   list="$(endpoints)"
   [ -n "$list" ] || return 0
   api_any=1
   [ $(( now - ${api_probed:-0} )) -ge "$PROBE_EVERY" ] && probe_due=1
   while read -r kind path; do
     ino="$(stat -f %i "$path" 2>/dev/null)"
-    case " $(prev localapi_judged) " in *" $path@$ino "*) ;; *) probe_due=1 ;; esac
+    case " $(prev api_direct_judged) " in *" $path@$ino "*) ;; *) probe_due=1 ;; esac
   done <<EOF_ENDPOINTS
 $list
 EOF_ENDPOINTS
@@ -229,10 +250,10 @@ EOF_ENDPOINTS
       if ! has_deny "$path" "$rights"; then
         echo "no deny entry for $RESIDENT on $path"; continue
       fi
-      say "local API: put the deny entry for $RESIDENT on $path" >&2
+      say "direct API access: put the deny entry for $RESIDENT on $path" >&2
     fi
-    if [ "$kind" = socket ] && left_over "$path"; then
-      echo "$RESIDENT holds a connection to $path from before its deny entry"; continue
+    if [ "$kind" = socket ] && left_over_best_effort "$path"; then
+      echo "$RESIDENT holds a connection to $path from before its deny entry (seen by lsof)"; continue
     fi
     if [ "$probe_due" = 1 ] && as_resident_reaches "$kind" "$path"; then
       echo "a $([ "$kind" = token ] && echo read || echo connect) of $path as $RESIDENT got through"
@@ -306,7 +327,7 @@ if [ -n "$why" ]; then
   status=1
 fi
 
-api_probed="$(prev localapi_probed)"
+api_probed="$(prev api_direct_probed)"
 api_out="$(mktemp "${TMPDIR:-/tmp}/ea-localapi.XXXXXX")"
 local_api > "$api_out"
 api_why="$(cat "$api_out")"; rm -f "$api_out"
@@ -317,8 +338,8 @@ elif [ -z "$api_why" ] && [ -z "$why" ] && [ "$mode" = rules ]; then
   api=denied
 else
   api=open
-  [ -n "$api_why" ] && printf '%s\n' "$api_why" | while IFS= read -r line; do say "LOCAL API OPEN: $line"; done
-  [ -z "$api_why" ] && say "LOCAL API OPEN: the network policy is not in effect"
+  [ -n "$api_why" ] && printf '%s\n' "$api_why" | while IFS= read -r line; do say "DIRECT API ACCESS OPEN: $line"; done
+  [ -z "$api_why" ] && say "DIRECT API ACCESS OPEN: the network policy is not in effect"
 fi
 
 refused="$(refused_packets)"
@@ -338,9 +359,9 @@ fi
   echo "rules_sum=${sum:-}"
   echo "probe=${probe:-skipped}"
   echo "probed=${probed:-}"
-  echo "localapi=$api"
-  echo "localapi_why=$(printf '%s' "$api_why" | tr '\n' ';' | sed 's/;$//')"
-  echo "localapi_judged=$api_judged"
-  echo "localapi_probed=${api_probed:-}"
+  echo "api_direct=$api"
+  echo "api_direct_why=$(printf '%s' "$api_why" | tr '\n' ';' | sed 's/;$//')"
+  echo "api_direct_judged=$api_judged"
+  echo "api_direct_probed=${api_probed:-}"
 } | write_state
 exit "$status"

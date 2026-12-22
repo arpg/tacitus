@@ -879,9 +879,12 @@ def test_on_a_mac_the_audit_reads_the_loaders_proof_and_connects_as_the_resident
                                               endpoints=eps, state=state)[0]
     got = run(probe={sock: "EACCES"})
     assert got["status"] == "PASS" and "EACCES" in got["detail"] and "deny entry" in got["detail"]
+    assert got["name"] == audit.MAC_API_LINE and "direct access" in got["name"]
+    assert "Defence in depth" in got["detail"]
     got = run(blocked=False, probe={sock: "EACCES"},
-              state={"localapi_why": "ea-bot holds a connection to the socket from before its deny"})
+              state={"api_direct_why": "ea-bot holds a connection to the socket from before its deny"})
     assert got["status"] == "WARN" and "from before its deny" in got["detail"]
+    assert "direct access is not denied" in got["detail"]
     assert got["fix"] == "sudo bash deploy/enable-resident-netpolicy.sh"
     assert "state is missing" in run(blocked=False, probe={sock: "EACCES"}, state={})["detail"]
     assert "was not refused" in run(probe={sock: "open"})["detail"]

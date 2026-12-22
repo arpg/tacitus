@@ -27,13 +27,13 @@ opened_by_tailscale() is the check. Every part must hold:
   built from the stack's own report, with no uid (0, root's) and no
   kernel handle: one that names the pair makes the answer no;
 - root made it (so_uid 0);
-- the process that last used it (so_last_pid) is, when the check runs, a
-  root process running Tailscale's daemon from its installed path: the
-  standalone app's network extension, whose bundle must also carry
-  Tailscale's code signature, or `tailscaled`. The uid alone is not
-  enough: launchd and other root services make sockets for a user's
-  processes, and those carry uid 0; the process that then writes on such
-  a socket is the user's, and so_last_pid names it;
+- the process that last used it (so_last_pid) is, when the check runs,
+  Tailscale's daemon itself: a root process running from the daemon's
+  installed path, the standalone app's network extension (whose bundle
+  must also carry Tailscale's code signature) or `tailscaled` (whose
+  binary and folders root alone may change). The uid alone is not
+  enough: a socket made by root is no proof of who asked for it, and
+  so_last_pid names the process that used it;
 - the socket is no other process's delegate (so_e_pid is 0 or that pid).
 
 A client that resets its connection after its request frees the address
@@ -42,12 +42,14 @@ lookup. So the caller (web_frontend.login_refusal) looks up, then checks
 that its own connection is still up (web_frontend.connection_up): while
 it is, no other socket can hold the pair. After both, the shared checks
 of tailnet_source judge the request itself: another device of the
-tailnet, the daemon's version and TUN mode, and a release safe for TCP
-or proof that the assistant's account cannot use the daemon's local API.
+tailnet, the daemon's version and TUN mode, and, on a Mac, a release the
+chat lists as safe (no other proof lifts that rule there).
 
 Tailscale on a Mac comes three ways (docs/macos-compat.md D): the
 standalone app (its extension runs as root) and `tailscaled` started
-with sudo pass; the App Store app's extension runs as the signed-in
+with sudo from a folder root alone may change can pass; Homebrew's
+folders belong to the person who installed it, so its `tailscaled`
+does not; the App Store app's extension runs as the signed-in
 user, so its sockets carry the uid every process of that user has, and
 it never passes. A root process holds every credential of the owner
 already (it can read the pairing token), so a root daemon's socket gives
@@ -64,6 +66,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from typing import NamedTuple
 
 log = logging.getLogger("chat.web")
@@ -123,6 +126,12 @@ _libc = None
 _layout_logged: list[str] = []
 _sig_lock = threading.Lock()
 _sig_cache: dict[tuple, bool] = {}
+# Signature checks running in the background, and when one last gave no
+# answer (it timed out or did not run), by file.
+_sig_running: set[tuple] = set()
+_sig_failed: dict[tuple, float] = {}
+SIG_TIMEOUT_S = 60.0
+SIG_RETRY_S = 60.0
 
 
 class Sock(NamedTuple):
@@ -379,35 +388,84 @@ def _bundle(path: str) -> str:
     return path.split("/Contents/MacOS/", 1)[0]
 
 
-def signed_by_tailscale(path: str) -> bool:
-    """True when the bundle of `path` carries Tailscale's code signature
-    (codesign against _REQUIREMENT). The check hashes the whole binary
-    and takes seconds, so the answer is kept per file, by its inode, size
-    and time: a new build is checked again. One check runs at a time; a
-    request that needs it meanwhile waits for its answer."""
-    bundle = _bundle(path)
+def _sig_key(path: str) -> tuple | None:
     try:
         st = os.stat(path)
     except OSError:
-        return False
-    key = (bundle, st.st_ino, st.st_size, st.st_mtime_ns)
+        return None
+    return (_bundle(path), st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _check_signature(key: tuple) -> None:
+    """codesign against _REQUIREMENT for one file, its answer kept; a run
+    that times out or does not start keeps no answer and may run again
+    after SIG_RETRY_S."""
+    ok = None
+    try:
+        r = subprocess.run([CODESIGN, "--verify", f"-R={_REQUIREMENT}", key[0]],
+                           capture_output=True, timeout=SIG_TIMEOUT_S, check=False)
+        ok = r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        pass
     with _sig_lock:
-        if key not in _sig_cache:
-            try:
-                r = subprocess.run([CODESIGN, "--verify", f"-R={_REQUIREMENT}", bundle],
-                                   capture_output=True, timeout=30, check=False)
-            except (OSError, subprocess.SubprocessError):
-                return False
-            _sig_cache[key] = r.returncode == 0
-        return _sig_cache[key]
+        _sig_running.discard(key)
+        if ok is None:
+            _sig_failed[key] = time.monotonic()
+        else:
+            _sig_cache[key] = ok
+
+
+def signed_by_tailscale(path: str, *, wait: bool = False) -> bool:
+    """True when the bundle of `path` carries Tailscale's code signature.
+    The check hashes the whole binary and takes seconds, so it runs in the
+    background and its answer is kept per file, by its inode, size and
+    time (a new build is checked again). A request never waits for it:
+    until there is an answer it gets False, and the check starts unless
+    one runs or the last one gave no answer under SIG_RETRY_S ago.
+    `wait` runs the check here (warm(), on its own thread)."""
+    key = _sig_key(path)
+    if key is None:
+        return False
+    with _sig_lock:
+        if key in _sig_cache:
+            return _sig_cache[key]
+        failed = _sig_failed.get(key)
+        due = key not in _sig_running and (failed is None or
+                                           time.monotonic() - failed >= SIG_RETRY_S)
+        if due:
+            _sig_running.add(key)
+    if due and wait:
+        _check_signature(key)
+    elif due:
+        threading.Thread(target=_check_signature, args=(key,), name="mac-peer-codesign",
+                         daemon=True).start()
+    with _sig_lock:
+        return _sig_cache.get(key, False)
 
 
 def warm() -> None:
     """Check the signature of each running standalone app now, so the
-    first request does not wait for it (web_frontend starts this)."""
+    first request finds the answer (web_frontend starts this)."""
     for d in tailscale_daemons():
         if d.uid == 0 and daemon_kind(d.path) == STANDALONE:
-            signed_by_tailscale(d.path)
+            signed_by_tailscale(d.path, wait=True)
+
+
+def root_chain(path: str) -> bool:
+    """True when `path` and every folder above it belong to root and no
+    one else may write them: only root can then change what runs there."""
+    try:
+        p = os.path.realpath(path)
+        while True:
+            st = os.lstat(p)
+            if st.st_uid != 0 or st.st_mode & 0o022:
+                return False
+            parent = os.path.dirname(p)
+            if parent == p:
+                return True
+            p = parent
+    except OSError:
+        return False
 
 
 def daemon_version(path: str) -> str:
@@ -450,6 +508,10 @@ def is_root_daemon(pid: int) -> bool:
     if not kind:
         return False
     if kind == STANDALONE and not signed_by_tailscale(path):
+        return False
+    # tailscaled carries no signature to check: its binary and folders must
+    # be root's alone (Homebrew's belong to the person who installed it)
+    if kind == OPEN_SOURCE and not root_chain(path):
         return False
     # the same process still: its uid and its path, read again
     return proc_uid(pid) == 0 and pid_path(pid) == path

@@ -182,7 +182,9 @@ def procs(monkeypatch):
     monkeypatch.setattr(mp, "client_socket", lambda peer, local, socks=None: now["sock"])
     monkeypatch.setattr(mp, "proc_uid", lambda pid: table_.get(pid, (None, ""))[0])
     monkeypatch.setattr(mp, "pid_path", lambda pid: table_.get(pid, (None, ""))[1])
-    monkeypatch.setattr(mp, "signed_by_tailscale", lambda path: now["signed"])
+    monkeypatch.setattr(mp, "signed_by_tailscale", lambda path, **kw: now["signed"])
+    # tailscaled's binary and folders: root's alone unless a test says not
+    monkeypatch.setattr(mp, "root_chain", lambda path: now.get("root_chain", True))
     return table_, now
 
 
@@ -193,8 +195,8 @@ def _sock(uid, pid, epid=0):
 def test_only_a_socket_last_used_by_tailscales_root_daemon_passes(procs):
     table_, now = procs
     for s, want in ((_sock(0, 495), True),                 # the standalone app's extension
-                    (_sock(0, 381), True),                 # tailscaled from Homebrew
-                    (_sock(0, 32550), False),              # root made it, a user's process wrote
+                    (_sock(0, 381), True),                 # tailscaled, its folders root's
+                    (_sock(0, 32550), False),              # root made it, another process used it
                     (_sock(0, 77), False),                 # another root process
                     (_sock(0, os.getpid()), False),        # this user's own process
                     (_sock(497, 495), False),              # not made by root
@@ -218,6 +220,22 @@ def test_only_a_socket_last_used_by_tailscales_root_daemon_passes(procs):
     table_[381] = (0, "/Users/someone/bin/tailscaled")
     now["sock"] = _sock(0, 381)
     assert mp.opened_by_tailscale(PEER, LOCAL) is False
+    # tailscaled at its place, but in folders someone other than root may
+    # change (Homebrew's are the person's who installed it): no
+    table_[381] = (0, BREW_BIN)
+    assert mp.opened_by_tailscale(PEER, LOCAL) is True
+    now["root_chain"] = False
+    assert mp.opened_by_tailscale(PEER, LOCAL) is False
+
+
+def test_root_chain_needs_root_alone_on_the_file_and_every_folder(tmp_path):
+    own = tmp_path / "tailscaled"
+    own.write_text("")
+    assert mp.root_chain(str(own)) is False or os.geteuid() == 0
+    assert mp.root_chain(str(tmp_path / "missing")) is False
+    system = "/bin/sh"
+    if os.lstat(os.path.realpath(system)).st_uid == 0:
+        assert mp.root_chain(system) is True
 
 
 def test_the_daemon_is_read_again_at_each_check(procs):
@@ -258,14 +276,58 @@ def test_the_signature_check_is_kept_per_build(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0 if len(calls) == 1 else 1, b"", b"")
     monkeypatch.setattr(mp.subprocess, "run", run)
     monkeypatch.setattr(mp, "_sig_cache", {})
-    assert mp.signed_by_tailscale(str(exe)) and mp.signed_by_tailscale(str(exe))
+    monkeypatch.setattr(mp, "_sig_running", set())
+    monkeypatch.setattr(mp, "_sig_failed", {})
+    assert mp.signed_by_tailscale(str(exe), wait=True) and mp.signed_by_tailscale(str(exe))
     assert len(calls) == 1
     assert calls[0][-1] == str(tmp_path / "X.systemextension")
     assert any(a.startswith("-R=") and mp.TAILSCALE_TEAM in a for a in calls[0])
     exe.write_bytes(b"a new build")
     os.utime(exe, ns=(1, 2))
-    assert not mp.signed_by_tailscale(str(exe)) and len(calls) == 2
+    assert not mp.signed_by_tailscale(str(exe), wait=True) and len(calls) == 2
     assert not mp.signed_by_tailscale(str(tmp_path / "gone"))
+
+
+def test_a_request_never_waits_for_the_signature_check(tmp_path, monkeypatch):
+    """The check runs in the background: a request gets False at once until
+    there is an answer (it fails closed); a check that hangs to its timeout
+    keeps no answer and runs again only after SIG_RETRY_S."""
+    import threading
+    exe = tmp_path / "Y.systemextension" / "Contents" / "MacOS" / "Y"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"y")
+    gate, calls = threading.Event(), []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if not gate.wait(5):
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(mp.subprocess, "run", run)
+    monkeypatch.setattr(mp, "_sig_cache", {})
+    monkeypatch.setattr(mp, "_sig_running", set())
+    monkeypatch.setattr(mp, "_sig_failed", {})
+    t0 = time.monotonic()
+    assert mp.signed_by_tailscale(str(exe)) is False and mp.signed_by_tailscale(str(exe)) is False
+    assert time.monotonic() - t0 < 1.0
+    gate.set()
+    for _ in range(100):
+        if mp.signed_by_tailscale(str(exe)):
+            break
+        time.sleep(0.02)
+    assert mp.signed_by_tailscale(str(exe)) is True and len(calls) == 1
+    # a check that times out keeps no answer and waits SIG_RETRY_S
+    other = tmp_path / "Z.systemextension" / "Contents" / "MacOS" / "Z"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"z")
+
+    def hang(cmd, **kw):
+        calls.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(mp.subprocess, "run", hang)
+    assert mp.signed_by_tailscale(str(other), wait=True) is False
+    n = len(calls)
+    assert mp.signed_by_tailscale(str(other)) is False and len(calls) == n   # not again yet
 
 
 def kinfo(pid: int, uid: int, comm: str) -> bytes:
@@ -352,7 +414,7 @@ def test_on_a_mac_the_kernels_list_names_this_process_as_the_client():
     assert isinstance(mp.tailscale_daemons(), list)
 
 
-# ── the local API proof on a Mac (tailnet_source.resident_blocked_mac) ──
+# ── the assistant's direct access on a Mac (resident_direct_access_denied_mac) ──
 
 ts = wf.tailnet_source
 
@@ -390,13 +452,13 @@ def test_the_first_matching_entry_decides_and_the_mode_after_it():
 
 def test_the_loaders_state_counts_only_from_a_file_root_alone_can_change(tmp_path):
     f = tmp_path / "state"
-    f.write_text("time=1\nin_effect=1\nlocalapi=denied\n")
+    f.write_text("time=1\nin_effect=1\napi_direct=denied\n")
     f.chmod(0o644)
     os.chmod(tmp_path, 0o755)
     if os.geteuid() != 0:
         assert ts.mac_state(str(f)) is None                         # the test's file, not root's
     mine = lambda st: st.st_uid == os.geteuid() and not st.st_mode & 0o022  # noqa: E731
-    assert ts.mac_state(str(f), trusted=mine)["localapi"] == "denied"
+    assert ts.mac_state(str(f), trusted=mine)["api_direct"] == "denied"
     f.chmod(0o666)
     assert ts.mac_state(str(f), trusted=mine) is None
     f.chmod(0o644)
@@ -408,7 +470,7 @@ def test_the_loaders_state_counts_only_from_a_file_root_alone_can_change(tmp_pat
 
 @pytest.fixture
 def proof(tmp_path):
-    """resident_blocked_mac on made-up endpoints (files in tmp_path standing
+    """resident_direct_access_denied_mac on made-up endpoints (files in tmp_path standing
     in for a token and a socket) and a made-up loader state."""
     import pwd
     user = pwd.getpwuid(os.geteuid()).pw_name
@@ -417,12 +479,12 @@ def proof(tmp_path):
     sock.write_text("")
     eps = [(str(token), "token"), (str(sock), "socket")]
     judged = " ".join(f"{p}@{os.lstat(p).st_ino}" for p, _k in eps)
-    state = {"time": "1000", "in_effect": "1", "localapi": "denied", "localapi_judged": judged}
+    state = {"time": "1000", "in_effect": "1", "api_direct": "denied", "api_direct_judged": judged}
     acls = {str(token): [("user", os.geteuid(), "deny", frozenset({"read"}))],
             str(sock): [("user", os.geteuid(), "deny", frozenset({"write", "append"}))]}
 
     def run(user=user, now=1060.0):
-        return ts.resident_blocked_mac(user, now=now, state=state, endpoints=eps,
+        return ts.resident_direct_access_denied_mac(user, now=now, state=state, endpoints=eps,
                                        acl=lambda p: acls[p])
     return run, state, acls, eps
 
@@ -430,17 +492,17 @@ def proof(tmp_path):
 def test_the_proof_holds_only_while_every_part_does(proof):
     run, state, acls, eps = proof
     assert run() is True
-    for key, bad in (("in_effect", "0"), ("localapi", "open"), ("time", "800"), ("time", "x"),
+    for key, bad in (("in_effect", "0"), ("api_direct", "open"), ("time", "800"), ("time", "x"),
                      ("time", "1100")):
         good = state[key]
         state[key] = bad
         assert run() is False, (key, bad)
         state[key] = good
     # an endpoint the loader has not judged (a socket a daemon restart made)
-    judged = state["localapi_judged"]
-    state["localapi_judged"] = judged.split()[0]
+    judged = state["api_direct_judged"]
+    state["api_direct_judged"] = judged.split()[0]
     assert run() is False
-    state["localapi_judged"] = judged
+    state["api_direct_judged"] = judged
     # the owner's own reading: an endpoint whose ACL lets the account in
     tok = eps[0][0]
     keep = acls[tok]
@@ -449,14 +511,21 @@ def test_the_proof_holds_only_while_every_part_does(proof):
     acls[tok] = keep
     assert run() is True
     assert run(user="") is None and run(user="no-such-account-here") is None
-    assert ts.resident_blocked_mac("x", state=state, endpoints=[]) is None
+    assert ts.resident_direct_access_denied_mac("x", state=state, endpoints=[]) is None
 
 
-def test_on_a_mac_resident_blocked_is_the_macs_proof(monkeypatch):
-    seen = []
+def test_on_a_mac_no_proof_lifts_the_release_rule(monkeypatch):
+    """On a Mac the header counts only on a listed release: resident_blocked
+    is False there whatever the root step did (its deny covers the
+    assistant's direct access only), and a refusal says that pairing is the
+    way in until a listed release runs."""
     monkeypatch.setattr(ts, "DARWIN", True)
-    monkeypatch.setattr(ts, "resident_blocked_mac", lambda user: seen.append(user) or True)
-    assert ts.resident_blocked("assistant") is True and seen == ["assistant"]
-    # and the fix a refusal names is the root step alone (a Mac has no socket)
-    why, fix = ts.daemon_problem(ts.NodeFacts(frozenset({1}), "1.106.4"), blocked=False)
-    assert "local API" in why and fix == f"run {ts.LOCAL_API_STEP}"
+    monkeypatch.setattr(ts, "resident_direct_access_denied_mac", lambda user: True)
+    assert ts.resident_blocked("assistant") is False
+    for blocked in (False, True):
+        why, fix = ts.daemon_problem(ts.NodeFacts(frozenset({1}), "1.106.4"), blocked=blocked)
+        assert "release it lists as safe" in why and fix == ts.MAC_WAIT
+        assert "webchat-pair.py" in fix and "with no step" in fix
+    assert ts.daemon_problem(ts.NodeFacts(frozenset({1}), "1.98.2"), blocked=False) == ("", "")
+    level, detail, fix = ts.posture(ts.NodeFacts(frozenset({1}), "1.106.4"), blocked=True)
+    assert level == "warn" and ts.MAC_WAIT in detail and fix == ""

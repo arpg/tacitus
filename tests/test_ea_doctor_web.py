@@ -431,13 +431,18 @@ def _no_answer_rows(tmp_path, port):
 def test_on_a_mac_the_sign_in_row_names_the_tailscale_it_finds(monkeypatch):
     """The bot takes the Tailscale login on a Mac only from a Tailscale
     daemon that runs as root (botcore/botcore/chat/mac_peer.py); the row
-    names which Tailscale runs and what that means for a new browser."""
+    names which Tailscale runs and whether the assistant's direct access to
+    its local API is denied (defence in depth)."""
     import importlib.util
+    from types import SimpleNamespace
     spec = importlib.util.spec_from_file_location("ea_doctor_for_mac_note", DOCTOR)
     doctor = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doctor)
     mp = doctor._mac_peer()
     D = mp.Daemon
+    denied = {"v": True}
+    monkeypatch.setattr(doctor, "_tailnet_source", lambda: SimpleNamespace(
+        resident_direct_access_denied_mac=lambda user: denied["v"]))
     monkeypatch.setattr(sys, "platform", "linux")
     assert doctor._mac_tailscale_note() == ""
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -447,13 +452,18 @@ def test_on_a_mac_the_sign_in_row_names_the_tailscale_it_finds(monkeypatch):
                   "io.tailscale.ipn.macsys.network-extension")
     brew = "/opt/homebrew/Cellar/tailscale/1.106.4/bin/tailscaled"
     for daemons, want in (([D(495, 0, standalone)], "Tailscale here: the standalone app"),
-                          ([D(381, 0, brew)], "Tailscale here: tailscaled 1.106.4 (root) (the "
-                                              "`web chat: Tailscale sign-in` row says"),
+                          ([D(381, 0, brew)], "Tailscale here: tailscaled 1.106.4 (root); the "
+                                              "assistant's direct access to its local API is "
+                                              "denied"),
                           ([D(700, 501, "/Applications/Tailscale.app/IPNExtension")],
                            "the App Store app (as a user), which does not run as root"),
-                          ([], "pair each browser with the token")):
+                          ([], "pair each browser with a code")):
         monkeypatch.setattr(mp, "tailscale_daemons", lambda d=daemons: d)
         assert want in doctor._mac_tailscale_note(), daemons
+    denied["v"] = False
+    monkeypatch.setattr(mp, "tailscale_daemons", lambda: [D(495, 0, standalone)])
+    note = doctor._mac_tailscale_note()
+    assert "is not denied" in note and "enable-resident-netpolicy.sh" in note
 
     def broken():
         raise OSError("no process list")
@@ -479,6 +489,7 @@ def test_the_tailscale_sign_in_row_names_the_transport_and_the_fixes(monkeypatch
     own = frozenset({ipaddress.ip_address("100.64.0.1")})
     monkeypatch.setattr(doctor, "_tailnet_source", lambda: ts)
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ts, "DARWIN", False)             # the Linux posture, on a Mac too
     store_dir = tmp_path / "priv"
     sock = str(store_dir / doctor.WEB_UNIX_SOCKET)
     wcfg = {"public_url": URL, "tailscale_login": LOGIN}

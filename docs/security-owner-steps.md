@@ -123,11 +123,12 @@ Mac a job refreshes the rules every minute from the live interfaces.
 computer's own services, to your local networks or to your tailnet. It
 still reaches the resolver, its own deck servers, the tool gateway and
 the internet. The same step also keeps the assistant's account away
-from the Tailscale daemon's local controls: on Linux from before the
-daemon starts each time; on a Mac the job that keeps the rules loaded
-puts a deny for the assistant on those controls every minute and checks
-that it holds. The web chat's Tailscale sign-in counts on that over
-loopback TCP (step 3).
+from the Tailscale daemon's local controls. On Linux it does so from
+before the daemon starts each time, and the web chat's Tailscale
+sign-in counts on that over loopback TCP (step 3). On a Mac the job that
+keeps the rules loaded denies the assistant's direct access to those
+controls every minute and checks that it holds; that is defence in
+depth, and the sign-in does not count on it.
 
 **What it restarts.** On Linux, the Tailscale daemon, once, when it
 started before the deny was in place. Your tailnet drops for a few
@@ -157,9 +158,9 @@ your install's own port, path and socket. Use the row's line.
 that the sign-in runs over loopback TCP. A new install can take it at
 setup (docs/SETUP.md, "Web chat", step 2) once the bot has run and made
 the socket. macOS has no socket (the standalone app's extension cannot
-reach one): there the login counts over loopback TCP once step 2 keeps
-the assistant away from the daemon's local controls, and with the App
-Store app every browser pairs once with the token.
+reach one): there the login counts only on a Tailscale release the chat
+lists as safe, and until then every browser pairs once with a one-time
+code (`python3 scripts/webchat-pair.py`).
 
 **What it does.** The bot listens on `webchat-serve.sock` in your
 private directory, which no other account can open, as well as on its

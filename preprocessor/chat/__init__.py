@@ -264,6 +264,26 @@ def _web_class():
     return web_frontend.WebFrontend
 
 
+def owner_web(ea_dir: str | Path | None = None) -> ChatFrontend:
+    """The web chat's writer-only side for one of the owner's own commands
+    (scripts/webchat-pair.py): the web section of the owner-private chat
+    block, its store open, nothing served. ChatError when this process is
+    not the owner's (the assistant's account included), when the block is
+    not the owner-private one, or when it runs no web chat."""
+    if not owner_trust.is_owner_process():
+        raise ChatError("run this as the owner of the install, on the bot's computer")
+    cfg, trusted = ea_config.get_chat_source(_config_path(ea_dir))
+    if not trusted:
+        raise ChatError("the chat settings are not the owner-private chat.json")
+    if "web" not in (cfg.get("frontend"), cfg.get("shadow")):
+        raise ChatError("this install runs no web chat")
+    web = _build_web(_with_web_store(cfg, ea_dir), writer_only=True, trusted=True)
+    web.start()
+    if getattr(web, "refused", None):
+        raise ChatError(f"the web chat's store did not open: {web.refused}")
+    return web
+
+
 def _with_web_store(cfg: dict, ea_dir: str | Path | None) -> dict:
     """The chat block with `web.store_path` filled by `_web_store_path`."""
     web = dict(cfg["web"]) if isinstance(cfg.get("web"), dict) else {}

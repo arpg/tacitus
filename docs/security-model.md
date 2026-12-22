@@ -2592,32 +2592,26 @@ machine never counts as the owner's login.*
      may read) gives the client socket's record, and at each request the
      pair must have exactly one established kernel socket (a user-space
      network stack's flow is listed with no uid and makes the answer no);
-     root made it; the process that last used it is, at that moment, a
-     root process running Tailscale's daemon from its installed path (the
-     standalone app's extension, whose bundle must carry Tailscale's code
-     signature, or `tailscaled`); and it is no other process's delegate.
-     Root alone is not enough: launchd and other root services make
-     sockets for a user's processes, and the process that writes on such
-     a socket is the user's, which the record names. Then the up check and
-     every check of the Linux TCP path apply through the same code: the
-     TUN device, the release list or the local API proof, the source
-     checks. The local API proof on a Mac (`resident_blocked`) reads what
-     the root step's loader found, as root, at most three minutes ago
-     (`/var/run/ea-resident-netpolicy.state`, root's): the resident's
-     network policy is in effect (pf refuses ea-bot every address of this
-     Mac, loopback included, so the standalone app's local API port and
-     any listener of the daemon's are closed to it); each local API
-     endpoint carries a deny entry for ea-bot (the standalone app's token
-     files, a read deny; the open-source daemon's socket, a write deny,
-     which refuses the connect); a read and a connect as ea-bot fail; and
-     no connection of ea-bot's to a daemon socket survives from before
-     the deny. The loader names the exact files it judged (their inodes),
-     so a socket a daemon restart made is not taken until the loader has
-     judged it, and the owner reads again that each endpoint's mode and
-     ACL refuse ea-bot. A Mac install gets no grace: the header never
-     counted there before. With the App Store app (its extension runs as
-     the signed-in user, whose uid every process of that user has) and on
-     other systems this path is off.
+     root made it; the process that last used it is, at that moment,
+     Tailscale's daemon itself, a root process running from the daemon's
+     installed path (the standalone app's extension, whose bundle must
+     carry Tailscale's code signature, or `tailscaled` in folders root
+     alone may change); and it is no other process's delegate. A socket
+     made by root is no proof of who asked for it, so the record's last
+     user decides. Then the up check and the Linux TCP path's checks apply
+     through the same code, with one rule narrower: on a Mac the header
+     counts only on a release on the shared list (`DIAL_SAFE`), and no
+     other proof lifts that rule there (`resident_blocked` is False on a
+     Mac). What the root step does on a Mac denies only the assistant's
+     direct access, and a root-made socket some other process obtains is
+     beyond both a uid-matched firewall rule and a deny entry on the
+     daemon's socket. So on today's releases a Mac pairs with a one-time
+     code (docs/webchat.md, Pairing); when a release joins the list, the
+     header starts to count with no further step. A Mac install gets no
+     grace: the header never counted there before, and a grace mark in a
+     store brought over from Linux does not apply. With the App Store app
+     (its extension runs as the signed-in user, whose uid every process
+     of that user has) and on other systems this path is off.
 
    Either way, the request must come from another device on the tailnet.
    Three conditions must all hold. First, tailscaled must be version 1.98
@@ -2665,8 +2659,16 @@ machine never counts as the owner's login.*
    connect made as ea-bot fails. ea-bot's own reads of tailscaled go
    through the mediated `deck_serve.py read`.
    On a Mac the root LaunchDaemon that keeps the network policy loaded
-   puts the deny entries in place every minute and records its proof
-   (above); the same audit line checks it there.
+   denies the assistant's account direct access to the daemons' local
+   API, as defence in depth: a deny on the standalone app's folder, which
+   files made there later inherit, so a new token file is born denied; a
+   deny on the open-source daemon's socket, put back after the daemon
+   makes it (the socket lives in a shared folder no deny may cover, so
+   there is a window until the next run); a best-effort look for a
+   connection of the account's to that socket left from before the deny;
+   and pf refusing it the app's loopback port. The audit's Mac line says
+   "the resident's direct access ... is denied", no more, and the web
+   chat's sign-in does not rest on it.
 
    Only the HTTP(S) proxy form of `tailscale serve` is supported (`--https`
    or `--http` with an `http://` or `unix:` target). A raw TCP forward to

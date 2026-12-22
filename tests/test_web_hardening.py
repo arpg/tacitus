@@ -288,11 +288,11 @@ def _client(uid, pid, epid=0):
 
 
 def test_on_a_mac_the_header_counts_only_on_tailscales_root_daemons_connection(mac, monkeypatch):
-    """tailscale serve's connection is the owner's. A socket root made for
-    a user's process (a launchd socket the user's job writes on), another
-    root process's, the owner's own processes', a delegate's, a socket
-    whose daemon stopped and a connection gone before the lookup are
-    refused, each with the hint to pair; the cookie still signs in."""
+    """tailscale serve's connection is the owner's. A root-made socket
+    another process used last, another root process's, the owner's own
+    processes', a delegate's, a socket whose daemon stopped and a
+    connection gone before the lookup are refused, each with the hint to
+    pair; the cookie still signs in."""
     f, now, procs = mac
     assert owner(f, "GET", "/api/me")[0] == 200
     for client in (_client(0, 32550), _client(0, 77), _client(os.geteuid(), os.getpid()),
@@ -657,31 +657,38 @@ def test_a_store_a_sender_made_first_gets_no_grace(tmp_path, monkeypatch):
         f.stop()
 
 
-def test_on_a_mac_the_shared_checks_follow_the_peer_check_and_no_grace_applies(tmp_path, monkeypatch):
-    """A Mac goes through the same checks as Linux over TCP: the release
-    list or the local API proof (resident_blocked, the Mac's form there),
-    the TUN device and the forwarded source. A Mac install never took the
-    header before, so even a store with messages gets no grace."""
+def test_on_a_mac_only_a_listed_release_counts_and_no_grace_applies(tmp_path, monkeypatch):
+    """A Mac goes through the same checks as Linux over TCP, with one rule
+    narrower: only a release on the shared list counts there, whatever the
+    root step did for the assistant's account (resident_blocked is False on
+    a Mac). Then the TUN device and the forwarded source. A Mac install
+    never took the header before, so even a store with messages, or a mark
+    brought over from Linux, gets no grace."""
     # the Mac's peer check has its own tests: here this process stands in
     monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
-    blocked = {"v": False}
     f = _grace_install(tmp_path, monkeypatch, old=True, mac=True)
-    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: blocked["v"])
     try:
         assert f.store._meta_get(wf.TCP_GRACE_KEY) == "none" and f.tcp_grace_until() is None
-        status, _h, body = via(f, PEER4)
-        assert status == 401 and "cannot use tailscaled's local API" in json.loads(body)["hint"]
-        blocked["v"] = True
+        f.store._meta_set(wf.TCP_GRACE_KEY, str(time.time()))      # a store from Linux
+        assert f.tcp_grace_until() is None and not f._in_grace()
+        status, _h, body = via(f, PEER4)                          # 1.106: not listed
+        hint = json.loads(body)["hint"]
+        assert status == 401 and "release it lists as safe" in hint and "webchat-pair.py" in hint
+        monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: True)
         f._blocked_seen = (0.0, False)
+        assert via(f, PEER4)[0] == 401                            # no proof lifts it
+        monkeypatch.setattr(ts, "read_facts", lambda run=None: (FACTS, ""))   # 1.98: listed
         assert via(f, PEER4)[0] == 200 and via(f, PEER6)[0] == 200
         for source in (OWN4, "127.0.0.1", None, "192.0.2.10"):
             assert via(f, source)[0] == 401, source
-        monkeypatch.setattr(ts, "read_facts", lambda run=None: (UNLISTED._replace(tun=False), ""))
+        monkeypatch.setattr(ts, "read_facts", lambda run=None: (FACTS._replace(tun=False), ""))
         status, _h, body = via(f, PEER4)
         assert status == 401 and "userspace networking" in json.loads(body)["hint"]
         monkeypatch.setattr(ts, "read_facts", lambda run=None: (ts.NodeFacts(ADDRS, "1.96.2"), ""))
         assert via(f, PEER4)[0] == 401
         assert via(f, PEER4, **cookie_of(f))[0] == 200
+        level, detail, _fix = f.signin_posture()
+        assert level == "warn"
     finally:
         f.stop()
 
@@ -762,6 +769,7 @@ def test_the_tcp_peer_check_takes_only_a_root_daemon(monkeypatch):
 
 
 def test_the_grace_posture_and_its_end(monkeypatch):
+    monkeypatch.setattr(ts, "DARWIN", False)             # the Linux posture, on a Mac too
     until = 2_000_000_000.0
     level, detail, fix = ts.posture(UNLISTED, socket_path="/s.sock", serve_line="LINE",
                                     blocked=False, grace_until=until, now=until - 10)
@@ -1241,7 +1249,8 @@ def test_with_nonlocal_binds_the_interface_table_decides(tmp_path):
     assert ts.interface_addresses(str(tmp_path / "missing"), str(v6)) is None
 
 
-def test_the_posture_for_the_doctor_and_the_status_light():
+def test_the_posture_for_the_doctor_and_the_status_light(monkeypatch):
+    monkeypatch.setattr(ts, "DARWIN", False)             # the Linux posture, on a Mac too
     sock = "/home/owner/.ea-private/webchat-serve.sock"
     line = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{sock}"
     level, detail, fix = ts.posture(None, ts.NO_CLI)

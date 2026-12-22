@@ -1538,10 +1538,11 @@ def _mac_peer():
 
 
 def _mac_tailscale_note() -> str:
-    """On a Mac, the sign-in row's last words: which Tailscale runs. The
-    bot takes the login only from a Tailscale daemon that runs as root
-    (docs/macos-compat.md D), and then only as the `web chat: Tailscale
-    sign-in` row says."""
+    """On a Mac, the sign-in row's last words: which Tailscale runs, and
+    whether the root step denies the assistant's account direct access to
+    its local API (defence in depth; the `web chat: Tailscale sign-in` row
+    says whether the login counts, which on a Mac needs a listed release,
+    docs/macos-compat.md D)."""
     if sys.platform != "darwin":
         return ""
     try:
@@ -1550,12 +1551,23 @@ def _mac_tailscale_note() -> str:
     except Exception as e:  # a note, never a failed row
         return f"; which Tailscale runs here could not be read ({e})"
     if not daemons:
-        return "; no Tailscale runs on this Mac: start it, or pair each browser with the token"
-    if mp.root_daemon_uid(daemons) == 0:
-        return (f"; Tailscale here: {mp.variant(daemons)} (the `web chat: Tailscale sign-in` row "
-                f"says whether a browser signs in with it)")
-    return (f"; Tailscale here: {mp.variant(daemons)}, which does not run as root, so each "
-            f"browser pairs once with the token")
+        return "; no Tailscale runs on this Mac: start it, or pair each browser with a code"
+    if mp.root_daemon_uid(daemons) != 0:
+        return (f"; Tailscale here: {mp.variant(daemons)}, which does not run as root, so each "
+                f"browser pairs once with a code")
+    try:
+        ts = _tailnet_source()
+        try:
+            resident = _owner_trust().resident_user()
+        except Exception:
+            resident = "ea-bot"
+        denied = ts.resident_direct_access_denied_mac(resident)
+    except Exception:
+        denied = False
+    direct = ("the assistant's direct access to its local API is denied" if denied else
+              "the assistant's direct access to its local API is not denied: run "
+              "sudo bash deploy/enable-resident-netpolicy.sh")
+    return f"; Tailscale here: {mp.variant(daemons)}; {direct}"
 
 
 def _tailnet_source():
@@ -1597,8 +1609,9 @@ WEB_GRACE_S = 7 * 86400
 def web_tcp_grace_until(store: Path | None) -> float | None:
     """When this install's grace for the header over TCP ends, from the
     store's meta (web_frontend.TCP_GRACE_KEY), read through a read-only
-    connection; None for none or no store."""
-    if store is None or not store.exists():
+    connection; None for none or no store, and on a Mac, where no grace
+    applies (web_frontend.tcp_grace_until)."""
+    if store is None or not store.exists() or sys.platform == "darwin":
         return None
     import sqlite3
     import urllib.parse

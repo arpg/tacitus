@@ -224,11 +224,15 @@ STEPS: list[dict] = [
           "Fix each FAIL with the fix printed beside it.",
           ["python3 scripts/ea-doctor.py --profile {profile}",
            "./run-agent.sh morning-briefing --now"]),
-    _step("phone", "Install the app on your phone",
+    _step("phone", "Pair your phone and install the app on it",
           "The cards with the Send and Create buttons come to your phone.",
-          "Open the chat's address, add it to the Home Screen, and turn on Notifications "
-          "in the channel drawer.",
-          owner=True, page=False, where="your phone",
+          "Once the bot runs, this command prints a QR code and a link that pair one phone "
+          "or browser, once, for ten minutes. Scan it with the phone's camera, add the chat "
+          "to the Home Screen, and turn on Notifications in the channel drawer. Run it again "
+          "for each phone or browser; a signed-in browser makes codes too (Settings, then "
+          "Pair a browser).",
+          ["python3 scripts/webchat-pair.py"], owner=True,
+          where="a terminal on this machine, then your phone",
           when={"chat": True, "chat_platform": "web"}, device=True),
     # A chat mode signs in to Drive from the chat, so the bot must run first.
     _step("drive-chat", "Sign in to Google Drive", DRIVE_WHY,

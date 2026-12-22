@@ -20,9 +20,11 @@ tailscale serve reaches the chat one of two ways.
   proof that the assistant's account cannot use tailscaled's local API at
   all (resident_blocked: the socket directory's ACL or mode, a daemon
   started after the root step's drop-in denied it, and no proxy listener
-  of the daemon's own; read as the owner). On a Mac the proof is what the
-  root step's loader found as root, recorded in its state file, with the
-  endpoints' modes and ACLs read again as the owner (resident_blocked_mac).
+  of the daemon's own; read as the owner). A Mac has no such proof: there
+  only a listed release counts (resident_blocked is False on a Mac). The
+  root step still denies the assistant's account direct access to the
+  daemon's local API there, as defence in depth
+  (resident_direct_access_denied_mac, for the audit and the doctor).
 
 Either way the request must come from another device of the tailnet:
 
@@ -64,8 +66,8 @@ import threading
 import time
 from typing import Any, Callable, NamedTuple
 
-# A Mac: the local API proof is resident_blocked_mac's, and there is no
-# Unix socket to switch tailscale serve to.
+# A Mac: only a listed release counts (no proof lifts the release rule
+# there), and there is no Unix socket to switch tailscale serve to.
 DARWIN = sys.platform == "darwin"
 # The oldest tailscaled the header counts from at all.
 MIN_VERSION = (1, 98)
@@ -116,6 +118,12 @@ TUN_FIX = ("run tailscaled with its TUN device (without --tun=userspace-networki
 # assistant's account (docs/security-model.md, Web chat).
 LOCAL_API_STEP = "sudo bash deploy/enable-resident-netpolicy.sh"
 NO_CLI = "no Tailscale command at a fixed place on this computer"
+# The owner's command that prints a one-time pairing code (link and QR).
+PAIR_STEP = "python3 scripts/webchat-pair.py"
+# What a Mac does until a listed release runs there.
+MAC_WAIT = ("each browser pairs once with a one-time code (Settings, then Pair a browser, or "
+            f"{PAIR_STEP} on this computer); the Tailscale sign-in starts to count with no "
+            "step once a release the chat lists as safe runs here")
 TCP_WEAK = ("header sign-in runs over loopback TCP, the weaker mode: it rests on tailscaled "
             "carrying no other program's bytes to the chat's port")
 
@@ -325,11 +333,14 @@ def daemon_problem(facts: NodeFacts | None, *, transport: str = "tcp",
         return "", ""
     if facts.tun is not True:
         return "Tailscale runs in userspace networking mode here", TUN_FIX
+    if DARWIN and not dial_safe(got):
+        # A Mac has no Unix socket for tailscale serve and no proof that
+        # lifts the release rule: only a listed release counts there.
+        return (f"on a Mac the chat trusts the Tailscale sign-in only on a release it lists as "
+                f"safe, and Tailscale {got[0]}.{got[1]} is not one", MAC_WAIT)
     if not dial_safe(got) and not blocked:
-        # A Mac has no Unix socket for tailscale serve: the root step alone.
         return (f"over loopback TCP the chat trusts Tailscale {got[0]}.{got[1]} only while the "
                 "assistant's account cannot use tailscaled's local API",
-                f"run {LOCAL_API_STEP}" if DARWIN else
                 f"switch tailscale serve to the chat's Unix socket, or run {LOCAL_API_STEP}")
     return "", ""
 
@@ -639,10 +650,11 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = _UNSET,
     connection from before it survives), and the daemon opens no proxy
     listener of its own. False when anything of that does not hold or
     cannot be read; None with no such account or no socket. `unit` and
-    `proxies` stand in for daemon_unit() and daemon_proxies(). On a Mac,
-    resident_blocked_mac."""
+    `proxies` stand in for daemon_unit() and daemon_proxies(). False on a
+    Mac: what the root step does there (resident_direct_access_denied_mac)
+    denies the account's direct access only, and lifts nothing."""
     if DARWIN:
-        return resident_blocked_mac(user)
+        return False
     if not user:
         return None
     try:
@@ -673,19 +685,24 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = _UNSET,
     return (proxies or daemon_proxies)(int(got[1]["MainPID"])) is False
 
 
-# ── macOS: the root step's proof that the local API is closed to it ──
+# ── macOS: the assistant account's direct access to the local API ────
 #
-# A Mac's Tailscale daemons have two kinds of local API endpoint: the
-# standalone app's (a loopback TCP port whose requests need the token in a
-# root-owned file, /Library/Tailscale/sameuserproof-<port>) and the
-# open-source daemon's Unix socket. The root step's loader (deploy/macos/
-# resident-netpolicy-load.sh, run as root every minute) gives every one a
-# deny entry for the assistant's account, checks as that account that a
-# read and a connect fail, and that no connection of its own to a daemon
-# socket survives from before the deny, and writes what it judged to its
-# state file. pf, which the same loader keeps in effect, refuses that
-# account every address of this Mac, so the token's port, and any listener
-# of the daemon's, are closed to it as well.
+# Defence in depth, never a proof for the header. A Mac's Tailscale
+# daemons have two kinds of local API endpoint: the standalone app's (a
+# loopback TCP port whose requests need the token in a root-owned file,
+# /Library/Tailscale/sameuserproof-<port>) and the open-source daemon's
+# Unix socket. The root step's loader (deploy/macos/
+# resident-netpolicy-load.sh, run as root every minute) denies the
+# assistant's account the standalone app's folder, with entries new files
+# there inherit, and the daemon's socket (after the daemon makes it: it
+# lives in a shared folder no deny can cover); checks as that account that
+# a read and a connect fail; looks, as a best effort, for a connection of
+# that account's to a daemon socket left from before the deny; and writes
+# what it found to its state file. pf, which the same loader keeps in
+# effect, refuses that account every address of this Mac, so the token's
+# port and any listener of the daemon's are closed to it as well. This
+# covers the account's own reach; it does not cover a socket some other
+# root process makes, which is why it lifts no rule.
 
 MAC_TS_DIR = "/Library/Tailscale"
 MAC_SOCKETS = ("/var/run/tailscaled.socket",)
@@ -811,18 +828,21 @@ def mac_state(path: str = MAC_STATE, trusted: Callable[[os.stat_result], bool] =
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
 
-def resident_blocked_mac(user: str, *, now: float | None = None, state: dict | None = None,
-                         endpoints: list[tuple[str, str]] | None = None,
-                         acl: Callable[[str], list | None] = mac_acl) -> bool | None:
-    """True only when the account `user` provably cannot use the local API
-    of any Tailscale daemon on this Mac: the loader's state is at most
-    MAC_STATE_MAX_AGE_S old, says pf's policy is in effect and the local
-    API denied, and names every endpoint there is now by its inode; and,
-    read again as the owner, each endpoint's mode and ACL refuse the
-    account (a read of a token, a write, which a connect needs, to a
-    socket). False when anything of that does not hold or cannot be read;
-    None with no such account or no endpoint. `state`, `endpoints` and
-    `acl` stand in for mac_state(), mac_endpoints() and mac_acl()."""
+def resident_direct_access_denied_mac(user: str, *, now: float | None = None,
+                                      state: dict | None = None,
+                                      endpoints: list[tuple[str, str]] | None = None,
+                                      acl: Callable[[str], list | None] = mac_acl) -> bool | None:
+    """True when the account `user`'s direct access to the local API of
+    every Tailscale daemon on this Mac is denied: the loader's state is at
+    most MAC_STATE_MAX_AGE_S old, says pf's policy is in effect and the
+    direct access denied, and names every endpoint there is now by its
+    inode; and, read again as the owner, each endpoint's mode and ACL
+    refuse the account (a read of a token, a write, which a connect needs,
+    to a socket). Defence in depth for the audit and the doctor, never a
+    proof for the header. False when anything of that does not hold or
+    cannot be read; None with no such account or no endpoint. `state`,
+    `endpoints` and `acl` stand in for mac_state(), mac_endpoints() and
+    mac_acl()."""
     if not user:
         return None
     try:
@@ -842,9 +862,9 @@ def resident_blocked_mac(user: str, *, now: float | None = None, state: dict | N
         return False
     if not -5.0 <= age <= MAC_STATE_MAX_AGE_S:
         return False
-    if got.get("in_effect") != "1" or got.get("localapi") != "denied":
+    if got.get("in_effect") != "1" or got.get("api_direct") != "denied":
         return False
-    judged = set(got.get("localapi_judged", "").split())
+    judged = set(got.get("api_direct_judged", "").split())
     for path, kind in eps:
         try:
             st = os.lstat(path)
@@ -906,6 +926,8 @@ def posture(facts: NodeFacts | None, why: str = "", *, socket_path: str = "",
         return ("problem", f"{v}: header sign-in over loopback TCP still works on this install's "
                 f"old checks until {grace_date(grace_until)} only; from then the web chat takes the "
                 "pairing token only, unless one of the two steps is done", both)
+    if problem and DARWIN:
+        return ("warn", f"{problem}, so {MAC_WAIT}", "")
     if problem:
         return ("warn", f"{problem}, so the web chat takes the pairing token only", both)
     basis = ("the assistant's account cannot use tailscaled's local API" if blocked

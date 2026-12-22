@@ -22,9 +22,10 @@ The steps that need an account were checked as far as the point where you act.
   Outlook sign-in until the answer comes.
 - A Claude Pro or Max account, and Tailscale on this Mac and on your phone.
   On the Mac, install the standalone app from tailscale.com, not the App
-  Store one. With the standalone app, and after the root step for the
-  network limit, your phone signs in to the web chat through Tailscale.
-  With the App Store app, each browser pairs once with a token
+  Store one. On today's Tailscale releases every browser pairs once with
+  a one-time code (step 10); with the standalone app the Tailscale
+  sign-in starts to count by itself once a release the chat lists as
+  safe runs here. With the App Store app it never does
   ([macos-compat.md](macos-compat.md), D).
 - **Homebrew and Python 3.12.** Apple's own `python3` is version 3.9, which
   is too old. If `brew` is not on your Mac, install it from
@@ -186,9 +187,13 @@ The steps that need an account were checked as far as the point where you act.
    - `Graph token expired and no refresh token available`: there is no
      Outlook sign-in yet (step 3).
 
-10. **Install the app on your phone** (yours). Open the chat's address on
-    your phone, add it to the Home Screen, and turn on Notifications in
-    the channel drawer.
+10. **Pair your phone and install the app on it** (yours). Once the bot
+    runs, `python3 scripts/webchat-pair.py` in a terminal prints a QR code
+    and a link that pair one phone or browser, once, for ten minutes.
+    Scan it with the phone's camera, add the chat to the Home Screen, and
+    turn on Notifications in the channel drawer. On a Mac every browser
+    pairs this way until a Tailscale release the chat lists as safe runs
+    here (macos-compat.md, D).
 
 ## Afterwards
 

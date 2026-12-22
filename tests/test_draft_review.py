@@ -102,6 +102,7 @@ def test_a_refused_owner_login_says_why_and_the_grace_lets_it_in(store, monkeypa
     import ipaddress
     from chat import web_frontend as wf
     ts = wf.tailnet_source
+    monkeypatch.setattr(ts, "DARWIN", False)             # the Linux rules, on a Mac too
     facts = ts.NodeFacts(frozenset({ipaddress.ip_address("100.64.0.1")}), "1.106.6-tabc")
     monkeypatch.setattr(ts, "read_facts", lambda run=None: (facts, ""))
     monkeypatch.setattr(ts, "TTL_S", 0.0)

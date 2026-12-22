@@ -782,18 +782,18 @@ is the sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    Tailscale adds your login as a request header, and this header serves as
    the sign-in. The bot accepts it only on tailscaled's own connection.
    Setting `"trust_tailscale_header": false` turns this off, and pairing by
-   token is then the only sign-in. On macOS that connection must come from
-   Tailscale running as root: the standalone app from tailscale.com, or
-   Homebrew's `tailscaled` started with `sudo brew services start
-   tailscale`. The App Store app runs as you, so with it every browser,
-   including your laptop's, pairs by token once (step 4). The 401 a tailnet
-   device gets before that pairing says so. The header counts only for a request
+   token is then the only sign-in. On macOS the header counts only on a
+   Tailscale release the bot lists as safe, from the standalone app or a
+   `tailscaled` in folders only root may change; on today's releases every
+   browser on a Mac, including your laptop's, pairs once with a one-time
+   code (step 4), and the 401 a tailnet device gets before that says so
+   (docs/macos-compat.md, D). The header counts only for a request
    from another device on your tailnet, with Tailscale 1.98 or newer. Over
    loopback TCP, the header counts only on a Tailscale release the bot lists
    as safe for that, or once the assistant's account cannot use tailscaled's
-   local API (`sudo bash deploy/enable-resident-netpolicy.sh` denies it, on
-   Linux and on a Mac). Otherwise, each browser pairs once until you switch
-   to the Unix socket (Linux only).
+   local API (`sudo bash deploy/enable-resident-netpolicy.sh` denies it;
+   Linux only). Otherwise, each browser pairs once until you switch to the
+   Unix socket (Linux only).
    The doctor's `web chat: Tailscale sign-in` row shows the sign-in method
    in use, the version, and the fix.
    Use only this HTTPS proxy form of `tailscale serve`. A raw TCP forward
@@ -803,9 +803,12 @@ is the sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    On a running install, `sudo systemctl restart ea-chat-bot` makes it read
    the new settings. Then open the `public_url` on your phone and add it to
    the Home Screen.
-4. Pairing by token works without Tailscale on the phone, for a browser on
-   the bot's own computer, and for every browser on a Mac with the App Store
-   Tailscale app. The bot
+4. Pairing works without Tailscale on the phone, for a browser on the
+   bot's own computer, and for every browser on a Mac. The quick way is a
+   one-time code: `python3 scripts/webchat-pair.py` in a terminal on the
+   bot's computer prints a QR code and a link that pair one browser, once,
+   for ten minutes; a browser already paired makes one too (Settings, then
+   Pair a browser). Or the long-lived token: the bot
    writes a token to `<private dir>/webchat-pair.token` (the
    `pair_token_file` key moves it; mode 0600, at least 16 characters). You
    enter the token once in the app. Replacing the token signs every paired

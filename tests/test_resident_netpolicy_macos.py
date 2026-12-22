@@ -532,9 +532,12 @@ def test_the_loader_denies_the_local_api_to_the_resident_and_says_so(api_host, t
     r = load()
     assert r.returncode == 0, r.stdout + r.stderr
     st = _state(tmp_path)
-    assert st["localapi"] == "denied" and st["localapi_why"] == ""
-    assert set(st["localapi_judged"].split()) == {f"{token}@21", f"{sock}@22"}
+    assert st["api_direct"] == "denied" and st["api_direct_why"] == ""
+    assert set(st["api_direct_judged"].split()) == {f"{token}@21", f"{sock}@22"}
     assert Path(f"{token}.ace").read_text().strip() == "user:ea-bot deny read"
+    # the folder: denied with inheritance, so a token made there later is born denied
+    folder_ace = Path(f"{token.parent}.ace").read_text().strip()
+    assert folder_ace.startswith("user:ea-bot deny list,search,") and "file_inherit" in folder_ace
     assert Path(f"{sock}.ace").read_text().strip() == "user:ea-bot deny write,append"
     calls = log.read_text()
     assert f"/bin/cat {token}" in calls and f"--unix-socket {sock}" in calls
@@ -543,13 +546,13 @@ def test_the_loader_denies_the_local_api_to_the_resident_and_says_so(api_host, t
     # The next run within five minutes, the same files: no probe, the same word.
     log.write_text("")
     assert load().returncode == 0
-    assert _state(tmp_path)["localapi"] == "denied" and "/bin/cat" not in log.read_text()
+    assert _state(tmp_path)["api_direct"] == "denied" and "/bin/cat" not in log.read_text()
     # A daemon restart made a new socket: it is judged, probes and all.
     Path(f"{sock}.ino").write_text("23\n")
     Path(f"{sock}.ace").unlink()
     assert load().returncode == 0
     st = _state(tmp_path)
-    assert st["localapi"] == "denied" and f"{sock}@23" in st["localapi_judged"]
+    assert st["api_direct"] == "denied" and f"{sock}@23" in st["api_direct_judged"]
     assert f"--unix-socket {sock}" in log.read_text() and Path(f"{sock}.ace").exists()
 
 
@@ -570,7 +573,7 @@ def test_the_loader_says_when_the_local_api_is_open(api_host, tmp_path, setup, w
         (tmp_path / "nochmod").write_text("")
     load()
     st = _state(tmp_path)
-    assert st["localapi"] == "open" and why in st["localapi_why"], st
+    assert st["api_direct"] == "open" and why in st["api_direct_why"], st
 
 
 @needs_root_file
@@ -579,14 +582,16 @@ def test_the_local_api_counts_as_open_while_the_policy_is_not_in_effect(tmp_path
     ts_dir = tmp_path / "ts"
     ts_dir.mkdir()
     (ts_dir / "sameuserproof-1").write_text("x")
-    _stub(fake / "ls", 'echo x; echo " 0: user:ea-bot deny read"\n')
+    _stub(fake / "ls", 'echo x; echo " 0: user:ea-bot deny read"; '
+                       'echo " 1: user:ea-bot deny list,search,readattr,readextattr,readsecurity,'
+                       'file_inherit,directory_inherit"\n')
     _stub(fake / "stat", "echo 5\n")
     e = dict(os.environ, PATH=host_tools.stub_path(fake), EA_TS_DIR=str(ts_dir),
              EA_TS_SOCKETS=str(tmp_path / "none.sock"))
     subprocess.run(["/bin/bash", str(LOADER), os.path.realpath(ROOT_FILE), ANCHOR,
                     str(tmp_path / "token"), str(tmp_path / "state")], env=e, capture_output=True,
                    timeout=60)
-    assert _state(tmp_path)["localapi"] == "open"
+    assert _state(tmp_path)["api_direct"] == "open"
 
 
 @needs_root_file
@@ -599,7 +604,7 @@ def test_with_no_tailscale_the_local_api_is_none(tmp_path):
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
     st = _state(tmp_path)
-    assert st["localapi"] == "none" and st["localapi_judged"] == ""
+    assert st["api_direct"] == "none" and st["api_direct_judged"] == ""
 
 
 def test_the_policy_rollback_takes_the_deny_entries_away():

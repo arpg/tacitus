@@ -371,7 +371,7 @@ step in section 8 publishes it with `tailscale serve`, on Linux and
 macOS. Check: `tailscale serve status` lists `/chat`. The root step has
 them type the address, the port and the login back on its one screen,
 then copies the block to `~/.ea-private/chat.json`; the doctor's
-`web chat:` rows then pass.
+`web chat:` rows then pass. Pairing is theirs alone (the `phone` step).
 
 For Slack, run the phase first, then docs/SETUP.md "Slack" end to end: the
 app and its scopes, its icon (`assets/tacitus-avatar.png`, uploaded by

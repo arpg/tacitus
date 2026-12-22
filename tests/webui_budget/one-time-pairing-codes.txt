@@ -1,0 +1,1 @@
++52  one-time pairing codes: Settings, Pair a browser (a dialog with the QR code and the link, made by POST /api/pair/code), a `#tp=` link that pairs the browser once and leaves the address, and the sign-in screen's words on where to get a code

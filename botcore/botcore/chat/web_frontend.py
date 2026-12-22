@@ -318,6 +318,12 @@ SCHED_ID, SCHED_NAME = "sched", "Scheduling"
 STORE_FILE = "webchat.sqlite"
 FILES_DIR = "webchat-files"
 PAIR_FILE = "webchat-pair.token"
+# A one-time pairing code (docs/webchat.md, Pairing): how long it lives,
+# and the link fragment that carries it to the app.
+PAIR_CODE_TTL_S = 600
+PAIR_CODE_FRAGMENT = "tp"
+PAIR_CODE_AGAIN = ("open Settings, then Pair a browser, in the chat on the computer, or run "
+                   "python3 scripts/webchat-pair.py there, for a new code")
 # The Unix socket tailscale serve may reach the chat on (Linux), beside the
 # store in the owner-private directory (docs/security-model.md, Web chat).
 UNIX_SOCKET_FILE = "webchat-serve.sock"
@@ -657,6 +663,7 @@ CREATE TABLE IF NOT EXISTS nudges(
     channel TEXT, thread_key TEXT, msg_id TEXT, at REAL, PRIMARY KEY (channel, thread_key));
 CREATE TABLE IF NOT EXISTS light_notices(
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, text TEXT, at REAL, read_at REAL);
+CREATE TABLE IF NOT EXISTS pair_codes(hash TEXT PRIMARY KEY, expires REAL, used REAL);
 """
 
 
@@ -879,6 +886,11 @@ def _disk_name(name: str) -> str:
     """A file name safe on any file system, for a download's target."""
     n = re.sub(r"[^A-Za-z0-9._-]+", "_", name or "").lstrip(".")
     return n[:120] or "file"
+
+
+def _code_hash(code: str) -> str:
+    """The kept form of a one-time pairing code."""
+    return hashlib.sha256(("pair-code:" + str(code)).encode("utf-8")).hexdigest()
 
 
 def _write_private(path: Path, data: bytes) -> None:
@@ -2573,6 +2585,32 @@ class WebStore:
     # the status light (docs/webchat.md, Status light): the host's record of
     # what the light showed, the notices a poster left for it, the tick's
     # mark, and its `light` event
+
+    # one-time pairing codes (docs/webchat.md, Pairing): only each code's
+    # hash is kept, never the code
+
+    def add_pair_code(self, code: str, ttl_s: float = PAIR_CODE_TTL_S) -> float:
+        """Keep the hash of a new one-time code; when it expires."""
+        now = time.time()
+        expires = now + ttl_s
+        with self._lock:
+            with self._conn:
+                self._conn.execute("DELETE FROM pair_codes WHERE expires < ?", (now - 86400,))
+                self._conn.execute("INSERT INTO pair_codes(hash, expires, used) VALUES (?, ?, NULL)",
+                                   (_code_hash(code), expires))
+        return expires
+
+    def spend_pair_code(self, code: str) -> bool:
+        """True once for a code that is kept, unused and unexpired, which
+        this marks used in the same step; False after that, or for any
+        other code."""
+        now = time.time()
+        with self._lock:
+            with self._conn:
+                cur = self._conn.execute(
+                    "UPDATE pair_codes SET used=? WHERE hash=? AND used IS NULL AND expires>?",
+                    (now, _code_hash(code), now))
+                return cur.rowcount == 1
 
     def _meta_get(self, key: str) -> str | None:
         row = self._one("SELECT value FROM meta WHERE key=?", (key,))
@@ -4717,7 +4755,11 @@ class WebFrontend(ChatFrontend):
             log.warning("web chat: the TCP grace was not recorded: %s", e)
 
     def tcp_grace_until(self) -> float | None:
-        """When this install's TCP grace ends; None for none."""
+        """When this install's TCP grace ends; None for none, and always on
+        a Mac, which never took the header before (a store brought over
+        from Linux carries a mark that does not apply there)."""
+        if DARWIN:
+            return None
         try:
             return float(self.store._meta_get(TCP_GRACE_KEY) or "") + TCP_GRACE_S
         except (TypeError, ValueError, ChatError, sqlite3.Error):
@@ -4760,14 +4802,18 @@ class WebFrontend(ChatFrontend):
         return seen
 
     def pair_text(self) -> str:
-        """The pairing step, saying where the token is on the bot's computer
-        (under the owner's home as ~/..., never the account's name)."""
+        """The pairing step: a one-time code from Settings or the owner's
+        command on the bot's computer, or the long-lived token, saying
+        where it is (under the owner's home as ~/..., never the account's
+        name)."""
         p = self.pair_token_file
         try:
             where = "~/" + str(p.resolve().relative_to(Path.home().resolve()))
         except (OSError, ValueError, RuntimeError):
             where = f"{p.name} in the bot's private folder"
-        return f"pair this browser once with the pairing token in {where} on the bot's computer"
+        return ("pair this browser once with a one-time code: on the bot's computer open "
+                "Settings, then Pair a browser, or run python3 scripts/webchat-pair.py "
+                f"(the pairing token in {where} works as well)")
 
     def signin_posture(self) -> tuple[str, str, str]:
         """(level, detail, fix) of the Tailscale sign-in as it stands
@@ -4923,6 +4969,20 @@ class WebFrontend(ChatFrontend):
                                 self.pair_token_file, MIN_PAIR_TOKEN)
             return ""
         return token
+
+    def new_pair_code(self) -> tuple[str, str, float]:
+        """(code, link, expiry) for a one-time pairing: a random code whose
+        hash the store keeps for PAIR_CODE_TTL_S, and the link that opens
+        the app with it (the code in the fragment, so no server or proxy
+        log holds it). For the owner alone: the owner's own web chat
+        (`POST /api/pair/code`) and the owner's command
+        (scripts/webchat-pair.py) call it; the store is owner-private, so
+        the assistant's account can neither make nor read one. Never
+        logged."""
+        code = secrets.token_urlsafe(24)
+        expires = self.store.add_pair_code(code)
+        base = self.public_url or self.url
+        return code, f"{base.rstrip('/')}/#{PAIR_CODE_FRAGMENT}={code}", expires
 
     def pair_hash(self) -> str:
         """A hash of the pairing token now; "" when there is none. Push
@@ -6732,6 +6792,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return None
         if not self._is_owner():
             raise _HttpError(401, "not the owner", self._denied_hint)
+        if method == "POST" and segs == ["pair", "code"]:
+            self._pair_code()
+            return None
         fe, store = self.fe, self.fe.store
         n = len(segs)
         if n >= 2 and segs[0] in ("channels", "cards", "threads", "messages"):
@@ -7319,7 +7382,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         `owner_routes` "all" in the owner's own web chat, "handoff" through
         the relay from an approved phone paired on the bot's own origin
         (RELAYED_OWNER_ROUTES), "none" from any other device; `handoff`,
-        whether "A computer" works from here now."""
+        whether "A computer" works from here now; `pair_codes`, whether
+        Settings may offer Pair a browser (one-time codes, made in the
+        owner's own web chat only)."""
         rec = self._relayed_device()
         if rec is None:
             routes = "all"
@@ -7327,7 +7392,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             routes = "handoff"
         else:
             routes = "none"
-        return {"owner_routes": routes,
+        return {"owner_routes": routes, "pair_codes": routes == "all",
                 "handoff": routes != "none" and self._handoff_refusal(self.fe.relay) == ""}
 
     def _handoff_refusal(self, relay: Any) -> str:
@@ -7789,8 +7854,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pusher.store.push_subscribe(endpoint, {"p256dh": keys["p256dh"], "auth": keys["auth"]},
                                     device=device if device and _DEVICE_RE.match(device) else None)
 
+    def _pair_code(self) -> None:
+        """`POST /api/pair/code`, `{}`, the owner's own web chat only (a
+        relayed request never reaches it): a one-time pairing code for
+        another browser, as a link and the same link for a QR code
+        (WebFrontend.new_pair_code). No store write but the code's hash; no
+        log line names the code."""
+        self._read_json(MAX_PAIR_BYTES)
+        _code, link, expires = self.fe.new_pair_code()
+        self._json(200, {"link": link, "qr": link, "expires": expires},
+                   (("Cache-Control", "no-store"),))
+
     def _pair(self) -> None:
-        """Set the cookie for the right token. The body is read only up to
+        """Set the cookie for the right token, or for a one-time code. The body is read only up to
         MAX_PAIR_BYTES, and one attempt runs at a time, with a pause after a
         wrong token, so guesses come at most one per pause."""
         body = self._read_json(MAX_PAIR_BYTES)
@@ -7799,8 +7875,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _HttpError(429, "too many pairing attempts; try again later")
         try:
             token = fe.pair_token()
-            got = body.get("token")
-            if not token or not isinstance(got, str) or not hmac.compare_digest(
+            got, code = body.get("token"), body.get("code")
+            if isinstance(code, str) and code.strip():
+                # A one-time code: good once, for ten minutes, then burnt.
+                if not token or len(code) > 128 or not fe.store.spend_pair_code(code.strip()):
+                    time.sleep(fe.pair_delay_s)
+                    raise _HttpError(401, "this pairing code was used or has expired",
+                                     PAIR_CODE_AGAIN)
+            elif not token or not isinstance(got, str) or not hmac.compare_digest(
                     got.strip().encode("utf-8"), token.encode("utf-8")):
                 time.sleep(fe.pair_delay_s)
                 raise _HttpError(401, "not the owner")
