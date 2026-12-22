@@ -454,9 +454,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise HttpError(502, f"the checklist did not answer: {tail[0][:300]}") from None
         finally:
             srv.doctor_lock.release()
-        count = {s: sum(1 for row in rows if row["status"] == s) for s in ("PASS", "WARN", "FAIL")}
-        self._json(200, {"results": rows, "pass": count["PASS"], "warn": count["WARN"],
-                         "fail": count["FAIL"], "exit": r.returncode})
+        count = {s: sum(1 for row in rows if row["status"] == s) for s in ("PASS", "INFO", "WARN", "FAIL")}
+        self._json(200, {"results": rows, "pass": count["PASS"], "info": count["INFO"],
+                         "warn": count["WARN"], "fail": count["FAIL"], "exit": r.returncode})
 
 
 # -- running it -----------------------------------------------------------

@@ -76,6 +76,28 @@ def test_a_bare_ea_dir_reports_misses_with_fixes_and_writes_nothing():
         assert sorted(p.name for p in d.iterdir()) == before, "the doctor wrote into EA_DIR"
 
 
+def test_an_optional_setting_at_its_default_is_info_not_a_warning():
+    """#923: an unset optional env name and an absent optional config file
+    are info rows; the warn count, the closing line and the JSON keep them
+    apart; a real warning stays a warning."""
+    with tempfile.TemporaryDirectory(prefix="ea-doctor-") as td:
+        d = Path(td)
+        r = _run("--json", "--profile", "assistant", ea_dir=d)
+        doc = json.loads(r.stdout)
+        rows = {x["name"]: x for x in doc["results"]}
+        optional = [x for n, x in rows.items() if n.startswith(("env (optional)", "config (optional)"))]
+        assert optional and all(x["status"] == "INFO" and not x["fix"] for x in optional), optional
+        assert not [x for x in doc["results"] if x["status"] == "WARN" and "(optional)" in x["name"]
+                    and x["detail"] in ("unset; default applies", "absent; defaults apply")]
+        assert doc["info"] == sum(x["status"] == "INFO" for x in doc["results"]) >= len(optional)
+        assert doc["pass"] + doc["warn"] + doc["fail"] + doc["info"] == len(doc["results"])
+        text = _run("--profile", "assistant", ea_dir=d).stdout
+        assert any(ln.startswith("[ info ] env (optional): ") for ln in text.splitlines()), text
+        assert f", {doc['info']} info" in text and "[ warn ] env (optional)" not in text
+        # the real misses still FAIL, the real warnings still WARN
+        assert rows["config: user-profile.json"]["status"] == "FAIL"
+
+
 def test_private_dir_stores_and_webhooks_are_checked():
     """The private dir must be 0700 and the owner's; a click-time store
     left in ~/.ea/state is a warning; the webhook file must be in the

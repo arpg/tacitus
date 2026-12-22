@@ -392,6 +392,27 @@ def test_python_lock_is_exact_and_covers_the_top_level():
     assert wanted - {"pypdf"} <= set(top), sorted(wanted - set(top))
 
 
+def test_the_lock_meets_every_floor_the_host_install_holds():
+    """#874: the image runs no version the host install refuses: each
+    non-optional line of the two requirement files has a lock entry at or
+    above its floor."""
+    sys.path.insert(0, str(ROOT / "scripts" / "install"))
+    import install_plan as ip
+    norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()  # noqa: E731
+    lock = {norm(m.group(1)): m.group(2)
+            for m in (re.match(r"^([A-Za-z0-9._-]+)==(\S+)", ln)
+                      for ln in (DOCKER / "requirements.lock").read_text().splitlines()) if m}
+    short = []
+    for req in ("requirements.txt", "requirements-slack.txt"):
+        for name, floor, optional in ip.requirement_lines((ROOT / req).read_text()):
+            have = lock.get(norm(name))
+            if optional:
+                continue
+            if have is None or (floor and ip.below(have, floor)):
+                short.append((req, name, floor, have))
+    assert not short, short
+
+
 def test_shell_scripts_parse_and_new_files_have_no_dashes():
     for script in ("entrypoint.sh", "lock.sh"):
         r = subprocess.run(["bash", "-n", str(DOCKER / script)], capture_output=True, text=True)
