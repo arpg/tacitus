@@ -67,7 +67,12 @@ computer: the chat and the status light name `enable-graph-gate.sh
 --sign-in`. Where root turned the gate's sign-in from the chat on, the
 gate makes the sign-in itself and the owner's side only relays the link
 and the pasted address ("A sign-in from the chat" under Layer 6, which
-says what turning it on trades).
+says what turning it on trades). The owner's own sign-in never runs where
+root installed the gate: whether a process asks the gate follows
+`EA_GRAPH_GATE_MARKER` first (a test hook), so each step also reads
+root's marker at its fixed path (`graph_gate_client.installed`), and a
+process whose environment points the hook elsewhere is refused with the
+gate's step all the same.
 
 - **The trigger is a tap.** `connect Outlook` (the owner's own message,
   or the status light's Sign in again, which says it) only posts a :lock:

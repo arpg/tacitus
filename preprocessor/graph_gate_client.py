@@ -4,6 +4,8 @@ request here in place of the network, and holds no token.
 
 on()          the gate is installed on this machine (a marker only root
               writes), and this process is not the gate itself
+installed()   the root marker itself exists, whatever the environment says:
+              asked by a step that must never run beside an installed gate
 request()     one request through the gate; the answer is a
               requests.Response, so the callers' status, JSON and retry
               code runs unchanged
@@ -41,6 +43,13 @@ except ModuleNotFoundError:  # imported as preprocessor.graph_gate_client
     from preprocessor import graph_gate as _wire
 
 MARKER = "/etc/ea-gate/enabled"
+# The path installed() reads. on() reads EA_GRAPH_GATE_MARKER first, a test
+# hook that lets a test run with no gate; no environment variable moves
+# this one, so a step that must not run outside the gate where root
+# installed it (the owner's own Outlook sign-in, outlook_signin.py) refuses
+# there even in a process whose environment points on() elsewhere. Tests
+# point this attribute at a missing path (tests/conftest.py).
+ROOT_MARKER = MARKER
 _INFO_FOR_S = 60.0
 # How long the owner's side waits for the gate's answer to a sign-in step:
 # longer than the gate takes before it gives up on a trade
@@ -70,6 +79,12 @@ def on() -> bool:
     if os.environ.get("EA_GRAPH_GATE") == "server":
         return False
     return os.path.exists(_marker())
+
+
+def installed() -> bool:
+    """True when root installed the gate on this machine: its marker at the
+    fixed path (ROOT_MARKER), whatever EA_GRAPH_GATE_MARKER says."""
+    return os.path.exists(ROOT_MARKER)
 
 
 @contextlib.contextmanager
