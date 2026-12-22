@@ -801,3 +801,73 @@ def test_meeting_transcripts_shows_only_where_the_bot_serves_it(app):
     expect(page.locator("#settings-menu .s-item:visible .s-label")).not_to_contain_text(["Meeting transcripts"])
     expect(page.locator("#go-transcripts")).to_be_hidden()
     assert not errors, errors
+
+
+def test_pair_a_browser_clears_its_link_and_paired_browsers_removes_one(app):
+    """Settings, Pair a browser shows a link that leaves the page with the
+    dialog. Paired browsers lists each browser paired with a one-time code,
+    Remove asks first and sends that browser alone, and the browsers paired
+    with the token are one row with the way to sign them all out. The
+    composer sends no text that holds a pairing link."""
+    from playwright.sync_api import expect
+    now = __import__("time").time()
+
+    def setup(stub):
+        stub.paired = [{"id": "aaaa0000aaaa0000", "label": "Safari on iPhone", "created": now - 600, "seen": now - 60,
+                        "via": "Settings", "parent": "", "this": False},
+                       {"id": "bbbb1111bbbb1111", "label": "Firefox on Linux", "created": now - 9000, "seen": now - 300,
+                        "via": "the command", "parent": "", "this": False}]
+    page, stub, errors = app(setup=setup)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#open-settings")
+    page.click("#pair-once-open")
+    link = wait_for(lambda: page.input_value("#once-link"), 5)
+    wait_for(lambda: stub.pair_codes_made, equals=1)
+    assert "#tp=" in link
+    wait_for(lambda: page.evaluate("$('once-qr').width") > 0)
+    page.click("#pair-once button[type=submit]")
+    wait_for(lambda: page.input_value("#once-link") == "" and page.evaluate("$('once-qr').width") == 0
+             and not page.evaluate("$('pair-once').open") and page.evaluate("$('once-note').textContent") == "")
+    # Escape closes it the same way
+    page.click("#open-settings")
+    page.click("#pair-once-open")
+    wait_for(lambda: page.input_value("#once-link"), 5)
+    page.keyboard.press("Escape")
+    wait_for(lambda: not page.evaluate("$('pair-once').open") and page.input_value("#once-link") == "")
+    # the composer: a pairing link is never sent
+    page.fill("#text", f"here it is {link}")
+    page.keyboard.press("Enter")
+    expect(page.locator("#composer-note")).to_contain_text("Not sent: this holds a pairing link")
+    expect(page.locator("#text")).to_have_value(f"here it is {link}")
+    assert stub.posts == []
+    page.fill("#text", "")
+    # the list
+    page.click("#open-settings")
+    page.click("#paired-open")
+    rows = page.locator("#paired-list li")
+    expect(rows).to_have_count(3)
+    expect(rows.nth(0)).to_contain_text("Safari on iPhone, paired")
+    expect(rows.nth(1)).to_contain_text("from the command")
+    expect(rows.nth(2)).to_contain_text("signed in with the sign-in code from the file show as one")
+    expect(rows.nth(2)).to_contain_text("/made/up/webchat-pair.token")
+    expect(rows.nth(2).locator("button")).to_have_count(0)
+    for words in page.locator("#paired p, #paired h2, #paired li").all_inner_texts():  # settled: the three rows are drawn
+        assert not JARGON.search(words.replace("webchat-pair.token", "")), words
+    asked = []
+    page.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+    rows.nth(0).locator("button").click()
+    wait_for(lambda: stub.paired_removed, equals=["aaaa0000aaaa0000"])
+    expect(page.locator("#paired-list li")).to_have_count(2)
+    assert asked and "Remove Safari on iPhone?" in asked[0]
+    assert not errors, errors
+
+
+def test_paired_browsers_shows_only_in_the_owners_own_web_chat(app):
+    from playwright.sync_api import expect
+    page, _stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#open-settings")
+    expect(page.locator("#go-home, #install-row").first).to_be_visible()
+    expect(page.locator("#paired-open")).to_be_hidden()
+    expect(page.locator("#pair-once-open")).to_be_hidden()
+    assert not errors, errors

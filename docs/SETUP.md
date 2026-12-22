@@ -808,7 +808,9 @@ is the sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    one-time code: `python3 scripts/webchat-pair.py` in a terminal on the
    bot's computer prints a QR code and a link that pair one browser, once,
    for ten minutes; a browser already paired makes one too (Settings, then
-   Pair a browser). Or the long-lived token: the bot
+   Pair a browser). The chat tells you each time a browser pairs, and
+   Settings, then Paired browsers, lists them with Remove for each. Or the
+   long-lived token: the bot
    writes a token to `<private dir>/webchat-pair.token` (the
    `pair_token_file` key moves it; mode 0600, at least 16 characters). You
    enter the token once in the app. Replacing the token signs every paired

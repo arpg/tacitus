@@ -1,0 +1,1 @@
++38  paired browsers: Settings, Paired browsers (a dialog that lists each browser paired with a one-time code, with Remove, and one row for the browsers paired with the token), the Pair a browser dialog clearing its link and QR code when it closes, and the composer refusing a text that holds a pairing link

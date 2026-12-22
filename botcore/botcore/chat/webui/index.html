@@ -113,6 +113,14 @@
     <button type="submit" class="btn">Close</button>
   </form>
 </dialog>
+<dialog id="paired" aria-labelledby="paired-title">
+  <form method="dialog">
+    <h2 id="paired-title">Paired browsers</h2>
+    <p>Each browser signed in with a one-time code. Remove signs that browser out at once.</p>
+    <ul id="paired-list" class="devices"></ul>
+    <button type="submit" class="btn">Close</button>
+  </form>
+</dialog>
 <dialog id="phone" aria-labelledby="phone-title">
   <form method="dialog">
     <h2 id="phone-title">Add a device</h2>
@@ -139,7 +147,7 @@
         <label class="toggle"><input type="checkbox" id="handoff-cards"> Allow Send and Create buttons on this computer</label>
         <button type="button" id="handoff-approve" class="btn primary">Approve</button></div></section>
     <h3>Devices</h3>
-    <ul id="phone-devices"></ul>
+    <ul id="phone-devices" class="devices"></ul>
     <button type="submit" class="btn">Close</button>
   </form>
 </dialog>
@@ -155,6 +163,7 @@
       <button type="button" id="go-notify" class="s-item" hidden><span class="s-label">Notifications</span><span id="notify-detail" class="s-detail"></span></button>
       <button type="button" id="pair-phone" class="s-item" hidden><span class="s-label">Devices</span><span class="s-detail">Add a phone or computer, or remove one</span></button>
       <button type="button" id="pair-once-open" class="s-item" hidden><span class="s-label">Pair a browser</span><span class="s-detail">A one-time code for a phone or another browser</span></button>
+      <button type="button" id="paired-open" class="s-item" hidden><span class="s-label">Paired browsers</span><span class="s-detail">See each browser that is signed in, or remove one</span></button>
       <div id="install-row" class="s-item"><span class="s-label">Install as an app</span><span id="install-how" class="s-detail"></span><button type="button" id="install-go" class="btn small primary" hidden>Install</button></div>
       <button type="button" id="go-home" class="s-item" hidden><span class="s-label">Home</span><span class="s-detail">Where your briefing goes, and where you answer</span></button>
       <button type="button" id="go-week" class="s-item" hidden><span class="s-label">This week</span><span class="s-detail">How your work went: last week's figures, and what waits longest</span></button>

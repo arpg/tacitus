@@ -665,6 +665,11 @@ class Stub:
         self.modal_views: dict[str, dict] = {}  # action id -> the window its click opens
         self.modal_saves: list[dict] = []       # each window saved: its trigger and values
         self.posts: list[dict] = []
+        # Settings, Pair a browser and Paired browsers: None leaves /api/me's `pair_codes` out; a list is the
+        # browsers paired with a one-time code, each code made is counted, and each Remove recorded.
+        self.paired: list[dict] | None = None
+        self.pair_codes_made = 0
+        self.paired_removed: list[str] = []
         self.post_taps: list[bool] = []  # each message POST: whether the app marked it a tap
         self.uploads: list[dict] = []  # each POST .../files: its text, thread key, nonce and (name, bytes) per file
         self.intakes: list[dict] = []  # each POST /api/intake: its text, nonce and (name, bytes) per file
@@ -1932,6 +1937,7 @@ class Handler(BaseHTTPRequestHandler):
                                     **({"brand": s.brand} if s.brand is not None else {}),
                                     **({"rooms": s.rooms} if s.rooms is not None else {}),
                                     **({"relay": True} if s.relay_pairing else {}),
+                                    **({"owner_routes": "all", "pair_codes": True} if s.paired is not None else {}),
                                     **({"passkeys": s.passkey_apps} if s.passkey_apps else {}),
                                     **({"owner_routes": s.owner_routes, "handoff": s.handoff} if s.owner_routes else {})})
         if parts == ["settings", "routing"] and "routing" in s.settings:
@@ -1989,6 +1995,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "handoff": s.handoff, "hosted_app": STUB_HOSTED if s.handoff else ""})
         if parts == ["relay", "devices"] and s.relay_pairing:
             return self._json(200, s.devices)
+        if parts == ["pair", "devices"] and s.paired is not None:
+            return self._json(200, {"devices": s.paired, "token": True, "token_file": "/made/up/webchat-pair.token"})
         if parts == ["channels"]:
             return self._json(200, [s.channel_row(cid) for cid in list(s.channels)])
         if len(parts) == 3 and parts[0] == "channels" and parts[2] == "threads":
@@ -2048,6 +2056,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(401, {"error": "not the owner"})
         if not self._owner():
             return self._json(401, {"error": "not the owner"})
+        if parts == ["pair", "code"] and s.paired is not None:
+            self._body()
+            s.pair_codes_made += 1
+            link = f"https://host.example.test/chat/#tp={'c0de' * 8}"
+            return self._json(200, {"link": link, "qr": link, "expires": time.time() + 600})
+        if parts == ["pair", "devices", "remove"] and s.paired is not None:
+            did = json.loads(self._body() or b"{}").get("device")
+            s.paired_removed.append(did)
+            s.paired = [d for d in s.paired if d["id"] != did]
+            return self._json(200, {"removed": [did]})
         if len(parts) == 3 and parts[:1] == ["status"] and parts[2] == "read" and s.status is not None:
             self._body()
             if not s.status_details_ok:
