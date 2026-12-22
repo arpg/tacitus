@@ -128,7 +128,8 @@ def test_the_web_chat_is_the_default_choice_and_writes_its_block(monkeypatch, tm
     assert chat["web"]["public_url"] == "" and chat["web"]["tailscale_login"] == ""
     out = capsys.readouterr().out
     assert "Phase 7b: Chat Platform" in out and "--- Web chat ---" in out
-    assert "tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat" in out
+    # the line for this platform: the private socket on Linux, the loopback port on a Mac, with the reason
+    assert user_init.WEB_SERVE_LINE in out and user_init.owner_steps.WEB_SERVE_WHY[user_init.owner_steps.platform_name(sys.platform)] in out
     assert "Slack Bot Token" not in out
 
 

@@ -1117,9 +1117,26 @@ def test_a_confirmed_file_must_be_the_owners_and_in_the_private_dir(owner, monke
 def test_the_serve_values_come_from_the_confirmed_address_only():
     good = {"frontend": "web", "web": {"public_url": "https://h.tail0000.ts.net:8444/chat",
                                        "port": 8470}}
-    assert ot.serve_values(good) == {"https_port": 8444, "path": "/chat", "port": 8470}
-    assert ot.serve_args(ot.serve_values(good)) == \
+    priv = Path("/home/made-up/.ea-private")
+    sock = "/home/made-up/.ea-private/webchat-serve.sock"
+    assert ot.serve_values(good, priv) == {"https_port": 8444, "path": "/chat", "port": 8470, "unix": sock}
+    # Linux: the chat's private socket. A Mac, which has none: loopback TCP.
+    assert ot.serve_args(ot.serve_values(good, priv), unix=True) == \
+        f"--bg --https=8444 --set-path /chat unix:{sock}"
+    assert ot.serve_args(ot.serve_values(good, priv), unix=False) == \
         "--bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat"
+    assert ot.serve_args(ot.serve_values(good, priv)).endswith(
+        f"unix:{sock}" if sys.platform.startswith("linux") else "http://127.0.0.1:8470/chat")
+    # the socket follows the store when the block moves it, and the block may name or turn it off
+    web = dict(good["web"])
+    moved = ot.serve_values({"frontend": "web", "web": {**web, "store_path": "/srv/made-up/webchat.sqlite"}}, priv)
+    assert moved["unix"] == "/srv/made-up/webchat-serve.sock"
+    named = ot.serve_values({"frontend": "web", "web": {**web, "unix_socket": "/run/made-up/c.sock"}}, priv)
+    assert named["unix"] == "/run/made-up/c.sock"
+    for off in ("", "relative.sock", "/has space/c.sock", "/a;b.sock"):
+        got = ot.serve_values({"frontend": "web", "web": {**web, "unix_socket": off}}, priv)
+        assert got["unix"] == "", off
+        assert ot.serve_args(got, unix=True).endswith("http://127.0.0.1:8470/chat")
     for web in ({"public_url": "http://h.tail0000.ts.net:8444/chat"},
                 {"public_url": "https://h.tail0000.ts.net:8444/chat x"},
                 {"public_url": "https://h.tail0000.ts.net:8444/a;b"},

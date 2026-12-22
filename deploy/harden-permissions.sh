@@ -71,7 +71,13 @@
 # Idempotent and reversible (drop-ins + owner-private files; the shipped units
 # are never edited, and the legacy files are left in place). Revert: rm the
 # two .d/harden.conf files, daemon-reload, restart; the units then load the
-# legacy files again, which are unchanged.
+# legacy files again, which are unchanged. A drop-in a later run changes
+# stays beside the new one as harden.conf.before-<date>-<time>, and the run
+# prints the commands that put it back (deploy/harden-steps.sh).
+#
+# Started from /opt/ea-system itself on an install with no update channel (a
+# plain folder with no git data), it leaves the code there as it is and does
+# the rest; new code comes from a run in your checkout.
 #
 set -euo pipefail
 
@@ -113,6 +119,8 @@ OWNER_SECRETS="$PRIV/secrets.env"
 OWNER_CHAT="$PRIV/chat.json"
 # The mediator unit's sandbox, shared with deploy/enable-mail-mediation.sh.
 . "$REPO_DIR/deploy/mediator-sandbox.sh"
+# Where the code comes from, and the copy kept of a drop-in that changes.
+. "$REPO_DIR/deploy/harden-steps.sh"
 
 # Which units exist. The mediator unit comes from
 # deploy/enable-mail-mediation.sh. The code tree, the owner-private files
@@ -222,6 +230,8 @@ elif [ "$CHANNEL" = latest ] || [ "$CHANNEL" = stable ]; then
         # when HEAD is a release tag, and the updater moves on from there.
         SEED="$(mktemp -d)"
         chmod 755 "$SEED"
+        live_code_source "$REPO_DIR" "$LIVE" "$OWNER" >/dev/null \
+            || { rm -rf "$SEED"; no_git_message "$REPO_DIR" "$LIVE" >&2; exit 1; }
         export_head "$SEED" \
             || { rm -rf "$SEED"; echo "git archive of $REPO_DIR failed; $LIVE unchanged" >&2; exit 1; }
         runuser -u "$OWNER" -- git -C "$REPO_DIR" rev-parse --short HEAD > "$SEED/.deployed-commit" 2>/dev/null || true
@@ -233,15 +243,23 @@ elif [ "$CHANNEL" = latest ] || [ "$CHANNEL" = stable ]; then
     fi
     UPDATER=1
 else
-    install -d -o "$OWNER" -g ea -m 750 "$LIVE"
-    EXPORT="$(mktemp -d)"
-    chmod 755 "$EXPORT"
-    export_head "$EXPORT" \
-        || { rm -rf "$EXPORT"; echo "git archive of $REPO_DIR failed; $LIVE unchanged" >&2; exit 1; }
-    rsync -a --delete --exclude .git "$EXPORT/" "$LIVE/"
-    rm -rf "$EXPORT"
-    runuser -u "$OWNER" -- git -C "$REPO_DIR" rev-parse --short HEAD > "$LIVE/.deployed-commit" 2>/dev/null || true
-    chown -R "$OWNER":ea "$LIVE"
+    CODE_FROM="$(live_code_source "$REPO_DIR" "$LIVE" "$OWNER")" \
+        || { no_git_message "$REPO_DIR" "$LIVE" >&2; exit 1; }
+    if [ "$CODE_FROM" = self ]; then
+        # Started from the deployed copy: nothing newer to copy onto it.
+        echo "  this script runs from $LIVE itself, a plain folder with no git data: its code stays as it is"
+        echo "  for new code there, run it from your checkout:  sudo bash <your checkout>/deploy/apply-host.sh"
+    else
+        install -d -o "$OWNER" -g ea -m 750 "$LIVE"
+        EXPORT="$(mktemp -d)"
+        chmod 755 "$EXPORT"
+        export_head "$EXPORT" \
+            || { rm -rf "$EXPORT"; echo "git archive of $REPO_DIR failed; $LIVE unchanged" >&2; exit 1; }
+        rsync -a --delete --exclude .git "$EXPORT/" "$LIVE/"
+        rm -rf "$EXPORT"
+        runuser -u "$OWNER" -- git -C "$REPO_DIR" rev-parse --short HEAD > "$LIVE/.deployed-commit" 2>/dev/null || true
+        chown -R "$OWNER":ea "$LIVE"
+    fi
 fi
 
 echo "[harden] 2/7  owner-owned env file for the bot ($BOT_ENV)"
@@ -318,7 +336,9 @@ fi
 
 if [ "$HAS_BOT" = 1 ]; then
 echo "[harden] 5/7  ea-chat-bot drop-in (environment: owner-private files only)"
+BOT_DROPIN=/etc/systemd/system/ea-chat-bot.service.d/harden.conf
 install -d -m 755 /etc/systemd/system/ea-chat-bot.service.d
+dropin_keep "$BOT_DROPIN"
 cat > /etc/systemd/system/ea-chat-bot.service.d/harden.conf <<EOF
 [Service]
 WorkingDirectory=$LIVE
@@ -328,6 +348,7 @@ EnvironmentFile=
 EnvironmentFile=$BOT_ENV
 EnvironmentFile=-$OWNER_SECRETS
 EOF
+dropin_kept "$BOT_DROPIN" ea-chat-bot
 else
 echo "[harden] 5/7  ea-chat-bot drop-in: skipped (no unit)"
 fi
@@ -373,21 +394,10 @@ EOF
 }
 # When this run changes the drop-in, the one it replaces stays beside it
 # under a name of its own (systemd reads only names that end in .conf), so
-# the way back is one copy.
-MEDIATOR_DROPIN_WAS=""
-if [ -f "$MEDIATOR_DROPIN" ]; then
-    cp -p "$MEDIATOR_DROPIN" "$MEDIATOR_DROPIN.this-run"
-fi
+# the way back is one copy (deploy/harden-steps.sh).
+dropin_keep "$MEDIATOR_DROPIN"
 write_mediator_dropin "$MEDIATOR_AA"
-if [ -f "$MEDIATOR_DROPIN.this-run" ]; then
-    if cmp -s "$MEDIATOR_DROPIN.this-run" "$MEDIATOR_DROPIN"; then
-        rm -f "$MEDIATOR_DROPIN.this-run"
-    else
-        MEDIATOR_DROPIN_WAS="$MEDIATOR_DROPIN.before-$(date +%Y%m%d-%H%M%S)"
-        mv -f "$MEDIATOR_DROPIN.this-run" "$MEDIATOR_DROPIN_WAS"
-        echo "  the mediator's sandbox lines changed; the drop-in as it was: $MEDIATOR_DROPIN_WAS"
-    fi
-fi
+dropin_kept "$MEDIATOR_DROPIN" ea-mail-mediator
 else
 echo "[harden] 6/7  ea-mail-mediator drop-in: skipped (no unit)"
 fi
@@ -466,10 +476,6 @@ mediator_answers(){
     sleep 3
     as_owner "$VENV_PY" -I "$LIVE/preprocessor/mediator_ping.py" --timeout 20 >/dev/null 2>&1
 }
-mediator_way_back(){
-    [ -n "${MEDIATOR_DROPIN_WAS:-}" ] || return 0
-    echo "[harden] to put the mediator's sandbox back as it was before: cp $MEDIATOR_DROPIN_WAS $MEDIATOR_DROPIN && systemctl daemon-reload && systemctl restart ea-mail-mediator" >&2
-}
 
 echo "[harden] 7/7  reload and restart"
 systemctl daemon-reload
@@ -538,11 +544,11 @@ if [ "$ok" = 1 ]; then
     [ "$HAS_BOT" = 0 ] || echo "[harden] confirm the chat values printed in step 3."
     echo "[harden] then run: $VENV_PY $REPO_DIR/scripts/ea-doctor.py"
     echo "[harden] revert: rm the two .d/harden.conf files, systemctl daemon-reload, restart."
-    [ "$HAS_MEDIATOR" = 0 ] || mediator_way_back
+    dropin_undo_print
     [ -z "$MEDIATOR_AA" ] || echo "[harden] the mediator's AppArmor profile: $MEDIATOR_AA_FILE (apparmor_parser -R it, then remove it, to drop it)."
     [ "$BOT_RETIRE" = 0 ] || echo "[harden] the bot is not hardened yet: retire its user unit (above) and run this script again."
 else
     echo "[harden] WARNING: a service is not active on the new path, or the mediator does not answer in its whole sandbox (the lines are above). The bot needs its chat settings: docs/SETUP.md \"Web chat\" or \"Slack\"." >&2
-    [ "$HAS_MEDIATOR" = 0 ] || mediator_way_back
+    dropin_undo_print >&2
     exit 1
 fi

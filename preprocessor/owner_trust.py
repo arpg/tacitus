@@ -1303,9 +1303,19 @@ CONFIRMED_FLAGS = {**{key: f"chat_{key}" for key, _, _ in CHAT_TRUSTED},
 _SERVE_PATH = re.compile(r"/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*")
 
 
-def serve_values(block: dict) -> dict | None:
+# The Unix socket the web chat opens for tailscale serve on Linux, beside
+# its store (web_frontend.UNIX_SOCKET_FILE).
+WEB_UNIX_SOCKET = "webchat-serve.sock"
+_SOCKET_PATH = re.compile(r"/[A-Za-z0-9._/+@-]+")
+
+
+def serve_values(block: dict, priv: Path | None = None) -> dict | None:
     """The `tailscale serve` values of a chat block that runs the web chat:
-    the HTTPS port and the path of its public_url, and its loopback port.
+    the HTTPS port and the path of its public_url, its loopback port, and
+    `unix`, the socket the chat opens for tailscale serve on Linux (the
+    block's `web.unix_socket`, else beside the store, which is in the
+    owner-private directory `priv` unless the block moves it); "" when the
+    block turns the socket off or its path is not a plain one.
     None without a web chat, or with a public_url or port that is not one."""
     if not isinstance(block, dict) or not runs_web(block):
         return None
@@ -1320,13 +1330,25 @@ def serve_values(block: dict) -> dict | None:
     if parts.scheme != "https" or not parts.hostname or not _SERVE_PATH.fullmatch(path) \
             or not port.isdigit() or not 0 < int(port) < 65536:
         return None
-    return {"https_port": https, "path": path, "port": int(port)}
+    sock = web.get("unix_socket")
+    if sock is None:
+        store = str(web.get("store_path") or "").strip()
+        sock = str((Path(store).parent if store else Path(priv or private_dir())) / WEB_UNIX_SOCKET)
+    sock = str(sock or "").strip()
+    return {"https_port": https, "path": path, "port": int(port),
+            "unix": sock if _SOCKET_PATH.fullmatch(sock) else ""}
 
 
-def serve_args(serve: dict) -> str:
-    """The arguments of `tailscale serve` for serve_values()."""
-    return (f"--bg --https={serve['https_port']} --set-path {serve['path']} "
-            f"http://127.0.0.1:{serve['port']}{serve['path']}")
+def serve_args(serve: dict, unix: bool | None = None) -> str:
+    """The arguments of `tailscale serve` for serve_values(). With `unix`
+    (by default on Linux, where the chat opens the socket) the target is
+    the chat's Unix socket, where the kernel names the process that
+    connected; otherwise, and when the block has no socket, loopback TCP."""
+    if unix is None:
+        unix = sys.platform.startswith("linux")
+    target = (f"unix:{serve['unix']}" if unix and serve.get("unix")
+              else f"http://127.0.0.1:{serve['port']}{serve['path']}")
+    return f"--bg --https={serve['https_port']} --set-path {serve['path']} {target}"
 
 
 def seed_plan(priv: Path, tree: Path) -> dict:
@@ -1347,7 +1369,7 @@ def seed_plan(priv: Path, tree: Path) -> dict:
         try:
             block = json.loads(read_owner_file(chat))
             web = isinstance(block, dict) and runs_web(block)
-            serve = serve_values(block)
+            serve = serve_values(block, priv)
         except (OSError, ValueError, OwnerTrustError) as e:
             refusals.append(f"chat: {chat}: {e}")
     elif not _no_chat(profile):
@@ -1356,7 +1378,7 @@ def seed_plan(priv: Path, tree: Path) -> dict:
             refusals.append(f"chat: {why}")
         else:
             web = runs_web(block)
-            serve = serve_values(block)
+            serve = serve_values(block, priv)
             rows = _flat(block) or [("frontend", "slack")]
             if serve:
                 rows.append(("tailscale serve", serve_args(serve)))

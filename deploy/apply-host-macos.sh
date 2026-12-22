@@ -212,11 +212,14 @@ mac_done(){
     bot-login)
       mac_bot_exists || return 1
       as_bot "$BOT_PY" -I -c "$TOKEN_PROBE" "$EA_BOT_HOME/.claude/settings.json" 2>/dev/null ;;
+    # macOS has no socket of the chat's for tailscale serve (the standalone
+    # app's extension cannot reach one), so the target here is loopback TCP;
+    # a Unix socket route you made yourself still counts and is left alone.
     web-serve)
       local ts
       [ -n "$(plan_get port)" ] || return 1
       ts="$(mac_tailscale)" || return 1
-      "$ts" serve status 2>/dev/null | grep -qF "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
+      [ "$(serve_found "$ts")" != none ] ;;
     # The mediator's LaunchDaemon names its sandbox (deploy/macos/
     # mediator-sandbox.sh): one written before the sandbox is written again.
     services)
@@ -324,7 +327,8 @@ mac_install_steps(){
     mac_applies "$u" || continue
     case " $todo " in
       *" $u "*) echo "  to do  $(mac_title "$u"): $(mac_what "$u")" ;;
-      *)        echo "  done   $(mac_title "$u")" ;;
+      *)        echo "  done   $(mac_title "$u")"
+                [ "$u" = web-serve ] && [ "$PLAN" = 1 ] && ts="$(mac_tailscale)" && echo "           $(serve_found_line "$ts")" ;;
     esac
   done
   if [ -n "$(plan_get refusals)" ]; then

@@ -172,8 +172,18 @@ def test_the_page_hands_over_one_root_step():
 
 
 def test_the_serve_line_has_one_source():
-    assert user_init.WEB_SERVE_LINE == O.WEB_SERVE_LINE
+    assert user_init.WEB_SERVE_LINE == O.WEB_SERVE_LINE == O.web_serve_line(sys.platform)
     assert O.WEB_SERVE_LINE.startswith("sudo tailscale serve --bg --https=8444")
+    # Linux: the chat's private socket. A Mac has none: its loopback port. Each says why.
+    assert O.web_serve_line("linux") == ("sudo tailscale serve --bg --https=8444 --set-path /chat "
+                                         "unix:$HOME/.ea-private/webchat-serve.sock")
+    for mac in ("darwin", "macos"):
+        assert O.web_serve_line(mac) == ("sudo tailscale serve --bg --https=8444 --set-path /chat "
+                                         "http://127.0.0.1:8470/chat")
+    assert "private socket" in O.WEB_SERVE_WHY["linux"] and "Mac" in O.WEB_SERVE_WHY["macos"]
+    # the docs print the same Linux line
+    doc = (Path(O.__file__).resolve().parents[2] / "docs" / "security-owner-steps.md").read_text()
+    assert O.web_serve_line("linux") in doc
 
 
 def test_the_summary_counts_the_steps_after_the_installer():

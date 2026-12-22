@@ -1593,8 +1593,10 @@ Each member's name starts with its last change, in UTC.
 install, run from your checkout, it first takes the install's own root steps. It runs
 each step in order, and only when its check finds it missing. The steps are: the service
 account (`scripts/install/setup-ea-user.sh`), the install overlay, ea-bot's year-long
-Claude login (`scripts/install/ea-bot-token.sh`), the web chat's `tailscale serve` line,
-the hardening below, the private settings for a value new since the hardening, and the
+Claude login (`scripts/install/ea-bot-token.sh`), the hardening below, the web chat's
+`tailscale serve` line (on Linux its private socket, which the bot opens once the
+hardening has started it; a route that is there already is left as it is), the private
+settings for a value new since the hardening, and the
 cron lines (`scripts/install/setup.sh --install-cron`). Before the first change, it shows
 every value it will use on one screen. You run this confirmation yourself
 (`owner_trust.py confirm`). The Slack owner id, the web chat's address, port, login and

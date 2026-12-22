@@ -255,7 +255,7 @@ def test_on_linux_every_script_is_still_a_step(tmp_path):
 
 WEB_URL = "https://host.tail0000.ts.net:8444/chat"
 WEB_LOGIN = "owner@example.test"
-UNITS = ["service-account", "overlay", "bot-login", "web-serve", "harden", "cron"]
+UNITS = ["service-account", "overlay", "bot-login", "harden", "web-serve", "cron"]
 
 
 def _sh(path: Path, body: str) -> None:
@@ -320,9 +320,15 @@ def _host(tmp_path, chat=None):
     _sh(fake / "sudo", 'case "$*" in *boundary-audit.py*) echo \'{"results": []}\' ;;\n'
                        f'  "-n -u ea-bot true") [ -e {state}/ea-bot ] ;;\n'
                        f'  *) echo "sudo $*" >> {log}; exit 1 ;; esac\n')
+    # tailscale: `serve status` prints the routes; `serve ... <target>` logs
+    # and makes the route to that target. With {state}/no-unix it refuses a
+    # Unix socket target, as a release from before them does.
     _sh(fake / "tailscale", f'if [ "$2" = status ]; then cat {state}/serve.txt 2>/dev/null; exit 0; fi\n'
                             f'echo "tailscale $*" >> {log}\n'
-                            f'echo "|-- /chat proxy http://127.0.0.1:8470/chat" > {state}/serve.txt\n')
+                            'target="${@: -1}"\n'
+                            f'case "$target" in unix:*) [ -e {state}/no-unix ] && '
+                            '{ echo "invalid argument format" >&2; exit 1; } ;; esac\n'
+                            f'echo "|-- /chat proxy $target" > {state}/serve.txt\n')
     _sh(fake / "crontab", f'cat {state}/crontab 2>/dev/null\n')
     _sh(fake / "uname", "echo Linux\n")
     env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER="owner",
@@ -374,7 +380,9 @@ def test_plan_on_a_new_host_lists_each_install_step_and_changes_nothing(tmp_path
     for title in ("the service account", "the install overlay", "ea-bot's Claude login",
                   "the web chat on your tailnet", "the hardened services", "the cron lines"):
         assert re.search(rf"to do\s+{re.escape(title)}: ", section), title
-    assert "tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat" in section
+    # on Linux the route is to the chat's private socket, in the owner's private folder
+    assert f"tailscale serve --bg --https=8444 --set-path /chat unix:{owner}/.ea-private/webchat-serve.sock" in section
+    assert "http://127.0.0.1:8470" not in section
     assert _logged(log) == [] and (owner / ".ea").is_dir() and not (owner / ".ea").is_symlink()
     assert not (owner / ".ea-private" / "apply-host-confirmed.json").exists()
 
@@ -395,15 +403,18 @@ def test_a_new_install_is_one_command_with_one_screen(tmp_path):
     asked = re.findall(r"type the value of (\S+) back", out)
     assert asked == ["web.public_url", "web.port", "web.tailscale_login"], asked
     assert "Are the other values above yours?" in out
+    # the services start before the route: they make the socket it points at
     for i, unit in enumerate(("the service account", "the install overlay", "ea-bot's Claude login",
-                              "the web chat on your tailnet", "the hardened services",
+                              "the hardened services", "the web chat on your tailnet",
                               "the cron lines"), 1):
         assert f"Step {i} of 6: {unit}" in out, unit
     assert out.count("  What: ") == 6 and out.count("  Why:  ") == 6
     steps = [ln.split()[0] for ln in _logged(log)]
-    assert steps == ["setup-ea-user", "overlay", "overlay", "ea-bot-token", "tailscale", "harden",
+    assert steps == ["setup-ea-user", "overlay", "overlay", "ea-bot-token", "harden", "tailscale",
                      "setup.sh"], _logged(log)
-    assert "tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat" in _logged(log)
+    sock = f"unix:{owner}/.ea-private/webchat-serve.sock"
+    assert f"tailscale serve --bg --https=8444 --set-path /chat {sock}" in _logged(log)
+    assert (state / "serve.txt").read_text().strip() == f"|-- /chat proxy {sock}"
     # Non-interactive: the cron step installs the lines and starts no sign-in.
     assert "setup.sh --install-cron --non-interactive" in _logged(log)
     seen = json.loads((state / "confirmed-seen.json").read_text())
@@ -431,9 +442,94 @@ def test_plan_on_a_done_install_lists_each_step_as_done(tmp_path):
     section = r.stdout.split("The install's root steps (each runs", 1)[1].split("Checking this machine", 1)[0]
     listed = re.findall(r"^  done   (.+)$", section, re.M)
     assert listed == ["the service account", "the install overlay", "ea-bot's Claude login",
-                      "the web chat on your tailnet", "the hardened services", "the cron lines"], section
+                      "the hardened services", "the web chat on your tailnet", "the cron lines"], section
     assert "to do" not in section and "  Every step is done." in section
+    # and which route it found for the web chat
+    assert "tailscale serve reaches it on a private Unix socket, the strong way" in section
     assert len(_logged(log)) == 7, "--plan ran nothing"
+
+
+def _serve_section(script, env) -> str:
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout.split("The install's root steps", 1)[1].split("Checking this machine", 1)[0]
+
+
+def test_a_route_to_the_chats_socket_is_done_and_is_never_moved_back_to_tcp(tmp_path):
+    """A host that moved tailscale serve to the chat's Unix socket: the web
+    chat step is done, --plan says which route it found, and a full run
+    never calls tailscale serve, so the route stays on the socket."""
+    script, env, log, state, owner = _host(tmp_path)
+    route = f"|-- /chat proxy unix:{owner}/.ea-private/webchat-serve.sock\n"
+    (state / "serve.txt").write_text("https://host.tail0000.ts.net:8444 (tailnet only)\n" + route)
+    section = _serve_section(script, env)
+    assert re.search(r"^  done   the web chat on your tailnet$", section, re.M), section
+    assert "on a private Unix socket, the strong way" in section
+    assert "to do  the web chat" not in section and "http://127.0.0.1" not in section
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert rc == 0, out
+    assert "Step 5 of 5: the cron lines" in out and "the web chat on your tailnet" not in out.split("Step 1 of 5")[1]
+    assert not any(ln.startswith("tailscale") for ln in _logged(log)), _logged(log)
+    assert (state / "serve.txt").read_text().endswith(route)
+
+
+def test_a_socket_route_you_chose_on_the_chats_path_counts_too(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    route = "|-- /chat proxy unix:/srv/made-up/chat.sock\n"
+    (state / "serve.txt").write_text(route)
+    section = _serve_section(script, env)
+    assert re.search(r"^  done   the web chat on your tailnet$", section, re.M), section
+    assert "on a private Unix socket" in section
+    # a socket route on another path is another program's
+    (state / "serve.txt").write_text("|-- /decks proxy unix:/srv/made-up/decks.sock\n")
+    assert "to do  the web chat on your tailnet" in _serve_section(script, env)
+
+
+def test_a_route_over_tcp_is_left_as_it_is_and_plan_prints_the_line_that_moves_it(tmp_path):
+    """An install from before the socket: the step counts as done, so an
+    update changes nothing by itself; --plan says the route is the weaker
+    one and prints the line that moves it."""
+    script, env, log, state, owner = _host(tmp_path)
+    route = "|-- /chat proxy http://127.0.0.1:8470/chat\n"
+    (state / "serve.txt").write_text(route)
+    section = _serve_section(script, env)
+    assert re.search(r"^  done   the web chat on your tailnet$", section, re.M), section
+    assert "over loopback TCP, the weaker way, and this step leaves it so" in section
+    assert (f"sudo tailscale serve --bg --https=8444 --set-path /chat "
+            f"unix:{owner}/.ea-private/webchat-serve.sock") in section
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert rc == 0, out
+    assert not any(ln.startswith("tailscale") for ln in _logged(log)), _logged(log)
+    assert (state / "serve.txt").read_text() == route
+
+
+def test_a_tailscale_that_takes_no_socket_target_gets_tcp_with_the_reason(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    (state / "no-unix").touch()
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert rc == 0, out
+    assert "did not take the chat's private socket as a target" in out
+    assert "Publishing over loopback TCP instead, the weaker way" in out
+    calls = [ln for ln in _logged(log) if ln.startswith("tailscale")]
+    assert [c.rsplit(" ", 1)[1].split(":", 1)[0] for c in calls] == ["unix", "http"], calls
+    assert (state / "serve.txt").read_text().strip() == "|-- /chat proxy http://127.0.0.1:8470/chat"
+
+
+def test_the_step_never_replaces_a_route_it_finds():
+    """unit_run's own guard, apart from the check that lists the step: a
+    route found (either kind) returns before any `tailscale serve` that
+    would write one, and the TCP form runs only where no socket route is."""
+    src = SCRIPT.read_text()
+    run = src[src.index("unit_run(){"):src.index("install_steps(){")]
+    step = run[run.index("    web-serve)"):run.index("    harden)")]
+    guard = step.index('if [ "$found" != none ]; then')
+    assert guard < step.index('"unix:$sock"') < step.index('"$(serve_tcp)"')
+    assert "return 0" in step[guard:step.index('"unix:$sock"')]
+    assert step.count("tailscale serve --bg") == 2
+    # macOS has no socket of the chat's: its order keeps TCP, and counts a socket route as done
+    mac = (ROOT / "deploy" / "apply-host-macos.sh").read_text()
+    assert '[ "$(serve_found "$ts")" != none ]' in mac and "unix:" not in mac.split("mac_run(){")[1].split("web-serve)")[1].split(";;")[0]
 
 
 def test_a_value_not_typed_back_changes_nothing(tmp_path):

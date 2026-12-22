@@ -2752,7 +2752,8 @@ the same host and port for one, could call the API with the owner's
 cookie, and `tailscale serve` adds the owner's login to every request on
 that host and port. So the chat has an HTTPS port of its own
 (`tailscale serve --bg --https=8444 --set-path /chat
-http://127.0.0.1:8470/chat`, docs/SETUP.md), and `deck_serve.py` refuses
+unix:<private dir>/webchat-serve.sock` on Linux, and the same line with
+`http://127.0.0.1:8470/chat` on a Mac, docs/SETUP.md), and `deck_serve.py` refuses
 a deck route on the chat's port (the port in `public_url`, or a route on
 443 to the chat's loopback port). In code, before auth, every `/api/`
 request:
