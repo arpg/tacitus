@@ -125,6 +125,13 @@ AUDIT_LOG = "outlook-signin.log"
 STATE_PREFIX = _gs.STATE_PREFIX
 GATE_STEP = "sudo bash deploy/enable-graph-gate.sh --sign-in"
 FIRST_STEP = "python3 preprocessor/graph_client.py"
+# What Microsoft's error carries when the registration lacks the redirect
+# the chat's sign-in uses (a reason code, or the error's own name), and the
+# two ways out.
+REDIRECT_CODES = ("AADSTS50011", "redirect_uri_mismatch")
+REDIRECT_FIX = (f"sign in on the computer with `{FIRST_STEP}`, or add `http://localhost` under the "
+                "registration's Mobile and desktop applications platform (docs/AUTHENTICATION.md, "
+                "Option B).")
 
 # The owner's command: "connect Outlook", "reconnect my Outlook", "sign in
 # to Outlook again".
@@ -450,7 +457,20 @@ def card_lines(account: str) -> list[str]:
             "Nothing starts until you tap Sign in."]
 
 
-def link_text(account: str, url: str) -> str:
+def registration_note(gc) -> str:
+    """What to say beside the link when the install's own app registration
+    may have no redirect for the chat: GRAPH_AUTH_METHOD=device_code names
+    the terminal's device-code sign-in, which needs none (docs/
+    AUTHENTICATION.md, Option B). The published app and any other method
+    register the redirect, so they get no note."""
+    if gc.CLIENT_PATH == "published" or gc.GRAPH_AUTH_METHOD != "device_code":
+        return ""
+    return ("This Outlook registration is set up for the computer's sign-in alone, so it may have no "
+            f"redirect for this chat. If Microsoft shows AADSTS50011, it cannot sign in from the "
+            f"chat: {REDIRECT_FIX}")
+
+
+def link_text(account: str, url: str, note: str = "") -> str:
     """The card's line once the tap began the sign-in: the link and two
     steps. The bot replaces it when the sign-in ends or the link expires."""
     return "\n".join([
@@ -460,6 +480,7 @@ def link_text(account: str, url: str) -> str:
         "address from the address bar and paste it in this chat.",
         f"The link works once, for {LINK_TTL_S // 60} minutes. A sign-in as another account is "
         "refused.",
+        *([note] if note else []),
     ])
 
 
@@ -509,7 +530,8 @@ def begin(request: dict) -> dict:
                        home_account_id=want["home_account_id"])
     audit("link", nonce=nonce[:6])
     return {"status": "link", "state": state, "account": want["username"],
-            "expires_at": now + LINK_TTL_S, "text": link_text(want["username"], flow["auth_uri"])}
+            "expires_at": now + LINK_TTL_S,
+            "text": link_text(want["username"], flow["auth_uri"], registration_note(gc))}
 
 
 def _link_record(state: str, nonce: str, account: str, request: dict, **extra) -> float:
@@ -666,6 +688,9 @@ def _refusal(result: dict) -> str:
     code names one (graph_client._PUBLISHED_ERRORS)."""
     gc = _graph()
     err = f"{result.get('error', '')}: {result.get('error_description', '')}"
+    if any(code in err for code in REDIRECT_CODES):
+        return ("Microsoft refused the sign-in: this app registration has no redirect for a sign-in "
+                f"from the chat, so it cannot sign in here. {REDIRECT_FIX}")
     if "invalid_grant" in err:
         return ("Microsoft refused that sign-in address: it works only once, and only for about "
                 "ten minutes. " + _again())
