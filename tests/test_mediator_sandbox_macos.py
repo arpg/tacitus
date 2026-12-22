@@ -382,8 +382,13 @@ def test_the_doctor_wants_an_answer_from_the_mediator_in_its_sandbox(monkeypatch
     monkeypatch.setattr(doctor, "_launchd_jobs", lambda: (("org.ea-system.ea-mail-mediator", False),))
     monkeypatch.setattr(doctor, "LAUNCHD_PLIST", str(plist))   # no {}: every label reads this plist
     st = os.stat(plist)
-    monkeypatch.setattr(doctor.Path, "stat", lambda self: os.stat_result((st.st_mode & ~0o022, *st[1:4], 0, *st[5:]))
-                        if str(self) == str(plist) else os.stat(self))
+    root_owned = os.stat_result((st.st_mode & ~0o022, *st[1:4], 0, *st[5:]))
+
+    class RootPlist(type(Path())):
+        """The doctor's Path, reading the test's plist as one root owns."""
+        def stat(self, **kw):
+            return root_owned if str(self) == str(plist) else super().stat(**kw)
+    monkeypatch.setattr(doctor, "Path", RootPlist)
     doctor.RESULTS.clear()
     doctor.check_launchd_hardening(ping=lambda: (True, "the mediator answered a request within 10 s"))
     (row,) = doctor.RESULTS
