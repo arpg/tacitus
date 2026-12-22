@@ -87,9 +87,14 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     # directory is a read-only mount: the services' env files, the chat
     # settings, the plugin lock and the plugins, the card stores.
     (readonly,) = [ln for ln in lines if ln.startswith("ReadOnlyPaths=")]
-    for name in ("bot.env", "secrets.env", "chat.json", "plugins.lock.json", "plugins", "button-payloads.json",
+    for name in ("bot.env", "secrets.env", "chat.json", "plugins.lock.json", "plugins-policy.json", "button-payloads.json",
                  "draft-confirmations.json", "webchat.sqlite", "webchat-owner-ids.json"):
         assert f"-/home/owner/.ea-private/{name}" in readonly.split("=", 1)[1].split(), name
+    # What the mediator writes itself is not read-only to it: its
+    # consume-token verb rewrites the plugin card tokens, and an owner
+    # plugin's verbs keep their state in the plugin's own folder.
+    for name in ("plugin-card-tokens.json", "plugins"):
+        assert f"-/home/owner/.ea-private/{name}" not in readonly.split("=", 1)[1].split(), name
     # sudo -u ea-bot carries the resident-side file copies, and no_new_privs
     # stops sudo; /tmp is an allowed root the resident must see
     for off in ("NoNewPrivileges", "PrivateTmp", "SystemCallFilter", "PrivateDevices",

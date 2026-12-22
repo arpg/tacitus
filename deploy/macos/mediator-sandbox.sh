@@ -19,7 +19,7 @@
 #   * the owner-private directory and the mediator's staging root, but not
 #     what an owner process outside the sandbox loads from there as code,
 #     environment, settings or gate state (PRIVATE_READONLY): the services'
-#     env files, the chat settings, the plugin lock and the owner's plugins,
+#     env files, the chat settings, the plugin lock and its policy,
 #     the card and confirmation stores, the web chat's store and keys;
 #   * the owner's own temporary and cache folders (`getconf
 #     DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`);
@@ -47,7 +47,10 @@
 
 # Under the owner-private directory: what owner processes outside the
 # sandbox trust, one a line. "name/" is a folder, "name*" every name it
-# begins; the Linux unit's list (deploy/mediator-sandbox.sh) is the same.
+# begins; the Linux unit's list (deploy/mediator-sandbox.sh) is the same,
+# and so is its rule about what is left out: the plugin card tokens and the
+# owner plugins' folder, which the mediator writes (consume-token, a plugin
+# verb's state directory).
 PRIVATE_READONLY="bot.env
 secrets.env
 chat.json
@@ -65,7 +68,11 @@ draft-confirmations.json
 pending-confirmations.json
 tool-gateway.token
 gate-passkey-origins.json
-plugin*
+plugins.lock.json
+plugins-policy.json
+plugins-staging/
+plugin-backups/
+plugin-integrity-alerts.json
 webchat*
 release-signing/
 update/"
