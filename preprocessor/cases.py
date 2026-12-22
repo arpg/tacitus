@@ -288,6 +288,14 @@ def _closure():
     return closure
 
 
+def _links():
+    try:
+        import case_links
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import case_links
+    return case_links
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -988,7 +996,9 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     room's project (_room_place). A row linked as the case's (`role`
     "case") becomes the case's row only when the case has none, or its row
     is gone: a later request never takes it over (second_request decides
-    what such a row is)."""
+    what such a row is). In an owner process (intake, the owner's own
+    step) the link also goes into the owner's record (case_links.py),
+    which says later that no model lane made it."""
     r = _row(conn, ledger_id)
     if r is None or not _ledger().is_core_row(r):
         return False
@@ -1017,7 +1027,22 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
                      (ledger_id, _now(), case_id))
     _room_place(conn, case_id, ledger_id, actor=actor)
     _tree(conn, case_id)
+    if _is_owner():
+        _links().note(ledger_id, case_id, by=actor or "code:cases")
     return True
+
+
+def _fold(conn, case_id: str, ledger_id: str, into_id: str, note: str, *, actor: str = "") -> dict:
+    """Fold one row of a case into another as its repeat. Intake and the
+    owner's own steps fold at once. A case verb a model lane ran (a
+    resident's `cli:<lane>`) put the row beside the other itself, so its
+    fold is a proposal the owner confirms (a confirm folds it)."""
+    c = _closure()
+    if c.resident_actor(actor):
+        return c.propose(conn, ledger_id, signal=REPEAT_SIGNAL, actor=actor, note=c.FOLD_WHY,
+                         evidence={"of": into_id, "case": case_id, "fold": c.CASE_FOLD})
+    return c.settle(conn, ledger_id, signal="duplicate_of", actor=actor or "cases", note=note,
+                    evidence={"duplicate_of": into_id})
 
 
 # ── a later request on a case that has its row ─────────────────────────
@@ -1371,16 +1396,14 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
                     _ledger().patch(ledger_id, {"deadline": old_row["deadline"]},
                                     actor=actor or "code:cases", verb="case-part", touch=False,
                                     conn=conn)
-                _closure().settle(conn, lid, signal="duplicate_of", actor=actor or "cases",
-                                  note=f"the same {noun} {k.part_noun} as {ledger_id}",
-                                  evidence={"duplicate_of": ledger_id})
+                _fold(conn, case_id, lid, ledger_id,
+                      f"the same {noun} {k.part_noun} as {ledger_id}", actor=actor)
             else:
                 # A second row for the same part (a reminder's own row): it
                 # folds into the part's row.
                 link_row(conn, ledger_id, case_id, existing, actor=actor)
-                _closure().settle(conn, ledger_id, signal="duplicate_of", actor=actor or "cases",
-                                  note=f"the same {noun} {k.part_noun} as {lid}",
-                                  evidence={"duplicate_of": lid})
+                _fold(conn, case_id, ledger_id, lid,
+                      f"the same {noun} {k.part_noun} as {lid}", actor=actor)
         sets["updated_at"] = now
         conn.execute(f"UPDATE case_parts SET {', '.join(x + ' = ?' for x in sets)} WHERE id = ?",
                      (*sets.values(), existing))
@@ -1810,9 +1833,8 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
         sets.append("case_ledger_id = ?")
         params.append(a["case_ledger_id"])
     elif a["case_ledger_id"] and b["case_ledger_id"]:
-        _closure().settle(conn, a["case_ledger_id"], signal="duplicate_of", actor=actor or "cases",
-                          note=f"the same {k.noun.lower()} case as {b['case_ledger_id']}",
-                          evidence={"duplicate_of": b["case_ledger_id"]})
+        _fold(conn, into_id, a["case_ledger_id"], b["case_ledger_id"],
+              f"the same {k.noun.lower()} case as {b['case_ledger_id']}", actor=actor)
     if b["decision"] == "" and a["decision"]:
         sets.append("decision = ?")
         params.append(a["decision"])
@@ -1826,6 +1848,8 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
         remember(conn, al["key"], into_id, "item")
     conn.execute("UPDATE cases SET status = 'merged', closed_at = ?, notes = ?, "
                  "updated_at = ? WHERE id = ?", (now, f"merged into {into_id}", now, from_id))
+    if _is_owner() and not _closure().resident_actor(actor):
+        _links().moved(from_id, into_id)
     _event(conn, into_id, "merge", actor=actor, evidence={"from": from_id})
     _event(conn, from_id, "merged", actor=actor, evidence={"into": into_id})
     _tree(conn, from_id, into_id)   # the merged case lets go of its rows first

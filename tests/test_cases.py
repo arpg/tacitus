@@ -22,6 +22,8 @@ Pinned here:
      in one transaction, keeps the old tables and is idempotent.
   7. Keep levels, the version digest, the allowed moves, the draft gate,
      the reply queue and the model's work field.
+  8. A fold of one row of a case into another is intake's or the owner's:
+     a case verb a model lane ran leaves a proposal he confirms.
 All names, addresses and places are made up.
 """
 from __future__ import annotations
@@ -586,3 +588,53 @@ def test_a_meeting_request_is_never_a_case_and_a_kept_record_fails_closed():
     assert cases.record_level({"keep_from_frontier": "applicant"}) == "local"
     assert cases.record_level({"keep_level": "facts"}) == "facts"
     assert cases.record_level({}, "summary") == "summary" and cases.record_level({}) == "full"
+
+
+# ── 8. a fold inside one case is not a lane's to make ─────────────────
+
+def _two_rows_one_part(c, actor):
+    """A form case with one part on `task-first`, and a second row for the
+    same part, added the way a case verb adds it."""
+    _add(c, "task-first", desc="Sign the travel form", conv="conv-first")
+    _add(c, "task-second", desc="Renew the parking permit", conv="conv-second")
+    cid = cases.ensure_case(c, "form", title="Travel form", item="travel-form-1")
+    cases.add_part(c, cid, "Travel form", ledger_id="task-first", actor="intake")
+    cases.add_part(c, cid, "Travel form", ledger_id="task-second", actor=actor)
+    return cid
+
+
+def test_a_second_row_a_lane_adds_to_a_part_is_proposed_as_its_repeat(conn):
+    """Bypass: a case verb a lane ran put an unrelated row on a part that
+    had its row, and the row closed at once as the part's repeat, with no
+    word of the owner's. It is a proposal he confirms; his confirm folds."""
+    _two_rows_one_part(conn, "cli:chat")
+    got = _row(conn, "task-second")
+    assert got["status"] == "open" and _row(conn, "task-first")["status"] == "open"
+    prop = got["close_proposal"]
+    assert prop["evidence"]["of"] == "task-first" and prop["evidence"]["fold"] == closure.CASE_FOLD
+    assert closure.confirm(conn, "task-second")["action"] == "closed"
+    assert _row(conn, "task-first")["status"] == "open"
+
+
+def test_a_second_row_intake_adds_to_a_part_folds_as_before(conn):
+    _two_rows_one_part(conn, "intake")
+    got = _row(conn, "task-second")
+    assert got["status"] == "completed" and _row(conn, "task-first")["status"] == "open"
+    assert got["closed_by"]["signal"] == "duplicate_of"
+
+
+@pytest.mark.parametrize("actor, folded", [("cli:chat", False), ("owner", True), ("cli:owner", True)])
+def test_a_merge_of_two_cases_folds_their_rows_only_for_the_owner(conn, actor, folded):
+    """A lane's merge of two cases leaves both cases' own rows open, the
+    one it would have folded on a proposal; the owner's merge folds it."""
+    _add(conn, "task-one", desc="Letter for Pat Example")
+    _add(conn, "task-two", desc="Order the lab coats")
+    a = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
+    b = cases.ensure_case(conn, "letter", "Sam Sample", "sam@example.org")
+    cases.link_row(conn, "task-one", a, role="case")
+    cases.link_row(conn, "task-two", b, role="case")
+    cases.merge(conn, a, b, actor=actor)
+    assert (_row(conn, "task-one")["status"] == "completed") is folded
+    assert _row(conn, "task-two")["status"] == "open"
+    if not folded:
+        assert _row(conn, "task-one")["close_proposal"]["evidence"]["of"] == "task-two"

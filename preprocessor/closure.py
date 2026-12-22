@@ -925,11 +925,13 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
         return {"action": "skipped", "why": "not an open row"}
     entry = _ledger._row_to_dict(row)
     claimed = _claimed(evidence) and str(signal).startswith("llm:")
-    if not claimed and not cases.signal_allowed(signal, entry, note=note):
+    folds = _case_fold(evidence) and is_duplicate_proposal(signal)
+    if not claimed and not folds and not cases.signal_allowed(signal, entry, note=note):
         # A work case takes no model's reading of evidence. A model lane's
         # claim of the owner's words or his rule is his word, proposed
         # until it is found: without the proposal a claim that is not
-        # found would leave him nothing to tap.
+        # found would leave him nothing to tap. A repeat inside one case
+        # that a lane may not fold itself (CASE_FOLD) is his to confirm.
         return {"action": "skipped", "why": cases.refusal(entry)}
     if _ledger.is_item(entry) and not cases.is_case_row(entry) and not _claimed(evidence):
         # An item takes no evidence; a model lane's claim of the owner's
@@ -959,6 +961,25 @@ def _claimed(evidence) -> bool:
     """The evidence of a claim (claim()): the owner's words or his rule."""
     return isinstance(evidence, dict) and "claim" in evidence and bool(
         evidence.get("quote") or evidence.get("rule"))
+
+
+# A fold of one row into another of the same work case, asked by a model
+# lane (ledger.py close --duplicate-of) or made by a case verb a lane ran
+# (cases.py): the mark on its claim and its proposal's evidence. The lane
+# can put a row into a case itself, so the shared case is no evidence of
+# its own; check_claims folds only on the owner's record of who joined the
+# rows (case_links.py), and a confirm folds any.
+CASE_FOLD = "case"
+FOLD_WHY = "looks like a repeat of another item of the same work"
+FOLD_KEPT_NOTE = ("not folded: the owner's record does not hold both rows in this case, "
+                  "so the repeat waits for his OK")
+
+
+def _case_fold(evidence) -> bool:
+    """The evidence of a fold inside one work case (CASE_FOLD): it names
+    the row it repeats."""
+    return isinstance(evidence, dict) and evidence.get("fold") == CASE_FOLD and bool(
+        evidence.get("of"))
 
 
 def confirm(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user") -> dict:
@@ -1122,12 +1143,16 @@ def _cut(text: str, n: int = 160) -> str:
 
 def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane: str,
           actor: str, note: str, duplicate_of: str = "", skip_archive: bool = False,
-          sweep: bool | None = None, rule: str = "", rule_text: str = "") -> dict:
+          sweep: bool | None = None, rule: str = "", rule_text: str = "",
+          fold: str = "") -> dict:
     """A model lane's close of `entry_id` on the user's words `quote`, or
     by the standing rule `rule` (its words `rule_text`): the proposal, and
     with `run` (its run's id) the claim that check_claims settles when the
     run ends. `duplicate_of` is a row the claim says this one repeats (it
-    closes as that repeat, his words folded in, once found). Returns
+    closes as that repeat, his words folded in, once found). `fold`
+    (CASE_FOLD) marks a repeat inside one work case: it closes as that
+    repeat, words or none, when the owner's record holds both rows in the
+    case. Returns
     {"action": "claimed"} (a claim waits for its check) or the proposal's
     result. The caller commits."""
     ensure_schema(conn)
@@ -1140,8 +1165,13 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
     evidence = {"rule": rule, "claim": run or ""} if rule else {"quote": quote, "claim": run or ""}
     if duplicate_of:
         evidence["of"] = duplicate_of
+    fold = fold if fold == CASE_FOLD and duplicate_of and not rule else ""
+    if fold:
+        evidence["fold"] = fold
     signal = f"llm:{lane or 'cli'}" + ("-duplicate" if duplicate_of else "")
     why = RULE_WHY.format(text=_cut(rule_text or rule)) if rule else CLAIM_WHY.format(quote=_cut(quote))
+    if fold and not quote:
+        why = FOLD_WHY
     res = propose(conn, entry_id, signal=signal, actor=actor, note=why, evidence=evidence)
     if not run:
         return res
@@ -1152,13 +1182,18 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
                        "skip_archive": bool(skip_archive), "sweep": sweep}
     if rule:
         meta[CLAIM_KEY].update(rule=rule, rule_text=_cut(rule_text or rule, 300))
+    if fold:
+        meta[CLAIM_KEY]["fold"] = fold
     _write_meta(conn, entry_id, meta, row)
     _ledger.record_change(conn, entry_id, "update", before=before,
                           after=conn.execute("SELECT * FROM ledger WHERE id = ?",
                                              (entry_id,)).fetchone(),
                           actor=actor, verb="claim", skip=("meta.close_proposal",),
                           note=("closes when the run ends, once the owner's record says the rule is his"
-                                if rule else "closes when the turn ends, once the user's words are found"))
+                                if rule else
+                                "closes when the run ends, once the owner's record holds both rows "
+                                "in the case" if fold else
+                                "closes when the turn ends, once the user's words are found"))
     return {"action": "claimed", "ids": [entry_id], "signal": signal,
             "proposal": res.get("action")}
 
@@ -1205,8 +1240,25 @@ def claims(conn: sqlite3.Connection, run: str = "") -> list[dict]:
     return out
 
 
+def _fold_stands(conn, row, c: dict, link_check) -> bool:
+    """Whether a claim's fold inside one work case counts: the row it
+    repeats is open and link_check(conn, row, other) says the owner's
+    record holds both in the case they share (ledger.owner_joined). With
+    no check, or one that fails, it does not."""
+    if c.get("fold") != CASE_FOLD or link_check is None:
+        return False
+    other = conn.execute("SELECT * FROM ledger WHERE id = ?",
+                         (str(c.get("duplicate_of") or ""),)).fetchone()
+    if other is None or other["status"] not in _ledger.OPEN_STATUSES:
+        return False
+    try:
+        return bool(link_check(conn, row, other))
+    except Exception:
+        return False
+
+
 def check_claims(conn: sqlite3.Connection, run: str, said, *,
-                 checker: str = "code:claim-check", rule_check=None) -> dict:
+                 checker: str = "code:claim-check", rule_check=None, link_check=None) -> dict:
     """Settle the claims the run `run` made, against `said`: the user's
     own messages in that conversation, as the bot read them from the chat
     (none for a scheduled run). Only an owner process calls it (ledger.py
@@ -1221,7 +1273,11 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
     update event with why. A close claim by a rule closes its row
     (user_rule) when rule_check(rule id) gives the owner's rule
     (ledger.active_rule: his own record holds it), and otherwise leaves the
-    proposal the same way. A reject claim found rejects the proposal; not
+    proposal the same way. A close claim of a repeat inside one work case
+    (CASE_FOLD) closes as that repeat, his words found or not, when
+    link_check says the owner's record holds both rows in the case
+    (_fold_stands); with neither it leaves the proposal. A reject claim
+    found rejects the proposal; not
     found, it is dropped with its event. Returns {"closed": [{"id", "ids",
     "folded", "skip_archive"}], "kept": [{"id", "quote", "description"}],
     "rejected": [...], "unheard": [...]} (unheard: reject claims not
@@ -1262,9 +1318,11 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                 out["unheard"].append({"id": rid, "quote": quote,
                                        "description": row["description"] or ""})
             continue
-        if heard:
+        folds = kind == "close" and _fold_stands(conn, row, c, link_check)
+        if heard or folds:
             _write_meta(conn, rid, meta, row)
-            ev = {"quote": quote, "claim": run, "found": True}
+            ev = ({"quote": quote, "claim": run, "found": True} if heard
+                  else {"claim": run, "found": True, "fold": CASE_FOLD})
             dup = str(c.get("duplicate_of") or "")
             target = conn.execute("SELECT status FROM ledger WHERE id = ?", (dup,)).fetchone() \
                 if dup else None
@@ -1285,10 +1343,12 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                                 "why": res.get("why") or res.get("action") or ""})
             continue
         prop = meta.get("close_proposal")
-        why = UNFOUND_WHY.format(quote=_cut(quote))
+        fold_only = c.get("fold") == CASE_FOLD and not quote
+        why = FOLD_KEPT_NOTE if fold_only else UNFOUND_WHY.format(quote=_cut(quote))
         if isinstance(prop, dict) and isinstance(prop.get("evidence"), dict) \
                 and prop["evidence"].get("claim") == run:
-            prop["why"] = why
+            if not fold_only:
+                prop["why"] = why       # a repeat's own line stays for his card
             prop["evidence"] = {**prop["evidence"], "found": False}
         _write_meta(conn, rid, meta, row)
         _ledger.record_change(conn, rid, "update", before=row,
@@ -1296,7 +1356,8 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                                                  (rid,)).fetchone(),
                               actor=checker, verb="claim-check", note=why,
                               extra={"claim": run, "found": False})
-        out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or ""})
+        out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or "",
+                            **({"fold": CASE_FOLD} if fold_only else {})})
     return out
 
 

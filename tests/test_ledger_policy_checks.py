@@ -9,8 +9,9 @@ claim until it is checked, and the verbs that are the owner's stay his:
      `--user-rule` names an active preferences rule by id, and the
      owner's check after the run closes on it when his own record says
      the rule is his (test_owner_rules.py). A model lane's
-     `--duplicate-of` closes at once only for two rows on one thread or
-     case.
+     `--duplicate-of` closes at once only for two rows on one thread; two
+     rows of one work case fold when the run ends, and only when the
+     owner's record says his side put both there.
   2. A row's source is never retagged, and one predicate says what a core
      row is.
   3. `reject` and `proposals --mark-carded` are the owner's.
@@ -402,17 +403,144 @@ def test_a_repeat_of_a_closed_row_is_a_proposal(led, monkeypatch, capsys):
     assert out["action"] == "proposed" and row("response-a2")["status"] == "open"
 
 
-def test_a_repeat_in_one_work_case_closes_at_once(led, monkeypatch, capsys):
+def _one_case(led, monkeypatch, rows=("task-b1", "task-b2"), *, by_owner: bool):
+    """Put `rows` into one made-up work case: by intake (an owner process,
+    whose links its own record keeps) or by a case verb a lane ran."""
+    import case_links
     import cases
+    monkeypatch.setattr(case_links, "_owner", lambda: led["owner"]["is"])
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(led["tmp"] / "private"))
+    (led["tmp"] / "private").mkdir(mode=0o700, exist_ok=True)
+    led["owner"]["is"] = by_owner
     conn = sqlite3.connect(str(led["path"]))
     conn.row_factory = sqlite3.Row
-    cid = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
-    assert cases.link_row(conn, "task-b1", cid) and cases.link_row(conn, "task-b2", cid)
+    try:
+        cid = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
+        for rid in rows:
+            assert cases.link_row(conn, rid, cid, actor="intake" if by_owner else "cli:chat")
+        conn.commit()
+    finally:
+        conn.close()
+        led["owner"]["is"] = False
+    return cid
+
+
+def test_a_repeat_in_a_case_intake_made_closes_when_the_run_ends(led, monkeypatch, capsys):
+    """The honest flow: intake put both rows in the case, a chat turn says
+    one repeats the other, and the owner's check after the turn folds it,
+    with no word of his, as the close at once did."""
+    _one_case(led, monkeypatch, by_owner=True)
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "claimed" and row("task-b2")["status"] == "open"
+    res = check(monkeypatch, capsys, led, [])
+    assert [c["id"] for c in res["closed"]] == ["task-b2"] and not res["kept"]
+    assert row("task-b2")["status"] == "completed"
+    assert row("task-b2")["closed_by"]["signal"] == "duplicate_of"
+    assert row("task-b1")["status"] == "open"
+
+
+def test_a_scheduled_run_folds_a_repeat_in_a_case_intake_made(led, monkeypatch, capsys):
+    _one_case(led, monkeypatch, by_owner=True)
+    run = "cron-morning-20261120-0700"
+    monkeypatch.setenv("EA_RUN_ID", run)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "claimed"
+    check(monkeypatch, capsys, led, [], run=run)
+    assert row("task-b2")["status"] == "completed" and row("task-b1")["status"] == "open"
+
+
+def test_a_row_a_lane_put_in_a_case_does_not_fold_without_the_owner(led, monkeypatch, capsys):
+    """Bypass: a lane linked an unrelated row into a case and folded
+    another row of that case into it, or it into another: the shared case
+    closed a row with no word of the owner's. The owner's record does not
+    hold a link a lane made, so the fold stays a proposal he confirms."""
+    _one_case(led, monkeypatch, by_owner=False)
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "claimed" and "Do not report" in out["message"]
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and res["kept"][0]["id"] == "task-b2" and res["kept"][0]["fold"] == "case"
+    got = row("task-b2")
+    assert got["status"] == "open" and not led["archived"]
+    assert got["close_proposal"]["evidence"]["of"] == "task-b1"
+    assert "close_claim" not in got
+    # the owner's tap on the card folds it
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "confirm", "--id", "task-b2")
+    assert row("task-b2")["status"] == "completed" and row("task-b1")["status"] == "open"
+
+
+def test_one_row_of_the_owners_and_one_a_lane_linked_do_not_fold(led, monkeypatch, capsys):
+    """Intake put one row in the case; a lane put the other beside it."""
+    import cases
+    cid = _one_case(led, monkeypatch, rows=("task-b1",), by_owner=True)
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    assert cases.link_row(conn, "task-b2", cid, actor="cli:chat")
+    conn.commit()
+    conn.close()
+    in_chat_turn(monkeypatch)
+    for rid, into in (("task-b2", "task-b1"),):
+        rc, out = cli(monkeypatch, capsys, "close", "--id", rid, "--duplicate-of", into)
+        assert out["action"] == "claimed"
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and row("task-b2")["status"] == "open"
+
+
+def test_a_link_a_lane_made_again_does_not_count_as_the_owners(led, monkeypatch, capsys):
+    """Intake put both rows in one case; a lane then moved both into a case
+    of its own. The record names the first case, so the fold waits."""
+    import cases
+    _one_case(led, monkeypatch, by_owner=True)
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    other = cases.ensure_case(conn, "letter", "Sam Sample", "sam@example.org")
+    assert cases.link_row(conn, "task-b1", other, actor="cli:chat")
+    assert cases.link_row(conn, "task-b2", other, actor="cli:chat")
     conn.commit()
     conn.close()
     in_chat_turn(monkeypatch)
     rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
-    assert out["action"] == "closed" and row("task-b1")["status"] == "open"
+    assert out["action"] == "claimed"
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and row("task-b2")["status"] == "open"
+
+
+def test_a_repeat_in_a_case_from_a_lane_with_no_owner_step_is_a_proposal(led, monkeypatch, capsys):
+    _one_case(led, monkeypatch, by_owner=True)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "proposed" and row("task-b2")["status"] == "open"
+    assert "close_claim" not in row("task-b2")
+
+
+def test_a_repeat_in_a_case_with_his_words_closes_on_the_words(led, monkeypatch, capsys):
+    """A lane's own link, and the owner's words: his words decide, as for
+    a repeat on another thread."""
+    _one_case(led, monkeypatch, by_owner=False)
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1",
+                  "--user-said", "the poster tube is booked")
+    assert out["action"] == "claimed"
+    check(monkeypatch, capsys, led, ["ok the poster tube is booked now"])
+    assert row("task-b2")["status"] == "completed"
+
+
+def test_the_record_of_case_links_is_the_owners_alone(led, monkeypatch):
+    """A resident process writes nothing to the record and reads nothing
+    from it, whatever it calls."""
+    import case_links
+    cid = _one_case(led, monkeypatch, by_owner=True)
+    led["owner"]["is"] = True
+    assert case_links.same_case("task-b1", "task-b2", cid)
+    assert not case_links.same_case("task-b1", "task-b2", "another-case")
+    led["owner"]["is"] = False
+    assert not case_links.same_case("task-b1", "task-b2", cid)
+    case_links.note("response-a1", cid, by="cli:chat")
+    led["owner"]["is"] = True
+    assert case_links.case_of("response-a1") == ""
+    mode = (led["tmp"] / "private" / case_links.RECORD_NAME).stat().st_mode & 0o777
+    assert mode == 0o600
 
 
 def test_a_repeat_with_his_words_closes_both_once_the_words_are_found(led, monkeypatch, capsys):
