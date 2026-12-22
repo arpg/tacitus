@@ -382,7 +382,9 @@ def _no_live_tailscale_daemon(monkeypatch):
     mod = _sys.modules.get("botcore.chat.tailnet_source")
     if mod is not None:
         monkeypatch.setattr(mod, "read_facts", lambda run=None: (None, "no daemon in tests"))
-        monkeypatch.setattr(mod, "_cache", {"facts": None, "at": 0.0, "why": ""})
+        monkeypatch.setattr(mod, "_cache", {"facts": None, "at": 0.0, "why": "", "reading": None})
+        monkeypatch.setattr(mod, "daemon_main_pids", lambda refresh=False, run=None: frozenset())
+        monkeypatch.setattr(mod, "_POSTURE", [])
     yield
 
 

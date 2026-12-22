@@ -13,8 +13,8 @@ the kept list are included: the page goes to the user's browser only.
 The server listens on 127.0.0.1, under a path that holds a random token,
 and publishes that path with one `tailscale serve` route (tailnet only;
 it will not start while a Funnel is on). A request must carry the
-Tailscale-User-Login of the node's owner, which tailscale serve sets for
-a tailnet user's device. The route is removed when the server stops.
+Tailscale-User-Login of the node's owner, judged as the web chat judges
+it (owner_signed_in). The route is removed when the server stops.
 
     draft_review.py serve [--port 3090]   serve until stopped
     draft_review.py summary               the vote tally, as JSON
@@ -282,8 +282,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self) -> str | None:
         """The path below the base, or None when the request is not ours."""
-        login = self.headers.get("Tailscale-User-Login", "")
-        if not login or login != self.server.owner_login:
+        if not owner_signed_in(self, self.server.owner_login):
             self._send(403, b"forbidden")
             return None
         base = self.server.base
@@ -331,6 +330,18 @@ def make_server(port: int, *, items: list[dict], tok: str, owner_login: str) -> 
     srv.items, srv.token, srv.owner_login = items, tok, owner_login
     srv.base = f"/draft-review-{tok}"
     return srv
+
+
+def owner_signed_in(handler, login: str) -> bool:
+    """Whether a request to a review page is the owner's: the Tailscale
+    login header, judged as the web chat judges it over loopback TCP
+    (web_frontend.serve_login_ok: tailscaled's connection, still up, from
+    another device of the tailnet, on a release or a host where the header
+    counts). The path's token alone is no proof: any local account can
+    read the node's serve routes."""
+    from chat import web_frontend
+    import owner_trust
+    return web_frontend.serve_login_ok(handler, login, resident_user=owner_trust.resident_user())
 
 
 def _owner_login() -> str:

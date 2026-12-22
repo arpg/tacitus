@@ -11,10 +11,13 @@ import ipaddress
 import json
 import logging
 import os
+import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -41,6 +44,7 @@ wp = wf.web_push
 ts = wf.tailnet_source
 # The real reader, taken before conftest's stand-in replaces it for each test.
 REAL_READ_FACTS = ts.read_facts
+REAL_MAIN_PIDS = ts.daemon_main_pids
 
 
 @pytest.fixture
@@ -150,7 +154,7 @@ def test_every_answer_is_same_origin_only(fe):
 
 def test_the_header_is_ignored_from_a_peer_that_is_not_tailscaled(tmp_path, monkeypatch):
     f = make(tmp_path, tailscaled=False)
-    f.header_refusal = lambda forwarded: ""      # another device's request (tests below)
+    f.header_refusal = lambda forwarded, **kw: ""      # another device's request (tests below)
     if not wf.PROC_NET[0].exists():
         # no /proc (macOS): stand in for the socket table
         monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
@@ -248,8 +252,10 @@ def test_tailscaled_uid_is_kept_and_looked_up_again_on_request(monkeypatch):
 
 OWN4, OWN6 = "100.64.0.1", "fd7a:115c:a1e0::1"
 PEER4, PEER6 = "100.101.102.103", "fd7a:115c:a1e0::10"
-FACTS = ts.NodeFacts(frozenset({ipaddress.ip_address(OWN4), ipaddress.ip_address(OWN6)}),
-                     "1.106.0-tabc123")
+ADDRS = frozenset({ipaddress.ip_address(OWN4), ipaddress.ip_address(OWN6)})
+# A release the chat trusts over loopback TCP, and one it does not.
+FACTS = ts.NodeFacts(ADDRS, "1.98.4-tabc123")
+UNLISTED = ts.NodeFacts(ADDRS, "1.106.6-tabc123")
 
 
 def cookie_of(f: WebFrontend) -> dict:
@@ -260,13 +266,15 @@ def cookie_of(f: WebFrontend) -> dict:
 def serve(tmp_path, monkeypatch):
     """A frontend whose loopback connections are tailscaled's (the peer
     check as on the host), with the real checks of the forwarded source,
-    and the daemon's answer from `daemon["facts"]`, read on every request."""
+    and the daemon's answer from `daemon["facts"]`, read on every request.
+    The assistant's account is one tailscaled's local API is open to."""
     daemon = {"facts": FACTS}
     monkeypatch.setattr(ts, "read_facts", lambda run=None: (
         daemon["facts"], "" if daemon["facts"] is not None else "test: unreadable"))
     monkeypatch.setattr(ts, "TTL_S", 0.0)
     monkeypatch.setattr(ts, "RETRY_S", 0.0)
-    f = make(tmp_path)
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: False)
+    f = make(tmp_path, unix_socket="")
     del f.header_refusal                     # the real checks, not as_tailscaled's
     f.start()
     yield f, daemon
@@ -291,7 +299,8 @@ def test_the_header_counts_for_another_device_of_the_tailnet(serve):
 def test_the_header_is_refused_from_this_computer_and_off_the_tailnet(serve):
     """This node's own tailnet addresses (IPv4 and IPv6), loopback, the
     daemon's service addresses, a missing or garbled source and one off the
-    tailnet: each a 401 that says to pair, and the cookie still signs in."""
+    tailnet: each a 401 that says to pair and where the token is, and the
+    cookie still signs in."""
     f, _daemon = serve
     own = "came from this computer"
     for source, why in ((OWN4, own), (OWN6, own), (f"::ffff:{OWN4}", own), ("127.0.0.1", own),
@@ -309,6 +318,7 @@ def test_the_header_is_refused_from_this_computer_and_off_the_tailnet(serve):
         status, _h, body = via(f, source)
         got = json.loads(body)
         assert status == 401 and why in got["hint"] and "pairing token" in got["hint"], source
+        assert wf.PAIR_FILE in got["hint"], source
         assert via(f, source, **cookie_of(f))[0] == 200, source
 
 
@@ -322,8 +332,8 @@ def test_two_forwarded_headers_are_refused(serve):
 
 
 def test_an_address_of_this_computers_interfaces_is_refused(serve, monkeypatch):
-    """An address the daemon does not list but this machine holds (a bind to
-    it works) is this computer's."""
+    """An address the daemon does not list but this machine holds is this
+    computer's."""
     f, _daemon = serve
     monkeypatch.setattr(ts, "is_local_address", lambda ip: str(ip) == PEER4)
     status, _h, body = via(f, PEER4)
@@ -346,30 +356,83 @@ def test_a_daemon_older_than_the_floor_or_without_a_version_refuses_the_header(s
     for version, why in (("1.96.4-tdeadbeef", "older than 1.98"), ("1.97.0", "older than 1.98"),
                          ("0.99.9", "older than 1.98"), ("", "did not say its version"),
                          ("unknown", "did not say its version")):
-        daemon["facts"] = ts.NodeFacts(FACTS.addrs, version)
+        daemon["facts"] = ts.NodeFacts(ADDRS, version)
         status, _h, body = via(f, PEER4)
         hint = json.loads(body)["hint"]
         assert status == 401 and why in hint and "pairing token" in hint, version
         assert via(f, PEER4, **cookie_of(f))[0] == 200, version
-    assert "upgrade Tailscale to 1.98" in ts.refusal([PEER4], ts.NodeFacts(FACTS.addrs, "1.90.0"))
-    for version in ("1.98.0", "1.98.2-t0", "1.106.6-t30c5", "2.0.1"):
-        daemon["facts"] = ts.NodeFacts(FACTS.addrs, version)
+    assert "upgrade Tailscale to 1.98" in ts.refusal([PEER4], ts.NodeFacts(ADDRS, "1.90.0"))
+
+
+def test_over_tcp_only_listed_releases_count_unless_the_assistant_has_no_local_api(serve,
+                                                                                   monkeypatch):
+    """Over loopback TCP the header counts on a release in DIAL_SAFE (1.98),
+    or on any release from 1.98 on once the assistant's account provably
+    cannot use tailscaled's local API; otherwise a 401 that names both ways
+    out and the token, and the cookie signs in."""
+    f, daemon = serve
+    for version in ("1.98.0", "1.98.2-t0", "1.98.12"):
+        daemon["facts"] = ts.NodeFacts(ADDRS, version)
         assert via(f, PEER4)[0] == 200, version
+    for version in ("1.99.0", "1.100.0", "1.104.2", "1.106.6-t30c5", "1.108.0", "2.0.1"):
+        daemon["facts"] = ts.NodeFacts(ADDRS, version)
+        status, _h, body = via(f, PEER4)
+        hint = json.loads(body)["hint"]
+        assert status == 401 and "cannot use tailscaled's local API" in hint, version
+        assert "Unix socket" in hint and ts.LOCAL_API_STEP in hint and "pairing token" in hint
+        assert via(f, PEER4, **cookie_of(f))[0] == 200, version
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: True)
+    f._blocked_seen = (0.0, False)
+    for version in ("1.100.0", "1.106.6-t30c5", "2.0.1"):
+        daemon["facts"] = ts.NodeFacts(ADDRS, version)
+        assert via(f, PEER4)[0] == 200, version
+    daemon["facts"] = ts.NodeFacts(ADDRS, "1.96.0")              # the floor still holds
+    assert via(f, PEER4)[0] == 401
+    assert ts.dial_safe((1, 98)) and not ts.dial_safe((1, 106)) and not ts.dial_safe(None)
 
 
 def test_a_daemon_in_userspace_networking_mode_refuses_the_header(serve):
     """In userspace networking mode tailscaled forwards a connection to the
     node's own address on to loopback itself, with the client's own bytes:
-    the header does not count there, nor when the daemon does not say."""
+    the header does not count over TCP there, nor when the daemon does not
+    say."""
     f, daemon = serve
     for tun in (False, None):
-        daemon["facts"] = ts.NodeFacts(FACTS.addrs, FACTS.version, tun)
+        daemon["facts"] = ts.NodeFacts(ADDRS, FACTS.version, tun)
         status, _h, body = via(f, PEER4)
         hint = json.loads(body)["hint"]
         assert status == 401 and "userspace networking" in hint and "TUN device" in hint, tun
         assert via(f, PEER4, **cookie_of(f))[0] == 200, tun
-    daemon["facts"] = ts.NodeFacts(FACTS.addrs, FACTS.version, True)
+    daemon["facts"] = ts.NodeFacts(ADDRS, FACTS.version, True)
     assert via(f, PEER4)[0] == 200
+
+
+def test_the_tcp_setting_and_a_serve_route_to_the_unix_socket(serve, monkeypatch):
+    """tailscale_header_tcp: "off" never takes the header over TCP; "auto"
+    stops once tailscale serve routes to the chat's Unix socket; "on" (the
+    owner's opt-in) keeps it. The cookie signs in throughout."""
+    f, daemon = serve
+    f.tcp_header = "off"
+    status, _h, body = via(f, PEER4)
+    assert status == 401 and "over TCP is off" in json.loads(body)["hint"]
+    f.tcp_header, f.unix_path = "auto", "/run/made-up/webchat-serve.sock"
+    f._unix_server = object()                 # a listener on that path
+    try:
+        daemon["facts"] = FACTS._replace(serve_unix=frozenset({f.unix_path}))
+        status, _h, body = via(f, PEER4)
+        assert status == 401 and "reaches this chat on its Unix socket" in json.loads(body)["hint"]
+        assert via(f, PEER4, **cookie_of(f))[0] == 200
+        f.tcp_header = "on"
+        assert via(f, PEER4)[0] == 200
+        f.tcp_header = "auto"
+        daemon["facts"] = FACTS._replace(serve_unix=frozenset({"/run/another.sock"}))
+        assert via(f, PEER4)[0] == 200        # serve still routes elsewhere: TCP as before
+    finally:
+        f._unix_server = None
+    for val, want in ((None, "auto"), ("auto", "auto"), (True, "on"), ("on", "on"), ("yes", "on"),
+                      (False, "off"), ("off", "off"), ("0", "off"), ("bogus", "auto")):
+        cfg = {} if val is None else {"tailscale_header_tcp": val}
+        assert WebFrontend(cfg, store_path=Path("/nonexistent/s")).tcp_header == want, val
 
 
 def test_a_refused_header_is_logged_once_per_reason(serve, caplog, monkeypatch):
@@ -380,6 +443,233 @@ def test_a_refused_header_is_logged_once_per_reason(serve, caplog, monkeypatch):
         assert via(f, OWN4)[0] == 401
     lines = [r for r in caplog.records if "did not count" in r.getMessage()]
     assert len(lines) == 1 and OWN4 not in lines[0].getMessage()
+
+
+# The Unix socket tailscale serve reaches the chat on.
+
+@pytest.fixture
+def unix_chat(tmp_path, monkeypatch):
+    """A frontend with its Unix socket in a short private directory, the
+    daemon's answer an unlisted release (1.106, refused over TCP), and the
+    socket's peer from `peer` (pid, uid) with `peer["daemon"]` standing in
+    for is_daemon."""
+    if not (sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")):
+        pytest.skip("the Unix socket path is Linux only")
+    short = Path(tempfile.mkdtemp(prefix="ea-us-", dir="/tmp"))
+    short.chmod(0o700)
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (UNLISTED, ""))
+    monkeypatch.setattr(ts, "TTL_S", 0.0)
+    monkeypatch.setattr(ts, "RETRY_S", 0.0)
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: False)
+    peer = {"cred": (4321, 0, 0), "daemon": True}
+    monkeypatch.setattr(ts, "unix_peer", lambda conn: peer["cred"])
+    monkeypatch.setattr(ts, "is_daemon", lambda pid, uid: peer["daemon"] and uid == 0)
+    f = make(tmp_path, unix_socket=str(short / "s.sock"))
+    del f.header_refusal
+    f.start()
+    try:
+        yield f, peer
+    finally:
+        f.stop()
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def unix_get(f, path, headers=None) -> tuple[int, bytes]:
+    """GET `path` on the chat's Unix socket, as tailscale serve sends it."""
+    h = {"Host": PUBLIC_HOST, "Tailscale-User-Login": LOGIN, "X-Forwarded-For": PEER4,
+         **(headers or {})}
+    head = f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in h.items() if v is not None)
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        s.connect(f.unix_path)
+        s.sendall((head + "Connection: close\r\n\r\n").encode())
+        got = b""
+        while chunk := s.recv(65536):
+            got += chunk
+    line = got.split(b"\r\n", 1)[0].split()
+    return (int(line[1]) if len(line) > 1 else 0), got
+
+
+def test_on_the_unix_socket_the_daemon_signs_in_on_any_release_from_the_floor(unix_chat):
+    """The socket is the proof: a root Tailscale daemon process named by the
+    kernel, on a release the TCP rule refuses; the path comes with or
+    without the base path (tailscale serve may take it off)."""
+    f, peer = unix_chat
+    st = os.lstat(f.unix_path)
+    assert stat.S_ISSOCK(st.st_mode) and st.st_mode & 0o777 == 0o600
+    assert unix_get(f, f"{f.base_path}/api/me")[0] == 200
+    assert unix_get(f, "/api/me")[0] == 200
+    assert via(f, PEER4)[0] == 401                                 # the same release over TCP
+
+
+def test_on_the_unix_socket_anything_but_the_daemon_is_refused(unix_chat, monkeypatch):
+    f, peer = unix_chat
+    for cred, daemon in (((4321, 1000, 1000), True), ((4321, 0, 0), False), (None, True)):
+        peer["cred"], peer["daemon"] = cred, daemon
+        status, body = unix_get(f, "/api/me")
+        assert status == 401, cred
+        assert unix_get(f, "/api/me", cookie_of(f))[0] == 200, cred
+    peer["cred"], peer["daemon"] = (4321, 0, 0), True
+    for source in (OWN4, "127.0.0.1", "192.0.2.10", None):           # the source checks hold
+        assert unix_get(f, "/api/me", {"X-Forwarded-For": source})[0] == 401, source
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (ts.NodeFacts(ADDRS, "1.96.0"), ""))
+    assert unix_get(f, "/api/me")[0] == 401                         # and the floor
+
+
+def test_on_the_unix_socket_the_real_peer_is_this_test_and_not_root(tmp_path, monkeypatch):
+    """With the kernel's own answer the test process is the peer: not root,
+    not the daemon, so the header is refused."""
+    if not (sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")):
+        pytest.skip("Linux only")
+    a, b = socket.socketpair(socket.AF_UNIX)
+    try:
+        assert ts.unix_peer(a) == (os.getpid(), os.geteuid(), os.getegid())
+    finally:
+        a.close()
+        b.close()
+    short = Path(tempfile.mkdtemp(prefix="ea-us-", dir="/tmp"))
+    short.chmod(0o700)
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (UNLISTED, ""))
+    f = make(tmp_path, unix_socket=str(short / "s.sock"))
+    del f.header_refusal
+    f.start()
+    try:
+        if os.geteuid() != 0:
+            assert unix_get(f, "/api/me")[0] == 401
+    finally:
+        f.stop()
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_the_socket_file_is_the_chats_alone(tmp_path, caplog):
+    """A stale socket of the chat's is replaced; anything else at the path is
+    left alone, and the TCP listener serves alone; stop() removes the
+    chat's socket."""
+    if not (sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")):
+        pytest.skip("Linux only")
+    short = Path(tempfile.mkdtemp(prefix="ea-us-", dir="/tmp"))
+    short.chmod(0o700)
+    try:
+        path = short / "s.sock"
+        old = socket.socket(socket.AF_UNIX)
+        old.bind(str(path))
+        old.close()                                                 # a stale socket file
+        f = make(tmp_path / "a", unix_socket=str(path))
+        f.start()
+        assert f._unix_server is not None and stat.S_ISSOCK(os.lstat(path).st_mode)
+        f.stop()
+        assert not path.exists()
+        path.write_text("not a socket")
+        caplog.set_level(logging.WARNING, logger="chat.web")
+        g = make(tmp_path / "b", unix_socket=str(path))
+        g.start()
+        try:
+            assert g._unix_server is None and path.read_text() == "not a socket"
+            assert any("no Unix socket" in r.getMessage() for r in caplog.records)
+            assert owner(g, "GET", "/api/me")[0] == 200            # TCP serves
+        finally:
+            g.stop()
+        assert path.read_text() == "not a socket"
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
+    assert WebFrontend({"unix_socket": ""}, store_path=tmp_path / "x" / "s").unix_path == ""
+    if sys.platform.startswith("linux"):
+        assert WebFrontend({}, store_path=tmp_path / "x" / "s").unix_path \
+            == str(tmp_path / "x" / wf.UNIX_SOCKET_FILE)
+
+
+def test_the_daemon_process_is_known_by_its_executable_or_systemds_main_pid(monkeypatch):
+    monkeypatch.setattr(ts, "_exe", lambda pid: "/usr/sbin/tailscaled" if pid == 10 else
+                        "/usr/sbin/tailscaled (deleted)" if pid == 11 else
+                        "/usr/bin/python3" if pid == 12 else None)
+    assert ts.is_daemon(10, 0) and ts.is_daemon(11, 0)
+    assert not ts.is_daemon(12, 0) and not ts.is_daemon(10, 1000) and not ts.is_daemon(0, 0)
+    asked = []
+    monkeypatch.setattr(ts, "daemon_main_pids",
+                        lambda refresh=False, run=None: asked.append(refresh) or frozenset({20}))
+    assert ts.is_daemon(20, 0) and not ts.is_daemon(21, 0) and asked == [False, False, True]
+    monkeypatch.setattr(ts, "daemon_main_pids", lambda refresh=False, run=None: None)
+    monkeypatch.setattr(ts, "_comm", lambda pid: "tailscaled" if pid == 30 else "sh")
+    assert ts.is_daemon(30, 0) and not ts.is_daemon(31, 0)
+
+
+def test_systemds_main_pids_are_read_and_kept(monkeypatch):
+    real = REAL_MAIN_PIDS
+    monkeypatch.setattr(ts, "_first_trusted", lambda paths: "/usr/bin/systemctl")
+    monkeypatch.setattr(ts, "_pids", {"pids": frozenset(), "at": 0.0})
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout="555\n" if argv[-1] == "tailscaled.service"
+                               else "0\n", stderr="")
+    assert real(run=run) == frozenset({555}) and len(calls) == 2
+    assert real(run=run) == frozenset({555}) and len(calls) == 2      # kept
+    monkeypatch.setattr(ts, "_first_trusted", lambda paths: None)
+    assert real(run=run) is None
+
+
+def test_whether_the_assistant_can_reach_the_local_api(tmp_path, monkeypatch):
+    """The socket's mode and ACL, and the directories above it, decide; an
+    ACL entry for the account that refuses it counts, as does a mode that
+    leaves others out; a socket open to others does not."""
+    me = os.geteuid()
+    other = SimpleNamespace(pw_uid=me + 4242, pw_gid=me + 4242)
+    monkeypatch.setattr(ts.pwd, "getpwnam", lambda u: other if u == "assistant" else
+                        (_ for _ in ()).throw(KeyError(u)))
+    monkeypatch.setattr(ts.os, "getgrouplist", lambda u, g: [g])
+    d = Path(tempfile.mkdtemp(prefix="ea-api-", dir="/tmp"))
+    try:
+        d.chmod(0o755)
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(str(d / "api.sock"))
+        sock.close()
+        p = str(d / "api.sock")
+        os.chmod(p, 0o666)
+        assert ts.resident_blocked("assistant", (p,)) is False
+        os.chmod(p, 0o660)
+        assert ts.resident_blocked("assistant", (p,)) is True
+        os.chmod(p, 0o666)
+        d.chmod(0o700)
+        assert ts.resident_blocked("assistant", (p,)) is True       # the directory refuses it
+        d.chmod(0o755)
+        assert ts.resident_blocked("nobody-here", (p,)) is None
+        assert ts.resident_blocked("assistant", (str(d / "missing.sock"),)) is None
+        assert ts.resident_blocked("", (p,)) is None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def acl(*entries) -> bytes:
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", t, p, i) for t, p, i in entries)
+
+
+def test_the_acl_rules(monkeypatch):
+    U, NU, G, NG, M, O = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+    st = os.stat_result((stat.S_IFSOCK | 0o666, 0, 0, 1, 0, 0, 0, 0, 0, 0))   # root's, 0666
+    who, gids = 1234, {1234}
+    plain = [(U, 6, 0), (G, 6, 0), (O, 6, 0)]
+    assert ts.grants(st, plain, who, gids, 2)
+    assert not ts.grants(st, plain + [(NU, 0, who), (M, 6, 0)], who, gids, 2)   # setfacl u:x:-
+    assert ts.grants(st, plain + [(NU, 6, 4242), (M, 6, 0)], who, gids, 2)      # someone else's
+    assert not ts.grants(st, plain + [(NU, 6, who), (M, 4, 0)], who, gids, 2)   # cut by the mask
+    assert not ts.grants(st, [(U, 6, 0), (G, 6, 0), (NG, 0, 1234), (O, 6, 0), (M, 6, 0)],
+                         who, gids, 2)                                         # its group refused
+    assert ts.grants(st, None, who, gids, 2) and ts.grants(st, None, 0, set(), 2)
+    st2 = os.stat_result((stat.S_IFSOCK | 0o660, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+    assert not ts.grants(st2, None, who, gids, 2) and ts.grants(st2, None, who, {0}, 2)
+    monkeypatch.setattr(ts.os, "getxattr",
+                        lambda path, name: acl((U, 6, 0), (NU, 0, who), (G, 6, 0), (M, 6, 0),
+                                               (O, 6, 0)), raising=False)
+    assert ts._acl("/made/up") == [(U, 6, 0), (NU, 0, who), (G, 6, 0), (M, 6, 0), (O, 6, 0)]
+    monkeypatch.setattr(ts.os, "getxattr", lambda path, name: b"\x01\x00", raising=False)
+    with pytest.raises(ValueError):
+        ts._acl("/made/up")
+
+    def none(path, name):
+        raise OSError(errno.ENODATA, "no ACL")
+    monkeypatch.setattr(ts.os, "getxattr", none, raising=False)
+    assert ts._acl("/made/up") is None
 
 
 def test_the_daemons_facts_are_kept_and_read_again(monkeypatch):
@@ -402,20 +692,63 @@ def test_the_daemons_facts_are_kept_and_read_again(monkeypatch):
     assert ts.node_facts() == FACTS and len(calls) == 3
 
 
+def test_a_slow_daemon_read_holds_no_other_request(monkeypatch):
+    """One caller reads; while it waits on the daemon, another takes the
+    last answer at once (or waits at most WAIT_S for a first one)."""
+    gate, started = threading.Event(), threading.Event()
+
+    def slow(run=None):
+        started.set()
+        gate.wait(5)
+        return UNLISTED, ""
+    monkeypatch.setattr(ts, "_cache", {"facts": FACTS, "at": 1.0, "why": "", "reading": None})
+    monkeypatch.setattr(ts, "read_facts", slow)
+    monkeypatch.setattr(ts, "TTL_S", 0.0)
+    got = []
+    t = threading.Thread(target=lambda: got.append(ts.node_facts()))
+    t.start()
+    assert started.wait(5)
+    t0 = time.monotonic()
+    assert ts.node_facts() == FACTS and time.monotonic() - t0 < 1.0   # the last answer, at once
+    gate.set()
+    t.join(5)
+    assert got == [UNLISTED]
+    monkeypatch.setattr(ts, "_cache", {"facts": None, "at": 0.0, "why": "", "reading": None})
+    gate.clear()
+    started.clear()
+    monkeypatch.setattr(ts, "WAIT_S", 0.2)
+    t = threading.Thread(target=lambda: ts.node_facts())
+    t.start()
+    assert started.wait(5)
+    t0 = time.monotonic()
+    assert ts.node_facts() is None and time.monotonic() - t0 < 2.0     # waited WAIT_S, then none
+    gate.set()
+    t.join(5)
+
+
 def test_the_daemon_is_read_from_a_trusted_cli_as_json(tmp_path, monkeypatch):
     status = {"Version": "1.106.6-t30c547a20-g232ccd588", "TUN": True, "BackendState": "Running",
               "TailscaleIPs": [OWN4, OWN6],
               "Self": {"TailscaleIPs": [OWN4, OWN6], "DNSName": "node.example.test."}}
+    serve_cfg = {"Web": {"node.example.test:8444": {"Handlers": {
+        "/chat": {"Proxy": "unix:/home/owner/.ea-private/webchat-serve.sock"}}},
+        "node.example.test:443": {"Handlers": {"/deck": {"Proxy": "http://127.0.0.1:3050/deck"}}}}}
     seen = []
 
     def run(argv, **kw):
         seen.append((argv, kw))
-        return SimpleNamespace(returncode=0, stdout=json.dumps(status), stderr="")
+        body = serve_cfg if argv[1] == "serve" else status
+        return SimpleNamespace(returncode=0, stdout=json.dumps(body), stderr="")
     monkeypatch.setattr(ts, "cli_path", lambda: "/usr/bin/tailscale")
     facts, why = REAL_READ_FACTS(run)
-    assert why == "" and facts == ts.NodeFacts(FACTS.addrs, status["Version"], True)
+    assert why == "" and facts == ts.NodeFacts(
+        ADDRS, status["Version"], True, frozenset({"/home/owner/.ea-private/webchat-serve.sock"}))
     assert seen[0][0] == ["/usr/bin/tailscale", "status", "--json", "--peers=false"]
+    assert seen[1][0] == ["/usr/bin/tailscale", "serve", "status", "--json"]
     assert seen[0][1]["timeout"] == ts.RUN_TIMEOUT_S
+    assert ts.routes_to(facts, "/home/owner/.ea-private/webchat-serve.sock") is True
+    assert ts.routes_to(facts, "/elsewhere.sock") is False
+    assert ts.routes_to(facts._replace(serve_unix=None), "/x.sock") is None
     # a failed run, an answer that is not the status, no address, no CLI
     for answer in (SimpleNamespace(returncode=1, stdout="", stderr="x"),
                    SimpleNamespace(returncode=0, stdout="not json", stderr=""),
@@ -428,9 +761,11 @@ def test_the_daemon_is_read_from_a_trusted_cli_as_json(tmp_path, monkeypatch):
     def timeout(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 5)
     assert REAL_READ_FACTS(timeout)[0] is None
+    assert ts.parse_serve_unix("") == frozenset() and ts.parse_serve_unix("nope") is None
+    n = len(seen)
     monkeypatch.setattr(ts, "cli_path", lambda: None)
     facts, why = REAL_READ_FACTS(run)
-    assert facts is None and why.startswith("no Tailscale command") and len(seen) == 1
+    assert facts is None and why.startswith("no Tailscale command") and len(seen) == n
 
 
 def test_only_a_cli_that_root_or_the_bot_alone_can_change_is_run(tmp_path):
@@ -473,8 +808,8 @@ def test_the_forwarded_source_and_version_parsers():
 
 def test_a_bind_says_whether_an_address_is_this_computers(monkeypatch):
     ip = ipaddress.ip_address
-    assert ts.is_local_address(ip("127.0.0.1"))
-    assert not ts.is_local_address(ip("192.0.2.10"))
+    assert ts.is_local_address(ip("127.0.0.1"), addrs=None, loose=False)
+    assert not ts.is_local_address(ip("192.0.2.10"), addrs=None, loose=False)
 
     class Sock:
         def __init__(self, err):
@@ -486,25 +821,94 @@ def test_a_bind_says_whether_an_address_is_this_computers(monkeypatch):
         def close(self):
             pass
     for err, local in ((errno.EADDRNOTAVAIL, False), (errno.EACCES, True), (errno.ENOBUFS, True)):
-        assert ts.is_local_address(ip(PEER4), lambda *a, e=err: Sock(e)) is local, err
+        assert ts.is_local_address(ip(PEER4), lambda *a, e=err: Sock(e), addrs=None,
+                                   loose=False) is local, err
 
     def no_socket(*a):
         raise OSError(errno.EAFNOSUPPORT, "no such family")
-    assert not ts.is_local_address(ip(PEER6), no_socket)          # no IPv6 here at all
-    assert ts.is_local_address(ip(PEER4), no_socket)              # no IPv4 socket: unknown
+    assert not ts.is_local_address(ip(PEER6), no_socket, addrs=None, loose=False)  # no IPv6
+    assert ts.is_local_address(ip(PEER4), no_socket, addrs=None, loose=False)      # unknown
 
 
-def test_the_doctors_words_for_each_daemon_state():
-    level, detail, fix = ts.describe(None, "no Tailscale command at a fixed place on this computer")
+def test_with_nonlocal_binds_the_interface_table_decides(tmp_path):
+    """A host that lets anything bind any address: a bind proves nothing, so
+    the interfaces' own table decides, and with no table every address
+    counts as this computer's."""
+    ip = ipaddress.ip_address
+    table = frozenset({ip(OWN4)})
+    assert ts.is_local_address(ip(OWN4), addrs=table, loose=True)
+    assert not ts.is_local_address(ip(PEER4), addrs=table, loose=True)
+    assert ts.is_local_address(ip(PEER4), addrs=None, loose=True)
+    fib = tmp_path / "fib_trie"
+    fib.write_text("Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n"
+                   f"     +-- 100.64.0.0/10 2 0 2\n        |-- {OWN4}\n           /32 host LOCAL\n"
+                   f"        |-- {PEER4}\n           /32 link UNICAST\n")
+    v6 = tmp_path / "if_inet6"
+    v6.write_text("fd7a115ca1e000000000000000000001 0b 80 00 80 tailscale0\n")
+    assert ts.interface_addresses(str(fib), str(v6)) == frozenset({ip(OWN4), ip(OWN6)})
+    assert ts.interface_addresses(str(tmp_path / "missing"), str(v6)) is None
+
+
+def test_the_posture_for_the_doctor_and_the_status_light():
+    sock = "/home/owner/.ea-private/webchat-serve.sock"
+    line = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{sock}"
+    level, detail, fix = ts.posture(None, ts.NO_CLI)
     assert level == "info" and "pairing token only" in detail and not fix
-    level, detail, fix = ts.describe(None, "`tailscale status` failed; is tailscaled running?")
+    level, detail, fix = ts.posture(None, "`tailscale status` failed; is tailscaled running?")
     assert level == "warn" and "tailscale status" in fix
-    level, detail, fix = ts.describe(ts.NodeFacts(FACTS.addrs, "1.94.1"))
+    level, detail, fix = ts.posture(ts.NodeFacts(ADDRS, "1.94.1"))
     assert level == "warn" and "older than 1.98" in detail and "apt-get" in fix
-    level, detail, fix = ts.describe(ts.NodeFacts(FACTS.addrs, "1.106.0", False))
-    assert level == "warn" and "userspace networking" in detail and "TUN device" in fix
-    level, detail, fix = ts.describe(FACTS)
-    assert level == "ok" and "1.106" in detail and "pairs once" in detail
+    routed = UNLISTED._replace(serve_unix=frozenset({sock}))
+    level, detail, fix = ts.posture(routed, socket_path=sock, serve_line=line)
+    assert level == "ok" and "Unix socket" in detail and not fix
+    level, detail, fix = ts.posture(UNLISTED, socket_path=sock, serve_line=line, blocked=False)
+    assert level == "warn" and "pairing token only" in detail
+    assert line in fix and ts.LOCAL_API_STEP in fix
+    level, detail, fix = ts.posture(UNLISTED, socket_path=sock, serve_line=line, blocked=True)
+    assert level == "warn" and "weaker mode" in detail and line in fix
+    level, detail, fix = ts.posture(FACTS, socket_path=sock, serve_line=line, blocked=False)
+    assert level == "warn" and "weaker mode" in detail and line in fix
+    level, detail, fix = ts.posture(FACTS, socket_path=sock, serve_line=line, tcp_mode="off")
+    assert level == "warn" and "every browser pairs" in detail
+    level, detail, fix = ts.posture(ts.NodeFacts(ADDRS, "1.98.0", False), socket_path=sock,
+                                    serve_line=line)
+    assert level == "warn" and "userspace networking" in detail
+    ts.publish_posture(lambda: ("warn", "d", "f"))
+    assert ts.current_posture() == ("warn", "d", "f")
+    ts.publish_posture(None)
+    assert ts.current_posture() is None
+
+
+def test_the_login_check_other_servers_share(monkeypatch):
+    """login_refusal: nothing to judge without the login; refused off a
+    daemon connection; the judge decides on one. serve_login_ok is its
+    yes or no for a request handler."""
+    class Headers(dict):
+        def get_all(self, name):
+            return [self[name]] if name in self else None
+    h = Headers({"Tailscale-User-Login": LOGIN, "X-Forwarded-For": PEER4})
+    conn = SimpleNamespace(getsockname=lambda: ("127.0.0.1", 8470), getpeername=lambda: 1)
+    yes = lambda fwd, transport="tcp": ""                                   # noqa: E731
+    assert wf.login_refusal(conn, ("127.0.0.1", 5), Headers(), LOGIN, header_refusal=yes) is None
+    assert wf.login_refusal(conn, ("127.0.0.1", 5), h, "", header_refusal=yes) is None
+    assert wf.login_refusal(conn, ("127.0.0.1", 5), h, "x@example.test", header_refusal=yes) is None
+    assert wf.login_refusal(conn, ("127.0.0.1", 5), h, LOGIN, peer_check=lambda p, l: True,
+                            header_refusal=yes) == (True, "")
+    assert wf.login_refusal(conn, ("127.0.0.1", 5), h, LOGIN, peer_check=lambda p, l: False,
+                            header_refusal=yes)[0] is False
+    assert wf.login_refusal(conn, ("192.0.2.1", 5), h, LOGIN, peer_check=lambda p, l: True,
+                            header_refusal=yes) == (False, "")
+    assert wf.login_refusal(conn, ("127.0.0.1", 5), h, LOGIN, peer_check=lambda p, l: True,
+                            header_refusal=lambda fwd, transport="tcp": "no") == (False, "no")
+    handler = SimpleNamespace(connection=conn, client_address=("127.0.0.1", 5), headers=h)
+    monkeypatch.setattr(wf, "peer_is_tailscaled", lambda p, l: False)
+    assert wf.serve_login_ok(handler, LOGIN) is False
+    monkeypatch.setattr(wf, "peer_is_tailscaled", lambda p, l: True)
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (FACTS, ""))
+    assert wf.serve_login_ok(handler, LOGIN) is True
+    monkeypatch.setattr(ts, "_cache", {"facts": None, "at": 0.0, "why": "", "reading": None})
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (UNLISTED, ""))
+    assert wf.serve_login_ok(handler, LOGIN, resident_user="") is False
 
 
 def test_on_linux_a_request_whose_connection_resets_before_the_lookup_is_refused(tmp_path,
@@ -517,7 +921,7 @@ def test_on_linux_a_request_whose_connection_resets_before_the_lookup_is_refused
     same request on a connection that stays up is the owner's."""
     from test_web_frontend import catcher
     f = make(tmp_path, tailscaled=False)
-    f.header_refusal = lambda forwarded: ""
+    f.header_refusal = lambda forwarded, **kw: ""
     f.start()
     try:
         got, ev = catcher(f)

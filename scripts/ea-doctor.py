@@ -1545,17 +1545,53 @@ def _tailnet_source():
     return mod
 
 
-def check_web_tailnet_header() -> None:
-    """The `web chat: Tailscale sign-in` row: the bot takes the login
-    header only from tailscaled 1.98 or newer, and only for a request from
-    another device of the tailnet (docs/SECURITY.md, Web chat). The
-    daemon's version, read as you, as the bot reads it; info when this
-    computer has no Tailscale command at a fixed place."""
+WEB_UNIX_SOCKET = "webchat-serve.sock"
+
+
+def web_unix_socket(wcfg: dict, store_dir: Path) -> str:
+    """The chat's Unix socket for tailscale serve, as the bot places it:
+    the web block's unix_socket, else beside the store; "" off Linux or
+    when the block turns it off (web_frontend.UNIX_SOCKET_FILE)."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    sock = wcfg.get("unix_socket")
+    return str(store_dir / WEB_UNIX_SOCKET) if sock is None else str(sock or "").strip()
+
+
+def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None) -> None:
+    """The `web chat: Tailscale sign-in` row (docs/SECURITY.md, Web chat):
+    PASS when tailscale serve reaches the chat on its Unix socket; WARN
+    while header sign-in runs over loopback TCP, the weaker mode, or is off
+    for this daemon (with the serve command and the root step as the fixes);
+    INFO when this computer has no Tailscale command at a fixed place. The
+    daemon and its serve routes are read as you, as the bot reads them."""
     name = "web chat: Tailscale sign-in"
+    wcfg = wcfg or {}
     try:
         ts = _tailnet_source()
         facts, why = ts.read_facts()
-        level, detail, fix = ts.describe(facts, why)
+        sock = web_unix_socket(wcfg, store_dir) if store_dir is not None else ""
+        line = ""
+        if sock:
+            import urllib.parse
+            try:
+                port = urllib.parse.urlsplit(str(wcfg.get("public_url") or "")).port
+            except ValueError:
+                port = None
+            base = "/" + str(wcfg.get("base_path") if wcfg.get("base_path") is not None
+                             else "/chat").strip().strip("/")
+            line = (f"sudo tailscale serve --bg --https={port or WEB_SERVE_PORT} "
+                    f"--set-path {base} unix:{sock}")
+        tcp = wcfg.get("tailscale_header_tcp", "auto")
+        tcp = ("on" if tcp else "off") if isinstance(tcp, bool) else str(tcp).strip().lower()
+        tcp = {"true": "on", "yes": "on", "1": "on", "false": "off", "no": "off",
+               "0": "off"}.get(tcp, tcp if tcp in ("auto", "on", "off") else "auto")
+        try:
+            resident = _owner_trust().resident_user()
+        except Exception:
+            resident = "ea-bot"
+        level, detail, fix = ts.posture(facts, why, socket_path=sock, tcp_mode=tcp,
+                                        blocked=ts.resident_blocked(resident), serve_line=line)
     except Exception as e:  # a row, never a crash
         warn(name, f"the Tailscale check did not run ({e})")
         return
@@ -1678,7 +1714,7 @@ def check_web(wcfg: dict) -> None:
              f"set web.tailscale_login in {chat_json} to your login (`tailscale whois` shows "
              f"it), or start the bot once: it writes the pairing token there; {restart}")
     if login and header_on and not container:
-        check_web_tailnet_header()
+        check_web_tailnet_header(wcfg, store_dir)
 
     # the store, and what it holds
     facts = _check_web_store(store, store_dir, ot.inside_roots(store, roots), chat_json, restart)

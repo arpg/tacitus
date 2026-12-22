@@ -77,7 +77,25 @@ def _req(srv, method, path, login=OWNER, body=None):
     return r.status, r.read().decode(), r.getheader("Location")
 
 
-def test_server_serves_the_owner_only_and_reveals_after_the_vote(store):
+def _login_alone(handler, login):
+    """owner_signed_in's stand-in: the header's login alone (the shared
+    check itself is tested in tests/test_web_hardening.py)."""
+    return handler.headers.get("Tailscale-User-Login") == login
+
+
+def test_a_login_header_alone_on_a_loopback_connection_is_refused(store):
+    """The real check: this test process's own connection is not
+    tailscaled's, so the owner's login in a header it wrote is refused."""
+    srv = _serve(store)
+    try:
+        assert _req(srv, "GET", srv.base + "/")[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_server_serves_the_owner_only_and_reveals_after_the_vote(store, monkeypatch):
+    monkeypatch.setattr(dr, "owner_signed_in", _login_alone)
     srv = _serve(store)
     try:
         b = srv.base

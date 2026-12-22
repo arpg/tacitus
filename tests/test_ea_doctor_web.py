@@ -405,12 +405,15 @@ def _no_answer_rows(tmp_path, port):
     assert relay["status"] == "WARN" and "install_id is pinned" in relay["detail"]
 
 
-def test_the_tailscale_sign_in_row_names_the_daemons_version_and_the_fix(monkeypatch):
-    """The bot takes the login header only from tailscaled 1.98 or newer
-    (botcore/botcore/chat/tailnet_source.py). The row reads the daemon as
-    the owner: PASS with its version, WARN with the upgrade step for an
-    older one or with the check to make when it cannot be read, INFO on a
-    computer with no Tailscale command. Here the daemon is a stand-in."""
+def test_the_tailscale_sign_in_row_names_the_transport_and_the_fixes(monkeypatch, tmp_path):
+    """The row reads the daemon and its serve routes as the owner
+    (botcore/botcore/chat/tailnet_source.py): PASS once tailscale serve
+    reaches the chat's Unix socket; WARN over loopback TCP, the weaker
+    mode, with the serve command as the fix; WARN with the serve command
+    and the root step when this release does not count over TCP and the
+    assistant can use tailscaled's local API; WARN with the upgrade step
+    below 1.98 and with the check to make when the daemon cannot be read;
+    INFO with no Tailscale command. Here the daemon is a stand-in."""
     import importlib.util
     import ipaddress
     spec = importlib.util.spec_from_file_location("ea_doctor_for_tailnet_row", DOCTOR)
@@ -419,20 +422,39 @@ def test_the_tailscale_sign_in_row_names_the_daemons_version_and_the_fix(monkeyp
     ts = doctor._tailnet_source()
     own = frozenset({ipaddress.ip_address("100.64.0.1")})
     monkeypatch.setattr(doctor, "_tailnet_source", lambda: ts)
-    for answer, status, words in (
-            ((ts.NodeFacts(own, "1.106.6-tabc"), ""), "PASS", "Tailscale 1.106"),
-            ((ts.NodeFacts(own, "1.96.2"), ""), "WARN", "older than 1.98"),
-            ((None, "`tailscale status` failed; is tailscaled running and signed in?"), "WARN",
-             "tailscale status"),
-            ((None, "no Tailscale command at a fixed place on this computer"), "INFO",
-             "pairing token only")):
+    monkeypatch.setattr(sys, "platform", "linux")
+    store_dir = tmp_path / "priv"
+    sock = str(store_dir / doctor.WEB_UNIX_SOCKET)
+    wcfg = {"public_url": URL, "tailscale_login": LOGIN}
+    blocked = {"v": False}
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: blocked["v"])
+
+    def row(answer):
         monkeypatch.setattr(ts, "read_facts", lambda a=answer: a)
         doctor.RESULTS.clear()
-        doctor.check_web_tailnet_header()
-        row = doctor.RESULTS[-1]
-        assert row["name"] == "web chat: Tailscale sign-in", row
-        assert row["status"] == status and words in row["detail"], row
-    monkeypatch.setattr(ts, "read_facts", lambda: (ts.NodeFacts(own, "1.90.0"), ""))
-    doctor.RESULTS.clear()
-    doctor.check_web_tailnet_header()
-    assert "upgrade Tailscale to 1.98" in doctor.RESULTS[-1]["fix"]
+        doctor.check_web_tailnet_header(wcfg, store_dir)
+        got = doctor.RESULTS[-1]
+        assert got["name"] == "web chat: Tailscale sign-in", got
+        return got
+    line = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{sock}"
+    got = row((ts.NodeFacts(own, "1.106.6-tabc", True, frozenset({sock})), ""))
+    assert got["status"] == "PASS" and "Unix socket" in got["detail"]
+    got = row((ts.NodeFacts(own, "1.106.6-tabc", True, frozenset()), ""))
+    assert got["status"] == "WARN" and "pairing token only" in got["detail"]
+    assert line in got["fix"] and ts.LOCAL_API_STEP in got["fix"]
+    blocked["v"] = True
+    got = row((ts.NodeFacts(own, "1.106.6-tabc", True, frozenset()), ""))
+    assert got["status"] == "WARN" and "weaker mode" in got["detail"] and line in got["fix"]
+    blocked["v"] = False
+    got = row((ts.NodeFacts(own, "1.98.2", True, frozenset()), ""))
+    assert got["status"] == "WARN" and "weaker mode" in got["detail"]
+    got = row((ts.NodeFacts(own, "1.96.2"), ""))
+    assert got["status"] == "WARN" and "older than 1.98" in got["detail"]
+    assert "upgrade Tailscale to 1.98" in got["fix"]
+    got = row((None, "`tailscale status` failed; is tailscaled running and signed in?"))
+    assert got["status"] == "WARN" and "tailscale status" in got["detail"]
+    got = row((None, ts.NO_CLI))
+    assert got["status"] == "INFO" and "pairing token only" in got["detail"]
+    assert doctor.web_unix_socket({"unix_socket": ""}, store_dir) == ""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert doctor.web_unix_socket({}, store_dir) == ""

@@ -394,8 +394,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _route(self) -> str | None:
-        login = self.headers.get("Tailscale-User-Login", "")
-        if not login or login != self.server.owner_login:
+        import draft_review
+        if not draft_review.owner_signed_in(self, self.server.owner_login):
             self._send(403, b"forbidden")
             return None
         base, path = self.server.base, self.path.split("?", 1)[0]
