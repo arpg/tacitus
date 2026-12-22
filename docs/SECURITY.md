@@ -1693,6 +1693,15 @@ rules, and where each is enforced:
   then `~/.ea-private/secrets.env`, then the legacy `~/.ea/.env.secrets`
   only if it is a regular file, not a symlink, owned by this user and
   writable by no one else.
+- **A plugin's secrets never pass through an owner process.**
+  `run-plugin.sh` starts a plugin's collector and its Claude run behind
+  `scripts/env-file-exec.py`, run as the resident: the helper reads the
+  plugin's `.env.secrets` as data (the loader, interpreter and identity
+  variables refused), sets the rest in its own environment and runs the
+  command. The sudo command lines name the file only, never a value or a
+  name: an argument list shows to every local account for the run's
+  length, and a Mac has no `hidepid`. `tests/test_no_token_on_argv.py`
+  runs both commands and reads the process list while they run.
 - **Units load owner-private env files only.** After
   `deploy/harden-permissions.sh`, both services' `EnvironmentFile`s are
   in `~/.ea-private`; the script refuses to finish if a unit still loads a

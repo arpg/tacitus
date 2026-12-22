@@ -400,7 +400,11 @@ facts`.
 
 **secrets.** The secret names the plugin reads, listed for consent. The
 values stay in the plugin's `.env.secrets` (agent zone) or the owner's
-private `secrets.env`.
+private `secrets.env`. A scheduled run gives the agent zone's file to the
+plugin's collector and its Claude run as environment variables, set by
+`scripts/env-file-exec.py` as the resident; no value or name goes on a
+command line, and the variables `owner-io.sh env` would never take (the
+loader's, the interpreter's, `PATH`, `HOME`, `EA_*`) are refused.
 
 **owner_hooks** (owner zone only):
 
