@@ -403,3 +403,31 @@ def _no_answer_rows(tmp_path, port):
     (priv / "chat.json").write_text(json.dumps(block))
     relay = _rows(ea, priv)["web chat: relay"]
     assert relay["status"] == "WARN" and "install_id is pinned" in relay["detail"]
+
+
+def test_on_a_mac_the_sign_in_row_says_whether_a_browser_must_pair(monkeypatch):
+    """The bot takes the Tailscale login on a Mac only from a Tailscale
+    daemon that runs as root (botcore/botcore/chat/mac_peer.py); the row
+    names which Tailscale runs and what that means for a new browser."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_mac_note", DOCTOR)
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    mp = doctor._mac_peer()
+    D = mp.Daemon
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert doctor._mac_tailscale_note() == ""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(doctor, "_mac_peer", lambda: mp)
+    for daemons, want in (([D(495, 0, mp.STANDALONE)], "signs in without pairing"),
+                          ([D(381, 0, mp.OPEN_SOURCE)], "signs in without pairing"),
+                          ([D(700, 501, "IPNExtension")],
+                           "the App Store app (as a user): Tailscale does not run as root"),
+                          ([], "pair each browser with the token")):
+        monkeypatch.setattr(mp, "tailscale_daemons", lambda d=daemons: d)
+        assert want in doctor._mac_tailscale_note(), daemons
+
+    def broken():
+        raise OSError("no process list")
+    monkeypatch.setattr(mp, "tailscale_daemons", broken)
+    assert "could not be read" in doctor._mac_tailscale_note()

@@ -1526,6 +1526,37 @@ def _web_private_problem(path: Path, kind: str) -> str | None:
     return None
 
 
+def _mac_peer():
+    """botcore/botcore/chat/mac_peer.py from this checkout, loaded by path
+    (standard library only)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "_doctor_mac_peer", REPO / "botcore" / "botcore" / "chat" / "mac_peer.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _mac_tailscale_note() -> str:
+    """On a Mac, the sign-in row's last words: which Tailscale runs, and
+    whether a browser on the tailnet signs in with it or pairs once. The
+    bot takes the login only from a Tailscale daemon that runs as root
+    (docs/macos-compat.md D)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        mp = _mac_peer()
+        daemons = mp.tailscale_daemons()
+    except Exception as e:  # a note, never a failed row
+        return f"; which Tailscale runs here could not be read ({e})"
+    if not daemons:
+        return "; no Tailscale runs on this Mac: start it, or pair each browser with the token"
+    if mp.root_daemon_uid(daemons) == 0:
+        return f"; {mp.variant(daemons)}: a browser on your tailnet signs in without pairing"
+    return (f"; {mp.variant(daemons)}: Tailscale does not run as root here, so each browser "
+            f"pairs once with the token")
+
+
 def check_web(wcfg: dict) -> None:
     """The web chat's block as the bot serves it (docs/webchat.md, Config
     and Identity and auth): the settings (from the owner-private chat.json,
@@ -1628,7 +1659,8 @@ def check_web(wcfg: dict) -> None:
              f"of {WEB_MIN_TOKEN} or more characters, mode 600, yours; {restart}")
     elif login and header_on:
         ok("web chat: sign-in", f"Tailscale login {login}"
-           + (f"; pairing token at {token}" if os.path.lexists(token) else ""))
+           + (f"; pairing token at {token}" if os.path.lexists(token) else "")
+           + _mac_tailscale_note())
     elif os.path.lexists(token):
         ok("web chat: sign-in", f"pairing token at {token}")
     elif container:

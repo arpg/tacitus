@@ -130,18 +130,26 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    every local process (and a page that rebinds a name to 127.0.0.1)
    reaches it. So the header counts only when the client end of the TCP
    connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, belongs
-   to tailscaled's uid (`peer_uid`, `tailscaled_uid`). Off Linux, and
-   with `"trust_tailscale_header": false`, this path is off. Or:
+   to tailscaled's uid (`peer_uid`, `tailscaled_uid`). On macOS the
+   client socket's uid comes from the kernel's socket list
+   (`net.inet.tcp.pcblist_n`, `mac_peer.peer_uid`) and must be root's
+   while a Tailscale daemon runs as root (the standalone app, or
+   tailscaled started with sudo; `mac_peer.tailscaled_uid`), and the
+   connection must still be up after the lookup
+   (`mac_peer.connection_up`). With the App Store app, on other systems
+   and with `"trust_tailscale_header": false`, this path is off. Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
    `{"token": "..."}` matching `pair_token_file` sets the cookie
    (HttpOnly, SameSite=Strict, Secure when `public_url` is https). A
    token file shorter than 16 characters is refused with a log line.
 
 Anything else: 401 JSON `{"error": "not the owner"}`. When the header
-named the owner's login but the host has no `/proc` (macOS), the body
-adds `"hint"`: the header is trusted on Linux only, pair this browser
-with the token. Static files are served without auth; every `/api/`
-route needs it.
+named the owner's login and the check refused it on a Mac, the body adds
+`"hint"`: the header is trusted there only from Tailscale running as
+root, so with the App Store app pair this browser with the token
+(`MAC_HINT`). On a host that is neither Linux nor macOS the hint says
+the header is trusted on those two only (`HEADER_OFF_HINT`). Static
+files are served without auth; every `/api/` route needs it.
 
 Before auth, every `/api/` request (the origin rule; one app per
 origin, so a deck on another port of the host is another origin):

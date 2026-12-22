@@ -130,12 +130,30 @@ Interactivity:
 Without this, the bot connects but receives zero message events. Symptom: logs
 show "Bolt app is running" but no "RAW message event" lines appear.
 
-### D. Web chat: every browser pairs by token
+### D. Web chat: the Tailscale sign-in needs Tailscale running as root
 
 The web chat takes the `Tailscale-User-Login` header only when the
-connection's client end belongs to tailscaled, and that check reads
-`/proc/net/tcp`. macOS has no `/proc`, so the header is never taken and a
-tailnet device gets `401 {"error": "not the owner", "hint": ...}` until it
-is paired. Pair each browser once with `~/.ea-private/webchat-pair.token`
-(SETUP.md "Web chat", step 4); the `ea_web` cookie keeps it signed in.
-#850 weighs a way to trust the header on a Mac.
+connection's client end belongs to Tailscale's own daemon. Linux reads
+`/proc/net/tcp`; a Mac has no `/proc`, so the bot reads the kernel's TCP
+socket list (`net.inet.tcp.pcblist_n`) for the uid that made the client
+socket (`botcore/botcore/chat/mac_peer.py`). Which Tailscale you run
+decides:
+
+- **The standalone app** (from tailscale.com): its network extension
+  `io.tailscale.ipn.macsys.network-extension` runs as root. A browser on
+  your tailnet signs in without pairing.
+- **Homebrew's `tailscaled`**, started with `sudo brew services start
+  tailscale`: root too, the same. Started without `sudo` it runs as you,
+  as below.
+- **The App Store app**: its extension runs as you. Every process of
+  yours has that uid, so no check can tell the extension's connection
+  from theirs, and the header is not taken. A tailnet device gets `401
+  {"error": "not the owner", "hint": ...}` until it is paired: pair each
+  browser once with `~/.ea-private/webchat-pair.token` (SETUP.md "Web
+  chat", step 4); the `ea_web` cookie keeps it signed in.
+
+The doctor's `web chat: sign-in` row names the Tailscale it finds. The
+`tailscale serve` line is the same for all three. A Unix socket target
+(`tailscale serve unix:<path>`) is no way round this: the standalone
+app's extension runs in Apple's app sandbox, which refuses it a connect
+to a socket outside its own containers.
