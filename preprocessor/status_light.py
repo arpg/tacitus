@@ -1175,7 +1175,7 @@ def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
     socket, or no web chat runs here."""
     if posture is None:
         mod = sys.modules.get("botcore.chat.tailnet_source")
-        posture = mod.current_posture() if mod is not None else None
+        posture = mod.current_posture(owner=ctx.store) if mod is not None else None
     if not posture or posture[0] not in ("warn", "problem"):
         return []
     level, detail, fix = posture

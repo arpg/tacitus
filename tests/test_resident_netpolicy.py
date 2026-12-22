@@ -841,7 +841,7 @@ def test_the_audit_warns_on_an_open_socket_a_failed_probe_or_no_unit(api_ctx):
     assert got[0]["status"] == "WARN" and "was not refused" in got[0]["detail"]
     assert got[0]["fix"] == "sudo bash deploy/enable-resident-netpolicy.sh"
     state["probe"], state["blocked"] = {sock: "EACCES"}, False
-    assert "let the resident connect" in run()[0]["detail"]
+    assert "not provably kept out" in run()[0]["detail"]
     state["blocked"], state["probe"] = True, None
     assert "could not run" in run()[0]["detail"]
     state["probe"], state["unit"] = {sock: "EACCES"}, "disabled"
@@ -858,3 +858,92 @@ def test_the_audit_has_nothing_to_say_off_linux_or_without_a_socket(api_ctx, mon
     monkeypatch.setattr(audit._tailnet_source(), "DAEMON_SOCKETS", ("/nonexistent/x.sock",))
     got = audit.check_tailscaled_api(ctx, system="Linux", probe=lambda p: {}, blocked=True)
     assert got[0]["status"] == "PASS" and "no tailscaled socket" in got[0]["detail"]
+
+
+def test_the_deny_is_on_the_directory_before_the_daemon_starts_and_ends_with_a_restart():
+    """The drop-in runs the script with --dir as ExecStartPre=+ (before the
+    daemon makes its socket); an unchanged drop-in keeps its time, the
+    daemon's proof; the step restarts a daemon that started before the deny,
+    last and without waiting, and says the tailnet drops for a few seconds."""
+    w = SH[SH.index("write_api_deny(){"):SH.index("api_restart_needed(){")]
+    assert "ExecStartPre=+$API_SCRIPT --dir" in w and 'cmp -s' in w
+    assert "for u in $API_DAEMONS" in w and "$UNIT_DIR/$u.d/$API_DROPIN" in w
+    r = SH[SH.index("restart_daemon(){"):SH.index("enable(){")]
+    assert 'systemctl --no-block restart "$u"' in r and "drops for a few seconds" in r
+    enable = SH[SH.index("enable(){"):SH.index("status(){")]
+    assert enable.index("policy probe") < enable.index("restart_daemon")
+    need = SH[SH.index("api_restart_needed(){"):SH.index("deny_local_api(){")]
+    assert "ExecMainStartTimestampMonotonic" in need and "time.monotonic()" in need
+    rb = SH[SH.index("rollback(){"):SH.index("case \"${1:-}\"")]
+    assert 'rm -f "$UNIT_DIR/$u.d/$API_DROPIN"' in rb and 'setfacl -d -x "u:$RESIDENT" "$s"' in rb
+
+
+def _rendered_api_script(tmp_path: Path) -> tuple[Path, list[Path], list[Path]]:
+    """The deny script as write_api_deny writes it, with its directories and
+    sockets under tmp_path (the shell's own expansion of the heredoc)."""
+    text = SH[SH.index('cat > "$API_SCRIPT" <<EOF\n') + len('cat > "$API_SCRIPT" <<EOF\n'):]
+    text = text[:text.index("\nEOF\n")] + "\n"
+    dirs = [tmp_path / "run" / "tailscale", tmp_path / "snap" / "socket"]
+    socks = [dirs[0] / "tailscaled.sock", dirs[1] / "tailscaled.sock"]
+    out = (text.replace("$API_DIRS", " ".join(map(str, dirs)))
+           .replace("$API_SOCKETS", " ".join(map(str, socks)))
+           .replace("$API_UNIT", "ea-tailscaled-api-deny").replace("$RESIDENT", "assistant")
+           .replace("\\$", "$"))
+    script = tmp_path / "deny.sh"
+    script.write_text(out)
+    return script, dirs, socks
+
+
+def test_the_deny_script_sets_the_directory_first_and_changes_nothing_twice(tmp_path):
+    """Run with stand-in setfacl and getfacl: --dir puts the entry and the
+    default entry on each directory (making it when missing); the path
+    unit's run adds the socket's entry once; a run with every entry in place
+    changes nothing, so its own change cannot start it again."""
+    script, dirs, socks = _rendered_api_script(tmp_path)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    state = tmp_path / "acl.json"
+    state.write_text("{}")
+    log = tmp_path / "calls.log"
+    (fake / "setfacl").write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+path, entry = args[-1], args[-2]
+kind = "default:" if "-d" in args else ""
+st = json.load(open({str(state)!r}))
+st.setdefault(path, [])
+st[path].append(kind + "user:" + entry.split(":")[1] + ":---")
+json.dump(st, open({str(state)!r}, "w"))
+open({str(log)!r}, "a").write(" ".join(args) + "\\n")
+""")
+    (fake / "getfacl").write_text(f"""#!{sys.executable}
+import json, sys
+st = json.load(open({str(state)!r}))
+print("\\n".join(st.get(sys.argv[-1], [])))
+""")
+    for f in ("setfacl", "getfacl"):
+        (fake / f).chmod(0o755)
+    env = dict(os.environ, PATH=f"{fake}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+
+    def run(*args):
+        r = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, env=env,
+                           timeout=30)
+        assert r.returncode == 0, r.stderr
+        return log.read_text().splitlines() if log.exists() else []
+    calls = run("--dir")
+    assert all(d.is_dir() for d in dirs)
+    st = json.loads(state.read_text())
+    for d in dirs:
+        assert st[str(d)] == ["user:assistant:---", "default:user:assistant:---"], st
+    for p in socks:                                     # the daemon makes its socket
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.bind(str(p))
+        except OSError:
+            pytest.skip("no Unix socket here")
+        s.close()
+    n = len(calls)
+    calls = run()
+    assert len(calls) == n + 2 and all(str(p) in " ".join(calls[n:]) for p in socks)
+    n = len(calls)
+    assert len(run()) == n                              # nothing changes the second time

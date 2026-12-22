@@ -395,8 +395,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self) -> str | None:
         import draft_review
-        if not draft_review.owner_signed_in(self, self.server.owner_login):
-            self._send(403, b"forbidden")
+        ok, hint = draft_review.owner_signed_in(self, self.server.owner_login)
+        if not ok:
+            self._send(403, draft_review.forbidden_page(hint))
             return None
         base, path = self.server.base, self.path.split("?", 1)[0]
         if path != base and not path.startswith(base + "/"):

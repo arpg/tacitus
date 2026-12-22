@@ -1652,7 +1652,8 @@ Even if a malicious email convinces the LLM to act:
   a local program asks it for, from its own socket, so "tcp 443 stays
   shut" does not hold for a connection tailscaled makes for ea-bot. The
   same root step therefore denies ea-bot tailscaled's local API (an ACL
-  entry on its socket, kept by a path unit; Web chat). What
+  entry on the socket's directory before each daemon start, a path unit
+  as a backstop, one daemon restart; Web chat). What
   keeps the web chat's owner sign-in from ea-bot is the chat's own checks
   (Web chat), not this policy. The
   internet stays open, so this is not an egress control either. The daily
@@ -2201,7 +2202,9 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
    - **The Unix socket** (Linux; the strong way). The chat also listens
      on `webchat-serve.sock` beside its store, in the owner-private
      directory that no other account can open (`web.unix_socket` moves
-     it; `""` turns it off). The kernel names the process that connected
+     it, into a directory that must pass the store's own check: this
+     user's, mode 0700, outside the resident's tree, or no socket is made
+     and TCP serves alone; `""` turns it off). The kernel names the process that connected
      (`SO_PEERCRED`); it must be root and the Tailscale daemon itself (its
      executable where the owner may read it, else the daemon unit's main
      pid in systemd, else on a host without systemd its name). The socket
@@ -2210,9 +2213,11 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
      points tailscale serve at it once (docs/SETUP.md, Web chat, step 2).
    - **Loopback TCP** (the weaker way, and the only way before that
      step). The bot finds the client end of the TCP connection in
-     `/proc/net/tcp` and `/proc/net/tcp6` and requires the uid of the
-     `tailscaled` process (its `/proc/<pid>/status`, else the owner of
-     its control socket; kept, and looked up again on a mismatch), then
+     `/proc/net/tcp` and `/proc/net/tcp6` and requires root's uid, while
+     the Tailscale daemon runs as root (the main pid systemd records for
+     its unit, else a process named `tailscaled` whose uid the kernel
+     gives as 0; a process of another account named like it never counts;
+     kept, and looked up again on a mismatch), then
      checks that its own end of the connection is still connected
      (`connection_up`): a client that resets its connection after its
      request frees the address pair, and a tailscaled socket that took
@@ -2226,19 +2231,28 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
      either a release the chat lists as safe for this (`DIAL_SAFE`, 1.98
      today; a release known to be safe joins it) or proof, read as the
      owner, that the assistant's account cannot use tailscaled's local
-     API at all (an ACL entry or a mode on every daemon socket, or a
-     directory above it, that refuses it: `resident_blocked`). Once
+     API at all (`resident_blocked`): every daemon socket's directory
+     refuses it search, by an ACL entry or the mode; the daemon started
+     after the root step's drop-in put that deny in place before the
+     socket existed, so no connection opened before the deny survives
+     (the unit's start time against the drop-in's, both read as the
+     owner); and the daemon opens no SOCKS5 or HTTP proxy listener of its
+     own. Once
      tailscale serve routes the chat to its Unix socket, the header over
      TCP stops counting (`web.tailscale_header_tcp`: `"auto"`, the
      default; `"on"` keeps it, as the owner's explicit choice; `"off"`
-     never takes it). An install that already ran the header over TCP
-     (its store was there before this code first started) keeps it on
-     the earlier checks for seven days from that start (the store's
-     `tcp_header_grace_from`), so an owner away from the computer with an
-     unpaired phone is not shut out at once; the status light shows it as
-     a problem, a must-read notice names the two steps and the end date,
-     and the doctor row says the date. A new install gets no grace. Off
-     Linux this path is off.
+     never takes it). An install that already ran (its store, made
+     before this code, holds messages) keeps the header over TCP on the
+     earlier checks for seven days from its first start on this code (the
+     store's `tcp_header_grace_from`, written before the TCP listener
+     serves), so an owner away from the computer with an unpaired phone is
+     not shut out at once; the status light shows it as a problem, a
+     must-read notice names the two steps and the end date, and the doctor
+     row says the date. A store this code makes carries the no-grace mark
+     from its creation, whoever opens it first, so a new install gets no
+     grace. The review pages (`draft_review.py`, `voice_eval.py`) take the
+     same check through one function, with the same hint and the same
+     grace. Off Linux this path is off.
 
    Either way the request must come from another device of the tailnet:
    tailscaled is 1.98 or newer; `X-Forwarded-For` holds exactly one
@@ -2269,11 +2283,26 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
    peer check, and then only the release list, the local API proof and
    the source checks stand. The Unix socket removes TCP from the proof.
    The root step (`deploy/enable-resident-netpolicy.sh`) takes
-   tailscaled's local API away from ea-bot, durably: an ACL entry on each
-   daemon socket, applied again by a systemd path unit whenever tailscaled
-   makes a new socket, with a boundary audit line (`tailscaled:`) that a
-   connect made as ea-bot fails. ea-bot's own reads of tailscaled go
-   through the mediated `deck_serve.py read`.
+   tailscaled's local API away from ea-bot, durably: a drop-in for the
+   daemon's unit runs `ExecStartPre=+` to put an ACL entry for ea-bot on
+   the socket's directory, and the same as its default ACL (which the
+   socket inherits), at every start, before the socket exists; a systemd
+   path unit puts the entry on the socket too, as a backstop; the step
+   ends with one restart of a daemon that started before the deny, last
+   and without waiting for it, so no earlier connection survives (the
+   tailnet drops for a few seconds; run over the tailnet, the restart goes
+   on after the step returns). A boundary audit line (`tailscaled:`)
+   checks the proof and that a connect made as ea-bot fails. ea-bot's own
+   reads of tailscaled go through the mediated `deck_serve.py read`.
+
+   One more reason to switch to the Unix socket: while the bot is down
+   (a restart, a deploy), its loopback TCP port is free, and any local
+   account, ea-bot included, could bind it and receive what tailscale
+   serve forwards there, the owner's login and cookies among it. The
+   resident's network policy refuses ea-bot's connects, not its listeners'
+   answers to a loopback client. The bot binds the port at once on start,
+   and a restart leaves the gap as short as before; the Unix socket, in a
+   directory no other account can open, has no such gap.
 2. The `ea_web` cookie equal to the pairing token in `pair_token_file`
    (HttpOnly, SameSite=Strict, Secure on https). A token file shorter
    than 16 characters is refused with a log line. Pairing attempts run

@@ -140,12 +140,14 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    still be up after that lookup (`connection_up`), tailscaled must use a
    TUN device, and its release must be one the chat lists as safe over TCP
    (`DIAL_SAFE`) unless the assistant's account cannot use tailscaled's
-   local API (`resident_blocked`). `tailscale_header_tcp` (`"auto"`,
+   local API (`resident_blocked`: the socket's directory refuses it, the
+   daemon started after the root step's drop-in denied it, and it opens no
+   proxy listener). `tailscale_header_tcp` (`"auto"`,
    `"on"`, `"off"`) says whether the header counts over TCP at all;
    `"auto"` stops taking it once tailscale serve routes the chat to the
-   Unix socket. An install whose store was there before this code first
-   started keeps the header over TCP on the earlier checks for seven days
-   from that start (`TCP_GRACE_S`, the meta key `tcp_header_grace_from`),
+   Unix socket. An install whose store, made before this code, holds
+   messages keeps the header over TCP on the earlier checks for seven days
+   from its first start on this code (`TCP_GRACE_S`, the meta key `tcp_header_grace_from`),
    with a red status light condition and a must-read notice
    (`signin-grace`) that name the two steps and the end date; a new
    install gets none. Then the request must come from another device of the
@@ -158,7 +160,13 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    `"trust_tailscale_header": false`, this path is off. A request on the
    Unix socket may arrive without the base path (tailscale serve's
    `--set-path` can take it off before a `unix:` target); the chat puts it
-   back. Or:
+   back. tailscale serve's proxy sets `X-Forwarded-For` for every target;
+   a request without it is refused there too (the cookie still works), so
+   a serve release that left it out would refuse every header, never take
+   one. The switch is read from `tailscale serve status --json`, a
+   handler's `Proxy` naming `unix:<path>`; a config the chat cannot read
+   that way leaves "auto" on TCP, with its rules and the light's warning.
+   Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
    `{"token": "..."}` matching `pair_token_file` sets the cookie
    (HttpOnly, SameSite=Strict, Secure when `public_url` is https). A

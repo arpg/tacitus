@@ -29,9 +29,10 @@
     {
       "file": "botcore/botcore/chat/web_frontend.py",
       "rule": "py-sqlite",
-      "reason": "Opens the path chat.load_frontend names: <private_dir>/webchat.sqlite in an owner process (or its own chat.json's store_path), <ea_dir>/state/ only outside one.",
+      "reason": "Opens the owner's web store (chat.load_frontend's path: <private_dir>/webchat.sqlite in an owner process); grace_until_of only reads its meta, read-only (mode=ro).",
       "lines": [
-        "self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10)"
+        "self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10)",
+        "conn = sqlite3.connect(f\"file:{urllib.parse.quote(str(path))}?mode=ro\", uri=True, timeout=5)"
       ]
     },
     {

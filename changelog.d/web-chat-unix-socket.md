@@ -16,9 +16,12 @@
   days after the update, with a red light and a notice that names the
   two steps and the day it stops; a new install starts without it.
 - **The root step for the assistant's network limit now also keeps the
-  assistant's account out of Tailscale's local controls**, and keeps it
-  that way when Tailscale restarts; the daily safety check tests it. The
-  assistant's deck builds read Tailscale through the owner side instead.
+  assistant's account out of Tailscale's local controls**, from before
+  Tailscale starts each time, and restarts Tailscale once so nothing from
+  before stays open (your tailnet drops for a few seconds then); the
+  daily safety check tests it. The assistant's deck builds read Tailscale
+  through the owner side instead.
 - **The drafting and voice review pages check your Tailscale sign-in as
   the web chat does**, so the page's address alone no longer lets a
-  program on the computer in.
+  program on the computer in; a refused page says why, and the same
+  seven days apply.

@@ -18,7 +18,9 @@ tailscale serve reaches the chat one of two ways.
   node's own address on to loopback with the client's bytes), and either
   a daemon release this module knows to be safe for it (DIAL_SAFE) or
   proof that the assistant's account cannot use tailscaled's local API at
-  all (resident_blocked: the socket's ACL and mode, read as the owner).
+  all (resident_blocked: the socket directory's ACL or mode, a daemon
+  started after the root step's drop-in denied it, and no proxy listener
+  of the daemon's own; read as the owner).
 
 Either way the request must come from another device of the tailnet:
 
@@ -81,6 +83,16 @@ CLI_PATHS = ("/usr/bin/tailscale", "/usr/sbin/tailscale", "/usr/local/bin/tailsc
 DAEMON_SOCKETS = ("/run/tailscale/tailscaled.sock", "/var/run/tailscale/tailscaled.sock",
                   "/var/snap/tailscale/common/socket/tailscaled.sock")
 DAEMON_UNITS = ("tailscaled.service", "snap.tailscale.tailscaled.service")
+# The drop-in the root step gives the daemon's unit: before the daemon
+# starts it denies the assistant's account the socket's directory
+# (deploy/enable-resident-netpolicy.sh).
+DROPIN_DIR = "/etc/systemd/system"
+DENY_DROPIN = "ea-api-deny.conf"
+# Daemon flags that open a local listener of their own (a SOCKS5 or HTTP
+# proxy any local program may use), which no socket ACL covers.
+PROXY_FLAGS = ("--socks5-server", "--outbound-http-proxy-listen")
+# The owner a drop-in must have (root).
+_ROOT_UID = 0
 SYSTEMCTL = ("/usr/bin/systemctl", "/bin/systemctl")
 TTL_S = 60.0
 RETRY_S = 30.0
@@ -210,8 +222,10 @@ def parse_serve_unix(text: str) -> frozenset | None:
     for web in (cfg.get("Web") or {}).values():
         for handler in ((web or {}).get("Handlers") or {}).values():
             proxy = (handler or {}).get("Proxy") if isinstance(handler, dict) else None
-            if isinstance(proxy, str) and proxy.startswith("unix:") and len(proxy) > 5:
-                out.add(os.path.normpath(proxy[5:]))
+            if isinstance(proxy, str) and "unix:" in proxy:
+                path = proxy.split("unix:", 1)[1].split("?", 1)[0]
+                if path.startswith("/"):
+                    out.add(os.path.normpath(path))
     return frozenset(out)
 
 
@@ -544,34 +558,75 @@ def grants(st: os.stat_result, acl: list | None, uid: int, gids: set, bit: int) 
     return bool(entries.get((_ACL_OTHER, None), 0) & bit)
 
 
-def _reaches(path: str, uid: int, gids: set) -> bool:
-    """Whether `uid` can connect to the socket at `path`: search on every
-    directory above it and write on the socket. True when anything on the
-    way cannot be read (nothing is proven)."""
-    real = os.path.realpath(path)
-    parts = [real]
-    d = os.path.dirname(real)
-    while True:
-        parts.append(d)
-        if d in ("/", ""):
-            break
-        d = os.path.dirname(d)
-    for i, p in enumerate(parts):
-        try:
-            st = os.stat(p)
-            acl = _acl(p)
-        except (OSError, ValueError):
-            return True
-        if not grants(st, acl, uid, gids, 2 if i == 0 else 1):
-            return False
-    return True
+def unit_show(unit: str, props: tuple[str, ...],
+              run: Callable[..., Any] = subprocess.run) -> dict | None:
+    """The properties systemd gives for `unit`, read as this user; None on a
+    host without systemctl or when it does not answer."""
+    tool = _first_trusted(SYSTEMCTL)
+    if tool is None:
+        return None
+    try:
+        r = run([tool, "show", unit, "--property=" + ",".join(props)], capture_output=True,
+                text=True, timeout=RUN_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
 
 
-def resident_blocked(user: str, paths=DAEMON_SOCKETS) -> bool | None:
-    """True when the account `user` provably cannot connect to any of
-    tailscaled's local API sockets here (an ACL entry or a mode that
-    refuses it, on the socket or a directory above it), read as this user;
-    False when one lets it; None with no such account or no socket."""
+def daemon_unit(show: Callable[..., dict | None] | None = None) -> tuple[str, dict] | None:
+    """(unit, its properties) for the daemon unit that runs now; None when
+    none does or systemd cannot say."""
+    for unit in DAEMON_UNITS:
+        info = (show or unit_show)(unit, ("MainPID", "ExecMainStartTimestampMonotonic",
+                                          "DropInPaths"))
+        if info and str(info.get("MainPID", "0")).isdigit() and int(info["MainPID"]) > 0:
+            return unit, info
+    return None
+
+
+def deny_started(unit: str, info: dict, *, clock_offset: float | None = None) -> bool:
+    """True when the daemon unit started after the root step's drop-in was
+    in place: the drop-in is root's alone, holds the ExecStartPre line,
+    systemd loaded it, and the main process started after its last change
+    (its mtime, on the monotonic clock systemd's start time is on).
+    `clock_offset` stands in for time.time() - time.monotonic()."""
+    path = os.path.join(DROPIN_DIR, f"{unit}.d", DENY_DROPIN)
+    try:
+        st = os.lstat(path)
+        text = open(path, encoding="utf-8", errors="replace").read()
+        started = int(info.get("ExecMainStartTimestampMonotonic", "0")) / 1e6
+    except (OSError, ValueError):
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != _ROOT_UID or st.st_mode & 0o022:
+        return False
+    if "ExecStartPre=+" not in text or path not in str(info.get("DropInPaths", "")).split():
+        return False
+    offset = time.time() - time.monotonic() if clock_offset is None else clock_offset
+    return started > 0 and started > st.st_mtime - offset
+
+
+def daemon_proxies(pid: int) -> bool | None:
+    """True when the daemon runs with a local proxy listener of its own
+    (PROXY_FLAGS); None when its command line cannot be read."""
+    try:
+        args = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+    except OSError:
+        return None
+    return any(a.decode("utf-8", "replace").startswith(PROXY_FLAGS) for a in args)
+
+
+def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = None,
+                     proxies: Callable[[int], bool | None] | None = None) -> bool | None:
+    """True only when the account `user` provably cannot use tailscaled's
+    local API, read as this user: every daemon socket's directory refuses
+    it search (an ACL entry or the mode), the daemon started after the root
+    step's drop-in put that deny in place before the socket existed (so no
+    connection from before it survives), and the daemon opens no proxy
+    listener of its own. False when anything of that does not hold or
+    cannot be read; None with no such account or no socket. `unit` and
+    `proxies` stand in for daemon_unit() and daemon_proxies()."""
     if not user:
         return None
     try:
@@ -588,9 +643,18 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS) -> bool | None:
         if not stat.S_ISSOCK(st.st_mode):
             continue
         found = True
-        if _reaches(p, pw.pw_uid, gids):
+        d = os.path.dirname(os.path.realpath(p))
+        try:
+            if grants(os.stat(d), _acl(d), pw.pw_uid, gids, 1):
+                return False
+        except (OSError, ValueError):
             return False
-    return True if found else None
+    if not found:
+        return None
+    got = daemon_unit() if unit is None else unit
+    if not got or not deny_started(got[0], got[1]):
+        return False
+    return (proxies or daemon_proxies)(int(got[1]["MainPID"])) is False
 
 
 # ── the sign-in's standing, for the doctor and the status light ───────
@@ -649,18 +713,24 @@ def posture(facts: NodeFacts | None, why: str = "", *, socket_path: str = "",
     return ("warn", f"{v}: {TCP_WEAK} ({basis}); {tail}", switch if socket_path else "")
 
 
-_POSTURE: list[Callable[[], tuple[str, str, str]]] = []
+_POSTURE: list[tuple[Callable[[], tuple[str, str, str]], Any]] = []
 
 
-def publish_posture(fn: Callable[[], tuple[str, str, str]] | None) -> None:
-    """The running web chat's own posture(), for the status light; None
-    withdraws it."""
-    _POSTURE[:] = [fn] if fn is not None else []
+def publish_posture(fn: Callable[[], tuple[str, str, str]] | None, owner: Any = None) -> None:
+    """The running web chat's own posture(), for the status light, with the
+    store it serves (`owner`); None withdraws it."""
+    _POSTURE[:] = [(fn, owner)] if fn is not None else []
 
 
-def current_posture() -> tuple[str, str, str] | None:
-    """The running web chat's posture; None when no web chat runs here."""
-    return _POSTURE[0]() if _POSTURE else None
+def current_posture(owner: Any = None) -> tuple[str, str, str] | None:
+    """The running web chat's posture; None when no web chat runs here, or
+    when `owner` is given and is not the store that chat serves."""
+    if not _POSTURE:
+        return None
+    fn, mine = _POSTURE[0]
+    if owner is not None and mine is not owner:
+        return None
+    return fn()
 
 
 def describe(facts: NodeFacts | None, why: str = "") -> tuple[str, str, str]:

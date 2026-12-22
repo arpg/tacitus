@@ -970,11 +970,27 @@ def peer_uid(peer: tuple, local: tuple) -> int | None:
     return uids.pop() if len(uids) == 1 else None
 
 
+def _proc_euid(pid: int | str) -> int | None:
+    """The effective uid the kernel gives for a process; None when its
+    /proc entry cannot be read."""
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("Uid:"):
+                return int(line.split()[2])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def _lookup_tailscaled_uid() -> int | None:
-    """tailscaled's uid: the effective uid of the `tailscaled` processes in
-    /proc, else the owner of its control socket. When the processes run as
-    several users, the socket's owner decides among them."""
-    procs: set[int] = set()
+    """0 while the Tailscale daemon runs as root: the main pid systemd
+    records for its unit (tailnet_source.daemon_main_pids), else, with no
+    such unit, a process named tailscaled whose effective uid the kernel
+    gives as 0. None otherwise: a process of another account named like the
+    daemon never counts."""
+    pids = tailnet_source.daemon_main_pids(refresh=True)
+    if pids:
+        return 0 if any(_proc_euid(p) == 0 for p in pids) else None
     try:
         entries = [e for e in os.listdir("/proc") if e.isdigit()]
     except OSError:
@@ -983,25 +999,10 @@ def _lookup_tailscaled_uid() -> int | None:
         try:
             if Path(f"/proc/{pid}/comm").read_text().strip() != "tailscaled":
                 continue
-            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-                if line.startswith("Uid:"):
-                    procs.add(int(line.split()[2]))
-                    break
-        except (OSError, ValueError, IndexError):
-            continue
-    sock = None
-    for path in TAILSCALED_SOCKETS:
-        try:
-            st = os.lstat(path)
         except OSError:
             continue
-        if stat.S_ISSOCK(st.st_mode):
-            sock = st.st_uid
-            break
-    if len(procs) == 1:
-        return procs.pop()
-    if sock is not None and (not procs or sock in procs):
-        return sock
+        if _proc_euid(pid) == 0:
+            return 0
     return None
 
 
@@ -1046,15 +1047,40 @@ def peer_is_tailscaled(peer: tuple, local: tuple) -> bool:
     return uid == tailscaled_uid(refresh=True)
 
 
-def default_header_refusal(resident_user: str = "") -> Callable[..., str]:
+# What a review page says to do when the header does not count.
+REVIEW_PAIR = "open the page from another device of your tailnet once one of the two steps is done"
+
+
+def default_header_refusal(resident_user: str = "", grace_until: float | None = None,
+                           pair: str = REVIEW_PAIR) -> Callable[..., str]:
     """tailnet_source.refusal for a server behind tailscale serve that has
     no settings of its own (loopback TCP only): the daemon read now, and
-    whether `resident_user` can use tailscaled's local API."""
+    whether `resident_user` can use tailscaled's local API; while the web
+    chat's TCP grace runs (`grace_until`), as during the chat's."""
     def judge(forwarded: list[str], transport: str = "tcp") -> str:
         facts = tailnet_source.node_facts()
-        blocked = transport == "tcp" and bool(tailnet_source.resident_blocked(resident_user))
-        return tailnet_source.refusal(forwarded, facts, transport=transport, blocked=blocked)
+        grace = grace_until is not None and time.time() < grace_until
+        blocked = transport == "tcp" and (grace or bool(tailnet_source.resident_blocked(resident_user)))
+        return tailnet_source.refusal(forwarded, facts, transport=transport, blocked=blocked,
+                                      pair=pair)
     return judge
+
+
+def grace_until_of(store_path: str | Path) -> float | None:
+    """When the web chat's TCP grace ends, from its store's meta (read-only;
+    it takes no write lock); None for none or no store."""
+    path = Path(store_path)
+    if not path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(str(path))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key=?", (TCP_GRACE_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return float(row[0]) + TCP_GRACE_S if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
 
 
 def login_refusal(conn: Any, client_address: Any, headers: Any, login: str, *,
@@ -1101,13 +1127,22 @@ def login_refusal(conn: Any, client_address: Any, headers: Any, login: str, *,
     return False, ("" if any(p.exists() for p in PROC_NET) else HEADER_OFF_HINT)
 
 
-def serve_login_ok(handler: Any, login: str, *, resident_user: str = "") -> bool:
+def serve_login_refusal(handler: Any, login: str, *, resident_user: str = "",
+                        grace_until: float | None = None) -> tuple[bool, str]:
     """login_refusal's verdict for a request handler of another server
-    behind tailscale serve (draft_review.py, voice_eval.py): True only
-    when the header counts as it would for the web chat over TCP."""
+    behind tailscale serve (draft_review.py, voice_eval.py): (True, "")
+    only when the header counts as it would for the web chat over TCP,
+    with the chat's grace; else (False, the hint, "" for none)."""
     verdict = login_refusal(handler.connection, handler.client_address, handler.headers, login,
-                            header_refusal=default_header_refusal(resident_user))
-    return bool(verdict and verdict[0])
+                            header_refusal=default_header_refusal(resident_user, grace_until))
+    return verdict if verdict is not None else (False, "")
+
+
+def serve_login_ok(handler: Any, login: str, *, resident_user: str = "",
+                   grace_until: float | None = None) -> bool:
+    """serve_login_refusal's yes or no."""
+    return serve_login_refusal(handler, login, resident_user=resident_user,
+                               grace_until=grace_until)[0]
 
 
 # the owner checks on the store and the pairing token
@@ -1281,6 +1316,12 @@ class WebStore:
             os.chmod(self.path, 0o600)
         with self._lock:
             self._conn.executescript(SCHEMA)
+            if fresh:
+                # A store made by this code is a new install's: no TCP grace
+                # (WebFrontend._mark_tcp_grace), whoever opened it first.
+                with self._conn:
+                    self._conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)",
+                                       (TCP_GRACE_KEY, "none"))
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(messages)")}
             if "history" not in cols:
                 # A store from before the history copy: its rows are live ones.
@@ -1448,6 +1489,10 @@ class WebStore:
         return out
 
     # reads
+
+    def any_message(self) -> bool:
+        """True when the store holds a message: an install that has run."""
+        return self._one("SELECT 1 AS x FROM messages LIMIT 1") is not None
 
     def _one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
         with self._lock:
@@ -3566,10 +3611,6 @@ class WebFrontend(ChatFrontend):
         # on more daemon releases once this account provably cannot use
         # tailscaled's local API (tailnet_source.resident_blocked).
         self.resident_user = str(resident_user or "")
-        # Whether the store was there before this process: an install that
-        # already ran gets the TCP grace on its first start on this code; a
-        # new one does not.
-        self._store_preexisted = Path(store_path).exists()
         self._blocked_seen: tuple[float, bool] = (0.0, False)
         self._unix_server: _UnixServer | None = None
         self._unix_thread: threading.Thread | None = None
@@ -4104,6 +4145,9 @@ class WebFrontend(ChatFrontend):
                 self._ensure_own_channels()
             self._mute_defaults()
             self.store.color_rooms()
+            # Before the first request: a phone of an install in its grace
+            # must not meet a 401 while the mark is not written yet.
+            self._mark_tcp_grace()
             cls = _Server6 if ":" in self.bind else _Server
             srv = cls((self.bind, self.port), _Handler, max_per_peer=self.peer_connections)
             srv.frontend = self
@@ -4122,9 +4166,8 @@ class WebFrontend(ChatFrontend):
                 self.push.start()
             log.info("web chat serving on %s:%d%s/", self.bind, self.port, self.base_path)
             self._start_unix()
-            self._mark_tcp_grace()
             if self.tailscale_login and self.trust_tailscale_header:
-                tailnet_source.publish_posture(self.signin_posture)
+                tailnet_source.publish_posture(self.signin_posture, owner=self.store)
                 threading.Thread(target=self._grace_notice, name="webchat-grace",
                                  daemon=True).start()
             log.info("web chat search reads %s", "the FTS5 index" if self.store.search_mode == "fts5"
@@ -4543,8 +4586,10 @@ class WebFrontend(ChatFrontend):
             usrv, self._unix_server = self._unix_server, None
             tail, self._tail = self._tail, None
             relay, self.relay = self.relay, None
-        if usrv is not None:
+        if tailnet_source._POSTURE and self._store is not None \
+                and tailnet_source._POSTURE[0][1] is self._store:
             tailnet_source.publish_posture(None)
+        if usrv is not None:
             usrv.shutdown()
             usrv.server_close()
             self._remove_own_socket()
@@ -4590,6 +4635,13 @@ class WebFrontend(ChatFrontend):
         logged and the TCP listener serves alone."""
         if not self.unix_path:
             return
+        parent = Path(self.unix_path).parent
+        root = _inside(parent, self.untrusted_roots)
+        why = (f"{parent} is inside {root}, which another user controls" if root is not None
+               else private_problem(parent, "dir"))
+        if why:
+            log.warning("web chat: no Unix socket for tailscale serve at %s: %s", self.unix_path, why)
+            return
         try:
             if self._own_socket():
                 os.unlink(self.unix_path)
@@ -4619,12 +4671,15 @@ class WebFrontend(ChatFrontend):
 
     def _mark_tcp_grace(self) -> None:
         """On the first start on this code, record when the TCP grace began:
-        now for an install whose store was already there and that takes the
-        header, "none" for any other (a new install gets no grace)."""
+        now for an install that has run (its store, made before this code,
+        holds messages) and takes the header; "none" for any other. A store
+        this code made carries "none" from its creation (WebStore), so a
+        command-line sender or a refused start that made it first leaves no
+        grace."""
         try:
             if self.store._meta_get(TCP_GRACE_KEY) is None:
-                old = self._store_preexisted and bool(self.tailscale_login) \
-                    and self.trust_tailscale_header
+                old = bool(self.tailscale_login) and self.trust_tailscale_header \
+                    and self.store.any_message()
                 self.store._meta_set(TCP_GRACE_KEY, str(time.time()) if old else "none")
         except Exception as e:  # the grace is a convenience; never stop the start for it
             log.warning("web chat: the TCP grace was not recorded: %s", e)

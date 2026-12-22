@@ -27,10 +27,16 @@
 #
 # tailscaled's local API is a Unix socket every local user may use, and the
 # policy above never sees a connection tailscaled makes for a caller. So the
-# same step denies the resident that socket: an ACL entry (setfacl -m
-# u:ea-bot:-), applied now and again by the path unit ea-tailscaled-api-deny
-# whenever tailscaled makes a new socket (each start does). The resident's
-# own reads of tailscaled go through the mediated deck_serve.py read.
+# same step denies the resident that socket's directory before the daemon
+# makes the socket: a drop-in for the daemon's unit (ea-api-deny.conf) runs
+# ExecStartPre=+ to put an ACL entry (setfacl -m u:ea-bot:-, and the same as
+# the directory's default ACL, which the socket inherits) on the directory
+# at every start. The path unit ea-tailscaled-api-deny puts the entry on
+# the socket too, as a backstop. The step ends with one restart of the
+# daemon, so no connection from before the deny survives; the tailnet drops
+# for a few seconds then (run over the tailnet, the restart goes on after
+# the step returns). The resident's own reads of tailscaled go through the
+# mediated deck_serve.py read.
 #
 # Persistent: the rules file /etc/ea/resident-netpolicy.nft and the oneshot
 # unit ea-resident-netpolicy.service, which loads it before network-pre.target
@@ -79,6 +85,10 @@ PY=/usr/bin/python3
 API_UNIT=ea-tailscaled-api-deny
 API_SCRIPT=/usr/local/libexec/ea-tailscaled-api-deny.sh
 API_SOCKETS="/run/tailscale/tailscaled.sock /var/snap/tailscale/common/socket/tailscaled.sock"
+API_DIRS="/run/tailscale /var/snap/tailscale/common/socket"
+API_DAEMONS="tailscaled.service snap.tailscale.tailscaled.service"
+API_DROPIN=ea-api-deny.conf
+UNIT_DIR=/etc/systemd/system
 TMP=""
 trap '[ -z "$TMP" ] || rm -f -- "$TMP"' EXIT
 
@@ -135,9 +145,27 @@ write_api_deny(){
     cat > "$API_SCRIPT" <<EOF
 #!/bin/sh
 # Written by deploy/enable-resident-netpolicy.sh: deny $RESIDENT tailscaled's
-# local API. tailscaled makes a new socket each time it starts, so the path
-# unit $API_UNIT.path runs this again; it changes nothing when the entry is
-# already there (so its own change does not start it again and again).
+# local API. With --dir (the daemon unit's ExecStartPre=+, before the daemon
+# makes its socket): an ACL entry on the socket's directory, and the same as
+# its default ACL, so the socket made in it inherits it. Without (the path
+# unit $API_UNIT.path, when a socket appears): the same entries where they
+# are missing; it changes nothing when they are there, so its own change
+# does not start it again and again.
+if [ "\${1:-}" = --dir ]; then
+    for d in $API_DIRS; do
+        case "\$d" in /var/snap/*) [ -d /var/snap/tailscale ] || continue ;; esac
+        mkdir -p "\$d"
+        setfacl -m "u:$RESIDENT:-" "\$d"
+        setfacl -d -m "u:$RESIDENT:-" "\$d"
+    done
+    exit 0
+fi
+for d in $API_DIRS; do
+    [ -d "\$d" ] || continue
+    getfacl -cp "\$d" 2>/dev/null | grep -qx "user:$RESIDENT:---" || setfacl -m "u:$RESIDENT:-" "\$d"
+    getfacl -cp "\$d" 2>/dev/null | grep -qx "default:user:$RESIDENT:---" \
+        || setfacl -d -m "u:$RESIDENT:-" "\$d"
+done
 for s in $API_SOCKETS; do
     [ -S "\$s" ] || continue
     getfacl -cp "\$s" 2>/dev/null | grep -qx "user:$RESIDENT:---" && continue
@@ -147,9 +175,25 @@ exit 0
 EOF
     chown root:root "$API_SCRIPT"
     chmod 755 "$API_SCRIPT"
-    cat > "/etc/systemd/system/$API_UNIT.service" <<EOF
+    local u
+    for u in $API_DAEMONS; do
+        install -d -o root -g root -m 755 "$UNIT_DIR/$u.d"
+        cat > "$UNIT_DIR/$u.d/$API_DROPIN.tmp" <<EOF
+# Written by deploy/enable-resident-netpolicy.sh: before tailscaled makes its
+# socket, deny $RESIDENT the socket's directory (tailscaled's local API).
+[Service]
+ExecStartPre=+$API_SCRIPT --dir
+EOF
+        chmod 644 "$UNIT_DIR/$u.d/$API_DROPIN.tmp"
+        if cmp -s "$UNIT_DIR/$u.d/$API_DROPIN.tmp" "$UNIT_DIR/$u.d/$API_DROPIN"; then
+            rm -f "$UNIT_DIR/$u.d/$API_DROPIN.tmp"   # unchanged: its time stays the daemon's proof
+        else
+            mv -f "$UNIT_DIR/$u.d/$API_DROPIN.tmp" "$UNIT_DIR/$u.d/$API_DROPIN"
+        fi
+    done
+    cat > "$UNIT_DIR/$API_UNIT.service" <<EOF
 [Unit]
-Description=Deny $RESIDENT tailscaled's local API (an ACL entry on its socket)
+Description=Deny $RESIDENT tailscaled's local API (ACL entries on its socket and directory)
 After=tailscaled.service snap.tailscale.tailscaled.service
 
 [Service]
@@ -159,7 +203,7 @@ ExecStart=$API_SCRIPT
 [Install]
 WantedBy=multi-user.target
 EOF
-    cat > "/etc/systemd/system/$API_UNIT.path" <<EOF
+    cat > "$UNIT_DIR/$API_UNIT.path" <<EOF
 [Unit]
 Description=Deny $RESIDENT tailscaled's local API again when tailscaled makes a new socket
 
@@ -171,10 +215,23 @@ Unit=$API_UNIT.service
 [Install]
 WantedBy=paths.target
 EOF
-    chmod 644 "/etc/systemd/system/$API_UNIT.service" "/etc/systemd/system/$API_UNIT.path"
+    chmod 644 "$UNIT_DIR/$API_UNIT.service" "$UNIT_DIR/$API_UNIT.path"
+}
+
+# 0 when the daemon unit $1 runs and started before its drop-in $2 last
+# changed: a connection from before the deny may still be open.
+api_restart_needed(){
+    local started
+    systemctl is-active --quiet "$1" || return 1
+    started="$(systemctl show -p ExecMainStartTimestampMonotonic --value "$1" 2>/dev/null || true)"
+    "$PY" -I -c 'import os, sys, time
+s = int(sys.argv[1] or 0) / 1e6
+m = os.stat(sys.argv[2]).st_mtime - (time.time() - time.monotonic())
+sys.exit(0 if s <= m else 1)' "${started:-0}" "$2"
 }
 
 deny_local_api(){
+    API_RESTART=""
     if ! command -v setfacl >/dev/null || ! command -v getfacl >/dev/null; then
         say "WARNING: setfacl is missing (apt install acl), so tailscaled's local API stays open" \
             "to $RESIDENT; install it and run this again" >&2
@@ -185,12 +242,35 @@ deny_local_api(){
     systemctl enable "$API_UNIT.service" >/dev/null
     systemctl enable --now "$API_UNIT.path" >/dev/null
     systemctl start "$API_UNIT.service"
-    local s
+    local s d u
+    for d in $API_DIRS; do
+        [ -d "$d" ] || continue
+        getfacl -cp "$d" 2>/dev/null | grep -qx "user:$RESIDENT:---" \
+            || die "the ACL entry for $RESIDENT is not on $d"
+        say "  $d: $RESIDENT denied"
+    done
     for s in $API_SOCKETS; do
         [ -S "$s" ] || continue
         getfacl -cp "$s" 2>/dev/null | grep -qx "user:$RESIDENT:---" \
             || die "the ACL entry for $RESIDENT is not on $s"
         say "  $s: $RESIDENT denied"
+    done
+    for u in $API_DAEMONS; do
+        if api_restart_needed "$u" "$UNIT_DIR/$u.d/$API_DROPIN"; then
+            API_RESTART="${API_RESTART:+$API_RESTART }$u"
+        fi
+    done
+}
+
+# The one daemon restart the deny needs, last of all and without waiting
+# for it: run over the tailnet, the step must not hang on the tailnet it
+# drops for a few seconds.
+restart_daemon(){
+    local u
+    for u in $API_RESTART; do
+        say "restarting $u now so no connection from before the deny stays open: the tailnet" \
+            "drops for a few seconds (an SSH session over it may pause; the restart goes on)"
+        systemctl --no-block restart "$u" || say "WARNING: could not restart $u; restart it by hand" >&2
     done
 }
 
@@ -233,9 +313,11 @@ enable(){
         say "done. $RESIDENT reaches the internet and its allowlist; this host and local networks refuse it."
         say "the daily boundary audit (scripts/boundary-audit.py) checks it from now on."
         say "status: sudo bash $0 --status    rollback: sudo bash $0 --rollback"
+        restart_daemon
     else
         say "WARNING: a probe failed (above). The table is loaded. If the EA's own needs are refused," >&2
         say "  roll back with: sudo bash $0 --rollback" >&2
+        restart_daemon
         exit 1
     fi
 }
@@ -264,9 +346,17 @@ status(){
     echo "== tailscaled's local API =="
     echo "  $API_UNIT.path: $(systemctl is-enabled "$API_UNIT.path" 2>/dev/null || true)," \
          "$(systemctl is-active "$API_UNIT.path" 2>/dev/null || true)"
-    local s
-    for s in $API_SOCKETS; do
-        [ -S "$s" ] || continue
+    local s u
+    for u in $API_DAEMONS; do
+        [ -f "$UNIT_DIR/$u.d/$API_DROPIN" ] || continue
+        if api_restart_needed "$u" "$UNIT_DIR/$u.d/$API_DROPIN"; then
+            echo "  $u: started before the deny; run this script again (it restarts the daemon)"
+        else
+            echo "  $u: the drop-in denies $RESIDENT before each start"
+        fi
+    done
+    for s in $API_DIRS $API_SOCKETS; do
+        [ -e "$s" ] || continue
         if getfacl -cp "$s" 2>/dev/null | grep -qx "user:$RESIDENT:---"; then
             echo "  $s: $RESIDENT denied"
         else
@@ -287,10 +377,15 @@ rollback(){
     rm -f "$UNIT" "$RULES"
     rmdir "$RULES_DIR" 2>/dev/null || true
     systemctl disable --now "$API_UNIT.path" "$API_UNIT.service" >/dev/null 2>&1 || true
-    rm -f "/etc/systemd/system/$API_UNIT.path" "/etc/systemd/system/$API_UNIT.service" "$API_SCRIPT"
-    local s
-    for s in $API_SOCKETS; do
-        [ -S "$s" ] && command -v setfacl >/dev/null && setfacl -x "u:$RESIDENT" "$s" 2>/dev/null || true
+    rm -f "$UNIT_DIR/$API_UNIT.path" "$UNIT_DIR/$API_UNIT.service" "$API_SCRIPT"
+    local s u
+    for u in $API_DAEMONS; do
+        rm -f "$UNIT_DIR/$u.d/$API_DROPIN"
+        rmdir "$UNIT_DIR/$u.d" 2>/dev/null || true
+    done
+    for s in $API_SOCKETS $API_DIRS; do
+        [ -e "$s" ] && command -v setfacl >/dev/null && setfacl -x "u:$RESIDENT" "$s" 2>/dev/null || true
+        [ -d "$s" ] && command -v setfacl >/dev/null && setfacl -d -x "u:$RESIDENT" "$s" 2>/dev/null || true
     done
     systemctl daemon-reload
     if command -v nft >/dev/null && nft list table inet ea_resident >/dev/null 2>&1; then

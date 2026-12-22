@@ -459,9 +459,12 @@ def _grace_install(tmp_path, monkeypatch, *, old: bool):
     monkeypatch.setattr(ts, "RETRY_S", 0.0)
     monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: False)
     if old:
+        # A store from before this code: messages, and no grace mark.
         first = make(tmp_path, unix_socket="")
         first.start()
         first.stop()
+        first.store.add_message("main", mid=None, thread_key=None, author=wf.OWNER,
+                                kind="message", text="an earlier message")
         first.store._conn.execute("DELETE FROM meta WHERE key=?", (wf.TCP_GRACE_KEY,))
         first.store._conn.commit()
     f = make(tmp_path, unix_socket="")
@@ -516,6 +519,98 @@ def test_a_new_install_gets_no_grace(tmp_path, monkeypatch):
                     if n["kind"] == wf.TCP_GRACE_NOTICE]
     finally:
         f.stop()
+
+
+def test_a_store_a_sender_made_first_gets_no_grace(tmp_path, monkeypatch):
+    """A command-line sender (or a refused first start) that opens the store
+    before the bot makes it a new install's store: no grace, even with
+    messages in it by the bot's first start."""
+    sender = WebFrontend.from_config({"port": 0, "tailscale_login": LOGIN, "public_url": PUBLIC_URL},
+                                     store_path=tmp_path / "priv" / "webchat.sqlite",
+                                     webui_dir=tmp_path / "webui", writer_only=True,
+                                     trusted_config=True)
+    sender.start()
+    assert sender._server is None and sender.store._meta_get(wf.TCP_GRACE_KEY) == "none"
+    sender.store.add_message("main", mid=None, thread_key=None, author=wf.OWNER, kind="message",
+                             text="from the sender")
+    f = _grace_install(tmp_path, monkeypatch, old=False)
+    try:
+        assert f.tcp_grace_until() is None and via(f, PEER4)[0] == 401
+    finally:
+        f.stop()
+
+
+def test_the_grace_mark_is_written_before_the_tcp_listener_serves(tmp_path, monkeypatch):
+    """A phone of an install in its grace never meets the listener before
+    the mark: start() writes it before it opens the TCP server."""
+    seen = []
+    real = wf._Server.__init__
+
+    def spy(self, addr, handler, *a, **kw):
+        seen.append(f.store._meta_get(wf.TCP_GRACE_KEY))
+        real(self, addr, handler, *a, **kw)
+    first = make(tmp_path, unix_socket="")
+    first.start()
+    first.stop()
+    first.store.add_message("main", mid=None, thread_key=None, author=wf.OWNER, kind="message",
+                            text="an earlier message")
+    first.store._conn.execute("DELETE FROM meta WHERE key=?", (wf.TCP_GRACE_KEY,))
+    first.store._conn.commit()
+    monkeypatch.setattr(wf._Server, "__init__", spy)
+    f = make(tmp_path, unix_socket="")
+    f.start()
+    try:
+        assert seen and seen[0] not in (None, "none") and float(seen[0]) > 0
+    finally:
+        f.stop()
+
+
+def test_a_custom_socket_path_needs_a_private_directory(tmp_path, caplog):
+    """unix_socket outside a directory that is this user's alone (mode 0700)
+    gets no socket; the TCP listener serves alone and the log says why."""
+    if not (sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")):
+        pytest.skip("Linux only")
+    shared = Path(tempfile.mkdtemp(prefix="ea-us-", dir="/tmp"))
+    shared.chmod(0o755)
+    caplog.set_level(logging.WARNING, logger="chat.web")
+    try:
+        f = make(tmp_path, unix_socket=str(shared / "s.sock"))
+        f.start()
+        try:
+            assert f._unix_server is None and not (shared / "s.sock").exists()
+            assert any("no Unix socket" in r.getMessage() and "0700" in r.getMessage()
+                       for r in caplog.records)
+            assert owner(f, "GET", "/api/me")[0] == 200
+        finally:
+            f.stop()
+    finally:
+        shutil.rmtree(shared, ignore_errors=True)
+
+
+def test_the_tcp_peer_check_takes_only_a_root_daemon(monkeypatch):
+    """_lookup_tailscaled_uid: the unit's main pid when systemd names one,
+    else a process named tailscaled that the kernel gives uid 0; a renamed
+    process of another account never counts."""
+    euid = {10: 0, 11: 1000, 20: 0, 21: 1000}
+    monkeypatch.setattr(wf, "_proc_euid", lambda pid: euid.get(int(pid)))
+    monkeypatch.setattr(ts, "daemon_main_pids", lambda refresh=False, run=None: frozenset({10}))
+    assert wf._lookup_tailscaled_uid() == 0
+    monkeypatch.setattr(ts, "daemon_main_pids", lambda refresh=False, run=None: frozenset({11}))
+    assert wf._lookup_tailscaled_uid() is None
+    monkeypatch.setattr(ts, "daemon_main_pids", lambda refresh=False, run=None: None)
+    comm = {"20": "tailscaled", "21": "tailscaled"}
+    monkeypatch.setattr(wf.os, "listdir", lambda p: ["21"] if p == "/proc" else [])
+    real_read = Path.read_text
+
+    def read_text(self, *a, **kw):
+        parts = str(self).split("/")
+        if len(parts) == 4 and parts[1] == "proc" and parts[3] == "comm":
+            return comm.get(parts[2], "") + "\n"
+        return real_read(self, *a, **kw)
+    monkeypatch.setattr(wf.Path, "read_text", read_text)
+    assert wf._lookup_tailscaled_uid() is None                        # another account's
+    monkeypatch.setattr(wf.os, "listdir", lambda p: ["21", "20"] if p == "/proc" else [])
+    assert wf._lookup_tailscaled_uid() == 0
 
 
 def test_the_grace_posture_and_its_end(monkeypatch):
@@ -694,15 +789,36 @@ def test_systemds_main_pids_are_read_and_kept(monkeypatch):
     assert real(run=run) is None
 
 
-def test_whether_the_assistant_can_reach_the_local_api(tmp_path, monkeypatch):
-    """The socket's mode and ACL, and the directories above it, decide; an
-    ACL entry for the account that refuses it counts, as does a mode that
-    leaves others out; a socket open to others does not."""
+def _deny_dropin(d: Path, unit: str = "tailscaled.service") -> str:
+    """A drop-in as the root step writes it, under a stand-in unit dir."""
+    path = d / f"{unit}.d" / ts.DENY_DROPIN
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[Service]\nExecStartPre=+/usr/local/libexec/ea-tailscaled-api-deny.sh --dir\n")
+    path.chmod(0o644)
+    return str(path)
+
+
+def test_whether_the_assistant_is_kept_out_of_the_local_api(tmp_path, monkeypatch):
+    """Blocked only when the socket's directory refuses the account (a mode
+    or ACL on the socket alone is not enough: a connection made before it
+    may still be open), the daemon started after the root step's drop-in
+    was in place, and the daemon opens no proxy listener."""
     me = os.geteuid()
     other = SimpleNamespace(pw_uid=me + 4242, pw_gid=me + 4242)
     monkeypatch.setattr(ts.pwd, "getpwnam", lambda u: other if u == "assistant" else
                         (_ for _ in ()).throw(KeyError(u)))
     monkeypatch.setattr(ts.os, "getgrouplist", lambda u, g: [g])
+    monkeypatch.setattr(ts, "DROPIN_DIR", str(tmp_path / "units"))
+    monkeypatch.setattr(ts, "_ROOT_UID", me)
+    dropin = _deny_dropin(tmp_path / "units")
+    after = str(int((time.monotonic() + 5) * 1e6))
+    before = str(int((time.monotonic() - 3600) * 1e6))
+    unit = {"v": ("tailscaled.service", {"MainPID": "4242", "ExecMainStartTimestampMonotonic": after,
+                                         "DropInPaths": dropin})}
+    proxy = {"v": False}
+
+    def blocked(p):
+        return ts.resident_blocked("assistant", (p,), unit=unit["v"], proxies=lambda pid: proxy["v"])
     d = Path(tempfile.mkdtemp(prefix="ea-api-", dir="/tmp"))
     try:
         d.chmod(0o755)
@@ -711,18 +827,52 @@ def test_whether_the_assistant_can_reach_the_local_api(tmp_path, monkeypatch):
         sock.close()
         p = str(d / "api.sock")
         os.chmod(p, 0o666)
-        assert ts.resident_blocked("assistant", (p,)) is False
+        assert blocked(p) is False                                    # open
         os.chmod(p, 0o660)
-        assert ts.resident_blocked("assistant", (p,)) is True
-        os.chmod(p, 0o666)
+        assert blocked(p) is False                                    # the socket alone: no
         d.chmod(0o700)
-        assert ts.resident_blocked("assistant", (p,)) is True       # the directory refuses it
+        assert blocked(p) is True                                     # the directory refuses it
+        proxy["v"] = True
+        assert blocked(p) is False                                    # a proxy listener
+        proxy["v"] = None
+        assert blocked(p) is False                                    # its command line unread
+        proxy["v"] = False
+        unit["v"] = ("tailscaled.service", dict(unit["v"][1], ExecMainStartTimestampMonotonic=before))
+        assert blocked(p) is False                                    # started before the deny
+        unit["v"] = ("tailscaled.service", dict(unit["v"][1], ExecMainStartTimestampMonotonic=after,
+                                                DropInPaths=""))
+        assert blocked(p) is False                                    # systemd never loaded it
+        unit["v"] = None
+        assert blocked(p) is False                                    # no unit to judge
         d.chmod(0o755)
         assert ts.resident_blocked("nobody-here", (p,)) is None
         assert ts.resident_blocked("assistant", (str(d / "missing.sock"),)) is None
         assert ts.resident_blocked("", (p,)) is None
     finally:
+        d.chmod(0o755)
         shutil.rmtree(d, ignore_errors=True)
+    os.chmod(dropin, 0o666)
+    assert not ts.deny_started("tailscaled.service", {"ExecMainStartTimestampMonotonic": after,
+                                                      "DropInPaths": dropin})   # others may write it
+
+
+def test_the_daemon_unit_and_its_command_line(monkeypatch):
+    shows = {"tailscaled.service": {"MainPID": "0"},
+             "snap.tailscale.tailscaled.service": {"MainPID": "77", "DropInPaths": "x"}}
+    assert ts.daemon_unit(lambda unit, props: shows[unit]) == (
+        "snap.tailscale.tailscaled.service", shows["snap.tailscale.tailscaled.service"])
+    assert ts.daemon_unit(lambda unit, props: None) is None
+    assert ts.daemon_proxies(os.getpid()) is False
+    assert ts.daemon_proxies(2 ** 22 + 12345) is None
+    monkeypatch.setattr(ts, "_first_trusted", lambda paths: "/usr/bin/systemctl")
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(argv)
+        return SimpleNamespace(returncode=0, stdout="MainPID=5\nDropInPaths=/a /b\n", stderr="")
+    assert ts.unit_show("tailscaled.service", ("MainPID", "DropInPaths"), run) == {
+        "MainPID": "5", "DropInPaths": "/a /b"}
+    assert seen[0][-1] == "--property=MainPID,DropInPaths"
 
 
 def acl(*entries) -> bytes:
@@ -958,8 +1108,11 @@ def test_the_posture_for_the_doctor_and_the_status_light():
     level, detail, fix = ts.posture(ts.NodeFacts(ADDRS, "1.98.0", False), socket_path=sock,
                                     serve_line=line)
     assert level == "warn" and "userspace networking" in detail
-    ts.publish_posture(lambda: ("warn", "d", "f"))
+    mine, other = object(), object()
+    ts.publish_posture(lambda: ("warn", "d", "f"), owner=mine)
     assert ts.current_posture() == ("warn", "d", "f")
+    assert ts.current_posture(owner=mine) == ("warn", "d", "f")
+    assert ts.current_posture(owner=other) is None        # another chat's store: not ours
     ts.publish_posture(None)
     assert ts.current_posture() is None
 

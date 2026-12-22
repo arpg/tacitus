@@ -150,7 +150,7 @@ def test_the_page_answers_only_the_owner_and_shows_no_arm_before_the_vote(env, m
     # is tested in tests/test_web_hardening.py and tests/test_draft_review.py).
     import draft_review
     monkeypatch.setattr(draft_review, "owner_signed_in",
-                        lambda h, login: h.headers.get("Tailscale-User-Login") == login)
+                        lambda h, login: (h.headers.get("Tailscale-User-Login") == login, ""))
     chat = Chat()
     ve.build(2, "2024-01-01", "2024-02-01", con=env, chat=chat)
     ve.generate(list(ve.ARMS), chat=chat, con=env, embedder=emb)

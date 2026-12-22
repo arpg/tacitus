@@ -54,9 +54,9 @@ claims that metadata can show, so drift shows the day it happens:
              macOS the policy is pf rules, its boot job a LaunchDaemon whose
              last run must be clean, and the probes read pf's refusals
   tailscaled the resident cannot use tailscaled's local API (Linux): each
-             daemon socket's ACL or mode refuses it, the same root step keeps
-             that across daemon restarts, and a connect made as the resident
-             fails
+             daemon socket's directory refuses it, the daemon started after
+             the root step's drop-in denied it, the path unit backs it up, and
+             a connect made as the resident fails
 
 The probes read only: lstat and stat, systemctl show, sudo -n -l, crontab -l,
 git in the owner's repo, /etc/fstab and /proc/self/mountinfo, /etc/cron.*
@@ -1867,10 +1867,11 @@ def _api_probe(paths: list[str]) -> dict | None:
 
 def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
                          blocked=None) -> list[dict]:
-    """The resident cannot use tailscaled's local API: every daemon socket
-    refuses it by ACL or mode (tailnet_source.resident_blocked, read as the
-    owner), the root step's path unit that keeps that across daemon
-    restarts is enabled, and a connect made as the resident fails. The web
+    """The resident cannot use tailscaled's local API: every daemon socket's
+    directory refuses it, the daemon started after the root step's drop-in
+    put that deny in place, and it opens no proxy listener
+    (tailnet_source.resident_blocked, read as the owner); the path unit
+    that backs it up is enabled; and a connect made as the resident fails. The web
     chat trusts the Tailscale login over loopback TCP on more releases once
     this holds (docs/SECURITY.md, Web chat). `probe` and `blocked` stand in
     for the resident's connect and the ACL reading in tests."""
@@ -1887,7 +1888,9 @@ def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
     got = (probe or _api_probe)(paths)
     problems = []
     if verdict is not True:
-        problems.append("a daemon socket's ACL and mode let the resident connect")
+        problems.append("the resident is not provably kept out: the socket's directory must refuse "
+                        "it, the daemon must have started after the root step's drop-in denied it, "
+                        "and the daemon must open no proxy listener of its own")
     if got is None:
         problems.append("the connect as the resident could not run")
     else:
