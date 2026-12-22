@@ -24,7 +24,10 @@ through its queue, the boundary audit's reading of it gives the level,
 and it stops at once.
 
 The job runs this file on three Ubuntu releases, which between them have
-AppArmor 3, 4 and 5 and a systemd before and after PrivatePIDs=.
+AppArmor 3, 4 and 5 and a systemd before and after PrivatePIDs=. The
+profile is loaded by the root step's own function, which takes the first
+form under which a process can still make a unix socket: on one of the
+three (AppArmor 4.0 under a much newer kernel) that is not the newer form.
 
 They need root (systemd-run, apparmor_parser) or change machine state, so
 they run only on a disposable GitHub-hosted runner, never on a developer's
@@ -287,7 +290,10 @@ def _profile(owner: Path):
     r = _sh(LINUX_SH, f"mediator_apparmor_install {shlex.quote(str(owner))}", sudo=True)
     print(f"\n{r.stdout.strip()}")
     if r.returncode != 0:
-        if "not enabled" in r.stdout or "not installed" in r.stdout:
+        # No AppArmor here, or a parser and kernel pair under which no form
+        # of the profile leaves a process a unix socket: the step declines,
+        # and the unit keeps its mounts.
+        if "not enabled" in r.stdout or "not installed" in r.stdout or "is refused a unix socket of its own" in r.stdout:
             pytest.skip(r.stdout.strip())
         pytest.fail(r.stdout + r.stderr)
     try:
@@ -381,9 +387,8 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     out = got["ways out"]
     for way in THROUGH_PROC + ("connect run-user", "connect tmux", "connect agent"):
         assert out[way] in CLOSED, (way, got)
-    # A socket with an abstract address answers: the profile has no rule on
-    # those (deploy/mediator-sandbox.sh says why).
-    assert out["connect display (abstract)"] == "ok", got
+    # A socket with an abstract address is recorded, not judged: the
+    # profile has no rule on those (deploy/mediator-sandbox.sh says why).
     step, _, code = out["bind mount in a namespace of its own"].partition(" ")
     assert step in ("unshare", "mount") and code in REFUSED, got
     _work_runs(homes, got)

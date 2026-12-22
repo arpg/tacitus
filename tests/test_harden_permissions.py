@@ -266,9 +266,9 @@ def test_the_profile_closes_the_two_ways_past_the_mounts():
     lead out of the mediator's mounts), and no connect to the owner's
     session sockets, by path or as the session bus. Being looked at stays
     allowed: the boundary audit reads the mediator's mounts through its
-    /proc entry. No rule names a unix socket by its address: with one, one
-    parser and kernel pair of the three the sandbox-live job runs refused
-    every unix socket, the mediator's own too."""
+    /proc entry. No rule names a unix socket by its address: each kernel
+    line mediates those its own way, and the sandbox-live job could not
+    show such a rule holding on all three pairs it runs."""
     for abi in ("4.0", "3.0"):
         prof = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}")
         rules = [ln.strip() for ln in prof.splitlines()]
@@ -310,7 +310,11 @@ def test_both_forms_of_the_profile_compile_where_a_parser_is_installed(tmp_path)
 def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     """A parser that knows no rule for all (AppArmor 3) gets the older
     form; one that takes neither leaves no profile and says what it
-    needs. A made-up parser stands in for each."""
+    needs. And the step asks, under each form it loads, whether a process
+    can still make a unix socket: where the newer form refuses that (one
+    parser and kernel pair in the sandbox-live job), it takes the other,
+    and with neither it leaves no profile and says why. A made-up parser
+    and a made-up aa-exec stand in."""
     import os
     import subprocess
     home = "/home/owner-made-up"
@@ -324,9 +328,13 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     target = tmp_path / "etc" / "ea-mail-mediator"
     target.parent.mkdir()
 
-    def run(script: str) -> subprocess.CompletedProcess:
+    asks = bin_dir / "aa-exec"
+
+    def run(script: str, serves: str = "exit 0") -> subprocess.CompletedProcess:
         fake.write_text(script)
         fake.chmod(0o755)
+        asks.write_text(f"#!/bin/bash\n{serves}\n")
+        asks.chmod(0o755)
         # install(1) as a function: the real one sets root as the owner.
         return subprocess.run(
             ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; install() {{ cp "${{@: -2:1}}" "${{@: -1}}"; }}; '
@@ -343,6 +351,28 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     r = run('#!/bin/bash\n[ "$1" = --version ] && { echo "made-up parser 2"; exit 0; }\nexit 1\n')
     assert r.returncode == 1 and "it needs 3.0 or later" in r.stdout and "made-up parser 2" in r.stdout
     assert not target.exists()
+    # A parser that takes both forms, under a kernel where the newer one
+    # refuses a unix socket: the other form is the one that stays.
+    both = '#!/bin/bash\n[ "$1" = --version ] && echo "made-up parser 4"\nexit 0\n'
+    r = run(both, serves=f'! grep -q "allow all" "{target}"')
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert "loaded in its form for AppArmor 3.0" in r.stdout
+    assert "the form for 4.0 refuses a process a unix socket of its own" in r.stdout
+    assert "abi <abi/3.0>," in target.read_text()
+    # Neither form serves: no profile, and the reason names the pair.
+    r = run(both, serves="exit 1")
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert "is refused a unix socket of its own, in the form for 4.0 3.0" in r.stdout
+    assert "made-up parser 4, kernel " in r.stdout and "read-only by mount alone" in r.stdout
+    assert not target.exists()
+    # What it asks, under the profile: a socket pair, and a connect to a
+    # socket at a path of its own, which it removes again.
+    text = SANDBOX_SH.read_text()
+    assert 'aa-exec -p "$MEDIATOR_AA_NAME" -- /usr/bin/python3 -I -c' in text
+    ask = text[text.index("mediator_apparmor_serves() {"):text.index("# mediator_apparmor_install <owner home>")]
+    for part in ("socket.socketpair()", "socket.socket(socket.AF_UNIX)", 'listener.bind(d + "/s")',
+                 'caller.connect(d + "/s")', "shutil.rmtree(d, ignore_errors=True)"):
+        assert part in ask, part
 
 
 def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp_path):

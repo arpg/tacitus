@@ -1016,7 +1016,12 @@ forms with the same denials. AppArmor 4 has one rule for all an
 unconfined process may do and one for a user namespace; the form for
 AppArmor 3 (Ubuntu 22.04, Debian 12) lists the classes that parser knows
 and, in place of the user namespace rule, refuses the capability every
-change of mounts needs, in a namespace of the process's own too. Where the
+change of mounts needs, in a namespace of the process's own too. A parser
+and a kernel of different ages do not always agree on what a rule covers
+(under AppArmor 4.0 with a much newer kernel the newer form refuses every
+unix socket), so the step asks, under each form it loads, whether a
+process can still make a unix socket, and takes the first form where it
+can, or none. Where the
 profile cannot load (no AppArmor, as on Fedora and RHEL; a home path a
 profile cannot carry plainly), the unit keeps the mounts alone. That is a
 weaker level, and it stays one (#942): a guard by path on such a host
@@ -1062,8 +1067,9 @@ neither the profile nor systemd 257, another process of yours through
 `/proc`; without the profile, a socket made in `/tmp` after the mediator
 starts; with it, a socket some other program of yours opens under `/tmp`
 or your home with a name the list does not have, and one with an
-abstract address (the profile has no rule on those: with one, one parser
-and kernel pair of the three in CI refused every unix socket).
+abstract address (the profile has no rule on those: each kernel line
+mediates them its own way, and CI could not show such a rule holding on
+all three pairs it runs).
 `sandbox-live` in CI tries each way on three Ubuntu releases, makes the
 calls of the mediator's own work in the same unit and runs
 `mail_mediator.py` itself in it.

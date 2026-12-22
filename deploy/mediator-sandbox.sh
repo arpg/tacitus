@@ -80,9 +80,9 @@
 #     are in HIDDEN. A socket another program of the owner's opens under
 #     /tmp or the home with a name not listed there still answers the
 #     mediator, and so does a socket with an abstract address (the
-#     display's). The profile has no rule on abstract addresses: with one,
-#     one parser and kernel pair of the three the sandbox-live job runs
-#     refused every unix socket, the mediator's own too.
+#     display's). The profile has no rule on abstract addresses: each
+#     kernel line mediates those its own way, and the sandbox-live job
+#     could not show such a rule holding on all three pairs it runs.
 # A host with neither the profile nor systemd 257 keeps the /proc way open.
 #
 # NoNewPrivileges= stays off: the copy of a resident-named file in and out of
@@ -336,13 +336,44 @@ mediator_apparmor_enforced() {
     return 1
 }
 
+# mediator_apparmor_serves: 0 when a process under the loaded profile can
+# make a unix socket and a socket pair and connect to a socket at a path,
+# which the mediator's work needs (sudo's log, the name lookup, the route
+# check's call to tailscaled). A parser
+# and a kernel of different ages do not always agree on what a rule
+# covers: on one pair the sandbox-live job runs (AppArmor 4.0 under a
+# kernel two releases newer) the form with the one rule for all refuses
+# every unix socket, and the form that lists the classes does not. So the
+# step asks, form by form. With no aa-exec or python3 to ask with, it takes
+# the form as loaded.
+mediator_apparmor_serves() {
+    command -v aa-exec >/dev/null 2>&1 || return 0
+    [ -x /usr/bin/python3 ] || return 0
+    aa-exec -p "$MEDIATOR_AA_NAME" -- /usr/bin/python3 -I -c '
+import os, shutil, socket, tempfile
+a, b = socket.socketpair()
+a.close(); b.close()
+d = tempfile.mkdtemp(prefix="ea-mediator-check-", dir="/run")
+try:
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(d + "/s")
+    listener.listen(1)
+    caller = socket.socket(socket.AF_UNIX)
+    caller.connect(d + "/s")
+    caller.close(); listener.close()
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+' >/dev/null 2>&1
+}
+
 # mediator_apparmor_install <owner home>: as root, write the profile and load
-# it, in the first form this host's parser takes. Returns 0 when the kernel
-# holds it, else 1 with the reason; a profile that cannot be enforced is
-# removed, so the boot does not try it and no unit names it. Needs AppArmor 3
-# or later and a home whose path a profile carries plainly.
+# it, in the first form this host's parser takes and under which a process
+# can still make a unix socket (mediator_apparmor_serves). Returns 0 when
+# the kernel holds it, else 1 with the reason; a profile that cannot be
+# enforced is removed, so the boot does not try it and no unit names it.
+# Needs AppArmor 3 or later and a home whose path a profile carries plainly.
 mediator_apparmor_install() {
-    local home="$1" tmp="" why="" abi="" took=""
+    local home="$1" tmp="" why="" abi="" took="" parsed="" refused=""
     if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
         why="AppArmor is not enabled on this host"
     elif ! command -v apparmor_parser >/dev/null 2>&1; then
@@ -358,16 +389,25 @@ mediator_apparmor_install() {
     if [ -z "$why" ]; then
         for abi in $MEDIATOR_AA_ABIS; do
             mediator_apparmor_profile "$home" "$abi" > "$tmp"
-            if apparmor_parser --skip-kernel-load --skip-cache --quiet "$tmp" >/dev/null 2>&1; then
+            apparmor_parser --skip-kernel-load --skip-cache --quiet "$tmp" >/dev/null 2>&1 || continue
+            parsed="$abi"
+            if ! install -m 644 -o root -g root "$tmp" "$MEDIATOR_AA_FILE" \
+                    || ! apparmor_parser --replace --write-cache --quiet "$MEDIATOR_AA_FILE" >/dev/null 2>&1; then
+                why="the profile did not load: apparmor_parser --replace $MEDIATOR_AA_FILE"
+                break
+            fi
+            if mediator_apparmor_serves; then
                 took="$abi"
                 break
             fi
+            refused="$refused $abi"
         done
-        if [ -z "$took" ]; then
-            why="this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1)) does not take the profile; it needs 3.0 or later"
-        elif ! install -m 644 -o root -g root "$tmp" "$MEDIATOR_AA_FILE" \
-                || ! apparmor_parser --replace --write-cache --quiet "$MEDIATOR_AA_FILE" >/dev/null 2>&1; then
-            why="the profile did not load: apparmor_parser --replace $MEDIATOR_AA_FILE"
+        if [ -z "$took" ] && [ -z "$why" ]; then
+            if [ -z "$parsed" ]; then
+                why="this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1)) does not take the profile; it needs 3.0 or later"
+            else
+                why="under this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1), kernel $(uname -r)) a process in the profile is refused a unix socket of its own, in the form for$refused"
+            fi
         fi
         rm -f "$tmp"
     fi
@@ -381,5 +421,6 @@ mediator_apparmor_install() {
         return 1
     fi
     echo "  the mediator's AppArmor profile: $MEDIATOR_AA_FILE, loaded in its form for AppArmor $took (its owner files stay read-only by path)"
+    [ -z "$refused" ] || echo "  (under this kernel the form for$refused refuses a process a unix socket of its own, so it is not used)"
     return 0
 }
