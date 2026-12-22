@@ -1996,9 +1996,8 @@ def on_message(msg: "_chat.InboundMessage"):
 
     # A pasted sign-in address (Google's or Outlook's, with or without its
     # scheme) carries a one-time code: the log keeps the address out. The
-    # same addresses signin_addresses.py finds, and a little more.
-    shown = re.sub(r"(?:https?://)?(?:localhost|127\.0\.0\.1)\S*[?&](?:code|state)=\S*",
-                   "[a sign-in address]", user_msg, flags=re.I)[:80]
+    # same addresses the sign-ins read, HTML entities included.
+    shown = _signin_addresses.redact(user_msg)[:80]
     log.info(
         f"Message from {user_id} ({'thread' if is_thread_reply else 'new'}): "
         f"{shown}"

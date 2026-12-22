@@ -951,3 +951,29 @@ def test_a_tap_with_the_day_pass_through_the_client_and_the_tap_logic(served):
     assert tap("AAA=", "w1", aid="approve_schedule_send", send_after="2031-05-06T09:00:00+00:00")["ask"]["pass_ok"] is False
     # nothing of the client's or the page's keeps a pass
     assert value not in repr(vars(client)) and value not in repr(vars(page_mod)) and value not in json.dumps(lines)
+
+
+def test_a_marker_that_cannot_be_read_still_sends_the_process_to_the_gate(tmp_path, monkeypatch):
+    """Only a missing marker reads as no gate: a permission error or a path
+    through a file reads as a gate, so the process is refused, not sent to
+    Microsoft with its own token."""
+    monkeypatch.delenv("EA_GRAPH_GATE", raising=False)
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "missing"))
+    assert not client.on()
+    a_file = tmp_path / "file"
+    a_file.write_text("x")
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(a_file / "marker"))
+    assert client.on()
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "marker").write_text("x")
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(shut / "marker"))
+    assert client.on()
+    shut.chmod(0)
+    try:
+        if os.geteuid() != 0:
+            assert client.on()
+    finally:
+        shut.chmod(0o700)
+    monkeypatch.setenv("EA_GRAPH_GATE", "server")
+    assert not client.on()

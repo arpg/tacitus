@@ -359,18 +359,21 @@ def test_the_bot_wires_the_sign_in_before_the_ea_and_keeps_the_code_out_of_its_l
     assert "+ PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)" in src
     cmd = _block("def _handle_bot_command", "    # \"adopt session <uuid>")
     assert "_handle_google_signin(channel, thread_ts, msg_ts, user_msg)" in cmd
-    assert '"[a sign-in address]", user_msg, flags=re.I)[:80]' in src
+    assert "shown = _signin_addresses.redact(user_msg)[:80]" in src
     assert "_is_google_signin_text(text)" in _block("def _is_bot_command", "# How long")
 
 
 def test_the_log_redaction_matches_every_address_the_sign_in_accepts():
-    import re as _re
     import signin_addresses as A
-    pattern = _re.search(r're\.sub\(r"(\(\?:https\?://\)\?[^"]+)"', BOT.read_text()).group(1)
-    for text in (_redirect("S" * 32), "<" + _redirect("S" * 32).replace("localhost", "127.0.0.1") + ">",
-                 _redirect("S" * 32).split("://", 1)[1]):
-        assert G.is_redirect(text) and "4/0AbCdEf" not in A.redact(text) and A.LEFT_OUT in A.redact(text)
-        assert "4/0AbCdEf" not in _re.sub(pattern, "[a sign-in address]", text, flags=_re.I)
+    src = BOT.read_text()
+    line = src[src.index("shown = "):].split("\n", 1)[0]
+    assert line.strip() == "shown = _signin_addresses.redact(user_msg)[:80]"
+    plain = _redirect("S" * 32)
+    for text in (plain, "<" + plain.replace("localhost", "127.0.0.1") + ">", plain.split("://", 1)[1],
+                 plain.replace("?", "&#63;"), plain.replace("&", "&amp;"),
+                 plain.replace("localhost", "&#108;ocalhost").replace("?", "&#x3f;")):
+        assert G.is_redirect(A._normal(text)) and "4/0AbCdEf" not in A.redact(text)
+        assert A.LEFT_OUT in A.redact(text)
     assert A.redact("see https://docs.google.com/x?code=1") == "see https://docs.google.com/x?code=1"
 
 
