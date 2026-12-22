@@ -3,7 +3,7 @@
 - **Status:** design, with a prototype tested on Linux against a fake
   helper (2026-10-31). Nothing here has run on a Mac yet. "First tests on
   a Mac" below is the order to try it in. Nothing is wired into
-  `graph_actions.py` yet ("Rollout").
+  `graph_actions.py` yet (see "Rollout").
 - **Asked for by:** a Mac user who wants Tacitus to use the accounts the
   Mac already has, the way Mail and Calendar do, instead of an Azure app
   registration and a Google Cloud OAuth project.
@@ -12,12 +12,12 @@
   people's free/busy), `deploy/macos/tacitus-native/` (the Swift helper,
   the Mail script, the Info.plist, the build script, the launch agent),
   `tests/test_native_accounts.py`, `tests/test_availability.py`.
-- **Companion:** [model-routing.md](model-routing.md), the per-task
-  local or hosted model table the same user asked for.
+- **Companion:** [model-routing.md](model-routing.md), the per-task local
+  or hosted model table the same user asked for.
 
 ## In one paragraph
 
-The owner signs in to work Exchange, Google and iCloud once, in System
+The owner signs in to Exchange, Google and iCloud once, in System
 Settings > Internet Accounts. Mail and Calendar then use those accounts
 with no registration anywhere. The native backend lets Tacitus do the
 same: EventKit for every calendar, Mail.app scripting for mail, and the
@@ -37,16 +37,14 @@ mediator changes. Other people's free/busy is a separate choice, the
 | `calendar.backend` | `graph`, `google`, `macos` | `graph` | Where the owner's calendars are read and written |
 | `availability.provider` | `graph`, `owa`, `none` | `graph` | Whose free/busy the solver can read for other people |
 
-`graph` keeps today's behaviour (Outlook through Microsoft Graph, with
-the Gmail and Google accounts beside it); `gmail` and `google` read one
-Google account's mail and calendar instead (docs/SETUP.md "Gmail, with no
-Microsoft account"). `ea-config.json` is the resident's to write, so
-owner processes read the choice from the owner-private
-`~/.ea-private/accounts.json`, and on a Mac without it from
-`~/.ea-private/native-accounts.json` (its `backend` block;
+`graph` keeps today's behaviour: Outlook through Microsoft Graph, with the Gmail
+and Google accounts beside it. `gmail` and `google` read one Google account's
+mail and calendar instead (docs/SETUP.md "Gmail, with no Microsoft account"). The
+resident writes `ea-config.json`. Owner processes read the choice from the
+owner-private `~/.ea-private/accounts.json`. On a Mac without that file, they
+read `~/.ea-private/native-accounts.json` instead (its `backend` block;
 `preprocessor/accounts.py`, "Where the choice is read"). None of the three values
-widens what the resident may do: the verb gate is the same on every
-backend.
+widens what the resident may do. The verb gate is the same on every backend.
 
 **Recommended Mac default:** `mail.backend` `macos`, `calendar.backend`
 `macos`, `availability.provider` `owa`. The long-term path for free/busy,
@@ -55,8 +53,8 @@ Tacitus app per provider ("The long-term path").
 
 ## What Apple gives a local app, and what it does not
 
-The request named facts to build on. Each was checked against Apple's
-documentation; two do not hold (rows 4 and 5).
+The request listed the facts to build on. Each fact was checked
+against Apple's documentation. Two of them do not hold: rows 4 and 5.
 
 | # | Fact | Source |
 |---|---|---|
@@ -119,8 +117,8 @@ documentation; two do not hold (rows 4 and 5).
 
 ### The protocol
 
-One JSON object per request and per answer (`native_accounts.make_request`,
-`parse_response`):
+Each request and each answer is one JSON object
+(`native_accounts.make_request`, `parse_response`):
 
 ```json
 {"v": 1, "id": "<32 hex>", "verb": "list-events",
@@ -132,8 +130,9 @@ One JSON object per request and per answer (`native_accounts.make_request`,
 
 Error codes: `bad-request`, `unknown-verb`, `permission-denied`,
 `not-determined`, `not-found`, `unsupported`, `mail-not-running`,
-`out-of-scope`, `timeout`, `internal`, `protocol`. An answer for another
-id, another version, or over 16 MB is a `protocol` fault.
+`out-of-scope`, `timeout`, `internal`, `protocol`. An answer that
+targets a different id, a different version, or exceeds 16 MB is a
+`protocol` fault.
 
 | Helper verb | Where | Class |
 |---|---|---|
@@ -146,16 +145,18 @@ id, another version, or over 16 MB is a `protocol` fault.
 | `move-message`, `set-flags` | mail.js | inbox state |
 | `send-message` | mail.js | **gated** |
 
-`NativeHelper.call` refuses a gated verb unless it carries an approval
-minted for that verb by the client method that owns the gate, and an
-approval works once. So a code path that reaches the helper without
-passing `send_draft`'s or `create_event`'s checks sends nothing.
+`NativeHelper.call` refuses a gated verb unless the call carries an
+approval that the client method owning the gate minted for that
+specific verb. An approval works only once. A code path that reaches
+the helper without passing `send_draft`'s or `create_event`'s checks
+sends nothing.
 
-Two transports: `QueueTransport` (the services; `req-<id>.json` in, the
-agent renames it to claim it and writes `resp-<id>.json` through a
-temporary name; the queue must be a real directory of the owner, mode
-0700, on both sides) and `SubprocessTransport` (`tacitus-native call`, one
-process per request, for an owner shell; its prompts would name Terminal).
+Two transports are available. `QueueTransport` is used by the services. A
+request file named `req-<id>.json` goes in. The agent renames the file to
+claim it and writes `resp-<id>.json` through a temporary name. The queue
+must be a real directory owned by the owner, with mode 0700, on both
+sides. `SubprocessTransport` runs `tacitus-native call`, one process per
+request, for an owner shell. Its prompts would name Terminal.
 
 ### The trust model, checked
 
@@ -169,7 +170,8 @@ process per request, for an owner shell; its prompts would name Terminal).
 
 ## The scope file
 
-`~/.ea-private/native-accounts.json` (owner, 0600). The example is
+The scope file is `~/.ea-private/native-accounts.json` (owner, 0600).
+The example is
 `deploy/macos/tacitus-native/native-accounts.example.json`. Fill it from
 what the Mac has:
 
@@ -178,19 +180,21 @@ python3 preprocessor/native_accounts.py accounts    # Mail accounts and their ma
 python3 preprocessor/native_accounts.py calendars   # every calendar EventKit sees, with ids
 ```
 
-- `mail.accounts[]`: `name` (as Mail shows it), `kind` (`exchange`,
-  `gmail`, `icloud`, `imap`: the default mailbox names), `addresses` (the
-  owner's own; replies leave them out), `mailboxes` (the role names
-  `inbox`, `sentitems`, `archive`, `drafts`, `deleteditems` when the
-  defaults are wrong), `search` (the mailboxes a search reads).
-  `search_days` bounds a search and a thread read; `search_body` lets a
-  search read message bodies (slow on a large mailbox).
-- `calendar.calendars[]`: `id` (EventKit's), `title`, `blocking` (a family
-  calendar is context, not busy time), `write`. `default` is where an
-  event goes; `ea_managed` is the EA's own rule calendar (the un-gated
-  carve-out, as on Google). `shared` maps a colleague's address to a
-  calendar of theirs the owner sees in Calendar (a delegate or shared
-  calendar): free/busy for that person then comes from the Mac.
+- `mail.accounts[]`: `name` (the account name as Mail shows it), `kind`
+  (`exchange`, `gmail`, `icloud`, `imap`: the default mailbox names),
+  `addresses` (the owner's own addresses; replies leave them out),
+  `mailboxes` (the role names `inbox`, `sentitems`, `archive`, `drafts`,
+  `deleteditems` when the defaults are wrong), `search` (the mailboxes a
+  search reads). `search_days` sets the time limit for a search and a
+  thread read; `search_body` lets a search read message bodies (slow on a
+  large mailbox).
+- `calendar.calendars[]`: `id` (EventKit's identifier), `title`,
+  `blocking` (a family calendar is context, not busy time), `write`.
+  `default` is the calendar where an event goes; `ea_managed` is the EA's
+  own rule calendar (the un-gated carve-out, as on Google). `shared` maps
+  a colleague's address to a calendar of theirs that the owner sees in
+  Calendar (a delegate or shared calendar): free/busy for that person then
+  comes from the Mac.
 - `contacts.enabled`: the Contacts framework answers `resolve-contact`.
 
 ## Identities
@@ -206,12 +210,13 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
 
 Every handle is a plain mail id (`mail_mediation.is_plain_id`), so the
 mediator's id checks apply unchanged. A Message-ID longer than about 380
-bytes has no handle (`ValueError`); such ids are rare.
+bytes has no handle and raises a `ValueError`. Such ids are rare.
 
 ## Verb mapping
 
-Status: **built** (in the prototype, tested with the fake), **design**
-(specified here, not built), **partial**, **gap** (no native equivalent).
+Status values: **built** (implemented in the prototype and tested with
+the fake), **design** (specified here, not yet built), **partial**,
+**gap** (no native equivalent exists).
 
 | graph_actions verb | Class | Native operation | Status |
 |---|---|---|---|
@@ -244,10 +249,10 @@ Status: **built** (in the prototype, tested with the fake), **design**
 | mailbox settings, working hours | read | none | gap; the EA-Managed `wh` tokens are already the solver's source |
 | Teams DMs plugin, Outlook-category tagger | owner | none | Graph-only |
 
-`gmail_client.py` and `google_calendar_client.py` stay for a `gmail` or
-`google` backend. On `macos`, a Gmail account in Mail is read like any
-other account, and the EA-Managed calendar is whichever calendar the
-scope names.
+`gmail_client.py` and `google_calendar_client.py` remain in use for a
+`gmail` or `google` backend. On `macos`, a Gmail account in Mail is
+read like any other account. The EA-Managed calendar is whichever
+calendar the scope names.
 
 ## What the closure scrubber and ledger_sync read
 
@@ -262,13 +267,13 @@ scope names.
 
 ## Permissions and first run
 
-Three prompts, each once, each naming tacitus-native:
+The system shows three prompts. Each prompt appears once. Each prompt
+names tacitus-native:
 
-1. **Calendars** (full access), from `requestFullAccessToEvents` [S3].
-2. **Contacts**, when the scope enables it [S17].
+1. **Calendars** (full access), from `requestFullAccessToEvents`.
+2. **Contacts**, when the scope enables it.
 3. **Automation of Mail**, from `AEDeterminePermissionToAutomateTarget`
-   with a prompt [S15]. Mail must be open, or the answer is
-   `procNotFound`.
+   with a prompt. Mail must be open, or the answer is `procNotFound`.
 
 ```bash
 sudo bash deploy/macos/tacitus-native/build.sh --install   # build, install, load the agent
@@ -290,25 +295,25 @@ the agent, so it reports the agent's grants, not the shell's:
 | `native accounts: Mail account <name>` | its role mailboxes exist | | not in Mail, or a mailbox is missing |
 | `native accounts: calendars` | every scope calendar exists | | one is gone |
 
-Until the readers take the native clients (Rollout, step 4), intake reads
-Outlook whatever `mail.backend` says. So the doctor fails `mail backend`
-and `calendar backend` for `macos` (`check_backends`, `accounts.doctor_rows`)
-with a sentence that says only `graph` is read today, and it checks the
-Microsoft sign-in on every install.
+Until the readers switch to the native clients (Rollout, step 4), intake
+reads Outlook no matter what `mail.backend` says. The doctor fails
+`mail backend` and `calendar backend` for `macos` (`check_backends`,
+`accounts.doctor_rows`). The failure message says only that `graph` is read
+today. The doctor also checks the Microsoft sign-in on every install.
 
-The binary is signed ad hoc. A grant is tied to the code signature, so a
-rebuild with changed code is expected to ask again (to verify); build once
-per release.
+The binary is signed ad hoc. A grant is tied to the code signature. A
+rebuild with changed code is expected to trigger the prompts again (to
+verify). Build once per release.
 
 ## Other people's free/busy
 
 The solver asks one question of other calendars:
 `scheduling_engine._schedule_detail`, getSchedule's availability view per
 address. It feeds `_get_internal_busy_slots` (Step 3 of
-`_build_candidate_slots`, for `propose-meeting` and `reschedule-brief`)
-and `check-attendees`. Nothing on a Mac answers it for a colleague [S8],
-so it is its own seam, `availability.provider` (`preprocessor/availability.py`),
-now wired into `_schedule_detail`:
+`_build_candidate_slots`, for `propose-meeting` and `reschedule-brief`) and
+`check-attendees`. Nothing on a Mac answers this for a colleague [S8], so it has
+its own seam, `availability.provider` (`preprocessor/availability.py`), now
+wired into `_schedule_detail`:
 
 | Provider | Reads | Needs | Notes |
 |---|---|---|---|
@@ -317,8 +322,9 @@ now wired into `_schedule_detail`:
 | `none` | nobody | nothing | the degraded mode below |
 
 **Under every provider, the Mac first.** With `calendar.backend` `macos`,
-an address the scope maps to a calendar the owner sees (the owner's own,
-or a shared calendar) answers from EventKit (`availability.LocalFirst`).
+an address that the scope maps to a calendar the owner sees (the owner's
+own calendar, or a shared calendar) answers from EventKit
+(`availability.LocalFirst`).
 
 **The degraded mode (`none`).** Specified at the one consumer and built:
 
@@ -369,72 +375,78 @@ What a second tenant, or another institution, needs:
 
 ## The long-term path: one Tacitus app per provider
 
-Per-user registration is the install's heaviest step on every platform:
-an IT request for an Azure app, or a Google Cloud project per user. The
-lasting fix is that the Tacitus project registers once and every install
-uses that registration. [published-oauth-apps.md](published-oauth-apps.md)
-is the design, and the code is in place with the ids empty:
+Per-user registration is the most demanding step in the install on every
+platform. It requires an IT request for an Azure app, or a Google Cloud
+project, for each user. The lasting fix is for the Tacitus project to
+register once so that every install uses that registration.
+[published-oauth-apps.md](published-oauth-apps.md) is the design. The code
+is in place with the ids empty:
 
-- **Microsoft.** One multitenant Entra app ("Accounts in any
-  organizational directory") published by the project, a **public
-  client**: it runs on the user's machine and holds no secret ("they
-  can't have client secrets") [S24]. Sign-in is the authorization-code
+- **Microsoft.** The project publishes one multitenant Entra app
+  ("Accounts in any organizational directory") as a **public client**. A
+  public client runs on the user's machine and holds no secret ("they
+  can't have client secrets") [S24]. Sign-in uses the authorization-code
   flow with PKCE on a loopback redirect, or the device-code flow. Each
   institution's administrator consents once for the whole tenant
-  (`prompt=consent`, or the admin consent URL); after that no user of that
-  tenant is asked [S25]. The client id ships in the code
-  (`PUBLISHED_GRAPH_CLIENT_ID` in `preprocessor/published_apps.py`) and
+  (`prompt=consent`, or the admin consent URL). After that, no user of
+  that tenant is asked [S25]. The client id ships in the code
+  (`PUBLISHED_GRAPH_CLIENT_ID` in `preprocessor/published_apps.py`). It
   applies when `GRAPH_CLIENT_ID` is empty. Tokens stay in the
-  owner-private MSAL cache on the user's machine; the project holds no
+  owner-private MSAL cache on the user's machine. The project holds no
   token and runs no server.
-- **Google.** One OAuth client of the desktop type, published by the
-  project: a public client with PKCE and a loopback redirect [S26]. Gmail
-  scopes are restricted, so the project passes Google's verification and
-  an annual security assessment once, for every user [S27]. Calendar-only
-  use needs the lighter sensitive-scope review.
-- **On every platform.** SETUP.md Option D is that sign-in, and Options
-  A and B stay for an install with a registration of its own; the Google
-  Cloud steps disappear. Linux, macOS and Docker installs use the
-  same two client ids. Option C (outlook-web-auth) stays for a tenant
-  whose administrator will not consent.
+- **Google.** The project publishes one OAuth client of the desktop type.
+  This is a public client with PKCE and a loopback redirect [S26]. Gmail
+  scopes are restricted. The project passes Google's verification and an
+  annual security assessment once, for every user [S27]. Calendar-only use
+  needs the lighter sensitive-scope review.
+- **On every platform.** SETUP.md Option D is that sign-in. Options A and
+  B stay for an install with a registration of its own. The Google Cloud
+  steps disappear. Linux, macOS and Docker installs use the same two
+  client ids. Option C (outlook-web-auth) stays for a tenant whose
+  administrator will not consent.
 - **Beside the native backend.** The two compose. A Mac keeps mail and
   calendars native and asks the Tacitus app only for free/busy
-  (`availability.provider` `graph` on the project's client id), which
-  needs the smallest consent: `Calendars.ReadBasic` [S23]. An
-  administrator who would not consent to mail access may consent to that.
-  A Linux install uses the app for everything.
-- **What the project takes on.** Owning the registrations, the Google
-  verification and its renewal, and answering administrators' consent
+  (`availability.provider` `graph` on the project's client id). This needs
+  the smallest consent: `Calendars.ReadBasic` [S23]. An administrator who
+  would not consent to mail access may consent to that. A Linux install
+  uses the app for everything.
+- **What the project takes on.** The project owns the registrations, the
+  Google verification and its renewal, and answers administrators' consent
   questions. Consent can be revoked per tenant at any time [S25].
 
 ## Limits
 
-- Mail must be running, signed in and synced, and the owner logged in:
-  the agent lives in the login session. After an unplanned reboot with
-  FileVault, nothing runs until the owner unlocks (docs/macos-services.md).
-- Speed: Mail answers `whose` clauses by scanning; a search, a thread read
-  and a bulk list cost seconds on a large mailbox. To be measured.
-- No server-side categories; snooze is a flag, a move and the local file.
+- Mail must be running, signed in and synced, and the owner must be logged
+  in, because the agent runs inside the login session. After an unplanned
+  reboot with FileVault, nothing runs until the owner unlocks the disk
+  (docs/macos-services.md).
+- Speed: Mail answers `whose` clauses by scanning messages. A search, a
+  thread read and a bulk list each cost seconds on a large mailbox. These
+  costs have not been measured yet.
+- There are no server-side categories. Snooze is a flag, a move and the
+  local file.
 - Sent-mail signals come from each account's sent mailbox after Mail syncs
-  it; a meeting answer may not be in Sent at all (see the scrubber table).
-- Bodies are plain text: Mail scripting writes text, so HTML formatting
-  in a reply is Mail's own.
-- No invitations through EventKit [S6] [S7]; no colleague's free/busy
-  without a provider [S8].
+  it. A meeting answer may not appear in Sent at all (see the scrubber
+  table).
+- Bodies are plain text. Mail scripting writes text, so HTML formatting in
+  a reply is Mail's own behavior.
+- There are no invitations through EventKit [S6] [S7]. There is no
+  colleague's free/busy data without a provider [S8].
 - A rebuilt helper is expected to need new grants.
 
 ## Data sovereignty
 
-On this backend mail and calendars never touch a token or a server that
-Tacitus holds: they move between Mail, Calendar and the helper on the
+On this backend, mail and calendars never touch a token or a server that
+Tacitus holds. They move between Mail, Calendar and the helper on the
 Mac. What reaches a model is decided by the existing lanes. A local model
-on Apple silicon serves the existing `local` tier: an OpenAI-compatible
-server on the Mac behind https (the remote layer refuses http, so a TLS
-proxy such as `tailscale serve` or Caddy fronts it), set up with
-`remote_llm.py init`. A 27B model at 4-bit quantization is about 15 GB
-of weights, so a Mac with 32 GB or more of unified memory. Which lanes
-can be local, and the per-task routing table with its stakes and keep
-floors, are in [model-routing.md](model-routing.md).
+on Apple silicon serves the existing `local` tier. This is an
+OpenAI-compatible server on the Mac behind https. The remote layer
+refuses http, so a TLS proxy such as `tailscale serve` or Caddy fronts
+it. Set it up with `remote_llm.py init`. A 27B model at 4-bit
+quantization is about 15 GB of weights. Use a Mac with 32 GB or more of
+unified memory. [model-routing.md](model-routing.md) describes which
+lanes can be local, and the per-task routing table with its stakes and
+keep floors.
 
 ## Owner steps
 
@@ -481,16 +493,18 @@ Cloud project with its consent screen and test users per Google account.
 
 ## First tests on a Mac
 
-Before the helper is built, `scripts/dev/mac_accounts_probe.py`
-([dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) answers the read
-questions below with no build, from a terminal: the permission states
-(item 3, with the prompts naming the terminal, not the helper), the
-calendars and their fields (5 and 6), the mailbox names per kind of
-account (8), the time to read every inbox date (9), the form of Mail's
-`message id` and a lookup by it (10), and which threading headers the
-messages carry (12). It reads only, so items 7 and 13 to 17 stay here.
+The script `scripts/dev/mac_accounts_probe.py`
+([dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) answers several
+read questions from a terminal, with no build required. It covers the
+permission states (item 3, with the prompts naming the terminal, not the
+helper), the calendars and their fields (items 5 and 6), the mailbox
+names per kind of account (item 8), the time to read every inbox date
+(item 9), the form of Mail's `message id` and a lookup by it (item 10),
+and which threading headers the messages carry (item 12). The script only
+reads, so items 7 and 13 to 17 are not covered by it.
 
-In order; each later step assumes the earlier ones.
+The steps are listed in order. Each later step assumes the earlier ones
+are complete.
 
 1. `build.sh` compiles with the Command Line Tools on macOS 14 and 15;
    `otool -s __TEXT __info_plist` shows the plist.
@@ -551,30 +565,54 @@ In order; each later step assumes the earlier ones.
 
 ## Sources
 
-- [S1] Accounts framework (deprecated): https://developer.apple.com/documentation/accounts
-- [S2] Add your email and other accounts on Mac: https://support.apple.com/guide/mac-help/add-your-email-and-other-accounts-mh35565/mac
-- [S3] `requestFullAccessToEvents(completion:)`: https://developer.apple.com/documentation/eventkit/ekeventstore/requestfullaccesstoevents(completion:)
-- [S4] `NSCalendarsFullAccessUsageDescription`: https://developer.apple.com/documentation/bundleresources/information-property-list/nscalendarsfullaccessusagedescription
-- [S5] `EKSourceType`: https://developer.apple.com/documentation/eventkit/eksourcetype
-- [S6] `EKCalendarItem.attendees`: https://developer.apple.com/documentation/eventkit/ekcalendaritem/attendees
-- [S7] `EKParticipant`: https://developer.apple.com/documentation/eventkit/ekparticipant
-- [S8] `EKEventStore`: https://developer.apple.com/documentation/eventkit/ekeventstore
-- [S9] Calendar Scripting Guide, "Add an Attendee to an Event": https://developer.apple.com/library/archive/documentation/AppleApplications/Conceptual/CalendarScriptingGuide/Calendar-AddanAttendeetoanEvent.html
-- [S10] `predicateForEvents(withStart:end:calendars:)`: https://developer.apple.com/documentation/eventkit/ekeventstore/predicateforevents(withstart:end:calendars:)
-- [S11] `EKEvent.eventIdentifier`: https://developer.apple.com/documentation/eventkit/ekevent/eventidentifier
-- [S12] `calendarItemExternalIdentifier`: https://developer.apple.com/documentation/eventkit/ekcalendaritem/calendaritemexternalidentifier
-- [S13] `NSAppleEventsUsageDescription`: https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription
-- [S14] JavaScript for Automation, OS X 10.10 release notes: https://developer.apple.com/library/archive/releasenotes/InterapplicationCommunication/RN-JavaScriptForAutomation/Articles/OSX10-10.html
-- [S15] `AEDeterminePermissionToAutomateTarget` (header documentation): https://docs.rs/objc2-core-services/0.3.2/objc2_core_services/fn.AEDeterminePermissionToAutomateTarget.html ; https://developer.apple.com/forums/thread/130949
-- [S16] Mojave privacy protection and Full Disk Access: https://eclecticlight.co/2018/09/17/managing-mojaves-privacy-protection-privacy-controls/
-- [S17] `CNContactStore.requestAccess(for:completionHandler:)`: https://developer.apple.com/documentation/contacts/cncontactstore/requestaccess(for:completionhandler:)
-- [S18] `NSContactsUsageDescription`: https://developer.apple.com/documentation/bundleresources/information-property-list/nscontactsusagedescription
-- [S19] `CNContact.predicateForContacts(matchingEmailAddress:)`: https://developer.apple.com/documentation/contacts/cncontact/predicateforcontacts(matchingemailaddress:)
-- [S20] TN2083, Daemons and Agents: https://developer.apple.com/library/archive/technotes/tn2083/_index.html
-- [S21] Swift Forums, an Info.plist in a command-line tool (`-sectcreate __TEXT __info_plist`): https://forums.swift.org/t/swift-package-manager-use-of-info-plist-use-for-apps/6532
-- [S22] A CLI, TCC and the embedded Info.plist (responsible process, `otool` check): https://steipete.me/posts/2025/applescript-cli-macos-complete-guide
-- [S23] Microsoft Graph `calendar: getSchedule`, permissions: https://learn.microsoft.com/en-us/graph/api/calendar-getschedule
-- [S24] Public and confidential client apps (MSAL): https://learn.microsoft.com/en-us/entra/identity-platform/msal-client-applications
-- [S25] Convert a single-tenant app to multitenant, user and admin consent: https://learn.microsoft.com/en-us/entra/identity-platform/howto-convert-app-to-be-multi-tenant
-- [S26] Google, OAuth 2.0 for iOS and desktop apps (public clients, PKCE, loopback): https://developers.google.com/identity/protocols/oauth2/native-app
-- [S27] Google Cloud, verification requirements (sensitive and restricted scopes, security assessment): https://support.google.com/cloud/answer/13464321
+- Accounts framework (deprecated): https://developer.apple.com/documentation/accounts
+- Add your email and other accounts on Mac:
+  https://support.apple.com/guide/mac-help/add-your-email-and-other-accounts-mh35565/mac
+- `requestFullAccessToEvents(completion:)`:
+  https://developer.apple.com/documentation/eventkit/ekeventstore/requestfullaccesstoevents(completion:)
+- `NSCalendarsFullAccessUsageDescription`:
+  https://developer.apple.com/documentation/bundleresources/information-property-list/nscalendarsfullaccessusagedescription
+- `EKSourceType`: https://developer.apple.com/documentation/eventkit/eksourcetype
+- `EKCalendarItem.attendees`:
+  https://developer.apple.com/documentation/eventkit/ekcalendaritem/attendees
+- `EKParticipant`: https://developer.apple.com/documentation/eventkit/ekparticipant
+- `EKEventStore`: https://developer.apple.com/documentation/eventkit/ekeventstore
+- Calendar Scripting Guide, "Add an Attendee to an Event":
+  https://developer.apple.com/library/archive/documentation/AppleApplications/Conceptual/CalendarScriptingGuide/Calendar-AddanAttendeetoanEvent.html
+- `predicateForEvents(withStart:end:calendars:)`:
+  https://developer.apple.com/documentation/eventkit/ekeventstore/predicateforevents(withstart:end:calendars:)
+- `EKEvent.eventIdentifier`:
+  https://developer.apple.com/documentation/eventkit/ekevent/eventidentifier
+- `calendarItemExternalIdentifier`:
+  https://developer.apple.com/documentation/eventkit/ekcalendaritem/calendaritemexternalidentifier
+- `NSAppleEventsUsageDescription`:
+  https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription
+- JavaScript for Automation, OS X 10.10 release notes:
+  https://developer.apple.com/library/archive/releasenotes/InterapplicationCommunication/RN-JavaScriptForAutomation/Articles/OSX10-10.html
+- `AEDeterminePermissionToAutomateTarget` (header documentation):
+  https://docs.rs/objc2-core-services/0.3.2/objc2_core_services/fn.AEDeterminePermissionToAutomateTarget.html
+  ; https://developer.apple.com/forums/thread/130949
+- Mojave privacy protection and Full Disk Access:
+  https://eclecticlight.co/2018/09/17/managing-mojaves-privacy-protection-privacy-controls/
+- `CNContactStore.requestAccess(for:completionHandler:)`:
+  https://developer.apple.com/documentation/contacts/cncontactstore/requestaccess(for:completionhandler:)
+- `NSContactsUsageDescription`:
+  https://developer.apple.com/documentation/bundleresources/information-property-list/nscontactsusagedescription
+- `CNContact.predicateForContacts(matchingEmailAddress:)`:
+  https://developer.apple.com/documentation/contacts/cncontact/predicateforcontacts(matchingemailaddress:)
+- TN2083, Daemons and Agents:
+  https://developer.apple.com/library/archive/technotes/tn2083/_index.html
+- Swift Forums, an Info.plist in a command-line tool (`-sectcreate __TEXT __info_plist`):
+  https://forums.swift.org/t/swift-package-manager-use-of-info-plist-use-for-apps/6532
+- A CLI, TCC and the embedded Info.plist (responsible process, `otool` check):
+  https://steipete.me/posts/2025/applescript-cli-macos-complete-guide
+- Microsoft Graph `calendar: getSchedule`, permissions:
+  https://learn.microsoft.com/en-us/graph/api/calendar-getschedule
+- Public and confidential client apps (MSAL):
+  https://learn.microsoft.com/en-us/entra/identity-platform/msal-client-applications
+- Convert a single-tenant app to multitenant, user and admin consent:
+  https://learn.microsoft.com/en-us/entra/identity-platform/howto-convert-app-to-be-multi-tenant
+- Google, OAuth 2.0 for iOS and desktop apps (public clients, PKCE, loopback):
+  https://developers.google.com/identity/protocols/oauth2/native-app
+- Google Cloud, verification requirements (sensitive and restricted scopes, security assessment):
+  https://support.google.com/cloud/answer/13464321

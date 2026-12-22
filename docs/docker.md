@@ -5,8 +5,9 @@ the security split of a host install: two users, the tokens with the
 owner, Claude with `ea-bot`. You need no `ea-bot` account, no systemd unit
 and no crontab on the host.
 
-This is stage 1: one image with both users and a sudo rule inside it.
-Stage 2 is at the end of this page and is not built.
+This is stage 1: one image that contains both users and a sudo rule
+inside it. Stage 2 is described at the end of this page. Stage 2 is
+not built.
 
 ## What runs
 
@@ -23,8 +24,8 @@ Stage 2 is at the end of this page and is not built.
 | `signin` | owner | The owner role on the host's network, for sign-ins that redirect to `localhost`. | `run` only |
 
 The owner reaches `ea-bot` only through `sudo -u ea-bot`, as on a host
-install. `ea-bot` cannot read the owner's home, the owner's secrets or the
-tokens once mediation is on.
+install. `ea-bot` cannot read the owner's home directory, the owner's
+secrets, or the tokens once mediation is on.
 
 ## Requirements
 
@@ -33,31 +34,33 @@ tokens once mediation is on.
 - About 1 GB of disk for the image (0.8 GB measured with Chromium).
 - An amd64 or arm64 machine that stays on.
 
-`setup` and `signin` run with `network_mode: host`, so the Microsoft
-auth-code flow's redirect to `localhost:8400` reaches the container. On
-Linux that is the host's own network. Docker Desktop (macOS, Windows)
-supports host networking only when it is turned on: Settings, Resources,
-Network, "Enable host networking" (Docker Desktop 4.34 or later). Without
-it the container still reaches the internet, but a browser on your Mac
-cannot reach its `localhost:8400`. The alternative the code allows is
-the device-code flow: answer `device_code` for the Graph auth method (the
-tenant must allow public client flows), which prints a link and a code
-for any browser and needs no redirect; the Google sign-in already asks
-you to paste the address back and needs no redirect either.
+`setup` and `signin` run with `network_mode: host`. This setting lets the
+Microsoft auth-code flow redirect to `localhost:8400` reach the
+container. On Linux, the container shares the host's own network. Docker
+Desktop (macOS, Windows) supports host networking only when you turn it
+on: Settings, Resources, Network, "Enable host networking" (Docker
+Desktop 4.34 or later). Without this setting, the container still reaches
+the internet, but a browser on your Mac cannot reach its
+`localhost:8400`. The code also allows the device-code flow as an
+alternative. Answer `device_code` for the Graph auth method to use it.
+The tenant must allow public client flows. This flow prints a link and a
+code that you can open in any browser, and it needs no redirect. The
+Google sign-in already asks you to paste the address back, so it also
+needs no redirect.
 
 ## Quick start
 
-Copy the settings file and edit it: set `TZ` to your timezone (the cron
-schedules use it) and `EA_PROFILE` to the mode: `reviewer` (no chat:
-reports as files, the default here), `assistant` (one chat) or
-`collaborator` (a chat plus a room for each big project). `OWNER_UID` and `OWNER_GID` match your own (`id -u`,
-`id -g`) when you want to read the volumes from the host.
+Copy the settings file and edit it. Set `TZ` to your timezone, because the cron schedules use it.
+Set `EA_PROFILE` to the mode you want: `reviewer` (no chat, reports as files, the default here),
+`assistant` (one chat) or `collaborator` (a chat plus a room for each big project). Set `OWNER_UID`
+and `OWNER_GID` to your own user and group IDs (`id -u`, `id -g`) when you want to read the volumes
+from the host.
 
 ```bash
 cp deploy/docker/env.example .env
 ```
 
-Then three commands:
+Then run three commands:
 
 ```bash
 docker compose build                 # 1. the image (a few minutes)
@@ -65,15 +68,13 @@ docker compose run --rm setup        # 2. the first configuration, once
 docker compose up -d                 # 3. the stack
 ```
 
-Step 2 asks the setup questions in your terminal and ends with the
-doctor's checklist ([First run](#first-run-docker-compose-run---rm-setup)
-says what it does). Two of its steps need you in a browser: the Claude
-login for `ea-bot` and the Microsoft sign-in. Step 3 starts `init`, the
-mediator and the scheduler; `docker compose --profile assistant up -d`
-adds the chat bot (the same for `collaborator`). In a chat mode the chat is the web chat the bot
-serves itself, so the stack needs no chat server: set
-`WEBCHAT_PUBLIC_URL` in `.env` before step 2 and put TLS in front
-([Web chat](#web-chat)).
+Step 2 asks the setup questions in your terminal and ends with the doctor's checklist
+([First run](#first-run-docker-compose-run---rm-setup) says what it does). Two of its steps need
+you in a browser: the Claude login for `ea-bot` and the Microsoft sign-in. Step 3 starts `init`,
+the mediator and the scheduler. `docker compose --profile assistant up -d` adds the chat bot
+(the same for `collaborator`). In a chat mode, the chat is the web chat the bot serves itself,
+so the stack needs no chat server. Set `WEBCHAT_PUBLIC_URL` in `.env` before step 2 and put TLS
+in front ([Web chat](#web-chat)).
 
 To check the install again later:
 
@@ -81,7 +82,7 @@ To check the install again later:
 docker compose run --rm owner python3 /opt/ea-system/scripts/ea-doctor.py --profile reviewer
 ```
 
-Use your own mode. In a container the doctor also warns that
+Use your own mode. In a container, the doctor also warns that
 systemd is not available and that `crontab.master` is missing. Both
 warnings are expected: compose replaces systemd, and supercronic
 replaces the crontab.
@@ -89,16 +90,18 @@ replaces the crontab.
 ## First run: `docker compose run --rm setup`
 
 The `setup` service runs the entrypoint's `setup` role once, with a
-terminal. It is the container's `/setup`: the host skill runs `sudo`, the
-service-account and cron installers and the owner's own Claude Code,
-none of which exist here, so the role does the same work with the users
-the image already has. Each step runs as the user who owns what it
-writes, the host install's split: `~/.ea` (the `ea-data` volume) is
-ea-bot's space, mode 0750, so the config files and `~/.ea/.env` are
-written as `ea-bot`; the secrets, the push settings and the tokens are
-the owner's. The owner cannot create files in `~/.ea`, and ea-bot cannot
-enter `~/.ea-private`. `init` runs first (the service depends on it), so
-the volumes hold the config templates.
+terminal. It replaces the container's `/setup` script. On the host, the
+skill runs `sudo`, the service-account and cron installers, and the
+owner's own Claude Code. None of these exist inside the container. So the
+role performs the same work using the users already present in the image.
+Each step runs as the user who owns the files it writes. This follows the
+same split as the host install. The `~/.ea` directory (the `ea-data`
+volume) is ea-bot's space, with mode 0750. The config files and
+`~/.ea/.env` are written as `ea-bot`. The secrets, the push settings, and
+the tokens belong to the owner. The owner cannot create files in `~/.ea`.
+ea-bot cannot enter `~/.ea-private`. The `init` service runs first,
+because `setup` depends on it. After `init` completes, the volumes hold
+the config templates.
 
 In order:
 
@@ -132,29 +135,30 @@ In order:
 4. **The phone push**, on `reviewer`, as the owner:
    `scripts/install/user_init.py --phase push` writes the owner-private `push.json`.
 
-5. **The Claude login for `ea-bot`**, interactive: `claude auth login`
-   (open the link it prints, sign in with the subscription the EA runs
-   on, paste the code back), or `claude setup-token` for a long-lived
-   token that the role stores in ea-bot's Claude settings (renew yearly;
-   `docs/macos-claude-binary.md` describes the same token on macOS). The
-   login lives in the `ea-bot-claude` volume.
+5. **The Claude login for `ea-bot`**, interactive: run
+   `claude auth login`. Open the link it prints, sign in with the
+   subscription the EA runs on, and paste the code back. Alternatively,
+   run `claude setup-token` to create a long-lived token. The role
+   stores this token in ea-bot's Claude settings. Renew the token
+   yearly. `docs/macos-claude-binary.md` describes the same token on
+   macOS. The login lives in the `ea-bot-claude` volume.
 
 6. **The Microsoft sign-in**, as the owner, interactive:
-   `preprocessor/graph_client.py` with the settings of step 2. The device
-   code flow prints a link and a code for any browser. The confidential
-   flow prints a link to open on this machine and waits for the redirect
-   on `localhost:8400`; the `setup` service runs on the host's network
-   for that, like `signin`. After a confidential sign-in the role aligns
-   the requested scopes to what the app grants (`--align --write`). The
-   token lands in `~/.ea/auth` as the owner's file.
+   `preprocessor/graph_client.py` uses the settings from step 2. The
+   device code flow prints a link and a code for any browser. The
+   confidential flow prints a link to open on this machine and waits for
+   the redirect on `localhost:8400`. The `setup` service runs on the
+   host's network for this, like `signin`. After a confidential sign-in,
+   the role aligns the requested scopes to what the app grants
+   (`--align --write`). The token lands in `~/.ea/auth` as the owner's
+   file.
 
 6b. **The tone phase**, right after a successful Microsoft sign-in:
-   `scripts/install/user_init.py --phase tone` runs as the owner, who holds the mail
-   token, and writes the style baseline from your sent mail to a
-   directory only the owner can enter; `ea-bot` then writes it into its
-   config as `writing-style-baseline.json`. With no sign-in the step is
-   skipped, and the weekly style sync does the same work once the token
-   is there.
+`scripts/install/user_init.py --phase tone` runs as the owner, who holds the mail
+token. It writes the style baseline from your sent mail to a directory only the
+owner can enter. Then `ea-bot` writes it into its config as
+`writing-style-baseline.json`. If there is no sign-in, the step is skipped. The
+weekly style sync does the same work once the token is available.
 
 7. **Google Calendar**, when `~/.ea/auth/google_client_secret.json` is
    already in place (SETUP.md, Google OAuth app); otherwise the role prints the
@@ -163,33 +167,32 @@ In order:
 8. **The install overlay**, rendered as `ea-bot` and installed in the
    deployed tree as the owner ([Install overlay](#install-overlay)).
 
-9. **The doctor**, as the owner: `ea-doctor.py --profile <yours>
-   --expect-missing <names>`. The role's exit status is the doctor's. The
-   expected misses are the EA-Managed calendar (SETUP.md, Google OAuth app: create
-   it in Google Calendar and put its id in `scheduling-preferences.json`;
-   a warning on `reviewer`) and whichever of the two
-   logins you skipped. Everything else the doctor prints as a warning
-   (systemd, `crontab.master`, the optional `EA_*` settings, the Google
-   tokens, the deck builder) is the container's normal state; a FAIL
-   names its fix.
+9. **The doctor**, as the owner:
+   `ea-doctor.py --profile <yours> --expect-missing <names>`. The role's exit
+   status is the doctor's. The expected misses are the EA-Managed calendar
+   (SETUP.md, Google OAuth app: create it in Google Calendar and put its id in
+   `scheduling-preferences.json`; a warning on `reviewer`) and whichever of the
+   two logins you skipped. Everything else the doctor prints as a warning
+   (systemd, `crontab.master`, the optional `EA_*` settings, the Google tokens,
+   the deck builder) is the container's normal state. A FAIL names its fix.
 
-Run `setup` again to change an answer: each phase shows the current
-value as its default and rewrites its file, and a login that exists is
-kept. Finish with `docker compose up -d`.
+Run `setup` again to change an answer. Each phase shows the current
+value as its default and rewrites its file. A login that already
+exists is kept. Finish with `docker compose up -d`.
 
-**Without prompts.** `--answers FILE` takes every answer from a JSON
-file by key (`scripts/install/user_init.py --answers`; `docs/install-testing.md` lists
-the keys, and the role adds `chat-frontend` (`web` or `slack`),
-`webchat-public-url`, `slack-owner-id` and `claude-login`), asks nothing and
-skips the two logins, which need a terminal. Mount the file where the argument names it:
+**Without prompts.** `--answers FILE` takes every answer from a JSON file by key
+(`scripts/install/user_init.py --answers`; `docs/install-testing.md` lists the keys, and
+the role adds `chat-frontend` (`web` or `slack`), `webchat-public-url`, `slack-owner-id`
+and `claude-login`). It asks nothing and skips the two logins, which need a terminal.
+Mount the file where the argument names it:
 
 ```bash
 docker compose run --rm -v ./answers.json:/answers.json:ro setup --answers /answers.json
 ```
 
 `ea-bot` reads a copy of the file with the secret keys removed
-(`graph-client-secret`, the chat tokens); the owner's steps read the
-same copy and root writes the secrets. The install smoke runs the role
+(`graph-client-secret`, the chat tokens). The owner's steps read the
+same copy. Root writes the secrets. The install smoke runs the role
 this way (`tests/install/docker-smoke.sh setup`, with
 `tests/install/answers-reviewer.json`).
 
@@ -202,29 +205,31 @@ this way (`tests/install/docker-smoke.sh setup`, with
 | `ea-bot-claude` | `/home/ea-bot/.claude` | ea-bot's Claude Code login, config file and session transcripts. |
 
 `OWNER_USER` in `.env` (default `owner`) names the owner user in the
-image; the same value sets its home and the mount point above.
+image. The same value sets the owner's home directory and the mount
+point listed above.
 
-The volumes outlive the containers. `docker compose down` keeps them;
+The volumes outlive the containers. `docker compose down` keeps them.
 `docker compose down -v` deletes them, and with them every token, the
 ledger and the Claude login.
 
-Use these named volumes, not bind mounts. The image holds each volume's
-directories with their owners and modes (the ones `scripts/install/setup-ea-user.sh` sets
-on a host), and Docker copies them into a new named volume. `init` stops
-with a message when a volume belongs to the wrong user, rather than chown
-a tree that `ea-bot` can change.
+Use these named volumes, not bind mounts. The image holds each volume's directories with
+their owners and modes, which are the same ones `scripts/install/setup-ea-user.sh` sets
+on a host. Docker copies these directories into a new named volume. `init` stops with a
+message when a volume belongs to the wrong user, rather than chown a tree that `ea-bot`
+can change.
 
-The code is in the image, not in a volume: `/opt/ea-system` for the
-owner's jobs and services (the bot, the mediator, the scheduler and the
-`owner` role all run from it; its parent is root's), and
-`/home/ea-bot/ea-system` for the Claude sessions the chat lanes start.
-Both belong to the owner and no one else can write them. No owner
-process runs code from the copy in ea-bot's home, whose parent ea-bot
-owns (`docs/security-model.md`, owner services off the ea-bot tree).
+The code is in the image, not in a volume. `/opt/ea-system` holds the
+owner's jobs and services. The bot, the mediator, the scheduler and the
+`owner` role all run from it. Its parent directory belongs to root.
+`/home/ea-bot/ea-system` holds the Claude sessions that the chat lanes
+start. Both directories belong to the owner, and no one else can write
+them. No owner process runs code from the copy in ea-bot's home. ea-bot
+owns the parent of that copy (`docs/security-model.md`, owner services off
+the ea-bot tree).
 
 ## Claude login
 
-`ea-bot` needs its own Claude login. The `setup` role asks for it; to do
+`ea-bot` needs its own Claude login. The `setup` role asks for it. To do
 it again later, run Claude Code as `ea-bot`:
 
 ```bash
@@ -234,28 +239,27 @@ docker compose run --rm agent claude auth login
 Follow the link it prints and paste the code back. The login is kept in
 the `ea-bot-claude` volume.
 
-For a login without a browser on this machine, make a long-lived token
+To log in without a browser on this machine, create a long-lived token
 instead:
 
 ```bash
 docker compose run --rm agent claude setup-token
 ```
 
-Then put the token in ea-bot's Claude settings as
-`CLAUDE_CODE_OAUTH_TOKEN`, the way `docs/macos-claude-binary.md`
-describes for macOS (the `setup` role does this when you choose the
-token).
+Then set `CLAUDE_CODE_OAUTH_TOKEN` in ea-bot's Claude settings.
+Follow the same steps that `docs/macos-claude-binary.md` describes
+for macOS. The `setup` role does this when you choose the token.
 
-The image pins Claude Code by version and checksum, and the first start
-turns the self-updater off in ea-bot's settings. To move to a new version,
-see [Upgrade](#upgrade).
+The image pins Claude Code by version and checksum. The first start turns
+the self-updater off in ea-bot's settings. To move to a new version, see
+[Upgrade](#upgrade).
 
 ## Config
 
-The `init` service copies the config templates into `ea-data` on the
-first start and writes `EA_PROFILE` into the new `ea-config.json`. Later
-changes to the mode go in `ea-config.json`
-(`python3 preprocessor/ea_config.py set-profile <mode>`).
+On the first start, the `init` service copies the config templates into
+`ea-data` and writes `EA_PROFILE` into the new `ea-config.json`. To
+change the mode later, edit `ea-config.json` or run
+`python3 preprocessor/ea_config.py set-profile <mode>`.
 
 To replace a config file, copy it in and start again:
 
@@ -264,42 +268,45 @@ docker compose cp ./user-profile.json mediator:/home/ea-bot/.ea/config/user-prof
 docker compose up -d
 ```
 
-`init` runs on every `up`. As `ea-bot`, it rewrites a copied-in config
-file (or `~/.ea/.env`) as an `ea-bot` file, mode 0640, readable by group
-`ea`.
+`init` runs on every `up`. It runs as `ea-bot`. When it finds a
+copied-in config file (or `~/.ea/.env`), it rewrites that file as an
+`ea-bot` file with mode 0640, readable by group `ea`.
 
-Secrets go in `secrets.env` in the `ea-private` volume, not in `.env`:
+Store secrets in `secrets.env` in the `ea-private` volume, not in
+`.env`:
 
 ```bash
 docker compose cp ./secrets.env mediator:/home/owner/.ea-private/secrets.env
 docker compose up -d
 ```
 
-`init` makes `secrets.env`, `bot.env`, `crontab.extra`, `chat.json`,
-`webchat-pair.token` and `webchat-relay.json` the owner's, mode 0600, and
-the directory 0700.
+`init` sets the owner and mode 0600 on `secrets.env`, `bot.env`,
+`crontab.extra`, `chat.json`, `webchat-pair.token` and
+`webchat-relay.json`. It sets the directory to mode 0700.
 
 ## A step by hand
 
-The `setup` role is the normal path. Each of its steps is also one
-`docker compose run`, for a change later or a step it skipped; the user
-each runs as is the one who owns the file, the split
-[First run](#first-run-docker-compose-run---rm-setup) describes.
+The `setup` role is the normal path. Each of its steps can also be run
+on its own later, as a single `docker compose run`, to apply a change
+or to repeat a step that was skipped. The user who runs each step is
+the file owner. The
+[First run](#first-run-docker-compose-run---rm-setup) section describes
+this split.
 
-- **A config phase**, as `ea-bot` through the `agent` service:
+- **A config phase**, run as `ea-bot` through the `agent` service:
 
   ```bash
   docker compose run --rm agent python3 /home/ea-bot/ea-system/scripts/install/user_init.py --phase scheduling
   ```
 
-  The phases are `identity`, `scheduling`, `inbox`, `autonomy`,
-  `groups`, `deadlines`, `style`, `reimbursement`, `vip`, `state` and
-  `summary`; `push` runs as the owner (`owner` in place of `agent`,
-  `/opt/ea-system/scripts/install/user_init.py`). `auth` stays out of the container: it
-  signs in as the user that runs it, and run as ea-bot it would put the
-  client secret in ea-bot's own private directory; the `setup` role's own
-  `.env` step and the owner's sign-in replace it. A finished
-  `user-profile.json` can be copied in instead:
+  The phases are `identity`, `scheduling`, `inbox`, `autonomy`, `groups`, `deadlines`,
+  `style`, `reimbursement`, `vip`, `state` and `summary`. The `push` phase runs as the
+  owner, using `owner` in place of `agent`
+  (`/opt/ea-system/scripts/install/user_init.py`). The `auth` phase does not run inside
+  the container. It signs in as the user that runs it, so running it as ea-bot would
+  place the client secret in ea-bot's own private directory. The `setup` role's own
+  `.env` step and the owner's sign-in replace it. A finished `user-profile.json` can be
+  copied in instead:
 
   ```bash
   docker compose run --rm -T agent sh -c 'umask 027; cat > /home/ea-bot/.ea/config/user-profile.json' < ./user-profile.json
@@ -308,15 +315,16 @@ each runs as is the one who owns the file, the split
 - **`~/.ea/.env`**, the non-secret settings (`GRAPH_AUTH_METHOD`,
   `GRAPH_CLIENT_ID`, `GRAPH_AUTHORITY`, `GRAPH_REDIRECT_URI`,
   `GRAPH_SCOPES`, `EA_MODEL`, the `EA_SLACK_*` ids; the timezone comes
-  from `TZ` in compose's `.env`), written as `ea-bot`, readable by group
-  `ea` so the owner's loader can take its config keys:
+  from `TZ` in compose's `.env`), written as `ea-bot` and readable by
+  group `ea` so the owner's loader can take its config keys:
 
   ```bash
   docker compose run --rm -T agent sh -c 'umask 027; cat > /home/ea-bot/.ea/.env' < ./ea.env
   ```
 
   The loader (`scripts/owner-io.sh env`) takes only the config keys
-  from this file; a secret put here is skipped with a warning.
+  from this file. It skips any secret it finds and prints a
+  warning.
 
 - **`secrets.env`**, the owner-private secrets (`GRAPH_CLIENT_SECRET`,
   the Slack tokens), written as the owner with mode 0600:
@@ -325,22 +333,24 @@ each runs as is the one who owns the file, the split
   docker compose run --rm -T owner sh -c 'umask 077; cat > "$HOME/.ea-private/secrets.env"' < ./secrets.env
   ```
 
-- **The sign-ins**, as the owner
+- **The sign-ins**, run as the owner
   ([Mail and calendar sign-in](#mail-and-calendar-sign-in)): the
   `signin` service for the auth-code flow, the `owner` service for the
   device-code flow and for Google.
 
-Then `docker compose up -d`: `init` adopts a copied-in file as ea-bot's
-(mode 0640) and renders the install overlay from the new config, and
-each service installs it at start.
+Then run `docker compose up -d`. The `init` service adopts a copied-in
+file as ea-bot's (mode 0640) and renders the install overlay from the
+new config. Each service installs the overlay at start.
 
 ## Install overlay
 
 `CLAUDE.md` names no person and no institution. The install's own facts
 (your name, the institution block of `user-profile.json`, the chat
-streams, the sites and lists) live in the install overlay, which
-`preprocessor/install_overlay.py` renders from the config. Claude Code
-loads it as `CLAUDE.local.md` beside `CLAUDE.md` in the deployed tree.
+streams, the sites and lists) live in the install overlay. The install
+overlay is a file that holds install-specific facts.
+`preprocessor/install_overlay.py` renders the install overlay from the
+config. Claude Code loads the rendered file as `CLAUDE.local.md` beside
+`CLAUDE.md` in the deployed tree.
 
 The entrypoint does both steps at start, after `init` has put the config
 in place:
@@ -350,21 +360,21 @@ in place:
 2. `install --tree /home/ea-bot/ea-system`, as the owner, who owns the
    tree: copies it there as `CLAUDE.local.md`.
 
-The tree is in the image, not in a volume, so `bot`, `agent` and `owner`
+The tree is in the image, not in a volume. So `bot`, `agent` and `owner`
 render again and install their own copy each time they start. After you
-change `user-profile.json` or another config file, run `docker compose up
--d` and `docker compose restart bot`. A failed step is logged and the
-service still starts; the chat prompts then carry the overlay
-themselves.
+change `user-profile.json` or another config file, run
+`docker compose up -d` and `docker compose restart bot`. A failed step is
+logged and the service still starts. The chat prompts then carry the
+overlay themselves.
 
 ## Mail and calendar sign-in
 
-Sign-ins run as the owner, so the tokens belong to the owner from the
+Sign-ins run as the owner. The tokens belong to the owner from the
 start.
 
 - **Microsoft Graph, auth-code flow** (the confidential client most
   universities provision). The flow waits for the browser's redirect on
-  `localhost:8400`, so run it on the host's network:
+  `localhost:8400`. Run it on the host's network:
 
   ```bash
   docker compose run --rm signin
@@ -378,77 +388,72 @@ start.
   docker compose run --rm owner python3 /opt/ea-system/preprocessor/graph_client.py
   ```
 
-- **Google accounts.** The setup prints a link, and you paste the address
-  your browser lands on back into the terminal:
+- **Google accounts.** The setup prints a link. Paste the address your
+  browser lands on back into the terminal:
 
   ```bash
   docker compose run --rm owner python3 /opt/ea-system/preprocessor/google_calendar_client.py --setup
   ```
 
-The sign-ins write the token files as the owner (mode 0600, or 0660 in
-the owner's own group), where the mediator reads them and `ea-bot` cannot. Sign in again in the container rather than copying
-token files in from a host install: a copied file arrives as root, and
-`init` does not change files in the auth directory.
+The sign-ins write the token files as the owner, with mode 0600 or 0660 in the owner's own group.
+The mediator reads these files, and `ea-bot` cannot. Sign in again in the container rather than
+copying token files in from a host install. A copied file arrives as root, and `init` does not
+change files in the auth directory.
 
 ## Modes and cron jobs
 
-The scheduler writes its crontab at every start with
-`deploy/docker/crontab.py`, from the mode in `ea-config.json`. A mode gets
-the lines a host install of that mode gets, from the same table
-(`scripts/install/install_plan.py`; SETUP.md, Cron schedule, lists them):
+The scheduler writes its crontab at every start. It uses
+`deploy/docker/crontab.py` and reads the mode from `ea-config.json`. Each
+mode gets the same lines a host install of that mode gets. The same table
+in `scripts/install/install_plan.py` defines these lines. SETUP.md, under
+"Cron schedule", lists them:
 
-- **Every mode:** ledger sync, the closure scrubber, the calendar
-  reconciler, the digests, the outbound review, the nightly closure
-  labels and the quiet-hours flush.
-- **The reports:** the morning briefing, the afternoon update and the
-  weekly audit, on `reports.schedule`: `weekdays` (the default), `daily`,
-  or `none`, which leaves them to a run by hand
-  (`run-agent.sh morning-briefing --now`).
-- **While drafting is on:** the weekly style sync and the monthly style
-  analysis.
-- **assistant and collaborator:** also the scheduling and priority checks,
-  the intraday intake and deferred sends; and the
-  web chat's nightly backup where the web chat runs (the `chat.json` in
-  the `ea-private` volume names it). The snapshots stay in that volume, so
-  they guard against a damaged store, not a lost volume: copy the volume
-  itself elsewhere for that.
-- **Admissions filter and digest:** when `ea-config.json` enables
-  `admissions_filter` (a host install adds these two by hand).
-- **Plugins:** one line per schedule of each plugin in `~/.ea/plugins/`.
-  A v1 plugin's own `plugin.json` decides; a v2 plugin is scheduled from
-  the owner's lock (`plugins.lock.json` in the `ea-private` volume), so
-  it needs an enabled, accepted entry there first:
+- **Every mode:** ledger sync, the closure scrubber, the calendar reconciler, the digests, the
+  outbound review, the nightly closure labels, and the quiet-hours flush.
+- **The reports:** the morning briefing, the afternoon update, and the weekly audit. These follow
+  `reports.schedule`, which accepts `weekdays` (the default), `daily`, or `none`. The value `none`
+  leaves them to a manual run (`run-agent.sh morning-briefing --now`).
+- **While drafting is on:** the weekly style sync and the monthly style analysis.
+- **assistant and collaborator:** also the scheduling and priority checks, the intraday intake, and
+  the deferred sends. These modes also include the web chat's nightly backup where the web chat
+  runs. The `chat.json` in the `ea-private` volume names it. The snapshots stay in that volume, so
+  they guard against a damaged store, not a lost volume. Copy the volume itself elsewhere to guard
+  against a lost volume.
+- **Admissions filter and digest:** when `ea-config.json` enables `admissions_filter`. A host
+  install adds these two by hand.
+- **Plugins:** one line per schedule of each plugin in `~/.ea/plugins/`. A v1 plugin's own
+  `plugin.json` decides its schedule. A v2 plugin is scheduled from the owner's lock
+  (`plugins.lock.json` in the `ea-private` volume), so it needs an enabled, accepted entry there
+  first:
   `docker compose run --rm owner python3 /opt/ea-system/scripts/ea-plugin.py install git:<url> --accept-capabilities`
-  (`docs/plugins.md`). Owner plugins' cron jobs are the lines
-  `ea-plugin.py cron-lines` prints.
+  (`docs/plugins.md`). Owner plugins' cron jobs are the lines `ea-plugin.py cron-lines` prints.
 
 To add your own lines, put them in `crontab.extra` in the `ea-private`
-volume, then run `docker compose up -d` and `docker compose restart
-scheduler`. The scheduler uses the file only when it belongs to the owner
-and no one else can write it; `init` sets that.
+volume, then run `docker compose up -d` and
+`docker compose restart scheduler`. The scheduler uses the file only when
+it belongs to the owner and no one else can write it. `init` sets that.
 
-Not in the container: the nightly evals (they read git history) and the
-browser token harvests of a host install.
+The container does not include the nightly evals (they read git
+history) or the browser token harvests of a host install.
 
 ## Web chat
 
-In the `assistant` and `collaborator` modes the bot serves its own chat, a web app you
-add to your phone's home screen (SETUP.md, Web chat; the contract is
-docs/webchat.md). In Docker it needs no Tailscale: a TLS proxy you run
-puts it on an HTTPS address, and you sign in once per browser with the
-pairing token.
+In the `assistant` and `collaborator` modes the bot serves its own chat. The chat is a
+web app you add to your phone's home screen (SETUP.md, Web chat; the contract is
+docs/webchat.md). In Docker it needs no Tailscale. A TLS proxy you run puts it on an
+HTTPS address. You sign in once per browser with the pairing token.
 
 **Where it listens.** The bot binds port 8470 on every interface of its
-own container. A proxy on the compose network reaches it as `bot:8470`;
-compose also publishes it on this machine's loopback as
+own container. A proxy on the compose network reaches it as `bot:8470`.
+Compose also publishes it on this machine's loopback as
 `127.0.0.1:${WEBCHAT_PORT}` (default 8470) for a proxy on the host, and
 on no other address. Inside the container the relay client and the
-health check reach it on `127.0.0.1`. A request through the proxy or
-the published port comes from the compose network, never from the
-container's loopback, so it gets no loopback allowance: it must name the
+health check reach it on `127.0.0.1`. A request through the proxy or the
+published port comes from the compose network, never from the
+container's loopback, so it gets no loopback allowance. It must name the
 public host in `Host` and, on a POST, carry the public `Origin`. So
 `http://127.0.0.1:8470/chat/` in a browser on the host loads the page
-but cannot pair; open the chat at its public address.
+but cannot pair. Open the chat at its public address.
 
 **The settings.** Set the address before the first run, in `.env`:
 
@@ -473,13 +478,13 @@ owner-private `chat.json` on the `ea-private` volume:
 }
 ```
 
-The path of the address is the chat's base path (`/chat` when the
-address has none); the proxy passes it unchanged. The identity header is
-off: no tailscaled runs in the stack, so the pairing token is the
-sign-in. To change the address later, or to add the web chat to an
-install that runs on Slack (`--shadow` keeps Slack and mirrors it, as
-webchat.md, Shadow mode describes), run the same seed as the owner and
-restart the bot:
+**The address path.** The path of the address is the chat's base path
+(`/chat` when the address has none). The proxy passes it unchanged. The
+identity header is off: no tailscaled runs in the stack, so the pairing
+token is the sign-in. To change the address later, or to add the web
+chat to an install that runs on Slack (`--shadow` keeps Slack and
+mirrors it, as webchat.md, Shadow mode describes), run the same seed as
+the owner and restart the bot:
 
 ```bash
 docker compose run --rm owner python3 /opt/ea-system/deploy/docker/chat_seed.py web --public-url https://tacitus.example.edu/chat
@@ -488,7 +493,7 @@ docker compose run --rm owner python3 /opt/ea-system/deploy/docker/chat_seed.py 
 docker compose restart bot
 ```
 
-Without `--public-url` the seed takes `WEBCHAT_PUBLIC_URL`, and with
+Without `--public-url` the seed takes `WEBCHAT_PUBLIC_URL`. With
 neither it keeps the address `chat.json` has.
 
 **The store and the token.** Both live on the `ea-private` volume, in
@@ -507,7 +512,7 @@ docker compose run --rm owner sh -c 'cat "$HOME/.ea-private/webchat-pair.token"'
 
 Open the public address, paste the token when the app asks, and add the
 app to the home screen. To sign every browser out, delete the token file
-and restart the bot: it writes a new one, and the notification
+and restart the bot. It writes a new one, and the notification
 subscriptions made under the old one are dropped.
 
 ```bash
@@ -517,38 +522,41 @@ docker compose restart bot
 
 **TLS in front.** A browser keeps the pairing cookie only over HTTPS,
 and installs the app and takes notifications only there. The chat needs
-an origin of its own (scheme, host and port): serve nothing else on its
+an origin of its own (scheme, host and port). Serve nothing else on its
 host name and port.
 
 **What the proxy exposes.** The Caddy example below, as shipped, serves
 the chat's pages and its sign-in page to anyone who can reach the host
-name: on a public DNS name, the whole internet. The pairing token is
-then the only lock on everything behind it, and anyone can try tokens
-(the bot answers one try at a time, with a pause after each wrong one)
-or hold connections open. Give the host name only the reach you need:
+name. On a public DNS name, the whole internet can reach it. The
+pairing token is then the only lock on everything behind it. Anyone can
+try tokens (the bot answers one try at a time, with a pause after each
+wrong one) or hold connections open. Give the host name only the reach
+you need:
 
-- *Listen on one address.* `WEBCHAT_TLS_BIND` in `.env` is the address
-  Caddy's ports are published on (default `0.0.0.0`, every address):
-  name the campus or VPN interface's address.
+- *Listen on one address.* `WEBCHAT_TLS_BIND` in `.env` sets the
+  address that Caddy's ports are published on (default `0.0.0.0`, which
+  means every address). Set it to the campus or VPN interface's
+  address.
 - *Allow only your networks.* Uncomment the `remote_ip` block in the
   `Caddyfile` and list the networks. Caddy sees the client's address
-  only when Docker's port publishing keeps it: its iptables path does
-  for IPv4, the userland proxy does not. Check the access log before
-  you rely on it.
+  only when Docker's port publishing preserves it. Docker's iptables
+  path preserves it for IPv4. The userland proxy does not preserve it.
+  Check the access log before you rely on this.
 - *Require a client certificate.* The commented `client_auth` block in
-  the `Caddyfile` admits only browsers that hold a certificate your own
-  CA signed; each phone and browser needs one installed.
-- *Limit each client's rate.* Caddy's stock image has no rate limiter
-  (it takes a custom build with a rate-limit module). nginx has one,
-  below.
+  the `Caddyfile` admits only browsers that hold a certificate signed
+  by your own CA. Each phone and browser needs one installed.
+- *Limit each client's rate.* Caddy's stock image has no rate limiter.
+  Adding one requires a custom build with a rate-limit module. nginx
+  has a rate limiter, shown below.
 
 The Caddyfile removes `Tailscale-User-Login`, `X-Tacitus-Relay` and
-`X-Tacitus-Relay-Cards` from every request it passes on: only tailscaled
-and the bot's relay client set them, never a client on the internet.
-The bot caps the connections one address may hold (8 of its 64) on a
-host install; behind a proxy every request comes from the proxy's
-address, so the setup role writes `"peer_connections": 0` into the web
-block and the per-client limits belong in the proxy.
+`X-Tacitus-Relay-Cards` from every request it passes on. Only tailscaled
+and the bot's relay client set these headers, never a client on the
+internet. On a host install, the bot caps the connections one address
+may hold at 8 out of 64. Behind a proxy, every request comes from the
+proxy's address. In that case, the setup role writes
+`"peer_connections": 0` into the web block. The per-client limits belong
+in the proxy.
 
 - *Caddy on the compose network* (`deploy/docker/webchat-tls/`). Set
   `WEBCHAT_HOST` to the host name of `WEBCHAT_PUBLIC_URL`, then:
@@ -558,19 +566,20 @@ block and the per-client limits belong in the proxy.
   docker compose --profile assistant up -d
   ```
 
-  Compose reads `compose.override.yaml` with `compose.yaml`, so the
-  `webchat-tls` service starts with the bot. It publishes
-  `WEBCHAT_HTTPS_PORT` (443) and `WEBCHAT_HTTP_PORT` (80), keeps its
-  certificates in the `webchat-tls` volume, and passes every request to
-  `bot:8470` with its `Host`, path and body as sent, the event stream
-  unbuffered. For a public DNS name that reaches this machine on ports 80
-  and 443, Caddy gets a Let's Encrypt certificate and renews it. For a
-  certificate from your institution, mount its directory (the commented
-  line in the compose file) and uncomment the `tls` line in the
-  `Caddyfile`. A name under `.localhost` gets a certificate from Caddy's
-  own authority, which a browser warns about: for a test only.
-- *nginx on the host*, in the `server` block of the chat's host name
-  with your certificate, proxying to the published port:
+  Compose reads `compose.override.yaml` together with `compose.yaml`, so
+  the `webchat-tls` service starts with the bot. It publishes
+  `WEBCHAT_HTTPS_PORT` (443) and `WEBCHAT_HTTP_PORT` (80). It keeps its
+  certificates in the `webchat-tls` volume. It passes every request to
+  `bot:8470` with the `Host`, path and body unchanged, and the event
+  stream is unbuffered. For a public DNS name that reaches this machine
+  on ports 80 and 443, Caddy gets a Let's Encrypt certificate and renews
+  it automatically. For a certificate from your institution, mount its
+  directory (the commented line in the compose file) and uncomment the
+  `tls` line in the `Caddyfile`. A name under `.localhost` gets a
+  certificate from Caddy's own authority. A browser warns about this
+  certificate, so use it for testing only.
+- *nginx on the host*, in the `server` block of the chat's host name with
+  your certificate, proxying to the published port:
 
   ```nginx
   # in the http block: per-client limits, by the client's address
@@ -612,13 +621,14 @@ check the settings, the sign-in and the store:
 docker compose run --rm owner python3 /opt/ea-system/scripts/ea-doctor.py --profile assistant
 ```
 
-**The relay.** A phone off the network the proxy serves reaches the
-chat through a relay that sees only ciphertext (docs/webchat-relay.md).
-The bot's relay client makes outbound HTTPS requests only and needs no
-port. As the owner, create the key file on the `ea-private` volume, add
-the `relay` block to `chat.json` with the install id it printed (only
-`url` and `install_id`; the key file keeps its default beside the
-store), and restart the bot:
+**The relay.** A phone that is not on the network the proxy serves can
+reach the chat through a relay. The relay sees only ciphertext
+(docs/webchat-relay.md). The bot's relay client makes outbound HTTPS
+requests only. It does not need an open port. As the owner, create the
+key file on the `ea-private` volume. Then add the `relay` block to
+`chat.json`. Set the install id to the value the key file creation
+printed. Include only `url` and `install_id` in the block. The key file
+keeps its default location beside the store. Then restart the bot:
 
 ```bash
 docker compose run --rm owner sh -c 'python3 /opt/ea-system/scripts/webchat-relay.py init --key-file "$HOME/.ea-private/webchat-relay.json" --relay-url https://relay.example.net'
@@ -626,12 +636,12 @@ docker compose run --rm owner python3 /opt/ea-system/deploy/docker/chat_seed.py 
 docker compose restart bot
 ```
 
-`docker compose logs bot` then says `relay: connected`. Add a phone or a
-computer from "Add a device" in the web chat at its public address
-("Another phone" or "A computer"; docs/webchat-relay.md, Owner steps,
-from step 6; the commands there run through `docker compose run --rm
-owner`). `chat_seed.py relay --off`
-removes the block.
+Run `docker compose logs bot`. It should say `relay: connected`. Add a
+phone or a computer from "Add a device" in the web chat at its public
+address. Choose "Another phone" or "A computer" (docs/webchat-relay.md,
+Owner steps, from step 6; the commands there run through
+`docker compose run --rm owner`). `chat_seed.py relay --off` removes the
+block.
 
 ## Upgrade
 
@@ -642,15 +652,16 @@ docker compose up -d
 ```
 
 The updater (`scripts/update.py`, [updates.md](updates.md)) does not run
-in a container: the code is in the image. `update.py check` inside one
-still says which signed release is newest on the channel.
+inside a container, because the code is already in the image. Running
+`update.py check` inside a container still reports which signed release
+is the newest on the channel.
 
-The volumes keep the state, the config and the logins. To move Claude Code
-to a new version, set `CLAUDE_CODE_VERSION` in the Dockerfile and the two
+The volumes keep the state, the config and the logins. To move Claude Code to
+a new version, set `CLAUDE_CODE_VERSION` in the Dockerfile and set the two
 `CLAUDE_CODE_SHA256_*` values from that version's release manifest
 (`https://downloads.claude.ai/claude-code-releases/<version>/manifest.json`).
 To move a Python package, edit `deploy/docker/requirements.top`, run
-`bash deploy/docker/lock.sh` and rebuild.
+`bash deploy/docker/lock.sh`, and rebuild.
 
 ## Differences from a host install
 
@@ -658,9 +669,9 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
   runbook step that runs `systemctl restart ea-chat-bot` maps to this.
 - **No deploy hook.** A commit does not change a running container. Build
   and `up` again.
-- **No resident pane.** Chat runs one Claude session per topic, the
-  default. The tmux resident is not started.
-- **The web chat behind your TLS proxy**, not `tailscale serve`: the
+- **No resident pane.** Chat runs one Claude session per topic, which is
+  the default. The tmux resident is not started.
+- **The web chat sits behind your TLS proxy**, not `tailscale serve`: the
   identity header is off and the pairing token is the sign-in
   ([Web chat](#web-chat)).
 - **Debian packages** come from the trixie archive at build time. The base
@@ -668,9 +679,11 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
 
 ## Stage 2 (not built)
 
-Stage 1 keeps a sudo rule inside the image: the owner may run anything as
-`ea-bot`. Stage 2 replaces it with a runner service. It would run as
-`ea-bot` in its own container and take turn requests from the bot over a
-Unix socket on a shared volume. The bot and the mediator would then have
-no way to start `ea-bot` processes directly, and the agent container would
-have no sudo at all. Build it only after stage 1 has run a full week.
+Stage 1 keeps a sudo rule inside the image: the owner may run any command
+as `ea-bot`. Stage 2 replaces that rule with a runner service. The runner
+service would run as `ea-bot` in its own container. It would take turn
+requests from the bot over a Unix socket on a shared volume. A shared
+volume is a directory that both containers can access. After stage 2,
+neither the bot nor the mediator would have a way to start `ea-bot`
+processes directly. The agent container would have no sudo at all. Build
+stage 2 only after stage 1 has run for a full week.
