@@ -505,6 +505,16 @@ holds for that version, and the dependencies that version declares on
 standard error; `python3 scripts/pinned_packages.py check` parses the
 list.
 
+A test holds the rule. `python3 scripts/pinned_packages.py lint` reads
+both requirement files, `requirements-pinned-baseline.txt` (the floors
+that existed when the lint began, which need no entry) and the list. For
+each name the baseline lacks, or whose floor is above the baseline's, it
+needs an entry at or above that floor, and it exits 1 naming the
+`line` command that makes it. A line that ends in `# optional` is not
+read. The test in `tests/test_update_packages.py` runs it, so a pull
+request that adds or raises a requirement without its entry fails the
+wall. Leave the baseline as it is.
+
 The assistant's account has its own environment
 (`<its home>/ea-system/.venv`), which neither the check nor the install
 touches. The doctor's `ea-bot: packages` row and a status light notice
