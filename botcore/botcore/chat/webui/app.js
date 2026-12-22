@@ -4911,7 +4911,7 @@ const settingsShown = () => {
 // are dialogs of their own, so the menu closes for them.
 const PAGES = { menu: ['settings-menu', 'Settings'], notify: ['notify-settings', 'Notifications'],
   routing: ['routing-settings', 'Models'], home: ['home-settings', 'Home'], transcripts: ['transcript-settings', 'Meeting transcripts'],
-  week: ['week-settings', 'This week'] };
+  week: ['week-settings', 'This week'], closed: ['closed-settings', 'Closed without asking'] };
 
 // Settings, "Passkey for Send": shown where the Graph gate holds the mail
 // sign-in. A tap makes a passkey on this device; the owner installs its
@@ -4988,6 +4988,12 @@ async function settingsPage(page) {
     }, (e) => { $('week-note').textContent = `Could not read this week: ${e.message}`; });
     return;
   }
+  if (page === 'closed') {
+    $('cl-note').textContent = '';
+    $('cl-list').replaceChildren(); $('cl-kinds').replaceChildren();
+    call('GET', '/settings/closed').then(renderClosed, (e) => { $('cl-note').textContent = `Could not read the list: ${e.message}`; });
+    return;
+  }
   if (page === 'transcripts') {
     $('tr-note').textContent = '';
     call('GET', '/settings/transcripts').then(renderTranscripts, (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
@@ -5017,6 +5023,7 @@ function settingsMenu() {
   $('go-home').addEventListener('click', () => settingsPage('home'));
   $('go-transcripts').addEventListener('click', () => settingsPage('transcripts'));
   $('go-week').addEventListener('click', () => settingsPage('week'));
+  $('go-closed').addEventListener('click', () => settingsPage('closed'));
   $('tr-go').addEventListener('click', addFolder);
   $('tr-rows').addEventListener('change', ({ target: t }) => { if (t.name === 'auto' && t.checked) saveTranscripts({ auto: t.value === 'auto' }); });
   $('home-rows').addEventListener('change', saveHomeSettings);
@@ -5117,6 +5124,48 @@ async function saveTranscripts(body) {
     got = await call('GET', '/settings/transcripts').catch(() => null);
   } finally { ctl.forEach((el) => { el.disabled = false; }); }
   if (got) renderTranscripts(got);
+}
+
+// Closed without asking (closed_unasked_page.py): one list of what was closed without a card in the last 30 days, the ones
+// that still stand first with Not done, then each kind of evidence with what it does now, what it still needs and the
+// owner's choice for it. Each change is one save the bot's own process applies as the owner's; through the relay the
+// page only reads, and says so.
+const HANDS = [['ask', 'Ask me'], ['quiet', 'Close quietly'], ['auto', 'Let my record decide']];
+let closedShown = null; // the last answer drawn: what the bot holds, as far as this page knows
+function renderClosed(d) {
+  closedShown = d;
+  const list = d.closes || [], kinds = d.signals || [], own = !T.relay;
+  const day = (at) => new Date(at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  $('cl-list').replaceChildren(...list.map((c) => h('li', {}, h('span', { class: 'cl-title' }, c.title),
+    c.undo && own ? h('button', { type: 'button', class: 'btn small plain', 'aria-label': `Not done: ${c.title}`, onclick: () => saveClosed({ undo: c.id }) }, 'Not done') : null,
+    h('p', {}, `${day(c.at)}. ${c.why}. ${c.state}.`))),
+  ...(d.more ? [h('li', { class: 'cl-none' }, `And ${d.more} older ones.`)] : []),
+  ...(list.length ? [] : [h('li', { class: 'cl-none' }, `Nothing was closed without asking in the last ${d.days || 30} days. When ${B.assistant} takes an item off your list by itself, it shows here with Not done.`)]));
+  $('cl-kinds').replaceChildren(...kinds.map((s, i) => h('li', {}, h('span', { class: 's-name', id: `cl-kind-${i}` }, s.name), h('span', { class: 'cl-now' }, s.now),
+    h('span', { class: 'seg', role: 'radiogroup', 'aria-labelledby': `cl-kind-${i}` }, ...HANDS.map(([v, words]) => h('label', {},
+      h('input', { type: 'radio', name: `cl-hand-${i}`, value: v, checked: s.hand === v, disabled: !own, onchange: () => saveClosed({ signal: s.signal, hand: v }) }), ` ${words}`))),
+    ...s.lines.map((t) => h('p', {}, t)))),
+  ...(kinds.length ? [] : [h('li', { class: 'cl-none' }, `No kind of evidence has a record yet, so ${B.assistant} asks you before it closes anything. Each Done or Not done you answer on a card builds the record.`)]));
+  if (!own) $('cl-note').textContent = `To change these, open ${B.product} on your own network.`;
+  else if (d.on === false) $('cl-note').textContent = `Closing without asking is turned off on this computer, so ${B.assistant} asks every time.`;
+}
+async function saveClosed(body) {
+  const ctl = [...$('closed-settings').querySelectorAll('input, button')], group = document.activeElement?.name;
+  ctl.forEach((el) => { el.disabled = true; }); // one save at a time: each answer is the whole page
+  $('cl-note').textContent = '';
+  let got = null, said = '';
+  try {
+    got = await call('POST', '/settings/closed', body);
+    said = got.said || 'Saved.';
+    if (body.undo) S.homeStale = true;
+  } catch (e) {
+    said = `Not saved: ${e.message}`;
+    got = await call('GET', '/settings/closed').catch(() => null);
+  }
+  // Neither the save nor the read after it answered: the last answer drawn again, so no choice shows that was not saved.
+  if (got || closedShown) renderClosed(got || closedShown); else ctl.forEach((el) => { el.disabled = false; });
+  (group && $('cl-kinds').querySelector(`[name="${group}"]:checked`) || $('settings-back')).focus(); // the redraw took the focus: back on the choice, or on Back
+  $('cl-note').textContent = said;
 }
 
 // Home's page: where the briefing goes and where you answer, each saved on change (the web block's `home`).
@@ -5935,6 +5984,7 @@ async function boot() {
   $('go-home').hidden = T.relay || !shown.home; // saved only from the owner's own copy
   $('go-transcripts').hidden = T.relay || !((S.me && S.me.settings) || []).includes('transcripts'); // the owner's own copy
   $('go-week').hidden = !((S.me && S.me.settings) || []).includes('week'); // only reads: any copy may show it
+  $('go-closed').hidden = !((S.me && S.me.settings) || []).includes('closed'); // any copy reads it; only the owner's own changes it
   $('passkey-row').hidden = true;
   if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
   $('open-settings').hidden = false;

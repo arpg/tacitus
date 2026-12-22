@@ -2546,7 +2546,9 @@ class HomeSettings:
     the This week page (WeekPage, /api/settings/week) and the watched
     transcript folders' page (transcript_watch.WebSettings,
     /api/settings/transcripts) and the scratch-file tidy's switch (state_tidy.WebSettings,
-    /api/settings/tidy) beside it where the front end has none yet."""
+    /api/settings/tidy) and the Closed without asking page
+    (closed_unasked_page.WebSettings, /api/settings/closed) beside it where
+    the front end has none yet."""
 
     def __init__(self, fe) -> None:
         self.fe = fe
@@ -2571,6 +2573,15 @@ class HomeSettings:
                 pages["tidy"] = state_tidy.WebSettings()
             except Exception as e:
                 log.warning("home: the tidy's Settings page is not served: %s", e)
+        if isinstance(pages, dict) and "closed" not in pages:
+            try:
+                try:
+                    import closed_unasked_page
+                except ModuleNotFoundError:
+                    from preprocessor import closed_unasked_page
+                pages["closed"] = closed_unasked_page.WebSettings(fe)
+            except Exception as e:
+                log.warning("home: the Closed without asking page is not served: %s", e)
 
     def _home(self) -> Home | None:
         return getattr(self.fe, "home", None)

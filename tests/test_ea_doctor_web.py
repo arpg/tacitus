@@ -46,12 +46,35 @@ def _install(root: Path, block: dict | None, *, in_config: dict | None = None):
     return ea, priv
 
 
+# The doctor loads tailnet_source by path, so the import hook in
+# tests/conftest.py never reaches it in the child. This launcher registers
+# the module under the doctor's own name with stand-in readers ("no daemon,
+# no unit") before the doctor runs: no row of a test reads the host's
+# Tailscale daemon or systemd, whatever accounts the machine has.
+_RUN_DOCTOR = """
+import importlib.util, runpy, sys
+doctor = sys.argv[1]
+src = doctor.rsplit("scripts", 1)[0] + "botcore/botcore/chat/tailnet_source.py"
+spec = importlib.util.spec_from_file_location("_doctor_tailnet_source", src)
+ts = importlib.util.module_from_spec(spec)
+sys.modules["_doctor_tailnet_source"] = ts
+spec.loader.exec_module(ts)
+ts.read_facts = lambda run=None: (None, "no daemon in tests")
+ts.daemon_main_pids = lambda refresh=False, run=None: frozenset()
+ts.unit_show = lambda unit, props, run=None: None
+ts.daemon_unit = lambda show=None: None
+ts.resident_blocked = lambda user, paths=None, **kw: None
+sys.argv = sys.argv[1:]
+runpy.run_path(doctor, run_name="__main__")
+"""
+
+
 def _rows(ea: Path, priv: Path, profile: str = "assistant", *, container: bool = False) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "EA_CONTAINER"}
     env.update({"EA_DIR": str(ea), "EA_PRIVATE_DIR": str(priv)})
     if container:
         env["EA_CONTAINER"] = "docker"
-    r = subprocess.run([sys.executable, str(DOCTOR), "--json", "--profile", profile],
+    r = subprocess.run([sys.executable, "-c", _RUN_DOCTOR, str(DOCTOR), "--json", "--profile", profile],
                        capture_output=True, text=True, env=env, timeout=120)
     return {x["name"]: x for x in json.loads(r.stdout)["results"]}
 
