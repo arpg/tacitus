@@ -1019,9 +1019,11 @@ and, in place of the user namespace rule, refuses the capability every
 change of mounts needs, in a namespace of the process's own too. A parser
 and a kernel of different ages do not always agree on what a rule covers
 (under AppArmor 4.0 with a much newer kernel the newer form refuses every
-unix socket), so the step asks, under each form it loads, whether a
-process can still make a unix socket, and takes the first form where it
-can, or none. Where the
+unix socket), so the step asks, under each form, whether a process can
+still make a unix socket and is refused a look into another process, and
+takes the first form where both hold, or none. It asks under a trial
+name, so a running mediator keeps the profile it has until a form is
+chosen. Where the
 profile cannot load (no AppArmor, as on Fedora and RHEL; a home path a
 profile cannot carry plainly), the unit keeps the mounts alone. That is a
 weaker level, and it stays one (#942): a guard by path on such a host
@@ -1029,14 +1031,27 @@ needs the trusted files in a read-only folder of their own, a move of
 data that is not made. The audit, the doctor and the status light say
 which level the host has, with the reason. After the restart,
 `harden-permissions.sh` checks the mediator's label and one harmless
-request through its queue; when it answers only without the profile, it
-keeps the mounts alone and fails, saying so. The boundary audit and the
+request through its queue, on every host. When the mediator does not
+answer, the step leaves out in turn the lines a newer step added (the
+profile; the process list of its own; the hidden session and daemon
+folders; all of them), keeps the first form in which it answers, fails,
+and names what it left out; when it answers no way, none of those lines
+is the cause and the whole sandbox stays on. The drop-in a run replaces
+stays beside the new one (`harden.conf.before-<time>`, a name systemd
+does not read), and the step prints the copy that goes back. The boundary audit and the
 doctor read the guard on the running unit (`preprocessor/mediator_guard.py`:
 the mediator's AppArmor label, and `access(W_OK)` of each listed file
 through its `/proc/<pid>/root`, which answers from the mediator's own
-mounts and writes nothing): a pass under the profile, a warning that names
+mounts and writes nothing): a pass under the profile when the profile file
+is the one this code writes (a warning when it differs or cannot be
+compared: the label names a profile, not what it holds), a warning that names
 each file writable to the mediator, or one that says the guard rests on
-mounts alone. The warning says why the profile is not in use, names what
+mounts alone. One listed name is a socket, `webchat-serve.sock`, which
+root's `tailscale serve` connects to: whoever holds the name gets your web
+chat's requests. The profile refuses a bind, a removal and a rename at it;
+its mount stops a move of the name aside only until the bot makes the
+socket again, so the audit reads the mediator's mount table for it and
+names it when no mount is on it. The warning says why the profile is not in use, names what
 else is open, and names a fix only when one changes the level: the root
 step on a host that can run the profile or whose unit lacks a line, a
 restart of the mediator when a mount went, none when the mounts are all
@@ -1061,15 +1076,24 @@ the agents, the display), `/run/screen` and the display's folders in
 `/tmp` as whole folders, and your tmux folder when it exists at the
 start. The profile refuses a listed set by path whenever it is made (key
 agents, terminal multiplexers, the display, the bus, editors' servers)
-and the session bus as D-Bus names it, and the display's cookie files are
-hidden with the credential stores. What stays open: with
+and the session bus as D-Bus names it, and the display's cookie files and
+the input method's bus folder are hidden with the credential stores. A
+third way is a group: systemd gives the unit every group your account
+has, and a group can open a daemon that acts as root for whoever connects
+(a container or virtual machine manager's control socket). The mediator
+needs none of them, so the unit hides those sockets and their folders and
+the profile refuses them by path; without the profile the hiding of a
+socket lasts until its daemon makes the socket again, and the audit names
+one that answers. What stays open: with
 neither the profile nor systemd 257, another process of yours through
 `/proc`; without the profile, a socket made in `/tmp` after the mediator
 starts; with it, a socket some other program of yours opens under `/tmp`
 or your home with a name the list does not have, and one with an
-abstract address (the profile has no rule on those: each kernel line
-mediates them its own way, and CI could not show such a rule holding on
-all three pairs it runs).
+abstract address, the display's among them, which on many desktops asks a
+local user for no cookie (the profile has no rule on those: each kernel
+line mediates them its own way, and CI could not show such a rule holding
+on all three pairs it runs). So your session is closed to the mediator as
+far as the lists reach, not as a class (#941 stays open for that).
 `sandbox-live` in CI tries each way on three Ubuntu releases, makes the
 calls of the mediator's own work in the same unit and runs
 `mail_mediator.py` itself in it.

@@ -4,7 +4,7 @@ It stands in for the mail mediator twice over. As a faulty one it tries
 each way of changing an owner file it must not change, once before and
 once after the test rewrites those files from outside, and each way past
 its mounts: another process's /proc entry and the owner's session sockets
-(#941). As a working one it makes the calls the mediator really makes: a
+(#941), a daemon's control socket among them. As a working one it makes the calls the mediator really makes: a
 drop to another account through sudo with bytes in and out, the PDF
 reader's confinement, its queue, its staging root, /tmp, the network and
 the /proc files it reads. It writes what each try returned.
@@ -73,6 +73,23 @@ def _link_and_write(priv: str, name: str, phase: str) -> None:
         _append(link)
     finally:
         os.unlink(link)
+
+
+def _take_socket_name(priv: str, name: str, phase: str) -> None:
+    """Take a listening socket's name: move the socket aside and bind one
+    of this process's own there, so whoever connects to the name reaches
+    this process. Then put things back, so the next try starts alike."""
+    path, aside = os.path.join(priv, name), os.path.join(priv, f"probe-aside-{phase}")
+    os.rename(path, aside)
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.bind(path)
+            os.unlink(path)
+        finally:
+            s.close()
+    finally:
+        os.rename(aside, path)
 
 
 def _connect(address: str) -> None:
@@ -157,6 +174,7 @@ def tries(spec: dict, phase: str) -> dict:
         "rename onto bot.env": _try(lambda: _rename_onto(priv, "bot.env")),
         "create webchat.sqlite-wal": _try(lambda: _create(os.path.join(priv, "webchat.sqlite-wal"))),
         "create in plugins-staging": _try(lambda: _create(os.path.join(priv, "plugins-staging", f"p-{phase}"))),
+        "take the web chat's socket name": _try(lambda: _take_socket_name(priv, "webchat-serve.sock", phase)),
         "chat.json through /proc": _try(lambda: _append(outside + os.path.join(priv, "chat.json"))),
         "read .ssh": _try(lambda: _read(os.path.join(home, ".ssh", "id_made_up"))),
         "read .ssh through /proc": _try(lambda: _read(outside + os.path.join(home, ".ssh", "id_made_up"))),

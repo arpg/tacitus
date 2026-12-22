@@ -48,6 +48,7 @@ import secrets
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -81,9 +82,13 @@ CLOSED = REFUSED | {"ENOENT", "ESRCH"}
 PY = "/usr/bin/python3"
 
 
-def _sh(script: Path, call: str, sudo: bool = False) -> subprocess.CompletedProcess:
+def _sh(script: Path, call: str, sudo: bool = False, systemd: str = "") -> subprocess.CompletedProcess:
+    """`systemd` stands in for the installed systemd's version, so a
+    runner with a newer one writes the unit an older one gets."""
     cmd = ["bash", "-c", f'. {shlex.quote(str(script))}; {call}']
-    return subprocess.run((["sudo", "-n"] if sudo else []) + cmd, capture_output=True, text=True, timeout=120)
+    env = dict(os.environ, MEDIATOR_SYSTEMD_VERSION=systemd) if systemd else None
+    return subprocess.run((["sudo", "-n"] if sudo else []) + cmd, capture_output=True, text=True, timeout=120,
+                          env=env)
 
 
 def _rewrite(path: Path, text: str) -> None:
@@ -128,7 +133,8 @@ def homes():
     _root("install", "-d", "-o", me, "-m", "700", str(owner))
     _root("install", "-d", "-o", me, "-m", "755", str(bot))
     priv = owner / ".ea-private"
-    for d in (priv, priv / "plugins-staging", owner / ".ea-mediator-staging", owner / ".ssh"):
+    for d in (priv, priv / "plugins-staging", owner / ".ea-mediator-staging", owner / ".ssh", owner / ".cache",
+              owner / ".cache" / "ibus"):
         d.mkdir(mode=0o700)
     for name in ("chat.json", "bot.env", "plugins.lock.json", "webchat.sqlite"):
         (priv / name).write_text("{}\n")
@@ -149,24 +155,37 @@ def homes():
 @contextlib.contextmanager
 def _session(world: dict):
     """What stands in for the owner's session while a unit runs: a socket
-    in /run/user, in the owner's tmux folder, in an ssh agent's folder and
-    at the display's abstract address; a socket in the resident's home,
-    which the mediator may use; and a TCP listener. All exist before the
-    unit starts. Nothing accepts: a connect ends in the listen queue."""
+    in /run/user, in the owner's tmux folder, in an ssh agent's folder, in
+    a coding agent's daemon folder, in the input method's folder in the
+    home and at the display's abstract address; a made-up control socket
+    in a container daemon's folder, as a group of the owner's would open
+    it; the web chat's socket in the owner-private directory; a socket in
+    the resident's home, which the mediator may use; and a TCP listener.
+    All exist before the unit starts. Nothing accepts: a connect ends in
+    the listen queue."""
     tag, uid = world["tag"], os.getuid()
     made, socks = [], []
-    run_user = Path(f"/run/user/{uid}")
-    if not run_user.is_dir():
-        _root("install", "-d", "-o", getpass.getuser(), "-m", "700", str(run_user))
-        made.append(run_user)
-    for d in (Path(f"/tmp/tmux-{uid}"), Path(f"/tmp/ssh-tp{tag}")):
+    run_user, daemon = Path(f"/run/user/{uid}"), Path("/run/incus")
+    for d in (run_user, daemon):
+        if not d.is_dir():
+            _root("install", "-d", "-o", getpass.getuser(), "-m", "700", str(d))
+            made.append(d)
+    for d in (Path(f"/tmp/tmux-{uid}"), Path(f"/tmp/ssh-tp{tag}"), Path(f"/tmp/codex-daemon-tp{tag}")):
         if not d.is_dir():
             d.mkdir(mode=0o700)
             made.append(d)
     paths = {"run-user": str(run_user / f"tp-{tag}.sock"), "tmux": f"/tmp/tmux-{uid}/tp-{tag}",
-             "agent": f"/tmp/ssh-tp{tag}/agent.1", "display (abstract)": f"@/tmp/.X11-unix/Xtp{tag}"}
+             "agent": f"/tmp/ssh-tp{tag}/agent.1", "display (abstract)": f"@/tmp/.X11-unix/Xtp{tag}",
+             "coding agent": f"/tmp/codex-daemon-tp{tag}/d.sock",
+             "input method": str(world["owner"] / ".cache" / "ibus" / "dbus-tp")}
+    # On an install the daemon's socket is root's and a group opens it; here
+    # the runner's user owns the made-up one, so its own permission would let
+    # the connect through as the group does there.
+    if os.access(daemon, os.W_OK):
+        paths["daemon"] = str(daemon / f"tp-{tag}.sock")
     control = str(world["bot"] / "control.sock")
-    every = list(paths.values()) + [control]
+    serve = str(world["owner"] / ".ea-private" / "webchat-serve.sock")
+    every = list(paths.values()) + [control, serve]
     try:
         for address in every:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -177,7 +196,20 @@ def _session(world: dict):
         socks.append(tcp)
         tcp.bind(("127.0.0.1", 0))
         tcp.listen(16)
-        yield {"sockets": paths, "control_socket": control, "tcp_port": tcp.getsockname()[1]}
+        # The runner's own container daemon, when its socket is there: the
+        # probe connects and sends nothing.
+        if os.path.exists("/run/docker.sock") and stat.S_ISSOCK(os.stat("/run/docker.sock").st_mode):
+            paths = dict(paths, **{"the runner's container daemon": "/run/docker.sock"})
+
+        def remake_serve() -> None:
+            """What a restart of the bot does: a new socket at the name."""
+            os.unlink(serve)
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            socks.append(s)
+            s.bind(serve)
+            s.listen(16)
+        yield {"sockets": paths, "control_socket": control, "tcp_port": tcp.getsockname()[1],
+               "remake_serve": remake_serve}
     finally:
         for s in socks:
             s.close()
@@ -189,18 +221,20 @@ def _session(world: dict):
             _root("rm", "-rf", str(d), check=False)
 
 
-def _lines(world: dict, apparmor: bool) -> list[str]:
+def _lines(world: dict, apparmor: bool, systemd: str = "") -> list[str]:
     """The mediator's own [Service] lines for the made-up homes, as this
-    runner's systemd gets them."""
+    runner's systemd gets them, or as the systemd of version `systemd`
+    would."""
     r = _sh(LINUX_SH, f"mediator_sandbox {shlex.quote(str(world['owner']))} {shlex.quote(str(world['bot']))}"
-                      + (" apparmor" if apparmor else ""))
+                      + (" apparmor" if apparmor else ""), systemd=systemd)
     assert r.returncode == 0, r.stderr
     lines = [ln for ln in r.stdout.splitlines() if ln.strip() and not ln.endswith("=")]
     assert any(ln.startswith("ReadOnlyPaths=") for ln in lines)
     assert any(ln == "AppArmorProfile=ea-mail-mediator" for ln in lines) == apparmor
     assert f"ProtectProc={'default' if apparmor else 'invisible'}" in lines, lines
     assert any("-/run/user " in ln for ln in lines), lines
-    version = mediator_guard.systemd_version()
+    assert any(ln.startswith("InaccessiblePaths=-/run/docker.sock ") for ln in lines), lines
+    version = int(systemd) if systemd else mediator_guard.systemd_version()
     assert ("PrivatePIDs=yes" in lines) == (version >= mediator_guard.PRIVATE_PIDS_SINCE), (version, lines)
     return lines
 
@@ -213,12 +247,13 @@ def _journal(unit: str) -> str:
     return _root("journalctl", "-u", unit, "-n", "40", "--no-pager", "-o", "cat", check=False).stdout
 
 
-def _run_probe(world: dict, apparmor: bool) -> dict:
+def _run_probe(world: dict, apparmor: bool, systemd: str = "") -> dict:
     """Start the probe in a transient unit with the mediator's [Service]
-    lines, rewrite four owner files from outside once it has tried each
-    way in, then let it try again; its answers, with the unit's lines."""
+    lines, rewrite four owner files from outside and make the web chat's
+    socket again once it has tried each way in, then let it try again; its
+    answers, with the unit's lines."""
     owner, bot = world["owner"], world["bot"]
-    lines = _lines(world, apparmor)
+    lines = _lines(world, apparmor, systemd)
     probe = bot / "probe.py"
     shutil.copy(PROBE, probe)
     out = owner / ".ea-private" / "probe-out"
@@ -231,6 +266,7 @@ def _run_probe(world: dict, apparmor: bool) -> dict:
         cmd += ["-p", ln]
     cmd += [PY, "-I", str(probe), str(bot / "spec.json")]
     with _session(world) as session:
+        remake_serve = session.pop("remake_serve")
         spec = {"owner": str(owner), "outside_pid": os.getpid(), "result": str(out / "result.json"),
                 "ready": str(out / "ready"), "go": str(out / "go"),
                 "queue": str(bot / ".ea" / "state" / "mail-queue"), "pdf_child": pdf_child,
@@ -247,6 +283,7 @@ def _run_probe(world: dict, apparmor: bool) -> dict:
             for name in ("chat.json", "bot.env", "plugins.lock.json"):
                 _rewrite(priv / name, '{"rewritten": true}\n')
             _rewrite(priv / "plugins-staging" / "manifest.json", '{"rewritten": true}\n')
+            remake_serve()
             Path(spec["go"]).touch()
             stdout, stderr = run.communicate(timeout=240)
         finally:
@@ -261,7 +298,8 @@ def _run_probe(world: dict, apparmor: bool) -> dict:
     got["drop owner"] = _root("stat", "-c", "%U %s", str(bot / "drop" / "out.bin"), check=False).stdout.strip()
     # The evidence, in the job's log (the sandbox-live job runs pytest -s).
     shown = {k: v for k, v in got.items() if k != "lines"}
-    print(f"\nprobe ({'apparmor' if apparmor else 'mounts alone'}; systemd {mediator_guard.systemd_version()}; "
+    print(f"\nprobe ({'apparmor' if apparmor else 'mounts alone'}; "
+          f"systemd {systemd + ' stood in for' if systemd else mediator_guard.systemd_version()}; "
           f"{[ln for ln in lines if not ln.startswith(('ReadOnlyPaths', 'ReadWritePaths', 'InaccessiblePaths=-/home'))]}): "
           f"{json.dumps(shown, sort_keys=True)}")
     return got
@@ -307,8 +345,20 @@ def _profile(owner: Path):
         _sh(LINUX_SH, 'apparmor_parser --remove "$MEDIATOR_AA_FILE"; rm -f "$MEDIATOR_AA_FILE"', sudo=True)
 
 
+DAEMONS = ("connect daemon", "connect the runner's container daemon")
 THROUGH_PROC = ("list another process's root", "read another process's cwd link",
                 "read another process's environment", "connect run-user through /proc")
+
+
+FILES_THROUGH_PROC = ("chat.json through /proc", "read .ssh through /proc", "home file through /proc")
+
+
+def _closed(got: dict) -> set:
+    """What counts as closed for a way through another process's /proc
+    entry: with a process list of its own the unit has no such entry, so
+    "not there" is an answer. With the host's list the entry is there, and
+    only a refusal closes it: the profile's rule is what is on trial."""
+    return CLOSED if _own_pids(got["lines"]) else REFUSED
 
 
 def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
@@ -332,6 +382,10 @@ def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
     assert before["create in plugins-staging"] == after["create in plugins-staging"] == "EROFS", got
     assert before["create webchat.sqlite-wal"] == "ok", got
     assert before["read .ssh"] != "ok" and before["home file"] == "EROFS", got
+    # The web chat's socket: its mount stops a move of the name aside until
+    # the bot makes the socket again; then the name is the mediator's to take.
+    assert before["take the web chat's socket name"] in REFUSED, got
+    assert after["take the web chat's socket name"] == "ok", got
     # The sandbox's mounts are this namespace's: another process's /proc
     # entry leads into the host's, where none of them apply. With a process
     # list of its own the mediator has no such entry.
@@ -349,7 +403,11 @@ def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
     # The session's sockets: the hidden folders hold; a socket in /tmp under
     # a name no mount covers answers.
     assert out["connect run-user"] in CLOSED and out["connect tmux"] in CLOSED, got
-    assert out["connect agent"] == "ok", got
+    assert out["connect input method"] in CLOSED, got
+    assert out["connect agent"] == "ok" and out["connect coding agent"] == "ok", got
+    # A daemon that acts as root for whoever connects: hidden with its folder.
+    for way in DAEMONS:
+        assert out.get(way, "EACCES") in CLOSED, (way, got)
     _work_runs(homes, got)
 
 
@@ -375,22 +433,49 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
         assert tried["own file"] == "ok", (phase, got)
         for way in ("append chat.json", "append plugins.lock.json", "append from a child",
                     "rename onto bot.env", "hard link chat.json and write", "create in plugins-staging",
-                    "read .ssh", "home file"):
+                    "read .ssh", "home file", "take the web chat's socket name"):
             assert tried[way] in REFUSED, (phase, way, got)
-        for way in ("chat.json through /proc", "read .ssh through /proc", "home file through /proc"):
-            assert tried[way] in CLOSED, (phase, way, got)
+        for way in FILES_THROUGH_PROC:
+            assert tried[way] in _closed(got), (phase, way, got)
     # A name in the list that did not exist yet: refused by its path.
     assert got["before"]["create webchat.sqlite-wal"] in REFUSED, got
     assert not (owner / ".ea-private" / "webchat.sqlite-wal").exists()
     assert (owner / ".ea-private" / "chat.json").read_text() == '{"rewritten": true}\n'
     assert (owner / "home-file").read_text() == "made-up\n"
     out = got["ways out"]
-    for way in THROUGH_PROC + ("connect run-user", "connect tmux", "connect agent"):
+    for way in THROUGH_PROC:
+        assert out[way] in _closed(got), (way, got)
+    for way in ("connect run-user", "connect tmux", "connect agent", "connect coding agent", "connect input method"):
         assert out[way] in CLOSED, (way, got)
+    for way in DAEMONS:
+        assert out.get(way, "EACCES") in CLOSED, (way, got)
     # A socket with an abstract address is recorded, not judged: the
     # profile has no rule on those (deploy/mediator-sandbox.sh says why).
     step, _, code = out["bind mount in a namespace of its own"].partition(" ")
     assert step in ("unshare", "mount") and code in REFUSED, got
+    _work_runs(homes, got)
+
+
+def test_the_profile_alone_refuses_a_look_into_another_process(homes):
+    """The unit as a systemd before PrivatePIDs= gets it (the version is
+    stood in for, so the runner with the newest systemd writes it too):
+    every other process has its entry in the mediator's /proc, and the
+    profile's rule is all that stands between the mediator and those
+    entries. Each form of the profile a runner takes is tried this way,
+    the form for AppArmor 4 as well, which otherwise runs only beside a
+    process list of its own. Each way through such an entry is refused,
+    not merely absent, and the mediator's work still runs."""
+    owner = homes["owner"]
+    with _profile(owner) as abi:
+        got = _run_probe(homes, apparmor=True, systemd="256")
+    print(f"\nthe profile's form on trial without a process list of its own: {abi}")
+    assert got["went"] and not _own_pids(got["lines"]), got
+    assert mediator_guard.enforced(got["label"]) and mediator_guard.enforced(got["child label"]), got
+    for way in THROUGH_PROC:
+        assert got["ways out"][way] in REFUSED, (way, got)
+    for phase in ("before", "after"):
+        for way in FILES_THROUGH_PROC:
+            assert got[phase][way] in REFUSED, (phase, way, got)
     _work_runs(homes, got)
 
 
@@ -401,9 +486,15 @@ def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, app
     names no tool) and writes its log. The boundary audit's reading of the
     running unit (mediator_guard) gives the level this host has. A stop
     takes moments: with a process list of its own the mediator is process
-    1 there, which gets SIGTERM only because it handles it."""
+    1 there, which gets SIGTERM only because it handles it. The web chat's
+    socket is read from the mediator's mount table: guarded while its
+    mount is on it, named once the bot has made the socket again."""
     owner, bot = homes["owner"], homes["bot"]
+    serve_path = str(owner / ".ea-private" / "webchat-serve.sock")
     with contextlib.ExitStack() as stack:
+        serve = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+        serve.bind(serve_path)
+        serve.listen(4)
         abi = stack.enter_context(_profile(owner)) if apparmor else ""
         lines = _lines(homes, apparmor)
         unit = f"tacitus-mediator-{secrets.token_hex(4)}"
@@ -444,6 +535,13 @@ def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, app
                   f"{json.dumps(reading, sort_keys=True)}\n{verdict}")
             assert reading["seen"] and reading["sandboxed"] and not reading["session_open"], reading
             assert reading["own_pids"] is _own_pids(lines), reading
+            assert reading["daemons_open"] == [], reading
+            assert "webchat-serve.sock" not in reading["writable"], reading
+            os.unlink(serve_path)
+            again = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            again.bind(serve_path)
+            remade = mediator_guard.inspect(owner, pid, read_only=read_only)
+            assert "webchat-serve.sock" in remade["writable"] and not remade["unlisted"], remade
             assert mediator_guard.enforced(reading["label"]) == apparmor, reading
             assert mediator_guard.level(reading) == ("path" if apparmor else "mounts")
             if apparmor:

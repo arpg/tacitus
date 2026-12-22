@@ -38,9 +38,15 @@ This reads the running mediator and changes nothing:
     gone. Two controls make that reading count: the owner-private
     directory itself reads as writable there (else this process does not
     see the mediator's mounts) and the home as read-only (else the unit has
-    no sandbox);
+    no sandbox). A listed name that is a socket (the web chat's, which
+    root's tailscale serve connects to) is read from the mediator's mount
+    table instead: access() says nothing of a socket on a read-only mount,
+    and what the mount stops there is a rename of the name away, until the
+    bot makes the socket again;
   * whether its process list is its own (its pid namespace against this
-    process's) and whether /run/user can be entered through its mounts;
+    process's), whether /run/user can be entered through its mounts, and
+    each control socket of a daemon that acts as root (DAEMON_HIDDEN) that
+    answers this account there;
   * the profile file the root step wrote, against what the code writes now;
   * this host: the systemd version, and whether AppArmor can run here.
 
@@ -59,6 +65,7 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -88,6 +95,12 @@ def guarded_names(text: str | None = None) -> list[str]:
 def hidden_names(text: str | None = None) -> list[str]:
     """The HIDDEN names (credential stores under the home) of the same file."""
     return _list("HIDDEN", text)
+
+
+def daemon_paths(text: str | None = None) -> list[str]:
+    """The DAEMON_HIDDEN paths: control sockets, and folders of them, of
+    daemons that act as root for whoever connects."""
+    return _list("DAEMON_HIDDEN", text)
 
 
 def unit_prop(prop: str, unit: str = UNIT) -> str:
@@ -175,6 +188,44 @@ def _writable_in(proc: Path, pid: int, path: Path) -> bool:
     return os.access(f"{proc}/{pid}/root{path}", os.W_OK)
 
 
+def mount_points(pid: int, proc: Path = Path("/proc")) -> set[str] | None:
+    """Every mount point in the process's mount table, None when it cannot
+    be read."""
+    try:
+        lines = (proc / str(pid) / "mountinfo").read_text().splitlines()
+    except OSError:
+        return None
+    out = set()
+    for ln in lines:
+        parts = ln.split()
+        if len(parts) > 4:
+            out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
+    return out
+
+
+def _is_socket(path: str | Path) -> bool:
+    try:
+        return stat.S_ISSOCK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def daemons_open(pid: int, proc: Path = Path("/proc"), paths: list[str] | None = None) -> list[str]:
+    """The daemon control sockets this account may connect to through the
+    process's mounts: a listed socket, or a socket in a listed folder. A
+    hidden one reads as a node no one may open."""
+    out = []
+    for p in daemon_paths() if paths is None else paths:
+        inside = f"{proc}/{pid}/root{p}"
+        try:
+            found = [p] if _is_socket(inside) else [f"{p}/{n}" for n in sorted(os.listdir(inside))
+                                                    if _is_socket(f"{inside}/{n}")]
+        except OSError:
+            continue
+        out += [f for f in found if os.access(f"{proc}/{pid}/root{f}", os.W_OK)]
+    return out
+
+
 def own_process_list(pid: int, proc: Path = Path("/proc")) -> bool | None:
     """Whether the process has a process list of its own (a pid namespace
     other than this process's); None when that cannot be read."""
@@ -185,22 +236,29 @@ def own_process_list(pid: int, proc: Path = Path("/proc")) -> bool | None:
 
 
 def inspect(home: Path, pid: int, *, proc: Path = Path("/proc"), names: list[str] | None = None,
-            read_only: str | None = None, hidden: list[str] | None = None, facts: dict | None = None) -> dict:
+            read_only: str | None = None, hidden: list[str] | None = None, facts: dict | None = None,
+            daemons: list[str] | None = None) -> dict:
     """What the running mediator's guard is: its label, whether its mounts
     can be seen from here, each existing guarded name it may write, which
     of those the unit lists as read-only (`read_only`: the unit's
     ReadOnlyPaths= value, read from systemd when None), each existing
     credential store it may read (`hidden`: the HIDDEN names; a file's
     hiding mount goes with a rewrite as a read-only one does), whether its
-    process list is its own, whether /run/user is open to it, and this
-    host's `facts` (host() when None)."""
+    process list is its own, whether /run/user is open to it, the daemon
+    control sockets open to it (`daemons`: the DAEMON_HIDDEN paths), and
+    this host's `facts` (host() when None). A guarded name that is a socket
+    counts as writable when the mediator's mount table has no mount on it."""
     names = guarded_names() if names is None else names
     hidden = hidden_names() if hidden is None else hidden
     priv = home / ".ea-private"
     seen = _writable_in(proc, pid, priv)
     sandboxed = not _writable_in(proc, pid, home)
     present = [n for n in names if os.path.lexists(priv / n)]
-    writable = [n for n in present if _writable_in(proc, pid, priv / n)] if seen else []
+    sockets = {n for n in present if _is_socket(priv / n)}
+    mounts = mount_points(pid, proc) if sockets else None
+    writable = [n for n in present
+                if (mounts is None or str(priv / n) not in mounts if n in sockets
+                    else _writable_in(proc, pid, priv / n))] if seen else []
     listed = declared(priv, unit_prop("ReadOnlyPaths") if read_only is None else read_only)
     readable = [n for n in hidden if os.path.lexists(home / n)
                 and os.access(f"{proc}/{pid}/root{home / n}", os.R_OK)] if seen else []
@@ -209,6 +267,7 @@ def inspect(home: Path, pid: int, *, proc: Path = Path("/proc"), names: list[str
             "unlisted": [n for n in writable if n not in listed], "readable": readable,
             "own_pids": own_process_list(pid, proc),
             "session_open": seen and os.access(f"{proc}/{pid}/root/run/user", os.X_OK),
+            "daemons_open": daemons_open(pid, proc, daemons) if seen else [],
             "host": host() if facts is None else facts}
 
 
@@ -268,6 +327,10 @@ def _ways_out(r: dict) -> tuple[str, bool]:
     if r.get("session_open"):
         parts.append("Your session's sockets in /run/user answer it: the unit does not hide that folder.")
         fixable = True
+    if r.get("daemons_open"):
+        parts.append("A daemon that acts as root for whoever connects answers it, since a group of yours opens "
+                     f"its socket: {_names(r['daemons_open'])} (not hidden, or made again since the mediator started).")
+        fixable = True
     return " ".join(parts), fixable
 
 
@@ -289,9 +352,15 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "") -> tuple[str, s
         if matches is False:
             return ("WARN", f"the mediator runs under {PROFILE}, but {PROFILE_FILE} differs from the "
                             "profile this code writes (an older list)", FIX)
+        if matches is None:
+            # The label says a profile of that name is on, not what it holds.
+            return ("WARN", f"the mediator runs under {PROFILE}, but {PROFILE_FILE} could not be compared "
+                            "with the profile this code writes (no file there, or the text could not be "
+                            "made), so what it refuses is not known", FIX)
         detail = (f"AppArmor profile {PROFILE} in enforce mode{' (its form for AppArmor 3)' if abi == '3.0' else ''}: "
                   "a write at any guarded name is refused by its path, and so are a look into another "
-                  "process and a connect to your session's sockets that have a path")
+                  "process and a connect to the sockets it lists by path (your session's, and the "
+                  "container and virtual machine daemons' a group of yours opens)")
         if lapsed:
             detail += (f" ({len(lapsed)} of their read-only mounts went with a rewrite: "
                        f"{_names(lapsed)}; the profile covers them)")

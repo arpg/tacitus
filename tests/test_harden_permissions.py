@@ -81,19 +81,25 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     # no other path under the owner's home is writable
     assert not [p for p in writable if p.startswith("/home/owner")
                 and p not in ("/home/owner/.ea-private", "/home/owner/.ea-mediator-staging")]
-    hidden, session = [ln for ln in lines if ln.startswith("InaccessiblePaths=")]
+    hidden, session, daemons = [ln for ln in lines if ln.startswith("InaccessiblePaths=")]
     # The owner's session sockets (#941): the folders that hold them are
     # hidden whole, so a session's folder made again later stays hidden.
     assert session == "InaccessiblePaths=-/run/user -/run/screen -/tmp/.X11-unix -/tmp/.ICE-unix"
+    # Daemons that act as root for whoever connects, which a group of the
+    # owner's may open (systemd's User= gives the unit every group).
+    for path in ("/run/docker.sock", "/run/containerd", "/run/podman", "/run/libvirt", "/run/incus",
+                 "/var/lib/lxd/unix.socket", "/var/snap/lxd/common/lxd/unix.socket", "/var/lib/incus/unix.socket"):
+        assert f"-{path}" in daemons.split("=", 1)[1].split(), path
+    assert all(w.startswith("-/") for w in daemons.split("=", 1)[1].split()), daemons
     for name in (".ssh", ".gnupg", ".aws", ".config/gh", ".netrc", ".docker", ".kube", ".claude",
-                 ".mozilla", ".local/share/keyrings"):
+                 ".mozilla", ".local/share/keyrings", ".cache/ibus"):
         assert f"-/home/owner/{name}" in hidden.split("=", 1)[1].split(), name
     # What owner processes outside the sandbox load from the owner-private
     # directory is a read-only mount: the services' env files, the chat
     # settings, the plugin lock and the plugins, the card stores.
     (readonly,) = [ln for ln in lines if ln.startswith("ReadOnlyPaths=")]
     for name in ("bot.env", "secrets.env", "chat.json", "plugins.lock.json", "plugins-policy.json", "button-payloads.json",
-                 "draft-confirmations.json", "webchat.sqlite", "webchat-owner-ids.json"):
+                 "draft-confirmations.json", "webchat.sqlite", "webchat-owner-ids.json", "webchat-serve.sock"):
         assert f"-/home/owner/.ea-private/{name}" in readonly.split("=", 1)[1].split(), name
     # What the mediator writes itself is not read-only to it: its
     # consume-token verb rewrites the plugin card tokens, and an owner
@@ -114,7 +120,7 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     # both installers source the one file and write its lines into the unit,
     # with the AppArmor profile named when it loaded
     assert '. "$REPO_DIR/deploy/mediator-sandbox.sh"' in HARDEN
-    assert '$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME" "$1")' in HARDEN
+    assert '$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME" "$1" "${2:-}")' in HARDEN
     assert 'mediator_apparmor_install "$OWNER_HOME" && MEDIATOR_AA=apparmor' in HARDEN
     assert 'mediator_sandbox_report "$MEDIATOR_AA"' in HARDEN and 'mediator_sandbox_report "$aa"' in ENABLE
     assert 'write_mediator_dropin "$MEDIATOR_AA"' in HARDEN
@@ -177,6 +183,28 @@ def test_the_unit_gets_a_process_list_of_its_own_where_systemd_has_one():
     r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; PATH=/nonexistent mediator_systemd_version'],
                        capture_output=True, text=True)
     assert r.stdout == "0", (r.stdout, r.stderr)
+
+
+def test_the_lines_a_newer_step_added_can_be_left_out_one_kind_at_a_time():
+    """mediator_settle looks for the line that stops a mediator by leaving
+    out the process list of its own, the hidden session and daemon
+    folders, or both. Nothing else changes with them."""
+    import os
+    import subprocess
+
+    def lines(without: str) -> list[str]:
+        out = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_sandbox /home/owner /home/ea-bot apparmor "$0"',
+                              without], capture_output=True, text=True, check=True,
+                             env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION="259")).stdout
+        return [ln for ln in out.splitlines() if ln.strip()]
+    whole = lines("")
+    assert "PrivatePIDs=yes" in whole and len([ln for ln in whole if ln.startswith("InaccessiblePaths=")]) == 3
+    assert lines("pids") == [ln for ln in whole if ln != "PrivatePIDs=yes"]
+    kept = [ln for ln in whole if not ln.startswith(("InaccessiblePaths=-/run/user", "InaccessiblePaths=-/run/docker.sock"))]
+    assert lines("hide") == kept and "InaccessiblePaths=-/home/owner/.ssh" in " ".join(kept)
+    assert lines("pids hide") == [ln for ln in kept if ln != "PrivatePIDs=yes"]
+    for name in ("ProtectSystem=strict", "ProtectHome=read-only", "AppArmorProfile=ea-mail-mediator"):
+        assert name in lines("pids hide"), name
 
 
 def test_the_owners_tmux_folder_is_hidden_by_the_uid_that_owns_the_home(tmp_path):
@@ -276,18 +304,32 @@ def test_the_profile_closes_the_two_ways_past_the_mounts():
         assert not [ln for ln in rules if ln.startswith("deny ptrace") and ("readby" in ln or "tracedby" in ln)]
         assert "deny ptrace," not in rules
         for glob in ("/run/user/**", "/run/screen/**", "/tmp/tmux-*/**", "/tmp/ssh-*/**", "/tmp/gpg-*/**",
-                     "/tmp/keyring-*/**", "/tmp/dbus-*", "/tmp/.X11-unix/**", "/tmp/.ICE-unix/**"):
+                     "/tmp/keyring-*/**", "/tmp/dbus-*", "/tmp/.X11-unix/**", "/tmp/.ICE-unix/**",
+                     "/tmp/codex-daemon-*/**"):
+            assert f'deny "{glob}" rw,' in rules, glob
+        # The control sockets of daemons that act as root for whoever
+        # connects, which a group of the owner's may open.
+        daemons = ("/run/docker.sock", "/run/containerd/**", "/run/podman/**", "/run/libvirt/**", "/run/incus/**",
+                   "/var/lib/incus/unix.socket*", "/var/lib/lxd/unix.socket*",
+                   "/var/snap/lxd/common/lxd{,-user}/unix.socket*")
+        for glob in daemons:
             assert f'deny "{glob}" rw,' in rules, glob
         assert "deny dbus bus=session," in rules
         assert not [ln for ln in rules if ln.startswith(("deny unix", "deny network"))]
         # the display's cookie files are hidden with the credential stores
-        for name in (".Xauthority", ".ICEauthority"):
+        # and so is the input method's bus folder in the home
+        for name in (".Xauthority", ".ICEauthority", ".cache/ibus"):
             assert f'deny "/home/owner/{name}{{,/,/**}}" rwl,' in rules, name
         # Nothing of the resident's or of the mediator's own is in the list:
         # a file it delivers to /tmp or the resident's home stays writable.
         socket_rules = [ln for ln in rules if ln.startswith('deny "/') and ln.endswith(" rw,")]
-        assert socket_rules and all(ln.startswith(('deny "/run/user/', 'deny "/run/screen/', 'deny "/tmp/'))
-                                    for ln in socket_rules), socket_rules
+        mine = ('deny "/run/user/', 'deny "/run/screen/', 'deny "/tmp/', 'deny "/run/docker', 'deny "/run/containerd/',
+                'deny "/run/crio/', 'deny "/run/podman/', 'deny "/run/libvirt/', 'deny "/run/incus/',
+                'deny "/var/lib/incus/unix.socket', 'deny "/var/lib/lxd/unix.socket', 'deny "/var/snap/lxd/')
+        assert socket_rules and all(ln.startswith(mine) for ln in socket_rules), socket_rules
+        # What the mediator's own work connects to stays out of the list.
+        for needed in ("/run/systemd", "/run/dbus", "/run/tailscale", "/run/ea-gate", "/run/sudo", "/dev/log"):
+            assert not [ln for ln in socket_rules if needed in ln], needed
         assert not [ln for ln in socket_rules if ln in ('deny "/tmp/**" rw,', 'deny "/tmp/*" rw,')]
 
 
@@ -330,7 +372,7 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
 
     asks = bin_dir / "aa-exec"
 
-    def run(script: str, serves: str = "exit 0") -> subprocess.CompletedProcess:
+    def run(script: str, serves: str = "exit 0", define: str = "") -> subprocess.CompletedProcess:
         fake.write_text(script)
         fake.chmod(0o755)
         asks.write_text(f"#!/bin/bash\n{serves}\n")
@@ -338,7 +380,7 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
         # install(1) as a function: the real one sets root as the owner.
         return subprocess.run(
             ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; install() {{ cp "${{@: -2:1}}" "${{@: -1}}"; }}; '
-             'mediator_apparmor_install "$0"', home, str(target)],
+             f'{define}mediator_apparmor_install "$0"', home, str(target)],
             capture_output=True, text=True, env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
     old_parser = '#!/bin/bash\nfor a in "$@"; do f="$a"; done\n[ "$1" = --version ] && { echo "made-up parser 3"; exit 0; }\n! grep -q "allow all" "$f"\n'
     r = run(old_parser)
@@ -352,26 +394,54 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     assert r.returncode == 1 and "it needs 3.0 or later" in r.stdout and "made-up parser 2" in r.stdout
     assert not target.exists()
     # A parser that takes both forms, under a kernel where the newer one
-    # refuses a unix socket: the other form is the one that stays.
-    both = '#!/bin/bash\n[ "$1" = --version ] && echo "made-up parser 4"\nexit 0\n'
-    r = run(both, serves=f'! grep -q "allow all" "{target}"')
+    # refuses a unix socket: the other form is the one that stays. Each
+    # form is asked under a trial name, so the profile a running mediator
+    # sits under is replaced once, by the form that was chosen.
+    loaded, log = tmp_path / "loaded", tmp_path / "loads.log"
+    both = ('#!/bin/bash\nfor a in "$@"; do f="$a"; done\n[ "$1" = --version ] && echo "made-up parser 4"\n'
+            f'case " $* " in *" --replace "*) cp "$f" "{loaded}"; grep "^abi\\|^profile " "$f" | tr "\\n" " " >> "{log}"; '
+            f'echo >> "{log}" ;; esac\nexit 0\n')
+    r = run(both, serves=f'! grep -q "allow all" "{loaded}"')
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert "loaded in its form for AppArmor 3.0" in r.stdout
     assert "the form for 4.0 refuses a process a unix socket of its own" in r.stdout
     assert "abi <abi/3.0>," in target.read_text()
+    assert "profile ea-mail-mediator flags" in target.read_text()
+    assert log.read_text().splitlines() == [
+        "abi <abi/4.0>, profile ea-mail-mediator-check flags=(attach_disconnected) { ",
+        "abi <abi/3.0>, profile ea-mail-mediator-check flags=(attach_disconnected) { ",
+        "abi <abi/3.0>, profile ea-mail-mediator flags=(attach_disconnected) { "]
     # Neither form serves: no profile, and the reason names the pair.
+    log.unlink()
     r = run(both, serves="exit 1")
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert "is refused a unix socket of its own, in the form for 4.0 3.0" in r.stdout
     assert "made-up parser 4, kernel " in r.stdout and "read-only by mount alone" in r.stdout
     assert not target.exists()
-    # What it asks, under the profile: a socket pair, and a connect to a
-    # socket at a path of its own, which it removes again.
+    assert "profile ea-mail-mediator flags" not in log.read_text()
+    # A form under which a look into another process is not refused (the
+    # check's exit 3) is not taken either: the rule is what the profile is for.
+    r = run(both, serves=f'grep -q "allow all" "{loaded}" && exit 3; exit 0')
+    assert r.returncode == 0 and "loaded in its form for AppArmor 3.0" in r.stdout, (r.stdout, r.stderr)
+    assert "the form for 4.0 does not refuse a look into another process" in r.stdout
+    r = run(both, serves=f'grep -q "allow all" "{loaded}" && exit 1; exit 3')
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert ("is refused a unix socket of its own, in the form for 4.0, and is not refused a look into "
+            "another process, in the form for 3.0") in r.stdout
+    assert not target.exists()
+    # With nothing to ask with, the form is taken as loaded, and said so.
+    r = run(both, serves="exit 1", define="mediator_apparmor_asks() { return 1; }; ")
+    assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout, (r.stdout, r.stderr)
+    assert "(not tested: this host has no aa-exec or no /usr/bin/python3" in r.stdout
+    assert "not tested" not in run(both).stdout
+    # What it asks, under the profile: a socket pair, a connect to a socket
+    # at a path of its own, which it removes again, and a look at process 1.
     text = SANDBOX_SH.read_text()
-    assert 'aa-exec -p "$MEDIATOR_AA_NAME" -- /usr/bin/python3 -I -c' in text
+    assert 'aa-exec -p "${1:-$MEDIATOR_AA_NAME}" -- /usr/bin/python3 -I -c' in text
+    assert 'mediator_apparmor_serves "$MEDIATOR_AA_TRIAL"' in text
     ask = text[text.index("mediator_apparmor_serves() {"):text.index("# mediator_apparmor_install <owner home>")]
     for part in ("socket.socketpair()", "socket.socket(socket.AF_UNIX)", 'listener.bind(d + "/s")',
-                 'caller.connect(d + "/s")', "shutil.rmtree(d, ignore_errors=True)"):
+                 'caller.connect(d + "/s")', "shutil.rmtree(d, ignore_errors=True)", 'os.readlink("/proc/1/root")'):
         assert part in ask, part
 
 
@@ -390,12 +460,94 @@ def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp
     assert not stale.exists()
 
 
-def test_harden_checks_the_profile_took_and_falls_back_only_when_it_is_the_cause():
+def test_harden_checks_the_mediator_answers_and_keeps_the_way_back():
     seg = HARDEN[HARDEN.index("mediator_label(){"):HARDEN.index('echo "[harden] 7/7  reload and restart"')]
-    assert 'mediator_apparmor_enforced "$label"' in seg and "mediator_ping.py" in seg
-    # without the profile first; back on when it answers neither way
-    assert seg.index('write_mediator_dropin ""') < seg.index("write_mediator_dropin apparmor")
-    assert '[ -z "$MEDIATOR_AA" ] || mediator_guard_settle "$state" || ok=0' in HARDEN
+    assert "mediator_ping.py" in seg
+    # on every host, with the profile or without
+    assert 'mediator_settle "$state" "$MEDIATOR_AA" || ok=0' in HARDEN
+    assert "mediator_guard_settle" not in HARDEN
+    # The drop-in this run replaces stays beside the new one under a name
+    # systemd does not read, and the step prints the copy that goes back.
+    assert 'MEDIATOR_DROPIN_WAS="$MEDIATOR_DROPIN.before-$(date +%Y%m%d-%H%M%S)"' in HARDEN
+    assert HARDEN.index('cp -p "$MEDIATOR_DROPIN" "$MEDIATOR_DROPIN.this-run"') < HARDEN.index('write_mediator_dropin "$MEDIATOR_AA"\n')
+    assert "cp $MEDIATOR_DROPIN_WAS $MEDIATOR_DROPIN && systemctl daemon-reload && systemctl restart ea-mail-mediator" in seg
+    assert HARDEN.count('[ "$HAS_MEDIATOR" = 0 ] || mediator_way_back') == 2
+
+
+def _settle(breaks: str, tmp_path, state: str = "active", aa: str = "apparmor", systemd: str = "259"):
+    """mediator_settle with a made-up unit: `breaks` names the line under
+    which the made-up mediator does not answer (profile, pids, hide, both
+    for pids and hide together, other for a cause outside the lines, none).
+    Returns (exit code, output, the drop-in it ended on, every one tried)."""
+    import os
+    import subprocess
+    cur, log = tmp_path / "current", tmp_path / "tried"
+    cur.write_text(f"{aa}|")
+    log.write_text("")
+    script = f'''. "{SANDBOX_SH}"
+write_mediator_dropin() {{ printf '%s|%s' "$1" "${{2:-}}" > "{cur}"; printf '%s|%s\\n' "$1" "${{2:-}}" >> "{log}"; }}
+systemctl() {{ :; }}
+mediator_label() {{ case "$(cat "{cur}")" in apparmor*) echo "ea-mail-mediator (enforce)" ;; *) echo unconfined ;; esac; }}
+mediator_answers() {{
+    local c a w
+    c="$(cat "{cur}")"; a="${{c%%|*}}"; w=" ${{c#*|}} "
+    case "$0" in
+        none) return 0 ;;
+        profile) [ -z "$a" ] ;;
+        pids) case "$w" in *" pids "*) return 0 ;; esac; return 1 ;;
+        hide) case "$w" in *" hide "*) return 0 ;; esac; return 1 ;;
+        both) case "$w" in *" pids hide "*) return 0 ;; esac; return 1 ;;
+        *) return 1 ;;
+    esac
+}}
+mediator_settle "$1" "$2"
+'''
+    r = subprocess.run(["bash", "-c", script, breaks, state, aa], capture_output=True, text=True,
+                       env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION=systemd))
+    return r.returncode, r.stdout + r.stderr, cur.read_text(), log.read_text().split()
+
+
+def test_settle_finds_the_line_that_stops_the_mediator(tmp_path):
+    """After the restart the mediator must answer in its whole sandbox.
+    When it does not, the lines a newer step added are left out in turn,
+    it keeps running in the first form in which it answers, and the step
+    fails and names what was left out. A cause outside those lines leaves
+    the whole sandbox on."""
+    rc, out, ended, tried = _settle("none", tmp_path)
+    assert rc == 0 and tried == [] and "AppArmor profile ea-mail-mediator (enforce" in out
+    rc, out, ended, tried = _settle("profile", tmp_path)
+    assert rc == 1 and ended == "|" and tried == ["|"], (out, tried)
+    assert "it answers without: the AppArmor profile." in out and "read-only by mount alone" in out
+    # The process list of its own: the profile stays on.
+    rc, out, ended, tried = _settle("pids", tmp_path)
+    assert rc == 1 and ended == "apparmor|pids", (out, tried)
+    assert "it answers without: PrivatePIDs=yes (a process list of its own)." in out
+    assert "the AppArmor profile" not in out.split("it answers without:")[1]
+    assert "by mount alone" not in out
+    # The hidden folders: the profile and the process list stay on.
+    rc, out, ended, tried = _settle("hide", tmp_path)
+    assert rc == 1 and ended == "apparmor|hide" and tried == ["|", "apparmor|pids", "apparmor|hide"], (out, tried)
+    assert "it answers without: the hidden session and daemon folders" in out
+    rc, out, ended, tried = _settle("both", tmp_path)
+    assert rc == 1 and ended == "|pids hide", (out, tried)
+    assert "the AppArmor profile, PrivatePIDs=yes (a process list of its own), the hidden session" in out
+    # None of the lines: the whole sandbox goes back on, and the step fails.
+    rc, out, ended, tried = _settle("other", tmp_path)
+    assert rc == 1 and ended == "apparmor|" and tried[-1] == "apparmor|", (out, tried)
+    assert "none of them is the cause; the whole sandbox stays on" in out
+    # A systemd with no PrivatePIDs= has no such line to leave out.
+    rc, out, ended, tried = _settle("hide", tmp_path, systemd="255")
+    assert rc == 1 and ended == "apparmor|hide" and tried == ["|", "apparmor|hide"], (out, tried)
+    # A host with no profile is asked too, and its lines searched alike.
+    rc, out, ended, tried = _settle("none", tmp_path, aa="")
+    assert rc == 0 and tried == [] and "read-only mounts alone" in out
+    rc, out, ended, tried = _settle("pids", tmp_path, aa="")
+    assert rc == 1 and ended == "|pids" and tried == ["|pids"], (out, tried)
+    rc, out, ended, tried = _settle("other", tmp_path, aa="", systemd="255")
+    assert rc == 1 and ended == "|" and tried == ["|hide", "|"], (out, tried)
+    # A unit that is not active is searched the same way.
+    rc, out, ended, tried = _settle("hide", tmp_path, state="failed")
+    assert rc == 1 and ended == "apparmor|hide" and "state failed" in out
 
 
 def test_the_three_scripts_parse():

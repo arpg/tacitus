@@ -6,8 +6,11 @@
 #     mediator_sandbox_dirs <owner> <owner home>     # create the write roots
 #     mediator_apparmor_install <owner home>         # as root: write and load the
 #                                                    # AppArmor profile; 0 when loaded
-#     mediator_sandbox <owner home> <ea-bot home> [apparmor]
+#     mediator_sandbox <owner home> <ea-bot home> [apparmor] [without]
 #                                                    # print the [Service] lines
+#     mediator_settle <unit state> [apparmor]        # after the restart: does the
+#                                                    # mediator answer, and if not,
+#                                                    # which line stops it
 #     mediator_sandbox_report [apparmor]             # print what this host's unit
 #                                                    # holds and what it does not
 #     mediator_apparmor_profile <owner home> [abi]   # print the AppArmor profile
@@ -77,13 +80,23 @@
 #     sockets in /tmp and the owner's tmux folder when it exists at the
 #     start. The profile refuses SESSION_SOCKETS by path, whenever made,
 #     and the session bus as D-Bus names it. The display's cookie files
-#     are in HIDDEN. A socket another program of the owner's opens under
-#     /tmp or the home with a name not listed there still answers the
-#     mediator, and so does a socket with an abstract address (the
-#     display's). The profile has no rule on abstract addresses: each
-#     kernel line mediates those its own way, and the sandbox-live job
-#     could not show such a rule holding on all three pairs it runs.
+#     and the input method's bus folder are in HIDDEN. A socket another
+#     program of the owner's opens under /tmp or the home with a name not
+#     listed there still answers the mediator, and so does a socket with
+#     an abstract address (the display's, which on many desktops asks a
+#     local user for no cookie). The profile has no rule on abstract
+#     addresses: each kernel line mediates those its own way, and the
+#     sandbox-live job could not show such a rule holding on all three
+#     pairs it runs. So the session is closed as far as the lists reach,
+#     not as a class.
 # A host with neither the profile nor systemd 257 keeps the /proc way open.
+#
+# systemd's User= gives the mediator every group of the owner's, and a group
+# can open a daemon that acts as root for whoever connects (a container or
+# virtual machine manager's control socket). The mediator needs none, so
+# DAEMON_SOCKETS are refused by the profile and DAEMON_HIDDEN hidden by
+# mount. A mount on a socket goes when the daemon makes the socket again,
+# so without the profile this holds until that daemon restarts.
 #
 # NoNewPrivileges= stays off: the copy of a resident-named file in and out of
 # staging runs through `sudo -u ea-bot`, and no_new_privs stops sudo. The
@@ -120,11 +133,17 @@ button-payloads.json draft-confirmations.json pending-confirmations.json tool-ga
 gate-passkey-origins.json plugins.lock.json plugins-policy.json plugins-staging plugin-backups
 plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
 webchat-owner-ids.json webchat-pair.token webchat-vapid.json webchat-relay.json webchat-files
-release-signing update"
-# Under the owner's home: credential stores, and the display's cookies.
+webchat-serve.sock release-signing update"
+# webchat-serve.sock is the socket root's tailscale serve hands the owner's
+# web chat requests to: whoever holds the name gets them. The profile's
+# rule refuses a bind, a removal and a rename at it. Its mount goes each
+# time the bot makes the socket again (preprocessor/mediator_guard.py reads
+# whether one is on it).
+# Under the owner's home: credential stores, the display's cookies and the
+# input method's bus folder.
 HIDDEN=".ssh .gnupg .aws .azure .config/gcloud .config/gh .config/op .docker .kube .netrc .git-credentials
 .npmrc .pypirc .claude .claude.json .mozilla .config/google-chrome .config/chromium .config/BraveSoftware
-.local/share/keyrings .password-store .Xauthority .ICEauthority"
+.local/share/keyrings .password-store .Xauthority .ICEauthority .cache/ibus"
 # The owner's session sockets the profile refuses by path, one glob a line
 # (AppArmor's: * within a name, ** across names). Terminal multiplexers,
 # key agents, the display, the session bus and editors' servers: each takes
@@ -143,9 +162,27 @@ SESSION_SOCKETS='/run/user/**
 /tmp/.ICE-unix/**
 /tmp/emacs[0-9]*/**
 /tmp/nvim.*/**
-/tmp/vscode-*.sock'
+/tmp/vscode-*.sock
+/tmp/codex-daemon-*/**'
 # Whole folders the unit hides by mount, on every host.
 SESSION_HIDDEN="/run/user /run/screen /tmp/.X11-unix /tmp/.ICE-unix"
+# Control sockets of daemons that act as root for whoever connects, which a
+# group of the owner's may open (container and virtual machine managers).
+# The profile refuses these by path; the same form as SESSION_SOCKETS.
+DAEMON_SOCKETS='/run/docker.sock
+/run/docker/**
+/run/containerd/**
+/run/crio/**
+/run/podman/**
+/run/libvirt/**
+/run/incus/**
+/var/lib/incus/unix.socket*
+/var/lib/lxd/unix.socket*
+/var/snap/lxd/common/lxd{,-user}/unix.socket*'
+# The same daemons' sockets and folders, hidden by mount on every host.
+DAEMON_HIDDEN="/run/docker.sock /run/containerd /run/crio /run/podman /run/libvirt /run/incus
+/var/lib/incus/unix.socket /var/lib/lxd/unix.socket /var/snap/lxd/common/lxd/unix.socket
+/var/snap/lxd/common/lxd-user/unix.socket"
 # PrivatePIDs= came with this systemd.
 PRIVATE_PIDS_SINCE=257
 
@@ -189,10 +226,13 @@ _tmux_dir() {
 # line it does not know. ProtectProc= hides other users' processes only
 # without the profile (the header says why); with it the line says
 # "default", so the drop-in undoes what a unit file written without the
-# profile set.
+# profile set. The fourth argument leaves lines out, for mediator_settle's
+# search for the line that stops a mediator: "pids" the process list of its
+# own, "hide" the hidden session and daemon folders.
 mediator_sandbox() {
-    local hidden="" w
+    local hidden="" daemons="" w without=" ${4:-} "
     for w in $SESSION_HIDDEN; do hidden="$hidden -$w"; done
+    for w in $DAEMON_HIDDEN; do daemons="$daemons -$w"; done
     cat <<EOF
 ProtectSystem=strict
 ProtectHome=read-only
@@ -200,10 +240,13 @@ ReadWritePaths=$2 /tmp $1/.ea-private $1/.ea-mediator-staging
 ReadWritePaths=-/run/sudo -/run/sudo-rs -/var/lib/sudo
 ReadOnlyPaths=$(_sandbox_paths "$1/.ea-private" "$PRIVATE_READONLY")
 InaccessiblePaths=$(_sandbox_paths "$1" "$HIDDEN")
-InaccessiblePaths=${hidden# }$(_tmux_dir "$1")
 EOF
+    case "$without" in *" hide "*) ;; *)
+        echo "InaccessiblePaths=${hidden# }$(_tmux_dir "$1")"
+        echo "InaccessiblePaths=${daemons# }" ;;
+    esac
     if [ -n "${3:-}" ]; then echo "ProtectProc=default"; else echo "ProtectProc=invisible"; fi
-    if mediator_private_pids; then echo "PrivatePIDs=yes"; fi
+    case "$without" in *" pids "*) ;; *) if mediator_private_pids; then echo "PrivatePIDs=yes"; fi ;; esac
     echo "AppArmorProfile=${3:+$MEDIATOR_AA_NAME}"
 }
 
@@ -222,8 +265,10 @@ mediator_sandbox_report() {
     fi
     if [ -n "${1:-}" ]; then
         echo "  your session's sockets: /run/user hidden; the profile refuses the agent, multiplexer, display and bus sockets it lists by path (not one with an abstract address)"
+        echo "  container and virtual machine daemons' sockets (a group of yours may open them): hidden, and refused by the profile by path"
     else
         echo "  your session's sockets: /run/user hidden; a socket in /tmp made after the mediator starts (an ssh agent, a new tmux) answers it"
+        echo "  container and virtual machine daemons' sockets (a group of yours may open them): hidden until such a daemon makes its socket again"
     fi
 }
 
@@ -267,7 +312,7 @@ _aa_lines() {
 # process's own as much as on the host. sudo, the one program here that
 # runs as root, changes no mount.
 mediator_apparmor_profile() {
-    local priv="$1/.ea-private" abi="${2:-4.0}" base userns
+    local priv="$1/.ea-private" abi="${2:-4.0}" name="${3:-$MEDIATOR_AA_NAME}" base userns
     if [ "$abi" = 3.0 ]; then
         base='  # What an unconfined process may do, class by class (this AppArmor has
   # no one rule for it); being looked into, never looking,
@@ -290,7 +335,7 @@ mediator_apparmor_profile() {
 # which says why each rule is here. Do not edit; run the step again.
 abi <abi/$abi>,
 
-profile $MEDIATOR_AA_NAME flags=(attach_disconnected) {
+profile $name flags=(attach_disconnected) {
 $base
   # except leave this profile, load or change policy, or change what is
   # mounted where (in a user namespace of its own or any other way).
@@ -312,6 +357,10 @@ $userns
   # session bus.
 $(_aa_lines "$SESSION_SOCKETS" '  deny "%s" rw,\n')
   deny dbus bus=session,
+
+  # Daemons that act as root for whoever connects, which a group of the
+  # owner's may open: no connect to their control sockets.
+$(_aa_lines "$DAEMON_SOCKETS" '  deny "%s" rw,\n')
 
   # The owner-private directory itself stays where it is.
   deny "$priv/" w,
@@ -336,44 +385,61 @@ mediator_apparmor_enforced() {
     return 1
 }
 
-# mediator_apparmor_serves: 0 when a process under the loaded profile can
-# make a unix socket and a socket pair and connect to a socket at a path,
-# which the mediator's work needs (sudo's log, the name lookup, the route
-# check's call to tailscaled). A parser
-# and a kernel of different ages do not always agree on what a rule
-# covers: on one pair the sandbox-live job runs (AppArmor 4.0 under a
-# kernel two releases newer) the form with the one rule for all refuses
-# every unix socket, and the form that lists the classes does not. So the
-# step asks, form by form. With no aa-exec or python3 to ask with, it takes
-# the form as loaded.
+# The name a form of the profile is loaded under while the step asks
+# whether it serves: the running mediator keeps the profile it has until a
+# form is chosen, and a step that stops halfway leaves it as it was.
+MEDIATOR_AA_TRIAL=ea-mail-mediator-check
+
+# 0 when this host has what the step asks with.
+mediator_apparmor_asks() { command -v aa-exec >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; }
+
+# mediator_apparmor_serves [profile name]: under the loaded profile of that
+# name, 0 when a process can make a unix socket and a socket pair and
+# connect to a socket at a path, which the mediator's work needs (sudo's
+# log, the name lookup, the route check's call to tailscaled), and is
+# refused a look into another process (the root link of process 1, which
+# root may read unless a profile refuses it). 1 when it gets no socket, 3
+# when the look is allowed. A parser and a kernel of different ages do not
+# always agree on what a rule covers: on one pair the sandbox-live job runs
+# (AppArmor 4.0 under a kernel two releases newer) the form with the one
+# rule for all refuses every unix socket, and the form that lists the
+# classes does not. So the step asks, form by form.
 mediator_apparmor_serves() {
-    command -v aa-exec >/dev/null 2>&1 || return 0
-    [ -x /usr/bin/python3 ] || return 0
-    aa-exec -p "$MEDIATOR_AA_NAME" -- /usr/bin/python3 -I -c '
-import os, shutil, socket, tempfile
-a, b = socket.socketpair()
-a.close(); b.close()
-d = tempfile.mkdtemp(prefix="ea-mediator-check-", dir="/run")
+    aa-exec -p "${1:-$MEDIATOR_AA_NAME}" -- /usr/bin/python3 -I -c '
+import os, shutil, socket, sys, tempfile
 try:
-    listener = socket.socket(socket.AF_UNIX)
-    listener.bind(d + "/s")
-    listener.listen(1)
-    caller = socket.socket(socket.AF_UNIX)
-    caller.connect(d + "/s")
-    caller.close(); listener.close()
-finally:
-    shutil.rmtree(d, ignore_errors=True)
+    a, b = socket.socketpair()
+    a.close(); b.close()
+    d = tempfile.mkdtemp(prefix="ea-mediator-check-", dir="/run")
+    try:
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(d + "/s")
+        listener.listen(1)
+        caller = socket.socket(socket.AF_UNIX)
+        caller.connect(d + "/s")
+        caller.close(); listener.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+except OSError:
+    sys.exit(1)
+if os.getpid() != 1 and os.geteuid() == 0:
+    try:
+        os.readlink("/proc/1/root")
+    except OSError:
+        sys.exit(0)
+    sys.exit(3)
 ' >/dev/null 2>&1
 }
 
 # mediator_apparmor_install <owner home>: as root, write the profile and load
 # it, in the first form this host's parser takes and under which a process
-# can still make a unix socket (mediator_apparmor_serves). Returns 0 when
+# can still make a unix socket and is refused a look into another process
+# (mediator_apparmor_serves, asked under the trial name). Returns 0 when
 # the kernel holds it, else 1 with the reason; a profile that cannot be
 # enforced is removed, so the boot does not try it and no unit names it.
 # Needs AppArmor 3 or later and a home whose path a profile carries plainly.
 mediator_apparmor_install() {
-    local home="$1" tmp="" why="" abi="" took="" parsed="" refused=""
+    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" untested="" rc=0
     if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
         why="AppArmor is not enabled on this host"
     elif ! command -v apparmor_parser >/dev/null 2>&1; then
@@ -391,22 +457,40 @@ mediator_apparmor_install() {
             mediator_apparmor_profile "$home" "$abi" > "$tmp"
             apparmor_parser --skip-kernel-load --skip-cache --quiet "$tmp" >/dev/null 2>&1 || continue
             parsed="$abi"
+            if mediator_apparmor_asks; then
+                mediator_apparmor_profile "$home" "$abi" "$MEDIATOR_AA_TRIAL" > "$tmp"
+                if ! apparmor_parser --replace --skip-cache --quiet "$tmp" >/dev/null 2>&1; then
+                    why="the profile did not load: apparmor_parser --replace, in its form for AppArmor $abi"
+                    break
+                fi
+                rc=0
+                mediator_apparmor_serves "$MEDIATOR_AA_TRIAL" || rc=$?
+                apparmor_parser --remove "$tmp" >/dev/null 2>&1 || true
+                case "$rc" in
+                    0) ;;
+                    3) open="$open $abi"; continue ;;
+                    *) refused="$refused $abi"; continue ;;
+                esac
+                mediator_apparmor_profile "$home" "$abi" > "$tmp"
+            else
+                untested=1
+            fi
             if ! install -m 644 -o root -g root "$tmp" "$MEDIATOR_AA_FILE" \
                     || ! apparmor_parser --replace --write-cache --quiet "$MEDIATOR_AA_FILE" >/dev/null 2>&1; then
                 why="the profile did not load: apparmor_parser --replace $MEDIATOR_AA_FILE"
                 break
             fi
-            if mediator_apparmor_serves; then
-                took="$abi"
-                break
-            fi
-            refused="$refused $abi"
+            took="$abi"
+            break
         done
         if [ -z "$took" ] && [ -z "$why" ]; then
             if [ -z "$parsed" ]; then
                 why="this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1)) does not take the profile; it needs 3.0 or later"
             else
-                why="under this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1), kernel $(uname -r)) a process in the profile is refused a unix socket of its own, in the form for$refused"
+                why="under this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1), kernel $(uname -r)) a process in the profile"
+                [ -z "$refused" ] || why="$why is refused a unix socket of its own, in the form for$refused"
+                [ -z "$refused" ] || [ -z "$open" ] || why="$why, and"
+                [ -z "$open" ] || why="$why is not refused a look into another process, in the form for$open"
             fi
         fi
         rm -f "$tmp"
@@ -422,5 +506,67 @@ mediator_apparmor_install() {
     fi
     echo "  the mediator's AppArmor profile: $MEDIATOR_AA_FILE, loaded in its form for AppArmor $took (its owner files stay read-only by path)"
     [ -z "$refused" ] || echo "  (under this kernel the form for$refused refuses a process a unix socket of its own, so it is not used)"
+    [ -z "$open" ] || echo "  (under this kernel the form for$open does not refuse a look into another process, so it is not used)"
+    [ -z "$untested" ] || echo "  (not tested: this host has no aa-exec or no /usr/bin/python3 to ask with whether a process under the profile keeps a unix socket; if mail stops, journalctl -k -g $MEDIATOR_AA_NAME shows what it refused)"
     return 0
+}
+
+# What a try of mediator_settle left out, in words.
+_settle_left_out() {  # $1 = "apparmor" when the profile was wanted, $2 = the profile of the try, $3 = without
+    local out=""
+    if [ -n "$1" ] && [ -z "$2" ]; then out="the AppArmor profile"; fi
+    case " $3 " in *" pids "*) out="${out:+$out, }PrivatePIDs=yes (a process list of its own)" ;; esac
+    case " $3 " in *" hide "*) out="${out:+$out, }the hidden session and daemon folders (the last two InaccessiblePaths= lines)" ;; esac
+    printf '%s' "$out"
+}
+
+# mediator_settle <the unit's state after the restart> [apparmor]: the
+# mediator in its new sandbox must answer one harmless request through its
+# queue and, where the unit names the profile, carry its label. When it
+# does not, the lines a newer step added are left out in turn (the profile;
+# the process list of its own; the hidden session and daemon folders; all
+# of them) until it answers. It then keeps running that way, and this
+# returns 1 and names what was left out, so the owner knows which line
+# stopped it. When it answers no way, none of those lines is the cause and
+# the whole sandbox stays on. The caller defines the three things it uses:
+#     write_mediator_dropin <apparmor or empty> <without>   # the unit's lines
+#     mediator_label                                        # its AppArmor label
+#     mediator_answers                                      # 0 when it answers
+mediator_settle() {
+    local state="$1" aa="${2:-}" label tries="" try a w left
+    label="$(mediator_label)"
+    if [ "$state" = active ] && { [ -z "$aa" ] || mediator_apparmor_enforced "$label"; } && mediator_answers; then
+        if [ -n "$aa" ]; then
+            echo "  ea-mail-mediator guard: AppArmor profile $MEDIATOR_AA_NAME (enforce: $label); it answers a request"
+        else
+            echo "  ea-mail-mediator guard: read-only mounts alone (no AppArmor profile); it answers a request"
+        fi
+        return 0
+    fi
+    echo "  ea-mail-mediator did not run or answer in its sandbox (state ${state:-?}, label ${label:-none}); looking for the line that stops it" >&2
+    [ -z "$aa" ] || tries="-:"
+    if mediator_private_pids; then tries="$tries ${aa:--}:pids"; fi
+    tries="$tries ${aa:--}:hide"
+    if [ -n "$aa" ] || mediator_private_pids; then tries="$tries -:pids,hide"; fi
+    for try in $tries; do
+        a="${try%%:*}"; w="${try#*:}"; w="${w//,/ }"
+        [ "$a" != - ] || a=""
+        write_mediator_dropin "$a" "$w"
+        systemctl daemon-reload
+        systemctl restart ea-mail-mediator 2>/dev/null || true
+        if [ -n "$a" ] && ! mediator_apparmor_enforced "$(mediator_label)"; then continue; fi
+        mediator_answers || continue
+        left="$(_settle_left_out "$aa" "$a" "$w")"
+        echo "  it answers without: $left. It now runs that way, so that is what stopped it." >&2
+        if [ -n "$aa" ] && [ -z "$a" ]; then
+            echo "  Its owner files are read-only by mount alone. What the profile refused: journalctl -k -g $MEDIATOR_AA_NAME." >&2
+        fi
+        echo "  Report it with the doctor's --share output and: journalctl -u ea-mail-mediator -n 40." >&2
+        return 1
+    done
+    echo "  it answers with none of the new lines left out either, so none of them is the cause; the whole sandbox stays on." >&2
+    write_mediator_dropin "$aa" ""
+    systemctl daemon-reload
+    systemctl restart ea-mail-mediator 2>/dev/null || true
+    return 1
 }

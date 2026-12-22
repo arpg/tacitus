@@ -110,12 +110,17 @@ def test_under_the_profile_it_passes_and_names_the_mounts_it_covers(tmp_path):
     status, detail, fix = mg.verdict(r, matches=True)
     assert status == "PASS" and fix == ""
     assert "enforce mode" in detail and "3 of their read-only mounts went" in detail
-    assert "a look into another process and a connect to your session's sockets" in detail
+    assert "a look into another process and a connect to the sockets it lists by path" in detail
     assert "AppArmor 3" not in detail
     assert "(its form for AppArmor 3)" in mg.verdict(r, matches=True, abi="3.0")[1]
     assert mg.level(r) == "path"
     status, detail, fix = mg.verdict(r, matches=False)
     assert status == "WARN" and "differs" in detail and fix
+    # The label names a profile, not what it holds: with no file to compare
+    # (or a text that could not be made) the claims are not made.
+    status, detail, fix = mg.verdict(r, matches=None)
+    assert status == "WARN" and "could not be compared" in detail and fix == mg.FIX
+    assert "is refused by its path" not in detail
     # complain mode is not the guard
     home2, proc2 = _world(tmp_path / "c", label="ea-mail-mediator (complain)")
     assert mg.verdict(mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only="", facts=CAN))[0] == "WARN"
@@ -153,6 +158,99 @@ def test_a_credential_store_the_mediator_can_read_is_named(tmp_path):
     r["label"] = "ea-mail-mediator (enforce)"
     assert mg.verdict(r, matches=True)[0] == "PASS"   # the profile hides them by path
     assert ".claude.json" in mg.hidden_names() and ".ssh" in mg.hidden_names()
+
+
+@root_only
+def test_the_web_chats_socket_is_read_from_the_mount_table(tmp_path):
+    """webchat-serve.sock is the name root's tailscale serve connects to.
+    access() says nothing of a socket on a read-only mount, so the reading
+    is whether the mediator's mount table has a mount on the name: none
+    after the bot made the socket again, or when the mediator started
+    first."""
+    import socket
+    home, proc = _world(tmp_path)
+    assert "webchat-serve.sock" in mg.guarded_names()
+    names = NAMES + ["webchat-serve.sock"]
+    path = home / ".ea-private" / "webchat-serve.sock"
+    s = socket.socket(socket.AF_UNIX)
+    here = os.getcwd()
+    os.chdir(path.parent)       # a socket's path has room for 107 bytes
+    try:
+        s.bind(path.name)
+    finally:
+        os.chdir(here)
+    try:
+        table = proc / str(PID) / "mountinfo"
+        line = "{n} 500 8:2 {src} {at} ro,relatime shared:1 - ext4 /dev/made-up rw\n"
+        table.write_text(line.format(n=601, src="/x", at=home / ".ea-private" / "chat.json")
+                         + line.format(n=602, src="/y", at=path))
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home, names), facts=CAN)
+        assert r["present"] == 5 and r["writable"] == [], r
+        # the bot made the socket again: the mount went with the old one
+        table.write_text(line.format(n=601, src="/x", at=home / ".ea-private" / "chat.json"))
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home, names), facts=CAN)
+        assert r["writable"] == ["webchat-serve.sock"] and r["unlisted"] == [], r
+        status, detail, fix = mg.verdict(r)
+        assert status == "WARN" and "1 whose read-only mount is gone" in detail and "webchat-serve.sock" in detail
+        # a unit written before the name was listed
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home), facts=CAN)
+        assert r["unlisted"] == ["webchat-serve.sock"]
+        # no table to read: not taken as guarded
+        table.unlink()
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home, names), facts=CAN)
+        assert r["writable"] == ["webchat-serve.sock"]
+        # under the profile the name is held by its path
+        r["label"] = "ea-mail-mediator (enforce)"
+        status, detail, _ = mg.verdict(r, matches=True)
+        assert status == "PASS" and "the profile covers them" in detail
+    finally:
+        s.close()
+    assert mg.mount_points(PID + 1, proc) is None
+    (proc / str(PID) / "mountinfo").write_text("7 1 0:1 / /home/a\\040b rw - tmpfs none rw\n")
+    assert mg.mount_points(PID, proc) == {"/home/a b"}
+
+
+@root_only
+def test_a_daemon_socket_a_group_opens_is_named_without_the_profile(tmp_path):
+    """A container or virtual machine daemon acts as root for whoever
+    connects, and a group of the owner's may open its socket. The unit
+    hides the listed ones; a socket that answers through the mediator's
+    mounts (a unit from before the line, or a daemon that made its socket
+    again) is named, and the root step is the fix. Made-up names."""
+    import socket
+    home, proc = _world(tmp_path)
+    assert "/run/docker.sock" in mg.daemon_paths() and "/run/libvirt" in mg.daemon_paths()
+    root = proc / str(PID) / "root"
+    (root / "run" / "made-up-d").mkdir(parents=True)
+    socks = []
+    here = os.getcwd()
+    try:
+        for rel in ("made-up.sock", "made-up-d/ctl"):
+            s = socket.socket(socket.AF_UNIX)
+            socks.append(s)
+            os.chdir(root / "run" / Path(rel).parent)
+            s.bind(Path(rel).name)
+        os.chdir(here)
+        (root / "run" / "made-up-d" / "a-file").write_text("not a socket\n")
+        listed = ["/run/made-up.sock", "/run/made-up-d", "/run/not-there"]
+        assert mg.daemons_open(PID, proc, listed) == ["/run/made-up.sock", "/run/made-up-d/ctl"]
+        r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CANNOT, daemons=listed)
+        status, detail, fix = mg.verdict(r)
+        assert status == "WARN" and fix == mg.FIX
+        assert "acts as root for whoever connects" in detail and "/run/made-up.sock, /run/made-up-d/ctl" in detail
+        # hidden as the unit hides them: a node and a folder no one may open
+        os.chmod(root / "run" / "made-up.sock", 0o000)
+        os.chmod(root / "run" / "made-up-d", 0o000)
+        try:
+            assert mg.daemons_open(PID, proc, listed) == []
+            r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CANNOT, daemons=listed)
+            assert r["daemons_open"] == [] and "acts as root" not in mg.verdict(r)[1]
+        finally:
+            os.chmod(root / "run" / "made-up-d", 0o755)
+    finally:
+        os.chdir(here)
+        for s in socks:
+            s.close()
 
 
 def _pid_ns(proc: Path, own: bool) -> None:
