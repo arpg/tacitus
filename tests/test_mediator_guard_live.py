@@ -39,6 +39,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LINUX_SH = ROOT / "deploy" / "mediator-sandbox.sh"
 MAC_SH = ROOT / "deploy" / "macos" / "mediator-sandbox.sh"
 PROBE = ROOT / "tests" / "mediator_guard_probe.py"
+sys.path.insert(0, str(ROOT / "preprocessor"))
+import mediator_guard  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("vm_install_check", ROOT / "scripts" / "dev" / "vm_install_check.py")
 vic = importlib.util.module_from_spec(_spec)
@@ -201,8 +203,10 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     finally:
         _sh(LINUX_SH, 'apparmor_parser --remove "$MEDIATOR_AA_FILE"; rm -f "$MEDIATOR_AA_FILE"', sudo=True)
     assert got["went"], got
-    assert got["label"] == "ea-mail-mediator (enforce)", got
-    assert got["child label"] == "ea-mail-mediator (enforce)", got
+    # The profile alone or stacked on unconfined, as systemd on a hosted
+    # runner shows it ("ea-mail-mediator//&unconfined (enforce)").
+    assert mediator_guard.enforced(got["label"]), got
+    assert mediator_guard.enforced(got["child label"]), got
     for phase in ("before", "after"):
         tried = got[phase]
         assert tried["own file"] == "ok", (phase, got)

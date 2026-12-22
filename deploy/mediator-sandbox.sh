@@ -166,6 +166,17 @@ $(_aa_rules "$1" "$HIDDEN" rwl)
 EOF
 }
 
+# mediator_apparmor_enforced <label>: 0 when a process's AppArmor label (its
+# /proc/<pid>/attr/current) is the profile in enforce mode, alone or in a
+# stack ("ea-mail-mediator//&unconfined (enforce)", as systemd on a GitHub
+# runner shows it). preprocessor/mediator_guard.py enforced() reads it alike.
+mediator_apparmor_enforced() {
+    local name="${1% (enforce)}"
+    [ "$name" != "$1" ] || return 1
+    case "//&$name//&" in *"//&$MEDIATOR_AA_NAME//&"*) return 0 ;; esac
+    return 1
+}
+
 # mediator_apparmor_install <owner home>: as root, write the profile and load
 # it. Returns 0 when the kernel holds it, else 1 with the reason; a profile
 # that cannot be enforced is removed, so the boot does not try it and no

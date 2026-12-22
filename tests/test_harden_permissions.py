@@ -211,7 +211,7 @@ def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp
 
 def test_harden_checks_the_profile_took_and_falls_back_only_when_it_is_the_cause():
     seg = HARDEN[HARDEN.index("mediator_label(){"):HARDEN.index('echo "[harden] 7/7  reload and restart"')]
-    assert '"ea-mail-mediator (enforce)"' in seg and "mediator_ping.py" in seg
+    assert 'mediator_apparmor_enforced "$label"' in seg and "mediator_ping.py" in seg
     # without the profile first; back on when it answers neither way
     assert seg.index('write_mediator_dropin ""') < seg.index("write_mediator_dropin apparmor")
     assert '[ -z "$MEDIATOR_AA" ] || mediator_guard_settle "$state" || ok=0' in HARDEN
@@ -222,3 +222,20 @@ def test_the_three_scripts_parse():
     for name in ("harden-permissions.sh", "enable-mail-mediation.sh", "mediator-sandbox.sh"):
         r = subprocess.run(["bash", "-n", str(REPO / "deploy" / name)], capture_output=True, text=True)
         assert r.returncode == 0, (name, r.stderr)
+
+
+def test_the_label_check_takes_the_profile_alone_or_in_a_stack():
+    """systemd on a GitHub-hosted runner shows the profile stacked on
+    unconfined; the step and the audit read both forms alike."""
+    import subprocess
+    import sys
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import mediator_guard
+    cases = {"ea-mail-mediator (enforce)": True, "ea-mail-mediator//&unconfined (enforce)": True,
+             "unconfined//&ea-mail-mediator (enforce)": True, "ea-mail-mediator (complain)": False,
+             "ea-mail-mediator//&unconfined (mixed)": False, "unconfined": False,
+             "ea-mail-mediator-x (enforce)": False, "": False}
+    for text, want in cases.items():
+        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_enforced "$1"', "_", text])
+        assert (r.returncode == 0) == want, text
+        assert mediator_guard.enforced(text) == want, text

@@ -97,7 +97,7 @@ def test_every_mount_in_place_is_still_a_warning_without_the_profile(tmp_path):
 
 @root_only
 def test_under_the_profile_it_passes_and_names_the_mounts_it_covers(tmp_path):
-    home, proc = _world(tmp_path, guarded=("plugins-staging",), label="ea-mail-mediator (enforce)")
+    home, proc = _world(tmp_path, guarded=("plugins-staging",), label="ea-mail-mediator//&unconfined (enforce)")
     r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home))
     status, detail, fix = mg.verdict(r, matches=True)
     assert status == "PASS" and fix == ""

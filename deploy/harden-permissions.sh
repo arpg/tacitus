@@ -446,8 +446,8 @@ mediator_answers(){
 mediator_guard_settle(){  # $1 = the unit's state after the restart
     local label
     label="$(mediator_label)"
-    if [ "$1" = active ] && [ "$label" = "ea-mail-mediator (enforce)" ] && mediator_answers; then
-        echo "  ea-mail-mediator guard: AppArmor profile ea-mail-mediator (enforce); it answers a request"
+    if [ "$1" = active ] && mediator_apparmor_enforced "$label" && mediator_answers; then
+        echo "  ea-mail-mediator guard: AppArmor profile ea-mail-mediator (enforce: $label); it answers a request"
         return 0
     fi
     echo "  ea-mail-mediator did not run or answer under its AppArmor profile (state ${1:-?}, label ${label:-none}); trying it without" >&2

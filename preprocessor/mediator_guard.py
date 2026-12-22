@@ -52,7 +52,6 @@ SANDBOX_SH = ROOT / "deploy" / "mediator-sandbox.sh"
 UNIT = "ea-mail-mediator"
 PROFILE = "ea-mail-mediator"
 PROFILE_FILE = Path("/etc/apparmor.d/ea-mail-mediator")
-ENFORCED = f"{PROFILE} (enforce)"
 FIX = "sudo bash deploy/harden-permissions.sh"
 SHOWN = 4
 
@@ -98,6 +97,15 @@ def declared(priv: Path, value: str) -> set[str]:
         if p.startswith(f"{priv}/"):
             out.add(p[len(str(priv)) + 1:])
     return out
+
+
+def enforced(text: str) -> bool:
+    """The AppArmor label `text` confines in enforce mode by the mediator's
+    profile: "ea-mail-mediator (enforce)", or a stack of labels with it
+    ("ea-mail-mediator//&unconfined (enforce)", as systemd on a GitHub
+    runner shows)."""
+    name, sep, mode = text.strip().rpartition(" (")
+    return bool(sep) and mode == "enforce)" and PROFILE in name.split("//&")
 
 
 def label(pid: int, proc: Path = Path("/proc")) -> str:
@@ -161,7 +169,7 @@ def verdict(r: dict, matches: bool | None = None) -> tuple[str, str, str]:
     """(status, detail, fix) for what inspect() read: PASS when the profile
     holds, WARN when the guard rests on mounts alone or is gone."""
     lapsed = r["writable"]
-    if r["label"] == ENFORCED:
+    if enforced(r["label"]):
         if matches is False:
             return ("WARN", f"the mediator runs under {PROFILE}, but {PROFILE_FILE} differs from the "
                             "profile this code writes (an older list)", FIX)
@@ -206,7 +214,7 @@ def check(home: Path | None = None, pid: int | None = None, *, proc: Path = Path
         return None
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir) if home is None else home
     r = inspect(home, pid, proc=proc)
-    return verdict(r, profile_matches(home) if r["label"] == ENFORCED else None)
+    return verdict(r, profile_matches(home) if enforced(r["label"]) else None)
 
 
 def main(argv=None) -> int:
@@ -219,7 +227,7 @@ def main(argv=None) -> int:
         return 0
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     r = inspect(home, pid)
-    status, detail, fix = verdict(r, profile_matches(home) if r["label"] == ENFORCED else None)
+    status, detail, fix = verdict(r, profile_matches(home) if enforced(r["label"]) else None)
     if a.json:
         print(json.dumps(dict(r, status=status, detail=detail, fix=fix), indent=1))
     else:
