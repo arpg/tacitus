@@ -117,6 +117,7 @@ install_unit(){  # generate the systemd unit for THIS user/paths (no hardcoded u
   # The owner files' guard by path, where AppArmor 4 runs (mediator-sandbox.sh).
   local aa=""
   mediator_apparmor_install "$REAL_HOME" && aa=apparmor
+  mediator_sandbox_report "$aa"
   cat > "$UNIT_DST" <<UNIT
 [Unit]
 Description=EA Mail Mediator (${REAL_USER}-side executor for the resident's SAFE mail ops)

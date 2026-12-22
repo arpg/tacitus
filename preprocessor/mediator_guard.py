@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mediator_guard: is the mail mediator's guard on owner files in effect on
-the running unit? Read-only; run as the owner, on Linux.
+the running unit, and at which level? Read-only; run as the owner, on Linux.
 
 deploy/mediator-sandbox.sh keeps what owner processes outside the
 mediator's sandbox trust (its PRIVATE_READONLY list, in the owner-private
@@ -12,11 +12,23 @@ directory) read-only to the mediator two ways:
     that a rename replaces, and the new file is writable to the mediator
     until the unit restarts (#925). A name that did not exist when the unit
     started has no mount at all;
-  * the AppArmor profile ea-mail-mediator, where AppArmor 4 or later runs.
+  * the AppArmor profile ea-mail-mediator, where AppArmor 3 or later runs.
     It refuses a write at each name by its path, so a rewrite changes
     nothing.
 
-This reads both on the running mediator and changes nothing:
+The mounts are the mediator's own, and two ways lead past them (#941):
+another owner process's /proc entry, and the owner's session sockets. The
+profile refuses both; without it the unit's own process list
+(PrivatePIDs=, systemd 257 or later) closes the first and a hidden
+/run/user most of the second.
+
+So there are two levels. Under the profile the guard holds by path
+(PASS). Without it the guard is the mounts (WARN): on a host that can run
+the profile the fix is the root step; on a host that cannot (no AppArmor:
+Fedora, RHEL) that weaker level is what the host has, and the verdict says
+so with the reason and names what is open (#942).
+
+This reads the running mediator and changes nothing:
 
   * its AppArmor label (/proc/<pid>/attr/apparmor/current, else
     attr/current): "ea-mail-mediator (enforce)" when the profile holds;
@@ -27,10 +39,14 @@ This reads both on the running mediator and changes nothing:
     directory itself reads as writable there (else this process does not
     see the mediator's mounts) and the home as read-only (else the unit has
     no sandbox);
-  * the profile file the root step wrote, against what the code writes now.
+  * whether its process list is its own (its pid namespace against this
+    process's) and whether /run/user can be entered through its mounts;
+  * the profile file the root step wrote, against what the code writes now;
+  * this host: the systemd version, and whether AppArmor can run here.
 
 The boundary audit (scripts/boundary-audit.py) and the doctor show the
-verdict.
+verdict; the status light shows the audit's (preprocessor/status_light.py,
+the boundary source).
 
     python3 preprocessor/mediator_guard.py          # the verdict
     python3 preprocessor/mediator_guard.py --json   # what was read
@@ -52,8 +68,10 @@ SANDBOX_SH = ROOT / "deploy" / "mediator-sandbox.sh"
 UNIT = "ea-mail-mediator"
 PROFILE = "ea-mail-mediator"
 PROFILE_FILE = Path("/etc/apparmor.d/ea-mail-mediator")
+APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
 FIX = "sudo bash deploy/harden-permissions.sh"
 SHOWN = 4
+PRIVATE_PIDS_SINCE = 257
 
 
 def _list(key: str, text: str | None) -> list[str]:
@@ -89,6 +107,41 @@ def main_pid(unit: str = UNIT) -> int:
     return int(out) if out.isdigit() else 0
 
 
+def systemd_version(text: str | None = None) -> int:
+    """The installed systemd's version (`systemctl --version`), 0 when
+    there is none to ask."""
+    if text is None:
+        if not shutil.which("systemctl"):
+            return 0
+        try:
+            text = subprocess.run(["systemctl", "--version"], capture_output=True, text=True, timeout=15).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return 0
+    m = re.match(r"\s*systemd\s+(\d+)", text or "")
+    return int(m.group(1)) if m else 0
+
+
+def no_apparmor(enabled: Path = APPARMOR_ENABLED, which=shutil.which) -> str:
+    """Why this host cannot run the profile, '' when it can: the reasons
+    mediator_apparmor_install (deploy/mediator-sandbox.sh) declines for
+    that no run of the root step changes."""
+    try:
+        on = enabled.read_text().strip() == "Y"
+    except OSError:
+        on = False
+    if not on:
+        return "AppArmor is not enabled on this host"
+    if not (which("apparmor_parser") or any(os.path.exists(f"{d}/apparmor_parser") for d in ("/sbin", "/usr/sbin"))):
+        return "apparmor_parser is not installed (the apparmor package)"
+    return ""
+
+
+def host() -> dict:
+    """What this host offers the sandbox: the systemd version (0 unknown)
+    and why AppArmor cannot run here ('' when it can)."""
+    return {"systemd": systemd_version(), "no_apparmor": no_apparmor()}
+
+
 def declared(priv: Path, value: str) -> set[str]:
     """The names under `priv` that the unit's ReadOnlyPaths= value lists."""
     out = set()
@@ -122,14 +175,25 @@ def _writable_in(proc: Path, pid: int, path: Path) -> bool:
     return os.access(f"{proc}/{pid}/root{path}", os.W_OK)
 
 
+def own_process_list(pid: int, proc: Path = Path("/proc")) -> bool | None:
+    """Whether the process has a process list of its own (a pid namespace
+    other than this process's); None when that cannot be read."""
+    try:
+        return os.readlink(f"{proc}/{pid}/ns/pid") != os.readlink(f"{proc}/self/ns/pid")
+    except OSError:
+        return None
+
+
 def inspect(home: Path, pid: int, *, proc: Path = Path("/proc"), names: list[str] | None = None,
-            read_only: str | None = None, hidden: list[str] | None = None) -> dict:
+            read_only: str | None = None, hidden: list[str] | None = None, facts: dict | None = None) -> dict:
     """What the running mediator's guard is: its label, whether its mounts
     can be seen from here, each existing guarded name it may write, which
     of those the unit lists as read-only (`read_only`: the unit's
-    ReadOnlyPaths= value, read from systemd when None), and each existing
+    ReadOnlyPaths= value, read from systemd when None), each existing
     credential store it may read (`hidden`: the HIDDEN names; a file's
-    hiding mount goes with a rewrite as a read-only one does)."""
+    hiding mount goes with a rewrite as a read-only one does), whether its
+    process list is its own, whether /run/user is open to it, and this
+    host's `facts` (host() when None)."""
     names = guarded_names() if names is None else names
     hidden = hidden_names() if hidden is None else hidden
     priv = home / ".ea-private"
@@ -142,18 +206,38 @@ def inspect(home: Path, pid: int, *, proc: Path = Path("/proc"), names: list[str
                 and os.access(f"{proc}/{pid}/root{home / n}", os.R_OK)] if seen else []
     return {"pid": pid, "label": label(pid, proc), "seen": seen, "sandboxed": sandboxed,
             "present": len(present), "writable": writable,
-            "unlisted": [n for n in writable if n not in listed], "readable": readable}
+            "unlisted": [n for n in writable if n not in listed], "readable": readable,
+            "own_pids": own_process_list(pid, proc),
+            "session_open": seen and os.access(f"{proc}/{pid}/root/run/user", os.X_OK),
+            "host": host() if facts is None else facts}
+
+
+def _abi(text: str) -> str:
+    m = re.search(r"^abi <abi/([0-9.]+)>,", text, re.M)
+    return m.group(1) if m else ""
+
+
+def profile_abi(path: Path = PROFILE_FILE) -> str:
+    """The form of the profile on disk ("4.0", "3.0"), '' with no file."""
+    try:
+        return _abi(path.read_text())
+    except OSError:
+        return ""
 
 
 def profile_matches(home: Path, path: Path = PROFILE_FILE) -> bool | None:
-    """The profile file on disk is the one the code writes for `home` now;
-    None when there is no file or the text cannot be made."""
+    """The profile file on disk is the one the code writes for `home` now,
+    in the form the file is in; None when there is no file or the text
+    cannot be made."""
     try:
         on_disk = path.read_text()
     except OSError:
         return None
+    abi = _abi(on_disk)
+    if not re.fullmatch(r"[0-9.]{1,8}", abi):
+        return False
     try:
-        r = subprocess.run(["bash", "-c", '. "$0"; mediator_apparmor_profile "$1"', str(SANDBOX_SH), str(home)],
+        r = subprocess.run(["bash", "-c", '. "$0"; mediator_apparmor_profile "$1" "$2"', str(SANDBOX_SH), str(home), abi],
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -165,15 +249,49 @@ def _names(names: list[str]) -> str:
     return ", ".join(names[:SHOWN]) + (f" and {more} more" if more > 0 else "")
 
 
-def verdict(r: dict, matches: bool | None = None) -> tuple[str, str, str]:
+def _ways_out(r: dict) -> tuple[str, bool]:
+    """(what the two ways past the mounts are for a mediator with no
+    profile, whether a run of the root step would close one)."""
+    v = int((r.get("host") or {}).get("systemd") or 0)
+    parts, fixable = [], False
+    own = r.get("own_pids")
+    if own:
+        parts.append("It has a process list of its own, so no other process's /proc entry is open to it.")
+    elif own is False:
+        if v and v < PRIVATE_PIDS_SINCE:
+            parts.append("Another process of yours is reachable to it through /proc: "
+                         f"systemd {v} has no PrivatePIDs=, which came with {PRIVATE_PIDS_SINCE}.")
+        else:
+            parts.append("Another process of yours is reachable to it through /proc: "
+                         "the unit does not set PrivatePIDs=.")
+            fixable = True
+    if r.get("session_open"):
+        parts.append("Your session's sockets in /run/user answer it: the unit does not hide that folder.")
+        fixable = True
+    return " ".join(parts), fixable
+
+
+def level(r: dict) -> str:
+    """The guard's level: `path` under the profile, `mounts` in a sandbox
+    without it, `none` with no sandbox."""
+    if enforced(r["label"]):
+        return "path"
+    return "mounts" if r["sandboxed"] else "none"
+
+
+def verdict(r: dict, matches: bool | None = None, abi: str = "") -> tuple[str, str, str]:
     """(status, detail, fix) for what inspect() read: PASS when the profile
-    holds, WARN when the guard rests on mounts alone or is gone."""
+    holds, WARN when the guard rests on mounts alone or is gone. The fix
+    is empty when no run of the root step changes the level (a host that
+    cannot run the profile, with a unit that has every line it can)."""
     lapsed = r["writable"]
     if enforced(r["label"]):
         if matches is False:
             return ("WARN", f"the mediator runs under {PROFILE}, but {PROFILE_FILE} differs from the "
                             "profile this code writes (an older list)", FIX)
-        detail = f"AppArmor profile {PROFILE} in enforce mode: a write at any guarded name is refused by its path"
+        detail = (f"AppArmor profile {PROFILE} in enforce mode{' (its form for AppArmor 3)' if abi == '3.0' else ''}: "
+                  "a write at any guarded name is refused by its path, and so are a look into another "
+                  "process and a connect to your session's sockets")
         if lapsed:
             detail += (f" ({len(lapsed)} of their read-only mounts went with a rewrite: "
                        f"{_names(lapsed)}; the profile covers them)")
@@ -185,6 +303,14 @@ def verdict(r: dict, matches: bool | None = None) -> tuple[str, str, str]:
                 "")
     readable = r.get("readable") or []
     exposed = (f" Credential stores it can read: {_names(readable)}." if readable else "")
+    cannot = (r.get("host") or {}).get("no_apparmor") or ""
+    ways, fixable = _ways_out(r)
+    ways = f" {ways}" if ways else ""
+    if cannot:
+        why = (f" This host cannot run the AppArmor profile that holds them by path ({cannot}), "
+               "so the mounts are the level it has.")
+    else:
+        why = " The AppArmor profile, which keeps them read-only by path, is not in use."
     if lapsed:
         unlisted = [n for n in lapsed if n in r.get("unlisted", [])]
         lost = [n for n in lapsed if n not in unlisted]
@@ -196,12 +322,14 @@ def verdict(r: dict, matches: bool | None = None) -> tuple[str, str, str]:
             parts.append(f"{len(lost)} whose read-only mount is gone (an owner process rewrote the "
                          f"file since the mediator started, or made it after): {_names(lost)}")
         detail = (f"{len(lapsed)} of {r['present']} owner files are writable to the mediator: "
-                  + "; ".join(parts) + ". The AppArmor profile, which keeps them read-only by path, "
-                  "is not in use." + exposed)
+                  + "; ".join(parts) + "." + why + exposed + ways)
+        if cannot and not unlisted and not fixable:
+            # The step cannot raise the level; a restart puts the mounts back.
+            return "WARN", detail, f"sudo systemctl restart {UNIT}"
         return "WARN", detail, FIX
-    return ("WARN", f"the owner files are read-only to the mediator by mount alone ({r['present']} names); "
-                    "an owner process's next rewrite of one lifts its mount until the mediator restarts, "
-                    "and the AppArmor profile that would hold them by path is not in use." + exposed, FIX)
+    detail = (f"the owner files are read-only to the mediator by mount alone ({r['present']} names); "
+              "an owner process's next rewrite of one lifts its mount until the mediator restarts." + why + exposed + ways)
+    return "WARN", detail, "" if cannot and not fixable else FIX
 
 
 def check(home: Path | None = None, pid: int | None = None, *, proc: Path = Path("/proc")) -> tuple[str, str, str] | None:
@@ -214,7 +342,8 @@ def check(home: Path | None = None, pid: int | None = None, *, proc: Path = Path
         return None
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir) if home is None else home
     r = inspect(home, pid, proc=proc)
-    return verdict(r, profile_matches(home) if enforced(r["label"]) else None)
+    on = enforced(r["label"])
+    return verdict(r, profile_matches(home) if on else None, profile_abi() if on else "")
 
 
 def main(argv=None) -> int:
@@ -227,9 +356,10 @@ def main(argv=None) -> int:
         return 0
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     r = inspect(home, pid)
-    status, detail, fix = verdict(r, profile_matches(home) if enforced(r["label"]) else None)
+    on = enforced(r["label"])
+    status, detail, fix = verdict(r, profile_matches(home) if on else None, profile_abi() if on else "")
     if a.json:
-        print(json.dumps(dict(r, status=status, detail=detail, fix=fix), indent=1))
+        print(json.dumps(dict(r, level=level(r), status=status, detail=detail, fix=fix), indent=1))
     else:
         print(f"{status}  {detail}" + (f"\n      fix: {fix}" if fix else ""))
     return 0 if status == "PASS" else 1

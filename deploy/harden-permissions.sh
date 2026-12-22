@@ -351,8 +351,13 @@ fi
 # read-only to the mediator by mount and, where AppArmor 4 runs, by path
 # under its profile, which an owner process's rewrite of a file does not
 # lift (the mount alone it does).
+# The two ways past the mounts, another process's
+# /proc entry and the owner's session sockets, are closed by the profile and,
+# where this systemd has it, by a process list of the mediator's own; the
+# report line says which this host gets.
 mediator_sandbox_dirs "$OWNER" "$OWNER_HOME"
 mediator_apparmor_install "$OWNER_HOME" && MEDIATOR_AA=apparmor
+mediator_sandbox_report "$MEDIATOR_AA"
 write_mediator_dropin(){  # $1 = apparmor, or empty for the mounts alone
 install -d -m 755 /etc/systemd/system/ea-mail-mediator.service.d
 cat > /etc/systemd/system/ea-mail-mediator.service.d/harden.conf <<EOF

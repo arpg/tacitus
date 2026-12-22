@@ -299,8 +299,12 @@ jobs:
   sandbox-live:
     # The mail mediator's sandbox run for real (tests/test_mediator_guard_live.py):
     # on Linux a transient systemd unit with the mediator's own lines, with
-    # and without its AppArmor profile, an owner file rewritten from outside;
-    # on macOS the sandbox-exec profile. It needs root and host tools, which
+    # and without its AppArmor profile, an owner file rewritten from outside,
+    # each way past the unit's mounts tried, the calls of the mediator's own
+    # work made, and mail_mediator.py itself run in it; on macOS the
+    # sandbox-exec profile. Three Ubuntu releases, because the sandbox has a
+    # form for each: AppArmor 3 (22.04), AppArmor 4 with a systemd before
+    # PrivatePIDs= (24.04), and both new (the latest). It needs root and host tools, which
     # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
     # so it runs here, outside the wall, on a pull request that touches a
     # platform path, a full run and main. pytest -s prints each probe's
@@ -311,7 +315,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -322,6 +326,14 @@ jobs:
 
       - name: Install dependencies
         run: python3 -m pip install -r requirements.txt pytest
+
+      - name: What this runner has
+        if: runner.os == 'Linux'
+        run: |
+          systemctl --version | head -1
+          apparmor_parser --version | head -1 || true
+          uname -r
+          sudo --version | head -1
 
       - name: The mediator's sandbox, run for real
         run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs

@@ -57,11 +57,13 @@ SANDBOX_SH = REPO / "deploy" / "mediator-sandbox.sh"
 ENABLE = (REPO / "deploy" / "enable-mail-mediation.sh").read_text()
 
 
-def _sandbox_lines() -> list[str]:
+def _sandbox_lines(systemd: str = "255") -> list[str]:
+    import os
     import subprocess
     out = subprocess.run(
         ["bash", "-c", f'. "{SANDBOX_SH}"; mediator_sandbox /home/owner /home/ea-bot'],
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, check=True,
+        env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION=systemd)).stdout
     return [ln for ln in out.splitlines() if ln.strip()]
 
 
@@ -79,7 +81,10 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     # no other path under the owner's home is writable
     assert not [p for p in writable if p.startswith("/home/owner")
                 and p not in ("/home/owner/.ea-private", "/home/owner/.ea-mediator-staging")]
-    (hidden,) = [ln for ln in lines if ln.startswith("InaccessiblePaths=")]
+    hidden, session = [ln for ln in lines if ln.startswith("InaccessiblePaths=")]
+    # The owner's session sockets (#941): the folders that hold them are
+    # hidden whole, so a session's folder made again later stays hidden.
+    assert session == "InaccessiblePaths=-/run/user -/run/screen -/tmp/.X11-unix -/tmp/.ICE-unix"
     for name in (".ssh", ".gnupg", ".aws", ".config/gh", ".netrc", ".docker", ".kube", ".claude",
                  ".mozilla", ".local/share/keyrings"):
         assert f"-/home/owner/{name}" in hidden.split("=", 1)[1].split(), name
@@ -100,13 +105,17 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
     for off in ("NoNewPrivileges", "PrivateTmp", "SystemCallFilter", "PrivateDevices",
                 "RestrictSUIDSGID", "RestrictNamespaces", "ProtectKernelModules",
                 "LockPersonality", "MemoryDenyWriteExecute", "RestrictAddressFamilies",
-                "RemoveIPC", "CapabilityBoundingSet", "ProtectProc"):
+                "RemoveIPC", "CapabilityBoundingSet", "ProcSubset"):
         assert off not in keys, off
+    # Other users' processes are hidden; /proc/net/tcp, which the deck
+    # route check reads, stays (ProcSubset=pid would take it away).
+    assert "ProtectProc=invisible" in lines
     # both installers source the one file and write its lines into the unit,
     # with the AppArmor profile named when it loaded
     assert '. "$REPO_DIR/deploy/mediator-sandbox.sh"' in HARDEN
     assert '$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME" "$1")' in HARDEN
     assert 'mediator_apparmor_install "$OWNER_HOME" && MEDIATOR_AA=apparmor' in HARDEN
+    assert 'mediator_sandbox_report "$MEDIATOR_AA"' in HARDEN and 'mediator_sandbox_report "$aa"' in ENABLE
     assert 'write_mediator_dropin "$MEDIATOR_AA"' in HARDEN
     assert 'mediator_sandbox_dirs "$OWNER" "$OWNER_HOME"' in HARDEN
     assert '. "$SRC/deploy/mediator-sandbox.sh"' in ENABLE
@@ -137,6 +146,46 @@ def _lists() -> tuple[list[str], list[str]]:
     return words[0], words[1]
 
 
+def test_the_unit_gets_a_process_list_of_its_own_where_systemd_has_one():
+    """PrivatePIDs= came with systemd 257 (#941): with it no other process
+    has a /proc entry the mediator can open. An older systemd warns at
+    every load of a line it does not know, so the line is written only for
+    one that knows it, and the step's report says which this host got."""
+    import os
+    import subprocess
+    for version, want in (("259 (259.9-0made-up)", True), ("257", True), ("256", False), ("249", False),
+                          ("258~rc1", True), ("", None)):
+        lines = _sandbox_lines(version)
+        if want is not None:
+            assert ("PrivatePIDs=yes" in lines) == want, version
+        assert lines[-1].startswith("AppArmorProfile="), lines[-1]
+
+    def report(version: str, arg: str = "") -> str:
+        return subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_sandbox_report {arg}'],
+                              capture_output=True, text=True, check=True,
+                              env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION=version)).stdout
+    assert "its own (PrivatePIDs=yes, systemd 259)" in report("259")
+    old = report("252")
+    assert "systemd 252 has no PrivatePIDs=" in old and "stays reachable to it through /proc" in old
+    assert "(an ssh agent, a new tmux) answers it" in old
+    with_profile = report("255", "apparmor")
+    assert "its AppArmor profile refuses it a look into another process" in with_profile
+    assert "stays reachable" not in with_profile
+    # No systemd to ask (a made-up PATH): no line for it, and no error.
+    r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; PATH=/nonexistent mediator_systemd_version'],
+                       capture_output=True, text=True)
+    assert r.stdout == "0", (r.stdout, r.stderr)
+
+
+def test_the_owners_tmux_folder_is_hidden_by_the_uid_that_owns_the_home(tmp_path):
+    import os
+    import subprocess
+    out = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_sandbox "$0" /home/ea-bot', str(tmp_path)],
+                         capture_output=True, text=True, check=True,
+                         env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION="255")).stdout
+    assert f" -/tmp/.ICE-unix -/tmp/tmux-{os.stat(tmp_path).st_uid}\n" in out
+
+
 def test_the_unit_names_the_profile_only_when_it_loaded():
     with_aa = [ln for ln in _sandbox_call("mediator_sandbox /home/owner /home/ea-bot apparmor").splitlines() if ln]
     without = [ln for ln in _sandbox_call("mediator_sandbox /home/owner /home/ea-bot").splitlines() if ln]
@@ -149,16 +198,19 @@ def test_the_unit_names_the_profile_only_when_it_loaded():
 
 
 def test_the_profile_refuses_every_guarded_name_by_path_and_hides_the_credential_stores():
-    prof = _sandbox_call("mediator_apparmor_profile /home/owner")
     readonly, hidden = _lists()
-    assert prof.splitlines()[3] == "abi <abi/4.0>,"
-    assert "profile ea-mail-mediator flags=(attach_disconnected) {" in prof
-    assert "\n  allow all,\n" in prof
-    for w in readonly:
-        assert f'  deny "/home/owner/.ea-private/{w}{{,/,/**}}" wl,\n' in prof, w
-    for w in hidden:
-        assert f'  deny "/home/owner/{w}{{,/,/**}}" rwl,\n' in prof, w
-    assert '  deny "/home/owner/.ea-private/" w,\n' in prof
+    for abi in ("4.0", "3.0"):
+        prof = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}")
+        assert prof.splitlines()[3] == f"abi <abi/{abi}>,"
+        assert "profile ea-mail-mediator flags=(attach_disconnected) {" in prof
+        assert ("\n  allow all,\n" in prof) == (abi == "4.0")
+        for w in readonly:
+            assert f'  deny "/home/owner/.ea-private/{w}{{,/,/**}}" wl,\n' in prof, w
+        for w in hidden:
+            assert f'  deny "/home/owner/{w}{{,/,/**}}" rwl,\n' in prof, w
+        assert '  deny "/home/owner/.ea-private/" w,\n' in prof
+    assert _sandbox_call("mediator_apparmor_profile /home/owner") == _sandbox_call("mediator_apparmor_profile /home/owner 4.0")
+    prof = _sandbox_call("mediator_apparmor_profile /home/owner")
     # Under the owner-private directory it denies nothing else: the mediator
     # writes its own files there (the card tokens, the plugins' state).
     priv_rules = [ln for ln in prof.splitlines() if '"/home/owner/.ea-private/' in ln]
@@ -171,27 +223,108 @@ def test_the_profile_has_no_way_out_and_no_way_to_rename_its_files():
     """A path rule matches the name a process uses, so the profile also
     stops a change of what is mounted where (a bind mount would give the
     files a name no rule covers), a change of profile and policy loads."""
-    prof = _sandbox_call("mediator_apparmor_profile /home/owner")
-    for rule in ("deny change_profile,", "deny capability mac_admin,", "deny capability mac_override,",
-                 "deny userns,", "deny mount,", "deny remount,", "deny umount,", "deny pivot_root,"):
-        assert f"\n  {rule}\n" in prof, rule
-    rules = [ln.split("#")[0] for ln in prof.splitlines()]
-    assert "attach_disconnected" in prof
-    assert not [ln for ln in rules if "ux" in ln.lower() or "unconfined" in ln]
+    for abi in ("4.0", "3.0"):
+        prof = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}")
+        for rule in ("deny change_profile,", "deny capability mac_admin,", "deny capability mac_override,",
+                     "deny mount,", "deny remount,", "deny umount,", "deny pivot_root,"):
+            assert f"\n  {rule}\n" in prof, rule
+        rules = [ln.split("#")[0].strip() for ln in prof.splitlines()]
+        assert "attach_disconnected" in prof
+        # no rule's permissions start a program unconfined
+        assert not [ln for ln in rules if "ux" in ln.rsplit(" ", 1)[-1].lower() or "unconfined" in ln]
+        # A user namespace: refused where the parser has the rule; where it
+        # has none, the capability every change of mounts needs is, which
+        # holds inside a namespace of the process's own too.
+        assert ("deny userns," in rules) == (abi == "4.0")
+        assert ("deny capability sys_admin," in rules) == (abi == "3.0")
+        # The older form allows class by class, and never a mount or a
+        # look into another process.
+        allowed = [ln for ln in rules if ln and not ln.startswith(("deny", "abi", "profile", "}"))]
+        if abi == "3.0":
+            assert allowed == ["capability,", "network,", "file,", "signal,", "dbus,", "unix,",
+                               "ptrace (readby, tracedby),"]
+        else:
+            assert allowed == ["allow all,"]
 
 
-def test_the_profile_compiles_where_apparmor_4_is_installed(tmp_path):
+def test_the_profile_closes_the_two_ways_past_the_mounts():
+    """#941: no look into another process (its /proc root and cwd links
+    lead out of the mediator's mounts), and no connect to the owner's
+    session sockets, by path, by abstract address or as the session bus.
+    Being looked at stays allowed: the boundary audit reads the mediator's
+    mounts through its /proc entry."""
+    for abi in ("4.0", "3.0"):
+        prof = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}")
+        rules = [ln.strip() for ln in prof.splitlines()]
+        assert "deny ptrace (read, trace)," in rules
+        assert not [ln for ln in rules if ln.startswith("deny ptrace") and ("readby" in ln or "tracedby" in ln)]
+        assert "deny ptrace," not in rules
+        for glob in ("/run/user/**", "/run/screen/**", "/tmp/tmux-*/**", "/tmp/ssh-*/**", "/tmp/gpg-*/**",
+                     "/tmp/keyring-*/**", "/tmp/dbus-*", "/tmp/.X11-unix/**", "/tmp/.ICE-unix/**"):
+            assert f'deny "{glob}" rw,' in rules, glob
+        for addr in ("@/tmp/.X11-unix/*", "@/tmp/dbus-*"):
+            assert f'deny unix (connect) peer=(addr="{addr}"),' in rules, addr
+        assert "deny dbus bus=session," in rules
+        # Nothing of the resident's or of the mediator's own is in the list:
+        # a file it delivers to /tmp or the resident's home stays writable.
+        socket_rules = [ln for ln in rules if ln.startswith('deny "/') and ln.endswith(" rw,")]
+        assert socket_rules and all(ln.startswith(('deny "/run/user/', 'deny "/run/screen/', 'deny "/tmp/'))
+                                    for ln in socket_rules), socket_rules
+        assert not [ln for ln in socket_rules if ln in ('deny "/tmp/**" rw,', 'deny "/tmp/*" rw,')]
+
+
+def test_both_forms_of_the_profile_compile_where_a_parser_is_installed(tmp_path):
     import shutil
     import subprocess
     import pytest
     parser = shutil.which("apparmor_parser") or ("/sbin/apparmor_parser" if Path("/sbin/apparmor_parser").exists() else "")
-    if not parser or not Path("/etc/apparmor.d/abi/4.0").exists():
-        pytest.skip("no AppArmor 4 parser here")
-    f = tmp_path / "ea-mail-mediator"
-    f.write_text(_sandbox_call("mediator_apparmor_profile /home/owner-made-up"))
-    r = subprocess.run([parser, "--skip-kernel-load", "--skip-cache", "--quiet", str(f)],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
+    forms = [abi for abi in ("4.0", "3.0") if Path(f"/etc/apparmor.d/abi/{abi}").exists()]
+    if not parser or not forms:
+        pytest.skip("no AppArmor parser here")
+    for abi in forms:
+        f = tmp_path / f"ea-mail-mediator-{abi}"
+        f.write_text(_sandbox_call(f"mediator_apparmor_profile /home/owner-made-up {abi}"))
+        r = subprocess.run([parser, "--skip-kernel-load", "--skip-cache", "--quiet", str(f)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, (abi, r.stderr)
+
+
+def test_install_takes_the_first_form_the_parser_takes(tmp_path):
+    """A parser that knows no rule for all (AppArmor 3) gets the older
+    form; one that takes neither leaves no profile and says what it
+    needs. A made-up parser stands in for each."""
+    import os
+    import subprocess
+    home = "/home/owner-made-up"
+    enabled = Path("/sys/module/apparmor/parameters/enabled")
+    if not enabled.exists() or enabled.read_text().strip() != "Y" or os.geteuid() == 0:
+        import pytest
+        pytest.skip("the install function asks the kernel first; no AppArmor here, or root")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "apparmor_parser"
+    target = tmp_path / "etc" / "ea-mail-mediator"
+    target.parent.mkdir()
+
+    def run(script: str) -> subprocess.CompletedProcess:
+        fake.write_text(script)
+        fake.chmod(0o755)
+        # install(1) as a function: the real one sets root as the owner.
+        return subprocess.run(
+            ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; install() {{ cp "${{@: -2:1}}" "${{@: -1}}"; }}; '
+             'mediator_apparmor_install "$0"', home, str(target)],
+            capture_output=True, text=True, env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
+    old_parser = '#!/bin/bash\nfor a in "$@"; do f="$a"; done\n[ "$1" = --version ] && { echo "made-up parser 3"; exit 0; }\n! grep -q "allow all" "$f"\n'
+    r = run(old_parser)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert "loaded in its form for AppArmor 3.0" in r.stdout
+    assert "abi <abi/3.0>," in target.read_text() and "allow all" not in target.read_text()
+    r = run('#!/bin/bash\nexit 0\n')
+    assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout
+    assert "abi <abi/4.0>," in target.read_text()
+    r = run('#!/bin/bash\n[ "$1" = --version ] && { echo "made-up parser 2"; exit 0; }\nexit 1\n')
+    assert r.returncode == 1 and "it needs 3.0 or later" in r.stdout and "made-up parser 2" in r.stdout
+    assert not target.exists()
 
 
 def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp_path):
