@@ -78,7 +78,7 @@ def unit_prop(prop: str, unit: str = UNIT) -> str:
     if not shutil.which("systemctl"):
         return ""
     try:
-        return subprocess.run(["systemctl", "show", "-p", prop, "--value", unit],
+        return subprocess.run(["systemctl", "show", f"--property={prop}", "--value", unit],
                               capture_output=True, text=True, timeout=15).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""

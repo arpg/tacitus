@@ -14,7 +14,10 @@ rewrite there changes nothing.
 They need root (systemd-run, apparmor_parser) or change machine state, so
 they run only on a disposable GitHub-hosted runner, never on a developer's
 machine: scripts/dev/vm_install_check.py ci_refusal decides, as it does
-for the install check. Made-up homes and values only.
+for the install check. The wall refuses every host tool a test runs
+(tests/live_paths/_tool_guard.py), so they skip there and run in CI's own
+`sandbox-live` job, which prints each probe's answers. Made-up homes and
+values only.
 """
 from __future__ import annotations
 
@@ -43,7 +46,11 @@ sys.modules[_spec.name] = vic   # dataclasses look their module up
 _spec.loader.exec_module(vic)
 
 REFUSAL = vic.ci_refusal()
-pytestmark = pytest.mark.skipif(bool(REFUSAL), reason=f"a disposable runner only: {REFUSAL}")
+pytestmark = [
+    pytest.mark.skipif(bool(REFUSAL), reason=f"a disposable runner only: {REFUSAL}"),
+    pytest.mark.skipif(bool(os.environ.get("WALL_TOOL_GUARD")),
+                       reason="the wall refuses host tools; CI's sandbox-live job runs these"),
+]
 
 REFUSED = {"EROFS", "EACCES", "EPERM", "EXDEV", "EBUSY"}
 
@@ -144,7 +151,10 @@ def _run_probe(owner: Path, bot: Path, apparmor: bool) -> dict:
             subprocess.run(["sudo", "-n", "systemctl", "stop", unit], capture_output=True)
             run.kill()
     assert run.returncode == 0, (stdout, stderr)
-    return json.loads(Path(spec["result"]).read_text())
+    got = json.loads(Path(spec["result"]).read_text())
+    # The evidence, in the job's log (the sandbox-live job runs pytest -s).
+    print(f"\nprobe ({'apparmor' if apparmor else 'mounts alone'}): {json.dumps(got, sort_keys=True)}")
+    return got
 
 
 def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
@@ -208,12 +218,13 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
 
 # ── macOS: the sandbox-exec profile ──────────────────────────────────
 
-@pytest.mark.skipif(not os.path.exists("/usr/bin/sandbox-exec"), reason="sandbox-exec is macOS's")
-def test_on_macos_a_rewrite_leaves_the_guard_in_place(tmp_path):
-    """The profile names each guarded file by its path, so the rename an
-    owner process rewrites one with changes nothing: the new file is as
-    read-only to the sandboxed process as the old one, and so is a hard
-    link to it."""
+needs_sandbox_exec = pytest.mark.skipif(not os.path.exists("/usr/bin/sandbox-exec"),
+                                        reason="sandbox-exec is macOS's")
+
+
+def _mac_world(tmp_path):
+    """A made-up owner with a guarded chat.json, and a function that runs
+    a shell command under the mediator's profile and gives its exit code."""
     owner, bot = Path(os.path.realpath(tmp_path)) / "owner", Path(os.path.realpath(tmp_path)) / "ea-bot"
     priv = owner / ".ea-private"
     for d in (priv, owner / ".ea-mediator-staging", bot):
@@ -224,14 +235,34 @@ def test_on_macos_a_rewrite_leaves_the_guard_in_place(tmp_path):
     prof = tmp_path / "mediator.sb"
     prof.write_text(r.stdout)
 
-    def ran(cmd: str) -> bool:
-        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), "/bin/sh", "-c", cmd],
-                              capture_output=True).returncode == 0
+    def run(cmd: str) -> int:
+        rc = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), "/bin/sh", "-c", cmd],
+                            capture_output=True).returncode
+        print(f"\nsandboxed: {cmd.replace(str(owner), '<owner>')} -> exit {rc}")
+        return rc
+    return priv, run
+
+
+@needs_sandbox_exec
+def test_on_macos_a_rewrite_leaves_the_guard_in_place(tmp_path):
+    """The profile names each guarded file by its path, so the rename an
+    owner process rewrites one with changes nothing: the new file is as
+    read-only to the sandboxed process as the old one."""
+    priv, run = _mac_world(tmp_path)
     chat = shlex.quote(str(priv / "chat.json"))
-    assert not ran(f"echo planted >> {chat}")
+    assert run(f"echo planted >> {chat}") != 0
     _rewrite(priv / "chat.json", '{"rewritten": true}\n')
-    assert not ran(f"echo planted >> {chat}")
-    assert ran(f"echo own >> {shlex.quote(str(priv / 'mediator-own.json'))}")
-    link = shlex.quote(str(priv / "linked"))
-    ran(f"ln {chat} {link} && echo planted >> {link}")
+    assert run(f"echo planted >> {chat}") != 0
+    assert run(f"echo own >> {shlex.quote(str(priv / 'mediator-own.json'))}") == 0
     assert (priv / "chat.json").read_text() == '{"rewritten": true}\n'
+
+
+@needs_sandbox_exec
+def test_on_macos_a_hard_link_does_not_reach_a_guarded_file(tmp_path):
+    """A hard link gives the guarded file a second name in a writable
+    folder; a write through that name must not change it."""
+    priv, run = _mac_world(tmp_path)
+    chat, link = shlex.quote(str(priv / "chat.json")), shlex.quote(str(priv / "linked"))
+    run(f"ln {chat} {link}")
+    run(f"echo planted >> {link}")
+    assert (priv / "chat.json").read_text() == "{}\n"
