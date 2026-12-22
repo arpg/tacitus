@@ -743,3 +743,28 @@ def test_no_resident_is_a_warning():
 
 def test_the_audit_runs_the_check():
     assert audit.check_netpolicy in audit.CHECKS
+
+
+# ── an IPv6 scope id goes into the rules as text ─────────────────────
+
+@pytest.mark.parametrize("daddr, ok", [
+    ("fe80::1%en0", True), ("fe80::1%eth0.100", True), ("fe80::1%br-1a2b3c", True), ("127.0.0.1", True),
+    ("fe80::1%en0\npass out all", False), ("fe80::1%en0 }", False), ("fe80::1%#x", False),
+    ("fe80::1%" + "a" * 16, False), ("fe80::1%", False), ("127.0.0.1%en0", False), ("not-an-ip", False),
+])
+def test_a_scope_id_only_of_an_interface_names_form(daddr, ok):
+    """ipaddress takes any scope id but '%', a line break included, and the
+    rules are text: a manifest's endpoint with one would write a rule of its
+    own into the resident's policy. Both checks refuse it."""
+    import plugin_manifest
+    assert NP.ip_literal(daddr) is ok
+    entry = {"name": "plugin:made-up", "daddr": daddr, "proto": "tcp", "ports": "8123"}
+    facts = dict(FACTS, plugin_allows=[entry])
+    assert bool(NP._plugin_entries(facts)) is ok
+    for text in (NP.render(facts), NP.render_pf(facts)):
+        assert "pass out all" not in text and "#x" not in text
+    errors: list = []
+    plugin_manifest._norm_network({"local": [{"daddr": daddr, "proto": "tcp", "ports": "8123",
+                                              "reason": "made up"}]}, errors)
+    refused = any("is not an IP address" in e for e in errors)
+    assert refused is (not ok)

@@ -1121,7 +1121,10 @@ def run_listened(targets: list[dict], prefix: list[str], runner=None) -> tuple[l
         results = runner(probed, prefix)
         for i, s in held.items():
             seen = bool(select.select([s], [], [], 0.2)[0])
-            results[i] = "open" if seen or results[i] == "open" else "blocked"
+            # A UDP send reads "open" whenever it left the socket; only a TCP
+            # connect that completed says it was answered.
+            answered = results[i] == "open" and probed[i]["proto"] == "tcp"
+            results[i] = "open" if seen or answered else "blocked"
         return probed, results
     finally:
         for s in held.values():

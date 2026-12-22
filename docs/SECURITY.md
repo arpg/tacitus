@@ -1551,20 +1551,33 @@ Even if a malicious email convinces the LLM to act:
   On macOS the same command loads the same facts and allowlist as pf rules
   matched on ea-bot's uid, in the anchor `com.apple/250.ea-resident`, which
   the stock `/etc/pf.conf` evaluates, so no system file is edited
-  (`deploy/macos/resident-netpolicy.sh`). A root LaunchDaemon runs a
-  root-owned loader at boot, every five minutes and when the resolver's
-  file changes: it holds a pf enable reference of its own (another
-  program's `pfctl -d` is undone at the next run), loads the rules again
-  (pf reads this Mac's addresses at each load), and, when the rules file is
-  missing, not root's alone or refused by pf, loads a fallback that refuses
-  every local range with no allowlist and exits 1, which the audit and the
-  doctor report. A TCP connect to this Mac runs to its timeout, one to a
-  local range is reset at once, and UDP there is dropped. Two gaps remain
-  that Linux does not have: pf matches the user of TCP and UDP only, so
-  ICMP is outside it, and pf finds no socket owner for IPv6 link-local
-  (`fe80::/10`), so ea-bot can reach a service of this Mac that listens on
-  every IPv6 address, or a device on the local network, at its link-local
-  address. The audit's line names both
+  (`deploy/macos/resident-netpolicy.sh`; root renders them with the system's
+  `/usr/bin/python3`, never an interpreter the owner can replace). A root
+  LaunchDaemon runs a root-owned loader at boot, every minute and when the
+  resolver's file changes. Each run it holds a pf enable reference of its
+  own (another program's `pfctl -d` is undone at once), refills the tables
+  of this Mac's addresses and of its interfaces' networks from the live
+  interfaces (a network joined after the root step, a public LAN or a
+  global IPv6 prefix included), and checks that the policy is in effect,
+  not only loaded: pf on, the main ruleset still evaluating `anchor
+  "com.apple/*"`, lo0 not skipped, no earlier anchor passing outgoing
+  packets quick, and at most every five minutes a connect as ea-bot to a
+  listener of its own on loopback that must fail. It writes what it found
+  to `/var/run/ea-resident-netpolicy.state`, which the doctor, the status
+  light and the audit read, so a policy not in effect shows within a
+  minute; and it logs at most one line a minute counting pf's refusals of
+  ea-bot. When the rules file is missing, not root's alone or refused by
+  pf, it loads a fallback that refuses every local range with no allowlist.
+  It exits 1 in either case. A refusal is a reset (TCP) or an ICMP answer
+  (UDP), so a client fails at once, except on lo0, where pf's answer does
+  not reach the socket and a connect to this Mac runs to its timeout.
+  Link-local through lo0 (this Mac's own link-local addresses) is refused
+  to every user, the owner's processes too, since pf finds no socket owner
+  there. What Linux covers and this does not: pf matches the user of TCP
+  and UDP only, so ICMP passes; and it finds no owner for a packet to a
+  neighbour's IPv6 link-local address or to a multicast group, so ea-bot
+  can reach a device on the local network at its link-local address and
+  send multicast (#909). The audit's line names these
 - **Cannot switch off a gate by editing config**: the send, calendar and
   deferred-send gates are token-checked in code, the deny list lives in
   the repo, and the mediation off-switch counts only when the owner or root

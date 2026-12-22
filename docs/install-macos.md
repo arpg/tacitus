@@ -131,8 +131,10 @@ act.
    approve with the Claude account Tacitus should use, paste the code back,
    then paste the token it shows. Then it checks the machine and runs three
    steps a new Mac needs: the lines that deny cron and `at` to ea-bot, the
-   network policy that keeps ea-bot from this Mac's own services and your
-   local network, and the ssh line that refuses a login as ea-bot. It ends
+   network policy that keeps ea-bot from this Mac's own services and from
+   addresses on your local network (it cannot hold back ping, multicast or
+   a neighbour's IPv6 link-local address), and the ssh line that refuses a
+   login as ea-bot. It ends
    with two lines under `Not available on macOS yet` (the auth pin and the
    process view); every Mac shows these, and they do not fail the step
    ([macos-parity.md](dev/macos-parity.md) says why).

@@ -15,21 +15,21 @@
 # become pf rules matched on ea-bot's uid (`user <uid>`), in the anchor
 # com.apple/250.ea-resident. The stock /etc/pf.conf evaluates every anchor
 # under com.apple, so no system file is edited and no other user's traffic
-# changes. A TCP connect to this host or a local network is refused (reset
-# at once to another host; to this host it runs to its timeout), a UDP
-# datagram there is dropped, and the internet stays open.
+# changes. A TCP or UDP connect to this host or a local network is refused
+# (pf answers at once, except on lo0, where a connect to this host runs to
+# its timeout), and the internet stays open.
 #
 # Persistent: the rules file /etc/ea/resident-netpolicy.pf, the root-owned
 # loader /usr/local/libexec/ea-resident-netpolicy-load.sh and the
 # LaunchDaemon org.ea-system.ea-resident-netpolicy, which runs the loader at
-# boot, every five minutes and when the resolver's file changes (a network
-# or the tailnet came up, so this Mac may have a new address for pf's
-# `self`). The loader keeps a pf enable reference of
-# its own (so pf is on again within five minutes of another program's
-# `pfctl -d`), loads the rules again (so `self` follows this host's
-# addresses), and fails closed: a rules file that is missing, not root's
-# alone, or refused by pf gives way to a fallback that refuses every local
-# range with no allowlist, and the job's exit status says so.
+# boot, every minute and when the resolver's file changes. The loader keeps
+# a pf enable reference of its own (pf is on again at its next run after
+# another program's `pfctl -d`), refills this Mac's addresses and networks
+# from the live interfaces, checks the policy is in effect and writes what
+# it found to /var/run/ea-resident-netpolicy.state, and fails closed: a
+# rules file that is missing, not root's alone, or refused by pf gives way
+# to a fallback that refuses every local range with no allowlist. Either
+# way the job's exit status says so.
 #
 # Bash 3.2 (the one macOS ships). Root runs the renderer from this
 # checkout, so the checkout must not be one the resident can replace.
@@ -145,7 +145,7 @@ enable(){
     install -o root -g wheel -m 644 "$TMP" "$RULES"
     install -o root -g wheel -m 755 "$LOADER_SRC" "$LOADER"
 
-    say "3/4  load it now, at every boot and every five minutes ($LABEL)"
+    say "3/4  load it now, at every boot and every minute ($LABEL)"
     /bin/bash "$LOADER" "$RULES" "$ANCHOR" "$TOKEN" "$STATE" || die "the loader found the policy not in effect (above); see $LOG"
     write_plist
     launchctl bootout "system/$LABEL" 2>/dev/null || true

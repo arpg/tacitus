@@ -160,6 +160,7 @@ status=0
 mode=rules
 hold_pf || status=1
 loaded="$(prev loaded)"
+reloaded=0
 if ! trusted; then
   say "$RULES is missing or not root's alone: loaded the fallback (every local range refused, no allowlist)"
   fallback
@@ -169,7 +170,7 @@ else
   sum="$(cksum < "$RULES" | awk '{print $1}')"
   if [ "$sum" != "$(prev rules_sum)" ] || ! pfctl -a "$ANCHOR" -sr 2>/dev/null | grep -q .; then
     if out="$(pfctl -a "$ANCHOR" -f "$RULES" 2>&1)"; then
-      loaded="$now"
+      loaded="$now"; reloaded=1
     else
       say "pf refused $RULES: $(printf '%s' "$out" | quiet | tail -3 | tr '\n' ' ')"
       say "loaded the fallback (every local range refused, no allowlist)"
@@ -188,7 +189,7 @@ fi
 
 why="$(not_in_effect)"
 probe="$(prev probe)"; probed="$(prev probed)"
-if [ -z "$why" ] && [ $(( now - ${probed:-0} )) -ge "$PROBE_EVERY" -o "$loaded" = "$now" -o "$probe" != refused ]; then
+if [ -z "$why" ] && [ $(( now - ${probed:-0} )) -ge "$PROBE_EVERY" -o "$reloaded" = 1 -o "$probe" != refused ]; then
   reached; rc=$?
   probed="$now"
   case "$rc" in
@@ -206,7 +207,7 @@ fi
 
 refused="$(refused_packets)"
 before="$(prev refused)"
-if [ "$loaded" = "$now" ]; then before=0; fi
+if [ "$reloaded" = 1 ]; then before=0; fi
 if [ "${refused:-0}" -gt "${before:-0}" ]; then
   say "pf refused $(( refused - ${before:-0} )) packet(s) of $RESIDENT since the last run ($refused since the rules loaded)"
 fi

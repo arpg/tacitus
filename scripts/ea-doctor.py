@@ -1991,8 +1991,8 @@ def check_launchd_netpolicy(job=None, state=None):
     else:
         m = re.search(r"^\s*last exit code = (\d+)", shown, re.M)
         if m and m.group(1) != "0":
-            bad.append(f"the loader's last run exited {m.group(1)}: it loaded its fallback (every local "
-                       "range refused, no allowlist) or pf held no reference for it; see "
+            bad.append(f"the loader's last run exited {m.group(1)}: the policy was not in effect, or "
+                       "the fallback (every local range refused, no allowlist) is loaded; see "
                        "/var/log/ea-resident-netpolicy.log")
     # What the loader found at its last run, a minute ago at most: the policy
     # in effect, not only loaded.

@@ -1618,8 +1618,8 @@ def _pf_job_problems(NP, job=None) -> list[str]:
     else:
         m = re.search(r"^\s*last exit code = (\d+)", shown, re.M)
         if m and m.group(1) != "0":
-            out.append(f"the loader's last run exited {m.group(1)} (it loads a fallback that refuses every "
-                       "local range when the rules file is not root's alone or pf refuses it; see "
+            out.append(f"the loader's last run exited {m.group(1)} (the policy was not in effect, or the "
+                       "fallback that refuses every local range with no allowlist is loaded; see "
                        "/var/log/ea-resident-netpolicy.log)")
     return out
 
