@@ -664,6 +664,7 @@ from preprocessor.chatbot.turn_prompt import (  # noqa: E402,F401
     _scheduling_digest_on, _build_scheduling_context, _needs_mcp, _BASH_ONLY_TOOLS,
     _load_disallowed_tools, _MCP_TOOLS, _plugin_tool_grants, _resident_write_grants,
     _build_allowed_tools, _body_file_path, STALE_BODY_S, _purge_stale_bodies, _tools_block,
+    scheduling_prompt, reply_prompt, main_prompt, continuation_prompt,
 )
 
 

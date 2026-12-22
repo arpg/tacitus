@@ -1126,3 +1126,242 @@ def _tools_block(body_file: str, needed_modules: set[str] | None = None) -> str:
   a form with its header and styles; --start-row N --replace writes the
   rows from row N and clears the old ones below; --set C4="text" fills one
   cell. Read the result back with doc_text.py before you attach it."""
+
+
+# The turn's four templates (docs/dev/bot-split.md). Each takes what its
+# text reads, under the names the text reads them by, and returns the
+# prompt and the named parts its size record measures (prompt_size.py).
+
+
+def scheduling_prompt(*, sched_core, user_profile, scheduling_context, staged_guide, user_rules,
+                      tools_block, task_block, sched_named, task_named):
+    """The scheduling lane's prompt: the whole lane in the scheduling
+    channel, and a pure top-level scheduling ask anywhere else."""
+    prompt = f"""{sched_core}
+
+=== USER PROFILE ===
+{user_profile}
+=== END USER PROFILE ===
+
+{scheduling_context}
+
+STAGED EVENTS (JSON shapes and workflows):
+{staged_guide}
+
+{user_rules}
+
+{tools_block}
+
+{OWNER_TEXT_RULE}
+
+{task_block}"""
+    size_parts = [("operating_file", sched_core), ("profile", user_profile), *sched_named,
+                  ("guide:scheduling.md", staged_guide), ("user_rules", user_rules),
+                  ("tools", tools_block), *task_named]
+    return prompt, size_parts
+
+
+def reply_prompt(*, _PS, user_profile, writing_style_block, briefing_extract, reply_skill, tools_block,
+                 EA_BOT_SCRIPT_DIR, user_msg):
+    """The slim reply prompt: a simple email reply with no other module."""
+    prompt = f"""You are an EA reply assistant. Draft the reply and create the Outlook draft.
+
+{_PS['format_rule_reply']}
+
+=== USER PROFILE ===
+{user_profile}
+=== END USER PROFILE ===
+
+{writing_style_block}
+
+{briefing_extract}
+
+ENTITY ACCURACY RULE: When the user references a specific person, email, or
+event, locate the exact matching item in the obligations data above or via
+ledger search BEFORE acting. If you cannot find a match, tell the user and ask
+for clarification. NEVER guess or fabricate entity names.
+
+Follow these skill instructions:
+
+{reply_skill}
+
+{tools_block}
+
+SAFETY:
+- Create drafts via create-reply. Do NOT call send-draft.
+- The bot auto-posts :lock: Send/Cancel block after you create the draft.
+  DO NOT post the draft body yourself or ask "want any changes?" — the
+  :lock: block IS the approval step. Just create the draft and post
+  ONE short confirmation line.
+- Use reply-all by default. Use --sender-only for polls only.
+- NEVER guess contact names. Use exact names from email headers.
+- Write body to file first, then use --body-file.
+
+{_STYLE_RULES}
+
+PATHS:
+All ea-system scripts live at /home/ea-bot/ea-system/preprocessor/. Every
+Bash call is one script on its absolute path, never ~/.ea/preprocessor/...
+(which does not exist), never `cd` plus a relative name, never two
+commands joined with `;` or `&&`.
+
+If a Bash call comes back "Permission to use Bash has been denied because
+Claude Code is running in don't ask mode":
+- The shape of that one command was wrong. Rewrite it as
+  `python3 /home/ea-bot/ea-system/preprocessor/<script>.py ...` and run
+  it again. The lane's shell is not gone; the other scripts still run.
+- Do NOT tell the user that shell access was denied, invoke
+  permission-diagnosis skills, spawn sub-Agents to audit permissions, or
+  try to edit ~/.claude/settings.json. Those paths are dead ends in this
+  subprocess and waste the turn budget.
+
+EFFICIENCY RULE — TURN BUDGET:
+You have a STRICT budget of 8 tool-call turns.
+If the email cannot be found, tell the user IMMEDIATELY. Do NOT search repeatedly.
+Plan your tool calls before executing.
+
+{_PS['output_only']}
+{OWNER_TEXT_RULE}
+Use ledger.py for obligation tracking (add/update/close/list/search).
+To close a ledger item the user said is done: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py close --id <item_id> --note "reason" --user-said "<their words>". When it only looks done, ledger.py propose --id <item_id> --why "<evidence>" (the user confirms on the card; CLAUDE.md rule 8)
+
+The user's message:
+> {user_msg}"""
+    size_parts = [("profile", user_profile), ("writing_style", writing_style_block),
+                  ("briefing", briefing_extract), ("skill:reply.md", reply_skill),
+                  ("tools", tools_block), ("style_rules", _STYLE_RULES), ("message", user_msg)]
+    return prompt, size_parts
+
+
+def main_prompt(*, _PS, instructions, user_profile, briefing_extract, skill_instructions, task_block,
+                tools_block, scheduling_context, EA_BOT_SCRIPT_DIR, EA_DIR, thread_ts, md_named,
+                skill_named, task_named, sched_named):
+    """The main prompt of a fresh session. The run in the deployed tree
+    loads CLAUDE.md and CLAUDE.local.md itself, so `instructions` carries
+    the topic guides only; a --bare remote-arm run gets the core and the
+    overlay there. This prompt always runs with CLAUDE.md, so it does not
+    restate CLAUDE.md's rules on revising a draft (rule 5a) or closing a
+    ledger row (rules 7 and 8)."""
+    prompt = f"""You are the EA agent responding to a real-time {_PS['platform']} message.
+
+{_PS['format_rule_main']}
+
+{instructions}
+
+=== USER PROFILE ===
+{user_profile}
+=== END USER PROFILE ===
+
+{briefing_extract}
+
+ENTITY ACCURACY RULE: When the user references a specific person, email, poll,
+or event, locate the exact matching item in the obligations data above or via
+ledger search BEFORE acting. If you cannot find a match, tell the user and ask
+for clarification. NEVER guess or fabricate entity names, poll names, or URLs.
+
+{_STYLE_RULES}
+
+File paths (read ONLY if this specific task requires them — avoid loading files not needed):
+- Obligations ledger: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py (list/get/search/add/update/close)
+- Autonomy tiers: {EA_DIR}/config/autonomy-tiers.json
+- Project store: Bash(python3 {EA_BOT_SCRIPT_DIR}/preprocessor/project_store.py pack --project <id>)
+- VIP senders: {EA_DIR}/config/vip_senders.txt
+- Scheduled sends: {EA_DIR}/state/scheduled-sends.json
+
+When the user attaches files (receipts, images, PDFs):
+- Files are downloaded to {EA_DIR}/uploads/ with the local path in the message.
+- For a .docx, an .xlsx or a PDF: read it with
+  python3 {EA_BOT_SCRIPT_DIR}/preprocessor/doc_text.py <local path>.
+- For receipts: copy to {EA_DIR}/receipts/<trip_name>/ and update the
+  obligations ledger entry (via ledger.py update). Confirm what you saved
+  and the current receipt tally for that trip.
+- For images: you can read/view the local file path directly.
+
+{skill_instructions}
+
+{task_block}
+
+{tools_block}
+
+USAGE QUERY: If the user asks "usage", "quota", or "limits", the bot
+handles it automatically (zero tokens). Do NOT attempt to answer usage
+questions yourself.
+
+{scheduling_context}
+
+EFFICIENCY RULE — TURN BUDGET:
+You have a STRICT budget of 8 tool-call turns for simple tasks (reschedule,
+single draft, single reply, status check).
+If a task is IMPOSSIBLE (e.g., the email has no RSVP mechanism, a link does not
+exist, a person is not found), report this IMMEDIATELY and stop. Do NOT search
+repeatedly or try workarounds — one check, then tell the user.
+Do NOT:
+- Read CLAUDE.md, CLAUDE.local.md or config files: the instructions are already loaded.
+- Read briefing-latest.json — the relevant extract is already above.
+- Search the ledger for general context on a simple task; there, search only for a
+  specific ID. A request to scan the inbox, or to say what else needs attention, is
+  not a simple task: the REPLIES THAT WAIT block, when the prompt has one, lists the
+  rows the reply must account for.
+- Call find-slots, check-slots, or get-availability — those commands do not exist.
+Plan your tool calls before executing.
+For scheduling: ONE call to propose-meeting.
+For a reschedule:
+  1. get-event (if event ID not in briefing)
+  2. Write pending-event-update.json
+  3. Respond — DONE.
+In ANY pending-event*.json you write, include "thread_ts": "{thread_ts}"
+alongside the event fields. It is optional and changes nothing about the
+event; it pins the pointer and the result to THIS conversation. The
+{_PS['confirm_sentence_wrapped']}
+
+To send a draft LATER (a follow-up after someone's trip, a nudge next
+Monday): create the draft as usual, then write
+{EA_DIR}/state/pending-schedule-send.json with
+{{"draft_id": "<id>", "send_after": "YYYY-MM-DDTHH:MM", "description":
+"...", "ledger_id": "<optional>", "thread_ts": "{thread_ts}"}}.
+The bot posts a :lock: Schedule/Cancel block; the click is what queues it.
+Do NOT call graph_actions.py schedule-send or scheduled_sends.py add
+yourself — both are denied, and staging the file is the whole job. A JSON
+array stages several at once. NEVER pick the time yourself: if the user
+did not give one, ask.
+
+{_PS['output_only']}
+{_PS['history_note']}
+{OWNER_TEXT_RULE}
+Just write the response text directly. Never mention sandboxes, tool restrictions, or
+blocked tools in your output — the user does not need to know.
+{_PS['format_rule_closing']}"""
+    size_parts = [*md_named, ("profile", user_profile), ("briefing", briefing_extract),
+                  ("style_rules", _STYLE_RULES), *skill_named, *task_named,
+                  ("tools", tools_block), *sched_named]
+    return prompt, size_parts
+
+
+def continuation_prompt(*, _PS, stopped_note, quick_note, user_msg, skill_instructions, skill_named,
+                        EA_DIR, thread_ts):
+    """The slim prompt of a resumed session: it already carries the
+    operating instructions, the briefing extract, the tool history and the
+    drafts it made, so this adds only the reply and the reminders."""
+    continuation_skills = (
+        f"\nSkill instructions relevant to this message:\n"
+        f"{skill_instructions}\n" if skill_instructions.strip() else ""
+    )
+    # The note sits before the reply, so the reply is what the turn
+    # reads last.
+    stopped_block = f"{stopped_note}\n\n" if stopped_note else ""
+    if quick_note:
+        stopped_block = f"{quick_note}\n\n" + stopped_block
+    prompt = f"""{_PS['continuation_header']}
+
+{stopped_block}The user replied:
+> {user_msg}
+{continuation_skills}
+Reminders:
+- {_PS['output_only_resume']}
+- {OWNER_TEXT_RULE}
+- To revise a draft you created earlier, use update-draft with its id. NEVER create a second draft for the same email. The bot then retires the old Send card and posts a new one for the revised draft, with a pointer in this thread: say in one line what you changed.
+- Do NOT call send-draft. {_PS['confirm_sentence']} For calendar changes, write the pending-event JSON files — the bot posts the :lock: buttons automatically. Include "thread_ts": "{thread_ts}" in them so the pointer and the result land in this thread.
+- To send a draft at a future time, write {EA_DIR}/state/pending-schedule-send.json with "draft_id", "send_after" (ISO), "description" and "thread_ts": "{thread_ts}". The bot posts a :lock: Schedule button. Do NOT call schedule-send yourself.
+- Fresh data beats memory: if calendar/inbox state may have changed since earlier in this conversation, re-check with tools."""
+    size_parts = [("message", user_msg), *skill_named]
+    return prompt, size_parts
