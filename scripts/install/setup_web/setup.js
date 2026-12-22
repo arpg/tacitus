@@ -123,6 +123,7 @@
     set.append(el('div', { class: 'add' }, kind, addr), el('p', { class: 'help', text: q.more }));
     if (q.mac) {
       set.append(el('p', { class: 'help', text: q.mac.say }));
+      if (q.mac.can_ask && q.mac.before) set.append(el('p', { class: 'help', text: q.mac.before }));
       if (q.mac.can_ask) {
         const b = el('button', { type: 'button', class: 'link', text: "Look in this Mac's Mail and Calendar (macOS asks on this Mac's screen)" });
         b.addEventListener('click', () => askMac(q));

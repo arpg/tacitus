@@ -1624,7 +1624,8 @@ def account_offer(ctx: dict, name: str | None = None) -> dict:
         "options": [{**o, "note": named(o["note"], name)} for o in src.options(doc)],
         "kinds": [{"value": k, "label": v["label"]} for k, v in src.KINDS.items()
                   if src.pickable(k)],
-        "mac": {"say": mac.get("say", ""), "can_ask": bool(mac.get("can_ask"))}
+        "mac": {"say": mac.get("say", ""), "can_ask": bool(mac.get("can_ask")),
+                "before": mac.get("before", "") if mac.get("can_ask") else ""}
         if mac.get("say") else None,
         "more": f"Not listed? Add it below. Something else? Ask in {src.DISCUSSIONS}.",
     }

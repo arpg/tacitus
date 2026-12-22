@@ -346,10 +346,18 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
                    gmail_labels=bool(ctx.get("gmail_labels_ask"))
                    and ctx.get("recorded_gmail_labels") is True,
                    outlook_account=ctx.get("recorded_outlook"), repo=repo)
-    return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
-             "commands": s["commands"] + s["check"], "owner": s["owner"],
-             **{f: s[f] for f in FLAGS}}
-            for s in steps if s["page"]]
+    out = [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
+            "commands": s["commands"] + s["check"], "owner": s["owner"],
+            **{f: s[f] for f in FLAGS}}
+           for s in steps if s["page"]]
+    accounts = Q.accounts_source()
+    if platform == "darwin" and accounts.MAC_ASKED:
+        out.append({"id": "mac-permission", "title": "Remove the Mail and Calendar permission when you no longer want it",
+                    "why": "Setup asked macOS to let the app it runs in read Mail's and Calendar's accounts, and "
+                           "that app keeps the answer.",
+                    "text": accounts.mac_removal(), "commands": [], "owner": False,
+                    **{f: False for f in FLAGS}})
+    return out
 
 
 def _plural(n: int, one: str, many: str) -> str:

@@ -70,10 +70,14 @@ act.
    - The accounts list offers the accounts this Mac's Mail and Calendar
      have. To list them, open Mail first, then press "Look in this Mac's
      Mail and Calendar" (in the terminal's questions, type `mac`; `/setup`
-     asks you first, then runs `setup_accounts.py --ask-mac`). macOS asks once, on
-     this Mac's screen, whether the app setup runs in (Terminal) may read
-     them; that app keeps the answer (System Settings > Privacy &
-     Security). An iCloud account shows as "Not yet": the assistant does
+     asks you first, then runs `setup_accounts.py --ask-mac`). Setup says
+     first which app macOS will name and why: the app setup runs in,
+     normally Terminal. macOS then asks once, on this Mac's screen,
+     whether that app may control Mail and read your calendars; the app
+     keeps the answer for any program you run in it. When setup ends it
+     says where to remove the permission: System Settings, Privacy &
+     Security, Automation (Mail, under that app) and Calendars (that
+     app). An iCloud account shows as "Not yet": the assistant does
      not read mail through the Mac's own Mail yet.
 
    - Keep a second Terminal window open in `~/ea-system` (File, New
