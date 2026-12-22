@@ -1,27 +1,37 @@
 #!/bin/bash
-# resident-netpolicy-load.sh: loads the resident's network policy into pf.
+# resident-netpolicy-load.sh: keeps the resident's network policy in pf, and
+# says whether it is in effect.
 #
 # macOS only. deploy/enable-resident-netpolicy.sh installs it root-owned as
 # /usr/local/libexec/ea-resident-netpolicy-load.sh, and the LaunchDaemon
-# org.ea-system.ea-resident-netpolicy runs it as root at boot and every five
-# minutes:
+# org.ea-system.ea-resident-netpolicy runs it as root at boot, every minute
+# and when the resolver's file changes:
 #
-#     ea-resident-netpolicy-load.sh RULES ANCHOR TOKEN_FILE
+#     ea-resident-netpolicy-load.sh RULES ANCHOR TOKEN_FILE STATE_FILE
 #
 # Each run:
 #   1. holds a pf enable reference of its own (pfctl -E, its token kept in
 #      TOKEN_FILE), and takes a new one when that one is gone: after a
 #      boot, or after another program's `pfctl -d`, which turns pf off and
-#      drops every reference. So pf is on again within five minutes.
-#   2. loads RULES into ANCHOR, which /etc/pf.conf's anchor "com.apple/*"
-#      evaluates: the anchor's rules are replaced in one step and nothing
-#      else in pf changes. pf reads `self` (this host's addresses) at each
-#      load, so an address gained since is refused from the next run.
-#   3. fails closed: when RULES is missing, is not root's alone, or pf
-#      refuses it, it loads the fallback below instead (this host and every
-#      local range refused to the resident, with no allowlist, so its own
-#      deck servers and the tool gateway refuse it too) and exits 1, which
-#      `launchctl print`, the boundary audit and the doctor show.
+#      drops every reference.
+#   2. loads RULES into ANCHOR when the file changed or the anchor is empty
+#      (one step; nothing else in pf changes), then refills the anchor's
+#      tables ea_self (this Mac's addresses) and ea_onlink (the networks of
+#      its interfaces) from the live interfaces, so an address or a network
+#      this Mac joined since is refused from this run on.
+#   3. checks that the policy is in effect, not only loaded: pf enabled, the
+#      main ruleset still evaluating anchor "com.apple/*", lo0 not skipped,
+#      no anchor before ours with a pass quick rule that can match an
+#      outgoing packet, and, at most every five minutes, a connect as ea-bot
+#      to a listener of its own on 127.0.0.1 that must not get through.
+#   4. writes what it found to STATE_FILE (key=value lines, root's, readable
+#      by all), which the doctor, the status light and the boundary audit
+#      read, and logs one line when pf refused ea-bot's packets since the
+#      last run (at most one a minute).
+#   5. fails closed: when RULES is missing, is not root's alone, or pf
+#      refuses it, it loads the fallback below instead (this Mac and every
+#      local range refused to the resident, with no allowlist) and exits 1.
+#      It exits 1 too when the policy is loaded but not in effect.
 #
 # With no ea-bot account it loads nothing and exits 0. Its output goes to
 # the LaunchDaemon's log, /var/log/ea-resident-netpolicy.log.
@@ -31,7 +41,9 @@ export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
 RULES="${1:-/etc/ea/resident-netpolicy.pf}"
 ANCHOR="${2:-com.apple/250.ea-resident}"
 TOKEN_FILE="${3:-/var/run/ea-resident-netpolicy.token}"
+STATE_FILE="${4:-/var/run/ea-resident-netpolicy.state}"
 RESIDENT=ea-bot
+PROBE_EVERY=300
 # The local ranges of preprocessor/resident_netpolicy.py (DENY4, DENY6);
 # tests/test_resident_netpolicy_macos.py keeps the two the same.
 LOCAL4="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
@@ -40,8 +52,10 @@ LOCAL6="::/127 64:ff9b:1::/48 fc00::/7 fe80::/10 fec0::/10 ff00::/8"
 say(){ echo "$(date '+%Y-%m-%dT%H:%M:%S') ea-resident-netpolicy: $*"; }
 # pfctl names the missing ALTQ on every call, and warns about -f on a load
 quiet(){ grep -v -e 'ALTQ' -e 'Use of -f option' -e 'present in the main ruleset' -e 'See /etc/pf.conf' -e '^$' || true; }
+prev(){ [ -f "$STATE_FILE" ] && sed -n "s/^$1=//p" "$STATE_FILE" | head -1; }
 
 uid="$(id -u "$RESIDENT" 2>/dev/null)" || { say "no $RESIDENT account: nothing to load"; exit 0; }
+now="$(date +%s)"
 
 hold_pf(){
   local token
@@ -68,22 +82,144 @@ fallback(){
   to="$(echo self $LOCAL4 $LOCAL6 | sed 's/ /, /g')"
   printf '%s\n' \
     "# the fallback of ea-resident-netpolicy-load.sh: every local range refused, no allowlist" \
-    "block return out quick proto tcp from any to { $to } user $uid" \
-    "block drop out quick proto udp from any to { $to } user $uid" \
+    "block return out quick on lo0 inet6 proto { tcp udp } from any to fe80::/10" \
+    "block return out quick proto { tcp udp } from any to { $to } user $uid" \
     | pfctl -a "$ANCHOR" -f - 2>&1 | quiet
 }
 
+# This Mac's addresses ("self A") and its interfaces' networks ("net A/L"),
+# from ifconfig; a table takes an address with its prefix and keeps the
+# network. Link-local addresses (with a scope) are the lo0 rule's.
+live(){
+  ifconfig -a 2>/dev/null | awk '
+    function bits(h,   n, i, c) { h = tolower(h); sub(/^0x/, "", h); n = 0
+      for (i = 1; i <= length(h); i++) { c = substr(h, i, 1)
+        n += (c == "f") ? 4 : (c == "e") ? 3 : (c == "c") ? 2 : (c == "8") ? 1 : 0 }
+      return n }
+    /^[A-Za-z0-9_.-]+: flags=/ { up = ($0 ~ /<UP[,>]/); lo = ($0 ~ /LOOPBACK/); next }
+    $1 == "inet" { m = ""; for (i = 3; i < NF; i++) if ($i == "netmask") m = $(i + 1)
+      print "self " $2; if (up && !lo && m != "" && bits(m) < 32) print "net " $2 "/" bits(m) }
+    $1 == "inet6" && $2 !~ /%/ { p = ""; for (i = 3; i < NF; i++) if ($i == "prefixlen") p = $(i + 1)
+      print "self " $2; if (up && !lo && p != "" && p + 0 < 128) print "net " $2 "/" p }'
+}
+
+refill(){   # $1 table, then the addresses
+  local table="$1"; shift
+  pfctl -a "$ANCHOR" -t "$table" -T replace "$@" >/dev/null 2>&1
+}
+
+# What keeps the loaded rules from holding, one reason a line; none: in effect.
+not_in_effect(){
+  local a
+  pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || echo "pf is disabled"
+  pfctl -sr 2>/dev/null | grep -q '^anchor "com.apple/\*"' \
+    || echo "the main ruleset no longer evaluates anchor \"com.apple/*\" (a pf.conf reload without it)"
+  pfctl -s Interfaces -v 2>/dev/null | grep -q '^lo0 (skip)' && echo "pf skips lo0 (set skip on lo0)"
+  pfctl -a "$ANCHOR" -sr 2>/dev/null | grep -q "user = $uid" || echo "the anchor $ANCHOR has no rules"
+  for a in $(pfctl -a com.apple -s Anchors -v 2>/dev/null); do
+    [ "$a" = "$ANCHOR" ] && continue
+    if [ "$(printf '%s\n%s\n' "$a" "$ANCHOR" | LC_ALL=C sort | head -1)" = "$a" ] \
+       && pfctl -a "$a" -sr 2>/dev/null | grep -E '^pass( out)? ' | grep -v ' in ' | grep -q ' quick'; then
+      echo "the anchor $a, evaluated before ours, has a pass quick rule"
+    fi
+  done
+  pfctl -sr 2>/dev/null | awk '/^anchor "com.apple\/\*"/ {exit} /^pass/ && / quick/ && !/ in / {print; exit}' \
+    | grep -q . && echo "the main ruleset passes outgoing packets quick before anchor \"com.apple/*\""
+}
+
+# A connect as ea-bot to a listener of this run on 127.0.0.1: 0 when it got
+# through.
+reached(){
+  local port=$(( 47800 + now % 100 )) np ok=1
+  nc -l 127.0.0.1 "$port" >/dev/null 2>&1 & np=$!
+  sleep 0.3
+  if kill -0 "$np" 2>/dev/null; then
+    ( cd / && sudo -n -u "$RESIDENT" /usr/bin/nc -z -G 2 127.0.0.1 "$port" ) >/dev/null 2>&1 && ok=0
+    kill "$np" 2>/dev/null
+  else
+    ok=2   # no listener: no answer either way
+  fi
+  wait "$np" 2>/dev/null
+  return "$ok"
+}
+
+refused_packets(){
+  pfctl -a "$ANCHOR" -sr -v 2>/dev/null | awk '
+    /^block/ && /user =/ { b = 1; next }
+    /^[a-z]/ { b = 0 }
+    b && /Packets:/ { for (i = 1; i <= NF; i++) if ($i == "Packets:") n += $(i + 1); b = 0 }
+    END { print n + 0 }'
+}
+
+write_state(){   # key=value lines on stdin
+  local tmp="$STATE_FILE.tmp"
+  cat > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$STATE_FILE"
+}
+
 status=0
+mode=rules
 hold_pf || status=1
+loaded="$(prev loaded)"
 if ! trusted; then
   say "$RULES is missing or not root's alone: loaded the fallback (every local range refused, no allowlist)"
   fallback
-  exit 1
+  mode=fallback
+  status=1
+else
+  sum="$(cksum < "$RULES" | awk '{print $1}')"
+  if [ "$sum" != "$(prev rules_sum)" ] || ! pfctl -a "$ANCHOR" -sr 2>/dev/null | grep -q .; then
+    if out="$(pfctl -a "$ANCHOR" -f "$RULES" 2>&1)"; then
+      loaded="$now"
+    else
+      say "pf refused $RULES: $(printf '%s' "$out" | quiet | tail -3 | tr '\n' ' ')"
+      say "loaded the fallback (every local range refused, no allowlist)"
+      fallback
+      mode=fallback
+      status=1
+      sum=""
+    fi
+  fi
 fi
-if ! out="$(pfctl -a "$ANCHOR" -f "$RULES" 2>&1)"; then
-  say "pf refused $RULES: $(printf '%s' "$out" | quiet | tail -3 | tr '\n' ' ')"
-  say "loaded the fallback (every local range refused, no allowlist)"
-  fallback
-  exit 1
+if [ "$mode" = rules ]; then
+  addrs="$(live)"
+  refill ea_self 127.0.0.1 ::1 $(printf '%s\n' "$addrs" | awk '$1 == "self" {print $2}' | sort -u)
+  refill ea_onlink $(printf '%s\n' "$addrs" | awk '$1 == "net" {print $2}' | sort -u)
 fi
+
+why="$(not_in_effect)"
+probe="$(prev probe)"; probed="$(prev probed)"
+if [ -z "$why" ] && [ $(( now - ${probed:-0} )) -ge "$PROBE_EVERY" -o "$loaded" = "$now" -o "$probe" != refused ]; then
+  reached; rc=$?
+  probed="$now"
+  case "$rc" in
+    0) probe=reached; why="a connect as $RESIDENT to a listener on 127.0.0.1 got through" ;;
+    1) probe=refused ;;
+    *) probe=skipped ;;
+  esac
+elif [ -n "$why" ]; then
+  probe=skipped
+fi
+if [ -n "$why" ]; then
+  printf '%s\n' "$why" | while IFS= read -r line; do say "NOT IN EFFECT: $line"; done
+  status=1
+fi
+
+refused="$(refused_packets)"
+before="$(prev refused)"
+if [ "$loaded" = "$now" ]; then before=0; fi
+if [ "${refused:-0}" -gt "${before:-0}" ]; then
+  say "pf refused $(( refused - ${before:-0} )) packet(s) of $RESIDENT since the last run ($refused since the rules loaded)"
+fi
+
+{
+  echo "time=$now"
+  echo "in_effect=$([ -z "$why" ] && [ "$mode" = rules ] && echo 1 || echo 0)"
+  echo "mode=$mode"
+  echo "why=$(printf '%s' "$why" | tr '\n' ';' | sed 's/;$//')"
+  echo "refused=${refused:-0}"
+  echo "loaded=${loaded:-}"
+  echo "rules_sum=${sum:-}"
+  echo "probe=${probe:-skipped}"
+  echo "probed=${probed:-}"
+} | write_state
 exit "$status"

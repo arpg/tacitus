@@ -1102,13 +1102,40 @@ def src_pdf(ctx: Ctx) -> list[Condition]:
         "seccomp. " + PDF_CHECK, since=rec["since"])]
 
 
+# ── the resident's network policy on macOS ──────────────────────────
+
+def src_netpolicy(ctx: Ctx, system: str | None = None, state=None) -> list[Condition]:
+    """macOS, where the policy is installed: what its loader found at its
+    last run, a minute old at most (resident_netpolicy.pf_state). A warning
+    when the policy is not in effect (pf off, the anchor not evaluated, lo0
+    skipped, an earlier pass quick, a connect from the assistant that got
+    through), when the loader runs on its fallback, or when it stopped."""
+    import platform
+    try:
+        import resident_netpolicy as NP
+    except ModuleNotFoundError:
+        from preprocessor import resident_netpolicy as NP
+    if (system or platform.system()) != "Darwin" or not Path(NP.PF_RULES_FILE).exists():
+        return []
+    state = state if state is not None else NP.pf_state()
+    if not state.get("problem"):
+        return []
+    return [Condition(
+        "netpolicy", "warn", "The assistant's network limit is not in effect",
+        f"{_brand.product()}'s account may reach this Mac's own services and your local network: "
+        f"{state['problem']}.",
+        "Run sudo bash deploy/enable-resident-netpolicy.sh --status on the computer. " + ASK, "netpolicy",
+        f"{NP.PF_STATE_FILE}: {state.get('why') or state['problem']} (deploy/macos/resident-netpolicy-load.sh, "
+        "docs/SECURITY.md).")]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("resident-packages", src_resident_packages),
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
-    ("pdf", src_pdf),
+    ("pdf", src_pdf), ("netpolicy", src_netpolicy),
 ]
 
 

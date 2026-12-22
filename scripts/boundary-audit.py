@@ -1624,12 +1624,12 @@ def _pf_job_problems(NP, job=None) -> list[str]:
     return out
 
 
-def check_netpolicy(ctx: Ctx, system: str | None = None, job=None) -> list[dict]:
+def check_netpolicy(ctx: Ctx, system: str | None = None, job=None, state=None) -> list[dict]:
     """The resident's network policy: installed and matching this host, and,
     from probes made as the resident, refusing this host and local networks
     while its allowlist still answers. On macOS the policy is pf rules
-    (NP.PF_RULES_FILE) loaded by a LaunchDaemon; `job` stands in for its
-    launchctl state in tests."""
+    (NP.PF_RULES_FILE) loaded by a LaunchDaemon; `job` and `state` stand in
+    for its launchctl state and its loader's state file in tests."""
     import resident_io as rio
     import resident_netpolicy as NP
     inst = "netpolicy: the resident's network policy is installed"
@@ -1656,6 +1656,12 @@ def check_netpolicy(ctx: Ctx, system: str | None = None, job=None) -> list[dict]
     problems, stored = _netpolicy_file(ctx, NP, rules)
     if mac:
         problems += _pf_job_problems(NP, job)
+        # Within one loader interval: what the loader found at its last
+        # run, the policy in effect or not (pf on, the anchor evaluated, lo0
+        # not skipped, no earlier pass quick, a connect from ea-bot refused).
+        state = state if state is not None else NP.pf_state()
+        if state.get("problem"):
+            problems.append(state["problem"])
     elif shutil.which("systemctl"):
         if enabled != "enabled":
             problems.append(f"{NP.UNIT} is {enabled or 'not installed'}, so a boot does not load it")
@@ -1665,15 +1671,15 @@ def check_netpolicy(ctx: Ctx, system: str | None = None, job=None) -> list[dict]
     if stored is not None:
         if int(stored.get("uid", -1)) != who.uid:
             problems.append(f"the rules filter uid {stored.get('uid')}, the resident is uid {who.uid}")
-        drifted = NP.drift(dict(stored, uid=live["uid"]), live)
+        drifted = NP.drift(dict(stored, uid=live["uid"]), live, onlink=not mac)
     if problems:
         out = [res("FAIL", inst, "; ".join(problems), NETPOLICY_FIX)]
     elif drifted:
         out = [res("WARN", inst, "the rules no longer match this host: " + "; ".join(drifted),
                    f"{NETPOLICY_FIX} (renders them again)")]
     elif mac:
-        out = [res("PASS", inst, f"{job[0]} loaded, its last run clean; {rules} is root's alone, "
-                   f"for uid {who.uid}")]
+        out = [res("PASS", inst, f"{job[0]} loaded, its last run clean and the policy in effect; "
+                   f"{rules} is root's alone, for uid {who.uid}")]
     else:
         out = [res("PASS", inst, f"{NP.UNIT} enabled and active; {NP.RULES_FILE} is root's "
                    f"alone, for uid {who.uid}")]
@@ -1685,7 +1691,7 @@ def check_netpolicy(ctx: Ctx, system: str | None = None, job=None) -> list[dict]
         fix = f"allow the owner to run {NP.PYTHON} -I as {RESIDENT_USER} in sudoers"
         return out + [res("WARN", deny, why, fix), res("WARN", allow, why, fix)]
     try:
-        results = NP.run_probes(targets, [rio._sudo(), "-n", "-u", RESIDENT_USER])
+        targets, results = NP.run_listened(targets, [rio._sudo(), "-n", "-u", RESIDENT_USER])
     except NP.ProbeError as e:
         return out + [res("WARN", deny, str(e)), res("WARN", allow, str(e))]
     j = NP.judge(targets, results, system="Darwin" if mac else "Linux")
@@ -1699,9 +1705,10 @@ def check_netpolicy(ctx: Ctx, system: str | None = None, job=None) -> list[dict]
                        "sudo bash deploy/enable-resident-netpolicy.sh --status"))
     else:
         noroute = f"; {j['noroute']} had no route" if j["noroute"] else ""
-        # Nothing hidden: on a Mac, pf cannot match these at all.
-        outside = ("; outside pf's reach on macOS: ICMP, and IPv6 link-local (fe80::/10), this "
-                   "Mac's own and the local network's" if mac else "")
+        # Nothing hidden: on a Mac, pf cannot match these to the resident.
+        reached = f" ({', '.join(j['gaps'])} got through)" if j["gaps"] else ""
+        outside = ("; outside pf's reach on macOS: ICMP, multicast and the local network's IPv6 "
+                   f"link-local addresses{reached}" if mac else "")
         out.append(res("PASS", deny, f"{j['refused']} probe(s) refused: loopback, this host's "
                        f"addresses and {j['net']} local range(s){noroute}{outside}"))
 

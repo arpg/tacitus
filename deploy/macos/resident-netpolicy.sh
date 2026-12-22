@@ -46,9 +46,10 @@ LIBEXEC="${EA_LIBEXEC_DIR:-/usr/local/libexec}"
 LOADER="$LIBEXEC/ea-resident-netpolicy-load.sh"
 LAUNCHD="${EA_LAUNCHD_DIR:-/Library/LaunchDaemons}"
 TOKEN="${EA_NETPOLICY_RUN:-/var/run}/ea-resident-netpolicy.token"
+STATE="${EA_NETPOLICY_RUN:-/var/run}/ea-resident-netpolicy.state"
 LOG=/var/log/ea-resident-netpolicy.log
 ANCHOR=com.apple/250.ea-resident
-INTERVAL=300
+INTERVAL=60
 # A job no install had before the label rename, so it has the neutral
 # prefix on every Mac (preprocessor/launchd_labels.py NEUTRAL_PREFIX).
 LABEL=org.ea-system.ea-resident-netpolicy
@@ -64,25 +65,19 @@ need_root(){
 # pfctl names the missing ALTQ on every call, and warns about -f on a load
 quiet(){ grep -v -e 'ALTQ' -e 'Use of -f option' -e 'present in the main ruleset' -e 'See /etc/pf.conf' -e '^$' || true; }
 
-# A python3 of 3.10 or newer with the install's packages (the renderer reads
-# the deck and gateway ports from their modules): the one install.sh chose
-# for the owner, else Homebrew's. Apple's /usr/bin/python3 is 3.9.
-pick_py(){
-    local home="" p
-    [ -n "${SUDO_USER:-}" ] && home="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
-    for p in ${home:+"$home/.local/share/ea-system/bin/python3"} "$REPO_DIR/.venv/bin/python3" \
-             /opt/homebrew/opt/python@3.12/libexec/bin/python3 /opt/homebrew/opt/python@3.13/libexec/bin/python3 \
-             /usr/local/opt/python@3.12/libexec/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 \
-             "$(command -v python3 || true)"; do
-        if [ -n "$p" ] && [ -x "$p" ] && "$p" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-            echo "$p"; return 0
-        fi
-    done
-    return 1
-}
+# Root runs the renderer with the system's Python, as the Linux script runs
+# /usr/bin/python3: a root-owned interpreter the owner cannot replace, never
+# the owner's own (Homebrew's, the install's), which the owner can write.
+# The renderer needs only the standard library (resident_netpolicy.py reads
+# the deck and gateway ports from their modules' source); on a Mac the
+# system's python3 comes with the Command Line Tools, which git needs.
 # EA_NETPOLICY_PY: only a test names it (sudo resets the environment).
-PY="${EA_NETPOLICY_PY:-$(pick_py || true)}"
-policy(){ [ -n "$PY" ] || die "no python3 3.10 or newer: run ./install.sh first"; "$PY" -I "$POLICY_PY" "$@"; }
+PY="${EA_NETPOLICY_PY:-/usr/bin/python3}"
+policy(){
+    "$PY" -I -c 'import sys' 2>/dev/null \
+        || die "the system's python3 ($PY) does not run: xcode-select --install, then run this again"
+    "$PY" -I "$POLICY_PY" "$@"
+}
 
 trusted_repo(){
     local home
@@ -111,6 +106,7 @@ write_plist(){
         <string>$RULES</string>
         <string>$ANCHOR</string>
         <string>$TOKEN</string>
+        <string>$STATE</string>
     </array>
     <key>RunAtLoad</key><true/>
     <key>StartInterval</key><integer>$INTERVAL</integer>
@@ -150,7 +146,7 @@ enable(){
     install -o root -g wheel -m 755 "$LOADER_SRC" "$LOADER"
 
     say "3/4  load it now, at every boot and every five minutes ($LABEL)"
-    /bin/bash "$LOADER" "$RULES" "$ANCHOR" "$TOKEN" || die "the loader failed (above); see $LOG"
+    /bin/bash "$LOADER" "$RULES" "$ANCHOR" "$TOKEN" "$STATE" || die "the loader found the policy not in effect (above); see $LOG"
     write_plist
     launchctl bootout "system/$LABEL" 2>/dev/null || true
     launchctl bootstrap system "$PLIST" || die "launchctl did not load $PLIST"
@@ -194,6 +190,8 @@ status(){
     fi
     echo "== probes as $RESIDENT =="
     policy probe | sed 's/^/  /' || true
+    echo "== what the loader found ($STATE) =="
+    sed 's/^/  /' "$STATE" 2>/dev/null || echo "  no state yet"
     echo "== the loader's last lines ($LOG) =="
     tail -5 "$LOG" 2>/dev/null | sed 's/^/  /' || true
 }
@@ -207,7 +205,7 @@ rollback(){
     if [ -s "$TOKEN" ]; then
         pfctl -X "$(cat "$TOKEN")" >/dev/null 2>&1 || true
     fi
-    rm -f "$TOKEN" "$RULES" "$LOADER"
+    rm -f "$TOKEN" "$STATE" "$RULES" "$LOADER"
     rmdir "$RULES_DIR" 2>/dev/null || true
     if pfctl -a "$ANCHOR" -s rules 2>/dev/null | grep -q .; then
         die "the anchor $ANCHOR still has rules"

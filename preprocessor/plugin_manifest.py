@@ -39,6 +39,8 @@ SECRET_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 VERB_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}$")
 PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?$")
+# An IPv6 scope id: an interface name's form only (resident_netpolicy.SCOPE_ID).
+SCOPE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
 CRON_RE = re.compile(r"^(@(daily|hourly|weekly|monthly|yearly|annually|reboot)|(\S+\s+){4}\S+)$")
 FIELD_RE = re.compile(r"\{([^{}]*)\}")
 
@@ -469,8 +471,13 @@ def _norm_network(n, errors: list) -> dict:
             errors.append(f"{where}: must be an object")
             continue
         daddr, proto, ports = str(e.get("daddr") or ""), str(e.get("proto") or "tcp"), str(e.get("ports") or "")
+        host, pct, scope = daddr.partition("%")
         try:
             ipaddress.ip_address(daddr)
+            # A scope id goes into the resident's network rules as text:
+            # only an interface name's form (resident_netpolicy.SCOPE_ID).
+            if pct and not SCOPE_ID.match(scope):
+                raise ValueError(scope)
         except ValueError:
             errors.append(f"{where}: daddr {daddr!r} is not an IP address")
         if proto not in ("tcp", "udp"):

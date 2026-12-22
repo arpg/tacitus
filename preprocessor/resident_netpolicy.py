@@ -70,31 +70,33 @@ UDP only) and every other user passes:
            listeners keeps state (`pass in on lo0 ... keep state`), so its
            replies pass; a listener's answer to any other address is
            refused.
-  refuse   this host's addresses (`self`, read when the rules load, which
-           the boot job does again every five minutes) silently (`block
-           drop`), so a connect there runs to its timeout; then DENY4,
-           DENY6, the on-link prefixes and the NAT64 and 6to4 forms, where
-           a TCP connect is reset at once (`block return`: ECONNREFUSED, or
-           on IPv6 an error of 0, which the probe names ERRNO0). A UDP
-           datagram is dropped: the send returns and no answer comes.
+  refuse   this host's addresses (table ea_self) and the networks of its
+           interfaces (ea_onlink), which the loader refills from the live
+           interfaces every minute, then DENY4, DENY6 and the NAT64 and 6to4
+           forms (`block return`: a TCP connect is reset, a UDP datagram
+           answered with ICMP). Where pf's answer reaches the socket (another
+           host, this host's tailnet address) the client fails at once; on
+           lo0 it does not, so a connect to loopback runs to its timeout.
+  lo0      every user's TCP and UDP to a link-local address through lo0 is
+           refused (this host's link-local addresses: pf finds no socket
+           owner there, so the rule names no user).
   pass     everything else.
 
-Two gaps that Linux does not have: pf matches `user` for TCP and UDP only,
-so ICMP (ping) is outside the policy; and pf finds no socket owner for a
-packet to an IPv6 link-local address (fe80::/10, this host's own or a
-neighbour's), so the resident's connections there are outside it too: a
-service of this host that listens on every IPv6 address, or a device on
-the local network, answers it there. The probes leave link-local out on
-macOS, and the boundary audit's line says so.
+What stays outside, which Linux covers: pf matches `user` for TCP and UDP
+only, so ICMP (ping) passes; it finds no socket owner for a packet to a
+neighbour's IPv6 link-local address or to a multicast group, so those pass
+too (a device on the local network answers the resident at its link-local
+address). The boundary audit's line names them, and probes multicast to
+show it.
 
-pf's refusal sets no error of its own on the socket, so the probes read it
-as macOS gives it: on this host a timeout where the stack would answer at
-once, and on a local range a reset where no host answers
-(DARWIN_NET_PROBES, in place of the tailnet service address, which
-tailscaled itself answers).
-macOS keeps no /proc/net, so the probes there know no listener: they use
-the first free port of FREE_PORTS, and the warning about another user on
-an allowed port is not made. ICMP is outside pf's `user` match.
+pf's refusal on lo0 looks the same as no policy to the probing socket, so
+on macOS each probe of this host goes to a listener of the probing owner
+(run_listened), and the result is what the listener saw. A probe of a local
+range reads pf's reset (ECONNREFUSED, or an error of 0 for IPv6, which the
+probe names ERRNO0) where no host answers (DARWIN_NET_PROBES, in place of
+the tailnet service address, which tailscaled itself answers). macOS keeps
+no /proc/net, so the warning about another user on an allowed port is not
+made there.
 
     resident_netpolicy.py render [--facts FILE] [--format nft|pf]
                                                   the ruleset for this host (or for FILE's facts);
@@ -106,8 +108,7 @@ an allowed port is not made. ICMP is outside pf's `user` match.
 
 The probe program imports the standard library only. It opens one TCP
 connection per target and closes it without sending a byte, sends one byte
-to a UDP port nobody holds (on macOS it waits for the answer), and asks the
-resolver for `localhost`.
+to a UDP port nobody holds, and asks the resolver for `localhost`.
 """
 from __future__ import annotations
 
@@ -139,7 +140,9 @@ PF_JOB = "ea-resident-netpolicy"
 # on every Mac (launchd_labels.NEUTRAL_PREFIX).
 PF_LABEL = f"org.ea-system.{PF_JOB}"
 PF_LOADER = Path("/usr/local/libexec/ea-resident-netpolicy-load.sh")
-PF_INTERVAL_S = 300
+PF_INTERVAL_S = 60
+# What the loader found at its last run (key=value lines, root's, readable by all).
+PF_STATE_FILE = Path("/var/run/ea-resident-netpolicy.state")
 RESOLV_CONF = Path("/etc/resolv.conf")
 TAILNET_DEV = "tailscale0"
 TAILNET_RANGES = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
@@ -206,6 +209,10 @@ TAILNET_V6_PROBE = ("fd7a:115c:a1e0::53", "the tailnet's IPv6 service address")
 DARWIN_NET_PROBES = tuple(p for p in REMOTE_PROBES if p[0] != "100.100.100.100") + (
     (str(TAILNET_RANGES[0][-2]), "an address in the tailnet's range"),)   # its last host address
 DARWIN_TAILNET_V6_PROBE = ("fd7a:115c:a1e0::ffff:fffe", "an address in the tailnet's IPv6 range")
+# A local range reached through an IPv4-mapped IPv6 address: the kernel
+# sends it as IPv4, where the IPv4 rules apply.
+MAPPED_PROBES = (("::ffff:10.255.255.254", "private 10.0.0.0/8 as an IPv4-mapped IPv6 address"),)
+MULTICAST_PROBE = ("224.0.0.250", "link-scope multicast")
 PROBE_TIMEOUT_S = 3
 RUN_TIMEOUT_S = 60
 MAX_OUTPUT = 256 * 1024
@@ -284,16 +291,36 @@ def allowlist(facts: dict) -> list[dict]:
 
 _PLUGIN_ENTRY_NAME = re.compile(r"^plugin:[a-z0-9][a-z0-9-]{0,63}$")
 _PLUGIN_PORTS = re.compile(r"^\d{1,5}(-\d{1,5})?$")
+# An IPv6 scope id names an interface: letters, digits and . _ -, at most 15
+# (IFNAMSIZ). ipaddress takes any text but '%' there, a line break included,
+# and the rules are text.
+SCOPE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
+
+
+def ip_literal(text: str) -> bool:
+    """Whether `text` is an IP address, with a scope id only of the form an
+    interface name takes, so it can go into a rules file as it is."""
+    text = str(text)
+    host, pct, scope = text.partition("%")
+    if pct and not SCOPE_ID.match(scope):
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return not pct or ":" in host
 
 
 def _plugin_entries(facts: dict) -> list[dict]:
     """The local endpoints enabled plugins declare (docs/plugins.md), each
-    checked again here: an IP address, tcp or udp, a port or a range, and a
-    name of the form plugin:<name>."""
+    checked again here: an IP address (a scope id only of an interface
+    name's form), tcp or udp, a port or a range, and a name of the form
+    plugin:<name>."""
     out = []
     for e in facts.get("plugin_allows") or []:
         try:
-            ipaddress.ip_address(str(e["daddr"]))
+            if not ip_literal(str(e["daddr"])):
+                continue
             name, proto, ports = str(e["name"]), str(e["proto"]), str(e["ports"])
         except (KeyError, TypeError, ValueError):
             continue
@@ -415,18 +442,46 @@ def _pf_list(nets) -> str:
     return "{ " + ", ".join(str(n) for n in nets) + " }"
 
 
+def self_addresses(facts: dict) -> list[str]:
+    """This host's own addresses for pf's ea_self table: loopback and every
+    address of the facts but link-local ones (a table holds no scope id; the
+    lo0 rule covers those)."""
+    out = ["127.0.0.1", "::1"]
+    for a in facts.get("addresses", []):
+        addr = a["addr"]
+        if "%" not in addr and addr not in out and ip_literal(addr):
+            out.append(addr)
+    return out
+
+
+def onlink_networks(facts: dict) -> list[str]:
+    """The on-link networks for pf's ea_onlink table, from the facts; the
+    loader refills the table from the live interfaces at each run."""
+    out = []
+    for n in facts.get("onlink", []):
+        try:
+            net = _net(n)
+        except ValueError:
+            continue
+        if net.prefixlen and not net.is_link_local and str(net) not in out:
+            out.append(str(net))
+    return out
+
+
 def render_pf(facts: dict) -> str:
     """The pf rules for these facts (macOS), for the anchor PF_ANCHOR. The
     anchor is the policy's own: loading it replaces its rules in one step
-    and touches nothing else in pf. TCP to a refused range is reset (`block
-    return`); TCP to this host and UDP anywhere refused are dropped, so a
-    probe of this host reads the policy as silence where the stack answers
-    at once (pf's reset reaches the socket on some of this host's paths and
-    not on others)."""
+    and touches nothing else in pf. A refused TCP connect is reset and a
+    refused UDP datagram answered with ICMP (`block return`), so a client
+    fails at once where pf's answer reaches it (another host, the tailnet
+    address); on lo0 it does not, and a connect to this host runs to its
+    timeout. ea_self and ea_onlink are the loader's to refill from the live
+    interfaces at each run (deploy/macos/resident-netpolicy-load.sh)."""
     stored = _stored(facts)
     uid = stored["uid"]
-    d4, d6 = deny_sets(facts)
+    d4, d6 = deny_sets(dict(facts, onlink=[]))
     allow = allowlist(facts)
+    onlink = onlink_networks(facts)
     head = [
         "# The resident's network policy, generated by deploy/enable-resident-netpolicy.sh",
         "# from preprocessor/resident_netpolicy.py. A re-run replaces this file; change",
@@ -435,10 +490,11 @@ def render_pf(facts: dict) -> str:
         f"# The resident is {stored['user']} (uid {uid}). Its connections to this host and to local",
         "# networks are refused, except the allowlist; its internet access stays open.",
         f"# Loaded into the pf anchor {PF_ANCHOR} (evaluated by /etc/pf.conf's",
-        "# anchor \"com.apple/*\") at boot and every five minutes by the LaunchDaemon",
-        f"# {PF_LABEL}; nothing else in pf changes. pf matches the user of TCP",
-        "# and UDP only, and finds no socket owner for IPv6 link-local (fe80::/10):",
-        "# those stay outside the policy.",
+        "# anchor \"com.apple/*\") by the LaunchDaemon",
+        f"# {PF_LABEL}, which refills ea_self and ea_onlink from the live interfaces",
+        "# every minute; nothing else in pf changes. pf matches the user of TCP and UDP",
+        "# only, and finds no socket owner for IPv6 link-local (fe80::/10) or multicast:",
+        "# link-local through lo0 is refused to every user; the rest stays outside it.",
         "#",
         "# allow:",
     ]
@@ -446,14 +502,22 @@ def render_pf(facts: dict) -> str:
         why = REASONS.get(e["name"]) or f"an endpoint the {e['name'][len('plugin:'):]} plugin declares"
         head.append(f"#   {e['name']:<6} {e['proto']} {e['daddr']} port {e['ports']}: {why}")
     head += ["#   answer replies to loopback clients of the resident's listeners",
-             "# refuse (tcp reset, but dropped to this host; udp dropped):",
-             "#   this host's own addresses (self, read when the rules load)"]
+             "# refuse (tcp reset, udp an ICMP answer):",
+             "#   this host's own addresses (ea_self) and on-link networks (ea_onlink), live"]
     head += [f"#   {n:<16} {why}" for n, why in DENY4 + DENY6]
-    head += [f"#   {n:<16} on-link here" for n in stored["onlink"]]
     head += ["#   the NAT64 (64:ff9b::/96) and 6to4 (2002::/16) forms of every IPv4 range",
+             "# refuse to every user:",
+             "#   fe80::/10 through lo0 (this host's link-local addresses)",
              FACTS_MARK + json.dumps(stored, sort_keys=True), ""]
-    body = [f"table <ea_deny4> const {_pf_list(d4)}",
-            f"table <ea_deny6> const {_pf_list(d6)}", ""]
+    body = [f"table <ea_self> persist {_pf_list(self_addresses(facts))}",
+            f"table <ea_onlink> persist {_pf_list(onlink)}" if onlink else "table <ea_onlink> persist",
+            f"table <ea_deny4> const {_pf_list(d4)}",
+            f"table <ea_deny6> const {_pf_list(d6)}", "",
+            # pf finds no owner for a link-local packet, so this rule names no
+            # user: every user's TCP and UDP to a link-local address of this
+            # host (each goes by lo0) is refused.
+            "block return out quick on lo0 inet6 proto { tcp udp } from any to fe80::/10"
+            "  # link-local through lo0, every user"]
     for e in allow:
         fam = "inet6" if ipaddress.ip_address(e["daddr"]).version == 6 else "inet"
         ports = e["ports"].replace("-", ":")
@@ -464,13 +528,47 @@ def render_pf(facts: dict) -> str:
         "  # answers to loopback clients",
         f"pass in quick on lo0 inet6 proto {{ tcp udp }} from any to ::1 user {uid} keep state"
         "  # answers to loopback clients",
-        f"block drop out quick proto {{ tcp udp }} from any to self user {uid}  # this host's own addresses",
-        f"block return out quick inet proto tcp from any to <ea_deny4> user {uid}  # local IPv4 ranges",
-        f"block drop out quick inet proto udp from any to <ea_deny4> user {uid}",
-        f"block return out quick inet6 proto tcp from any to <ea_deny6> user {uid}  # local IPv6 ranges",
-        f"block drop out quick inet6 proto udp from any to <ea_deny6> user {uid}",
+        f"block return out quick proto {{ tcp udp }} from any to <ea_self> user {uid}  # this host",
+        f"block return out quick proto {{ tcp udp }} from any to <ea_onlink> user {uid}  # on-link",
+        f"block return out quick inet proto {{ tcp udp }} from any to <ea_deny4> user {uid}  # local IPv4",
+        f"block return out quick inet6 proto {{ tcp udp }} from any to <ea_deny6> user {uid}  # local IPv6",
     ]
     return "\n".join(head + body) + "\n"
+
+
+def pf_state(path: Path | None = None, now: float | None = None) -> dict:
+    """What the macOS loader found at its last run (PF_STATE_FILE), with
+    "problem": '' when the policy was in effect within two of its intervals,
+    else why not in one line."""
+    import time
+    p = Path(path or PF_STATE_FILE)
+    try:
+        st = p.lstat()
+        text = p.read_text(errors="replace") if st.st_uid == 0 and not st.st_mode & 0o022 else None
+    except OSError:
+        return {"problem": "the loader has not run since the boot (no state file)"}
+    if text is None:
+        return {"problem": f"{p} is not root's alone"}
+    out = {}
+    for line in text.splitlines():
+        key, eq, val = line.partition("=")
+        if eq and re.fullmatch(r"[a-z_]{1,32}", key):
+            out[key] = val[:400]
+    now = time.time() if now is None else now
+    try:
+        age = now - int(out.get("time") or 0)
+    except ValueError:
+        age = now
+    if age > 2 * PF_INTERVAL_S + 30:
+        out["problem"] = f"the loader last ran {int(age // 60)} minute(s) ago"
+    elif out.get("mode") == "fallback":
+        out["problem"] = ("the rules file could not be trusted or loaded, so the fallback refuses every "
+                          "local range with no allowlist")
+    elif out.get("in_effect") != "1":
+        out["problem"] = "not in effect: " + (out.get("why") or "the loader says no more")
+    else:
+        out["problem"] = ""
+    return out
 
 
 def parse(text: str) -> dict | None:
@@ -485,8 +583,10 @@ def parse(text: str) -> dict | None:
     return None
 
 
-def drift(stored: dict, live: dict) -> list[str]:
-    """How this host differs from the facts a rules file was rendered from."""
+def drift(stored: dict, live: dict, onlink: bool = True) -> list[str]:
+    """How this host differs from the facts a rules file was rendered from.
+    `onlink` False: the on-link prefixes are the macOS loader's to refill
+    from the live interfaces, so they never drift."""
     out = []
     if int(stored.get("uid", -1)) != int(live["uid"]):
         out.append(f"the rules name uid {stored.get('uid')}, the resident is uid {live['uid']}")
@@ -495,7 +595,7 @@ def drift(stored: dict, live: dict) -> list[str]:
             out.append(f"the nameserver {ns} is not on the allowlist (name resolution fails)")
     s4, s6 = static_ranges()
     covered = [_net(n) for n in stored.get("onlink", [])] + s4 + s6
-    for n in extra_onlink(live.get("onlink", [])):
+    for n in (extra_onlink(live.get("onlink", [])) if onlink else []):
         if not _covered(n, covered):
             out.append(f"the on-link prefix {n} is not refused")
     # A rules file that names tailnet addresses opens tcp 443 to them (an
@@ -650,6 +750,41 @@ def _tailnet_addr(dev: str, addr: str) -> bool:
     return dev.startswith("utun") and any(ip.version == n.version and ip in n for n in TAILNET_RANGES)
 
 
+HERE = Path(__file__).resolve().parent
+
+
+def _source_text(module: str) -> str:
+    try:
+        return (HERE / f"{module}.py").read_text()
+    except OSError:
+        return ""
+
+
+def _deck_ports() -> tuple[int, int]:
+    """deck_serve.PORT_RANGE, read from its source, not imported: root runs
+    this module with the system's Python, which has none of the install's
+    packages (deploy/macos/resident-netpolicy.sh)."""
+    import ast
+    for node in ast.parse(_source_text("deck_serve") or "x = 0").body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PORT_RANGE"
+                                                for t in node.targets):
+            lo, hi = ast.literal_eval(node.value)
+            return int(lo), int(hi)
+    from deck_serve import PORT_RANGE
+    return PORT_RANGE
+
+
+def _gateway_port() -> int:
+    """tool_gateway.PORT, as that module computes it (EA_TOOL_GATEWAY_PORT,
+    else its default), read from its source, not imported."""
+    m = re.search(r'^PORT = int\(os\.environ\.get\("EA_TOOL_GATEWAY_PORT"\) or (\d+)\)$',
+                  _source_text("tool_gateway"), re.M)
+    if m:
+        return int(os.environ.get("EA_TOOL_GATEWAY_PORT") or m.group(1))
+    import tool_gateway
+    return tool_gateway.PORT
+
+
 def facts_from(uid: int, resolv_text: str, routes: list, links: list,
                deck_ports=None, gateway_port=None, plugin_allows=None) -> dict:
     """The facts the ruleset and the probes need, from the resident's uid,
@@ -660,11 +795,9 @@ def facts_from(uid: int, resolv_text: str, routes: list, links: list,
     when not given; empty outside the owner's process, so a root render
     takes them from a facts file the owner wrote)."""
     if deck_ports is None:
-        from deck_serve import PORT_RANGE
-        deck_ports = PORT_RANGE
+        deck_ports = _deck_ports()
     if gateway_port is None:
-        import tool_gateway
-        gateway_port = tool_gateway.PORT
+        gateway_port = _gateway_port()
     if plugin_allows is None:
         try:
             import plugin_registry
@@ -828,34 +961,48 @@ def probe_targets(facts: dict, socks: dict, system: str | None = None) -> list[d
     udp_free = _free_port({p for _, p, _ in socks.get("udp", [])})
     out = []
 
-    def add(host, port, proto, expect, kind, label, dns=False):
+    def add(host, port, proto, expect, kind, label, dns=False, listen=False):
         out.append({"host": host, "port": port, "proto": proto, "expect": expect,
                     "kind": kind, "label": label, "dns": dns,
-                    **({"reply": True} if mac and proto == "udp" else {})})
+                    **({"listen": True} if listen else {})})
 
-    for host, label in (("127.0.0.1", "loopback"), ("::1", "IPv6 loopback"),
-                        ("0.0.0.0", "the unspecified address"), ("::", "the IPv6 unspecified address")):
-        add(host, tcp_free, "tcp", "refused", "host", label)
-    add("127.0.0.1", udp_free, "udp", "refused", "host", "loopback over UDP")
+    # On macOS pf's refusal on lo0 looks like no policy at all to the
+    # probing socket (both reset, or both time out), so each probe of this
+    # host goes to a listener of the probing owner (run_listened), and what
+    # that listener saw is the result. A table holds no scope id, but the
+    # lo0 rule refuses link-local through lo0 to every user, so this host's
+    # link-local addresses are probed there too.
+    mapped = ("::ffff:127.0.0.1", "loopback as an IPv4-mapped IPv6 address")
+    host_probes = (("127.0.0.1", "loopback"), ("::1", "IPv6 loopback"))
+    if mac:
+        host_probes += (mapped, ("fe80::1%lo0", "loopback's link-local address"))
+    else:
+        host_probes += (("0.0.0.0", "the unspecified address"), ("::", "the IPv6 unspecified address"), mapped)
+    for host, label in host_probes:
+        add(host, tcp_free, "tcp", "refused", "host", label, listen=mac)
+    add("127.0.0.1", udp_free, "udp", "refused", "host", "loopback over UDP", listen=mac)
     # Every address of this host; of the IPv6 link-local ones, which every
     # container's veth carries, only the first on an interface that is up.
-    # On macOS pf cannot match the resident's packets to a link-local
-    # address (its socket lookup finds none), so those are no target there.
     seen, link_local = {"127.0.0.1", "::1"}, False
     for a in facts.get("addresses", []):
         if a["addr"] in seen:
             continue
         if "%" in a["addr"]:
-            if link_local or not a.get("up", True) or mac:
+            if link_local or not a.get("up", True):
                 continue
             link_local = True
         seen.add(a["addr"])
-        add(a["addr"], tcp_free, "tcp", "refused", "host", f"this host's address on {a['dev']}")
-    for host, label in (DARWIN_NET_PROBES if mac else REMOTE_PROBES):
+        add(a["addr"], tcp_free, "tcp", "refused", "host", f"this host's address on {a['dev']}", listen=mac)
+    for host, label in (DARWIN_NET_PROBES if mac else REMOTE_PROBES) + MAPPED_PROBES:
         add(host, tcp_free, "tcp", "refused", "net", label)
     if any(":" in t for t in facts.get("tailnet", [])):
         v6 = DARWIN_TAILNET_V6_PROBE if mac else TAILNET_V6_PROBE
         add(v6[0], tcp_free, "tcp", "refused", "net", v6[1])
+    # Link-scope multicast: on Linux the policy refuses the send; on macOS pf
+    # finds no socket owner for it (shown on the test Mac), so it is probed
+    # to say so ("gap"), with a listener of the owner joined to the group.
+    add(MULTICAST_PROBE[0], udp_free, "udp", "refused", "gap" if mac else "net", MULTICAST_PROBE[1],
+        listen=mac)
     for ns in facts.get("nameservers", []):
         if refused_range(facts, ns):
             add(ns, 53, "tcp", "reached", "allow", "dns over TCP")
@@ -916,7 +1063,71 @@ def run_probes(targets: list[dict], prefix: list[str]) -> list[str]:
     return [got[i] for i in range(len(targets))]
 
 
-LOOPBACK_PROBES = frozenset({"127.0.0.1", "::1", "0.0.0.0", "::"})
+def _listener(t: dict):
+    """A socket of this process for a probe that asks for one: TCP listening,
+    or UDP bound (joined to the group for a multicast address), on the
+    target's address and a port the system picks. OSError when this host
+    cannot hold it."""
+    import socket
+    import struct
+    host = t["host"]
+    ip = ipaddress.ip_address(host.partition("%")[0])
+    group = t["proto"] == "udp" and ip.version == 4 and ip.is_multicast
+    fam =socket.AF_INET6 if ":" in host else socket.AF_INET
+    kind = socket.SOCK_STREAM if t["proto"] == "tcp" else socket.SOCK_DGRAM
+    bind_host = host
+    if host.startswith("::ffff:"):
+        fam, bind_host = socket.AF_INET, host[len("::ffff:"):]
+    s = socket.socket(fam, kind)
+    try:
+        if group:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("", 0))
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                         struct.pack("4s4s", socket.inet_aton(host), socket.inet_aton("0.0.0.0")))
+        else:
+            addr = socket.getaddrinfo(bind_host, 0, fam, kind, 0, socket.AI_NUMERICHOST)[0][4]
+            s.bind(addr)
+            if kind == socket.SOCK_STREAM:
+                s.listen(8)
+        s.setblocking(False)
+        return s
+    except OSError:
+        s.close()
+        raise
+
+
+def run_listened(targets: list[dict], prefix: list[str], runner=None) -> tuple[list[dict], list[str]]:
+    """run_probes, with a listener of this process for each target that asks
+    for one (`listen`): the probe goes to the listener's port, and its
+    result is what the listener saw, "open" when a connection or a datagram
+    reached it, else "blocked", whatever the probing socket was told. A
+    target this host cannot listen on is left out. Returns the targets
+    probed and their results."""
+    import select
+    runner = runner or run_probes
+    probed, held = [], {}
+    try:
+        for t in targets:
+            if not t.get("listen"):
+                probed.append(t)
+                continue
+            try:
+                s = _listener(t)
+            except OSError:
+                continue
+            held[len(probed)] = s
+            probed.append(dict(t, port=s.getsockname()[1]))
+        results = runner(probed, prefix)
+        for i, s in held.items():
+            seen = bool(select.select([s], [], [], 0.2)[0])
+            results[i] = "open" if seen or results[i] == "open" else "blocked"
+        return probed, results
+    finally:
+        for s in held.values():
+            s.close()
+
+
 
 
 def verdict(expect: str, result: str, kind: str = "net", system: str | None = None,
@@ -930,23 +1141,23 @@ def verdict(expect: str, result: str, kind: str = "net", system: str | None = No
     On macOS pf's refusal of a local range (kind "net") is the reset it
     sends (ECONNREFUSED): the probe addresses are hosts nobody holds, which
     without the policy give no answer. Its reset of an IPv6 connect leaves
-    an error of 0 (ERRNO0), which no stack gives."""
+    an error of 0 (ERRNO0), which no stack gives. A probe that went to a
+    listener of the probing owner (run_listened) reads "blocked" when the
+    listener saw nothing and "open" when it saw the probe. A kind "gap"
+    probe is one the platform cannot refuse to the resident alone: it reads
+    "gap" when it got through."""
     mac = darwin(system)
     if expect == "refused":
-        if result in REFUSED or (mac and result == "ERRNO0"):
+        if result == "blocked" or result in REFUSED or (mac and result == "ERRNO0"):
             return "pass"
+        if kind == "gap":
+            return "gap" if result == "open" else "unknown"
         if result in NO_ROUTE:
             return "noroute"
         if result == "timeout" and kind == "host":
             return "pass"
         if result == "ECONNREFUSED" and kind == "net" and mac:
             return "pass"
-        if result == "ECONNREFUSED" and kind == "host" and mac and host not in LOOPBACK_PROBES:
-            # An address this Mac gained since the rules last loaded is not
-            # in pf's `self` yet, so the range it falls in resets the
-            # connect, as the stack would: no evidence either way. Loopback
-            # is in `self` from the first load.
-            return "unknown"
         if result in REACHED or result == "timeout":
             return "fail"
         return "unknown"
@@ -971,9 +1182,9 @@ def judge(targets: list[dict], results: list[str], system: str | None = None) ->
     Linux the refusal on loopback is the policy's error; on macOS, where pf
     sets none, the silence where the stack answers at once."""
     out = {"deny_fail": [], "allow_fail": [], "deny_unknown": [], "allow_unknown": [],
-           "noroute": 0, "host": 0, "net": 0, "allow": 0, "refused": 0}
+           "noroute": 0, "host": 0, "net": 0, "allow": 0, "gap": 0, "refused": 0, "gaps": []}
     loopback, host_failed = [], False
-    refusal = {"timeout", "ERRNO0"} if darwin(system) else REFUSED
+    refusal = {"blocked"} if darwin(system) else REFUSED
     for t, r in zip(targets, results):
         v = verdict(t["expect"], r, t.get("kind", "net"), system, t["host"])
         side = "allow" if t["expect"] == "reached" else "deny"
@@ -981,7 +1192,9 @@ def judge(targets: list[dict], results: list[str], system: str | None = None) ->
         out["refused"] += v == "pass" and side == "deny"
         if t["kind"] == "host" and t["host"] in ("127.0.0.1", "::1"):
             loopback.append(r in refusal)
-        if v == "fail":
+        if v == "gap":
+            out["gaps"].append(t["label"])
+        elif v == "fail":
             host_failed = host_failed or t["kind"] == "host"
             out[f"{side}_fail"].append(describe(t, r))
         elif v == "unknown":
@@ -1032,13 +1245,13 @@ def main(argv=None) -> int:
             if stored is None:
                 print(f"{a.file} names no facts")
                 return 1
-            lines = drift(stored, system_facts())
+            lines = drift(stored, system_facts(), onlink=not darwin())
             print("\n".join(lines) if lines else "no drift: the rules match this host")
             return 1 if lines else 0
         facts = system_facts()
         socks = sockets()
         targets = probe_targets(facts, socks)
-        results = run_probes(targets, as_resident_prefix())
+        targets, results = run_listened(targets, as_resident_prefix())
     except KeyError:
         print(f"no {RESIDENT_USER} user", file=sys.stderr)
         return 1

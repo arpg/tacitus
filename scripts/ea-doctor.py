@@ -1951,13 +1951,15 @@ def check_launchd_hardening():
 NETPOLICY_FIX = "sudo bash deploy/apply-host.sh (or sudo bash deploy/enable-resident-netpolicy.sh)"
 
 
-def check_launchd_netpolicy(job=None):
+def check_launchd_netpolicy(job=None, state=None):
     """macOS: the resident's network policy (pf rules, deploy/macos/
     resident-netpolicy.sh) is installed: its rules file and LaunchDaemon
     plist root's alone, the job loaded, and the loader's last run clean
-    (it exits 1 when it loaded its fallback). The boundary audit probes the
-    policy as ea-bot; this reads only files and launchctl. `job` stands in
-    for (label, plist, launchctl print text or None) in tests."""
+    (it exits 1 when it loaded its fallback or found the policy not in
+    effect), and what the loader found at its last run (NP.pf_state, a
+    minute old at most). The boundary audit also probes the policy as
+    ea-bot; this reads files and launchctl only. `job` and `state` stand in
+    for (label, plist, launchctl print text or None) and the state in tests."""
     import launchd_labels
     import resident_netpolicy as NP
     try:
@@ -1992,11 +1994,17 @@ def check_launchd_netpolicy(job=None):
             bad.append(f"the loader's last run exited {m.group(1)}: it loaded its fallback (every local "
                        "range refused, no allowlist) or pf held no reference for it; see "
                        "/var/log/ea-resident-netpolicy.log")
+    # What the loader found at its last run, a minute ago at most: the policy
+    # in effect, not only loaded.
+    state = state if state is not None else NP.pf_state()
+    if state.get("problem"):
+        bad.append(state["problem"])
     if bad:
         warn(name, "; ".join(bad), NETPOLICY_FIX)
     else:
-        ok(name, f"{label} loads {rules} at boot and every five minutes; the boundary audit "
-                 "probes it as ea-bot")
+        refused = state.get("refused") or "0"
+        ok(name, f"{label} keeps {rules} in effect (checked every minute; {refused} packet(s) of "
+                 "ea-bot refused since the rules loaded)")
 
 
 def check_services():

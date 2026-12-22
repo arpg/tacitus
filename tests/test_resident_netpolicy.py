@@ -351,12 +351,15 @@ def test_a_refused_target_is_probed_on_a_port_nobody_holds():
 def test_the_probes_cover_each_class_and_agree_with_the_rules():
     targets = NP.probe_targets(FACTS, SOCKS)
     hosts = [t["host"] for t in targets if t["kind"] == "host"]
-    assert hosts == ["127.0.0.1", "::1", "0.0.0.0", "::", "127.0.0.1", "203.0.113.7",
+    assert hosts == ["127.0.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "127.0.0.1", "203.0.113.7",
                      "fe80::200:ff:fe00:1%eth0", "172.17.0.1", "100.101.102.103",
                      "fd7a:115c:a1e0::1:2"]
     assert not [t for t in targets if t["port"] == 443]
+    # An IPv4-mapped local range and link-scope multicast, which the
+    # kernel sends as IPv4 and the policy refuses (fib type multicast).
     assert [t["host"] for t in targets if t["kind"] == "net"] == \
-        [h for h, _ in NP.REMOTE_PROBES] + [NP.TAILNET_V6_PROBE[0]]
+        [h for h, _ in NP.REMOTE_PROBES] + [h for h, _ in NP.MAPPED_PROBES] + [NP.TAILNET_V6_PROBE[0]] \
+        + [NP.MULTICAST_PROBE[0]]
     allow = [(t["host"], t["proto"], t["port"]) for t in targets if t["kind"] == "allow"]
     assert allow == [("127.0.0.53", "tcp", 53), ("127.0.0.53", "udp", 53), ("127.0.0.1", "tcp", 3052)]
     for t in targets:
