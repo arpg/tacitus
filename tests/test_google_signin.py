@@ -231,7 +231,7 @@ def test_six_pastes_at_once_trade_the_code_once(signin, monkeypatch):
     assert sorted(r["status"] for r in results) == ["error"] * 5 + ["ok"]
     assert all("used already" in r["text"] for r in results if r["status"] == "error")
     # The record keeps the done mark only: no verifier stays behind.
-    assert json.loads((signin["dir"] / f"{out['state']}.used").read_text()) == {}
+    assert set(json.loads((signin["dir"] / f"{out['state']}.used").read_text())) == {"state", "used"}
     assert not (signin["dir"] / f"{out['state']}.json").exists()
 
 
@@ -242,7 +242,44 @@ def test_a_failed_trade_uses_the_link_up_too(signin, monkeypatch):
     _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
     again = G.finish(_redirect(out["state"]))
     assert again["status"] == "error" and "used already" in again["text"]
-    assert json.loads((signin["dir"] / f"{out['state']}.used").read_text()) == {}
+    assert set(json.loads((signin["dir"] / f"{out['state']}.used").read_text())) == {"state", "used"}
+
+
+def test_a_claim_whose_mark_cannot_be_written_leaves_no_verifier(signin, monkeypatch):
+    """The claim replaces the record with a verifier-free mark; when that
+    write fails, the file goes, and the paste goes on with the record it
+    read."""
+    out = G.start("you@gmail.com")
+    real = G._owner_trust.write_owner_file
+
+    def failing(path, data, **kw):
+        if str(path).endswith(".used"):
+            raise OSError("made-up full disk")
+        return real(path, data, **kw)
+    monkeypatch.setattr(G._owner_trust, "write_owner_file", failing)
+    _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
+    assert G.finish(_redirect(out["state"]))["status"] == "ok"
+    assert not (signin["dir"] / f"{out['state']}.used").exists()
+    assert not (signin["dir"] / f"{out['state']}.json").exists()
+
+
+def test_a_claim_cut_off_after_the_rename_keeps_its_verifier_an_hour_at_most(signin, monkeypatch):
+    """A claim that died between the rename and the mark leaves the whole
+    record under the done name; the next prune past USED_TTL_S takes it,
+    and a fresh mark stays until then."""
+    cut = G.start("you@gmail.com")
+    os.rename(signin["dir"] / f"{cut['state']}.json", signin["dir"] / f"{cut['state']}.used")
+    done = G.start("you@gmail.com")
+    _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
+    G.finish(_redirect(done["state"]))
+    G._prune()
+    assert (signin["dir"] / f"{cut['state']}.used").exists()
+    later = time.time() + G.USED_TTL_S + 60
+    monkeypatch.setattr(G.time, "time", lambda: later)
+    G._prune()
+    assert not (signin["dir"] / f"{cut['state']}.used").exists()
+    assert not (signin["dir"] / f"{done['state']}.used").exists()
+    assert G.USED_TTL_S <= 3600 < G.PENDING_TTL_S
 
 
 # ---------------------------------------------------------------------------

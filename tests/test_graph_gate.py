@@ -507,6 +507,50 @@ def test_the_root_marker_is_read_whatever_the_environment_says(tmp_path, monkeyp
     assert not client.installed()
 
 
+def test_a_marker_that_cannot_be_looked_at_reads_as_installed(tmp_path, monkeypatch):
+    """Only a marker that is not there means no gate: one behind a folder
+    this process cannot search, or under a path that is not a folder, reads
+    as installed, so the owner's own sign-in refuses rather than guesses."""
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "enabled").write_text("")
+    shut.chmod(0)
+    try:
+        monkeypatch.setattr(client, "ROOT_MARKER", str(shut / "enabled"))
+        assert client.installed()          # as root the stat succeeds: installed all the same
+    finally:
+        shut.chmod(0o700)
+    afile = tmp_path / "a-file"
+    afile.write_text("")
+    monkeypatch.setattr(client, "ROOT_MARKER", str(afile / "enabled"))
+    assert client.installed()
+    real_stat = os.stat
+
+    def refused(path, *a, **kw):
+        if str(path) == client.ROOT_MARKER:
+            raise PermissionError(13, "made-up refusal")
+        return real_stat(path, *a, **kw)
+    monkeypatch.setattr(client, "ROOT_MARKER", str(tmp_path / "missing" / "enabled"))
+    assert not client.installed()
+    monkeypatch.setattr(client.os, "stat", refused)
+    assert client.installed()
+
+
+def test_the_test_hook_patches_the_module_as_it_loads_and_imports_nothing_itself(tmp_path):
+    """conftest.py points ROOT_MARKER at a missing path as graph_gate_client
+    loads, under either name, without importing it (or `requests`) itself."""
+    import subprocess
+    here = Path(__file__).resolve().parent
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import conftest; "
+            "assert 'graph_gate_client' not in sys.modules, 'imported at collection'; "
+            "sys.path.insert(0, sys.argv[2]); sys.path.insert(0, sys.argv[3]); "
+            "import graph_gate_client as a; from preprocessor import graph_gate_client as b; "
+            "print(a.ROOT_MARKER == b.ROOT_MARKER == os.environ['EA_GRAPH_GATE_MARKER'] != a.MARKER)")
+    r = subprocess.run([sys.executable, "-c", code, str(here), str(here.parent / "preprocessor"),
+                        str(here.parent)], capture_output=True, text=True, timeout=120, cwd=str(tmp_path))
+    assert r.returncode == 0 and r.stdout.strip().splitlines()[-1] == "True", r.stderr[-800:]
+
+
 # -- the owner's passkey -----------------------------------------------------------
 import hashlib  # noqa: E402
 

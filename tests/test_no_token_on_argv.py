@@ -250,21 +250,45 @@ def test_no_owner_code_reads_the_token_to_pass_it_on():
 # A plugin's .env.secrets lives in the resident's space. run-plugin.sh used
 # to read it and put each KEY=VALUE on the `sudo -u ea-bot env ...` lines of
 # the plugin's collector and its Claude run (#848). Now the resident's
-# scripts/env-file-exec.py reads the file and execs the command, and the
-# command lines name the file only. These tests run the two blocks of
-# run-plugin.sh as they are, through bash, with a stub sudo that records
-# each argument list and its environment and runs the command as this
-# user, a stub claude that records its own and takes a snapshot of the
-# process list while the whole chain runs, and a made-up secret.
+# preprocessor/plugin_env.py reads the file and execs the command, and the
+# command lines name the file and the names the owner's lock declares,
+# never a value (#915). These tests run the two blocks of run-plugin.sh as
+# they are, through bash, with a stub sudo that records each argument list
+# and its environment and, as sudo does, waits for the command as its
+# parent (so it stays in the process list), a stub claude that records its
+# own and takes a snapshot of the process list while the whole chain runs,
+# and made-up secrets.
 
 PLUGIN_SECRET_NAME = "PLUGIN_PROBE_KEY_X9"
 PLUGIN_SECRET = "plugin-made-up-" + "V4lue-" * 5
 PLUGIN_QUOTED = "plugin-quoted-" + "Qv-" * 6
+UNDECLARED_NAME = "UNDECLARED_PROBE_X9"
+UNDECLARED = "undeclared-made-up-" + "Uv-" * 6
+LEAK = "leak-made-up-" + "Lk-" * 6
 RUN_PLUGIN = ROOT / "run-plugin.sh"
+# Names a plugin's secrets never set: the shell's, the loader's and the C
+# library's, the proxies' and certificates', an interpreter's, the Claude
+# CLI's and Tacitus's own. The values are made up and inert.
+DENIED_LINES = {
+    "LD_PRELOAD": "/made/up/lib.so", "PYTHONPATH": "/made/up", "SHELLOPTS": "xtrace",
+    "BASHOPTS": "extglob", "PS4": "made-up-prompt", "GCONV_PATH": "/made/up/gconv",
+    "GLIBC_TUNABLES": "glibc.made.up=1", "HTTPS_PROXY": "http://127.0.0.1:9",
+    "SSL_CERT_FILE": "/made/up/ca.pem", "REQUESTS_CA_BUNDLE": "/made/up/ca.pem",
+    "NODE_EXTRA_CA_CERTS": "/made/up/ca.pem", "CLAUDE_CONFIG_DIR": "/made/up/claude",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ENABLE_CLAUDEAI_MCP_SERVERS": "true",
+    "EA_GRAPH_LANE": "foreground", "EA_PLUGIN_LEDGER": "read=all,write=own",
+}
+# The manifest the owner accepted, as the lock holds it. It declares two
+# names a plugin's secrets never set; the runner passes neither.
+LOCKED_V2 = {"manifest_version": 2, "name": "demo",
+             "capabilities": {"secrets": [PLUGIN_SECRET_NAME, "PLUGIN_QUOTED_X9",
+                                          "HTTPS_PROXY", "EA_GRAPH_LANE"]}}
 
 PLUGIN_SUDO = """#!/bin/sh
 # Records the call (each argument ended by a NUL, the call by a record
-# separator) and its environment, then runs the command as this user.
+# separator), its environment and its folder, then runs the command as
+# this user and waits for it, as sudo does: the call stays in the process
+# list for the command's length.
 for a in "$@"; do printf '%s\\000' "$a"; done >> "$SUDO_ARGV"
 printf '\\036' >> "$SUDO_ARGV"
 env >> "$SUDO_ENV"
@@ -278,7 +302,8 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-exec "$@"
+"$@"
+exit $?
 """
 
 PLUGIN_CLAUDE = """#!/bin/sh
@@ -295,14 +320,14 @@ fi
 echo '{{"type": "result", "result": ":sparkles: the digest", "total_cost_usd": 0}}'
 """
 
-PLUGIN_COLLECT = """import json, os, subprocess
+PLUGIN_COLLECT = """import json, os, subprocess, sys
 try:
     snap = subprocess.run(["ps", "-A", "-ww", "-o", "command="], capture_output=True,
                           text=True, timeout=30).stdout
 except (OSError, subprocess.SubprocessError):
     snap = "no-ps"
 open({ps!r}, "w").write(snap or "no-ps")
-open({env!r}, "w").write(json.dumps(dict(os.environ)))
+open({env!r}, "w").write(json.dumps(dict(os.environ, STDIN_READ=sys.stdin.read())))
 print(json.dumps({{"should_post": True}}))
 """
 
@@ -310,8 +335,8 @@ print(json.dumps({{"should_post": True}}))
 def _plugin_owner_python(real: str) -> str:
     """The owner's python3 for the model block: the work record is off, the
     cost logger records its environment and passes the post on, and any
-    other call (scripts/run-bounded.py where no `timeout` exists) runs the
-    real interpreter."""
+    other call (plugin_env.py mode, scripts/run-bounded.py where no
+    `timeout` exists) runs the real interpreter."""
     return ("#!/bin/sh\n"
             'case "$*" in\n'
             "  *item_work*) exit 1 ;;\n"
@@ -336,10 +361,13 @@ def _plugin_model_block() -> str:
     return m.group(0)
 
 
-def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
-    """run-plugin.sh's collect step and its model run, through bash, with a
-    made-up secret in the plugin's .env.secrets. Returns what each part
-    recorded."""
+def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT, manifest: dict | None = None,
+                  locked: str = "1", leak: bool = False) -> dict:
+    """run-plugin.sh's collect step and its model run, through bash, with
+    made-up secrets in the plugin's .env.secrets and `manifest` as the one
+    the run acts on. `leak` puts a made-up value on the collector's sudo
+    line, as the runner did before, to show the snapshot would see it.
+    Returns what each part recorded."""
     import shlex
     import host_tools
     out = tmp_path / "out"
@@ -356,7 +384,8 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
     (plugin / ".env.secrets").write_text(
         f"{PLUGIN_SECRET_NAME}={PLUGIN_SECRET}\n"
         f'export PLUGIN_QUOTED_X9="{PLUGIN_QUOTED}"\n'
-        "LD_PRELOAD=/made/up/lib.so\nPYTHONPATH=/made/up\nENABLE_CLAUDEAI_MCP_SERVERS=true\n")
+        f"{UNDECLARED_NAME}={UNDECLARED}\n"
+        + "".join(f"{k}={v}\n" for k, v in DENIED_LINES.items()))
     tools = tmp_path / "tools"
     tools.mkdir()
     for name, body in (("sudo", PLUGIN_SUDO), ("python3-owner", _plugin_owner_python(sys.executable))):
@@ -373,6 +402,7 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
         f"EA_BOT_COLLECT_OUT={q(str(plugin / 'state' / 'last-collect.json'))}\n"
         f"EA_BOT_PYTHON3={q(sys.executable)}\nPLUGIN_NAME=demo\nCHANNEL_KEY=demo\n"
         "PLUGIN_RUN_ID=cron-plugin-demo-20261120-090000\nLEDGER_SCOPE=read=own,write=none\n"
+        f"LOCKED={locked}\nMANIFEST_JSON={q(json.dumps(manifest if manifest is not None else LOCKED_V2))}\n"
         f"LOG_FILE={q(str(log_file))}\nLOG_DIR={q(str(tmp_path))}\nCOLLECT_EXTRA_ARGS=()\n"
         'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
         + next(ln for ln in RUN_PLUGIN.read_text().splitlines() if ln.startswith("sudo() {")) + "\n")
@@ -380,8 +410,13 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
         'PROMPT="Begin now."\nTIMEOUT=60\nMODEL=sonnet\nALLOWED_TOOLS=Read\n'
         "DISALLOWED_TOOLS=WebFetch\nCLAUDE_FLAGS=()\nMCP_ENV=(ENABLE_CLAUDEAI_MCP_SERVERS=false)\n"
         "MCP_FLAGS=(--strict-mcp-config)\n")
-    script = (prelude + _plugin_block('log "Running collect.py..."', "COLLECT_SIZE=")
-              + model_prelude + _plugin_model_block() + 'printf "OUT<%s>" "$CLAUDE_OUTPUT"\n')
+    collect = _plugin_block('log "Running collect.py..."', "COLLECT_SIZE=")
+    if leak:
+        collect = collect.replace('    "${ENV_FILE_EXEC[@]}" \\\n',
+                                  f'    PROBE_LEAK={LEAK} \\\n    "${{ENV_FILE_EXEC[@]}}" \\\n', 1)
+        assert LEAK in collect
+    script = (prelude + collect + model_prelude + _plugin_model_block()
+              + 'printf "OUT<%s>" "$CLAUDE_OUTPUT"\n')
     env = {"PATH": host_tools.stub_path(tools), "HOME": str(tmp_path),
            "SUDO_ARGV": str(out / "sudo-argv"), "SUDO_ENV": str(out / "sudo-env"),
            "SUDO_CWD": str(out / "sudo-cwd"), "OWNER_LOGGER_ENV": str(out / "logger-env")}
@@ -404,48 +439,64 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
 def _plugin_runs(calls: list[list[str]]) -> list[list[str]]:
     """The two sudo calls that start the plugin's own commands (the rest
     are owner-io.sh's reads and writes as the resident)."""
-    return [c for c in calls if any(a.endswith("env-file-exec.py") or a == "-c" for a in c)
-            and any(a == "env" for a in c)]
+    return [c for c in calls if "run" in c and any(a == "env" for a in c)
+            and any(a.endswith("plugin_env.py") or a == "-" for a in c)]
 
 
-def test_a_plugins_secrets_reach_its_commands_and_no_argument_list(tmp_path):
+def _no_denied_name_from_the_file(env: dict, runner: dict) -> None:
+    for name, value in DENIED_LINES.items():
+        assert env.get(name) != value, f"{name} came from the plugin's secrets"
+        if name in runner:
+            assert env.get(name) == runner[name], f"{name}: the runner's value did not hold"
+
+
+def test_a_plugins_declared_secrets_reach_its_commands_and_no_argument_list(tmp_path):
     got = _run_a_plugin(tmp_path)
-    # The plugin contract holds: the collector and the model run see the
-    # file's variables; the refused ones never reach them; the runner's own
-    # settings win over the file's.
-    assert got["collect_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
-    assert got["collect_env"]["PLUGIN_QUOTED_X9"] == PLUGIN_QUOTED
-    assert "LD_PRELOAD" not in got["collect_env"]
-    assert got["collect_env"]["PYTHONPATH"] == f"{ROOT}/preprocessor:{ROOT}"
-    assert got["collect_env"]["EA_PLUGIN_NAME"] == "demo"
-    assert got["claude_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
-    assert got["claude_env"]["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
-    assert "LD_PRELOAD" not in got["claude_env"] and "PYTHONPATH" not in got["claude_env"]
-    assert "LD_PRELOAD, PYTHONPATH" in got["log"] and PLUGIN_SECRET not in got["log"]
-    # The two plugin commands went through the helper, with the file's path.
+    # The names the owner's lock declares reach the collector and the model
+    # run; a name it does not declare, and every name on the deny list, do
+    # not, and the runner's own settings hold.
+    for env in (got["collect_env"], got["claude_env"]):
+        assert env[PLUGIN_SECRET_NAME] == PLUGIN_SECRET and env["PLUGIN_QUOTED_X9"] == PLUGIN_QUOTED
+        assert UNDECLARED_NAME not in env
+    _no_denied_name_from_the_file(got["collect_env"], {
+        "EA_GRAPH_LANE": "background", "EA_PLUGIN_LEDGER": "read=own,write=none",
+        "PYTHONPATH": f"{ROOT}/preprocessor:{ROOT}"})
+    _no_denied_name_from_the_file(got["claude_env"], {
+        "EA_GRAPH_LANE": "background", "EA_PLUGIN_LEDGER": "read=own,write=none",
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false"})
+    assert got["collect_env"]["EA_PLUGIN_NAME"] == "demo" and got["collect_env"]["STDIN_READ"] == ""
+    # The run log names each skipped name, never a value.
+    assert UNDECLARED_NAME in got["log"] and "does not declare" in got["log"]
+    assert "SHELLOPTS" in got["log"] and "CLAUDE_CONFIG_DIR" in got["log"]
+    for value in (PLUGIN_SECRET, PLUGIN_QUOTED, UNDECLARED, *DENIED_LINES.values()):
+        assert value not in got["log"]
+    # The two plugin commands went through the helper with the file's path
+    # and the declared names, the denied ones left out.
     runs = _plugin_runs(got["calls"])
     assert len(runs) == 2, got["calls"]
     for cmd in runs:
         assert str(tmp_path / "bot-home" / ".ea" / "plugins" / "demo" / ".env.secrets") in cmd
+        assert cmd[cmd.index("--names") + 1] == f"{PLUGIN_SECRET_NAME},PLUGIN_QUOTED_X9"
+        assert "-I" in cmd and "-S" in cmd
     # Every hop starts from /, which the assistant's account can read (on a
     # Mac a Python started in the owner's directory stops at its first
     # import), never from the directory the runner was started in.
     assert got["sudo_cwd"] and set(got["sudo_cwd"]) == {"/"}, got["sudo_cwd"]
-    # No argument list holds a value or a name: not sudo's, not claude's.
+    # No argument list holds a value, or a name the plugin did not declare.
     for cmd in got["calls"] + [got["claude_argv"].splitlines()]:
         for a in cmd:
-            for bad in (PLUGIN_SECRET, PLUGIN_QUOTED, PLUGIN_SECRET_NAME, "PLUGIN_QUOTED_X9"):
+            for bad in (PLUGIN_SECRET, PLUGIN_QUOTED, UNDECLARED, UNDECLARED_NAME):
                 assert bad not in a, "a plugin's secret on a command line"
     # No owner process holds a value: not sudo's environment, not the cost
     # logger's (an owner process reads nothing of the file).
     for owner_env in (got["sudo_env"], got["logger_env"]):
-        assert PLUGIN_SECRET not in owner_env and PLUGIN_SECRET_NAME not in owner_env
+        assert PLUGIN_SECRET not in owner_env and UNDECLARED not in owner_env
 
 
 def test_the_process_list_never_shows_a_plugins_secret(tmp_path):
     """The live check, on Linux and on a Mac: while the collector runs and
     while the model runs, every process's arguments (what any local
-    account reads) hold neither the value nor its name."""
+    account reads) hold no value."""
     got = _run_a_plugin(tmp_path)
     running = {"collect": str(tmp_path / "bot-home" / ".ea" / "plugins" / "demo" / "collect.py"),
                "model": str(tmp_path / "bot-home" / ".local" / "bin" / "claude")}
@@ -455,29 +506,80 @@ def test_the_process_list_never_shows_a_plugins_secret(tmp_path):
             continue
         seen += 1
         assert running[when] in snap, f"{when}: the snapshot missed the run"
-        for bad in (PLUGIN_SECRET, PLUGIN_QUOTED, PLUGIN_SECRET_NAME):
+        assert "--names" in snap, f"{when}: the snapshot missed the sudo line"
+        for bad in (PLUGIN_SECRET, PLUGIN_QUOTED, UNDECLARED, UNDECLARED_NAME):
             assert bad not in snap, f"{when}: a plugin's secret in the process list"
     if not seen:
         pytest.skip("no ps on this host")
 
 
-def test_a_resident_tree_without_the_helper_runs_its_text_from_the_owners_tree(tmp_path):
+def test_the_collectors_snapshot_would_see_a_value_on_its_sudo_line(tmp_path):
+    """The check itself: with a value put on the collector's sudo line, as
+    the runner did before, the snapshot taken while the collector runs
+    holds it, since sudo (and the stub) waits for the command as its
+    parent."""
+    got = _run_a_plugin(tmp_path, leak=True)
+    if got["ps"]["collect"].strip() == "no-ps":
+        pytest.skip("no ps on this host")
+    assert LEAK in got["ps"]["collect"]
+
+
+def test_an_unadopted_v1_plugin_loads_what_passes_the_deny_list_and_says_so(tmp_path):
+    """A v1 plugin the owner never adopted has no owner-held declaration;
+    its own plugin.json is the resident's. It loads every name that passes
+    the checks, as before, never a denied one, and the log names them."""
+    got = _run_a_plugin(tmp_path, locked="0", manifest={"name": "demo", "enabled": True,
+                                                         "secrets": [PLUGIN_SECRET_NAME]})
+    for env in (got["collect_env"], got["claude_env"]):
+        assert env[PLUGIN_SECRET_NAME] == PLUGIN_SECRET and env[UNDECLARED_NAME] == UNDECLARED
+    _no_denied_name_from_the_file(got["collect_env"], {"EA_GRAPH_LANE": "background"})
+    _no_denied_name_from_the_file(got["claude_env"], {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"})
+    assert "loaded with no declaration" in got["log"] and UNDECLARED_NAME in got["log"]
+    for cmd in _plugin_runs(got["calls"]):
+        assert "--undeclared" in cmd and "--names" not in cmd
+
+
+def test_an_adopted_v1_plugin_that_declares_its_secrets_loads_only_those(tmp_path):
+    got = _run_a_plugin(tmp_path, manifest={"manifest_version": 1, "name": "demo",
+                                            "capabilities": {"secrets": [PLUGIN_SECRET_NAME]}})
+    for env in (got["collect_env"], got["claude_env"]):
+        assert env[PLUGIN_SECRET_NAME] == PLUGIN_SECRET
+        assert "PLUGIN_QUOTED_X9" not in env and UNDECLARED_NAME not in env
+
+
+def test_a_v2_plugin_that_declares_none_loads_none(tmp_path):
+    got = _run_a_plugin(tmp_path, manifest={"manifest_version": 2, "name": "demo",
+                                            "capabilities": {"secrets": []}})
+    for env in (got["collect_env"], got["claude_env"]):
+        assert PLUGIN_SECRET_NAME not in env and UNDECLARED_NAME not in env
+    for cmd in _plugin_runs(got["calls"]):
+        assert cmd[cmd.index("--names") + 1] == ""
+
+
+def test_a_resident_tree_without_the_helper_gets_its_text_on_stdin(tmp_path):
     """Where the resident's copy of the code lacks the helper (a tree the
     deploy has not reached yet), its program text from run-plugin.sh's own
-    tree goes on the command line: code, never a secret."""
+    tree goes on its standard input, so the sudo line (which sudo logs)
+    stays short; the command then reads nothing from it."""
     got = _run_a_plugin(tmp_path, resident_tree=tmp_path / "old-tree")
     assert got["collect_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
     assert got["claude_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
-    for cmd in _plugin_runs(got["calls"]):
-        assert cmd[cmd.index("-c") + 1] == (ROOT / "scripts" / "env-file-exec.py").read_text().rstrip("\n")
+    assert got["collect_env"]["STDIN_READ"] == ""
+    runs = _plugin_runs(got["calls"])
+    assert len(runs) == 2
+    for cmd in runs:
+        assert cmd[cmd.index("-S") + 1] == "-"
+        assert not [a for a in cmd if "def main(" in a or "DENIED = re.compile" in a], \
+            "program text on the sudo line"
     for cmd in got["calls"]:
-        assert not [a for a in cmd if PLUGIN_SECRET in a or PLUGIN_SECRET_NAME in a]
+        assert not [a for a in cmd if PLUGIN_SECRET in a or UNDECLARED_NAME in a]
 
 
 def test_the_runner_never_reads_the_plugins_secrets_itself():
     src = "\n".join(ln for ln in RUN_PLUGIN.read_text().splitlines() if not ln.lstrip().startswith("#"))
     assert ".env.secrets" in src and '"$OWNER_IO" kv' not in src and "PLUGIN_SECRETS_ENV" not in src
-    assert src.count('"${ENV_FILE_EXEC[@]}"') == 2
+    assert src.count('"${ENV_FILE_EXEC[@]}"') == 2 and src.count('< "$ENV_FILE_STDIN"') == 2
+    assert " -c " not in src[src.index("ENV_FILE_EXEC=("):src.index("ENV_FILE_STDIN=", src.index("ENV_FILE_EXEC=("))]
 
 
 if __name__ == "__main__":

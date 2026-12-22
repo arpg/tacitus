@@ -402,9 +402,38 @@ facts`.
 values stay in the plugin's `.env.secrets` (agent zone) or the owner's
 private `secrets.env`. A scheduled run gives the agent zone's file to the
 plugin's collector and its Claude run as environment variables, set by
-`scripts/env-file-exec.py` as the resident; no value or name goes on a
-command line, and the variables `owner-io.sh env` would never take (the
-loader's, the interpreter's, `PATH`, `HOME`, `EA_*`) are refused.
+`preprocessor/plugin_env.py` as the resident; the sudo command line
+carries the file's path and the declared names, never a value.
+
+Only declared names are loaded. The resident can write both the plugin's
+`.env.secrets` and its `plugin.json`, so the list comes from the manifest
+the owner accepted, in the owner's lock: a name the file sets that the
+lock does not declare is skipped, and the run log names it (never its
+value). A v1 manifest may declare its names too, as a top-level
+`"secrets": [...]`, and loads only those once adopted. A v1 plugin that
+declares none (unadopted, or adopted before it could declare) loads every
+name that passes the checks below, as before, and each run's log lists
+them as undeclared. Whatever the manifest says, a name must be capital
+letters, digits and `_`, and is never one that steers the loader or the C
+library (`LD_*`, `DYLD_*`, `GCONV_PATH`, `GLIBC_TUNABLES`), a shell
+(`BASH*`, `SHELLOPTS`, `PS1` to `PS4`, `PROMPT_COMMAND`, `ENV`, `IFS`,
+`PATH`, `HOME`), the proxies or certificates (`*_PROXY`, `SSL_*`,
+`*_CA_BUNDLE`, `*_CA_CERTS`), an interpreter or package manager
+(`PYTHON*`, `PIP_*`, `NODE_*`, `NPM_*`, `PERL*`, `RUBY*`), the Claude CLI
+(`CLAUDE*`, `ANTHROPIC_*`, `MCP_*`, `DISABLE_*`), git or sudo, and never
+an `EA_*` name: the runner sets the ones a plugin reads itself (`EA_DIR`,
+`EA_RUN_ID`, `EA_PLUGIN_*`, `EA_GRAPH_LANE`). A plugin that calls the
+Anthropic API itself names its key otherwise. A manifest that declares
+such a name is refused (`preprocessor/plugin_env.py` holds the list). A
+file larger than 1 MiB is refused, and the command does not run.
+
+Before this release, each value went on the `sudo` command line that
+starts the plugin's commands, and sudo writes its command lines to the
+system's log (the auth log or the journal), which members of an
+administrator group can read. If a plugin of yours with secrets ran on a
+schedule then, make new values at each service it signs in to and save
+them in its `.env.secrets`. `ea-doctor.py` names each such plugin until
+its file is newer than its last run of that kind.
 
 **owner_hooks** (owner zone only):
 

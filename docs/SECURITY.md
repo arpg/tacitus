@@ -1704,13 +1704,21 @@ rules, and where each is enforced:
   writable by no one else.
 - **A plugin's secrets never pass through an owner process.**
   `run-plugin.sh` starts a plugin's collector and its Claude run behind
-  `scripts/env-file-exec.py`, run as the resident: the helper reads the
-  plugin's `.env.secrets` as data (the loader, interpreter and identity
-  variables refused), sets the rest in its own environment and runs the
-  command. The sudo command lines name the file only, never a value or a
-  name: an argument list shows to every local account for the run's
-  length, and a Mac has no `hidepid`. `tests/test_no_token_on_argv.py`
-  runs both commands and reads the process list while they run.
+  `preprocessor/plugin_env.py`, run as the resident on the system's
+  python3 with `-I -S` (not on the resident's own venv, whose files it can
+  change): the helper reads the plugin's `.env.secrets` as data, sets the
+  names the plugin may set in its own environment and runs the command.
+  Which names: the resident can write the file and the plugin's
+  `plugin.json`, so the owner's lock decides, by the secret names of the
+  manifest the owner accepted (docs/plugins.md, "secrets"); and no name
+  on the helper's deny list (the loader's, a shell's, the proxies' and
+  certificates', an interpreter's, the Claude CLI's, every `EA_*`) is set
+  whatever the manifest says. The sudo command lines carry the file's path
+  and the declared names, never a value: an argument list shows to every
+  local account for the run's length, and a Mac has no `hidepid`.
+  `tests/test_no_token_on_argv.py` runs both commands and reads the
+  process list while they run, with a stub sudo that stays the command's
+  parent as sudo does.
 - **Units load owner-private env files only.** After
   `deploy/harden-permissions.sh`, both services' `EnvironmentFile`s are
   in `~/.ea-private`; the script refuses to finish if a unit still loads a
