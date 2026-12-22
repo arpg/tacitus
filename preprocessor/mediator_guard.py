@@ -57,11 +57,20 @@ FIX = "sudo bash deploy/harden-permissions.sh"
 SHOWN = 4
 
 
+def _list(key: str, text: str | None) -> list[str]:
+    text = SANDBOX_SH.read_text() if text is None else text
+    m = re.search(rf'^{key}="([^"]*)"', text, re.M)
+    return m.group(1).split() if m else []
+
+
 def guarded_names(text: str | None = None) -> list[str]:
     """The PRIVATE_READONLY names of deploy/mediator-sandbox.sh."""
-    text = SANDBOX_SH.read_text() if text is None else text
-    m = re.search(r'^PRIVATE_READONLY="([^"]*)"', text, re.M)
-    return m.group(1).split() if m else []
+    return _list("PRIVATE_READONLY", text)
+
+
+def hidden_names(text: str | None = None) -> list[str]:
+    """The HIDDEN names (credential stores under the home) of the same file."""
+    return _list("HIDDEN", text)
 
 
 def unit_prop(prop: str, unit: str = UNIT) -> str:
@@ -106,21 +115,26 @@ def _writable_in(proc: Path, pid: int, path: Path) -> bool:
 
 
 def inspect(home: Path, pid: int, *, proc: Path = Path("/proc"), names: list[str] | None = None,
-            read_only: str | None = None) -> dict:
+            read_only: str | None = None, hidden: list[str] | None = None) -> dict:
     """What the running mediator's guard is: its label, whether its mounts
-    can be seen from here, each existing guarded name it may write, and
-    which of those the unit lists as read-only (`read_only`: the unit's
-    ReadOnlyPaths= value, read from systemd when None)."""
+    can be seen from here, each existing guarded name it may write, which
+    of those the unit lists as read-only (`read_only`: the unit's
+    ReadOnlyPaths= value, read from systemd when None), and each existing
+    credential store it may read (`hidden`: the HIDDEN names; a file's
+    hiding mount goes with a rewrite as a read-only one does)."""
     names = guarded_names() if names is None else names
+    hidden = hidden_names() if hidden is None else hidden
     priv = home / ".ea-private"
     seen = _writable_in(proc, pid, priv)
     sandboxed = not _writable_in(proc, pid, home)
     present = [n for n in names if os.path.lexists(priv / n)]
     writable = [n for n in present if _writable_in(proc, pid, priv / n)] if seen else []
     listed = declared(priv, unit_prop("ReadOnlyPaths") if read_only is None else read_only)
+    readable = [n for n in hidden if os.path.lexists(home / n)
+                and os.access(f"{proc}/{pid}/root{home / n}", os.R_OK)] if seen else []
     return {"pid": pid, "label": label(pid, proc), "seen": seen, "sandboxed": sandboxed,
             "present": len(present), "writable": writable,
-            "unlisted": [n for n in writable if n not in listed]}
+            "unlisted": [n for n in writable if n not in listed], "readable": readable}
 
 
 def profile_matches(home: Path, path: Path = PROFILE_FILE) -> bool | None:
@@ -161,6 +175,8 @@ def verdict(r: dict, matches: bool | None = None) -> tuple[str, str, str]:
     if not r["seen"]:
         return ("WARN", "could not see the mediator's mounts from here (run this as the owner it runs as)",
                 "")
+    readable = r.get("readable") or []
+    exposed = (f" Credential stores it can read: {_names(readable)}." if readable else "")
     if lapsed:
         unlisted = [n for n in lapsed if n in r.get("unlisted", [])]
         lost = [n for n in lapsed if n not in unlisted]
@@ -173,11 +189,11 @@ def verdict(r: dict, matches: bool | None = None) -> tuple[str, str, str]:
                          f"file since the mediator started, or made it after): {_names(lost)}")
         detail = (f"{len(lapsed)} of {r['present']} owner files are writable to the mediator: "
                   + "; ".join(parts) + ". The AppArmor profile, which keeps them read-only by path, "
-                  "is not in use")
+                  "is not in use." + exposed)
         return "WARN", detail, FIX
     return ("WARN", f"the owner files are read-only to the mediator by mount alone ({r['present']} names); "
                     "an owner process's next rewrite of one lifts its mount until the mediator restarts, "
-                    "and the AppArmor profile that would hold them by path is not in use", FIX)
+                    "and the AppArmor profile that would hold them by path is not in use." + exposed, FIX)
 
 
 def check(home: Path | None = None, pid: int | None = None, *, proc: Path = Path("/proc")) -> tuple[str, str, str] | None:

@@ -122,6 +122,27 @@ def test_the_controls_catch_a_blind_reading_and_a_unit_with_no_sandbox(tmp_path)
     assert status == "WARN"
 
 
+@root_only
+def test_a_credential_store_the_mediator_can_read_is_named(tmp_path):
+    """A hiding mount of a file goes with a rewrite as a read-only one does
+    (the Claude CLI rewrites its own settings file often)."""
+    home, proc = _world(tmp_path)
+    seen = proc / str(PID) / "root" / str(home).lstrip("/")
+    os.chmod(seen, 0o755)
+    for n in (".netrc", ".claude.json"):
+        (home / n).write_text("made-up\n")
+        (seen / n).write_text("made-up\n")
+    os.chmod(seen / ".netrc", 0o000)                 # still hidden
+    os.chmod(seen, 0o555)
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), hidden=[".netrc", ".claude.json"])
+    assert r["readable"] == [".claude.json"]
+    status, detail, _ = mg.verdict(r)
+    assert status == "WARN" and "Credential stores it can read: .claude.json." in detail
+    r["label"] = "ea-mail-mediator (enforce)"
+    assert mg.verdict(r, matches=True)[0] == "PASS"   # the profile hides them by path
+    assert ".claude.json" in mg.hidden_names() and ".ssh" in mg.hidden_names()
+
+
 def test_the_units_list_is_read_by_name_under_the_private_directory():
     priv = Path("/home/owner-made-up/.ea-private")
     value = f"-{priv}/bot.env -{priv}/plugins-staging {priv}x/chat.json /etc/x"
