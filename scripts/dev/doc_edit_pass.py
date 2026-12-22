@@ -752,9 +752,20 @@ def check_input(path: Path, root: Path = ROOT) -> str:
         raise SystemExit(f"doc_edit_pass: {rel} is not a Markdown file")
     if rel in REFUSED_FILES or rel.startswith(REFUSED_DIRS):
         raise SystemExit(f"doc_edit_pass: {rel} is left out of the pass")
-    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", rel],
-                             capture_output=True, text=True)
-    if tracked.returncode != 0:
+    # Only a file git tracks is sent. A tree that is no git checkout (the
+    # Docker image, a tarball install) or a host without git sends nothing.
+    def git(*args: str) -> subprocess.CompletedProcess | None:
+        try:
+            return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                                  timeout=60, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+    inside = git("rev-parse", "--is-inside-work-tree")
+    if inside is None or inside.returncode != 0 or inside.stdout.strip() != "true":
+        raise SystemExit(f"doc_edit_pass: {root} is not a git checkout, or git is missing; "
+                         "the pass sends only docs git tracks, so it sends nothing here")
+    tracked = git("ls-files", "--error-unmatch", "--", rel)
+    if tracked is None or tracked.returncode != 0:
         raise SystemExit(f"doc_edit_pass: {rel} is not tracked by git; only tracked docs are sent")
     return rel
 
@@ -848,10 +859,10 @@ def cmd_split(args) -> int:
 
 
 def cmd_run(args) -> int:
-    rels = [check_input(Path(f)) for f in args.files]
     out = Path(args.out).resolve()
     if str(out).startswith(str(ROOT.resolve()) + os.sep):
         raise SystemExit("doc_edit_pass: --out must be outside the checkout")
+    rels = [check_input(Path(f)) for f in args.files]
     model = None if args.cache_only else LocalModel()
     budget = [args.max_calls] if args.max_calls else None
     code = 0

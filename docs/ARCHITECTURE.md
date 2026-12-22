@@ -4692,7 +4692,11 @@ quiet and how long at its recent rate; the answered-elsewhere signal
 (`llm:reconcile-elsewhere`) is watched: `show` prints its progress, and
 its move to closing without a card, or back, is told in the EA channel,
 not only in debug mode. `ledger.py unasked` lists every close made
-without a card, with whether it still stands. The owner's word and
+without a card, with whether it still stands. The web app shows both on
+Settings, Closed without asking (`preprocessor/closed_unasked_page.py`,
+`/api/settings/closed`, docs/webchat.md): that list with Not done on each
+close that stands, and each signal's hand, set in the bot's process from
+the owner's own web chat only. The owner's word and
 clicks, a duplicate, a standing rule and a send that names the row stay
 decisive and out of the loop. The state steers owner processes, so it is
 the owner's: `~/.ea-private/closure-policy.json`, read and written only by

@@ -20,9 +20,12 @@ No test reaches a server or the owner's files: the model and the
 remote_llm module are fakes.
 """
 import json
+import shutil
+import subprocess
 import sys
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -424,31 +427,62 @@ def test_slots_are_existing_lock_files_opened_read_only(tmp_path):
 
 # ── 5. inputs ──────────────────────────────────────────────────────────
 
-def _tracked_here() -> bool:
-    """Whether this tree is a checkout that tracks its docs. The Docker
-    image holds a copy with no repository, where the check for a tracked
-    file has nothing to ask."""
-    import subprocess
-    try:
-        return subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "CONTRIBUTING.md"],
-                              capture_output=True).returncode == 0
-    except OSError:
-        return False
+def _repo(tmp_path):
+    """A scratch git checkout with one tracked doc and one untracked doc,
+    or None where this host has no git (the Docker image)."""
+    if not shutil.which("git"):
+        return None
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "tracked.md").write_text("# T\n\nText.\n")
+    (repo / "docs" / "loose.md").write_text("# L\n\nText.\n")
+    (repo / "CLAUDE.md").write_text("core\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "add", "docs/tracked.md", "CLAUDE.md"],
+                   check=True, capture_output=True)
+    return repo
 
 
-needs_checkout = pytest.mark.skipif(not _tracked_here(), reason="this tree is not a git checkout")
-
-
-@needs_checkout
 def test_only_tracked_public_docs_are_sent(tmp_path):
-    assert dep.check_input(ROOT / "CONTRIBUTING.md") == "CONTRIBUTING.md"
-    for bad in (ROOT / "CLAUDE.md", ROOT / ".claude" / "CLAUDE.md", tmp_path / "x.md",
-                ROOT / "scripts" / "dev" / "doc_edit_pass.py"):
-        with pytest.raises(SystemExit):
+    repo = _repo(tmp_path)
+    if repo is None:
+        print("  (no git on this host: the scratch checkout is not made; the next test covers it)")
+        return
+    assert dep.check_input(repo / "docs" / "tracked.md", root=repo) == "docs/tracked.md"
+    for bad, why in ((repo / "docs" / "loose.md", "not tracked by git"),
+                     (repo / "CLAUDE.md", "left out of the pass"),
+                     (tmp_path / "x.md", "not in this checkout")):
+        with pytest.raises(SystemExit, match=why):
+            dep.check_input(bad, root=repo)
+
+
+def test_the_operating_file_the_guide_and_code_are_refused_anywhere(tmp_path):
+    for bad, why in ((ROOT / "CLAUDE.md", "left out of the pass"),
+                     (ROOT / ".claude" / "CLAUDE.md", "left out of the pass"),
+                     (ROOT / "scripts" / "dev" / "doc_edit_pass.py", "not a Markdown file"),
+                     (tmp_path / "x.md", "not in this checkout")):
+        with pytest.raises(SystemExit, match=why):
             dep.check_input(bad)
 
 
-@needs_checkout
+def test_a_tree_that_is_no_git_checkout_sends_nothing(tmp_path):
+    tree = tmp_path / "tree"
+    (tree / "docs").mkdir(parents=True)
+    (tree / "docs" / "a.md").write_text("# A\n\nText.\n")
+    with pytest.raises(SystemExit, match="not a git checkout, or git is missing"):
+        dep.check_input(tree / "docs" / "a.md", root=tree)
+    with patch.object(dep.subprocess, "run", side_effect=FileNotFoundError("git")):
+        with pytest.raises(SystemExit, match="not a git checkout, or git is missing"):
+            dep.check_input(tree / "docs" / "a.md", root=tree)
+
+
+def test_this_checkout_sends_its_own_tracked_doc():
+    if not (ROOT / ".git").exists() or not shutil.which("git"):
+        print("  (no git checkout here, as in the Docker image: nothing to send)")
+        return
+    assert dep.check_input(ROOT / "CONTRIBUTING.md") == "CONTRIBUTING.md"
+
+
 def test_the_output_folder_is_outside_the_checkout():
     with pytest.raises(SystemExit, match="outside the checkout"):
         dep.main(["run", "--out", str(ROOT / "out"), "CONTRIBUTING.md"])
