@@ -2423,25 +2423,13 @@ if __name__ == "__main__":
         # and is NEVER touched.
         try:
             import subprocess as _sp
-            for line in _sp.run(["pgrep", "-af", "claude"],
-                                capture_output=True, text=True
-                                ).stdout.splitlines():
-                pid, _, cmd = line.partition(" ")
-                if ("--session-id" in cmd and "ea-chat-bot" not in cmd
-                        and "--resume" not in cmd):
-                    ppid = ""
-                    try:
-                        with open(f"/proc/{pid}/status") as f:
-                            for ln in f:
-                                if ln.startswith("PPid:"):
-                                    ppid = ln.split()[1]
-                                    break
-                    except OSError:
-                        continue
-                    if ppid == "1":
-                        log.warning(f"reaping orphaned dispatch claude {pid}")
-                        _sp.run(["sudo", "-n", "-u", "ea-bot",
-                                 "kill", pid], capture_output=True)
+            from preprocessor import orphan_reap as _orphan_reap
+            for pid in _orphan_reap.orphaned_dispatch_pids(
+                    _sp.run(_orphan_reap.LIST_COMMAND, capture_output=True,
+                            text=True).stdout):
+                log.warning(f"reaping orphaned dispatch claude {pid}")
+                _sp.run(["sudo", "-n", "-u", "ea-bot", "kill", pid],
+                        capture_output=True)
         except Exception as e:
             log.warning(f"orphan dispatch reap failed: {e}")
         # What the previous instance was working on, or parked while it

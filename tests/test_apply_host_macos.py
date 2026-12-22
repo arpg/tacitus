@@ -80,7 +80,7 @@ def _host(tmp_path, chat=None):
     _sh(code / "deploy" / "macos" / "install-services.sh",
         f'echo "install-services $*" >> {log}\n'
         f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
-        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} python3 {code}/preprocessor/owner_trust.py '
+        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
         f'mkdir -p {live} && touch {live}/.deployed-commit\n'
         f'echo "<string>--sandbox</string>" > {launchd}/org.ea-system.ea-mail-mediator.plist\n'
@@ -418,3 +418,16 @@ def test_an_unsupported_python_names_the_brew_install(tmp_path):
     _sh(old, 'exit 1\n')
     r = subprocess.run(["bash", str(script)], env=env, input="", capture_output=True, text=True)
     assert r.returncode == 1 and "brew install python@3.12" in r.stdout
+
+
+def test_every_host_command_a_mac_check_runs_has_a_stub(tmp_path):
+    """#912: a check that runs a host tool no stub covers reads the Mac the
+    test runs on (its ea-bot account, its crontab, its services)."""
+    from test_apply_host import _commands_a_check_runs
+    _host(tmp_path)
+    stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
+    used = _commands_a_check_runs(
+        MACOS.read_text(), ("mac_done", "mac_home_of", "mac_bot_exists", "mac_bot_home", "mac_as",
+                            "as_bot", "mac_label", "mac_loaded", "mac_tailscale"))
+    assert {"dscl", "sudo", "launchctl", "tailscale", "crontab"} <= used and used <= stubbed, sorted(used - stubbed)
+

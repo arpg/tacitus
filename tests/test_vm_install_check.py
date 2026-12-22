@@ -238,6 +238,18 @@ def test_reset_runs_the_family_list_and_checks_nothing_is_left(tmp_path):
     assert "userdel -r ea-bot" in joined and "dscl" not in joined
 
 
+def test_the_reset_removes_claude_codes_socket_folders_before_the_account_goes():
+    for name, delete in (("macos", "dscl . -delete /Users/ea-bot"), ("linux", "userdel -r ea-bot")):
+        lines = vic.FAMILIES[name]["reset"]
+        sock = next(i for i, c in enumerate(lines) if "/tmp/cc-socks-$u" in c and "id -u ea-bot" in c)
+        assert "rm -rf /tmp/cc-socks;" in lines[sock]
+        assert sock < next(i for i, c in enumerate(lines) if delete in c), name
+
+
+def test_the_presence_check_reports_a_socket_folder_whose_owner_has_no_account():
+    assert "/tmp/cc-socks-*" in vic.PRESENCE and "its owner has no account" in vic.PRESENCE
+
+
 def test_only_made_up_answers_are_sent(tmp_path):
     data = vic.check_answers(vic.DEFAULT_ANSWERS)
     assert data["work-email"].endswith("@example.org")

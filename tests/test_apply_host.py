@@ -306,7 +306,7 @@ def _host(tmp_path, chat=None):
     _sh(code / "deploy" / "harden-permissions.sh",
         f'echo "harden $*" >> {log}\n'
         f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
-        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} python3 {code}/preprocessor/owner_trust.py '
+        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
         f'mkdir -p {live} && touch {live}/.deployed-commit\n')
     _sh(code / "scripts" / "install" / "setup.sh",
@@ -480,3 +480,28 @@ def test_an_old_python_is_said_in_one_line_before_any_step(tmp_path):
     assert "need Python 3.10 or newer" in r.stdout and "./install.sh" in r.stdout
     assert "Traceback" not in r.stdout + r.stderr
     assert not log.exists() or not _logged(log), "a step ran"
+
+
+HOST_TOOLS = ("id", "getent", "dscl", "sudo", "launchctl", "tailscale", "crontab", "runuser",
+              "systemctl", "loginctl", "uname", "pgrep", "whoami", "hostname", "stat")
+
+
+def _commands_a_check_runs(script_text: str, names: tuple) -> set:
+    """The host tools the named shell functions run, read from the script's
+    text with the comment lines left out."""
+    found = set()
+    for name in names:
+        m = re.search(rf"^{name}\(\)\s*\{{.*?^\}}|^{name}\(\)\s*\{{[^\n]*\}}$", script_text, re.M | re.S)
+        assert m, name
+        code = "\n".join(ln for ln in m.group(0).splitlines() if not ln.lstrip().startswith("#"))
+        found |= {t for t in HOST_TOOLS if re.search(rf"(?<![\w./-]){t}(?![\w-])", code)}
+    return found
+
+
+def test_every_host_command_a_step_check_runs_has_a_stub(tmp_path):
+    """#912: a check that runs a host tool no stub covers reads the machine
+    the test runs on (its ea-bot account, its crontab, its services)."""
+    _host(tmp_path)
+    stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
+    used = _commands_a_check_runs(SCRIPT.read_text(), ("unit_done", "bot_home", "as_bot"))
+    assert used and used <= stubbed, sorted(used - stubbed)

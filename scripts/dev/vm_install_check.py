@@ -119,6 +119,7 @@ FAMILIES = {
             "/etc/ea/resident-netpolicy.pf /usr/local/libexec/ea-resident-netpolicy-load.sh; "
             "sudo -n rmdir /etc/ea 2>/dev/null; true",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
+            "u=$(id -u ea-bot 2>/dev/null); [ -n \"$u\" ] && sudo -n rm -rf \"/tmp/cc-socks-$u\"; sudo -n rm -rf /tmp/cc-socks; true",
             "sudo -n dscl . -delete /Users/ea-bot 2>/dev/null; sudo -n dscl . -delete /Groups/ea 2>/dev/null; sudo -n rm -rf /Users/ea-bot; true",
             "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
@@ -155,6 +156,7 @@ FAMILIES = {
             "command -v tailscale >/dev/null && sudo -n tailscale serve --https=8444 off 2>/dev/null; true",
             "sudo -n rm -f /etc/sudoers.d/ea-bot /etc/sudoers.d/ea-chat-bot",
             "sudo -n rm -rf /opt/ea-system /opt/ea-system.releases",
+            "u=$(id -u ea-bot 2>/dev/null); [ -n \"$u\" ] && sudo -n rm -rf \"/tmp/cc-socks-$u\"; sudo -n rm -rf /tmp/cc-socks; true",
             "sudo -n userdel -r ea-bot 2>/dev/null; sudo -n groupdel ea 2>/dev/null; true",
             "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
@@ -470,6 +472,7 @@ for p in ~/.ea ~/.ea-private ~/.ea-mediator-staging /opt/ea-system /Users/ea-bot
 id ea-bot >/dev/null 2>&1 && echo "found: the ea-bot account"
 crontab -l 2>/dev/null | grep -q 'EA System' && echo "found: Tacitus cron lines"
 for f in /Library/LaunchDaemons/org.ea-system.*.plist /etc/systemd/system/ea-chat-bot.service /etc/ssh/sshd_config.d/01-ea-deny-resident.conf /etc/ea/resident-netpolicy.pf; do [ -e "$f" ] && echo "found: $f"; done
+for d in /tmp/cc-socks-*; do [ -e "$d" ] || continue; u=$(ls -nd "$d" | awk "{print \$3}"); [ -n "$u" ] && ! id "$u" >/dev/null 2>&1 && echo "found: $d (its owner has no account)"; done
 grep -qx ea-bot /usr/lib/cron/cron.deny /usr/lib/cron/at.deny 2>/dev/null && echo "found: ea-bot in a cron or at deny file"
 true
 """
