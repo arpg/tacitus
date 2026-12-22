@@ -121,6 +121,32 @@ def test_the_profile_denies_the_macos_services_a_mediator_never_needs():
     assert prof.rstrip().endswith('(allow process-exec (literal "/usr/bin/sudo") (with no-sandbox))')
 
 
+def test_the_profile_keeps_the_owners_session_out_of_reach():
+    """#941 in macOS's terms. A connect to a unix socket is refused except
+    the system's own (the name lookup, the log) and those in the
+    mediator's own places: the owner's key agents and terminal
+    multiplexers sit in /private/tmp, the home and the owner's temporary
+    folder, and hiding a folder did not stop a connect on the test Mac. A
+    look at another process's program path, working directory or open
+    files is refused; the two readings the PDF reader's memory watch
+    takes stay."""
+    prof = _profile(OWNER, BOT, "/private/var/folders/x/T", "/private/var/folders/x/C")
+    deny, allow = "(deny network-outbound (remote unix-socket))\n", "(allow network-outbound\n"
+    assert deny in prof and prof.index(deny) < prof.index(allow)      # a later rule wins
+    grants = prof[prof.index(allow):prof.index("(deny process-info*)")]
+    assert re.findall(r'\(remote unix-socket \(subpath "([^"]+)"\)\)', grants) == [
+        "/private/var/run", BOT, f"{OWNER}/.ea-private", f"{OWNER}/.ea-mediator-staging"]
+    # Not /private/tmp, the home or the owner's temporary folder.
+    for open_place in ('"/private/tmp"', f'"{OWNER}"', "/private/var/folders"):
+        assert open_place not in grants, open_place
+    lines = prof.splitlines()
+    at = lines.index("(deny process-info*)")
+    assert lines[at + 1:at + 4] == ["(allow process-info* (target self))", "(allow process-info-listpids)",
+                                    "(allow process-info-rusage)"]
+    # The network itself stays open, as the Linux unit's.
+    assert "(deny network-outbound)" not in prof and "(deny network*" not in prof
+
+
 def _linux_roots() -> list[str]:
     text = LINUX_SH.read_text()
     line = re.search(r"^ReadWritePaths=(\$2 .*)$", text, re.M).group(1)

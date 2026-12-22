@@ -28,6 +28,7 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1011,6 +1012,15 @@ def _cleanup(req_path: str):
         pass
 
 
+def _stop_on_sigterm() -> None:
+    """Leave at SIGTERM at once, as a process with no handler does. Under
+    PrivatePIDs= (deploy/mediator-sandbox.sh) the mediator is process 1 of
+    a process list of its own, and the kernel hands such a process only
+    the signals it handles: without a handler a stop or a restart of the
+    unit waits out systemd's stop timeout. systemd ends the children."""
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+
+
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] == CONFINED_IO:
         # Invoked as the resident (via sudo, python3 -I) to read/write one
@@ -1029,6 +1039,7 @@ def main():
 
     # setgid + group-writable so ea-bot can enqueue; created with the
     # resident's access, and an existing directory is kept as it is.
+    _stop_on_sigterm()
     resident_io.make_dir(M.QUEUE, mode=0o2770)
     _audit("-", "-", "STARTED")
     while True:

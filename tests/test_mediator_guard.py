@@ -1,12 +1,14 @@
 """preprocessor/mediator_guard.py: is the mail mediator's guard on owner
-files in effect on the running unit (#925)?
+files in effect on the running unit (#925), at which level (#942), and
+are the two ways past its mounts closed (#941)?
 
 The reading itself needs a running unit (tests/test_mediator_guard_live.py
 runs one on a disposable runner). These cases pin the parts that decide a
 verdict on a made-up /proc: the label, access through the mediator's root
 (mode bits stand in for its read-only mounts), the two controls, the
-unit's list, the profile on disk against the code's, and the lines the
-boundary audit and the doctor print. Made-up homes and values only.
+unit's list, the profile on disk against the code's, what the host can
+run, and the lines the boundary audit, the doctor and the status light
+show. Made-up homes and values only.
 """
 from __future__ import annotations
 
@@ -25,6 +27,11 @@ import mediator_guard as mg  # noqa: E402
 
 NAMES = ["bot.env", "chat.json", "plugins.lock.json", "plugins-staging", "webchat.sqlite-wal"]
 PID = 4242
+# A host that can run the profile, with a systemd before PrivatePIDs=; one
+# with it; and one with no AppArmor at all.
+CAN = {"systemd": 255, "no_apparmor": ""}
+NEW = {"systemd": 259, "no_apparmor": ""}
+CANNOT = {"systemd": 257, "no_apparmor": "AppArmor is not enabled on this host"}
 
 root_only = pytest.mark.skipif(os.geteuid() == 0, reason="mode bits do not stop root")
 
@@ -67,7 +74,7 @@ def test_the_names_are_the_sandbox_lists():
 @root_only
 def test_a_guarded_file_whose_mount_is_gone_reads_as_writable(tmp_path):
     home, proc = _world(tmp_path, guarded=("chat.json", "plugins.lock.json", "plugins-staging"))
-    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home))
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CAN)
     assert r["seen"] and r["sandboxed"] and r["label"] == "unconfined"
     assert r["present"] == 4            # webchat.sqlite-wal does not exist
     assert r["writable"] == ["bot.env"] and r["unlisted"] == []
@@ -80,7 +87,7 @@ def test_a_guarded_file_whose_mount_is_gone_reads_as_writable(tmp_path):
 @root_only
 def test_a_unit_written_before_the_list_is_named_as_such(tmp_path):
     home, proc = _world(tmp_path, guarded=())
-    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only="")
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only="", facts=CAN)
     status, detail, _ = mg.verdict(r)
     assert status == "WARN" and r["unlisted"] == r["writable"] and len(r["writable"]) == 4
     assert "does not make read-only" in detail and "mount is gone" not in detail
@@ -89,34 +96,44 @@ def test_a_unit_written_before_the_list_is_named_as_such(tmp_path):
 @root_only
 def test_every_mount_in_place_is_still_a_warning_without_the_profile(tmp_path):
     home, proc = _world(tmp_path)
-    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home))
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CAN)
     assert r["writable"] == []
     status, detail, fix = mg.verdict(r)
-    assert status == "WARN" and "by mount alone" in detail and "next rewrite" in detail and fix
+    assert status == "WARN" and "by mount alone" in detail and "next rewrite" in detail
+    assert "is not in use" in detail and fix == mg.FIX
 
 
 @root_only
 def test_under_the_profile_it_passes_and_names_the_mounts_it_covers(tmp_path):
     home, proc = _world(tmp_path, guarded=("plugins-staging",), label="ea-mail-mediator//&unconfined (enforce)")
-    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home))
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CAN)
     status, detail, fix = mg.verdict(r, matches=True)
     assert status == "PASS" and fix == ""
     assert "enforce mode" in detail and "3 of their read-only mounts went" in detail
+    assert "a look into another process and a connect to the sockets it lists by path" in detail
+    assert "AppArmor 3" not in detail
+    assert "(its form for AppArmor 3)" in mg.verdict(r, matches=True, abi="3.0")[1]
+    assert mg.level(r) == "path"
     status, detail, fix = mg.verdict(r, matches=False)
     assert status == "WARN" and "differs" in detail and fix
+    # The label names a profile, not what it holds: with no file to compare
+    # (or a text that could not be made) the claims are not made.
+    status, detail, fix = mg.verdict(r, matches=None)
+    assert status == "WARN" and "could not be compared" in detail and fix == mg.FIX
+    assert "is refused by its path" not in detail
     # complain mode is not the guard
     home2, proc2 = _world(tmp_path / "c", label="ea-mail-mediator (complain)")
-    assert mg.verdict(mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only=""))[0] == "WARN"
+    assert mg.verdict(mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only="", facts=CAN))[0] == "WARN"
 
 
 @root_only
 def test_the_controls_catch_a_blind_reading_and_a_unit_with_no_sandbox(tmp_path):
     home, proc = _world(tmp_path, sandboxed=False)
-    status, detail, _ = mg.verdict(mg.inspect(home, PID, proc=proc, names=NAMES, read_only=""))
+    status, detail, _ = mg.verdict(mg.inspect(home, PID, proc=proc, names=NAMES, read_only="", facts=CAN))
     assert status == "WARN" and "no sandbox" in detail
     # No entry for the pid (another user's process, or gone): nothing reads
     # as writable, and that is not a pass.
-    r = mg.inspect(home, PID + 1, proc=proc, names=NAMES, read_only="")
+    r = mg.inspect(home, PID + 1, proc=proc, names=NAMES, read_only="", facts=CAN)
     assert not r["seen"] and r["writable"] == []
     status, detail, _ = mg.verdict(r)
     assert status == "WARN"
@@ -134,13 +151,236 @@ def test_a_credential_store_the_mediator_can_read_is_named(tmp_path):
         (seen / n).write_text("made-up\n")
     os.chmod(seen / ".netrc", 0o000)                 # still hidden
     os.chmod(seen, 0o555)
-    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), hidden=[".netrc", ".claude.json"])
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), hidden=[".netrc", ".claude.json"], facts=CAN)
     assert r["readable"] == [".claude.json"]
     status, detail, _ = mg.verdict(r)
     assert status == "WARN" and "Credential stores it can read: .claude.json." in detail
     r["label"] = "ea-mail-mediator (enforce)"
     assert mg.verdict(r, matches=True)[0] == "PASS"   # the profile hides them by path
     assert ".claude.json" in mg.hidden_names() and ".ssh" in mg.hidden_names()
+
+
+@root_only
+def test_the_web_chats_socket_is_read_from_the_mount_table(tmp_path):
+    """webchat-serve.sock is the name root's tailscale serve connects to.
+    access() says nothing of a socket on a read-only mount, so the reading
+    is whether the mediator's mount table has a mount on the name: none
+    after the bot made the socket again, or when the mediator started
+    first."""
+    import socket
+    home, proc = _world(tmp_path)
+    assert "webchat-serve.sock" in mg.guarded_names()
+    names = NAMES + ["webchat-serve.sock"]
+    path = home / ".ea-private" / "webchat-serve.sock"
+    s = socket.socket(socket.AF_UNIX)
+    here = os.getcwd()
+    os.chdir(path.parent)       # a socket's path has room for 107 bytes
+    try:
+        s.bind(path.name)
+    finally:
+        os.chdir(here)
+    try:
+        table = proc / str(PID) / "mountinfo"
+        line = "{n} 500 8:2 {src} {at} ro,relatime shared:1 - ext4 /dev/made-up rw\n"
+        table.write_text(line.format(n=601, src="/x", at=home / ".ea-private" / "chat.json")
+                         + line.format(n=602, src="/y", at=path))
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home, names), facts=CAN)
+        assert r["present"] == 5 and r["writable"] == [], r
+        # the bot made the socket again: the mount went with the old one
+        table.write_text(line.format(n=601, src="/x", at=home / ".ea-private" / "chat.json"))
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home, names), facts=CAN)
+        assert r["writable"] == ["webchat-serve.sock"] and r["unlisted"] == [], r
+        status, detail, fix = mg.verdict(r)
+        assert status == "WARN" and "1 whose read-only mount is gone" in detail and "webchat-serve.sock" in detail
+        # a unit written before the name was listed
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home), facts=CAN)
+        assert r["unlisted"] == ["webchat-serve.sock"]
+        # no table to read: not taken as guarded
+        table.unlink()
+        r = mg.inspect(home, PID, proc=proc, names=names, read_only=_listed(home, names), facts=CAN)
+        assert r["writable"] == ["webchat-serve.sock"]
+        # under the profile the name is held by its path
+        r["label"] = "ea-mail-mediator (enforce)"
+        status, detail, _ = mg.verdict(r, matches=True)
+        assert status == "PASS" and "the profile covers them" in detail
+    finally:
+        s.close()
+    assert mg.mount_points(PID + 1, proc) is None
+    (proc / str(PID) / "mountinfo").write_text("7 1 0:1 / /home/a\\040b rw - tmpfs none rw\n")
+    assert mg.mount_points(PID, proc) == {"/home/a b"}
+
+
+@root_only
+def test_a_daemon_socket_a_group_opens_is_named_without_the_profile(tmp_path):
+    """A container or virtual machine daemon acts as root for whoever
+    connects, and a group of the owner's may open its socket. The unit
+    hides the listed ones; a socket that answers through the mediator's
+    mounts (a unit from before the line, or a daemon that made its socket
+    again) is named, and the root step is the fix. Made-up names."""
+    import socket
+    home, proc = _world(tmp_path)
+    assert "/run/docker.sock" in mg.daemon_paths() and "/run/libvirt" in mg.daemon_paths()
+    root = proc / str(PID) / "root"
+    (root / "run" / "made-up-d").mkdir(parents=True)
+    socks = []
+    here = os.getcwd()
+    try:
+        for rel in ("made-up.sock", "made-up-d/ctl"):
+            s = socket.socket(socket.AF_UNIX)
+            socks.append(s)
+            os.chdir(root / "run" / Path(rel).parent)
+            s.bind(Path(rel).name)
+        os.chdir(here)
+        (root / "run" / "made-up-d" / "a-file").write_text("not a socket\n")
+        listed = ["/run/made-up.sock", "/run/made-up-d", "/run/not-there"]
+        assert mg.daemons_open(PID, proc, listed) == ["/run/made-up.sock", "/run/made-up-d/ctl"]
+        r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CANNOT, daemons=listed)
+        status, detail, fix = mg.verdict(r)
+        assert status == "WARN" and fix == mg.FIX
+        assert "acts as root for whoever connects" in detail and "/run/made-up.sock, /run/made-up-d/ctl" in detail
+        # hidden as the unit hides them: a node and a folder no one may open
+        os.chmod(root / "run" / "made-up.sock", 0o000)
+        os.chmod(root / "run" / "made-up-d", 0o000)
+        try:
+            assert mg.daemons_open(PID, proc, listed) == []
+            r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CANNOT, daemons=listed)
+            assert r["daemons_open"] == [] and "acts as root" not in mg.verdict(r)[1]
+        finally:
+            os.chmod(root / "run" / "made-up-d", 0o755)
+    finally:
+        os.chdir(here)
+        for s in socks:
+            s.close()
+
+
+def _pid_ns(proc: Path, own: bool) -> None:
+    """Give the made-up /proc a pid namespace link for the mediator and one
+    for this process, alike or not."""
+    for who, target in ((str(PID), "pid:[4026532000]" if own else "pid:[4026531836]"), ("self", "pid:[4026531836]")):
+        (proc / who / "ns").mkdir(parents=True, exist_ok=True)
+        os.symlink(target, proc / who / "ns" / "pid")
+
+
+@root_only
+def test_a_host_that_cannot_run_the_profile_gets_the_weaker_level_named_with_its_reason(tmp_path):
+    """#942: with no AppArmor the mounts are the level the host has. The
+    verdict stays a warning, says why, and names no fix that changes
+    nothing; a lapsed mount still gets the restart that puts it back."""
+    home, proc = _world(tmp_path)
+    _pid_ns(proc, own=True)
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CANNOT)
+    assert r["own_pids"] is True and r["session_open"] is False and mg.level(r) == "mounts"
+    status, detail, fix = mg.verdict(r)
+    assert status == "WARN" and fix == ""
+    assert "by mount alone" in detail and "next rewrite" in detail
+    assert "This host cannot run the AppArmor profile that holds them by path (AppArmor is not enabled on this host)" in detail
+    assert "the mounts are the level it has" in detail and "is not in use" not in detail
+    assert "a process list of its own" in detail
+    # a file whose mount went: the restart is the fix that helps
+    home2, proc2 = _world(tmp_path / "b", guarded=("chat.json", "plugins.lock.json", "plugins-staging"))
+    _pid_ns(proc2, own=True)
+    r2 = mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only=_listed(home2), facts=CANNOT)
+    status, detail, fix = mg.verdict(r2)
+    assert status == "WARN" and "1 of 4 owner files are writable" in detail
+    assert fix == "sudo systemctl restart ea-mail-mediator"
+    # a unit written before the list: the root step is the fix
+    r3 = mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only="", facts=CANNOT)
+    assert mg.verdict(r3)[2] == mg.FIX
+
+
+@root_only
+def test_without_the_profile_the_ways_past_the_mounts_are_named(tmp_path):
+    """#941: what another process's /proc entry and the session's sockets
+    are for a mediator with no profile, and whether the root step would
+    close one."""
+    home, proc = _world(tmp_path)
+    _pid_ns(proc, own=False)
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CAN)
+    assert r["own_pids"] is False
+    _, detail, fix = mg.verdict(r)
+    assert "reachable to it through /proc: systemd 255 has no PrivatePIDs=, which came with 257" in detail
+    assert fix == mg.FIX
+    # the same on a host with no AppArmor and an old systemd: nothing to run
+    old = dict(CANNOT, systemd=252)
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=old)
+    _, detail, fix = mg.verdict(r)
+    assert "systemd 252 has no PrivatePIDs=" in detail and fix == ""
+    # a systemd that has it, and a unit written before the line: the step closes it
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CANNOT)
+    _, detail, fix = mg.verdict(r)
+    assert "the unit does not set PrivatePIDs=" in detail and fix == mg.FIX
+    # /run/user open through the mediator's mounts: a unit from before the line
+    seen = proc / str(PID) / "root"
+    os.chmod(seen / str(home).lstrip("/"), 0o755)
+    (seen / "run" / "user").mkdir(parents=True)
+    os.chmod(seen / str(home).lstrip("/"), 0o555)
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=dict(CANNOT, systemd=252))
+    assert r["session_open"] is True
+    _, detail, fix = mg.verdict(r)
+    assert "Your session's sockets in /run/user answer it" in detail and fix == mg.FIX
+    # hidden as the unit hides it (no way in): not open
+    os.chmod(seen / "run" / "user", 0o000)
+    try:
+        r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=CAN)
+        assert r["session_open"] is False
+    finally:
+        os.chmod(seen / "run" / "user", 0o755)
+    # no link to read (another user's process): said of neither
+    home4, proc4 = _world(tmp_path / "d")
+    r = mg.inspect(home4, PID, proc=proc4, names=NAMES, read_only=_listed(home4), facts=NEW)
+    assert r["own_pids"] is None and "/proc" not in mg.verdict(r)[1]
+
+
+def test_what_the_host_can_run_is_read_from_the_host(tmp_path):
+    assert mg.systemd_version("systemd 259 (259.9-0made-up)\n+PAM +AUDIT\n") == 259
+    assert mg.systemd_version("systemd 249 (249.11)") == 249
+    assert mg.systemd_version("not systemd") == 0 and mg.systemd_version("") == 0
+    flag = tmp_path / "enabled"
+    assert mg.no_apparmor(flag, which=lambda n: "/x/" + n) == "AppArmor is not enabled on this host"
+    flag.write_text("N\n")
+    assert mg.no_apparmor(flag, which=lambda n: "/x/" + n) == "AppArmor is not enabled on this host"
+    flag.write_text("Y\n")
+    assert mg.no_apparmor(flag, which=lambda n: "/x/" + n) == ""
+    # the number the shell reads and the one this reads are the same rule
+    assert mg.PRIVATE_PIDS_SINCE == 257 and "PRIVATE_PIDS_SINCE=257\n" in mg.SANDBOX_SH.read_text()
+
+
+def test_the_mediator_handles_sigterm_itself(tmp_path):
+    """With a process list of its own (PrivatePIDs=) the mediator is
+    process 1 there, and the kernel hands such a process only the signals
+    it handles: without a handler a stop of the unit waits out systemd's
+    timeout. The loop, started for real against made-up folders with no
+    resident account, ends at SIGTERM with exit 0 (a handler ran; a
+    process with none dies of the signal)."""
+    import signal
+    import time
+    queue = tmp_path / "ea" / "state" / "mail-queue"
+    queue.mkdir(parents=True)
+    (tmp_path / "private").mkdir(mode=0o700)
+    prog = ("import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'preprocessor')!r})\n"
+            "import resident_io, mail_mediation, owner_trust\n"
+            "for m in (resident_io, mail_mediation, owner_trust):\n"
+            "    m.RESIDENT_USER = 'no-such-account-made-up'\n"
+            "import mail_mediator\n"
+            "mail_mediator.main()\n")
+    env = dict(os.environ, EA_DIR=str(tmp_path / "ea"), EA_PRIVATE_DIR=str(tmp_path / "private"))
+    p = subprocess.Popen([sys.executable, "-c", prog], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        log = tmp_path / "private" / "logs" / "mail-mediator.log"
+        deadline = time.time() + 30
+        while not (log.exists() and "STARTED" in log.read_text()):
+            assert p.poll() is None, p.communicate()
+            assert time.time() < deadline
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        assert p.wait(timeout=15) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+    text = (ROOT / "preprocessor" / "mail_mediator.py").read_text()
+    assert "signal.signal(signal.SIGTERM" in text
+    assert text.index("    _stop_on_sigterm()\n") < text.index("    while True:\n        try:\n            for req in sorted(glob.glob(str(M.QUEUE")
 
 
 def test_the_units_list_is_read_by_name_under_the_private_directory():
@@ -159,6 +399,17 @@ def test_the_profile_on_disk_is_compared_with_the_one_the_code_writes(tmp_path):
     assert mg.profile_matches(home, f) is True
     f.write_text(text.replace("chat.json", "chat-old.json"))
     assert mg.profile_matches(home, f) is False
+    # The form for AppArmor 3 is compared with that form, not the newer one.
+    older = subprocess.run(["bash", "-c", '. "$0"; mediator_apparmor_profile "$1" 3.0', str(mg.SANDBOX_SH), str(home)],
+                           capture_output=True, text=True, check=True).stdout
+    assert older != text
+    f.write_text(older)
+    assert mg.profile_matches(home, f) is True and mg.profile_abi(f) == "3.0"
+    f.write_text(older.replace("deny ptrace (read, trace),", ""))
+    assert mg.profile_matches(home, f) is False
+    f.write_text("profile ea-mail-mediator {}\n")
+    assert mg.profile_matches(home, f) is False and mg.profile_abi(f) == ""
+    assert mg.profile_abi(tmp_path / "none") == ""
 
 
 def test_nothing_to_judge_when_no_mediator_runs():
@@ -192,6 +443,34 @@ def test_the_boundary_audit_reports_the_verdict_with_a_fix_apply_host_runs():
     assert "deploy/harden-permissions.sh" in r["fix"]
     assert audit.check_mediator_guard(ctx, check=lambda home: None) == []
     assert audit.check_mediator_guard in audit.CHECKS
+
+
+def test_the_status_light_shows_the_audits_warning(tmp_path, monkeypatch):
+    """The weaker level reaches the owner where he looks (#942): the
+    audit's row for the guard is a line in its state, and the light's
+    boundary source turns a row that does not pass into a condition."""
+    import json
+    import status_light
+    audit = _load("boundary_audit_guard_light", "scripts/boundary-audit.py")
+    ctx = audit.Ctx(ea_dir=Path("/nonexistent"), private=Path("/nonexistent"), owner_home=Path("/home/o"),
+                    owner_logs=Path("/nonexistent"), live_tree=Path("/nonexistent"), lanes_tree=None,
+                    eabot_home=None, resident=None, repo=ROOT)
+    weaker = ("WARN", "the owner files are read-only to the mediator by mount alone (made-up detail)", "")
+    rows = audit.check_mediator_guard(ctx, check=lambda home: weaker)
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    state = private / "boundary-state.json"
+    state.write_text(json.dumps({"fingerprint": audit.fingerprint(rows), "checked": "2030-01-01T00:00:00+00:00"}))
+    os.chmod(state, 0o600)
+    light = status_light.Ctx(now=0, private=private, logs=tmp_path, sentinel_dir=tmp_path, boundary_file=state,
+                             ea=tmp_path, live=tmp_path)
+    (cond,) = status_light.src_boundary(light)
+    assert cond.level == "warn" and "WARN mediator guard: owner files stay read-only to the mediator" in cond.detail
+    # a pass is no row, so no condition
+    state.write_text(json.dumps({"fingerprint": audit.fingerprint(
+        audit.check_mediator_guard(ctx, check=lambda home: ("PASS", "made-up", ""))), "checked": "2030-01-01T00:00:00+00:00"}))
+    assert status_light.src_boundary(light) == []
 
 
 def test_the_doctor_shows_the_verdict_on_its_hardening_line(monkeypatch):
