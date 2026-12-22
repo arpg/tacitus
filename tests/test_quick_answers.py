@@ -671,7 +671,7 @@ def test_the_next_turn_reads_what_the_bot_did_once():
 
 
 def test_the_bot_hands_the_note_to_both_prompts():
-    body = bot_source.turn()
+    body = bot_source.turn() + bot_source.templates()
     assert "quick_note = _quick.take_note(_sessions, skey, session_meta)" in body
     assert 'task_block = task_block + "\\n\\n" + quick_note' in body
     assert 'stopped_block = f"{quick_note}\\n\\n" + stopped_block' in body

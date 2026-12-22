@@ -657,3 +657,206 @@ def test_the_accounts_screen_in_a_phone_browser(browser, tmp_path, monkeypatch):
     finally:
         ctx.close()
         srv.shutdown()
+
+
+# -- a work address's MX records (#860) ---------------------------------------
+
+import struct  # noqa: E402
+
+MS_MX = ["uni-example.mail.protection.outlook.com"]
+G_MX = ["aspmx.l.google.com", "alt1.aspmx.l.google.com", "smtp.google.com"]
+
+
+def _name(host: str) -> bytes:
+    return b"".join(bytes([len(x)]) + x.encode() for x in host.split(".")) + b"\0"
+
+
+def _reply(qid, domain, hosts, *, rcode=0, truncated=False):
+    """A DNS answer to an MX question for `domain`: the owner name is a
+    pointer to the question, and a host under the domain ends in a pointer
+    to it, as resolvers write them."""
+    flags = 0x8180 | rcode | (0x0200 if truncated else 0)
+    out = struct.pack(">HHHHHH", qid, flags, 1, len(hosts), 0, 0) + _name(domain) + struct.pack(">HH", 15, 1)
+    for pref, host in enumerate(hosts, 1):
+        if host.endswith("." + domain):
+            rdata = b"".join(bytes([len(x)]) + x.encode() for x in host[:-len(domain) - 1].split(".")) + b"\xc0\x0c"
+        else:
+            rdata = _name(host)
+        rdata = struct.pack(">H", pref * 10) + rdata
+        out += b"\xc0\x0c" + struct.pack(">HHIH", 15, 1, 300, len(rdata)) + rdata
+    return out
+
+
+def test_the_mx_query_holds_the_domain_and_nothing_else():
+    q = A.mx_query("uni.example", 0x1234)
+    assert q == struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + b"\x03uni\x07example\x00" + struct.pack(">HH", 15, 1)
+    assert A.mx_query("bad name.example", 1) is None and A.mx_query("a" * 64 + ".example", 1) is None
+
+
+def test_an_mx_answer_parses_with_its_compressed_names():
+    got = A.parse_mx(_reply(7, "uni.example", ["mail.uni.example", "backup.example.org"]), 7)
+    assert got == ["mail.uni.example", "backup.example.org"]
+    assert A.parse_mx(_reply(7, "uni.example", MS_MX), 8) is None, "another query's answer"
+    assert A.parse_mx(_reply(7, "uni.example", MS_MX, rcode=3), 7) is None, "no such domain"
+    assert A.parse_mx(_reply(7, "uni.example", MS_MX, truncated=True), 7) is None
+    assert A.parse_mx(_reply(7, "uni.example", MS_MX)[:40], 7) is None
+    assert A.parse_mx(b"", 7) is None and A.parse_mx(b"\xff" * 60, 7) is None
+
+
+def test_the_kind_an_mx_set_names_is_one_or_none():
+    assert A.mx_kind(MS_MX) == "outlook" and A.mx_kind(G_MX) == "gmail"
+    assert A.mx_kind(["ASPMX.L.GOOGLE.COM."]) == "gmail"
+    assert A.mx_kind(["mx1.filter.example"]) == "", "a mail filter in front"
+    assert A.mx_kind(MS_MX + ["mx1.filter.example"]) == "", "one host it does not know"
+    assert A.mx_kind(MS_MX + G_MX) == "", "two services"
+    assert A.mx_kind([]) == ""
+    assert A.mx_kind(["evil.google.com.example"]) == ""
+    assert A.mx_kind(["x.mail.protection.outlook.com.example"]) == ""
+
+
+def test_the_lookup_asks_each_resolver_within_one_limit_and_any_failure_is_empty():
+    seen = []
+
+    def query(server, packet, seconds):
+        seen.append((server, packet[12:], seconds))
+        if server == "10.0.0.1":
+            raise OSError("unreachable")
+        return _reply(struct.unpack(">H", packet[:2])[0], "uni.example", MS_MX)
+
+    assert A.lookup_mx("uni.example", servers=["10.0.0.1", "10.0.0.2"], query=query) == MS_MX
+    assert [s[0] for s in seen] == ["10.0.0.1", "10.0.0.2"] and all(0 < s[2] <= A.MX_TIMEOUT_S for s in seen)
+    assert all(s[1] == A.mx_query("uni.example", 0)[12:] for s in seen), "only the domain is asked"
+    assert A.lookup_mx("uni.example", servers=[], query=query) == []
+    assert A.lookup_mx("uni.example", servers=["10.0.0.1"], query=query) == []
+    assert A.lookup_mx("uni.example", servers=["10.0.0.2"], query=lambda s, p, t: b"\x00" * 20) == []
+    assert A.lookup_mx("uni.example", servers=["10.0.0.2"], timeout=0, query=query) == []
+
+
+def test_the_resolvers_come_from_resolv_conf(tmp_path):
+    f = tmp_path / "resolv.conf"
+    f.write_text("# c\nsearch uni.example\nnameserver 192.0.2.1  # one\nnameserver 192.0.2.1\n"
+                 "nameserver 2001:db8::1%eth0\nnameserver 192.0.2.3\n")
+    assert A.nameservers(str(f)) == ["192.0.2.1", "2001:db8::1"]
+    assert A.nameservers(str(tmp_path / "none")) == []
+
+
+def test_the_switch_and_the_cache_keep_the_resolver_out_of_a_run(monkeypatch):
+    monkeypatch.setattr(A, "lookup_mx", lambda d, **kw: pytest.fail("the resolver was asked"))
+    monkeypatch.setenv("EA_SETUP_MX", "off")
+    assert not A.mx_enabled() and A.work_kind(WORK) == ("", "")
+    monkeypatch.delenv("EA_SETUP_MX")
+    assert A.work_kind(HOME_GMAIL) == ("", "") and A.work_kind("robin@localhost") == ("", "")
+    assert A.mx_enabled()
+    calls = []
+    monkeypatch.setattr(A, "lookup_mx", lambda d, **kw: calls.append(d) or MS_MX)
+    monkeypatch.setattr(A, "_MX_CACHE", {})
+    assert A.work_kind(WORK) == ("outlook", "uni.example") and A.work_kind(WORK)[0] == "outlook"
+    assert calls == ["uni.example"], "asked once for the run"
+
+
+def test_a_work_address_the_mx_names_is_offered_once_and_says_where_it_was_found(tmp_path, monkeypatch):
+    ea = _ea(tmp_path, monkeypatch)
+    for hosts, kind, other in ((MS_MX, "outlook", "gmail"), (G_MX, "gmail", "outlook")):
+        doc = A.found(ea, home=_home(tmp_path), platform="linux", mx=lambda d, h=hosts: h)
+        opts = A.options(doc)
+        assert [o["value"] for o in opts] == [f"{kind}:{WORK}"]
+        assert "the mail records of uni.example name " in opts[0]["where"]
+        assert f"add {other}:{WORK} below" in opts[0]["where"] and opts[0]["pickable"]
+        assert A.default_picks(ea, mx=lambda d, h=hosts: h) == [f"{kind}:{WORK}"]
+        assert "—" not in opts[0]["where"]
+
+
+@pytest.mark.parametrize("answer", [["mx.filter.example"], MS_MX + G_MX, [], RuntimeError("down")])
+def test_an_mx_answer_that_cannot_tell_offers_both_as_before(tmp_path, monkeypatch, answer):
+    ea = _ea(tmp_path, monkeypatch)
+
+    def mx(domain):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    doc = A.found(ea, home=_home(tmp_path), platform="linux", mx=mx)
+    assert [o["value"] for o in A.options(doc)] == [f"outlook:{WORK}", f"gmail:{WORK}"]
+    assert all(o["where"] == "your work address" for o in A.options(doc))
+    assert A.default_picks(ea, mx=mx) == [f"outlook:{WORK}"]
+
+
+def test_a_sign_in_or_a_webmail_domain_wins_over_the_mx(tmp_path, monkeypatch):
+    ea = _ea(tmp_path, monkeypatch)
+    cache = ea / "auth" / "msal_token_cache.json"
+    cache.write_text(json.dumps({"Account": {"k": {"username": WORK}}}))
+    cache.chmod(0o600)
+    doc = A.found(ea, home=_home(tmp_path), platform="linux", mx=lambda d: G_MX)
+    assert [o["value"] for o in A.options(doc)] == [f"outlook:{WORK}"], "the Microsoft sign-in names it"
+    cache.unlink()
+    (ea / "config" / "user-profile.json").write_text(json.dumps({"email": "robin.vale@gmail.com"}))
+    doc = A.found(ea, home=_home(tmp_path), platform="linux", mx=lambda d: pytest.fail("webmail is classified"))
+    assert [o["value"] for o in A.options(doc)] == ["gmail:robin.vale@gmail.com"]
+
+
+# -- the permission macOS asks for (#861) -------------------------------------
+
+@pytest.fixture(autouse=True)
+def _mac_not_asked(monkeypatch):
+    """Whether this run let macOS ask is a module flag: each test starts with it off."""
+    monkeypatch.setattr(A, "MAC_ASKED", False)
+
+
+def test_the_app_macos_names_is_the_one_setup_runs_in():
+    assert A.mac_app({"TERM_PROGRAM": "Apple_Terminal"}) == "Terminal"
+    assert A.mac_app({"TERM_PROGRAM": "iTerm.app"}) == "iTerm"
+    assert A.mac_app({"TERM_PROGRAM": "unknown-app"}) == "" and A.mac_app({}) == ""
+
+
+def test_the_person_is_told_which_app_and_why_before_macos_asks():
+    text = A.mac_before({"TERM_PROGRAM": "iTerm.app"})
+    assert text.startswith("macOS will ask whether iTerm may control Mail and read your calendars.")
+    assert "because setup runs in it" in text and "A yes stays with iTerm" in text
+    assert "until you remove it" in text and "—" not in text
+    generic = A.mac_before({})
+    assert "the app you run setup in (usually Terminal)" in generic and "None" not in generic
+
+
+def test_the_removal_names_the_two_entries_of_that_app():
+    text = A.mac_removal({"TERM_PROGRAM": "Apple_Terminal"})
+    assert "System Settings, Privacy & Security" in text
+    assert "Under Automation, switch Mail off for Terminal" in text
+    assert "Under Calendars, switch Terminal off" in text
+    assert "the app you ran setup in" in A.mac_removal({})
+
+
+def test_the_before_text_shows_only_where_macos_can_still_ask(tmp_path, monkeypatch):
+    ea = _ea(tmp_path, monkeypatch)
+    ask = lambda opts, timeout: (0, json.dumps({"mail": {"state": "not asked yet", "accounts": []},  # noqa: E731
+                                                "calendar": {"state": "not asked yet", "sources": []}}), "")
+    doc = A.found(ea, home=_home(tmp_path), platform="darwin", mac_run=ask)
+    assert doc["mac"]["can_ask"] and doc["mac"]["before"] == A.mac_before() and "removal" not in doc["mac"]
+    assert A.mac_before() in A.render(doc, ["outlook:x"])
+    done = lambda opts, timeout: (0, json.dumps({"mail": {"state": "allowed", "accounts": []},  # noqa: E731
+                                                 "calendar": {"state": "allowed", "sources": []}}), "")
+    doc = A.found(ea, home=_home(tmp_path), platform="darwin", mac_run=done)
+    assert "before" not in doc["mac"] and "removal" not in doc["mac"]
+
+
+def test_the_page_offer_carries_the_before_text_only_when_it_can_ask():
+    doc = {"rows": [], "mac": {"say": "Mail's accounts were not read: macOS asks you first.",
+                               "can_ask": True, "before": "macOS will ask whether X may."}}
+    assert Q.account_offer({"found_accounts": doc})["mac"]["before"] == "macOS will ask whether X may."
+    doc["mac"]["can_ask"] = False
+    assert Q.account_offer({"found_accounts": doc})["mac"]["before"] == ""
+    assert "q.mac.before" in (INSTALL / "setup_web" / "setup.js").read_text()
+
+
+def test_after_macos_was_asked_the_list_and_the_last_steps_say_where_to_remove_it(tmp_path, monkeypatch):
+    ea = _ea(tmp_path, monkeypatch)
+    allowed = lambda opts, timeout: (0, json.dumps({"mail": {"state": "allowed", "accounts": []},  # noqa: E731
+                                                    "calendar": {"state": "allowed", "sources": []}}), "")
+    ctx = {"profile": "assistant", "chat": "web"}
+    assert "mac-permission" not in [s["id"] for s in O.page_steps(ctx, "darwin")]
+    doc = A.found(ea, home=_home(tmp_path), platform="darwin", ask_mac=True, mac_run=allowed)
+    assert doc["mac"]["removal"] == A.mac_removal() and A.MAC_ASKED
+    assert A.mac_removal() in A.render(doc, ["outlook:x"])
+    step = next(s for s in O.page_steps(ctx, "darwin") if s["id"] == "mac-permission")
+    assert step["text"] == A.mac_removal() and step["commands"] == [] and not step["owner"]
+    assert A.mac_removal() in " ".join(O.render_page(O.page_steps(ctx, "darwin")).split())
+    assert "mac-permission" not in [s["id"] for s in O.page_steps(ctx, "linux")]
+    assert "—" not in step["title"] + step["why"] + step["text"]

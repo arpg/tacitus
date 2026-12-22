@@ -942,3 +942,49 @@ def test_an_apply_removes_a_killed_runs_work_folder(pkg):
     os.utime(old, (_time.time() - 7200,) * 2)
     _apply(pkg)
     assert not old.exists()
+
+
+# ── the lint: a new or raised requirement has its entry ─────────────
+
+BASELINE = "made-up-old>=1.0\nmade-up-tool>=2.0\n"
+
+
+def test_lint_passes_on_the_repository_files():
+    """The checked-in requirement files, baseline and list agree."""
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "pinned_packages.py"), "lint"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_lint_leaves_the_baseline_alone():
+    assert pp.lint(BASELINE, BASELINE, "") == []
+
+
+def test_lint_names_a_new_requirement_and_the_command():
+    out = pp.lint(BASELINE + "made-up-client>=1.2\n", BASELINE, "")
+    assert len(out) == 1
+    assert out[0].startswith("made-up-client is new")
+    assert "pinned_packages.py line made-up-client==1.2" in out[0]
+
+
+def test_lint_passes_once_the_entry_is_there():
+    pinned = entry("Made_Up.Client", "1.2.4", H)
+    assert pp.lint(BASELINE + "made-up-client>=1.2\n", BASELINE, pinned) == []
+
+
+def test_lint_refuses_an_entry_below_the_floor():
+    pinned = entry("made-up-client", "1.1.0", H)
+    assert len(pp.lint(BASELINE + "made-up-client>=1.2\n", BASELINE, pinned)) == 1
+
+
+def test_lint_names_a_raised_floor_and_not_an_equal_or_lower_one():
+    raised = pp.lint("made-up-old>=1.0\nmade-up-tool>=2.5\n", BASELINE, "")
+    assert [m.split(" ")[0] for m in raised] == ["made-up-tool"]
+    assert "is raised to 2.5" in raised[0]
+    assert pp.lint("made-up-old>=0.9\nmade-up-tool>=2.0\n", BASELINE, "") == []
+    assert pp.lint("made-up-tool>=2.5\n", BASELINE, entry("made-up-tool", "2.5.1", H)) == []
+
+
+def test_lint_skips_comments_and_optional_lines():
+    text = BASELINE + "# made-up-gone>=1\nmade-up-extra>=1.0  # optional: an update never waits\n"
+    assert pp.lint(text, BASELINE, "") == []

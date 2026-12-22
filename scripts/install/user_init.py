@@ -38,6 +38,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 import time
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -708,8 +709,9 @@ def ask_accounts(q: dict, label: str, default: list, ctx: dict) -> list:
         if offer.get("mac"):
             print(f"  {offer['mac']['say']}")
             if can_ask:
-                print("  Type mac to look in Mail and Calendar now: macOS asks on this Mac's "
-                      "screen, and the app you run setup in keeps your answer.")
+                print("  Type mac to look in Mail and Calendar now: macOS asks on this Mac's screen.")
+                print(textwrap.fill(offer["mac"].get("before") or Q.accounts_source().mac_before(),
+                                    width=72, initial_indent="  ", subsequent_indent="  "))
         print(f"  Something else? Ask in {Q.accounts_source().DISCUSSIONS}.")
         return pickable, can_ask
 

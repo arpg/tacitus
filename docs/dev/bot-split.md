@@ -660,7 +660,7 @@ unchanged.
 | `turn_state.py` | `TurnState` | 39 | 1 |
 | `turn_gate.py` | `_turn_gate` | 130 | 4 |
 | `turn_session.py` | `_turn_session` | 205 | 6 |
-| `turn_compose.py` | `_turn_prompt` (what a prompt is made of stays in `turn_prompt.py`) | 466 | 10 |
+| `turn_compose.py` | `_turn_prompt` (what a prompt is made of, and its four templates, stay in `turn_prompt.py`) | 466 | 10 |
 | `turn_run.py` | `_turn_run` | 344 | 11 |
 | `turn_after.py` | `_turn_after` | 363 | 8 |
 
@@ -712,11 +712,16 @@ them; `check` then proves the result.
 Each part is one pull request, deployed alone, between feature work: it
 conflicts with any open pull request on the bot.
 
-1. **The templates as builders** (#824). The prompt phase moved
-   unchanged: its scheduling, slim reply, main and continuation templates
-   are still f-strings inside `_turn_prompt`. Each becomes a builder in
-   `turn_prompt.py` that takes the turn's values, proven by the turn's
-   recordings (every prompt is held there by its bytes) and the evals.
+1. **Done: the templates as builders** (#824). The prompt phase moved
+   unchanged, with its scheduling, slim reply, main and continuation
+   templates as f-strings inside `_turn_prompt`. Each is now a builder in
+   `turn_prompt.py` (`scheduling_prompt`, `reply_prompt`, `main_prompt`,
+   `continuation_prompt`): it takes the values its text reads, under the
+   names the text reads them by, and returns the prompt with its named
+   parts. `_turn_prompt` calls them and adds the indexes, the notes and
+   the size record. The turn's recordings (every prompt is held there by
+   its bytes) did not change, and `tests/test_prompt_size.py` reads each
+   template and its parts from the builders.
 2. **Done: what read a name the bot sets again, and what a test patched
    on the bot.** The room scope and the catch-up moved after the user id
    became a cell (#722); the dash rewrite moved after its test patched the
