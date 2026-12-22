@@ -107,8 +107,9 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
                 "LockPersonality", "MemoryDenyWriteExecute", "RestrictAddressFamilies",
                 "RemoveIPC", "CapabilityBoundingSet", "ProcSubset"):
         assert off not in keys, off
-    # Other users' processes are hidden; /proc/net/tcp, which the deck
-    # route check reads, stays (ProcSubset=pid would take it away).
+    # Other users' processes are hidden (a unit without the profile);
+    # /proc/net/tcp, which the deck route check reads, stays
+    # (ProcSubset=pid would take it away).
     assert "ProtectProc=invisible" in lines
     # both installers source the one file and write its lines into the unit,
     # with the AppArmor profile named when it loaded
@@ -134,9 +135,11 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
 # runs both on a real unit on a disposable runner.
 
 def _sandbox_call(call: str) -> str:
+    import os
     import subprocess
     return subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; {call}'],
-                          capture_output=True, text=True, check=True).stdout
+                          capture_output=True, text=True, check=True,
+                          env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION="255")).stdout
 
 
 def _lists() -> tuple[list[str], list[str]]:
@@ -154,10 +157,9 @@ def test_the_unit_gets_a_process_list_of_its_own_where_systemd_has_one():
     import os
     import subprocess
     for version, want in (("259 (259.9-0made-up)", True), ("257", True), ("256", False), ("249", False),
-                          ("258~rc1", True), ("", None)):
+                          ("258~rc1", True)):
         lines = _sandbox_lines(version)
-        if want is not None:
-            assert ("PrivatePIDs=yes" in lines) == want, version
+        assert ("PrivatePIDs=yes" in lines) == want, version
         assert lines[-1].startswith("AppArmorProfile="), lines[-1]
 
     def report(version: str, arg: str = "") -> str:
@@ -180,6 +182,10 @@ def test_the_unit_gets_a_process_list_of_its_own_where_systemd_has_one():
 def test_the_owners_tmux_folder_is_hidden_by_the_uid_that_owns_the_home(tmp_path):
     import os
     import subprocess
+    import sys
+    import pytest
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the unit is Linux's; its stat is asked for the uid")
     out = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_sandbox "$0" /home/ea-bot', str(tmp_path)],
                          capture_output=True, text=True, check=True,
                          env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION="255")).stdout
@@ -193,8 +199,16 @@ def test_the_unit_names_the_profile_only_when_it_loaded():
     # Without it the line clears a profile an earlier unit file named, so a
     # drop-in never points the unit at a profile the kernel lacks.
     assert "AppArmorProfile=" in without and not [ln for ln in without if ln.startswith("AppArmorProfile=e")]
-    assert [ln for ln in with_aa if not ln.startswith("AppArmorProfile")] == \
-        [ln for ln in without if not ln.startswith("AppArmorProfile")]
+    # Under the profile no process may look into another, and the kernel
+    # hides from a process each /proc entry it may not look into: with
+    # ProtectProc= too, the mediator's own programs would not see one
+    # another there. So that line is the unit's only without the profile.
+    # With it the line says "default", which undoes what a unit file written
+    # without the profile set (a drop-in keeps a value it does not name).
+    assert "ProtectProc=invisible" in without and "ProtectProc=default" in with_aa
+    assert "ProtectProc=invisible" not in with_aa
+    assert [ln for ln in with_aa if not ln.startswith(("AppArmorProfile", "ProtectProc"))] == \
+        [ln for ln in without if not ln.startswith(("AppArmorProfile", "ProtectProc"))]
 
 
 def test_the_profile_refuses_every_guarded_name_by_path_and_hides_the_credential_stores():
@@ -250,9 +264,11 @@ def test_the_profile_has_no_way_out_and_no_way_to_rename_its_files():
 def test_the_profile_closes_the_two_ways_past_the_mounts():
     """#941: no look into another process (its /proc root and cwd links
     lead out of the mediator's mounts), and no connect to the owner's
-    session sockets, by path, by abstract address or as the session bus.
-    Being looked at stays allowed: the boundary audit reads the mediator's
-    mounts through its /proc entry."""
+    session sockets, by path or as the session bus. Being looked at stays
+    allowed: the boundary audit reads the mediator's mounts through its
+    /proc entry. No rule names a unix socket by its address: with one, one
+    parser and kernel pair of the three the sandbox-live job runs refused
+    every unix socket, the mediator's own too."""
     for abi in ("4.0", "3.0"):
         prof = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}")
         rules = [ln.strip() for ln in prof.splitlines()]
@@ -262,9 +278,11 @@ def test_the_profile_closes_the_two_ways_past_the_mounts():
         for glob in ("/run/user/**", "/run/screen/**", "/tmp/tmux-*/**", "/tmp/ssh-*/**", "/tmp/gpg-*/**",
                      "/tmp/keyring-*/**", "/tmp/dbus-*", "/tmp/.X11-unix/**", "/tmp/.ICE-unix/**"):
             assert f'deny "{glob}" rw,' in rules, glob
-        for addr in ("@/tmp/.X11-unix/*", "@/tmp/dbus-*"):
-            assert f'deny unix (connect) peer=(addr="{addr}"),' in rules, addr
         assert "deny dbus bus=session," in rules
+        assert not [ln for ln in rules if ln.startswith(("deny unix", "deny network"))]
+        # the display's cookie files are hidden with the credential stores
+        for name in (".Xauthority", ".ICEauthority"):
+            assert f'deny "/home/owner/{name}{{,/,/**}}" rwl,' in rules, name
         # Nothing of the resident's or of the mediator's own is in the list:
         # a file it delivers to /tmp or the resident's home stays writable.
         socket_rules = [ln for ln in rules if ln.startswith('deny "/') and ln.endswith(" rw,")]

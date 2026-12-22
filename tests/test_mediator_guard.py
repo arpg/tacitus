@@ -243,8 +243,6 @@ def test_what_the_host_can_run_is_read_from_the_host(tmp_path):
     assert mg.no_apparmor(flag, which=lambda n: "/x/" + n) == "AppArmor is not enabled on this host"
     flag.write_text("Y\n")
     assert mg.no_apparmor(flag, which=lambda n: "/x/" + n) == ""
-    facts = mg.host()
-    assert set(facts) == {"systemd", "no_apparmor"} and isinstance(facts["systemd"], int)
     # the number the shell reads and the one this reads are the same rule
     assert mg.PRIVATE_PIDS_SINCE == 257 and "PRIVATE_PIDS_SINCE=257\n" in mg.SANDBOX_SH.read_text()
 

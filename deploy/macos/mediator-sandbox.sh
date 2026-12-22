@@ -32,6 +32,20 @@
 # stays open, as the Linux unit's: a profile names a remote address only as
 # localhost or any, so the hosts it calls cannot be listed.
 #
+# The owner's session, as on Linux (deploy/mediator-sandbox.sh, #941):
+#   * no connect to a unix socket except the system's own in /private/var/run
+#     (the name lookup, the log) and those under the resident's home, the
+#     owner-private directory and the staging root. The owner's key agents
+#     (the one launchd keeps in /private/tmp, gpg-agent in ~/.gnupg, where
+#     hiding the folder did not stop a connect), terminal multiplexers and
+#     editors' servers take commands or give secrets to whoever connects as
+#     the owner, and they sit in /private/tmp, the home and the owner's
+#     temporary folder;
+#   * no look at another process's program path, working directory or
+#     open files. The list of processes and a process's memory use stay
+#     readable: the PDF reader's memory watch reads them
+#     (preprocessor/pdf_child.py).
+#
 # A sandboxed process may not start a setuid program, so sudo, which the
 # resident-side file copies run through (`sudo -u ea-bot`), is the one
 # program it starts outside the sandbox (`with no-sandbox`); a profile
@@ -122,7 +136,11 @@ _sbpl_paths() {
 }
 
 mediator_sandbox_profile() {
-    local owner="$1" bot="$2" tmp="${3:-}" cache="${4:-}" p roots=""
+    local owner="$1" bot="$2" tmp="${3:-}" cache="${4:-}" p roots="" socks=""
+    for p in /private/var/run "$bot" "$owner/.ea-private" "$owner/.ea-mediator-staging"; do
+        socks="$socks
+    (remote unix-socket (subpath $(_sbpl_quote "$p")))"
+    done
     for p in "$bot" /private/tmp "$owner/.ea-private" "$owner/.ea-mediator-staging" ${tmp:+"$tmp"} ${cache:+"$cache"}; do
         roots="$roots
     (subpath $(_sbpl_quote "$p"))"
@@ -139,6 +157,12 @@ mediator_sandbox_profile() {
 $(_sbpl_paths "$owner/.ea-private" "$PRIVATE_READONLY"))
 (deny file-read* file-write*
 $(_sbpl_paths "$owner" "$HIDDEN"))
+(deny network-outbound (remote unix-socket))
+(allow network-outbound$socks)
+(deny process-info*)
+(allow process-info* (target self))
+(allow process-info-listpids)
+(allow process-info-rusage)
 (deny job-creation)
 (deny user-preference-write)
 (deny appleevent-send)

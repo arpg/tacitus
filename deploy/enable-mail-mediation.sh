@@ -114,7 +114,7 @@ svc_stop(){ if [ "$DARWIN" = 1 ]; then launchctl bootout "system/$MED_LABEL" 2>/
 
 install_unit(){  # generate the systemd unit for THIS user/paths (no hardcoded user)
   mediator_sandbox_dirs "$REAL_USER" "$REAL_HOME"   # write roots exist before the unit starts
-  # The owner files' guard by path, where AppArmor 4 runs (mediator-sandbox.sh).
+  # The owner files' guard by path, where AppArmor runs (mediator-sandbox.sh).
   local aa=""
   mediator_apparmor_install "$REAL_HOME" && aa=apparmor
   mediator_sandbox_report "$aa"

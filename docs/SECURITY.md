@@ -1003,7 +1003,7 @@ first rewrite the new file is writable to the mediator until the unit
 restarts. A name that does not exist when the unit starts gets no mount.
 `tests/test_mediator_guard_live.py` shows both on a real unit, on a
 disposable GitHub-hosted runner only. The second guard holds where
-AppArmor 4 or later runs (Ubuntu, Debian, SUSE): the unit runs under the
+AppArmor 3 or later runs (Ubuntu, Debian, SUSE): the unit runs under the
 profile `ea-mail-mediator` (`/etc/apparmor.d/ea-mail-mediator`, written
 and loaded by the same two scripts). It allows what an unconfined process
 may do except leaving the profile, loading policy, making a user
@@ -1011,9 +1011,18 @@ namespace or changing mounts, and it refuses a write, a new file, a rename
 onto or away, a removal and a hard link at each listed name by its path,
 and any read of the credential stores. A path rule does not care which
 file sits at the name, so a rewrite, a name made later and a path through
-another process's `/proc/<pid>/root` change nothing. Where the profile
-cannot load (no AppArmor, an older parser, a home path a profile cannot
-carry plainly), the unit keeps the mounts alone. After the restart,
+another process's `/proc/<pid>/root` change nothing. The profile has two
+forms with the same denials. AppArmor 4 has one rule for all an
+unconfined process may do and one for a user namespace; the form for
+AppArmor 3 (Ubuntu 22.04, Debian 12) lists the classes that parser knows
+and, in place of the user namespace rule, refuses the capability every
+change of mounts needs, in a namespace of the process's own too. Where the
+profile cannot load (no AppArmor, as on Fedora and RHEL; a home path a
+profile cannot carry plainly), the unit keeps the mounts alone. That is a
+weaker level, and it stays one (#942): a guard by path on such a host
+needs the trusted files in a read-only folder of their own, a move of
+data that is not made. The audit, the doctor and the status light say
+which level the host has, with the reason. After the restart,
 `harden-permissions.sh` checks the mediator's label and one harmless
 request through its queue; when it answers only without the profile, it
 keeps the mounts alone and fails, saying so. The boundary audit and the
@@ -1022,7 +1031,42 @@ the mediator's AppArmor label, and `access(W_OK)` of each listed file
 through its `/proc/<pid>/root`, which answers from the mediator's own
 mounts and writes nothing): a pass under the profile, a warning that names
 each file writable to the mediator, or one that says the guard rests on
-mounts alone.
+mounts alone. The warning says why the profile is not in use, names what
+else is open, and names a fix only when one changes the level: the root
+step on a host that can run the profile or whose unit lacks a line, a
+restart of the mediator when a mount went, none when the mounts are all
+the host has. The status light shows the audit's row.
+
+The mounts are the mediator's own, and it runs as you, so two ways led
+past them to everything you may write (#941). Each is closed twice where
+the host allows. The first is another of your processes: its `/proc`
+entry leads into its own mounts, where none of the sandbox's apply, and
+shows its memory and environment. The profile refuses the mediator every
+look into another process; others may still look at the mediator, which
+is how the audit reads it. On systemd 257 or later the unit also sets
+`PrivatePIDs=yes`, so the mediator has a process list of its own with no
+other process in it (the mediator is process 1 there, so it handles
+SIGTERM itself). Without the profile `ProtectProc=invisible` hides what
+other users run; with it that line is left out, since the kernel hides
+from a process each `/proc` entry it may not look into and the mediator's
+own programs would not see one another. The
+second is your session's sockets, since a read-only mount does not stop a
+connect. The unit hides `/run/user` (the user bus, your service manager,
+the agents, the display), `/run/screen` and the display's folders in
+`/tmp` as whole folders, and your tmux folder when it exists at the
+start. The profile refuses a listed set by path whenever it is made (key
+agents, terminal multiplexers, the display, the bus, editors' servers)
+and the session bus as D-Bus names it, and the display's cookie files are
+hidden with the credential stores. What stays open: with
+neither the profile nor systemd 257, another process of yours through
+`/proc`; without the profile, a socket made in `/tmp` after the mediator
+starts; with it, a socket some other program of yours opens under `/tmp`
+or your home with a name the list does not have, and one with an
+abstract address (the profile has no rule on those: with one, one parser
+and kernel pair of the three in CI refused every unix socket).
+`sandbox-live` in CI tries each way on three Ubuntu releases, makes the
+calls of the mediator's own work in the same unit and runs
+`mail_mediator.py` itself in it.
 
 On macOS the mediator's LaunchDaemon starts it through the root-owned
 launcher with `--sandbox`, which runs it under `sandbox-exec` with a
@@ -1036,7 +1080,15 @@ shows it on a GitHub-hosted Mac), reads and writes of the owner's
 credential stores (the keychains, `~/.ssh`, `~/.gnupg`, browser profiles,
 cloud and developer tool logins), launchd job creation, preference
 writes, Apple Events, the keychain's services and starting `launchctl`,
-`osascript`, `open`, `defaults` or `security`. What it does not name stays
+`osascript`, `open`, `defaults` or `security`. Your session is out of
+reach as on Linux (#941): a connect to a unix socket is refused except
+the system's own in `/private/var/run` and those in the mediator's own
+places (your key agents and terminal multiplexers sit in `/private/tmp`,
+your home and your temporary folder; hiding a folder did not stop a
+connect), and so is a look at another process's program path, working
+directory and open files; the process list and a process's memory use
+stay readable, since the PDF reader's memory watch reads them. What it
+does not name stays
 open, its network included: a profile names a remote address only as
 localhost or any. On the test Mac the Apple Events denial did not stop
 `osascript` itself, which the profile refuses to start; code of the

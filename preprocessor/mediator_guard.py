@@ -18,7 +18,7 @@ directory) read-only to the mediator two ways:
 
 The mounts are the mediator's own, and two ways lead past them (#941):
 another owner process's /proc entry, and the owner's session sockets. The
-profile refuses both; without it the unit's own process list
+profile refuses both (a socket by its path); without it the unit's own process list
 (PrivatePIDs=, systemd 257 or later) closes the first and a hidden
 /run/user most of the second.
 
@@ -291,7 +291,7 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "") -> tuple[str, s
                             "profile this code writes (an older list)", FIX)
         detail = (f"AppArmor profile {PROFILE} in enforce mode{' (its form for AppArmor 3)' if abi == '3.0' else ''}: "
                   "a write at any guarded name is refused by its path, and so are a look into another "
-                  "process and a connect to your session's sockets")
+                  "process and a connect to your session's sockets that have a path")
         if lapsed:
             detail += (f" ({len(lapsed)} of their read-only mounts went with a rewrite: "
                        f"{_names(lapsed)}; the profile covers them)")

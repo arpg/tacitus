@@ -66,18 +66,23 @@
 #     links or shows a process's memory, environment or open files).
 #     PrivatePIDs=yes, on systemd 257 or later, gives the mediator a process
 #     list of its own, so no other process has an entry there.
-#     ProtectProc=invisible hides what other users run where the list is
-#     shared;
+#     ProtectProc=invisible hides what other users run, on a unit without
+#     the profile only: the kernel hides from a process every entry it may
+#     not look into, so with the profile's refusal the mediator and the
+#     programs it starts would not see one another in /proc either;
 #   * the owner's session sockets: a read-only mount does not stop a
 #     connect. /run/user (the user bus, the user's service manager, the
 #     agents, the display) and /run/screen are hidden as whole folders,
 #     which holds when a session's folder is made again; so are the display
 #     sockets in /tmp and the owner's tmux folder when it exists at the
 #     start. The profile refuses SESSION_SOCKETS by path, whenever made,
-#     the session bus as D-Bus names it, and the display's and the bus's
-#     abstract sockets where the kernel mediates those (Ubuntu's does).
-#     A socket another program of the owner's opens under /tmp or the home
-#     with a name not listed there still answers the mediator.
+#     and the session bus as D-Bus names it. The display's cookie files
+#     are in HIDDEN. A socket another program of the owner's opens under
+#     /tmp or the home with a name not listed there still answers the
+#     mediator, and so does a socket with an abstract address (the
+#     display's). The profile has no rule on abstract addresses: with one,
+#     one parser and kernel pair of the three the sandbox-live job runs
+#     refused every unix socket, the mediator's own too.
 # A host with neither the profile nor systemd 257 keeps the /proc way open.
 #
 # NoNewPrivileges= stays off: the copy of a resident-named file in and out of
@@ -116,10 +121,10 @@ gate-passkey-origins.json plugins.lock.json plugins-policy.json plugins-staging 
 plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
 webchat-owner-ids.json webchat-pair.token webchat-vapid.json webchat-relay.json webchat-files
 release-signing update"
-# Under the owner's home: credential stores.
+# Under the owner's home: credential stores, and the display's cookies.
 HIDDEN=".ssh .gnupg .aws .azure .config/gcloud .config/gh .config/op .docker .kube .netrc .git-credentials
 .npmrc .pypirc .claude .claude.json .mozilla .config/google-chrome .config/chromium .config/BraveSoftware
-.local/share/keyrings .password-store"
+.local/share/keyrings .password-store .Xauthority .ICEauthority"
 # The owner's session sockets the profile refuses by path, one glob a line
 # (AppArmor's: * within a name, ** across names). Terminal multiplexers,
 # key agents, the display, the session bus and editors' servers: each takes
@@ -139,10 +144,6 @@ SESSION_SOCKETS='/run/user/**
 /tmp/emacs[0-9]*/**
 /tmp/nvim.*/**
 /tmp/vscode-*.sock'
-# The same by abstract address, where the kernel mediates those.
-SESSION_ABSTRACT='@/tmp/.X11-unix/*
-@/tmp/.ICE-unix/*
-@/tmp/dbus-*'
 # Whole folders the unit hides by mount, on every host.
 SESSION_HIDDEN="/run/user /run/screen /tmp/.X11-unix /tmp/.ICE-unix"
 # PrivatePIDs= came with this systemd.
@@ -185,7 +186,10 @@ _tmux_dir() {
 # drop-in written where the profile did not load never points the unit at
 # one the kernel lacks (the unit would not start). PrivatePIDs= is written
 # only for a systemd that knows it: an older one warns at every load of a
-# line it does not know.
+# line it does not know. ProtectProc= hides other users' processes only
+# without the profile (the header says why); with it the line says
+# "default", so the drop-in undoes what a unit file written without the
+# profile set.
 mediator_sandbox() {
     local hidden
     hidden="$(_sandbox_paths "" "$SESSION_HIDDEN")"
@@ -197,8 +201,8 @@ ReadWritePaths=-/run/sudo -/run/sudo-rs -/var/lib/sudo
 ReadOnlyPaths=$(_sandbox_paths "$1/.ea-private" "$PRIVATE_READONLY")
 InaccessiblePaths=$(_sandbox_paths "$1" "$HIDDEN")
 InaccessiblePaths=${hidden//-\/\//-\/}$(_tmux_dir "$1")
-ProtectProc=invisible
 EOF
+    if [ -n "${3:-}" ]; then echo "ProtectProc=default"; else echo "ProtectProc=invisible"; fi
     if mediator_private_pids; then echo "PrivatePIDs=yes"; fi
     echo "AppArmorProfile=${3:+$MEDIATOR_AA_NAME}"
 }
@@ -217,7 +221,7 @@ mediator_sandbox_report() {
         echo "  another process of yours stays reachable to it through /proc. The doctor and the boundary audit say so."
     fi
     if [ -n "${1:-}" ]; then
-        echo "  your session's sockets: /run/user hidden; the profile refuses the agent, multiplexer, display and bus sockets it lists by path"
+        echo "  your session's sockets: /run/user hidden; the profile refuses the agent, multiplexer, display and bus sockets it lists by path (not one with an abstract address)"
     else
         echo "  your session's sockets: /run/user hidden; a socket in /tmp made after the mediator starts (an ssh agent, a new tmux) answers it"
     fi
@@ -304,10 +308,9 @@ $userns
   # Others may still look at the mediator (the boundary audit does).
   deny ptrace (read, trace),
 
-  # The owner's session: no connect to its sockets, by path, by abstract
-  # address or as the session bus.
+  # The owner's session: no connect to its sockets by path, or as the
+  # session bus.
 $(_aa_lines "$SESSION_SOCKETS" '  deny "%s" rw,\n')
-$(_aa_lines "$SESSION_ABSTRACT" '  deny unix (connect) peer=(addr="%s"),\n')
   deny dbus bus=session,
 
   # The owner-private directory itself stays where it is.

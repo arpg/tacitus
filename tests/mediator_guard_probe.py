@@ -262,6 +262,8 @@ def work(spec: dict) -> dict:
         "temporary file": _try(lambda: tempfile.NamedTemporaryFile(prefix="tacitus-probe-").close()),
         "read /proc/version": _try(lambda: _read("/proc/version")),
         "read its own environment": _try(lambda: _read("/proc/self/environ")),
+        "make a unix socket": _try(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()),
+        "a unix socket pair": _try(lambda: [s.close() for s in socket.socketpair()]),
         "name lookup": _try(lambda: socket.getaddrinfo("github.com", 443)),
         "https": _https("https://api.github.com/zen"),
     }

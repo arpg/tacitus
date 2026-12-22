@@ -348,7 +348,7 @@ fi
 # for the resident's home, /tmp, the owner-private directory and the staging
 # root. Those two exist before the unit starts, since a read-only home cannot
 # create them. What owner processes outside the sandbox trust stays
-# read-only to the mediator by mount and, where AppArmor 4 runs, by path
+# read-only to the mediator by mount and, where AppArmor runs, by path
 # under its profile, which an owner process's rewrite of a file does not
 # lift (the mount alone it does).
 # The two ways past the mounts, another process's

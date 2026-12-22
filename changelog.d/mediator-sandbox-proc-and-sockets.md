@@ -1,7 +1,7 @@
 - **On Linux the mail helper can no longer reach your other programs or your login session.** The mail
   mediator runs as you, inside a sandbox of read-only mounts. Two ways led past the mounts: through another
   of your running programs, and through the sockets of your login session (the session bus, key agents,
-  terminal multiplexers). Its AppArmor profile now refuses both, and the unit hides `/run/user` and, on
+  terminal multiplexers). Its AppArmor profile now refuses both (a socket by its path), and the unit hides `/run/user` and, on
   systemd 257 or later, gives the mediator a process list of its own. Run `sudo bash
   deploy/harden-permissions.sh` once to get it; it restarts the chat bot and the mediator.
 - **The mail helper's guard by path now also works on Ubuntu 22.04 and Debian 12.** The AppArmor profile that

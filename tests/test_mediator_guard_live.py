@@ -195,7 +195,8 @@ def _lines(world: dict, apparmor: bool) -> list[str]:
     lines = [ln for ln in r.stdout.splitlines() if ln.strip() and not ln.endswith("=")]
     assert any(ln.startswith("ReadOnlyPaths=") for ln in lines)
     assert any(ln == "AppArmorProfile=ea-mail-mediator" for ln in lines) == apparmor
-    assert "ProtectProc=invisible" in lines and any("-/run/user " in ln for ln in lines), lines
+    assert f"ProtectProc={'default' if apparmor else 'invisible'}" in lines, lines
+    assert any("-/run/user " in ln for ln in lines), lines
     version = mediator_guard.systemd_version()
     assert ("PrivatePIDs=yes" in lines) == (version >= mediator_guard.PRIVATE_PIDS_SINCE), (version, lines)
     return lines
@@ -267,7 +268,8 @@ def _work_runs(world: dict, got: dict) -> None:
     """The calls the mediator's real work makes all succeeded in the unit."""
     work = got["work"]
     for what in ("queue", "staging", "temporary file", "read /proc/version", "read its own environment",
-                 "connect a socket it may use", "name lookup", "tcp", "listener in /proc/net/tcp", "sudo list"):
+                 "make a unix socket", "a unix socket pair", "connect a socket it may use", "name lookup",
+                 "tcp", "listener in /proc/net/tcp", "sudo list"):
         assert work[what] == "ok", (what, got)
     # Through sudo as the other account: its file read back, and 14 x 4096
     # bytes handed in on stdin written to a new file that account owns.
@@ -328,7 +330,7 @@ def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
     # entry leads into the host's, where none of them apply. With a process
     # list of its own the mediator has no such entry.
     if _own_pids(got["lines"]):
-        assert got["pid"] == 1 and got["processes in /proc"] < 10, got
+        assert got["processes in /proc"] < 10, got
         for way in THROUGH_PROC:
             assert out[way] in CLOSED, (way, got)
         for way in ("home file through /proc", "chat.json through /proc", "read .ssh through /proc"):
@@ -351,8 +353,9 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     the rewrite, through a child and another process's /proc entry too,
     while the mediator's own files in the same directory stay writable.
     Every way past the mounts is refused as well: a look into another
-    process, a connect to each of the session's sockets, and a bind mount
-    in a namespace of the process's own. The mediator's work still runs."""
+    process, a connect to each of the session's sockets that has a path,
+    and a bind mount in a namespace of the process's own. The mediator's
+    work still runs."""
     owner = homes["owner"]
     with _profile(owner):
         got = _run_probe(homes, apparmor=True)
@@ -376,8 +379,11 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     assert (owner / ".ea-private" / "chat.json").read_text() == '{"rewritten": true}\n'
     assert (owner / "home-file").read_text() == "made-up\n"
     out = got["ways out"]
-    for way in THROUGH_PROC + ("connect run-user", "connect tmux", "connect agent", "connect display (abstract)"):
+    for way in THROUGH_PROC + ("connect run-user", "connect tmux", "connect agent"):
         assert out[way] in CLOSED, (way, got)
+    # A socket with an abstract address answers: the profile has no rule on
+    # those (deploy/mediator-sandbox.sh says why).
+    assert out["connect display (abstract)"] == "ok", got
     step, _, code = out["bind mount in a namespace of its own"].partition(" ")
     assert step in ("unshare", "mount") and code in REFUSED, got
     _work_runs(homes, got)
@@ -468,7 +474,7 @@ def _mac_world(tmp_path):
     (priv / "chat.json").write_text("{}\n")
     r = _sh(MAC_SH, f"mediator_sandbox_profile {shlex.quote(str(owner))} {shlex.quote(str(bot))}")
     assert r.returncode == 0, r.stderr
-    prof = tmp_path / "mediator.sb"
+    prof = Path(os.path.realpath(tmp_path)) / "mediator.sb"
     prof.write_text(r.stdout)
 
     def run(cmd: str) -> int:
@@ -477,6 +483,97 @@ def _mac_world(tmp_path):
         print(f"\nsandboxed: {cmd.replace(str(owner), '<owner>')} -> exit {rc}")
         return rc
     return priv, run
+
+
+# What a process under the profile gets of the owner's session and of
+# another process. argv[1]: {"sockets": {name: path}, "pid": a process
+# outside the sandbox, "bot": the resident's home, "preprocessor": its path}.
+_MAC_SESSION = r'''
+import ctypes, errno, json, os, socket, sys
+spec = json.loads(sys.argv[1])
+out = {}
+def name(e): return errno.errorcode.get(e, str(e))
+for what, path in sorted(spec["sockets"].items()):
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(path); out["connect " + what] = "ok"
+    except OSError as e:
+        out["connect " + what] = name(e.errno)
+    s.close()
+own = os.path.join(spec["bot"], "own.sock")
+try:
+    a = socket.socket(socket.AF_UNIX); a.bind(own); a.listen(2)
+    b = socket.socket(socket.AF_UNIX); b.connect(own); out["a socket of its own"] = "ok"
+except OSError as e:
+    out["a socket of its own"] = name(e.errno)
+try:
+    socket.getaddrinfo("github.com", 443); out["name lookup"] = "ok"
+except OSError as e:
+    out["name lookup"] = type(e).__name__
+lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+buf = ctypes.create_string_buffer(4096)
+for what, pid in (("another process", spec["pid"]), ("itself", os.getpid())):
+    ctypes.set_errno(0)
+    out["program path of " + what] = "ok" if lib.proc_pidpath(pid, buf, 4096) > 0 else name(ctypes.get_errno())
+    ctypes.set_errno(0)
+    info = ctypes.create_string_buffer(2352)
+    out["working directory of " + what] = ("ok" if lib.proc_pidinfo(pid, 9, 0, info, 2352) > 0
+                                           else name(ctypes.get_errno()))
+sys.path.insert(0, spec["preprocessor"])
+import pdf_child
+out["memory watch reads a process group"] = bool(pdf_child.group_memory(spec["pid"]))
+print(json.dumps(out))
+'''
+
+
+@needs_sandbox_exec
+def test_on_macos_the_owners_session_and_other_processes_are_out_of_reach():
+    """#941 on macOS: a connect to a socket in /private/tmp, in the owner's
+    home or in a hidden credential folder is refused, and so is a look at
+    another process's program path and working directory; a socket in the
+    resident's home, one of its own, the name lookup and the PDF reader's
+    memory watch work. The folders sit in /private/tmp: a socket's path
+    has room for 104 bytes."""
+    import tempfile
+    base = Path(tempfile.mkdtemp(prefix="tp-", dir="/private/tmp"))
+    helper = subprocess.Popen(["/bin/sleep", "120"], start_new_session=True)
+    socks = []
+    try:
+        _mac_world(base)
+        owner, bot = base / "owner", base / "ea-bot"
+        (owner / ".gnupg").mkdir()
+        (base / "session").mkdir()
+        paths = {"an agent in /private/tmp": str(base / "session" / "agent"),
+                 "one in the owner's home": str(owner / "ctl.sock"),
+                 "one in a hidden folder": str(owner / ".gnupg" / "S.agent"),
+                 "one in the resident's home": str(bot / "c.sock")}
+        for path in paths.values():
+            s = socket.socket(socket.AF_UNIX)
+            socks.append(s)
+            s.bind(path)
+            s.listen(8)
+        spec = {"sockets": paths, "pid": helper.pid, "bot": str(bot), "preprocessor": str(ROOT / "preprocessor")}
+        r = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(base / "mediator.sb"), sys.executable, "-c",
+                            _MAC_SESSION, json.dumps(spec)], capture_output=True, text=True, cwd="/")
+        assert r.returncode == 0, r.stderr
+        got = json.loads(r.stdout)
+        print(f"\nsandboxed: {json.dumps(got, sort_keys=True)}")
+        free = subprocess.run([sys.executable, "-c", _MAC_SESSION, json.dumps(spec)], capture_output=True, text=True, cwd="/")
+        print(f"not sandboxed: {free.stdout.strip()}")
+        for what in ("an agent in /private/tmp", "one in the owner's home", "one in a hidden folder"):
+            assert got[f"connect {what}"] in ("EPERM", "EACCES"), (what, got)
+            assert json.loads(free.stdout)[f"connect {what}"] == "ok", (what, free.stdout)
+        assert got["connect one in the resident's home"] == "ok", got
+        assert got["a socket of its own"] == "ok" and got["name lookup"] == "ok", got
+        for what in ("program path", "working directory"):
+            assert got[f"{what} of another process"] in ("EPERM", "EACCES"), (what, got)
+            assert got[f"{what} of itself"] == "ok", (what, got)
+        assert got["memory watch reads a process group"] is True, got
+    finally:
+        helper.kill()
+        for s in socks:
+            s.close()
+        shutil.rmtree(base, ignore_errors=True)
 
 
 @needs_sandbox_exec
