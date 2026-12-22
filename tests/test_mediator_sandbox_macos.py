@@ -269,7 +269,7 @@ def test_on_macos_the_launcher_exports_only_the_keys_a_service_takes(tmp_path):
     env = _launch_env(tmp_path, "EA_MODEL=made-up", "DYLD_INSERT_LIBRARIES=/tmp/made-up.dylib",
                       "PYTHONPATH=/tmp", "HTTPS_PROXY=http://127.0.0.1:9", "BASH_ENV=/tmp/x")
     r = subprocess.run(["bash", str(LAUNCHER), "--env", str(env), "--", "/usr/bin/env"], capture_output=True,
-                       text=True)
+                       text=True, env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)})   # only what the file adds
     assert r.returncode == 0, r.stderr
     assert "EA_MODEL=made-up" in r.stdout
     for key in ("DYLD_INSERT_LIBRARIES", "PYTHONPATH", "HTTPS_PROXY", "BASH_ENV"):
