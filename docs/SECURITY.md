@@ -1889,7 +1889,8 @@ rules, and where each is enforced:
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A row a lane moved to another thread
-  does not fold at once into a row of that thread. A scheduled send
+  does not fold at once into a row of that thread, and a repeat folds at
+  once only into the row that was on the list first. A scheduled send
   closes the rows the owner's record of the draft names and proposes a
   row only the staged file names.
 - **Ids from resident state are checked before use.** An owner process

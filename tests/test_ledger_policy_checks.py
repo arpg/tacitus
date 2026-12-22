@@ -457,6 +457,86 @@ def test_a_row_a_lane_moved_to_a_thread_does_not_fold_at_once(led, monkeypatch, 
     assert out["action"] == "proposed" and row("task-b2")["status"] == "open"
 
 
+def _created(led, rid: str, at: str) -> None:
+    conn = sqlite3.connect(str(led["path"]))
+    conn.execute("UPDATE ledger SET created_at = ? WHERE id = ?", (at, rid))
+    conn.commit()
+    conn.close()
+
+
+def test_a_row_a_lane_added_to_a_thread_is_not_the_survivor_of_an_older_row(
+        led, monkeypatch, capsys):
+    """Bypass: a lane added a row on another row's thread, then called the
+    older row a repeat of the new one; the older row, and every reply row
+    of its thread, closed at once. A fold closes at once only into the row
+    that was there first."""
+    in_chat_turn(monkeypatch)
+    # in the same second as the rows of the thread
+    rc, out = cli(monkeypatch, capsys, "add", "--id", "planted-1", "--type", "response_needed",
+                  "--description", "Anything", "--conversation-id", "conv-1", "--closes-on", "manual")
+    assert rc == 0 and row("planted-1")["conversation_id"] == "conv-1"
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a1", "--duplicate-of", "planted-1")
+    assert out["action"] == "proposed", out
+    assert row("response-a1")["status"] == "open" and row("response-a2")["status"] == "open"
+    # and later than them
+    monkeypatch.setattr(ledger, "_now", lambda: "2026-11-20T17:05:00Z")
+    rc, out = cli(monkeypatch, capsys, "add", "--id", "planted-2", "--type", "response_needed",
+                  "--description", "Anything else", "--conversation-id", "conv-1",
+                  "--closes-on", "manual")
+    assert rc == 0
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of", "planted-2")
+    assert out["action"] == "proposed", out
+    assert row("response-a1")["status"] == "open" and row("response-a2")["status"] == "open"
+    assert led["archived"] == []
+    # with his words it is a claim on the older row, never a close now
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of", "planted-2",
+                  "--user-said", "that one is a repeat")
+    assert row("response-a2")["status"] == "open" and led["archived"] == []
+    # the new row folds into the older one at once: nothing the list held is lost
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "planted-2", "--duplicate-of", "response-a1",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("response-a1")["status"] == "open"
+
+
+def test_a_repeat_folds_at_once_into_the_older_row_whoever_added_it(led, monkeypatch, capsys):
+    """Honest flows: a newer repeat folds into an older row a lane added
+    in an earlier turn, and of two rows written in the same second the
+    later folds into the earlier."""
+    in_chat_turn(monkeypatch)
+    monkeypatch.setattr(ledger, "_now", lambda: "2026-11-19T09:00:00Z")
+    cli(monkeypatch, capsys, "add", "--id", "asked-1", "--type", "task",
+        "--description", "Order the easel", "--conversation-id", "conv-7", "--closes-on", "manual")
+    led["owner"]["is"] = True
+    monkeypatch.setattr(ledger, "_now", lambda: NOW)
+    for rid in ("found-1", "found-2"):
+        cli(monkeypatch, capsys, "add", "--id", rid, "--type", "task",
+            "--description", "Order the easel (mail)", "--conversation-id", "conv-7",
+            "--closes-on", "manual")
+    led["owner"]["is"] = False
+    in_chat_turn(monkeypatch, OTHER_RUN)
+    # same second: the later row into the earlier one, never the reverse
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "found-1", "--duplicate-of", "found-2",
+                  "--skip-archive")
+    assert out["action"] == "proposed" and row("found-1")["status"] == "open"
+    cli(monkeypatch, capsys, "add", "--id", "found-4", "--type", "task",
+        "--description", "Order the easel (again)", "--conversation-id", "conv-7",
+        "--closes-on", "manual")
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "found-2", "--duplicate-of", "found-4",
+                  "--skip-archive")
+    assert out["action"] == "proposed" and row("found-2")["status"] == "open"
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "found-2", "--duplicate-of", "found-1",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("found-1")["status"] == "open"
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "found-1", "--duplicate-of", "asked-1",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("asked-1")["status"] == "open"
+    # a survivor whose date cannot be read is not taken as older
+    _created(led, "asked-1", "some time ago")
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "found-4", "--duplicate-of", "asked-1",
+                  "--skip-archive")
+    assert out["action"] == "proposed" and row("found-4")["status"] == "open"
+
+
 def test_a_thread_the_owner_set_or_a_lane_moved_back_still_folds(led, monkeypatch, capsys):
     """Honest flows: the owner's own process moves a row to a thread, and
     the fold then closes at once; a lane that moved a row away and an
@@ -465,9 +545,9 @@ def test_a_thread_the_owner_set_or_a_lane_moved_back_still_folds(led, monkeypatc
     cli(monkeypatch, capsys, "update", "--id", "task-b1", "--conversation-id", "conv-3")
     led["owner"]["is"] = False
     in_chat_turn(monkeypatch)
-    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--duplicate-of", "task-b2",
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1",
                   "--skip-archive")
-    assert out["action"] == "closed" and row("task-b2")["status"] == "open"
+    assert out["action"] == "closed" and row("task-b1")["status"] == "open"
     cli(monkeypatch, capsys, "update", "--id", "response-a2", "--conversation-id", "conv-9")
     led["owner"]["is"] = True
     cli(monkeypatch, capsys, "update", "--id", "response-a2", "--conversation-id", "conv-1")

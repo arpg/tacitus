@@ -19,7 +19,9 @@
   goes out: you get a card to confirm it.
 - **An item moved to another conversation is not merged without you.**
   When the assistant moves an item to another mail thread and then calls
-  it a repeat of an item there, you are asked first.
+  it a repeat of an item there, you are asked first. The same holds when
+  it calls an older item a repeat of one it has just added: only the
+  newer of two items is merged into the older without a card.
 - **A work item the assistant says you finished waits on a card.** When
   Tacitus cannot find where you said a letter, review or form is done, a
   card now asks you; before, nothing was shown.
