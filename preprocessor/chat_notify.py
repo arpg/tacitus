@@ -643,7 +643,7 @@ def web_direct(text: str) -> bool:
 # The alerts and reports the web chat's status light carries, in any mode.
 # A state kind: the light reads the poster's own record, so the post is
 # left out. A notice kind: kept in the store until the owner marks it read
-# (the security alerts he must see; docs/SECURITY.md). An event kind: kept
+# (the security alerts he must see; docs/security-model.md). An event kind: kept
 # as a history entry, read as it comes (`event:<kind>` in the store).
 
 LIGHT_STATE_KINDS = ("sentinel", "boundary", "plugin-integrity")

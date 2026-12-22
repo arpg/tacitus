@@ -4,7 +4,7 @@
 # passes each request to the bot on the compose network as sent: the same
 # Host header, path and body. The bot answers an API request only when
 # Host is public_url's host and port, and a POST only with public_url's
-# Origin. The chat needs an origin of its own (docs/SECURITY.md, Web
+# Origin. The chat needs an origin of its own (docs/security-model.md, Web
 # chat): serve nothing else on this host name and port.
 #
 # As it stands this serves the chat's pages and its sign-in (the pairing

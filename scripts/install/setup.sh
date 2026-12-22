@@ -390,7 +390,7 @@ echo "=== Crontab Installation ==="
 echo "Why: the briefings and the ledger upkeep run on a schedule, with no one at the keyboard."
 echo ""
 
-# The cron jobs are owner processes (docs/SECURITY.md, "Owner trust rules").
+# The cron jobs are owner processes (docs/security-model.md, "Owner trust rules").
 # They run the committed code: the deployed tree that
 # deploy/harden-permissions.sh seeds and the post-commit hook keeps at HEAD,
 # or this checkout until that step has run. Their output goes to the

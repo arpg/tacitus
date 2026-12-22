@@ -21,7 +21,7 @@ v1.2.0, SETUP.md "The service account").
 ## Why, and what it gives up
 
 The owner's install lives under the owner's home, which is closed to ea-bot
-on purpose (`docs/SECURITY.md`: a prompt-injected EA is an ea-bot shell), so
+on purpose (`docs/security-model.md`: a prompt-injected EA is an ea-bot shell), so
 ea-bot cannot run it.
 
 The first macOS install instead used a root-owned copy at

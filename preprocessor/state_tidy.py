@@ -50,7 +50,7 @@ link. A file is removed only when it is still the file the sweep looked at.
 
 Who does the work. The sweep (`sweep`) runs as the resident, the user that
 owns both folders: an owner process removes and writes nothing there with
-its own access (docs/SECURITY.md, "Owner trust rules"), and the sweep refuses
+its own access (docs/security-model.md, "Owner trust rules"), and the sweep refuses
 to run in one. The owner's daily tick (scripts/persistence-digest.py, after
 the log rotation) calls run(): it reads the switch, starts the sweep as one
 child (`sudo -n -u ea-bot /usr/bin/python3 -I <the resident's tree>/

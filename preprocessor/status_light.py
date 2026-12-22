@@ -49,7 +49,7 @@ resident pane (chat turns do not use it), a tuning or tool model's own
 breaker, an update channel set in the wrong file or a tree not yet laid
 out for updates (the doctor reports those).
 
-Trust (docs/SECURITY.md, Owner trust rules). Every file the sources read
+Trust (docs/security-model.md, Owner trust rules). Every file the sources read
 in the owner's private space is checked as an owner file. What comes from
 the resident's space (the breakers, user-profile.json) adds a condition in
 the fixed words here, with only checked fields (a known service name, a
@@ -1103,7 +1103,7 @@ def _no_working_hours(wh: dict) -> Condition:
 
 # ── the level the owner's PDF reads used ─────────────────────────────
 
-PDF_CHECK = ("Run python3 preprocessor/pdf_child.py --check on the computer; docs/SECURITY.md, "
+PDF_CHECK = ("Run python3 preprocessor/pdf_child.py --check on the computer; docs/security-model.md, "
              "Mail attachments, says what each level protects.")
 
 
@@ -1162,7 +1162,7 @@ def src_netpolicy(ctx: Ctx, system: str | None = None, state=None) -> list[Condi
         f"{state['problem']}.",
         "Run sudo bash deploy/enable-resident-netpolicy.sh --status on the computer. " + ASK, "netpolicy",
         f"{NP.PF_STATE_FILE}: {state.get('why') or state['problem']} (deploy/macos/resident-netpolicy-load.sh, "
-        "docs/SECURITY.md).")]
+        "docs/security-model.md).")]
 
 
 # ── the web chat's Tailscale sign-in ───────────────────────────────
@@ -1186,7 +1186,7 @@ def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
             f"new browser asks for the sign-in code.",
             f"Someone at {_brand.product()}'s computer needs to do one of two short steps before then. "
             + ASK, "signin", f"{detail}. Steps: {fix} (botcore/botcore/chat/tailnet_source.py, "
-            "docs/SECURITY.md, Web chat).", push=True)]
+            "docs/security-model.md, Web chat).", push=True)]
     if "pairing token only" in detail or "every browser pairs" in detail:
         title = "Phones sign in with the code only"
         line = (f"{_brand.product()} does not take the sign-in from your phone on this computer now, "
@@ -1199,7 +1199,7 @@ def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
         "signin", "warn", title, line,
         f"Someone at {_brand.product()}'s computer can switch to the safer way. " + ASK, "signin",
         f"{detail}." + (f" Steps: {fix}" if fix else "") +
-        " (botcore/botcore/chat/tailnet_source.py, docs/SECURITY.md, Web chat).")]
+        " (botcore/botcore/chat/tailnet_source.py, docs/security-model.md, Web chat).")]
 
 
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [

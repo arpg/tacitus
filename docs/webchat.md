@@ -10,7 +10,7 @@ the bot keeps its primary front end (Slack) and mirrors every
 post, update, card and reaction into the web front end, and accepts
 input from either side, so the owner can try the new interface against
 live traffic. The security rules (who is the owner, the origin rule,
-what the bot serves at all) are in docs/SECURITY.md, Web chat; each is
+what the bot serves at all) are in docs/security-model.md, Web chat; each is
 restated below where it applies.
 
 Three parts, built in parallel against this contract:
@@ -693,7 +693,7 @@ carries that button instead.
 | A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar, or the bot's lookup of meetings with an item's people did not read a calendar twice in a row, an Outlook one only where the calendar is Outlook; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess and by the bot's lookup (`preprocessor/calendar_people.py`) | warn; what to do follows the reason: sign in again for a sign-in that is gone (Connect for a Google calendar, Sign in again for an Outlook one; on the computer where the Graph gate holds Outlook's and its sign-in from the chat is off), nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | Working hours are not set (the owner's last read of the EA-Managed calendar found no `wh` event in the days it reads ahead, so no scheduling answer has times; a read that finds one clears it, a read of that calendar that fails leaves it as it was, and an install with no EA-Managed calendar never shows it) | the same record (`no_working_hours`) | warn, no push; what to do: add a repeating `wh Working Hours` event to the EA-Managed calendar (docs/SCHEDULING.md, Change working hours). Each scheduling answer still says availability cannot be computed |
 | No calendar for working hours (the scheduling preferences name no EA-Managed calendar, so no scheduling answer has times; shown only on a mode that creates events, assistant and collaborator, whose mode is the only field read from `ea-config.json`; a reviewer install, where the calendar is optional, shows nothing; a read that finds the calendar set up clears it) | the same record (`no_ea_calendar`) | warn, no push, no chat post; what to do: create the EA-Managed calendar and record its id (docs/SETUP.md, The EA-Managed calendar). Each scheduling answer still says availability cannot be computed |
-| PDFs read with less protection (the owner's last read of a sender's PDF used the separated fallback: this computer has no sandbox for it, so pdftotext read it in a separate, limited process); PDFs in mail are not read (no sandbox and no pdftotext, so the text of each PDF was skipped and its record says so); a read in the sandbox clears either (docs/SECURITY.md, Mail attachments) | the record of the level the reads used (`pdf-reader.json`, `preprocessor/pdf_child.py`), written by the owner's PDF reads | warn, no push; the details name the level, what held and the fix (a Linux kernel with Landlock and seccomp, sandbox-exec on macOS, or poppler-utils), and `python3 preprocessor/pdf_child.py --check` |
+| PDFs read with less protection (the owner's last read of a sender's PDF used the separated fallback: this computer has no sandbox for it, so pdftotext read it in a separate, limited process); PDFs in mail are not read (no sandbox and no pdftotext, so the text of each PDF was skipped and its record says so); a read in the sandbox clears either (docs/security-model.md, Mail attachments) | the record of the level the reads used (`pdf-reader.json`, `preprocessor/pdf_child.py`), written by the owner's PDF reads | warn, no push; the details name the level, what held and the fix (a Linux kernel with Landlock and seccomp, sandbox-exec on macOS, or poppler-utils), and `python3 preprocessor/pdf_child.py --check` |
 | The Tailscale sign-in uses the weaker way (header sign-in over loopback TCP); Phones sign in with the code only (the sign-in is off for this Tailscale, or over TCP and tailscale serve does not reach the Unix socket) | the running web chat's own reading of its sign-in (`tailnet_source.posture`); the detail names the `tailscale serve` command for the Unix socket and the root step (Identity and auth) | warn |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
@@ -817,7 +817,7 @@ he can answer (the housekeeping's).
 | The daily tidy of old scratch files | `state_tidy.py` (the persistence digest's tick) | a history entry ("Old scratch files") with the counts in its Details, at most once a week and only when something can go or went |
 | A scheduled run that posted a status line in place of its work | `run-agent.sh`, `run-plugin.sh` (`notice="run:<job>"`) | a history entry ("A scheduled job did not run"); Home carries a briefing's, as before; three in a row are a condition |
 
-The must-read kinds are the security alerts of docs/SECURITY.md (Owner
+The must-read kinds are the security alerts of docs/security-model.md (Owner
 trust): `tripwire`, `outbound`, `outbound-check`, `persistence` and
 `preferences` (`chat_notify.LIGHT_NOTICE_KINDS`). Each stays on the light,
 on top of its level, until the owner taps Got it, and ends in the history
@@ -919,6 +919,30 @@ pattern about items names them in the words Today shows for them, or is
 not shown: "Budget memo has waited 123 days; 518 items made after it have
 closed." A figure about all items names none: "Small items close in about
 a day; important ones wait about 9 days." No nudge, no cheer.
+
+**Closed without asking** (Settings, Closed without asking;
+`closed_unasked_page.WebSettings`, `/api/settings/closed`, registered
+beside Home's page). One page for what the closure policy's quiet and
+promoted tiers did (docs/ARCHITECTURE.md, the closure hill climb). GET is
+`{"days": 30, "closes": [{"id", "title", "at", "why", "state", "undo"}],
+"more", "signals": [{"signal", "name", "hand", "now", "lines"}], "on"}`:
+every close made without a card in the last 30 days, the ones that still
+stand first, each by the title Today gives it (a kept item by its fixed
+name), with its evidence in plain words; then each kind of evidence with
+the owner's hand (`ask`, `quiet` or `auto`), what it does now and what it
+still needs before it closes without asking. POST makes one change:
+`{"undo": "<row id>"}` is Not done on a close that stands (Home's own
+reopen: the row opens, the signal is vetoed for it, the row is held), and
+`{"signal", "hand"}` is `closure_policy.set_hand`. Both run in the bot's
+process, which is the owner's, and only from the owner's own web chat: a
+copy that reaches the bot through the relay reads the page and shows no
+control. No chat turn and no tool of the assistant's sets a hand: the page
+takes no staged request, and `closure_policy.py hand` refuses a process
+that is not the owner's.
+The ledger's events name the signals, and the assistant's account can
+write those: a signal the page has no name for reads "Other evidence"
+with at most the start of a name in a signal's shape, and only a kind the
+code knows or the owner's own policy file holds gets a row and a choice.
 
 **The deeper briefing** (`preprocessor/home_deeper.py`). Each open
 ledger row has a briefing written ahead of the tap and stored, so an
@@ -3149,7 +3173,7 @@ the bot's.
 
 ## A passkey for Send
 
-Where the Graph gate holds the mail sign-in (docs/SECURITY.md, The Graph
+Where the Graph gate holds the mail sign-in (docs/security-model.md, The Graph
 gate), Settings shows "Passkey for Send". A tap makes a passkey on this
 device and posts its public half to `/api/settings/passkey`; the row then
 shows a code and the one command that installs it

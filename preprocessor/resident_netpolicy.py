@@ -55,7 +55,7 @@ serve status`), D-Bus, tmux and the resolver's varlink socket are Unix
 sockets, which the policy does not touch. Nor does it see a connection
 another process makes: tailscaled makes connections that a local program
 asks it for, so the web chat's owner sign-in rests on the chat's own checks
-(docs/SECURITY.md, Web chat), not on this policy. Every other service the EA uses
+(docs/security-model.md, Web chat), not on this policy. Every other service the EA uses
 (Anthropic, Microsoft Graph behind the mediator, Google, GitHub, npm,
 Hugging Face, and the hosts each plugin lists in its manifest) is on the
 internet. An

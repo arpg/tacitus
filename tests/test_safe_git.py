@@ -277,5 +277,5 @@ def test_the_push_rules_leave_the_tools_verbs_alone(command):
 def test_the_deny_list_calls_spelling_rules_a_backstop():
     text = (ROOT / "scripts" / "disallowed-tools.txt").read_text()
     assert "backstop, not a boundary" in text
-    sec = (ROOT / "docs" / "SECURITY.md").read_text()
+    sec = (ROOT / "docs" / "security-model.md").read_text()
     assert "backstop, not a boundary" in sec

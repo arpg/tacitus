@@ -417,7 +417,7 @@ fi
 # -------------------------------------------------------------------
 # Claude Code invocation — runs as ea-bot for security isolation.
 # Isolation is MANDATORY. This script refuses to run without the
-# ea-bot Unix user, matching ea-chat-bot.py and docs/SECURITY.md
+# ea-bot Unix user, matching ea-chat-bot.py and docs/security-model.md
 # Layer 1. See scripts/install/setup-ea-user.sh (Linux) or scripts/install/setup-ea-user-macos.sh.
 #
 # --- Notice to Claude Code agents editing this file ---------------
@@ -440,7 +440,7 @@ try: print(pwd.getpwnam("ea-bot").pw_dir)
 except KeyError: sys.exit(1)' 2>/dev/null) || {
     echo "FATAL: Unix user 'ea-bot' does not exist. Isolation is" >&2
     echo "mandatory — see docs/SETUP.md §8b (scripts/install/setup-ea-user.sh on Linux," >&2
-    echo "scripts/install/setup-ea-user-macos.sh on macOS) and docs/SECURITY.md." >&2
+    echo "scripts/install/setup-ea-user-macos.sh on macOS) and docs/security-model.md." >&2
     exit 2
 }
 EA_BOT_SCRIPT_DIR="$EA_BOT_HOME/ea-system"

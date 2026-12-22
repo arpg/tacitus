@@ -190,7 +190,7 @@ least tied to the bot's globals. `ea-chat-bot.py` goes from 20,171 lines to
 | `arms.py` | The reply check for project rooms, the Codex and remote arms' turns, withheld revisions, Claude's backstop | 531 | 18 | 11 |
 | `handoffs.py` | Hand-offs from the remote briefing and their loop | 306 | 12 | 9 |
 
-The isolation check (Layer 1, docs/SECURITY.md) stays in the bot with its
+The isolation check (Layer 1, docs/security-model.md) stays in the bot with its
 startup audit line; `claude_run.py` is bound the user, home and binary it
 settles. In the claim protocol, the claims moved and the posting
 (`_staged_route`, `_post_staged_action`, `_post_claimed_actions`) stayed,

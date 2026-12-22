@@ -855,7 +855,7 @@ POSTERS = {
     "preprocessor/mail_privacy.py": ("remote-report", "remote-warning"), "preprocessor/invite_eval.py": "invite-eval",
     "preprocessor/row_housekeeping.py": "housekeeping", "preprocessor/state_tidy.py": "tidy",
 }
-# The security alerts the owner must read and mark seen (docs/SECURITY.md:
+# The security alerts the owner must read and mark seen (docs/security-model.md:
 # the sealed-mail tripwire, a protection on the web that did not hold, the
 # web requests to check, a change in the stores that steer later sessions,
 # a rule or setting that changed), and the two of them that push.

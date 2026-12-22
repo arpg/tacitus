@@ -17,7 +17,7 @@ what sealed mail asks for. It runs in an owner process only (the
 mediator's child of `mail_actions.py describe-attachment`), which holds
 the endpoint's key.
 
-No image decoder runs in an owner process (docs/SECURITY.md, "Mail
+No image decoder runs in an owner process (docs/security-model.md, "Mail
 attachments"). The resize or conversion the model call needs
 (`model_image`), and the shrink of a photo a Gmail draft attaches
 (`shrink_image`), run there in a child as the resident (`as_resident`):

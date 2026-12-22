@@ -30,13 +30,17 @@ The model runs as a separate Unix user that holds no mail token and no
 chat credential, and it cannot change the code it runs.
 
 Tacitus runs on one always-on Linux or macOS machine that you or your
-department control. It needs a Microsoft 365 app registration with
-delegated permissions ([docs/it-request.md](docs/it-request.md) lists
-them for an IT group), a Claude or ChatGPT subscription, and Tailscale
-to reach the chat from a phone. Tacitus runs no service that holds
-your data: the tokens, the ledger and the chat history stay on that
-machine. The code is free software under the AGPL, and every gate this
-page names is in this repository.
+department control. It works on one mail account, in Outlook (Microsoft
+365) or Gmail: setup lists the accounts the machine already knows, and
+you pick yours. Outlook needs an app registration with delegated
+permissions ([docs/it-request.md](docs/it-request.md) lists them for an
+IT group); Gmail needs a Google OAuth app of your own
+([docs/SETUP.md](docs/SETUP.md#gmail-with-no-microsoft-account)). It also
+needs a Claude or ChatGPT subscription, and Tailscale to reach the chat
+from a phone. Tacitus runs no service that holds your data: the tokens,
+the ledger and the chat history stay on that machine. The code is free
+software under the AGPL, and every gate this page names is in this
+repository.
 
 ## How you talk to it
 
@@ -200,10 +204,22 @@ human assistant.
   runs as you and refuses to send without an action that only you can
   take.
 - **The model cannot change its own rules.** The code it runs is
-  read-only to it. Changes come from your checkout and nowhere else.
+  read-only to it. A new release comes only as a tag signed with the
+  project's key, which the updater checks before it installs anything;
+  a release that does not come up healthy is switched back
+  ([docs/updates.md](docs/updates.md)).
+- **A hostile attachment stays contained.** A sender's PDF is read in a
+  sandboxed process away from your mail sign-in, or by a separate
+  limited reader, or not at all, and the status light says which.
+- **The chat is yours alone.** The web chat counts a request as yours
+  only with your Tailscale login from another device of your tailnet,
+  the pairing token, or a device you paired and approved.
 - **You can read all of it.** The gates are in this repository.
-  [docs/SECURITY.md](docs/SECURITY.md) has the threat model and a list of
-  what a prompt injection cannot do.
+  [docs/security-model.md](docs/security-model.md) has the threat model,
+  each protection with its limits, and what a prompt injection cannot
+  do. [docs/security-owner-steps.md](docs/security-owner-steps.md) lists
+  the few steps that are yours, such as the one root command after
+  setup. To report a vulnerability, read [SECURITY.md](SECURITY.md).
 
 ```mermaid
 sequenceDiagram
@@ -243,7 +259,8 @@ tagged and without attendees.
 | Web chat | Stable | The bot's own chat, installed on your phone as an app, with notifications and a relay for off the tailnet. Runs alone or beside Slack. The chat that new features land in first. See [docs/webchat.md](docs/webchat.md). |
 | Your other devices | Beta | With Tailscale, open the chat's address on the device. Without it, open Settings, then Devices, and tap A computer: type the code it shows at the hosted app on the computer, and approve the computer from your phone. See [docs/INSTALL.md](docs/INSTALL.md#use-tacitus-on-your-other-devices). |
 | Plugins | Stable | Personal and institution features live in plugins with declared capabilities, outside the core. See [docs/plugins.md](docs/plugins.md). |
-| Local model for mail | Beta | Reads and summarizes mail, writes drafts, and posts digests on a model you host. See [docs/remote-llm.md](docs/remote-llm.md). |
+| Local model for mail | Beta | Reads and summarizes mail, writes drafts, and posts digests on a model you host. See [docs/llm-lanes.md](docs/llm-lanes.md). |
+| Updates | Stable | An hourly job installs each signed release when nothing is running and switches back when the release is not healthy. No button, no command. See [docs/updates.md](docs/updates.md). |
 | Letters of recommendation | Beta | Finds the matching letter in your files, uploads it to the portal, then reports. It matches by student name, so check that the letter fits the program. |
 | Slide decks | Beta | Builds Slidev decks from your theme and serves them on your tailnet only, with a PDF. |
 
@@ -286,11 +303,15 @@ covers prompt construction, data flow and the approval gates.
 - [docs/webchat.md](docs/webchat.md): the web chat, its API and its notifications
 - [docs/webchat-relay.md](docs/webchat-relay.md): the relay for a phone off the tailnet
 - [docs/SCHEDULING.md](docs/SCHEDULING.md): the solver and your scheduling rules
-- [docs/remote-llm.md](docs/remote-llm.md): running mail through a model you host
+- [docs/install-macos.md](docs/install-macos.md): the install on a Mac
+- [docs/llm-lanes.md](docs/llm-lanes.md): running mail through a model you host
+- [docs/updates.md](docs/updates.md): how an install updates itself
 - [docs/RUNBOOK.md](docs/RUNBOOK.md): day-to-day operation and recovery
 
 **Reviewing it**
-- [docs/SECURITY.md](docs/SECURITY.md): threat model and the code-enforced gates
+- [docs/security-model.md](docs/security-model.md): threat model, each protection and its limits
+- [docs/security-owner-steps.md](docs/security-owner-steps.md): the owner's steps, with how to verify and undo each
+- [SECURITY.md](SECURITY.md): how to report a vulnerability
 - [docs/mail-mediation-spec.md](docs/mail-mediation-spec.md): why the model holds no mail token
 - [docs/it-request.md](docs/it-request.md): permissions, data flow and a security summary for your IT group
 
@@ -308,11 +329,18 @@ covers prompt construction, data flow and the approval gates.
 This is research software from a university robotics lab, with one
 maintainer, who built it in a moment of desperation in March 2026 and has
 improved and run it ever since.
-Outlook is required today; Gmail works as a second account. Linux is the
-primary platform and macOS is supported. Codex is generally supported
-but is not thoroughly tested. Windows (WSL2 is untested), a Gmail-only
-install and a hosted service are out of scope until someone contributes
-them. Expect rough edges in the install.
+The mail is in Outlook or Gmail; an account that only a Mac's own Mail
+app reads, such as iCloud, shows in setup's list but cannot be picked
+yet. Linux is the primary platform. macOS is supported: the install,
+the services, mail mediation with the mediator's sandbox and the
+assistant's network limit work there, and the update job is in place.
+[docs/dev/macos-parity.md](docs/dev/macos-parity.md) lists every
+difference; the main ones are that a Mac has no Graph gate, cannot pin
+the token folder or hide other processes from the assistant's account,
+and takes no Tailscale sign-in in the web chat (each browser pairs once
+with the token). Codex is generally supported but is not thoroughly
+tested. Windows (WSL2 is untested) and a hosted service are out of scope
+until someone contributes them. Expect rough edges in the install.
 
 - A question or help with an install: [Discussions](https://github.com/arpg/tacitus/discussions).
 - A bug: [an issue](https://github.com/arpg/tacitus/issues/new/choose),

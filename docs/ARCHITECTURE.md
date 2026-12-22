@@ -3,7 +3,7 @@
 Prompt construction, data flow, tool availability, and approval gates.
 
 For the security threat model, autonomy tiers, and "what prompt
-injection cannot do", see [SECURITY.md](SECURITY.md). For auth
+injection cannot do", see [security-model.md](security-model.md). For auth
 pathways and token lifetimes, see [AUTHENTICATION.md](AUTHENTICATION.md).
 For the resident-session lifecycle and per-dispatch context selection,
 see [llm-harness.md](llm-harness.md).
@@ -2267,7 +2267,7 @@ check, cross, ...).
   (`tailscale serve --https=<port>` proxies a path to the port; its
   identity header is the login, on tailscaled's own connection only) or
   by a pair token. It serves only the owner-private chat block, from
-  private files outside the resident's tree (docs/SECURITY.md, Web
+  private files outside the resident's tree (docs/security-model.md, Web
   chat). With the app closed, a new card, a bot message in the DM (Action
   requests in the app) and a
   loud alert arrive as Web Push notifications (`chat/web_push.py`:
@@ -2332,7 +2332,7 @@ State the bot must trust lives in `EA_PRIVATE_DIR`, default
 `/home/<you>/.ea-private/` (owner-only `0700`): the card registry, the
 web chat's store, the button stores
 (`button-payloads.json`, `draft-confirmations.json`) and the Slack
-webhook file. See [SECURITY.md](SECURITY.md) Layer 3.
+webhook file. See [security-model.md](security-model.md) Layer 3.
 
 **Thread identity.** `channel` and `thread_ts` keep their names through
 the core and are opaque strings whose shape belongs to the frontend.
@@ -2386,7 +2386,7 @@ fills every missing key. The default means a Slack install needs no
 config change. `chat.frontend` takes `web` or `slack` (`memory` in the
 tests); any other value stops the bot at start, and the doctor fails it.
 The web chat needs no secret, and owner processes take the chat block
-from `~/.ea-private/chat.json` (docs/SECURITY.md, "Owner trust
+from `~/.ea-private/chat.json` (docs/security-model.md, "Owner trust
 rules"). Slack keeps its
 `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and the `EA_SLACK_*` lines in
 `.env`. `ea_config feature slack` is an alias of `feature chat`. The
@@ -2798,7 +2798,7 @@ slice, with a pane-capture fallback for an already-blocked prompt), and the bot
 posts a `:warning:` with the reset time instead of timing out silently.
 
 The pane runs `--dangerously-skip-permissions`: the ea-bot UNIX USER
-is the sandbox (see SECURITY.md "Resident Pane"); the
+is the sandbox (see security-model.md "Resident Pane"); the
 `--disallowed-tools` deny list and the code-level confirm-token gates
 still apply. An interactive permission prompt would otherwise freeze
 the lane with nobody at the keyboard.
@@ -3326,7 +3326,7 @@ call `request-confirm` to mint itself a token. It STAGES
     owner-side graph_actions or gmail_client run of one takes itself
 ```
 
-One human click authorises one draft at one time. See SECURITY.md
+One human click authorises one draft at one time. See security-model.md
 Layer 3 for why the signature, not the queue file, is the authority.
 
 Events created through `graph_client.create_event` carry `showAs: "busy"` in
@@ -3775,7 +3775,7 @@ only by owner processes (crons, agents, plugins, sentinel, the mediator,
 cost) go to `~/.ea-private/logs` via `log_paths.owner_log_dir()`; logs an
 ea-bot process writes stay in the shared `~/.ea/logs` (`fetch-url.log`,
 `missed-closures.log`). `ea-doctor` checks the service hardening. Full
-rationale: docs/SECURITY.md, "Owner services off the ea-bot tree".
+rationale: docs/security-model.md, "Owner services off the ea-bot tree".
 
 
 ```
@@ -3818,7 +3818,7 @@ never sends, so under mediation it runs owner-side with the token instead of
 faulting when ea-bot cannot read the cache at `import graph_client`. One
 scoped exception is un-gated: attendee-less holds on the dedicated
 EA-Managed calendar (a personal block that emails no one). See
-[SECURITY.md](SECURITY.md) Layer 5 and
+[security-model.md](security-model.md) Layer 5 and
 [mail-mediation-spec.md](mail-mediation-spec.md).
 
 On-demand public web access also uses this queue (`web_browser.py
@@ -4280,7 +4280,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
 | `preprocessor/chat_upload.py` | LLM-runnable upload and thread post; stages through `chat_outbox` when no credential is readable |
 | `botcore/botcore/chat/find.py` | Find or ask's rule: how the words the owner types pick and order rows (a word's start, its inside, one typing error; title over detail; a state word as a filter). `WebFrontend.find` ranks the to-dos, people and conversations with it (docs/webchat.md, Find or ask) |
-| `botcore/botcore/chat/web_frontend.py` | `WebFrontend`, the bot's own web chat: serves the static app (`chat/webui/`, no build step) and a JSON API over loopback HTTP, stdlib only; keeps messages, cards, reactions, files and the read marks per thread (every device shows the store's unread counts) in a SQLite store in the owner-private directory; one server-sent event stream with replay from the last seen sequence. The owner signs in by the Tailscale login header on tailscaled's own connection, or by the pairing cookie; it serves only the owner-private chat block, and refuses another origin before auth; at most 64 connections, 8 from one address other than loopback (`peer_connections`) (docs/webchat.md, docs/SECURITY.md "Web chat") |
+| `botcore/botcore/chat/web_frontend.py` | `WebFrontend`, the bot's own web chat: serves the static app (`chat/webui/`, no build step) and a JSON API over loopback HTTP, stdlib only; keeps messages, cards, reactions, files and the read marks per thread (every device shows the store's unread counts) in a SQLite store in the owner-private directory; one server-sent event stream with replay from the last seen sequence. The owner signs in by the Tailscale login header on tailscaled's own connection, or by the pairing cookie; it serves only the owner-private chat block, and refuses another origin before auth; at most 64 connections, 8 from one address other than loopback (`peer_connections`) (docs/webchat.md, docs/security-model.md "Web chat") |
 | `botcore/botcore/chat/shadow_frontend.py` | `ShadowFrontend`: drives a primary (Slack) and mirrors every post, update, card, status line, reaction and file into the web front end under the primary's ids; takes the owner's input from either side (a web message goes into the primary as the bot, its id kept in the owner-private list); copies the last `web.backfill_days` of history at start; a shadow failure is logged and never reaches the core |
 | `botcore/botcore/chat/web_push.py` | Web Push for the web chat: a VAPID key pair made on first use, each payload encrypted to the subscription (RFC 8291, `aes128gcm`, the `cryptography` package) and padded, sent only to the browser vendors' push hosts with no redirect; a card shows only its title, a DM message its first line; one push per thread in two minutes |
 | `botcore/botcore/chat/action_requests.py` | Action requests as blocks in the web chat (docs/webchat.md, Action requests): a request's folded words from its card's kind and labelled fields (the action, who, what, when; its title for a card with none), and its urgency (overdue, soon by two working days, calm; the `requests` row of `botcore/botcore/chat/urgency.py`) from its linked deadline, its event's start, its buttons' last day and its wait; a request Tacitus is acting on (`working`), the request a status line links to (`next`) and the bot's lines that belong to it, by tag (`lines_of`) |
@@ -4344,11 +4344,11 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/mail_snapshot.py` | One listing of the inbox and one of Sent Items per tick for the scheduled readers: after `accounts.share_tick_reads` (the entry points of the mail tagger, the admissions sweep and the preprocessor's runs), `accounts.mail()` gives `SharedReads`, whose inbox window reads (up to three days; the tagger's list since its last tick) and Sent Items window reads (`get_sent` up to seven days without bodies; the tagger's list on sentDateTime since its last tick) come from the folder's last listing when it is younger than the reader's max age (60 s for the tagger, 150 s for the others) and no move or send came after it (`ea_moves.record`, `sent_quietly` from graph_client, gmail_client and the Mac backend, and every write through the wrapper retire it; a Sent Items listing made within 60 s of a send serves only its own reader); one reader lists under a lock while the others wait; on Gmail the tagger's small read never makes a listing, and a Sent Items listing is made only by a read of its whole window. The store is `<private_dir>/mail-snapshot/`, through owner_trust's checks; `status` gives each listing's age and the listings a day by folder |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
-| `preprocessor/mediator_guard.py` | Read-only, as the owner on Linux: whether the running mediator's guard on owner files holds (its AppArmor label, and `access(W_OK)` of each listed file through its `/proc/<pid>/root`); the boundary audit and the doctor show the verdict (docs/SECURITY.md, "The mediator's sandbox") |
-| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
+| `preprocessor/mediator_guard.py` | Read-only, as the owner on Linux: whether the running mediator's guard on owner files holds (its AppArmor label, and `access(W_OK)` of each listed file through its `/proc/<pid>/root`); the boundary audit and the doctor show the verdict (docs/security-model.md, "The mediator's sandbox") |
+| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/security-model.md, Layer 6) |
 | `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
 | `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
-| `preprocessor/graph_gate_signin.py` | The gate's own sign-in from the chat (off unless root turns it on): the link, the claim of a pasted address, the code trade and the account check, inside the gate (docs/SECURITY.md, Layer 6) |
+| `preprocessor/graph_gate_signin.py` | The gate's own sign-in from the chat (off unless root turns it on): the link, the claim of a pasted address, the code trade and the account check, inside the gate (docs/security-model.md, Layer 6) |
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/plugin_run.py` | `plugin_run.py <script.py> <args>`: a plugin's own script from a Codex turn, run by the mediator as the resident outside the sandbox when the plugin tool grants allow that command line and no deny rule matches (`plugin_registry.script_call_error`); everywhere else the script runs in place |
@@ -4382,7 +4382,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/net_probe.py` | One line saying whether this process reaches the internet (a TCP connection to a public address, a name lookup, a proxy setting); the Antigravity network probe runs it in the `agy` sandbox and outside it |
 | `preprocessor/sandbox_proof.py` | The owner-private record of the last Antigravity network probe (`antigravity-net.json`): a pass holds for a day and one `agy` binary, a failure for ten minutes; `model_routing.hosted_ready` reads it |
 | `preprocessor/attachment_reads.py` | A message's files fetched and read as the resident: `graph_actions.py scan-attachments` (its LOCAL_VERBS) lists the files and downloads each PDF it reads through the mediated reads into a folder of its own under `~/.ea/state/attachment-reads/`, reads the text with `pdf_utils` there and removes the folder; `read-attachment` shares its fetch helpers |
-| `preprocessor/pdf_child.py` | A sender's PDF read for an owner process (the mail extraction, `ask`, the preprocessor's attachment hints): the level is chosen once per process by a probe child that reads no PDF (`choose`; any error is not-read). Sandboxed: `pdf_utils.extract_text_from_pdf` hands the bytes to a child with an empty environment and memory, CPU and file limits, confined by Landlock and seccomp on Linux or sandbox-exec on macOS (no owner file, no write, no socket), that reads nothing unless fully confined, and takes back only a checked frame of text. Separated: `pdf_fallback.py`. Not read: no text, and the fixed line "the PDF was not read on this computer". A level below the sandbox is logged once and recorded (`pdf-reader.json`, owner-private) for the status light; `--check` and the doctor print it (docs/SECURITY.md, "Mail attachments") |
+| `preprocessor/pdf_child.py` | A sender's PDF read for an owner process (the mail extraction, `ask`, the preprocessor's attachment hints): the level is chosen once per process by a probe child that reads no PDF (`choose`; any error is not-read). Sandboxed: `pdf_utils.extract_text_from_pdf` hands the bytes to a child with an empty environment and memory, CPU and file limits, confined by Landlock and seccomp on Linux or sandbox-exec on macOS (no owner file, no write, no socket), that reads nothing unless fully confined, and takes back only a checked frame of text. Separated: `pdf_fallback.py`. Not read: no text, and the fixed line "the PDF was not read on this computer". A level below the sandbox is logged once and recorded (`pdf-reader.json`, owner-private) for the status light; `--check` and the doctor print it (docs/security-model.md, "Mail attachments") |
 | `preprocessor/pdf_fallback.py` | The separated fallback on a host with no sandbox: poppler's pdftotext started by a short program (`python3 -I -S -c`) with a fixed environment, a private temporary folder, no descriptor but its pipes, no_new_privs and a seccomp filter with no socket (else a network namespace of its own) on Linux, and limits on memory, CPU, file size, open files and processes; run as the assistant account through sudo for a file the keep gate would hand it, else as the owner; stdout taken as untrusted text, bounded in size and time |
 | `preprocessor/doc_text.py` | Read-only text of a .docx (comments, tracked changes), an .xlsx (every sheet, with cell addresses), PDF or text file under the EA's document folders |
 | `preprocessor/file_intake.py` | A file dropped with no conversation chosen: its kind by cheap rules (a transcript by speaker turns and timestamps; a .vtt's cues joined per speaker), a one-line gist, the project match over its salient part with the filing rule (file at a score of 3 with a lead of 2, else ask), the meeting's time from the file name; run as the resident from the bot (`inspect_file`); docs/webchat.md, Filing a dropped file |
@@ -4693,7 +4693,11 @@ quiet and how long at its recent rate; the answered-elsewhere signal
 (`llm:reconcile-elsewhere`) is watched: `show` prints its progress, and
 its move to closing without a card, or back, is told in the EA channel,
 not only in debug mode. `ledger.py unasked` lists every close made
-without a card, with whether it still stands. The owner's word and
+without a card, with whether it still stands. The web app shows both on
+Settings, Closed without asking (`preprocessor/closed_unasked_page.py`,
+`/api/settings/closed`, docs/webchat.md): that list with Not done on each
+close that stands, and each signal's hand, set in the bot's process from
+the owner's own web chat only. The owner's word and
 clicks, a duplicate, a standing rule and a send that names the row stay
 decisive and out of the loop. The state steers owner processes, so it is
 the owner's: `~/.ea-private/closure-policy.json`, read and written only by
