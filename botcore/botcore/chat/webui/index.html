@@ -147,6 +147,7 @@
       <div id="install-row" class="s-item"><span class="s-label">Install as an app</span><span id="install-how" class="s-detail"></span><button type="button" id="install-go" class="btn small primary" hidden>Install</button></div>
       <button type="button" id="go-home" class="s-item" hidden><span class="s-label">Home</span><span class="s-detail">Where your briefing goes, and where you answer</span></button>
       <button type="button" id="go-week" class="s-item" hidden><span class="s-label">This week</span><span class="s-detail">How your work went: last week's figures, and what waits longest</span></button>
+      <button type="button" id="go-closed" class="s-item" hidden><span class="s-label">Closed without asking</span><span class="s-detail">What <span data-brand="assistant">Tacitus</span> took off your list by itself, and when it may</span></button>
       <button type="button" id="go-routing" class="s-item" hidden><span class="s-label">Models</span><span class="s-detail">Which model does each task</span></button>
       <button type="button" id="go-transcripts" class="s-item" hidden><span class="s-label">Meeting transcripts</span><span class="s-detail">The folders where your meeting transcripts land</span></button>
       <button type="button" id="passkey-row" class="s-item" hidden><span class="s-label">Passkey for Send</span><span id="passkey-detail" class="s-detail"></span></button>
@@ -184,6 +185,15 @@
       <p class="s-key">Counted from your own list and what closed, never by a model reading your mail. Nothing here asks anything of you.</p>
       <ul id="week-rows"></ul>
       <p id="week-note" aria-live="polite"></p>
+    </section>
+    <section id="closed-settings" aria-labelledby="settings-title" hidden>
+      <p class="s-key"><span data-brand="assistant">Tacitus</span> takes an item off your list without a card only on a kind of evidence that may do that. A few kinds start that way; each other kind gets there when your answers show it was right about nine times in ten. Everything it closed that way in the last 30 days is here. Not done puts an item back.</p>
+      <h3 id="cl-list-title">Closed in the last 30 days</h3>
+      <ul id="cl-list" aria-labelledby="cl-list-title"></ul>
+      <h3 id="cl-kinds-title">When it may close without asking</h3>
+      <p class="s-key">Most kinds of evidence ask you with a card until your answers show they are right. Ask me keeps the card. Close quietly skips it from now on, but never for an item with a date ahead, money or a priority sender, unless your record already lets that kind close every item. Let my record decide goes by your Done and Not done answers.</p>
+      <ul id="cl-kinds" aria-labelledby="cl-kinds-title"></ul>
+      <p id="cl-note" aria-live="polite"></p>
     </section>
     <section id="home-settings" aria-labelledby="settings-title" hidden>
       <ul id="home-rows">
