@@ -6,14 +6,19 @@ pairing are bounded, the push subscriptions' life, and where the owner's
 web messages are known from."""
 from __future__ import annotations
 
+import errno
+import ipaddress
 import json
 import logging
 import os
 import socket
+import struct
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,6 +38,9 @@ from test_web_frontend import (  # noqa: E402
     LOGIN, OWNER_H, PUBLIC_HOST, PUBLIC_ORIGIN, PUBLIC_URL, call, make, owner)
 
 wp = wf.web_push
+ts = wf.tailnet_source
+# The real reader, taken before conftest's stand-in replaces it for each test.
+REAL_READ_FACTS = ts.read_facts
 
 
 @pytest.fixture
@@ -142,6 +150,7 @@ def test_every_answer_is_same_origin_only(fe):
 
 def test_the_header_is_ignored_from_a_peer_that_is_not_tailscaled(tmp_path, monkeypatch):
     f = make(tmp_path, tailscaled=False)
+    f.header_refusal = lambda forwarded: ""      # another device's request (tests below)
     if not wf.PROC_NET[0].exists():
         # no /proc (macOS): stand in for the socket table
         monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
@@ -231,6 +240,324 @@ def test_tailscaled_uid_is_kept_and_looked_up_again_on_request(monkeypatch):
     assert wf.tailscaled_uid(refresh=True) == 0 and len(calls) == 2
     monkeypatch.setattr(wf, "TAILSCALED_RECHECK_S", 3600.0)
     assert wf.tailscaled_uid(refresh=True) == 0 and len(calls) == 2   # rate-limited
+
+
+# S0-2b: and only for a request from another device of the tailnet
+# (tailnet_source). Every address here is made up: this node's and another
+# device's in the tailnet's ranges, the rest in the documentation ranges.
+
+OWN4, OWN6 = "100.64.0.1", "fd7a:115c:a1e0::1"
+PEER4, PEER6 = "100.101.102.103", "fd7a:115c:a1e0::10"
+FACTS = ts.NodeFacts(frozenset({ipaddress.ip_address(OWN4), ipaddress.ip_address(OWN6)}),
+                     "1.106.0-tabc123")
+
+
+def cookie_of(f: WebFrontend) -> dict:
+    return {"Cookie": f"ea_web={f.pair_token()}"}
+
+
+@pytest.fixture
+def serve(tmp_path, monkeypatch):
+    """A frontend whose loopback connections are tailscaled's (the peer
+    check as on the host), with the real checks of the forwarded source,
+    and the daemon's answer from `daemon["facts"]`, read on every request."""
+    daemon = {"facts": FACTS}
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (
+        daemon["facts"], "" if daemon["facts"] is not None else "test: unreadable"))
+    monkeypatch.setattr(ts, "TTL_S", 0.0)
+    monkeypatch.setattr(ts, "RETRY_S", 0.0)
+    f = make(tmp_path)
+    del f.header_refusal                     # the real checks, not as_tailscaled's
+    f.start()
+    yield f, daemon
+    f.stop()
+
+
+def via(f, source, **headers):
+    """GET /api/me as tailscale serve forwards the owner's login, with
+    `source` as X-Forwarded-For (None: no such header)."""
+    h = dict(headers)
+    if source is not None:
+        h["X-Forwarded-For"] = source
+    return owner(f, "GET", "/api/me", headers=h)
+
+
+def test_the_header_counts_for_another_device_of_the_tailnet(serve):
+    f, _daemon = serve
+    for source in (PEER4, PEER6, f"::ffff:{PEER4}", f" {PEER4} "):
+        assert via(f, source)[0] == 200, source
+
+
+def test_the_header_is_refused_from_this_computer_and_off_the_tailnet(serve):
+    """This node's own tailnet addresses (IPv4 and IPv6), loopback, the
+    daemon's service addresses, a missing or garbled source and one off the
+    tailnet: each a 401 that says to pair, and the cookie still signs in."""
+    f, _daemon = serve
+    own = "came from this computer"
+    for source, why in ((OWN4, own), (OWN6, own), (f"::ffff:{OWN4}", own), ("127.0.0.1", own),
+                        ("::1", own), ("100.100.100.100", own), ("fd7a:115c:a1e0::53", own),
+                        ("0.0.0.0", own),
+                        (None, "no source device"), ("", "no source device"),
+                        ("garbage", "no source device"),
+                        (f"{PEER4}, {PEER6}", "no source device"),
+                        (f"{PEER4}:443", "no source device"),
+                        (f"[{PEER6}]", "no source device"),
+                        ("fe80::1%eth0", "no source device"),
+                        ("192.0.2.10", "outside the tailnet"),
+                        ("2001:db8::10", "outside the tailnet"),
+                        ("203.0.113.7", "outside the tailnet")):
+        status, _h, body = via(f, source)
+        got = json.loads(body)
+        assert status == 401 and why in got["hint"] and "pairing token" in got["hint"], source
+        assert via(f, source, **cookie_of(f))[0] == 200, source
+
+
+def test_two_forwarded_headers_are_refused(serve):
+    f, _daemon = serve
+    head = (f"GET {f.base_path}/api/me HTTP/1.1\nHost: {PUBLIC_HOST}\n"
+            f"Tailscale-User-Login: {LOGIN}\nX-Forwarded-For: {PEER4}\n"
+            f"X-Forwarded-For: {PEER6}\nConnection: close\n")
+    assert raw(f, head)[0] == 401
+    assert raw(f, head.replace(f"X-Forwarded-For: {PEER6}\n", ""))[0] == 200
+
+
+def test_an_address_of_this_computers_interfaces_is_refused(serve, monkeypatch):
+    """An address the daemon does not list but this machine holds (a bind to
+    it works) is this computer's."""
+    f, _daemon = serve
+    monkeypatch.setattr(ts, "is_local_address", lambda ip: str(ip) == PEER4)
+    status, _h, body = via(f, PEER4)
+    assert status == 401 and "came from this computer" in json.loads(body)["hint"]
+    assert via(f, PEER6)[0] == 200
+
+
+def test_an_unreadable_daemon_refuses_the_header(serve):
+    f, daemon = serve
+    daemon["facts"] = None
+    status, _h, body = via(f, PEER4)
+    assert status == 401 and "could not be read" in json.loads(body)["hint"]
+    assert via(f, PEER4, **cookie_of(f))[0] == 200
+    daemon["facts"] = FACTS                   # read again on the next request
+    assert via(f, PEER4)[0] == 200
+
+
+def test_a_daemon_older_than_the_floor_or_without_a_version_refuses_the_header(serve):
+    f, daemon = serve
+    for version, why in (("1.96.4-tdeadbeef", "older than 1.98"), ("1.97.0", "older than 1.98"),
+                         ("0.99.9", "older than 1.98"), ("", "did not say its version"),
+                         ("unknown", "did not say its version")):
+        daemon["facts"] = ts.NodeFacts(FACTS.addrs, version)
+        status, _h, body = via(f, PEER4)
+        hint = json.loads(body)["hint"]
+        assert status == 401 and why in hint and "pairing token" in hint, version
+        assert via(f, PEER4, **cookie_of(f))[0] == 200, version
+    assert "upgrade Tailscale to 1.98" in ts.refusal([PEER4], ts.NodeFacts(FACTS.addrs, "1.90.0"))
+    for version in ("1.98.0", "1.98.2-t0", "1.106.6-t30c5", "2.0.1"):
+        daemon["facts"] = ts.NodeFacts(FACTS.addrs, version)
+        assert via(f, PEER4)[0] == 200, version
+
+
+def test_a_daemon_in_userspace_networking_mode_refuses_the_header(serve):
+    """In userspace networking mode tailscaled forwards a connection to the
+    node's own address on to loopback itself, with the client's own bytes:
+    the header does not count there, nor when the daemon does not say."""
+    f, daemon = serve
+    for tun in (False, None):
+        daemon["facts"] = ts.NodeFacts(FACTS.addrs, FACTS.version, tun)
+        status, _h, body = via(f, PEER4)
+        hint = json.loads(body)["hint"]
+        assert status == 401 and "userspace networking" in hint and "TUN device" in hint, tun
+        assert via(f, PEER4, **cookie_of(f))[0] == 200, tun
+    daemon["facts"] = ts.NodeFacts(FACTS.addrs, FACTS.version, True)
+    assert via(f, PEER4)[0] == 200
+
+
+def test_a_refused_header_is_logged_once_per_reason(serve, caplog, monkeypatch):
+    f, _daemon = serve
+    monkeypatch.setattr(wf, "_HEADER_REFUSALS_LOGGED", set())
+    caplog.set_level(logging.WARNING, logger="chat.web")
+    for _ in range(3):
+        assert via(f, OWN4)[0] == 401
+    lines = [r for r in caplog.records if "did not count" in r.getMessage()]
+    assert len(lines) == 1 and OWN4 not in lines[0].getMessage()
+
+
+def test_the_daemons_facts_are_kept_and_read_again(monkeypatch):
+    calls = []
+    answers = [(None, "test: down"), (FACTS, ""), (FACTS, "")]
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: calls.append(1) or answers[len(calls) - 1])
+    clock = [1000.0]
+    monkeypatch.setattr(ts, "_clock", lambda: clock[0])
+    monkeypatch.setattr(ts, "TTL_S", 60.0)
+    monkeypatch.setattr(ts, "RETRY_S", 30.0)
+    assert ts.node_facts() is None and ts.last_problem() == "test: down"
+    clock[0] += 10
+    assert ts.node_facts() is None and len(calls) == 1          # a failure is kept RETRY_S
+    assert ts.node_facts(refresh=True) is None and len(calls) == 1   # refresh is rate-limited
+    clock[0] += 25
+    assert ts.node_facts() == FACTS and len(calls) == 2 and ts.last_problem() == ""
+    clock[0] += 59
+    assert ts.node_facts() == FACTS and len(calls) == 2          # a good read is kept TTL_S
+    clock[0] += 2
+    assert ts.node_facts() == FACTS and len(calls) == 3
+
+
+def test_the_daemon_is_read_from_a_trusted_cli_as_json(tmp_path, monkeypatch):
+    status = {"Version": "1.106.6-t30c547a20-g232ccd588", "TUN": True, "BackendState": "Running",
+              "TailscaleIPs": [OWN4, OWN6],
+              "Self": {"TailscaleIPs": [OWN4, OWN6], "DNSName": "node.example.test."}}
+    seen = []
+
+    def run(argv, **kw):
+        seen.append((argv, kw))
+        return SimpleNamespace(returncode=0, stdout=json.dumps(status), stderr="")
+    monkeypatch.setattr(ts, "cli_path", lambda: "/usr/bin/tailscale")
+    facts, why = REAL_READ_FACTS(run)
+    assert why == "" and facts == ts.NodeFacts(FACTS.addrs, status["Version"], True)
+    assert seen[0][0] == ["/usr/bin/tailscale", "status", "--json", "--peers=false"]
+    assert seen[0][1]["timeout"] == ts.RUN_TIMEOUT_S
+    # a failed run, an answer that is not the status, no address, no CLI
+    for answer in (SimpleNamespace(returncode=1, stdout="", stderr="x"),
+                   SimpleNamespace(returncode=0, stdout="not json", stderr=""),
+                   SimpleNamespace(returncode=0, stdout=json.dumps({"Version": "1.106.0",
+                                                                    "TailscaleIPs": []}),
+                                   stderr="")):
+        facts, why = REAL_READ_FACTS(lambda argv, a=answer, **kw: a)
+        assert facts is None and why, answer
+
+    def timeout(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 5)
+    assert REAL_READ_FACTS(timeout)[0] is None
+    monkeypatch.setattr(ts, "cli_path", lambda: None)
+    facts, why = REAL_READ_FACTS(run)
+    assert facts is None and why.startswith("no Tailscale command") and len(seen) == 1
+
+
+def test_only_a_cli_that_root_or_the_bot_alone_can_change_is_run(tmp_path):
+    d = tmp_path / "bin"
+    d.mkdir()
+    cli = d / "tailscale"
+    cli.write_text("#!/bin/sh\n")
+    d.chmod(0o755)
+    cli.chmod(0o755)
+    assert ts._trusted_file(str(cli))
+    cli.chmod(0o775)
+    assert not ts._trusted_file(str(cli))                         # group may write it
+    cli.chmod(0o755)
+    d.chmod(0o777)
+    assert not ts._trusted_file(str(cli))                         # anyone may replace it
+    d.chmod(0o755)
+    link = tmp_path / "link"
+    link.symlink_to(cli)
+    assert ts._trusted_file(str(link))                            # judged where it leads
+    assert not ts._trusted_file(str(tmp_path / "missing"))
+    assert not ts._trusted_file(str(d))                           # not a file
+
+
+def test_the_forwarded_source_and_version_parsers():
+    ip = ipaddress.ip_address
+    assert ts.forwarded_source([PEER4]) == ip(PEER4)
+    assert ts.forwarded_source([f"::ffff:{PEER4}"]) == ip(PEER4)
+    for values in ([], [PEER4, PEER4], [""], [f"{PEER4},"], ["fe80::1%2"], [f"{PEER4}:1"],
+                   ["100.064.0.10"], [f"{PEER4} {PEER6}"]):
+        assert ts.forwarded_source(values) is None, values
+    assert ts.parse_version("1.106.6-t30c547a20-g232ccd588") == (1, 106)
+    assert ts.parse_version("1.98") == (1, 98)
+    for text in ("", "v1.98.0", "unknown", "1", "1.98beta"):
+        assert ts.parse_version(text) is None, text
+    assert ts.parse_status(json.dumps({"Self": {"TailscaleIPs": [OWN6, "bad"]}})) \
+        == ts.NodeFacts(frozenset({ip(OWN6)}), "", None)
+    assert ts.parse_status(json.dumps({"TUN": False, "TailscaleIPs": [OWN4]})).tun is False
+    assert ts.parse_status("[]") is None and ts.parse_status("{}") is None
+
+
+def test_a_bind_says_whether_an_address_is_this_computers(monkeypatch):
+    ip = ipaddress.ip_address
+    assert ts.is_local_address(ip("127.0.0.1"))
+    assert not ts.is_local_address(ip("192.0.2.10"))
+
+    class Sock:
+        def __init__(self, err):
+            self.err = err
+
+        def bind(self, addr):
+            raise OSError(self.err, os.strerror(self.err))
+
+        def close(self):
+            pass
+    for err, local in ((errno.EADDRNOTAVAIL, False), (errno.EACCES, True), (errno.ENOBUFS, True)):
+        assert ts.is_local_address(ip(PEER4), lambda *a, e=err: Sock(e)) is local, err
+
+    def no_socket(*a):
+        raise OSError(errno.EAFNOSUPPORT, "no such family")
+    assert not ts.is_local_address(ip(PEER6), no_socket)          # no IPv6 here at all
+    assert ts.is_local_address(ip(PEER4), no_socket)              # no IPv4 socket: unknown
+
+
+def test_the_doctors_words_for_each_daemon_state():
+    level, detail, fix = ts.describe(None, "no Tailscale command at a fixed place on this computer")
+    assert level == "info" and "pairing token only" in detail and not fix
+    level, detail, fix = ts.describe(None, "`tailscale status` failed; is tailscaled running?")
+    assert level == "warn" and "tailscale status" in fix
+    level, detail, fix = ts.describe(ts.NodeFacts(FACTS.addrs, "1.94.1"))
+    assert level == "warn" and "older than 1.98" in detail and "apt-get" in fix
+    level, detail, fix = ts.describe(ts.NodeFacts(FACTS.addrs, "1.106.0", False))
+    assert level == "warn" and "userspace networking" in detail and "TUN device" in fix
+    level, detail, fix = ts.describe(FACTS)
+    assert level == "ok" and "1.106" in detail and "pairs once" in detail
+
+
+def test_on_linux_a_request_whose_connection_resets_before_the_lookup_is_refused(tmp_path,
+                                                                                monkeypatch):
+    """The race (#939): a client sends the owner's login, then resets its
+    connection, which frees the address pair; a tailscaled socket that took
+    the pair before the lookup would answer it. Here the lookup waits for
+    the reset and then answers tailscaled's uid: the check that the
+    connection is still up refuses the request, and nothing is posted. The
+    same request on a connection that stays up is the owner's."""
+    from test_web_frontend import catcher
+    f = make(tmp_path, tailscaled=False)
+    f.header_refusal = lambda forwarded: ""
+    f.start()
+    try:
+        got, ev = catcher(f)
+        in_lookup, reset, decided = threading.Event(), threading.Event(), []
+        daemon_uid = os.geteuid() + 4242
+        monkeypatch.setattr(wf, "tailscaled_uid", lambda refresh=False: daemon_uid)
+
+        def lookup(peer, local):
+            in_lookup.set()
+            reset.wait(5)
+            time.sleep(0.2)                   # the reset has reached this end
+            return daemon_uid
+        real_up = wf.connection_up
+
+        def up(conn):
+            decided.append(real_up(conn))
+            return decided[-1]
+        monkeypatch.setattr(wf, "peer_uid", lookup)
+        monkeypatch.setattr(wf, "connection_up", up)
+        body = json.dumps({"text": "a forged post"}).encode()
+        head = _post_head(f, "/api/channels/main/messages",
+                          f"Content-Length: {len(body)}\n").replace("\n", "\r\n") + "\r\n"
+        s = socket.create_connection(("127.0.0.1", f.port), timeout=5)
+        s.sendall(head.encode() + body)
+        assert in_lookup.wait(5)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        s.close()
+        reset.set()
+        for _ in range(100):
+            if decided:
+                break
+            time.sleep(0.05)
+        assert decided == [False]
+        assert not ev.wait(0.5) and not got
+        # the same request on a connection that stays up
+        status, _answer = raw(f, _post_head(f, "/api/channels/main/messages",
+                                            f"Content-Length: {len(body)}\n"), body)
+        assert status == 200 and decided[-1] is True and ev.wait(5)
+    finally:
+        f.stop()
 
 
 # S1: what the bot serves at all

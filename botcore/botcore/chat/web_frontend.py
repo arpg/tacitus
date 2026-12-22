@@ -270,7 +270,7 @@ from . import files as _files
 from . import find as _find
 from . import names as _names
 from . import owner_text as _owner_text
-from . import relay_crypto, web_bundle, web_push, web_push_policy
+from . import relay_crypto, tailnet_source, web_bundle, web_push, web_push_policy
 from .base import (
     AlreadyArchived,
     ChatError,
@@ -888,6 +888,9 @@ TAILSCALED_SOCKETS = ("/run/tailscale/tailscaled.sock", "/var/run/tailscale/tail
                       "/var/snap/tailscale/common/socket/tailscaled.sock")
 # Seconds between two lookups of tailscaled's uid after a mismatch.
 TAILSCALED_RECHECK_S = 5.0
+# Each reason the login header was refused after the peer check, logged
+# once per process.
+_HEADER_REFUSALS_LOGGED: set[str] = set()
 _TCP_TIME_WAIT, _TCP_LISTEN = "06", "0A"
 _ts_lock = threading.Lock()
 _ts_cache: dict[str, Any] = {"uid": None, "at": 0.0}
@@ -995,6 +998,19 @@ def tailscaled_uid(refresh: bool = False) -> int | None:
         _ts_cache["uid"] = _lookup_tailscaled_uid()
         _ts_cache["at"] = now
         return _ts_cache["uid"]
+
+
+def connection_up(conn: socket.socket) -> bool:
+    """True while this server's end of a connection is still connected:
+    the kernel then holds the address pair for it, so the client socket a
+    peer lookup just found is this connection's. A client that resets its
+    connection frees the pair for another socket, and its server end then
+    answers getpeername with an error."""
+    try:
+        conn.getpeername()
+    except OSError:
+        return False
+    return True
 
 
 # the owner checks on the store and the pairing token
@@ -4571,6 +4587,18 @@ class WebFrontend(ChatFrontend):
             return True
         return uid == tailscaled_uid(refresh=True)
 
+    def header_refusal(self, forwarded: list[str]) -> str:
+        """Why the login header does not count on a connection the peer
+        check took as tailscaled's, as the 401 hint says it; "" when it
+        counts: tailscaled is new enough and on a TUN device, and tailscale
+        serve's X-Forwarded-For names another device of the tailnet
+        (tailnet_source). A daemon that could not be read, or did not
+        qualify, is read again (rate-limited) before the answer."""
+        facts = tailnet_source.node_facts()
+        if facts is None or tailnet_source.daemon_problem(facts)[0]:
+            facts = tailnet_source.node_facts(refresh=True)
+        return tailnet_source.refusal(forwarded, facts)
+
     def host_allowed(self, host: str) -> bool:
         """True when a request's Host names this server: public_url's host
         and port, or a loopback name with this server's port."""
@@ -7156,8 +7184,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _is_owner(self) -> bool:
         """The owner: the Tailscale login header on a connection that
         tailscaled itself opened (it sets the header and strips one a
-        client sent; any other local process could forge it), or the
-        pairing cookie."""
+        client sent; any other local process could forge it), still up
+        after the lookup, for a request from another device of the
+        tailnet (tailnet_source); or the pairing cookie. A header refused
+        after the peer check leaves the cookie as the way in, and the 401
+        says why."""
         fe = self.fe
         self._credential = ""
         self._denied_hint = ""
@@ -7170,10 +7201,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     local = self.connection.getsockname()
                 except OSError:
                     local = None
-                if local is not None and fe.peer_is_tailscaled(self.client_address, local):
-                    self._credential = "header"
-                    return True
-                if not any(p.exists() for p in PROC_NET):
+                # The up check follows the lookup: a client that resets its
+                # connection after its request frees the address pair, and
+                # a tailscaled socket that took the pair before the lookup
+                # would answer for it.
+                if local is not None and fe.peer_is_tailscaled(self.client_address, local) \
+                        and connection_up(self.connection):
+                    why = fe.header_refusal(self.headers.get_all("X-Forwarded-For") or [])
+                    if not why:
+                        self._credential = "header"
+                        return True
+                    self._denied_hint = why
+                    if why not in _HEADER_REFUSALS_LOGGED:
+                        _HEADER_REFUSALS_LOGGED.add(why)
+                        log.warning("web chat: the Tailscale login header did not count: %s",
+                                    why)
+                elif not any(p.exists() for p in PROC_NET):
                     # The owner's own login, forwarded by tailscale serve, on
                     # a host with no /proc: the peer check cannot run, so the
                     # header is never trusted here (macOS, 2026-11-09). The

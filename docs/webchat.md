@@ -130,7 +130,15 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
    every local process (and a page that rebinds a name to 127.0.0.1)
    reaches it. So the header counts only when the client end of the TCP
    connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, belongs
-   to tailscaled's uid (`peer_uid`, `tailscaled_uid`). Off Linux, and
+   to tailscaled's uid (`peer_uid`, `tailscaled_uid`), and the
+   connection is still up after that lookup (`connection_up`). Then the
+   request must come from another device of the tailnet
+   (`tailnet_source.refusal`): tailscaled 1.98 or newer, on a TUN
+   device, and an `X-Forwarded-For` that tailscale serve set to an
+   address in the tailnet's ranges that is none of this machine's (its
+   tailnet addresses from `tailscale status --json`, run as the owner
+   and kept a minute; loopback; an interface address). A browser on the
+   bot's own machine therefore pairs once with the token. Off Linux, and
    with `"trust_tailscale_header": false`, this path is off. Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
    `{"token": "..."}` matching `pair_token_file` sets the cookie
@@ -140,8 +148,13 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
 Anything else: 401 JSON `{"error": "not the owner"}`. When the header
 named the owner's login but the host has no `/proc` (macOS), the body
 adds `"hint"`: the header is trusted on Linux only, pair this browser
-with the token. Static files are served without auth; every `/api/`
-route needs it.
+with the token. When tailscaled's connection carried the owner's login
+but the request did not pass the checks of item 1, the hint says which
+(this computer, outside the tailnet, no source device, a daemon that
+could not be read, too old or in userspace networking mode) and to
+pair; the bot logs each reason once, and the doctor's `web chat:
+Tailscale sign-in` row names the daemon's version and the fix. Static
+files are served without auth; every `/api/` route needs it.
 
 Before auth, every `/api/` request (the origin rule; one app per
 origin, so a deck on another port of the host is another origin):

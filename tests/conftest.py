@@ -373,6 +373,20 @@ def _no_resident_codex_dirs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_tailscale_daemon(monkeypatch):
+    """The web chat reads the Tailscale daemon's status before it takes the
+    login header (botcore.chat.tailnet_source.read_facts). No test asks the
+    host's daemon: every test gets "no daemon" and an empty cache; a test of
+    the reader keeps a reference taken when its file is imported and passes
+    its own runner."""
+    mod = _sys.modules.get("botcore.chat.tailnet_source")
+    if mod is not None:
+        monkeypatch.setattr(mod, "read_facts", lambda run=None: (None, "no daemon in tests"))
+        monkeypatch.setattr(mod, "_cache", {"facts": None, "at": 0.0, "why": ""})
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_host_mediator_in_prompts(monkeypatch):
     """The Codex prompt text and the chat row's limit note ask whether this
     host runs the mediator (codex_harness._mediated, model_routing._mediated).

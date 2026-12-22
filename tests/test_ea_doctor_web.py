@@ -403,3 +403,36 @@ def _no_answer_rows(tmp_path, port):
     (priv / "chat.json").write_text(json.dumps(block))
     relay = _rows(ea, priv)["web chat: relay"]
     assert relay["status"] == "WARN" and "install_id is pinned" in relay["detail"]
+
+
+def test_the_tailscale_sign_in_row_names_the_daemons_version_and_the_fix(monkeypatch):
+    """The bot takes the login header only from tailscaled 1.98 or newer
+    (botcore/botcore/chat/tailnet_source.py). The row reads the daemon as
+    the owner: PASS with its version, WARN with the upgrade step for an
+    older one or with the check to make when it cannot be read, INFO on a
+    computer with no Tailscale command. Here the daemon is a stand-in."""
+    import importlib.util
+    import ipaddress
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_tailnet_row", DOCTOR)
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    ts = doctor._tailnet_source()
+    own = frozenset({ipaddress.ip_address("100.64.0.1")})
+    monkeypatch.setattr(doctor, "_tailnet_source", lambda: ts)
+    for answer, status, words in (
+            ((ts.NodeFacts(own, "1.106.6-tabc"), ""), "PASS", "Tailscale 1.106"),
+            ((ts.NodeFacts(own, "1.96.2"), ""), "WARN", "older than 1.98"),
+            ((None, "`tailscale status` failed; is tailscaled running and signed in?"), "WARN",
+             "tailscale status"),
+            ((None, "no Tailscale command at a fixed place on this computer"), "INFO",
+             "pairing token only")):
+        monkeypatch.setattr(ts, "read_facts", lambda a=answer: a)
+        doctor.RESULTS.clear()
+        doctor.check_web_tailnet_header()
+        row = doctor.RESULTS[-1]
+        assert row["name"] == "web chat: Tailscale sign-in", row
+        assert row["status"] == status and words in row["detail"], row
+    monkeypatch.setattr(ts, "read_facts", lambda: (ts.NodeFacts(own, "1.90.0"), ""))
+    doctor.RESULTS.clear()
+    doctor.check_web_tailnet_header()
+    assert "upgrade Tailscale to 1.98" in doctor.RESULTS[-1]["fix"]

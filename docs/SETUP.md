@@ -730,13 +730,17 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    pairing by token is then the only sign-in). That check reads
    `/proc/net/tcp`, so on macOS the header is never taken: there every
    browser, your laptop's too, pairs by token once (step 4), and the 401
-   a tailnet device gets before that says so.
+   a tailnet device gets before that says so. The header counts only for
+   a request from another device of your tailnet, with Tailscale 1.98 or
+   newer; the doctor's `web chat: Tailscale sign-in` row shows the
+   version and the upgrade step.
 3. **Start the bot.** On a new install the hardening step starts it. On
    a running install, `sudo systemctl restart ea-chat-bot` makes it read
    the new settings. Then open the `public_url` on your phone and add it
    to the Home Screen.
-4. Without Tailscale on the phone, and for every browser on a macOS
-   install, pairing by token works: the bot
+4. Without Tailscale on the phone, for a browser on the bot's own
+   computer, and for every browser on a macOS install, pairing by token
+   works: the bot
    writes a token to `<private dir>/webchat-pair.token` (the
    `pair_token_file` key moves it; mode 0600, at least 16 characters)
    and you enter it once in the app. Replacing the token signs every
