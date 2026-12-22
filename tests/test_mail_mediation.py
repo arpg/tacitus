@@ -817,10 +817,11 @@ def test_scheduling_engine_forwards_and_mediator_accepts():
 
 
 def test_deck_serve_is_mediated_and_has_no_funnel_verb():
-    """The deck route tool forwards as a SAFE tool with exactly three verbs.
-    The mediator accepts them and refuses anything else under that tool
-    name, so a raw queue request for a funnel dies at the trust boundary."""
-    assert M.SAFE["deck_serve"] == {"serve", "off", "status"}
+    """The deck route tool forwards as a SAFE tool with exactly four verbs
+    (the fixed reads among them). The mediator accepts them and refuses
+    anything else under that tool name, so a raw queue request for a funnel
+    dies at the trust boundary."""
+    assert M.SAFE["deck_serve"] == {"serve", "off", "status", "read"}
     for verb in ("funnel", "reset", "up", "set"):
         assert not M.is_allowed("deck_serve", verb, [verb])
     with tempfile.TemporaryDirectory() as td:

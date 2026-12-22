@@ -768,3 +768,93 @@ def test_a_scope_id_only_of_an_interface_names_form(daddr, ok):
                                               "reason": "made up"}]}, errors)
     refused = any("is not an IP address" in e for e in errors)
     assert refused is (not ok)
+
+
+# ── tailscaled's local API, denied to the resident ────────────────────
+
+def test_the_script_denies_the_local_api_and_keeps_it_across_daemon_restarts():
+    """The same root step writes an ACL entry for the resident on each
+    tailscaled socket, a oneshot unit that applies it, and a path unit that
+    runs it again when the daemon makes a new socket; the script changes
+    nothing when the entry is there, so its own change does not loop. The
+    rollback removes all of it."""
+    w = SH[SH.index("write_api_deny(){"):SH.index("deny_local_api(){")]
+    script = w[w.index('cat > "$API_SCRIPT" <<EOF'):w.index("chown root:root")]
+    guard = script.index('grep -qx "user:$RESIDENT:---" && continue')
+    assert guard < script.index('setfacl -m "u:$RESIDENT:-" "\\$s"')
+    assert "PathChanged=/run/tailscale/tailscaled.sock" in w
+    assert "PathChanged=/var/snap/tailscale/common/socket/tailscaled.sock" in w
+    assert "Unit=$API_UNIT.service" in w and "Type=oneshot" in w and "ExecStart=$API_SCRIPT" in w
+    d = SH[SH.index("deny_local_api(){"):SH.index("enable(){")]
+    assert 'systemctl enable --now "$API_UNIT.path"' in d and 'systemctl start "$API_UNIT.service"' in d
+    assert "apt install acl" in d
+    enable = SH[SH.index("enable(){"):SH.index("status(){")]
+    assert enable.index("deny_local_api") < enable.index("policy probe")
+    rb = SH[SH.index("rollback(){"):SH.index("case \"${1:-}\"")]
+    assert 'systemctl disable --now "$API_UNIT.path" "$API_UNIT.service"' in rb
+    assert 'setfacl -x "u:$RESIDENT" "$s"' in rb and '"$API_SCRIPT"' in rb
+    status = SH[SH.index("status(){"):SH.index("rollback(){")]
+    assert "tailscaled's local API" in status
+
+
+@pytest.fixture
+def api_ctx(tmp_path, monkeypatch):
+    """check_tailscaled_api on a made-up daemon socket and a stand-in
+    resident; `state` sets the ACL reading, the probe's answer and the path
+    unit's state."""
+    short = Path(tempfile.mkdtemp(prefix="ea-api-", dir="/tmp"))
+    sock = short / "tailscaled.sock"
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.bind(str(sock))
+    except OSError:
+        shutil.rmtree(short, ignore_errors=True)
+        pytest.skip("no Unix socket here")
+    s.close()
+    ts = audit._tailnet_source()
+    monkeypatch.setattr(ts, "DAEMON_SOCKETS", (str(sock),))
+    state = {"blocked": True, "probe": {str(sock): "EACCES"}, "unit": "enabled"}
+    monkeypatch.setattr(audit, "_systemctl", lambda *a: state["unit"])
+    monkeypatch.setattr(audit.shutil, "which", lambda name, *a, **k: f"/usr/bin/{name}")
+    ctx = audit.Ctx(ea_dir=tmp_path / "ea", private=tmp_path / "priv", owner_home=tmp_path,
+                    owner_logs=tmp_path / "logs", live_tree=tmp_path / "no-live", lanes_tree=None,
+                    eabot_home=None, resident=STRANGER, repo=ROOT)
+
+    def run():
+        return audit.check_tailscaled_api(ctx, system="Linux", probe=lambda paths: state["probe"],
+                                          blocked=state["blocked"])
+    yield run, state, str(sock)
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def test_the_audit_passes_when_the_resident_is_refused_and_the_unit_keeps_it(api_ctx):
+    run, state, sock = api_ctx
+    got = run()
+    assert [r["status"] for r in got] == ["PASS"] and "EACCES" in got[0]["detail"]
+    assert audit.check_tailscaled_api in audit.CHECKS
+
+
+def test_the_audit_warns_on_an_open_socket_a_failed_probe_or_no_unit(api_ctx):
+    run, state, sock = api_ctx
+    state["probe"] = {sock: "open"}
+    got = run()
+    assert got[0]["status"] == "WARN" and "was not refused" in got[0]["detail"]
+    assert got[0]["fix"] == "sudo bash deploy/enable-resident-netpolicy.sh"
+    state["probe"], state["blocked"] = {sock: "EACCES"}, False
+    assert "let the resident connect" in run()[0]["detail"]
+    state["blocked"], state["probe"] = True, None
+    assert "could not run" in run()[0]["detail"]
+    state["probe"], state["unit"] = {sock: "EACCES"}, "disabled"
+    got = run()
+    assert got[0]["status"] == "WARN" and "daemon restart opens the socket again" in got[0]["detail"]
+
+
+def test_the_audit_has_nothing_to_say_off_linux_or_without_a_socket(api_ctx, monkeypatch):
+    run, state, sock = api_ctx
+    ctx = audit.Ctx(ea_dir=Path("/x"), private=Path("/x"), owner_home=Path("/x"),
+                    owner_logs=Path("/x"), live_tree=Path("/x"), lanes_tree=None, eabot_home=None,
+                    resident=STRANGER, repo=ROOT)
+    assert audit.check_tailscaled_api(ctx, system="Darwin") == []
+    monkeypatch.setattr(audit._tailnet_source(), "DAEMON_SOCKETS", ("/nonexistent/x.sock",))
+    got = audit.check_tailscaled_api(ctx, system="Linux", probe=lambda p: {}, blocked=True)
+    assert got[0]["status"] == "PASS" and "no tailscaled socket" in got[0]["detail"]

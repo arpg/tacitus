@@ -51,6 +51,8 @@ start() refuses (Identity and auth):
     "public_url": "https://<host>.ts.net:8444/chat",
     "tailscale_login": "<owner login as tailscale serve reports it>",
     "trust_tailscale_header": true,
+    "unix_socket": "<private_dir>/webchat-serve.sock",
+    "tailscale_header_tcp": "auto",
     "pair_token_file": "<private_dir>/webchat-pair.token",
     "backfill_days": 7
   }
@@ -125,21 +127,33 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
 `bot_user_id = "bot"`. A request is the owner when either holds:
 
 1. Header `Tailscale-User-Login` equals `tailscale_login`, on a
-   connection tailscaled itself opened. tailscale serve sets the header
-   and strips a client-supplied one, but the server binds loopback, and
-   every local process (and a page that rebinds a name to 127.0.0.1)
-   reaches it. So the header counts only when the client end of the TCP
-   connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, belongs
-   to tailscaled's uid (`peer_uid`, `tailscaled_uid`), and the
-   connection is still up after that lookup (`connection_up`). Then the
-   request must come from another device of the tailnet
-   (`tailnet_source.refusal`): tailscaled 1.98 or newer, on a TUN
-   device, and an `X-Forwarded-For` that tailscale serve set to an
-   address in the tailnet's ranges that is none of this machine's (its
-   tailnet addresses from `tailscale status --json`, run as the owner
-   and kept a minute; loopback; an interface address). A browser on the
-   bot's own machine therefore pairs once with the token. Off Linux, and
-   with `"trust_tailscale_header": false`, this path is off. Or:
+   connection proven to be tailscale serve's (`login_refusal`). tailscale
+   serve sets the header and strips a client-supplied one; the proof is
+   about the connection. On the Unix socket (Linux, `unix_socket`, by
+   default `webchat-serve.sock` beside the store in the owner-private
+   directory) the kernel names the connecting process (`SO_PEERCRED`),
+   which must be root and the Tailscale daemon (`tailnet_source.unix_peer`,
+   `is_daemon`). On loopback TCP, which every local process (and a page
+   that rebinds a name to 127.0.0.1) reaches, the client end of the TCP
+   connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, must belong
+   to tailscaled's uid (`peer_uid`, `tailscaled_uid`), the connection must
+   still be up after that lookup (`connection_up`), tailscaled must use a
+   TUN device, and its release must be one the chat lists as safe over TCP
+   (`DIAL_SAFE`) unless the assistant's account cannot use tailscaled's
+   local API (`resident_blocked`). `tailscale_header_tcp` (`"auto"`,
+   `"on"`, `"off"`) says whether the header counts over TCP at all;
+   `"auto"` stops taking it once tailscale serve routes the chat to the
+   Unix socket. Then the request must come from another device of the
+   tailnet (`tailnet_source.refusal`): tailscaled 1.98 or newer, and an
+   `X-Forwarded-For` that tailscale serve set to an address in the
+   tailnet's ranges that is none of this machine's (its tailnet addresses
+   from `tailscale status --json`, run as the owner and kept a minute;
+   loopback; an interface address). A browser on the bot's own machine
+   therefore pairs once with the token. Off Linux, and with
+   `"trust_tailscale_header": false`, this path is off. A request on the
+   Unix socket may arrive without the base path (tailscale serve's
+   `--set-path` can take it off before a `unix:` target); the chat puts it
+   back. Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
    `{"token": "..."}` matching `pair_token_file` sets the cookie
    (HttpOnly, SameSite=Strict, Secure when `public_url` is https). A
@@ -151,10 +165,13 @@ adds `"hint"`: the header is trusted on Linux only, pair this browser
 with the token. When tailscaled's connection carried the owner's login
 but the request did not pass the checks of item 1, the hint says which
 (this computer, outside the tailnet, no source device, a daemon that
-could not be read, too old or in userspace networking mode) and to
-pair; the bot logs each reason once, and the doctor's `web chat:
-Tailscale sign-in` row names the daemon's version and the fix. Static
-files are served without auth; every `/api/` route needs it.
+could not be read, too old, in userspace networking mode, or a release
+the chat does not trust over TCP while the assistant can use
+tailscaled's local API, with the two ways out) and to pair, naming where
+the token is (`~/...` under the owner's home); the bot logs each reason
+once, and the doctor's `web chat: Tailscale sign-in` row and the status
+light say which way the sign-in runs and the fix. Static files are
+served without auth; every `/api/` route needs it.
 
 Before auth, every `/api/` request (the origin rule; one app per
 origin, so a deck on another port of the host is another origin):

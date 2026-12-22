@@ -25,6 +25,13 @@
 # there). A refused connect fails within a second
 # (ICMP admin-prohibited), and the kernel log records it at a limited rate.
 #
+# tailscaled's local API is a Unix socket every local user may use, and the
+# policy above never sees a connection tailscaled makes for a caller. So the
+# same step denies the resident that socket: an ACL entry (setfacl -m
+# u:ea-bot:-), applied now and again by the path unit ea-tailscaled-api-deny
+# whenever tailscaled makes a new socket (each start does). The resident's
+# own reads of tailscaled go through the mediated deck_serve.py read.
+#
 # Persistent: the rules file /etc/ea/resident-netpolicy.nft and the oneshot
 # unit ea-resident-netpolicy.service, which loads it before network-pre.target
 # at every boot. The table is the policy's own and nothing else in the
@@ -41,7 +48,8 @@
 # Owner-agnostic: it depends on the ea-bot account and on this host, not on
 # who installed the EA. Idempotent: a re-run renders again and replaces the
 # table in one nft transaction (systemctl reload), with no moment unfiltered.
-# Reversible: --rollback removes the table, the unit and the rules file.
+# Reversible: --rollback removes the table, the unit and the rules file,
+# and the local API deny (its units, its script and the ACL entry).
 #
 #     sudo bash deploy/enable-resident-netpolicy.sh             # install or refresh
 #     sudo bash deploy/enable-resident-netpolicy.sh --status    # unit, table, counters, drift, probes
@@ -66,6 +74,11 @@ UNIT_NAME=ea-resident-netpolicy.service
 UNIT="/etc/systemd/system/$UNIT_NAME"
 PY=/usr/bin/python3
 [ -x "$PY" ] || PY="$(command -v python3 || true)"
+# The deny of tailscaled's local API: a script, its oneshot unit and the
+# path unit that runs it when tailscaled makes a new socket.
+API_UNIT=ea-tailscaled-api-deny
+API_SCRIPT=/usr/local/libexec/ea-tailscaled-api-deny.sh
+API_SOCKETS="/run/tailscale/tailscaled.sock /var/snap/tailscale/common/socket/tailscaled.sock"
 TMP=""
 trap '[ -z "$TMP" ] || rm -f -- "$TMP"' EXIT
 
@@ -117,6 +130,70 @@ EOF
     chmod 644 "$UNIT"
 }
 
+write_api_deny(){
+    install -d -o root -g root -m 755 /usr/local/libexec
+    cat > "$API_SCRIPT" <<EOF
+#!/bin/sh
+# Written by deploy/enable-resident-netpolicy.sh: deny $RESIDENT tailscaled's
+# local API. tailscaled makes a new socket each time it starts, so the path
+# unit $API_UNIT.path runs this again; it changes nothing when the entry is
+# already there (so its own change does not start it again and again).
+for s in $API_SOCKETS; do
+    [ -S "\$s" ] || continue
+    getfacl -cp "\$s" 2>/dev/null | grep -qx "user:$RESIDENT:---" && continue
+    setfacl -m "u:$RESIDENT:-" "\$s"
+done
+exit 0
+EOF
+    chown root:root "$API_SCRIPT"
+    chmod 755 "$API_SCRIPT"
+    cat > "/etc/systemd/system/$API_UNIT.service" <<EOF
+[Unit]
+Description=Deny $RESIDENT tailscaled's local API (an ACL entry on its socket)
+After=tailscaled.service snap.tailscale.tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=$API_SCRIPT
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    cat > "/etc/systemd/system/$API_UNIT.path" <<EOF
+[Unit]
+Description=Deny $RESIDENT tailscaled's local API again when tailscaled makes a new socket
+
+[Path]
+PathChanged=/run/tailscale/tailscaled.sock
+PathChanged=/var/snap/tailscale/common/socket/tailscaled.sock
+Unit=$API_UNIT.service
+
+[Install]
+WantedBy=paths.target
+EOF
+    chmod 644 "/etc/systemd/system/$API_UNIT.service" "/etc/systemd/system/$API_UNIT.path"
+}
+
+deny_local_api(){
+    if ! command -v setfacl >/dev/null || ! command -v getfacl >/dev/null; then
+        say "WARNING: setfacl is missing (apt install acl), so tailscaled's local API stays open" \
+            "to $RESIDENT; install it and run this again" >&2
+        return 0
+    fi
+    write_api_deny
+    systemctl daemon-reload
+    systemctl enable "$API_UNIT.service" >/dev/null
+    systemctl enable --now "$API_UNIT.path" >/dev/null
+    systemctl start "$API_UNIT.service"
+    local s
+    for s in $API_SOCKETS; do
+        [ -S "$s" ] || continue
+        getfacl -cp "$s" 2>/dev/null | grep -qx "user:$RESIDENT:---" \
+            || die "the ACL entry for $RESIDENT is not on $s"
+        say "  $s: $RESIDENT denied"
+    done
+}
+
 enable(){
     need_root
     trusted_repo
@@ -125,17 +202,17 @@ enable(){
     command -v systemctl >/dev/null || die "systemd is required for the boot-time unit"
     say "resident=$RESIDENT (uid $(id -u "$RESIDENT"))  rules=$RULES  unit=$UNIT_NAME"
 
-    say "1/4  render and check the rules"
+    say "1/5  render and check the rules"
     TMP="$(mktemp)"
     policy render > "$TMP" || die "rendering failed; nothing changed"
     "$nft" -c -f "$TMP" || die "nft refused the rendered rules; nothing changed"
     sed -n 's/^# \{1,3\}\(dns\|decks\|gateway\|answer\) /  allow \1 /p' "$TMP"
 
-    say "2/4  install $RULES"
+    say "2/5  install $RULES"
     install -d -o root -g root -m 755 "$RULES_DIR"
     install -o root -g root -m 644 "$TMP" "$RULES"
 
-    say "3/4  load it now and at every boot ($UNIT_NAME)"
+    say "3/5  load it now and at every boot ($UNIT_NAME)"
     write_unit "$nft"
     systemctl daemon-reload
     systemctl enable "$UNIT_NAME" >/dev/null
@@ -148,7 +225,10 @@ enable(){
     fi
     "$nft" list table inet ea_resident >/dev/null || die "the table is not loaded; see journalctl -u $UNIT_NAME"
 
-    say "4/4  probe as $RESIDENT (a connect per target, no bytes sent; one resolver query)"
+    say "4/5  deny $RESIDENT tailscaled's local API, now and at each daemon start ($API_UNIT)"
+    deny_local_api
+
+    say "5/5  probe as $RESIDENT (a connect per target, no bytes sent; one resolver query)"
     if policy probe | sed 's/^/  /'; then
         say "done. $RESIDENT reaches the internet and its allowlist; this host and local networks refuse it."
         say "the daily boundary audit (scripts/boundary-audit.py) checks it from now on."
@@ -181,6 +261,18 @@ status(){
     fi
     echo "== probes as $RESIDENT =="
     policy probe | sed 's/^/  /' || true
+    echo "== tailscaled's local API =="
+    echo "  $API_UNIT.path: $(systemctl is-enabled "$API_UNIT.path" 2>/dev/null || true)," \
+         "$(systemctl is-active "$API_UNIT.path" 2>/dev/null || true)"
+    local s
+    for s in $API_SOCKETS; do
+        [ -S "$s" ] || continue
+        if getfacl -cp "$s" 2>/dev/null | grep -qx "user:$RESIDENT:---"; then
+            echo "  $s: $RESIDENT denied"
+        else
+            echo "  $s: open to $RESIDENT (run this script to deny it)"
+        fi
+    done
     echo "== recent refusals (kernel log) =="
     journalctl -k -q --no-pager -g 'ea-resident refused' -n 10 2>/dev/null | sed 's/^/  /' || true
 }
@@ -194,11 +286,18 @@ rollback(){
     fi
     rm -f "$UNIT" "$RULES"
     rmdir "$RULES_DIR" 2>/dev/null || true
+    systemctl disable --now "$API_UNIT.path" "$API_UNIT.service" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/$API_UNIT.path" "/etc/systemd/system/$API_UNIT.service" "$API_SCRIPT"
+    local s
+    for s in $API_SOCKETS; do
+        [ -S "$s" ] && command -v setfacl >/dev/null && setfacl -x "u:$RESIDENT" "$s" 2>/dev/null || true
+    done
     systemctl daemon-reload
     if command -v nft >/dev/null && nft list table inet ea_resident >/dev/null 2>&1; then
         die "the table inet ea_resident is still loaded"
     fi
-    say "done: the table, the unit and $RULES are gone; $RESIDENT's connections are as before."
+    say "done: the table, the unit, $RULES and the local API deny are gone; $RESIDENT's" \
+        "connections are as before."
 }
 
 case "${1:-}" in

@@ -202,8 +202,10 @@ SAFE = {
     # owner-side; deck_serve.py re-validates there (EA port range, the
     # listener must be ea-bot's, the path must not be another user's, no
     # Funnel on the node). There is no funnel verb anywhere, so a route
-    # created this way is tailnet-only by construction.
-    "deck_serve": {"serve", "off", "status"},
+    # created this way is tailnet-only by construction. `read` runs one of
+    # a fixed set of tailscale reads owner-side, so the EA's deck scripts
+    # need no use of tailscaled's local API of their own.
+    "deck_serve": {"serve", "off", "status", "read"},
     # Browser requests execute as the resident, never with owner credentials.
     # Without the owner-click token these verbs only stage a review card.
     # The clean worker environment never accepts a token from the request.
