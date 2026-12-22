@@ -348,12 +348,18 @@ fi
 # for the resident's home, /tmp, the owner-private directory and the staging
 # root. Those two exist before the unit starts, since a read-only home cannot
 # create them. What owner processes outside the sandbox trust stays
-# read-only to the mediator by mount and, where AppArmor 4 runs, by path
+# read-only to the mediator by mount and, where AppArmor runs, by path
 # under its profile, which an owner process's rewrite of a file does not
 # lift (the mount alone it does).
+# The two ways past the mounts, another process's
+# /proc entry and the owner's session sockets, are closed by the profile and,
+# where this systemd has it, by a process list of the mediator's own; the
+# report line says which this host gets.
 mediator_sandbox_dirs "$OWNER" "$OWNER_HOME"
 mediator_apparmor_install "$OWNER_HOME" && MEDIATOR_AA=apparmor
-write_mediator_dropin(){  # $1 = apparmor, or empty for the mounts alone
+mediator_sandbox_report "$MEDIATOR_AA"
+MEDIATOR_DROPIN=/etc/systemd/system/ea-mail-mediator.service.d/harden.conf
+write_mediator_dropin(){  # $1 = apparmor, or empty for the mounts alone; $2 = lines to leave out (mediator_sandbox)
 install -d -m 755 /etc/systemd/system/ea-mail-mediator.service.d
 cat > /etc/systemd/system/ea-mail-mediator.service.d/harden.conf <<EOF
 [Service]
@@ -362,10 +368,26 @@ ExecStart=
 ExecStart=$VENV_PY $LIVE/preprocessor/mail_mediator.py
 EnvironmentFile=
 $MEDIATOR_ENV
-$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME" "$1")
+$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME" "$1" "${2:-}")
 EOF
 }
+# When this run changes the drop-in, the one it replaces stays beside it
+# under a name of its own (systemd reads only names that end in .conf), so
+# the way back is one copy.
+MEDIATOR_DROPIN_WAS=""
+if [ -f "$MEDIATOR_DROPIN" ]; then
+    cp -p "$MEDIATOR_DROPIN" "$MEDIATOR_DROPIN.this-run"
+fi
 write_mediator_dropin "$MEDIATOR_AA"
+if [ -f "$MEDIATOR_DROPIN.this-run" ]; then
+    if cmp -s "$MEDIATOR_DROPIN.this-run" "$MEDIATOR_DROPIN"; then
+        rm -f "$MEDIATOR_DROPIN.this-run"
+    else
+        MEDIATOR_DROPIN_WAS="$MEDIATOR_DROPIN.before-$(date +%Y%m%d-%H%M%S)"
+        mv -f "$MEDIATOR_DROPIN.this-run" "$MEDIATOR_DROPIN_WAS"
+        echo "  the mediator's sandbox lines changed; the drop-in as it was: $MEDIATOR_DROPIN_WAS"
+    fi
+fi
 else
 echo "[harden] 6/7  ea-mail-mediator drop-in: skipped (no unit)"
 fi
@@ -427,12 +449,13 @@ if [ -z "$UNITS" ]; then
     echo "[harden] then run: $VENV_PY $REPO_DIR/scripts/ea-doctor.py"
     exit 0
 fi
-# The mediator under its AppArmor profile must carry the profile's label and
-# answer one harmless request through its queue (preprocessor/mediator_ping.py).
-# When it does not, the same request goes to it without the profile. If it
-# answers then, the profile stopped it: it keeps the mounts alone, and this
-# step fails and says so. If it answers neither way, the profile is not the
-# cause and stays on.
+# The mediator in its new sandbox must answer one harmless request through
+# its queue (preprocessor/mediator_ping.py) and, under its AppArmor profile,
+# carry the profile's label. When it does not, mediator_settle
+# (deploy/mediator-sandbox.sh) leaves out in turn the lines a newer step
+# added, keeps the first form in which the mediator answers, and this step
+# fails and names the line that stopped it. If it answers no way, none of
+# those lines is the cause and the whole sandbox stays on.
 mediator_label(){
     local pid
     pid="$(systemctl show -p MainPID --value ea-mail-mediator 2>/dev/null || true)"
@@ -443,27 +466,9 @@ mediator_answers(){
     sleep 3
     as_owner "$VENV_PY" -I "$LIVE/preprocessor/mediator_ping.py" --timeout 20 >/dev/null 2>&1
 }
-mediator_guard_settle(){  # $1 = the unit's state after the restart
-    local label
-    label="$(mediator_label)"
-    if [ "$1" = active ] && mediator_apparmor_enforced "$label" && mediator_answers; then
-        echo "  ea-mail-mediator guard: AppArmor profile ea-mail-mediator (enforce: $label); it answers a request"
-        return 0
-    fi
-    echo "  ea-mail-mediator did not run or answer under its AppArmor profile (state ${1:-?}, label ${label:-none}); trying it without" >&2
-    write_mediator_dropin ""
-    systemctl daemon-reload
-    systemctl restart ea-mail-mediator 2>/dev/null || true
-    if mediator_answers; then
-        echo "  it answers without the profile, so it now runs with its owner files read-only by mount alone." >&2
-        echo "  What the profile refused: journalctl -k -g ea-mail-mediator; report it with the doctor's --share output." >&2
-        return 1
-    fi
-    echo "  it does not answer without the profile either, so the profile is not the cause and stays on." >&2
-    write_mediator_dropin apparmor
-    systemctl daemon-reload
-    systemctl restart ea-mail-mediator 2>/dev/null || true
-    return 1
+mediator_way_back(){
+    [ -n "${MEDIATOR_DROPIN_WAS:-}" ] || return 0
+    echo "[harden] to put the mediator's sandbox back as it was before: cp $MEDIATOR_DROPIN_WAS $MEDIATOR_DROPIN && systemctl daemon-reload && systemctl restart ea-mail-mediator" >&2
 }
 
 echo "[harden] 7/7  reload and restart"
@@ -523,7 +528,7 @@ for svc in $UNITS; do
         sandbox="$(systemctl show -p ProtectSystem --value "$svc" 2>/dev/null || true)"
         echo "  $svc sandbox: ProtectSystem=${sandbox:-?}"
         [ "$sandbox" = strict ] || { ok=0; echo "  $svc runs without its sandbox" >&2; }
-        [ -z "$MEDIATOR_AA" ] || mediator_guard_settle "$state" || ok=0
+        mediator_settle "$state" "$MEDIATOR_AA" || ok=0
     fi
     case " $envs " in *" $EABOT_HOME/"*) ok=0; echo "  $svc still loads an environment file in ea-bot space" >&2 ;; esac
 done
@@ -533,9 +538,11 @@ if [ "$ok" = 1 ]; then
     [ "$HAS_BOT" = 0 ] || echo "[harden] confirm the chat values printed in step 3."
     echo "[harden] then run: $VENV_PY $REPO_DIR/scripts/ea-doctor.py"
     echo "[harden] revert: rm the two .d/harden.conf files, systemctl daemon-reload, restart."
+    [ "$HAS_MEDIATOR" = 0 ] || mediator_way_back
     [ -z "$MEDIATOR_AA" ] || echo "[harden] the mediator's AppArmor profile: $MEDIATOR_AA_FILE (apparmor_parser -R it, then remove it, to drop it)."
     [ "$BOT_RETIRE" = 0 ] || echo "[harden] the bot is not hardened yet: retire its user unit (above) and run this script again."
 else
-    echo "[harden] WARNING: a service is not active on the new path (its log lines are above). The bot needs its chat settings: docs/SETUP.md \"Web chat\" or \"Slack\"." >&2
+    echo "[harden] WARNING: a service is not active on the new path, or the mediator does not answer in its whole sandbox (the lines are above). The bot needs its chat settings: docs/SETUP.md \"Web chat\" or \"Slack\"." >&2
+    [ "$HAS_MEDIATOR" = 0 ] || mediator_way_back
     exit 1
 fi
