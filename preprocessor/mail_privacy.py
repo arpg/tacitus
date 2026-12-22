@@ -3180,7 +3180,11 @@ def _reload_line(r: dict) -> str:
     if r.get("outages"):
         n = int(r["outages"])
         line += f" ({n} outage{'' if n == 1 else 's'}, {round(r['outage_s'] / 60)} min)"
-    return line + "."
+    line += "."
+    if r.get("grace_s"):
+        line += (f" The status light lets a load run {round(r['grace_s'] / 60)} min "
+                 f"(the loads of the last {remote_llm.GRACE_DAYS} days).")
+    return line
 
 
 def summary_text(m: dict, s: dict, day_n: int, cfg: dict | None = None) -> str:

@@ -54,7 +54,7 @@ itself and reads no PDF:
 Any error in the choice is not-read. A level below sandboxed is logged
 once per process, and every level used is recorded in the owner-private
 folder (RECORD) for the status light; `--check` and the doctor print the
-level (docs/SECURITY.md, "Mail attachments").
+level (docs/security-model.md, "Mail attachments").
 
     python3 -I -B pdf_child.py --child <max pages>     (the child; bytes on stdin)
     python3 pdf_child.py --check                       (the level this computer reads at)
@@ -493,10 +493,10 @@ def _used(c: dict, level: str, how: str) -> None:
     _USED.add((level, how))
     if level == SEPARATED:
         print(f"pdf_child: no sandbox on this computer ({c.get('confined')}); a PDF is read by "
-              f"pdftotext in a separate, limited process ({how}); see docs/SECURITY.md, Mail attachments",
+              f"pdftotext in a separate, limited process ({how}); see docs/security-model.md, Mail attachments",
               file=sys.stderr)
     elif level == NOT_READ:
-        print(f"pdf_child: the PDF was not read on this computer ({c.get('why')}); see docs/SECURITY.md, "
+        print(f"pdf_child: the PDF was not read on this computer ({c.get('why')}); see docs/security-model.md, "
               "Mail attachments", file=sys.stderr)
     record(level, how)
 

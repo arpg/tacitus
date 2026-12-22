@@ -10,11 +10,17 @@ run as ea-bot, this CLI forwards through mail_mediation to the owner-side
 mediator, which re-runs it as the owner; run as the owner, it validates and calls
 tailscale.
 
-Three verbs, all tailnet-only by construction (there is no funnel verb):
+Four verbs, all tailnet-only by construction (there is no funnel verb):
 
     deck_serve.py serve  --slug <slug> --port <port>   map https://<node>/<slug>/
     deck_serve.py off    --slug <slug>                 remove that route
     deck_serve.py status [--slug <slug>]               the routes, as JSON
+    deck_serve.py read   --what <read>                 one fixed tailscale read (READS),
+                                                       its output and exit code as JSON
+
+`read` is how the EA's deck scripts read tailscaled without touching
+tailscaled's local API themselves (scripts/deck-bin/tailscale): the owner
+side runs one of a fixed set of read commands, never with the peer list.
 
 The owner side refuses, whatever the caller says:
   * a slug that is not a plain lowercase kebab-case name;
@@ -62,6 +68,24 @@ SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$")
 PROC_NET_TCP = Path("/proc/net/tcp")
 _LISTEN_STATE = "0A"
 _LOOPBACK_OR_ANY = {"0100007F", "00000000"}
+
+
+# The fixed reads `read` runs owner-side, by name. The status reads leave
+# the peer list out.
+READS = {
+    "version": ["version"],
+    "status": ["status", "--peers=false"],
+    "status-json": ["status", "--json", "--peers=false"],
+    "ip": ["ip"],
+    "ip4": ["ip", "-4"],
+    "ip6": ["ip", "-6"],
+    "serve-status": ["serve", "status"],
+    "serve-status-json": ["serve", "status", "--json"],
+    "funnel-status": ["funnel", "status"],
+    "funnel-status-json": ["funnel", "status", "--json"],
+    "dns-status": ["dns", "status"],
+}
+MAX_READ_CHARS = 256 * 1024
 
 
 class Refused(Exception):
@@ -349,6 +373,16 @@ def cmd_status(slug: str | None) -> dict:
             "routes": rows}
 
 
+def cmd_read(what: str) -> dict:
+    """One fixed tailscale read (READS), run as the owner: its output and
+    exit code."""
+    if what not in READS:
+        raise Refused(f"{what!r} is not one of the reads the EA may make")
+    r = _run(READS[what])
+    return {"status": "ok", "verb": "read", "what": what, "rc": r.returncode,
+            "stdout": (r.stdout or "")[:MAX_READ_CHARS], "stderr": (r.stderr or "")[:4096]}
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The CLI's argument parser, also what the mediator's argv tripwire
     parses with (tests/test_mediator_argv_tripwire.py)."""
@@ -361,6 +395,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--slug", required=True)
     p = sub.add_parser("status", help="the routes on the node", allow_abbrev=False)
     p.add_argument("--slug")
+    p = sub.add_parser("read", help="one fixed tailscale read", allow_abbrev=False)
+    p.add_argument("--what", required=True, choices=sorted(READS))
     return ap
 
 
@@ -377,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
             out = cmd_serve(a.slug, a.port)
         elif a.verb == "off":
             out = cmd_off(a.slug)
+        elif a.verb == "read":
+            out = cmd_read(a.what)
         else:
             out = cmd_status(a.slug)
     except Refused as e:

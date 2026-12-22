@@ -102,12 +102,140 @@ def test_mediator_unit_runs_in_a_sandbox_both_installers_share():
                 "LockPersonality", "MemoryDenyWriteExecute", "RestrictAddressFamilies",
                 "RemoveIPC", "CapabilityBoundingSet", "ProtectProc"):
         assert off not in keys, off
-    # both installers source the one file and write its lines into the unit
+    # both installers source the one file and write its lines into the unit,
+    # with the AppArmor profile named when it loaded
     assert '. "$REPO_DIR/deploy/mediator-sandbox.sh"' in HARDEN
-    assert '$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME")' in HARDEN
+    assert '$(mediator_sandbox "$OWNER_HOME" "$EABOT_HOME" "$1")' in HARDEN
+    assert 'mediator_apparmor_install "$OWNER_HOME" && MEDIATOR_AA=apparmor' in HARDEN
+    assert 'write_mediator_dropin "$MEDIATOR_AA"' in HARDEN
     assert 'mediator_sandbox_dirs "$OWNER" "$OWNER_HOME"' in HARDEN
     assert '. "$SRC/deploy/mediator-sandbox.sh"' in ENABLE
-    assert '$(mediator_sandbox "$REAL_HOME" "$EA_BOT_HOME")' in ENABLE
+    assert '$(mediator_sandbox "$REAL_HOME" "$EA_BOT_HOME" "$aa")' in ENABLE
+    assert 'mediator_apparmor_install "$REAL_HOME" && aa=apparmor' in ENABLE
     assert 'mediator_sandbox_dirs "$REAL_USER" "$REAL_HOME"' in ENABLE
     # the harden run checks the sandbox took effect
     assert "systemctl show -p ProtectSystem --value" in HARDEN
+
+
+# ── the mediator's AppArmor profile (#925) ───────────────────────────
+# A read-only mount of a file goes when an owner process rewrites the file
+# by rename (the kernel's vfs_rename drops every mount on the replaced
+# file), so the guard on what owner processes outside the sandbox trust
+# also holds by path, under a profile. tests/test_mediator_guard_live.py
+# runs both on a real unit on a disposable runner.
+
+def _sandbox_call(call: str) -> str:
+    import subprocess
+    return subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; {call}'],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def _lists() -> tuple[list[str], list[str]]:
+    import re
+    text = SANDBOX_SH.read_text()
+    words = [re.search(rf'^{k}="([^"]*)"', text, re.M).group(1).split() for k in ("PRIVATE_READONLY", "HIDDEN")]
+    return words[0], words[1]
+
+
+def test_the_unit_names_the_profile_only_when_it_loaded():
+    with_aa = [ln for ln in _sandbox_call("mediator_sandbox /home/owner /home/ea-bot apparmor").splitlines() if ln]
+    without = [ln for ln in _sandbox_call("mediator_sandbox /home/owner /home/ea-bot").splitlines() if ln]
+    assert "AppArmorProfile=ea-mail-mediator" in with_aa
+    # Without it the line clears a profile an earlier unit file named, so a
+    # drop-in never points the unit at a profile the kernel lacks.
+    assert "AppArmorProfile=" in without and not [ln for ln in without if ln.startswith("AppArmorProfile=e")]
+    assert [ln for ln in with_aa if not ln.startswith("AppArmorProfile")] == \
+        [ln for ln in without if not ln.startswith("AppArmorProfile")]
+
+
+def test_the_profile_refuses_every_guarded_name_by_path_and_hides_the_credential_stores():
+    prof = _sandbox_call("mediator_apparmor_profile /home/owner")
+    readonly, hidden = _lists()
+    assert prof.splitlines()[3] == "abi <abi/4.0>,"
+    assert "profile ea-mail-mediator flags=(attach_disconnected) {" in prof
+    assert "\n  allow all,\n" in prof
+    for w in readonly:
+        assert f'  deny "/home/owner/.ea-private/{w}{{,/,/**}}" wl,\n' in prof, w
+    for w in hidden:
+        assert f'  deny "/home/owner/{w}{{,/,/**}}" rwl,\n' in prof, w
+    assert '  deny "/home/owner/.ea-private/" w,\n' in prof
+    # Under the owner-private directory it denies nothing else: the mediator
+    # writes its own files there (the card tokens, the plugins' state).
+    priv_rules = [ln for ln in prof.splitlines() if '"/home/owner/.ea-private/' in ln]
+    assert len(priv_rules) == len(readonly) + 1
+    for mine in ("plugin-card-tokens.json", "plugins{", "logs"):
+        assert f'/.ea-private/{mine}' not in prof, mine
+
+
+def test_the_profile_has_no_way_out_and_no_way_to_rename_its_files():
+    """A path rule matches the name a process uses, so the profile also
+    stops a change of what is mounted where (a bind mount would give the
+    files a name no rule covers), a change of profile and policy loads."""
+    prof = _sandbox_call("mediator_apparmor_profile /home/owner")
+    for rule in ("deny change_profile,", "deny capability mac_admin,", "deny capability mac_override,",
+                 "deny userns,", "deny mount,", "deny remount,", "deny umount,", "deny pivot_root,"):
+        assert f"\n  {rule}\n" in prof, rule
+    rules = [ln.split("#")[0] for ln in prof.splitlines()]
+    assert "attach_disconnected" in prof
+    assert not [ln for ln in rules if "ux" in ln.lower() or "unconfined" in ln]
+
+
+def test_the_profile_compiles_where_apparmor_4_is_installed(tmp_path):
+    import shutil
+    import subprocess
+    import pytest
+    parser = shutil.which("apparmor_parser") or ("/sbin/apparmor_parser" if Path("/sbin/apparmor_parser").exists() else "")
+    if not parser or not Path("/etc/apparmor.d/abi/4.0").exists():
+        pytest.skip("no AppArmor 4 parser here")
+    f = tmp_path / "ea-mail-mediator"
+    f.write_text(_sandbox_call("mediator_apparmor_profile /home/owner-made-up"))
+    r = subprocess.run([parser, "--skip-kernel-load", "--skip-cache", "--quiet", str(f)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp_path):
+    """The reason is printed, the call returns 1, and a profile file left by
+    an earlier run is taken away (here a made-up path stands in for it)."""
+    import subprocess
+    stale = tmp_path / "ea-mail-mediator"
+    stale.write_text("an older profile\n")
+    for home in ("/home/owner made up", "relative/home", "/home/o{wn}er"):
+        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; '
+                            'PATH=/nonexistent:"$PATH" mediator_apparmor_install "$0"', home, str(stale)],
+                           capture_output=True, text=True)
+        assert r.returncode == 1, (home, r.stdout, r.stderr)
+        assert "not used (" in r.stdout and "read-only by mount alone" in r.stdout
+    assert not stale.exists()
+
+
+def test_harden_checks_the_profile_took_and_falls_back_only_when_it_is_the_cause():
+    seg = HARDEN[HARDEN.index("mediator_label(){"):HARDEN.index('echo "[harden] 7/7  reload and restart"')]
+    assert 'mediator_apparmor_enforced "$label"' in seg and "mediator_ping.py" in seg
+    # without the profile first; back on when it answers neither way
+    assert seg.index('write_mediator_dropin ""') < seg.index("write_mediator_dropin apparmor")
+    assert '[ -z "$MEDIATOR_AA" ] || mediator_guard_settle "$state" || ok=0' in HARDEN
+
+
+def test_the_three_scripts_parse():
+    import subprocess
+    for name in ("harden-permissions.sh", "enable-mail-mediation.sh", "mediator-sandbox.sh"):
+        r = subprocess.run(["bash", "-n", str(REPO / "deploy" / name)], capture_output=True, text=True)
+        assert r.returncode == 0, (name, r.stderr)
+
+
+def test_the_label_check_takes_the_profile_alone_or_in_a_stack():
+    """systemd on a GitHub-hosted runner shows the profile stacked on
+    unconfined; the step and the audit read both forms alike."""
+    import subprocess
+    import sys
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import mediator_guard
+    cases = {"ea-mail-mediator (enforce)": True, "ea-mail-mediator//&unconfined (enforce)": True,
+             "unconfined//&ea-mail-mediator (enforce)": True, "ea-mail-mediator (complain)": False,
+             "ea-mail-mediator//&unconfined (mixed)": False, "unconfined": False,
+             "ea-mail-mediator-x (enforce)": False, "": False}
+    for text, want in cases.items():
+        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_enforced "$1"', "_", text])
+        assert (r.returncode == 0) == want, text
+        assert mediator_guard.enforced(text) == want, text

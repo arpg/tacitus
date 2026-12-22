@@ -3,7 +3,7 @@ ea-bot, the lane's environment), the streamed run with its tool log,
 retries and work record, the result, and stopping a thread's runs; and
 the mediator's checks the command line and the staged ids use. The
 isolation check itself stays in ea-chat-bot.py, which binds the user,
-home and binary it settles at its start (docs/SECURITY.md, Layer 1).
+home and binary it settles at its start (docs/security-model.md, Layer 1).
 
 Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
@@ -129,7 +129,7 @@ def _sudo_claude_cmd(claude_args: list[str], run_id: str = "",
     """Build an isolated claude invocation: sudo -u ea-bot env ... claude.
 
     Isolation is mandatory; there is no non-isolated branch. See the
-    isolation block above and docs/SECURITY.md for why.
+    isolation block above and docs/security-model.md for why.
 
     run_id is exported as EA_RUN_ID so every draft mutation this subprocess
     makes is attributable to THIS dispatch. graph_actions inherits it

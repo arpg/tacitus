@@ -40,13 +40,16 @@ The sources:
               of an EA-Managed calendar it read that holds no working hours
   pdf         the level the owner's last PDF read used (pdf_child.RECORD,
               written by the read): a warning when it was below the sandbox
+  signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
+              warning while it runs over loopback TCP, the weaker mode, or
+              is off for this Tailscale
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
 breaker, an update channel set in the wrong file or a tree not yet laid
 out for updates (the doctor reports those).
 
-Trust (docs/SECURITY.md, Owner trust rules). Every file the sources read
+Trust (docs/security-model.md, Owner trust rules). Every file the sources read
 in the owner's private space is checked as an owner file. What comes from
 the resident's space (the breakers, user-profile.json) adds a condition in
 the fixed words here, with only checked fields (a known service name, a
@@ -75,6 +78,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -104,9 +108,10 @@ RANK = {"ok": 0, "warn": 1, "problem": 2}
 SENTINEL_STALE_S = 40 * 60
 GRAPH_BREAKERS = ("graph", "graph-background")
 # Readings and outages that must last this long before the light shows them.
-# The owner's own model: as long as its server may take to load it, two slow
-# loads back to back (remote_llm.DOWN_AFTER_S, from the 218 to 287 s
-# measured); a load in progress never shows at all.
+# The owner's own model: as long as a load on its server lasts on this
+# install (remote_llm.load_grace_s: the loads measured over the last two
+# weeks, at least two slow loads back to back, LOCAL_GRACE_S); a load in
+# progress never shows at all.
 LOCAL_GRACE_S = _remote_llm.DOWN_AFTER_S
 RELAY_GRACE_S = 10 * 60
 # A plan reading older than this says nothing about now.
@@ -554,6 +559,12 @@ NOTICE_WORDS = {
     "outbound-check": ("warn", "Web requests to check",
                        f"The daily check of what {_brand.product()} fetched from the web found requests to look at.",
                        "Most are harmless: a new site, a long address. Read the list. Tap Got it once you have.", False),
+    "signin-grace": ("problem", "Phone sign-in changes soon",
+                     f"The sign-in from your phone keeps working for a few days only, until a safer way "
+                     f"is set up on {_brand.product()}'s computer.",
+                     f"Someone at {_brand.product()}'s computer needs to do one of two short steps before "
+                     f"the day this names. If someone set {_brand.product()} up for you, show them this. "
+                     "Tap Got it once you have.", True),
     "preferences": ("warn", "Your rules changed",
                     f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
                     f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "
@@ -670,11 +681,24 @@ def _hosted_name(model_routing) -> str:
         return "a hosted model"
 
 
+def local_grace_s() -> float:
+    """How long a load of the owner's own model may run before the light
+    shows it (remote_llm.load_grace_s); LOCAL_GRACE_S when that cannot be
+    read."""
+    try:
+        return float(_remote_llm.load_grace_s())
+    except Exception:
+        return float(LOCAL_GRACE_S)
+
+
 def src_local(ctx: Ctx) -> list[Condition]:
     """The owner's own model, when it is not answering. A load in progress
     (the server swapped another model in, and ours comes back in minutes)
-    is no warning; loading answers that go on past LOCAL_GRACE_S are,
-    shown at once, since the load already used the grace."""
+    is no warning, and neither are loading answers until the episode is
+    older than a load on this install lasts (local_grace_s); past that it
+    shows at once, since the load already used the grace. Not answering
+    with no episode (the breaker paused calls) waits the grace from when
+    the light first sees it."""
     try:
         import model_routing
     except ModuleNotFoundError:
@@ -682,10 +706,12 @@ def src_local(ctx: Ctx) -> list[Condition]:
     st = model_routing.local_status()
     if not st.get("configured") or st.get("loading") or st.get("reachable") is not False:
         return []
-    tech = model_routing.local_status(verbose=True).get("detail") or ""
-    grace = float(LOCAL_GRACE_S)
+    grace = local_grace_s()
     if isinstance(st.get("down_since"), (int, float)):
-        grace = max(0.0, grace - (ctx.now - float(st["down_since"])))
+        if ctx.now - float(st["down_since"]) < grace:
+            return []
+        grace = 0.0
+    tech = model_routing.local_status(verbose=True).get("detail") or ""
     return [Condition("local", "warn", "Your own AI model is not answering",
                       "Your own AI model is not answering, so the work it does for you waits.",
                       "Nothing to do if its server is restarting it. If it lasts, that server needs a look. "
@@ -1077,7 +1103,7 @@ def _no_working_hours(wh: dict) -> Condition:
 
 # ── the level the owner's PDF reads used ─────────────────────────────
 
-PDF_CHECK = ("Run python3 preprocessor/pdf_child.py --check on the computer; docs/SECURITY.md, "
+PDF_CHECK = ("Run python3 preprocessor/pdf_child.py --check on the computer; docs/security-model.md, "
              "Mail attachments, says what each level protects.")
 
 
@@ -1136,7 +1162,44 @@ def src_netpolicy(ctx: Ctx, system: str | None = None, state=None) -> list[Condi
         f"{state['problem']}.",
         "Run sudo bash deploy/enable-resident-netpolicy.sh --status on the computer. " + ASK, "netpolicy",
         f"{NP.PF_STATE_FILE}: {state.get('why') or state['problem']} (deploy/macos/resident-netpolicy-load.sh, "
-        "docs/SECURITY.md).")]
+        "docs/security-model.md).")]
+
+
+# ── the web chat's Tailscale sign-in ───────────────────────────────
+
+def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
+    """The running web chat's Tailscale sign-in (tailnet_source.posture,
+    which the chat publishes while it serves): a warning while it runs over
+    loopback TCP, the weaker mode, or is off for this Tailscale, each with
+    its fix; nothing when tailscale serve reaches the chat on its Unix
+    socket, or no web chat runs here."""
+    if posture is None:
+        mod = sys.modules.get("botcore.chat.tailnet_source")
+        posture = mod.current_posture(owner=ctx.store) if mod is not None else None
+    if not posture or posture[0] not in ("warn", "problem"):
+        return []
+    level, detail, fix = posture
+    if level == "problem":
+        return [Condition(
+            "signin", "problem", "Phone sign-in changes soon",
+            f"The sign-in from your phone keeps working only until the day the steps name; then each "
+            f"new browser asks for the sign-in code.",
+            f"Someone at {_brand.product()}'s computer needs to do one of two short steps before then. "
+            + ASK, "signin", f"{detail}. Steps: {fix} (botcore/botcore/chat/tailnet_source.py, "
+            "docs/security-model.md, Web chat).", push=True)]
+    if "pairing token only" in detail or "every browser pairs" in detail:
+        title = "Phones sign in with the code only"
+        line = (f"{_brand.product()} does not take the sign-in from your phone on this computer now, "
+                "so each new browser enters the sign-in code once.")
+    else:
+        title = "Phone sign-in uses the weaker way"
+        line = (f"{_brand.product()} takes the sign-in from your phone through a way that is safe "
+                "only while this computer stays as it is now; a safer way is one short step.")
+    return [Condition(
+        "signin", "warn", title, line,
+        f"Someone at {_brand.product()}'s computer can switch to the safer way. " + ASK, "signin",
+        f"{detail}." + (f" Steps: {fix}" if fix else "") +
+        " (botcore/botcore/chat/tailnet_source.py, docs/security-model.md, Web chat).")]
 
 
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
@@ -1145,7 +1208,7 @@ SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("resident-packages", src_resident_packages),
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
-    ("pdf", src_pdf), ("netpolicy", src_netpolicy),
+    ("pdf", src_pdf), ("netpolicy", src_netpolicy), ("signin", src_signin),
 ]
 
 

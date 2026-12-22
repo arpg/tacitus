@@ -40,12 +40,15 @@ def as_tailscaled(f: WebFrontend) -> WebFrontend:
     client's uid still comes from /proc/net/tcp, or on a Mac from the
     kernel's socket list, as on the host. On a host with neither every
     loopback peer is taken as tailscaled's, so the routes are tested there
-    too."""
+    too. Each request is taken as one from another device of the tailnet;
+    the checks of the forwarded source and the daemon's version have their
+    own tests (test_web_hardening)."""
     uid = os.geteuid()
     if wf.PROC_NET[0].exists() or wf.DARWIN:
         f.peer_is_tailscaled = lambda peer, local: wf.peer_uid(peer, local) == uid
     else:
         f.peer_is_tailscaled = lambda peer, local: True
+    f.header_refusal = lambda forwarded, **kw: ""
     return f
 
 

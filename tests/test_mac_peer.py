@@ -308,17 +308,17 @@ def test_a_connection_reset_by_its_client_is_no_longer_up():
     cli = socket.create_connection(srv.getsockname())
     conn, _peer = srv.accept()
     try:
-        assert mp.connection_up(conn)
+        assert wf.connection_up(conn)
         cli.shutdown(socket.SHUT_WR)            # a half close keeps it up
         time.sleep(0.1)
-        assert mp.connection_up(conn)
+        assert wf.connection_up(conn)
         cli.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         cli.close()
         for _ in range(50):
-            if not mp.connection_up(conn):
+            if not wf.connection_up(conn):
                 break
             time.sleep(0.02)
-        assert not mp.connection_up(conn)
+        assert not wf.connection_up(conn)
     finally:
         for s in (cli, conn, srv):
             s.close()
@@ -349,3 +349,113 @@ def test_on_a_mac_the_kernels_list_names_this_process_as_the_client():
         for s in (cli, conn, srv):
             s.close()
     assert isinstance(mp.tailscale_daemons(), list)
+
+
+# ── the local API proof on a Mac (tailnet_source.resident_blocked_mac) ──
+
+ts = wf.tailnet_source
+
+
+def test_a_macos_acl_text_reads_in_order():
+    text = ("!#acl 1\nuser:9B97A1FF-0000-4000-8000-000000000001:assistant:499:deny:read\n"
+            "group:ABCDEFAB-0000-4000-8000-000000000002:staff:20:allow,inherited:read,write\n")
+    assert ts.parse_mac_acl(text) == [("user", 499, "deny", frozenset({"read"})),
+                                      ("group", 20, "allow", frozenset({"read", "write"}))]
+    for bad in ("", "user:x:y:499:deny:read", "!#acl 1\nuser:U:name::deny:read",
+                "!#acl 1\nuser:U:name:499:maybe:read", "!#acl 1\nuser:U:499:deny:read"):
+        with pytest.raises(ValueError):
+            ts.parse_mac_acl(bad)
+
+
+def _st(mode, uid=0, gid=80, ino=7):
+    return os.stat_result((mode, ino, 0, 1, uid, gid, 0, 0, 0, 0))
+
+
+def test_the_first_matching_entry_decides_and_the_mode_after_it():
+    token = _st(0o100640)                      # root:admin, rw-r-----
+    sock = _st(0o140666, gid=1)                # a socket open to all
+    me, staff, admin = 499, {20}, {20, 80}
+    deny_r = [("user", me, "deny", frozenset({"read"}))]
+    deny_w = [("user", me, "deny", frozenset({"write", "append"}))]
+    assert not ts.mac_grants(token, None, me, staff, "read")
+    assert ts.mac_grants(token, None, me, admin, "read")            # in the token's group
+    assert not ts.mac_grants(token, deny_r, me, admin, "read")      # the deny comes first
+    assert ts.mac_grants(token, [("group", 20, "allow", frozenset({"read"}))], me, staff, "read")
+    assert ts.mac_grants(sock, None, me, staff, "write")
+    assert not ts.mac_grants(sock, deny_w, me, staff, "write")
+    assert ts.mac_grants(sock, [("user", 1, "deny", frozenset({"write"}))], me, staff, "write")
+    assert ts.mac_grants(sock, deny_w, 0, staff, "write")           # root is not refused
+
+
+def test_the_loaders_state_counts_only_from_a_file_root_alone_can_change(tmp_path):
+    f = tmp_path / "state"
+    f.write_text("time=1\nin_effect=1\nlocalapi=denied\n")
+    f.chmod(0o644)
+    os.chmod(tmp_path, 0o755)
+    if os.geteuid() != 0:
+        assert ts.mac_state(str(f)) is None                         # the test's file, not root's
+    mine = lambda st: st.st_uid == os.geteuid() and not st.st_mode & 0o022  # noqa: E731
+    assert ts.mac_state(str(f), trusted=mine)["localapi"] == "denied"
+    f.chmod(0o666)
+    assert ts.mac_state(str(f), trusted=mine) is None
+    f.chmod(0o644)
+    os.chmod(tmp_path, 0o777)
+    assert ts.mac_state(str(f), trusted=mine) is None
+    os.chmod(tmp_path, 0o755)
+    assert ts.mac_state(str(tmp_path / "missing"), trusted=mine) is None
+
+
+@pytest.fixture
+def proof(tmp_path):
+    """resident_blocked_mac on made-up endpoints (files in tmp_path standing
+    in for a token and a socket) and a made-up loader state."""
+    import pwd
+    user = pwd.getpwuid(os.geteuid()).pw_name
+    token, sock = tmp_path / "token", tmp_path / "sock"
+    token.write_text("x")
+    sock.write_text("")
+    eps = [(str(token), "token"), (str(sock), "socket")]
+    judged = " ".join(f"{p}@{os.lstat(p).st_ino}" for p, _k in eps)
+    state = {"time": "1000", "in_effect": "1", "localapi": "denied", "localapi_judged": judged}
+    acls = {str(token): [("user", os.geteuid(), "deny", frozenset({"read"}))],
+            str(sock): [("user", os.geteuid(), "deny", frozenset({"write", "append"}))]}
+
+    def run(user=user, now=1060.0):
+        return ts.resident_blocked_mac(user, now=now, state=state, endpoints=eps,
+                                       acl=lambda p: acls[p])
+    return run, state, acls, eps
+
+
+def test_the_proof_holds_only_while_every_part_does(proof):
+    run, state, acls, eps = proof
+    assert run() is True
+    for key, bad in (("in_effect", "0"), ("localapi", "open"), ("time", "800"), ("time", "x"),
+                     ("time", "1100")):
+        good = state[key]
+        state[key] = bad
+        assert run() is False, (key, bad)
+        state[key] = good
+    # an endpoint the loader has not judged (a socket a daemon restart made)
+    judged = state["localapi_judged"]
+    state["localapi_judged"] = judged.split()[0]
+    assert run() is False
+    state["localapi_judged"] = judged
+    # the owner's own reading: an endpoint whose ACL lets the account in
+    tok = eps[0][0]
+    keep = acls[tok]
+    acls[tok] = [("user", os.geteuid(), "allow", frozenset({"read"}))]
+    assert run() is False
+    acls[tok] = keep
+    assert run() is True
+    assert run(user="") is None and run(user="no-such-account-here") is None
+    assert ts.resident_blocked_mac("x", state=state, endpoints=[]) is None
+
+
+def test_on_a_mac_resident_blocked_is_the_macs_proof(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ts, "DARWIN", True)
+    monkeypatch.setattr(ts, "resident_blocked_mac", lambda user: seen.append(user) or True)
+    assert ts.resident_blocked("assistant") is True and seen == ["assistant"]
+    # and the fix a refusal names is the root step alone (a Mac has no socket)
+    why, fix = ts.daemon_problem(ts.NodeFacts(frozenset({1}), "1.106.4"), blocked=False)
+    assert "local API" in why and fix == f"run {ts.LOCAL_API_STEP}"

@@ -77,7 +77,60 @@ def _req(srv, method, path, login=OWNER, body=None):
     return r.status, r.read().decode(), r.getheader("Location")
 
 
-def test_server_serves_the_owner_only_and_reveals_after_the_vote(store):
+def _login_alone(handler, login):
+    """owner_signed_in's stand-in: the header's login alone (the shared
+    check itself is tested in tests/test_web_hardening.py)."""
+    return handler.headers.get("Tailscale-User-Login") == login, ""
+
+
+def test_a_login_header_alone_on_a_loopback_connection_is_refused(store):
+    """The real check: this test process's own connection is not
+    tailscaled's, so the owner's login in a header it wrote is refused."""
+    srv = _serve(store)
+    try:
+        assert _req(srv, "GET", srv.base + "/")[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_refused_owner_login_says_why_and_the_grace_lets_it_in(store, monkeypatch):
+    """When tailscaled carried the owner's login but the header does not count
+    over TCP here (a release the chat does not list, the local API open to
+    the assistant), the 403 says why and names the steps; during the web
+    chat's grace the page opens."""
+    import ipaddress
+    from chat import web_frontend as wf
+    ts = wf.tailnet_source
+    facts = ts.NodeFacts(frozenset({ipaddress.ip_address("100.64.0.1")}), "1.106.6-tabc")
+    monkeypatch.setattr(ts, "read_facts", lambda run=None: (facts, ""))
+    monkeypatch.setattr(ts, "TTL_S", 0.0)
+    monkeypatch.setattr(ts, "RETRY_S", 0.0)
+    monkeypatch.setattr(ts, "resident_blocked", lambda user, paths=None: False)
+    monkeypatch.setattr(wf, "peer_is_tailscaled", lambda peer, local: True)
+    grace = {"until": None}
+    monkeypatch.setattr(dr, "_chat_grace_until", lambda: grace["until"])
+    srv = _serve(store)
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        conn.request("GET", srv.base + "/", headers={"Tailscale-User-Login": OWNER,
+                                                     "X-Forwarded-For": "100.101.102.103"})
+        r = conn.getresponse()
+        page = r.read().decode()
+        assert r.status == 403 and "local API" in page and ts.LOCAL_API_STEP in page
+        import time as _time
+        grace["until"] = _time.time() + 3600
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        conn.request("GET", srv.base + "/", headers={"Tailscale-User-Login": OWNER,
+                                                     "X-Forwarded-For": "100.101.102.103"})
+        assert conn.getresponse().status == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_server_serves_the_owner_only_and_reveals_after_the_vote(store, monkeypatch):
+    monkeypatch.setattr(dr, "owner_signed_in", _login_alone)
     srv = _serve(store)
     try:
         b = srv.base

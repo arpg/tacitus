@@ -29,7 +29,7 @@ into ea-bot's space.
 
 Isolation runs Claude subprocesses as a separate `ea-bot` Unix user so
 Claude cannot touch source code, config, or auth tokens. It is
-**mandatory**: Layer 1 of the security model (`docs/SECURITY.md`). Both
+**mandatory**: Layer 1 of the security model (`docs/security-model.md`). Both
 `ea-chat-bot.py` and `run-agent.sh` refuse to start if the `ea-bot` user is
 missing, and there is no `EA_ISOLATION_MODE` opt-out. An earlier iteration
 of the code auto-disabled isolation on Darwin; that behaviour has been
@@ -138,12 +138,12 @@ connection's client end belongs to Tailscale's own daemon. Linux reads
 socket list (`net.inet.tcp.pcblist_n`) for the client socket's record:
 root must have made it, and the process that last used it must be
 Tailscale's daemon running as root from where it is installed
-(`botcore/botcore/chat/mac_peer.py`; docs/SECURITY.md "Web chat" has the
+(`botcore/botcore/chat/mac_peer.py`; docs/security-model.md "Web chat" has the
 whole rule). Which Tailscale you run decides:
 
 - **The standalone app** (from tailscale.com): its network extension
   `io.tailscale.ipn.macsys.network-extension` runs as root. A browser on
-  your tailnet signs in without pairing.
+  your tailnet signs in without pairing once the checks below hold.
 - **Homebrew's `tailscaled`**, started with `sudo brew services start
   tailscale`: root too, the same. Started without `sudo` it runs as you,
   as below.
@@ -154,8 +154,20 @@ whole rule). Which Tailscale you run decides:
   browser once with `~/.ea-private/webchat-pair.token` (SETUP.md "Web
   chat", step 4); the `ea_web` cookie keeps it signed in.
 
-The doctor's `web chat: sign-in` row names the Tailscale it finds and its
-version. The `tailscale serve` line is the same for all three, and only
+Over loopback TCP the shared checks then apply as on Linux: Tailscale
+1.98 or newer on its TUN device, a request from another device of the
+tailnet, and a release the chat lists as safe over TCP or proof that the
+assistant's account cannot use the daemon's local API. On a Mac that
+proof comes from the root step for the network policy (`sudo bash
+deploy/enable-resident-netpolicy.sh`): its job puts a deny for the
+assistant on the standalone app's token files and the open-source
+daemon's socket every minute, checks as the assistant that a read and a
+connect fail and that no earlier connection is left, keeps pf refusing
+the assistant this Mac's loopback port, and records it; the chat reads
+that record, at most three minutes old. A Mac install gets no grace. The
+doctor's `web chat: sign-in` row names the Tailscale it finds and its
+version, and its `web chat: Tailscale sign-in` row says whether the
+login counts and the fix. The `tailscale serve` line is the same for all three, and only
 its HTTP(S) proxy form is supported: a raw TCP forward (`tailscale serve
 --tcp`) to the chat's port would let any tailnet peer send the sign-in
 header. A Unix socket target

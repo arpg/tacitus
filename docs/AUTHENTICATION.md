@@ -113,7 +113,7 @@ Re-aligning only adds what is actually granted.
 - Auth logic: `preprocessor/graph_client.py` (`_confidential_auth_code_flow`)
 
 **Mail mediation:** in the hardened deployment (mail mediation on, the default;
-see [SECURITY.md](SECURITY.md) Layer 5), the client secret and the token cache
+see [security-model.md](security-model.md) Layer 5), the client secret and the token cache
 are owned by you, not the `ea-bot` user that runs the LLM. The owner-side
 `ea-mail-mediator` service loads `~/.ea-private/secrets.env` and runs `graph_client` on
 the agent's behalf, so the confidential flow works end-to-end without the secret
@@ -235,7 +235,7 @@ through the MSAL cache (Option A with its secret and its registered
 redirect, Option B with `http://localhost` registered, the published
 app).
 
-**Where the Graph gate holds the sign-in** (docs/SECURITY.md, Layer 6),
+**Where the Graph gate holds the sign-in** (docs/security-model.md, Layer 6),
 the gate is signed in again at the computer, as root:
 `sudo bash deploy/enable-graph-gate.sh --sign-in`; the chat names that
 step. Root can let the same three steps above sign the gate in again from
@@ -245,7 +245,7 @@ passes the link and the address you paste. It is off by default, because
 it makes pasting a sign-in address into the chat the routine way back,
 and a program running as your user that is set against you could post a
 look-alike link and use the address you paste ("A sign-in from the chat"
-in docs/SECURITY.md says what that trades). To turn it on, at the
+in docs/security-model.md says what that trades). To turn it on, at the
 computer, from the repo's checkout:
 
 ```bash
@@ -269,7 +269,7 @@ It does not apply in these cases, and the chat says what does:
 
 Why a tap and not a message: a sign-in is the owner's to make, so only
 the owner's tap on the bot's card starts one, through the one-time token
-the Send buttons use (docs/SECURITY.md, "Outlook sign-in from the chat").
+the Send buttons use (docs/security-model.md, "Outlook sign-in from the chat").
 
 ### Token Sources From Owner Plugins
 
@@ -591,7 +591,7 @@ buttons.
   process-local approval (`graph_client.issue_inprocess_approval`) for
   the library call. The library approval is a random value that exists
   only in that process's memory, so no file on disk can satisfy the
-  second gate. See SECURITY.md Layer 3 for the one known exception.
+  second gate. See security-model.md Layer 3 for the one known exception.
 
 A deferred send needs a SECOND credential because the 30-minute token is
 long expired by the time it fires: `schedule-send` signs the queue entry
@@ -607,7 +607,7 @@ Graph token.
 | `~/.ea-private/plugins/<name>/` | Owner-zone plugins, such as a Graph token source ([plugins.md](plugins.md)) |
 | `~/.ea/auth/google_client_secret.json` | Google OAuth app credentials |
 | `~/.ea/auth/google_token_*.json` | Per-account Google refresh tokens |
-| `~/.ea/auth/scheduled-send-hmac.key` | owner-only `0600` signing key for deferred sends (see SECURITY.md Layer 3) |
+| `~/.ea/auth/scheduled-send-hmac.key` | owner-only `0600` signing key for deferred sends (see security-model.md Layer 3) |
 | `~/.ea/.env` | Slack tokens, channel config, env overrides |
 | `~/.claude/.credentials.json` | Claude Code MCP connector credentials |
 | `~/.ea/state/pending-confirmations.json` | One-time confirmation tokens |

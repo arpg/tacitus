@@ -461,7 +461,7 @@ message out of the inbox) and making labels. Google's scope would also
 allow moving a message to Trash; no Tacitus command does that, and none
 deletes mail. Nothing else changes. The token stays in the owner-private
 auth directory, which the assistant's own user cannot read, and every
-send still waits for your click on Send (docs/SECURITY.md, "Gmail label
+send still waits for your click on Send (docs/security-model.md, "Gmail label
 changes").
 
 Setup asks the question only when the Google client may ask for the
@@ -673,7 +673,7 @@ phone you add it to the Home Screen, where it runs as an app (a PWA). A
 phone off the tailnet can pair through a relay that sees only ciphertext
 ([docs/webchat-relay.md](webchat-relay.md)). The contract and the API
 are in [docs/webchat.md](webchat.md), the security rules in
-docs/SECURITY.md "Web chat". The table in
+docs/security-model.md "Web chat". The table in
 [INSTALL.md](INSTALL.md#choosing-a-chat-platform) compares it with
 Slack.
 
@@ -713,11 +713,24 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    `web chat:` rows check the settings, the sign-in, the store (its size,
    its messages, the newest one's age), the nightly backup, the push
    subscriptions and the relay.
-2. **Publish it on your tailnet**, on an HTTPS port of its own:
+2. **Publish it on your tailnet**, on an HTTPS port of its own. On
+   Linux point tailscale serve at the chat's Unix socket, which the bot
+   opens beside its store once it runs (step 3):
 
    ```bash
-   sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat   # the chat's own HTTPS origin on your tailnet
+   sudo tailscale serve --bg --https=8444 --set-path /chat unix:$HOME/.ea-private/webchat-serve.sock   # Linux: the strong way
+   sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat               # macOS, or before the bot has run
    ```
+
+   The doctor's `web chat: Tailscale sign-in` row prints the first line
+   with this install's own path. On the Unix socket the kernel tells the
+   bot which process connected, and only the Tailscale daemon counts;
+   over loopback TCP the bot can tell only that a socket of tailscaled's
+   connected, the weaker mode, which the doctor and the status light name
+   until you switch. Switching is the same command with the `unix:`
+   target: it replaces the route, and the TCP port keeps serving the
+   paired browsers and the relay. Until then the install works as before,
+   with the limits below.
 
    `sudo` is not needed when `tailscale set --operator=<you>` has made
    you this machine's Tailscale operator. The chat needs its own origin:
@@ -732,17 +745,24 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    tailscale.com, or Homebrew's `tailscaled` started with `sudo brew
    services start tailscale`. The App Store app runs as you, so with it
    every browser, your laptop's too, pairs by token once (step 4), and the
-   401 a tailnet device gets before that says so. The doctor's `web chat:
-   sign-in` row names the Tailscale this Mac runs. Use only this HTTPS
-   proxy form of `tailscale serve`: a raw TCP forward (`--tcp`) to the
-   chat's port would let any device on the tailnet send the sign-in
-   header.
+   401 a tailnet device gets before that says so. The header counts only
+   for a request from another device of your tailnet, with Tailscale 1.98
+   or newer. Over loopback TCP it counts only on a Tailscale release the
+   bot lists as safe for that, or once the assistant's account cannot use
+   tailscaled's local API (`sudo bash deploy/enable-resident-netpolicy.sh`
+   denies it, on Linux and on a Mac); otherwise each browser pairs once
+   until you switch to the Unix socket (Linux). The doctor's `web chat:
+   Tailscale sign-in` row shows the way in use, the version and the fix.
+   Use only this HTTPS proxy form of `tailscale serve`: a raw TCP forward
+   (`--tcp`) to the chat's port would let any device on the tailnet send
+   the sign-in header.
 3. **Start the bot.** On a new install the hardening step starts it. On
    a running install, `sudo systemctl restart ea-chat-bot` makes it read
    the new settings. Then open the `public_url` on your phone and add it
    to the Home Screen.
-4. Without Tailscale on the phone, and for every browser on a Mac with
-   the App Store Tailscale app, pairing by token works: the bot
+4. Without Tailscale on the phone, for a browser on the bot's own
+   computer, and for every browser on a Mac with the App Store Tailscale
+   app, pairing by token works: the bot
    writes a token to `<private dir>/webchat-pair.token` (the
    `pair_token_file` key moves it; mode 0600, at least 16 characters)
    and you enter it once in the app. Replacing the token signs every
@@ -934,7 +954,7 @@ hardened install; the template is in `config/`.
 
 The EA runs its Claude subprocesses as a dedicated `ea-bot` Unix user
 that can read the code and the config but cannot change them. This is
-Layer 1 of the security model (`docs/SECURITY.md`), the mechanism that
+Layer 1 of the security model (`docs/security-model.md`), the mechanism that
 keeps a prompt-injected EA from tampering with the bot, and it is
 mandatory on every host: the bot and `run-agent.sh` refuse to start
 without the user, and there is no opt-out variable.
@@ -1170,7 +1190,7 @@ the steps to turn it on for an existing install:
 
 ## Cron schedule
 
-The cron jobs are owner processes (`docs/SECURITY.md`, "Owner trust
+The cron jobs are owner processes (`docs/security-model.md`, "Owner trust
 rules"). `scripts/install/setup.sh` prints the entries for the mode and installs them
 when you confirm, or with `--install-cron`; a non-interactive run
 (`EA_NONINTERACTIVE=1`, `--non-interactive`, or no terminal on standard
@@ -1576,7 +1596,7 @@ Revert by removing
 `/etc/systemd/system/*.service.d/harden.conf` and reloading. Afterwards
 run `./scripts/install/setup.sh --profile <name> --install-cron` once more so the cron
 lines run `/opt/ea-system`. The doctor's `hardening:` checks warn until the script
-has run. The full model is `docs/SECURITY.md`.
+has run. The full model is `docs/security-model.md`.
 
 Invariants that hold on every host, and that no install step may weaken:
 ea-bot isolation (no opt-out, no platform-conditional bypass), source
@@ -1881,7 +1901,7 @@ draft file after. `house_style.py show` prints the signature in use.
   Save puts it back once.
 
 The assistant cannot change the signature: it is read only from your
-private folder, and only by the parts that run as you (docs/SECURITY.md,
+private folder, and only by the parts that run as you (docs/security-model.md,
 "Owner trust rules").
 
 ## Optional features

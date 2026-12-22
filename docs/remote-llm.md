@@ -174,7 +174,7 @@ shadow` (and moves `shadow_until` for the latter).
   verb answers `{"need": "no image model"}` and, outside sealed mail,
   saves the picture for the lane to open. The resize or conversion before
   the model call runs in a child as the resident, never in the owner's
-  process (docs/SECURITY.md, "Mail attachments").
+  process (docs/security-model.md, "Mail attachments").
 - **The remote endpoint receives every message.** Nothing gates what goes
   to it.
 - **`keep_from_frontier`** (read under its old name `keep_from_anthropic`
@@ -251,9 +251,21 @@ it (`remote_llm.call_lane`):
 that ends a load its `reload_s` (time lost) or, past 10 minutes,
 `outage_s`. `remote_llm.py reloads [--days N]` prints reloads, time lost
 and the failures apart from them, by day; the weekly report has the same
-line. The status light says nothing while the model loads; loading
-answers past 10 minutes show at once, the detail naming what the server
-answered.
+line. The status light says nothing while the model loads, and nothing
+while the loading answers last no longer than the loads measured on this
+install (`remote_llm.load_grace_s`); past that they show at once, the
+detail naming what the server answered.
+
+That grace comes from the loads themselves. On a server other people
+switch to their own models, one episode is often two or three loads in a
+row (theirs, then yours, sometimes again: about 3.5, 7.5 or 11 minutes),
+so one load's length is no measure of a normal one. Each episode that
+ends in an answer adds its length to `reload-state.json` (an install from
+before takes the last two weeks from `calls.jsonl` at its next load). The
+light waits the 95th percentile of the last 14 days' episodes plus a
+minute, never less than 10 minutes (two slow loads) and never more than
+20, so an outage still shows. With fewer than ten episodes measured it
+waits 10 minutes. The weekly report's reload line says how long it waits.
 
 The extraction setup the tuning harness froze names the model it was
 tuned on; the live tick asks for the configured model whatever that name

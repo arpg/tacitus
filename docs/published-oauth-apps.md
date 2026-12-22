@@ -247,7 +247,7 @@ trusted in the Admin console in the meantime [G3].
 - **Tokens stay on the user's machine,** in the owner-private auth
   directory (`~/.ea/auth/msal_token_cache.json`, `google_token_*.json`),
   owned by the user and unreadable to `ea-bot`; the mail mediator uses
-  them on the resident's behalf (SECURITY.md, Layer 5). There is no
+  them on the resident's behalf (security-model.md, Layer 5). There is no
   keychain integration today; the macOS native backend keeps no token at
   all ([macos-native-accounts.md](macos-native-accounts.md)).
 - **What an owner of the registration can do.** A new permission needs

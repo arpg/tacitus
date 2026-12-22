@@ -367,7 +367,9 @@ def _loader_host(tmp_path, resident=True, refs="", info="Status: Enabled for 0 d
 
 
 def _load(tmp_path, fake, rules):
-    env = dict(os.environ, PATH=host_tools.stub_path(fake))
+    # never the host's own Tailscale files (on a Mac they are there)
+    env = dict(os.environ, PATH=host_tools.stub_path(fake), EA_TS_DIR=str(tmp_path / "no-ts"),
+               EA_TS_SOCKETS=str(tmp_path / "no-ts.sock"))
     return subprocess.run(["/bin/bash", str(LOADER), str(rules), ANCHOR, str(tmp_path / "token"),
                            str(tmp_path / "state")], capture_output=True, text=True, env=env, timeout=60)
 
@@ -474,6 +476,137 @@ def test_the_loader_does_nothing_without_the_resident(tmp_path):
     r = _load(tmp_path, fake, tmp_path / "missing.pf")
     assert r.returncode == 0 and "nothing to load" in r.stdout
     assert not log.exists()
+
+
+# ── the loader closes the Tailscale daemons' local API ───────────────
+
+@pytest.fixture
+def api_host(tmp_path):
+    """The fake Mac above with a standalone app's token file and loopback
+    port (ipnport) and an open-source daemon's socket. ls and chmod keep a
+    deny entry as PATH.ace, stat gives PATH.ino as the inode, lsof answers
+    from lsof_mine (ea-bot's sockets) and lsof_all, and sudo refuses every
+    probe as ea-bot unless `reach_api` exists (curl then exits 7)."""
+    fake, log = _loader_host(tmp_path)
+    ts_dir = tmp_path / "ts"
+    ts_dir.mkdir()
+    token = ts_dir / "sameuserproof-49156"
+    token.write_text("secret")
+    (ts_dir / "ipnport").symlink_to("49156")
+    short = Path(tempfile.mkdtemp(prefix="ea-ts-", dir="/tmp"))
+    sock = short / "tailscaled.socket"
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(sock))
+    s.close()
+    (Path(f"{token}.ino")).write_text("21\n")
+    (Path(f"{sock}.ino")).write_text("22\n")
+    _stub(fake / "ls", 'for p; do :; done; echo "-rw-r----- 1 root admin 6 Jan 1 00:00 $p"\n'
+                       '[ -f "$p.ace" ] && echo " 0: $(cat "$p.ace")"\nexit 0\n')
+    _stub(fake / "chmod", f'case "$1" in\n'
+                          f'  +a) [ -e {tmp_path}/nochmod ] && exit 1; printf "%s\\n" "$2" > "$3.ace" ;;\n'
+                          '  -a) rm -f "$3.ace" ;;\n'
+                          '  *) exec /bin/chmod "$@" ;;\nesac\n')
+    _stub(fake / "stat", 'for p; do :; done; cat "$p.ino" 2>/dev/null || echo 1\n')
+    _stub(fake / "lsof", f'case "$*" in *-u*) cat {tmp_path}/lsof_mine 2>/dev/null ;; '
+                         f'*) cat {tmp_path}/lsof_all 2>/dev/null ;; esac\nexit 0\n')
+    _stub(fake / "sudo", f'echo "sudo $*" >> {log}\n'
+                         'case "$*" in\n'
+                         f'  */bin/cat*|*curl*|*" 49156"*) [ -e {tmp_path}/reach_api ] && exit 0\n'
+                         '    case "$*" in *curl*) exit 7 ;; esac; exit 1 ;;\n'
+                         'esac\nexit 1\n')
+    env = {"EA_TS_DIR": str(ts_dir), "EA_TS_SOCKETS": str(sock)}
+
+    def load():
+        e = dict(os.environ, PATH=host_tools.stub_path(fake), **env)
+        return subprocess.run(["/bin/bash", str(LOADER), os.path.realpath(ROOT_FILE), ANCHOR,
+                               str(tmp_path / "token"), str(tmp_path / "state")],
+                              capture_output=True, text=True, env=e, timeout=60)
+    yield load, log, token, sock, env
+    import shutil
+    shutil.rmtree(short, ignore_errors=True)
+
+
+@needs_root_file
+def test_the_loader_denies_the_local_api_to_the_resident_and_says_so(api_host, tmp_path):
+    load, log, token, sock, env = api_host
+    r = load()
+    assert r.returncode == 0, r.stdout + r.stderr
+    st = _state(tmp_path)
+    assert st["localapi"] == "denied" and st["localapi_why"] == ""
+    assert set(st["localapi_judged"].split()) == {f"{token}@21", f"{sock}@22"}
+    assert Path(f"{token}.ace").read_text().strip() == "user:ea-bot deny read"
+    assert Path(f"{sock}.ace").read_text().strip() == "user:ea-bot deny write,append"
+    calls = log.read_text()
+    assert f"/bin/cat {token}" in calls and f"--unix-socket {sock}" in calls
+    assert "/usr/bin/nc -z -G 2 127.0.0.1 49156" in calls
+    assert "put the deny entry" in r.stderr
+    # The next run within five minutes, the same files: no probe, the same word.
+    log.write_text("")
+    assert load().returncode == 0
+    assert _state(tmp_path)["localapi"] == "denied" and "/bin/cat" not in log.read_text()
+    # A daemon restart made a new socket: it is judged, probes and all.
+    Path(f"{sock}.ino").write_text("23\n")
+    Path(f"{sock}.ace").unlink()
+    assert load().returncode == 0
+    st = _state(tmp_path)
+    assert st["localapi"] == "denied" and f"{sock}@23" in st["localapi_judged"]
+    assert f"--unix-socket {sock}" in log.read_text() and Path(f"{sock}.ace").exists()
+
+
+@needs_root_file
+@pytest.mark.parametrize("setup, why", [
+    ("reach", "as ea-bot got through"),
+    ("left", "holds a connection to"),
+    ("nochmod", "no deny entry for ea-bot"),
+])
+def test_the_loader_says_when_the_local_api_is_open(api_host, tmp_path, setup, why):
+    load, log, token, sock, env = api_host
+    if setup == "reach":
+        (tmp_path / "reach_api").write_text("")
+    elif setup == "left":
+        (tmp_path / "lsof_mine").write_text("p77\nf3\nn->0xabc\n")
+        (tmp_path / "lsof_all").write_text(f"p9\nf7\nd0x111\nn{sock}\nf9\nd0xabc\nn{sock}\n")
+    else:
+        (tmp_path / "nochmod").write_text("")
+    load()
+    st = _state(tmp_path)
+    assert st["localapi"] == "open" and why in st["localapi_why"], st
+
+
+@needs_root_file
+def test_the_local_api_counts_as_open_while_the_policy_is_not_in_effect(tmp_path):
+    fake, log = _loader_host(tmp_path, info="Status: Disabled for 0 days")
+    ts_dir = tmp_path / "ts"
+    ts_dir.mkdir()
+    (ts_dir / "sameuserproof-1").write_text("x")
+    _stub(fake / "ls", 'echo x; echo " 0: user:ea-bot deny read"\n')
+    _stub(fake / "stat", "echo 5\n")
+    e = dict(os.environ, PATH=host_tools.stub_path(fake), EA_TS_DIR=str(ts_dir),
+             EA_TS_SOCKETS=str(tmp_path / "none.sock"))
+    subprocess.run(["/bin/bash", str(LOADER), os.path.realpath(ROOT_FILE), ANCHOR,
+                    str(tmp_path / "token"), str(tmp_path / "state")], env=e, capture_output=True,
+                   timeout=60)
+    assert _state(tmp_path)["localapi"] == "open"
+
+
+@needs_root_file
+def test_with_no_tailscale_the_local_api_is_none(tmp_path):
+    fake, log = _loader_host(tmp_path)
+    e = dict(os.environ, PATH=host_tools.stub_path(fake), EA_TS_DIR=str(tmp_path / "no-ts"),
+             EA_TS_SOCKETS=str(tmp_path / "none.sock"))
+    r = subprocess.run(["/bin/bash", str(LOADER), os.path.realpath(ROOT_FILE), ANCHOR,
+                        str(tmp_path / "token"), str(tmp_path / "state")], env=e,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    st = _state(tmp_path)
+    assert st["localapi"] == "none" and st["localapi_judged"] == ""
+
+
+def test_the_policy_rollback_takes_the_deny_entries_away():
+    src = (ROOT / "deploy" / "macos" / "resident-netpolicy.sh").read_text()
+    body = src[src.index("rollback(){"):src.index("case \"${1:-}\" in")]
+    assert 'chmod -a "user:$RESIDENT deny read"' in body
+    assert 'chmod -a "user:$RESIDENT deny write,append"' in body
 
 
 # ── what the loader found, read ──────────────────────────────────────

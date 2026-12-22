@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """boundary-audit: does the owner and resident boundary still hold? Read-only.
 
-docs/SECURITY.md sets the posture in "Owner trust rules" (what an owner
+docs/security-model.md sets the posture in "Owner trust rules" (what an owner
 process may take from ea-bot space) and "Threat Model: What Prompt Injection
 Cannot Do". The doctor checks the first at install time. This runs the same
 owner-trust checks every day on the live install, plus the threat-model
@@ -24,6 +24,10 @@ claims that metadata can show, so drift shows the day it happens:
   mediation  mail mediation is on and its service runs, and requests the
              resident submits with a path argument that names an owner-only
              decoy are refused in each spelling argparse takes
+  mediator guard  what owner processes outside the mediator's sandbox
+             trust is read-only to the running mediator: by path under its
+             AppArmor profile, or by read-only mounts, which an owner
+             process's rewrite of a file lifts (preprocessor/mediator_guard.py)
   sudo       the policy lets owner processes reach resident space as the
              resident (list mode, nothing runs)
   proc       /proc hides the owner's processes from the resident (hidepid)
@@ -49,16 +53,23 @@ claims that metadata can show, so drift shows the day it happens:
              its allowlist (the resolver, its deck servers) still answers; on
              macOS the policy is pf rules, its boot job a LaunchDaemon whose
              last run must be clean, and the probes read pf's refusals
+  tailscaled the resident cannot use tailscaled's local API (Linux): each
+             daemon socket's directory refuses it, the daemon started after
+             the root step's drop-in denied it, the path unit backs it up, and
+             a connect made as the resident fails
 
 The probes read only: lstat and stat, systemctl show, sudo -n -l, crontab -l,
 git in the owner's repo, /etc/fstab and /proc/self/mountinfo, /etc/cron.*
 and /etc/at.*, the linger directory and the resident's cgroup tree, one
 `crontab -l` run as the resident (in / with only PATH set), reads of
 resident space made with the resident's access (resident_io), of this
-process's own /proc entry, /proc/net, and one run of the network probe as the
+process's own /proc entry, /proc/net, the mail mediator's AppArmor label and
+access(W_OK) of its guarded files through its /proc/<pid>/root (nothing is
+written), the mediator's profile in /etc/apparmor.d, one run of the network probe as the
 resident (resident_netpolicy.PROBE: a TCP connect per target closed without
 sending a byte, one byte to a UDP port nobody holds, one resolver query for
-localhost), and one run of the mediator probe as the resident. A refused
+localhost), one connect to tailscaled's local API sockets as the resident
+(closed without a byte), and one run of the mediator probe as the resident. A refused
 target is probed on a port nobody listens on, so no probe reaches a service
 even when the policy is missing.
 
@@ -681,7 +692,7 @@ MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TREE,
                      home: Path = GATE_HOME, env_file: Path = GATE_ENV, info=None,
                      log: Path | None = None, now: float | None = None) -> list[dict]:
-    """The Graph gate (docs/SECURITY.md, The Graph gate), on an install that
+    """The Graph gate (docs/security-model.md, The Graph gate), on an install that
     has it: the Microsoft sign-in is out of the owner's reach, the gate's
     tree is root's alone and holds the committed list, the gate enforces,
     and it answers. An install without the gate gets no line."""
@@ -910,6 +921,25 @@ def check_mediation(ctx: Ctx) -> list[dict]:
                     "(mail reads and drafts fail; nothing is exposed)",
                     f"sudo systemctl restart {MEDIATOR_UNIT}")]
     return [res("PASS", name, "on" + (f", {MEDIATOR_UNIT} active" if state else ""))]
+
+
+def check_mediator_guard(ctx: Ctx, check=None) -> list[dict]:
+    """What owner processes outside the mail mediator's sandbox trust is
+    read-only to the running mediator (preprocessor/mediator_guard.py):
+    PASS under its AppArmor profile, which refuses a write by path; WARN
+    when the guard rests on read-only mounts alone, which an owner
+    process's rewrite of a file lifts until the mediator restarts (#925),
+    or when a guarded file is writable to it now. Nothing when no mediator
+    runs. `check` stands in for mediator_guard.check in tests."""
+    name = "mediator guard: owner files stay read-only to the mediator"
+    if check is None:
+        import mediator_guard
+        check = mediator_guard.check
+    got = check(ctx.owner_home)
+    if got is None:
+        return []
+    status, detail, fix = got
+    return [res(status, name, detail, fix)]
 
 
 # The resident submits these through the mediator's queue, each with a path
@@ -1782,9 +1812,147 @@ def check_auth_pinned(ctx: Ctx, ismount=_is_mount, system=None) -> list[dict]:
     return [res("PASS", name, f"{real[0]} and {real[1]} are mount points")]
 
 
+# A connect to each socket named on its command line, as whoever runs it:
+# one line of JSON, each path's errno name, or "open".
+API_PROBE = r"""
+import errno, json, socket, sys
+out = {}
+for p in sys.argv[1:]:
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(3)
+    try:
+        s.connect(p)
+        out[p] = "open"
+    except OSError as e:
+        out[p] = errno.errorcode.get(e.errno, str(e.errno))
+    finally:
+        s.close()
+print(json.dumps(out))
+"""
+API_REFUSED = frozenset({"EACCES", "EPERM"})
+API_UNIT = "ea-tailscaled-api-deny.path"
+
+
+def _tailnet_source():
+    """botcore/botcore/chat/tailnet_source.py from this checkout, by path
+    (standard library only)."""
+    name = "_audit_tailnet_source"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "botcore" / "botcore" / "chat" / "tailnet_source.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _api_probe(paths: list[str]) -> dict | None:
+    """{path: "open" or an errno name} from one connect per socket made as
+    the resident; None when the probe cannot run as the resident."""
+    import resident_io as rio
+    import resident_netpolicy as NP
+    argv = [NP.PYTHON, "-I", "-c", API_PROBE, *paths]
+    try:
+        if not (rio.is_owner() and rio._policy_allows(argv)):
+            return None
+        r = subprocess.run([rio._sudo(), "-n", "-u", RESIDENT_USER, *argv], capture_output=True,
+                           timeout=30, cwd="/", env={"PATH": "/usr/bin:/bin"},
+                           stdin=subprocess.DEVNULL)
+        got = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
+                         blocked=None) -> list[dict]:
+    """The resident cannot use tailscaled's local API: every daemon socket's
+    directory refuses it, the daemon started after the root step's drop-in
+    put that deny in place, and it opens no proxy listener
+    (tailnet_source.resident_blocked, read as the owner); the path unit
+    that backs it up is enabled; and a connect made as the resident fails. The web
+    chat trusts the Tailscale login over loopback TCP on more releases once
+    this holds (docs/security-model.md, Web chat). `probe` and `blocked` stand in
+    for the resident's connect and the ACL reading in tests."""
+    name = "tailscaled: the resident cannot use tailscaled's local API"
+    sysname = system or platform.system()
+    if sysname == "Darwin":
+        return check_tailscaled_api_mac(ctx, probe, blocked)
+    if sysname != "Linux":
+        return []
+    if ctx.resident is None:
+        return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
+    ts = _tailnet_source()
+    paths = [p for p in ts.DAEMON_SOCKETS if _lstat(p) is not None and not os.path.islink(p)]
+    if not paths:
+        return [res("PASS", name, "no tailscaled socket on this host")]
+    verdict = blocked if blocked is not None else ts.resident_blocked(RESIDENT_USER, tuple(paths))
+    got = (probe or _api_probe)(paths)
+    problems = []
+    if verdict is not True:
+        problems.append("the resident is not provably kept out: the socket's directory must refuse "
+                        "it, the daemon must have started after the root step's drop-in denied it, "
+                        "and the daemon must open no proxy listener of its own")
+    if got is None:
+        problems.append("the connect as the resident could not run")
+    else:
+        opened = [p for p in paths if got.get(p) not in API_REFUSED]
+        if opened:
+            problems.append("a connect as the resident to " + ", ".join(
+                f"{p} ({got.get(p, 'no answer')})" for p in opened) + " was not refused")
+    if not problems and shutil.which("systemctl") and _systemctl("is-enabled", API_UNIT) != "enabled":
+        problems.append(f"{API_UNIT} is not enabled, so a daemon restart opens the socket again")
+    if problems:
+        return [res("WARN", name, "; ".join(problems), NETPOLICY_FIX)]
+    return [res("PASS", name, "each tailscaled socket refuses the resident (" +
+                ", ".join(f"{p}: {got[p]}" for p in paths) + f"); {API_UNIT} keeps it")]
+
+
+def check_tailscaled_api_mac(ctx: Ctx, probe=None, blocked=None, endpoints=None,
+                             state=None) -> list[dict]:
+    """The same line on a Mac: the root step's loader has put a deny entry
+    for the resident on each Tailscale local API endpoint (the standalone
+    app's token files, the open-source daemon's socket), found no
+    connection of the resident's left from before it, and seen a read and
+    a connect as the resident fail, at most three minutes ago, with pf's
+    policy in effect (tailnet_source.resident_blocked_mac, read as the
+    owner); and a connect to each daemon socket made as the resident now
+    fails. `endpoints` and `state` stand in for the Mac's in tests."""
+    name = "tailscaled: the resident cannot use tailscaled's local API"
+    if ctx.resident is None:
+        return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
+    ts = _tailnet_source()
+    eps = ts.mac_endpoints() if endpoints is None else endpoints
+    if not eps:
+        return [res("PASS", name, "no Tailscale local API endpoint on this Mac")]
+    verdict = blocked if blocked is not None else ts.resident_blocked_mac(RESIDENT_USER)
+    sockets = [p for p, kind in eps if kind == "socket"]
+    got = (probe or _api_probe)(sockets) if sockets else {}
+    problems = []
+    if verdict is not True:
+        seen = (ts.mac_state() if state is None else state) or {}
+        why = seen.get("localapi_why") or ("the loader has not judged the endpoints there are now"
+                                           if seen else "the loader's state is missing")
+        problems.append("the resident is not provably kept out of the local API: " + why)
+    if got is None:
+        problems.append("the connect as the resident could not run")
+    else:
+        opened = [p for p in sockets if got.get(p) not in API_REFUSED]
+        if opened:
+            problems.append("a connect as the resident to " + ", ".join(
+                f"{p} ({got.get(p, 'no answer')})" for p in opened) + " was not refused")
+    if problems:
+        return [res("WARN", name, "; ".join(problems), NETPOLICY_FIX)]
+    return [res("PASS", name, "each local API endpoint refuses the resident (" +
+                ", ".join(f"{p}: {'deny entry' if k == 'token' else got.get(p)}" for p, k in eps) +
+                "); the policy's loader keeps the entries and pf closes the loopback port")]
+
+
 CHECKS = [check_doctor, check_tokens, check_auth_custody, check_auth_pinned, check_private_reach, check_code_trees,
-          check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_argv,
-          check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_ssh,
+          check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_guard,
+          check_mediator_argv,
+          check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_tailscaled_api, check_ssh,
           check_resident_cron, check_resident_units, check_graph_gate]
 
 

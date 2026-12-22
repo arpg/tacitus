@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""`tailscale` for the EA's deck builds: reads pass through, the two route
-writes become deck_serve.py calls, everything else is refused.
+"""`tailscale` for the EA's deck builds: reads and the two route writes
+become deck_serve.py calls, everything else is refused.
 
 build-deck.sh and stage-tailnet.mjs (the owner's presentation scripts, read
 through the read-only mount) call `tailscale` by name. Run as ea-bot with
 this directory first on PATH, they get:
 
-  version | status ... | serve status ... | funnel status ...
-        the real binary. tailscaled answers reads for any local user.
+  version | status [--json] [--peers=false] | ip [-4|-6] | serve status [--json]
+  | funnel status [--json] | dns status
+        deck_serve.py read --what <read>: the owner side runs that fixed
+        read (the status reads without the peer list) and the shim prints
+        its output and exits with its code. ea-bot itself never uses
+        tailscaled's local API, so the root step may take it away
+        (docs/security-model.md, Web chat).
   serve [--bg] --https=443 --set-path=/<slug> http://127.0.0.1:<port>/<slug>
         deck_serve.py serve --slug <slug> --port <port>
   serve --https=443 --set-path=/<slug> off
@@ -22,7 +27,7 @@ tailscaled itself refuses a write from a non-operator user. They turn that
 """
 from __future__ import annotations
 
-import os
+import json
 import re
 import subprocess
 import sys
@@ -32,38 +37,50 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DECK_SERVE = REPO / "preprocessor" / "deck_serve.py"
 
-# Subcommand prefixes that only read tailscaled state.
-READS = {("version",), ("status",), ("ip",), ("serve", "status"),
-         ("funnel", "status"), ("dns", "status")}
+# Each read command line, in any order of its flags, and the name
+# deck_serve.py's `read` knows it by.
+READS = {
+    ("version",): "version",
+    ("status",): "status",
+    ("status", "--peers=false"): "status",
+    ("status", "--json"): "status-json",
+    ("status", "--json", "--peers=false"): "status-json",
+    ("ip",): "ip",
+    ("ip", "-4"): "ip4",
+    ("ip", "-6"): "ip6",
+    ("serve", "status"): "serve-status",
+    ("serve", "status", "--json"): "serve-status-json",
+    ("funnel", "status"): "funnel-status",
+    ("funnel", "status", "--json"): "funnel-status-json",
+    ("dns", "status"): "dns-status",
+}
 PATH_RE = re.compile(r"^/([a-z0-9][a-z0-9-]*)$")
 TARGET_RE = re.compile(r"^http://127\.0\.0\.1:(\d{2,5})/([a-z0-9][a-z0-9-]*)/?$")
 
 
-def real_binary() -> str:
-    """The first `tailscale` on PATH that is not this file."""
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        if not d:
-            continue
-        try:
-            if Path(d).resolve() == HERE:
-                continue
-        except OSError:
-            continue
-        cand = Path(d) / "tailscale"
-        if cand.is_file() and os.access(cand, os.X_OK):
-            return str(cand)
-    return "/usr/bin/tailscale"
+def read_name(argv: list[str]) -> str | None:
+    """The name of the read `argv` makes, or None. The flags may come in
+    any order after the subcommand words."""
+    words = [a for a in argv if not a.startswith("-")]
+    flags = sorted(a for a in argv if a.startswith("-"))
+    if argv[:len(words)] != words:
+        return None
+    return READS.get(tuple(words + flags))
 
 
 def plan(argv: list[str]) -> tuple[str, object]:
     """Decide what to do with one tailscale command line.
 
-    Returns ("passthrough", argv), ("deck_serve", [verb, --slug, S, ...]) or
-    ("refuse", reason). Pure, so the mapping is unit-tested."""
+    Returns ("deck_serve", [verb, ...]) or ("refuse", reason). Pure, so
+    the mapping is unit-tested."""
     if not argv:
         return ("refuse", "no subcommand")
-    if tuple(argv[:1]) in READS or tuple(argv[:2]) in READS:
-        return ("passthrough", list(argv))
+    name = read_name(argv)
+    if name is not None:
+        return ("deck_serve", ["read", "--what", name])
+    if argv[0] in ("version", "status", "ip", "dns") or argv[:2] in (["serve", "status"],
+                                                                     ["funnel", "status"]):
+        return ("refuse", f"'{' '.join(argv)}' is not one of the reads the EA may make")
     if argv[0] != "serve":
         head = " ".join(argv[:2])
         return ("refuse", f"'{head}' is not available to the EA; a tailnet-only "
@@ -121,14 +138,20 @@ def plan(argv: list[str]) -> tuple[str, object]:
 
 def main() -> int:
     kind, payload = plan(sys.argv[1:])
-    if kind == "passthrough":
-        real = real_binary()
-        os.execv(real, [real, *payload])
     if kind == "refuse":
         print(f"tailscale (EA shim): refused: {payload}", file=sys.stderr)
         return 1
     r = subprocess.run([sys.executable, str(DECK_SERVE), *payload],
                        capture_output=True, text=True)
+    if payload[0] == "read" and r.returncode == 0:
+        try:
+            out = json.loads(r.stdout)
+        except ValueError:
+            out = None
+        if isinstance(out, dict) and isinstance(out.get("rc"), int):
+            sys.stdout.write(str(out.get("stdout") or ""))
+            sys.stderr.write(str(out.get("stderr") or ""))
+            return out["rc"]
     if r.stdout:
         sys.stdout.write(r.stdout)
     if r.stderr:

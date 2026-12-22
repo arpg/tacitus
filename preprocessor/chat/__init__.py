@@ -277,7 +277,7 @@ def _build_web(cfg: dict, *, writer_only: bool = False, trusted: bool = False) -
     the block came from the owner-private chat.json."""
     return _with_quiet(_web_class().from_config(
         cfg.get("web") or {}, writer_only=writer_only, trusted_config=trusted,
-        untrusted_roots=untrusted_roots()))
+        untrusted_roots=untrusted_roots(), resident_user=owner_trust.resident_user()))
 
 
 def quiet_until() -> float | None:
@@ -351,7 +351,8 @@ def _load_primary(cfg: dict, *, for_cli: bool, ea_dir: str | Path | None,
         web = cfg.get("web") or {}
         return _with_quiet(mod.WebFrontend.from_config(
             web, store_path=_web_store_path(web, ea_dir), writer_only=for_cli,
-            trusted_config=trusted, untrusted_roots=untrusted_roots()))
+            trusted_config=trusted, untrusted_roots=untrusted_roots(),
+            resident_user=owner_trust.resident_user()))
     raise ChatError(f"unknown chat frontend {name!r}; expected one of {', '.join(FRONTENDS)}")
 
 

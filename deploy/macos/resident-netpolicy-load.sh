@@ -24,11 +24,22 @@
 #      no anchor before ours with a pass quick rule that can match an
 #      outgoing packet, and, at most every five minutes, a connect as ea-bot
 #      to a listener of its own on 127.0.0.1 that must not get through.
-#   4. writes what it found to STATE_FILE (key=value lines, root's, readable
-#      by all), which the doctor, the status light and the boundary audit
-#      read, and logs one line when pf refused ea-bot's packets since the
-#      last run (at most one a minute).
-#   5. fails closed: when RULES is missing, is not root's alone, or pf
+#   4. closes the Tailscale daemons' local API to ea-bot: a deny entry for
+#      it on each of the standalone app's token files (read) and on the
+#      open-source daemon's socket (write, which a connect needs), put back
+#      whenever a daemon makes a new one; then checks that no connection of
+#      ea-bot's to a daemon socket is left from before the deny, and, when
+#      an endpoint is new or at most every five minutes, that a read of
+#      each token, a connect to each socket and a connect to the standalone
+#      app's loopback port fail as ea-bot. localapi=denied names the
+#      endpoints it judged by inode (localapi_judged); the web chat takes
+#      the Tailscale login over loopback TCP on such a Mac only while this
+#      holds (botcore/botcore/chat/tailnet_source.py, resident_blocked_mac).
+#   5. writes what it found to STATE_FILE (key=value lines, root's, readable
+#      by all), which the doctor, the status light, the web chat and the
+#      boundary audit read, and logs one line when pf refused ea-bot's
+#      packets since the last run (at most one a minute).
+#   6. fails closed: when RULES is missing, is not root's alone, or pf
 #      refuses it, it loads the fallback below instead (this Mac and every
 #      local range refused to the resident, with no allowlist) and exits 1.
 #      It exits 1 too when the policy is loaded but not in effect.
@@ -151,6 +162,96 @@ refused_packets(){
     END { print n + 0 }'
 }
 
+# The Tailscale daemons' local API endpoints (tailnet_source.mac_endpoints):
+# the standalone app's token files, the open-source daemon's sockets.
+# (launchd sets neither variable; a test does)
+TS_DIR="${EA_TS_DIR:-/Library/Tailscale}"
+TS_SOCKETS="${EA_TS_SOCKETS:-/var/run/tailscaled.socket}"
+endpoints(){   # "token PATH" and "socket PATH" lines
+  local f
+  for f in "$TS_DIR"/sameuserproof-*; do
+    case "${f##*/sameuserproof-}" in ''|*[!0-9]*) continue ;; esac
+    [ -f "$f" ] && [ ! -L "$f" ] && echo "token $f"
+  done
+  for f in $TS_SOCKETS; do
+    [ -S "$f" ] && [ ! -L "$f" ] && echo "socket $f"
+  done
+  return 0
+}
+# 0 when PATH carries the deny entry for ea-bot naming exactly RIGHTS.
+has_deny(){ ls -led "$1" 2>/dev/null | grep -q "^ *[0-9]*: user:$RESIDENT deny $2\$"; }
+# 0 when a socket of ea-bot's is connected to one the daemon accepted on
+# PATH: lsof names ea-bot's end by its peer's address, and the daemon's by
+# its own address and the path.
+left_over(){
+  local mine theirs a
+  mine="$(lsof -a -u "$RESIDENT" -U -F n 2>/dev/null | sed -n 's/^n->//p')"
+  [ -n "$mine" ] || return 1
+  theirs="$(lsof -U -F dn 2>/dev/null | awk -v p="$1" '/^d/ {d = substr($0, 2)} /^n/ && substr($0, 2) == p {print d}')"
+  for a in $mine; do
+    printf '%s\n' "$theirs" | grep -qx "$a" && return 0
+  done
+  return 1
+}
+# As ea-bot: 0 when the endpoint KIND PATH answered (a token read, a
+# socket connect, where curl exits 7 when the connect is refused, or a
+# connect to a loopback port).
+as_resident_reaches(){
+  local rc
+  case "$1" in
+    token) ( cd / && sudo -n -u "$RESIDENT" /bin/cat "$2" ) >/dev/null 2>&1 ;;
+    socket) ( cd / && sudo -n -u "$RESIDENT" /usr/bin/curl -s -m 3 -o /dev/null \
+                --unix-socket "$2" http://local-tailscaled.sock/localapi/v0/status ) >/dev/null 2>&1
+            rc=$?; [ "$rc" != 7 ] ;;
+    port) ( cd / && sudo -n -u "$RESIDENT" /usr/bin/nc -z -G 2 127.0.0.1 "$2" ) >/dev/null 2>&1 ;;
+  esac
+}
+# Prints the reasons the local API is open to ea-bot, one a line, and sets
+# api_judged (the endpoints judged closed, "PATH@INODE ...") and api_any.
+local_api(){
+  local kind path ino rights port probe_due=0 list
+  api_judged=""; api_any=0
+  list="$(endpoints)"
+  [ -n "$list" ] || return 0
+  api_any=1
+  [ $(( now - ${api_probed:-0} )) -ge "$PROBE_EVERY" ] && probe_due=1
+  while read -r kind path; do
+    ino="$(stat -f %i "$path" 2>/dev/null)"
+    case " $(prev localapi_judged) " in *" $path@$ino "*) ;; *) probe_due=1 ;; esac
+  done <<EOF_ENDPOINTS
+$list
+EOF_ENDPOINTS
+  [ "$probe_due" = 1 ] && api_probed="$now"
+  while read -r kind path; do
+    rights=read; [ "$kind" = socket ] && rights=write,append
+    if ! has_deny "$path" "$rights"; then
+      chmod +a "user:$RESIDENT deny $rights" "$path" 2>/dev/null
+      if ! has_deny "$path" "$rights"; then
+        echo "no deny entry for $RESIDENT on $path"; continue
+      fi
+      say "local API: put the deny entry for $RESIDENT on $path" >&2
+    fi
+    if [ "$kind" = socket ] && left_over "$path"; then
+      echo "$RESIDENT holds a connection to $path from before its deny entry"; continue
+    fi
+    if [ "$probe_due" = 1 ] && as_resident_reaches "$kind" "$path"; then
+      echo "a $([ "$kind" = token ] && echo read || echo connect) of $path as $RESIDENT got through"
+      continue
+    fi
+    api_judged="$api_judged $path@$(stat -f %i "$path" 2>/dev/null)"
+  done <<EOF_ENDPOINTS
+$list
+EOF_ENDPOINTS
+  port="$(readlink "$TS_DIR/ipnport" 2>/dev/null)"
+  case "$port" in
+    ''|*[!0-9]*) ;;
+    *) if [ "$probe_due" = 1 ] && as_resident_reaches port "$port"; then
+         echo "a connect as $RESIDENT to the standalone app's local API port 127.0.0.1:$port got through"
+       fi ;;
+  esac
+  return 0
+}
+
 write_state(){   # key=value lines on stdin
   local tmp="$STATE_FILE.tmp"
   cat > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$STATE_FILE"
@@ -205,6 +306,21 @@ if [ -n "$why" ]; then
   status=1
 fi
 
+api_probed="$(prev localapi_probed)"
+api_out="$(mktemp "${TMPDIR:-/tmp}/ea-localapi.XXXXXX")"
+local_api > "$api_out"
+api_why="$(cat "$api_out")"; rm -f "$api_out"
+api_judged="${api_judged# }"
+if [ "$api_any" != 1 ]; then
+  api=none
+elif [ -z "$api_why" ] && [ -z "$why" ] && [ "$mode" = rules ]; then
+  api=denied
+else
+  api=open
+  [ -n "$api_why" ] && printf '%s\n' "$api_why" | while IFS= read -r line; do say "LOCAL API OPEN: $line"; done
+  [ -z "$api_why" ] && say "LOCAL API OPEN: the network policy is not in effect"
+fi
+
 refused="$(refused_packets)"
 before="$(prev refused)"
 if [ "$reloaded" = 1 ]; then before=0; fi
@@ -222,5 +338,9 @@ fi
   echo "rules_sum=${sum:-}"
   echo "probe=${probe:-skipped}"
   echo "probed=${probed:-}"
+  echo "localapi=$api"
+  echo "localapi_why=$(printf '%s' "$api_why" | tr '\n' ';' | sed 's/;$//')"
+  echo "localapi_judged=$api_judged"
+  echo "localapi_probed=${api_probed:-}"
 } | write_state
 exit "$status"

@@ -25,7 +25,7 @@ takes the next source's value):
   3. DEFAULT below (the same values), when that file cannot be read.
 
 The copy: an owner process takes nothing from the resident's space on
-trust (docs/SECURITY.md, Owner trust rules), so the bot, the crons and the
+trust (docs/security-model.md, Owner trust rules), so the bot, the crons and the
 mediator read the brand only from the private file. The resident's lanes
 need the names for their own wording (the install overlay, a reply that
 names the assistant) and cannot read that file, so an owner process writes

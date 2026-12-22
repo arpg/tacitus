@@ -21,7 +21,8 @@ act.
   the answer and stops at the Outlook sign-in until it comes.
 - A Claude Pro or Max account, and Tailscale on this Mac and on your phone.
   On the Mac take the standalone app from tailscale.com, not the App Store
-  one: with it your phone signs in to the web chat through Tailscale, and
+  one: with it, and the root step for the network limit, your phone signs in
+  to the web chat through Tailscale, and
   with the App Store app each browser pairs once with a token
   ([macos-compat.md](macos-compat.md), D).
 - **Homebrew and Python 3.12.** Apple's own `python3` is 3.9, too old. If

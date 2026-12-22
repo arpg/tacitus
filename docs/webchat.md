@@ -10,7 +10,7 @@ the bot keeps its primary front end (Slack) and mirrors every
 post, update, card and reaction into the web front end, and accepts
 input from either side, so the owner can try the new interface against
 live traffic. The security rules (who is the owner, the origin rule,
-what the bot serves at all) are in docs/SECURITY.md, Web chat; each is
+what the bot serves at all) are in docs/security-model.md, Web chat; each is
 restated below where it applies.
 
 Three parts, built in parallel against this contract:
@@ -51,6 +51,8 @@ start() refuses (Identity and auth):
     "public_url": "https://<host>.ts.net:8444/chat",
     "tailscale_login": "<owner login as tailscale serve reports it>",
     "trust_tailscale_header": true,
+    "unix_socket": "<private_dir>/webchat-serve.sock",
+    "tailscale_header_tcp": "auto",
     "pair_token_file": "<private_dir>/webchat-pair.token",
     "backfill_days": 7
   }
@@ -125,35 +127,79 @@ One owner, one bot. Standalone, `owner_id = "owner"` and
 `bot_user_id = "bot"`. A request is the owner when either holds:
 
 1. Header `Tailscale-User-Login` equals `tailscale_login`, on a
-   connection tailscaled itself opened. tailscale serve sets the header
-   and strips a client-supplied one, but the server binds loopback, and
-   every local process (and a page that rebinds a name to 127.0.0.1)
-   reaches it. So the header counts only when the client end of the TCP
-   connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, belongs
-   to tailscaled's uid (`peer_uid`, `tailscaled_uid`). On macOS the
-   client socket comes from the kernel's socket list
-   (`net.inet.tcp.pcblist_n`, `mac_peer.client_socket`): root must have
+   connection proven to be tailscale serve's (`login_refusal`). tailscale
+   serve sets the header and strips a client-supplied one; the proof is
+   about the connection. On the Unix socket (Linux, `unix_socket`, by
+   default `webchat-serve.sock` beside the store in the owner-private
+   directory) the kernel names the connecting process (`SO_PEERCRED`),
+   which must be root and the Tailscale daemon (`tailnet_source.unix_peer`,
+   `is_daemon`). On loopback TCP, which every local process (and a page
+   that rebinds a name to 127.0.0.1) reaches, the client end of the TCP
+   connection, found in `/proc/net/tcp` and `/proc/net/tcp6`, must belong
+   to tailscaled's uid (`peer_uid`, `tailscaled_uid`), the connection must
+   still be up after that lookup (`connection_up`), tailscaled must use a
+   TUN device, and its release must be one the chat lists as safe over TCP
+   (`DIAL_SAFE`) unless the assistant's account cannot use tailscaled's
+   local API (`resident_blocked`: the socket's directory refuses it, the
+   daemon started after the root step's drop-in denied it, and it opens no
+   proxy listener). `tailscale_header_tcp` (`"auto"`,
+   `"on"`, `"off"`) says whether the header counts over TCP at all;
+   `"auto"` stops taking it once tailscale serve routes the chat to the
+   Unix socket. An install whose store, made before this code, holds
+   messages keeps the header over TCP on the earlier checks for seven days
+   from its first start on this code (`TCP_GRACE_S`, the meta key `tcp_header_grace_from`),
+   with a red status light condition and a must-read notice
+   (`signin-grace`) that name the two steps and the end date; a new
+   install gets none. Then the request must come from another device of the
+   tailnet (`tailnet_source.refusal`): tailscaled 1.98 or newer, and an
+   `X-Forwarded-For` that tailscale serve set to an address in the
+   tailnet's ranges that is none of this machine's (its tailnet addresses
+   from `tailscale status --json`, run as the owner and kept a minute;
+   loopback; an interface address). A browser on the bot's own machine
+   therefore pairs once with the token. On macOS there is no Unix socket
+   (the standalone app's extension runs in a sandbox that refuses it one)
+   and no `/proc`: the client socket comes from the kernel's socket list
+   (`net.inet.tcp.pcblist_n`, `mac_peer.client_socket`); root must have
    made it, and the process that last used it must be, at that moment,
    Tailscale's daemon running as root from its installed path (the
    standalone app, its signature checked, or tailscaled started with
-   sudo; `mac_peer.opened_by_tailscale`), and the connection must still
-   be up after the lookup (`mac_peer.connection_up`). With the App Store
-   app, on other systems and with `"trust_tailscale_header": false`,
-   this path is off. Only the HTTP(S) proxy form of `tailscale serve`
-   fronts the chat: a raw TCP forward (`--tcp`) would pass any tailnet
-   peer's header through on tailscaled's own connection. Or:
+   sudo; `mac_peer.opened_by_tailscale`). The checks after that are the
+   same as on Linux over TCP; `resident_blocked` reads the root step's
+   proof on a Mac (docs/macos-compat.md, D), and a Mac install gets no
+   grace (it never took the header before). With the App Store app, on
+   other systems and with `"trust_tailscale_header": false`, this path is
+   off. Only the HTTP(S) proxy form of `tailscale serve` fronts the chat:
+   a raw TCP forward (`--tcp`) would pass any tailnet peer's header
+   through on tailscaled's own connection. A request on the
+   Unix socket may arrive without the base path (tailscale serve's
+   `--set-path` can take it off before a `unix:` target); the chat puts it
+   back. tailscale serve's proxy sets `X-Forwarded-For` for every target;
+   a request without it is refused there too (the cookie still works), so
+   a serve release that left it out would refuse every header, never take
+   one. The switch is read from `tailscale serve status --json`, a
+   handler's `Proxy` naming `unix:<path>`; a config the chat cannot read
+   that way leaves "auto" on TCP, with its rules and the light's warning.
+   Or:
 2. Cookie `ea_web` equals the pair token. `POST /api/pair` with
    `{"token": "..."}` matching `pair_token_file` sets the cookie
    (HttpOnly, SameSite=Strict, Secure when `public_url` is https). A
    token file shorter than 16 characters is refused with a log line.
 
 Anything else: 401 JSON `{"error": "not the owner"}`. When the header
-named the owner's login and the check refused it on a Mac, the body adds
-`"hint"`: the header is trusted there only from Tailscale running as
+named the owner's login and the peer check refused it on a Mac, the body
+adds `"hint"`: the header is trusted there only from Tailscale running as
 root, so with the App Store app pair this browser with the token
-(`MAC_HINT`). On a host that is neither Linux nor macOS the hint says
-the header is trusted on those two only (`HEADER_OFF_HINT`). Static
-files are served without auth; every `/api/` route needs it.
+(`MAC_HINT`); on a host that is neither Linux nor macOS it says the
+header is trusted on those two only (`HEADER_OFF_HINT`). When tailscaled's connection carried the owner's login
+but the request did not pass the checks of item 1, the hint says which
+(this computer, outside the tailnet, no source device, a daemon that
+could not be read, too old, in userspace networking mode, or a release
+the chat does not trust over TCP while the assistant can use
+tailscaled's local API, with the two ways out) and to pair, naming where
+the token is (`~/...` under the owner's home); the bot logs each reason
+once, and the doctor's `web chat: Tailscale sign-in` row and the status
+light say which way the sign-in runs and the fix. Static files are
+served without auth; every `/api/` route needs it.
 
 Before auth, every `/api/` request (the origin rule; one app per
 origin, so a deck on another port of the host is another origin):
@@ -651,7 +697,7 @@ carries that button instead.
 | A setting changed (the persistence watch) | a notice | warn, until read |
 | Your rules changed (a standing rule added or retired, or a setting he or the assistant changed: the preference digest) | a notice | warn, until read |
 | Claude plan limit reached / Claude plan nearly used (90%) | the saved rate-limit reading of the Claude plan (`rate_limits.py`), when under 12 hours old and its window has not reset | problem, pushes / warn |
-| Your own AI model is not answering | `model_routing.local_status`: a failure after 10 minutes; never while its server loads it; loading answers past 10 minutes show at once, the detail naming what the server answered | warn, with Open Models |
+| Your own AI model is not answering | `model_routing.local_status`: a failure after the grace (`remote_llm.load_grace_s`: as long as loads on this install have lasted over the last two weeks, 10 to 20 minutes); never while its server loads it; loading answers past the grace show at once, the detail naming what the server answered | warn, with Open Models |
 | Away from home is down (the relay client not connected) | the relay client, after 10 minutes | warn |
 | An update did not install, stopped, waits for a new key, is on hold, or was not looked for in two days | the updater's status (`update_status.doctor_row`), on the release layout | warn, with Show version |
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
@@ -662,7 +708,8 @@ carries that button instead.
 | A calendar cannot be read (the owner's last calendar read, before it works out free time, could not read a Google account's calendar, or the bot's lookup of meetings with an item's people did not read a calendar twice in a row, an Outlook one only where the calendar is Outlook; one condition for every such calendar, naming only their kind; the next good read of an account clears it) | the record of calendars that could not be read (`calendar-reads.json`, `preprocessor/calendar_reads.py`), written by the preprocess and by the bot's lookup (`preprocessor/calendar_people.py`) | warn; what to do follows the reason: sign in again for a sign-in that is gone (Connect for a Google calendar, Sign in again for an Outlook one; on the computer where the Graph gate holds Outlook's and its sign-in from the chat is off), nothing for a service that did not answer. Each scheduling answer still says so in its own reply |
 | Working hours are not set (the owner's last read of the EA-Managed calendar found no `wh` event in the days it reads ahead, so no scheduling answer has times; a read that finds one clears it, a read of that calendar that fails leaves it as it was, and an install with no EA-Managed calendar never shows it) | the same record (`no_working_hours`) | warn, no push; what to do: add a repeating `wh Working Hours` event to the EA-Managed calendar (docs/SCHEDULING.md, Change working hours). Each scheduling answer still says availability cannot be computed |
 | No calendar for working hours (the scheduling preferences name no EA-Managed calendar, so no scheduling answer has times; shown only on a mode that creates events, assistant and collaborator, whose mode is the only field read from `ea-config.json`; a reviewer install, where the calendar is optional, shows nothing; a read that finds the calendar set up clears it) | the same record (`no_ea_calendar`) | warn, no push, no chat post; what to do: create the EA-Managed calendar and record its id (docs/SETUP.md, The EA-Managed calendar). Each scheduling answer still says availability cannot be computed |
-| PDFs read with less protection (the owner's last read of a sender's PDF used the separated fallback: this computer has no sandbox for it, so pdftotext read it in a separate, limited process); PDFs in mail are not read (no sandbox and no pdftotext, so the text of each PDF was skipped and its record says so); a read in the sandbox clears either (docs/SECURITY.md, Mail attachments) | the record of the level the reads used (`pdf-reader.json`, `preprocessor/pdf_child.py`), written by the owner's PDF reads | warn, no push; the details name the level, what held and the fix (a Linux kernel with Landlock and seccomp, sandbox-exec on macOS, or poppler-utils), and `python3 preprocessor/pdf_child.py --check` |
+| PDFs read with less protection (the owner's last read of a sender's PDF used the separated fallback: this computer has no sandbox for it, so pdftotext read it in a separate, limited process); PDFs in mail are not read (no sandbox and no pdftotext, so the text of each PDF was skipped and its record says so); a read in the sandbox clears either (docs/security-model.md, Mail attachments) | the record of the level the reads used (`pdf-reader.json`, `preprocessor/pdf_child.py`), written by the owner's PDF reads | warn, no push; the details name the level, what held and the fix (a Linux kernel with Landlock and seccomp, sandbox-exec on macOS, or poppler-utils), and `python3 preprocessor/pdf_child.py --check` |
+| The Tailscale sign-in uses the weaker way (header sign-in over loopback TCP); Phones sign in with the code only (the sign-in is off for this Tailscale, or over TCP and tailscale serve does not reach the Unix socket) | the running web chat's own reading of its sign-in (`tailnet_source.posture`); the detail names the `tailscale serve` command for the Unix socket and the root step (Identity and auth) | warn |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -785,7 +832,7 @@ he can answer (the housekeeping's).
 | The daily tidy of old scratch files | `state_tidy.py` (the persistence digest's tick) | a history entry ("Old scratch files") with the counts in its Details, at most once a week and only when something can go or went |
 | A scheduled run that posted a status line in place of its work | `run-agent.sh`, `run-plugin.sh` (`notice="run:<job>"`) | a history entry ("A scheduled job did not run"); Home carries a briefing's, as before; three in a row are a condition |
 
-The must-read kinds are the security alerts of docs/SECURITY.md (Owner
+The must-read kinds are the security alerts of docs/security-model.md (Owner
 trust): `tripwire`, `outbound`, `outbound-check`, `persistence` and
 `preferences` (`chat_notify.LIGHT_NOTICE_KINDS`). Each stays on the light,
 on top of its level, until the owner taps Got it, and ends in the history
@@ -3117,7 +3164,7 @@ the bot's.
 
 ## A passkey for Send
 
-Where the Graph gate holds the mail sign-in (docs/SECURITY.md, The Graph
+Where the Graph gate holds the mail sign-in (docs/security-model.md, The Graph
 gate), Settings shows "Passkey for Send". A tap makes a passkey on this
 device and posts its public half to `/api/settings/passkey`; the row then
 shows a code and the one command that installs it

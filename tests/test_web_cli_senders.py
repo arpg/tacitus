@@ -41,8 +41,10 @@ def _tailscaled_is_this_process(monkeypatch):
     """The streams below sign in with the login header; take this test
     process's connections as tailscaled's (the uid still comes from
     /proc/net/tcp; without /proc every peer is this user's; on a Mac, whose
-    check names Tailscale's daemon process, every peer passes)."""
+    check names Tailscale's daemon process, every peer passes), each request
+    as one from another device of the tailnet."""
     monkeypatch.setattr(wf, "tailscaled_uid", lambda refresh=False: os.geteuid())
+    monkeypatch.setattr(WebFrontend, "header_refusal", lambda self, forwarded, **kw: "")
     if not wf.PROC_NET[0].exists():
         monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
     if wf.DARWIN:

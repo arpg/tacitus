@@ -1,5 +1,5 @@
 {
-  "about": "Accepted exceptions to scripts/boundary_lint.py (docs/SECURITY.md, \"Owner trust rules\"). Each entry is one file and rule, one reason, and the source line of every accepted hit, whitespace collapsed. tests/test_boundary_lint.py fails on a hit that is not listed and on a listed line no hit matches, so the list only shrinks: remove a line when its hit is fixed.",
+  "about": "Accepted exceptions to scripts/boundary_lint.py (docs/security-model.md, \"Owner trust rules\"). Each entry is one file and rule, one reason, and the source line of every accepted hit, whitespace collapsed. tests/test_boundary_lint.py fails on a hit that is not listed and on a listed line no hit matches, so the list only shrinks: remove a line when its hit is fixed.",
   "exceptions": [
     {
       "file": "preprocessor/chatbot/staged_claims.py",
@@ -29,9 +29,10 @@
     {
       "file": "botcore/botcore/chat/web_frontend.py",
       "rule": "py-sqlite",
-      "reason": "Opens the path chat.load_frontend names: <private_dir>/webchat.sqlite in an owner process (or its own chat.json's store_path), <ea_dir>/state/ only outside one.",
+      "reason": "Opens the owner's web store (chat.load_frontend's path: <private_dir>/webchat.sqlite in an owner process); grace_until_of only reads its meta, read-only (mode=ro).",
       "lines": [
-        "self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10)"
+        "self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10)",
+        "conn = sqlite3.connect(f\"file:{urllib.parse.quote(str(path))}?mode=ro\", uri=True, timeout=5)"
       ]
     },
     {

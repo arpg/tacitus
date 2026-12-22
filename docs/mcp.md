@@ -188,4 +188,4 @@ be written is withheld.
 
 Not in version one: a network listener for a tool on another machine and
 a pairing level for another person's assistant. `stage_reply` drafts in
-the mail the install reads, Gmail or Outlook. docs/SECURITY.md, "The MCP server", has the boundary.
+the mail the install reads, Gmail or Outlook. docs/security-model.md, "The MCP server", has the boundary.

@@ -29,7 +29,11 @@
 # it found to /var/run/ea-resident-netpolicy.state, and fails closed: a
 # rules file that is missing, not root's alone, or refused by pf gives way
 # to a fallback that refuses every local range with no allowlist. Either
-# way the job's exit status says so.
+# way the job's exit status says so. The loader also closes the Tailscale
+# daemons' local API to ea-bot (a deny entry on the standalone app's token
+# files and the open-source daemon's socket, put back on each new one) and
+# records whether that holds; the web chat reads it before it takes the
+# Tailscale login over loopback TCP. --rollback removes those entries too.
 #
 # Bash 3.2 (the one macOS ships). Root runs the renderer from this
 # checkout, so the checkout must not be one the resident can replace.
@@ -207,10 +211,16 @@ rollback(){
     fi
     rm -f "$TOKEN" "$STATE" "$RULES" "$LOADER"
     rmdir "$RULES_DIR" 2>/dev/null || true
+    local f
+    for f in /Library/Tailscale/sameuserproof-* /var/run/tailscaled.socket; do
+        [ -e "$f" ] || continue
+        chmod -a "user:$RESIDENT deny read" "$f" 2>/dev/null || true
+        chmod -a "user:$RESIDENT deny write,append" "$f" 2>/dev/null || true
+    done
     if pfctl -a "$ANCHOR" -s rules 2>/dev/null | grep -q .; then
         die "the anchor $ANCHOR still has rules"
     fi
-    say "done: the job, the anchor's rules, the enable reference and $RULES are gone; $RESIDENT's connections are as before."
+    say "done: the job, the anchor's rules, the enable reference, $RULES and the local API deny entries are gone; $RESIDENT's connections are as before."
 }
 
 case "${1:-}" in

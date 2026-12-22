@@ -1,4 +1,4 @@
-"""Settings, "Passkey for Send" (/api/settings/passkey; docs/SECURITY.md,
+"""Settings, "Passkey for Send" (/api/settings/passkey; docs/security-model.md,
 The Graph gate, "The owner's passkey").
 
 The web app makes a passkey on the owner's device and posts its public

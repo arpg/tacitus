@@ -1134,7 +1134,7 @@ def check_auth(ea_dir: Path, env: dict | None = None):
     except Exception:
         gated = False
     if gated:
-        # The Graph gate holds the Microsoft sign-in (docs/SECURITY.md, The
+        # The Graph gate holds the Microsoft sign-in (docs/security-model.md, The
         # Graph gate): no token file is the owner's to check.
         got = _graph_gate.info(fresh=True)
         fix = "sudo bash deploy/enable-graph-gate.sh --status"
@@ -1538,10 +1538,10 @@ def _mac_peer():
 
 
 def _mac_tailscale_note() -> str:
-    """On a Mac, the sign-in row's last words: which Tailscale runs, and
-    whether a browser on the tailnet signs in with it or pairs once. The
+    """On a Mac, the sign-in row's last words: which Tailscale runs. The
     bot takes the login only from a Tailscale daemon that runs as root
-    (docs/macos-compat.md D)."""
+    (docs/macos-compat.md D), and then only as the `web chat: Tailscale
+    sign-in` row says."""
     if sys.platform != "darwin":
         return ""
     try:
@@ -1552,9 +1552,107 @@ def _mac_tailscale_note() -> str:
     if not daemons:
         return "; no Tailscale runs on this Mac: start it, or pair each browser with the token"
     if mp.root_daemon_uid(daemons) == 0:
-        return f"; {mp.variant(daemons)}: a browser on your tailnet signs in without pairing"
-    return (f"; {mp.variant(daemons)}: Tailscale does not run as root here, so each browser "
-            f"pairs once with the token")
+        return (f"; Tailscale here: {mp.variant(daemons)} (the `web chat: Tailscale sign-in` row "
+                f"says whether a browser signs in with it)")
+    return (f"; Tailscale here: {mp.variant(daemons)}, which does not run as root, so each "
+            f"browser pairs once with the token")
+
+
+def _tailnet_source():
+    """botcore/botcore/chat/tailnet_source.py from this checkout, loaded by
+    path (standard library only)."""
+    import importlib.util
+    name = "_doctor_tailnet_source"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "botcore" / "botcore" / "chat" / "tailnet_source.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod                  # registered before it runs, as an import does
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return mod
+
+
+WEB_UNIX_SOCKET = "webchat-serve.sock"
+
+
+def web_unix_socket(wcfg: dict, store_dir: Path) -> str:
+    """The chat's Unix socket for tailscale serve, as the bot places it:
+    the web block's unix_socket, else beside the store; "" off Linux or
+    when the block turns it off (web_frontend.UNIX_SOCKET_FILE)."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    sock = wcfg.get("unix_socket")
+    return str(store_dir / WEB_UNIX_SOCKET) if sock is None else str(sock or "").strip()
+
+
+WEB_GRACE_KEY = "tcp_header_grace_from"
+WEB_GRACE_S = 7 * 86400
+
+
+def web_tcp_grace_until(store: Path | None) -> float | None:
+    """When this install's grace for the header over TCP ends, from the
+    store's meta (web_frontend.TCP_GRACE_KEY), read through a read-only
+    connection; None for none or no store."""
+    if store is None or not store.exists():
+        return None
+    import sqlite3
+    import urllib.parse
+    try:
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(str(store))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key=?", (WEB_GRACE_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return float(row[0]) + WEB_GRACE_S if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
+def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None,
+                             store: Path | None = None) -> None:
+    """The `web chat: Tailscale sign-in` row (docs/security-model.md, Web chat):
+    PASS when tailscale serve reaches the chat on its Unix socket; WARN
+    while header sign-in runs over loopback TCP, the weaker mode, or is off
+    for this daemon (with the serve command and the root step as the fixes);
+    INFO when this computer has no Tailscale command at a fixed place. The
+    daemon and its serve routes are read as you, as the bot reads them."""
+    name = "web chat: Tailscale sign-in"
+    wcfg = wcfg or {}
+    try:
+        ts = _tailnet_source()
+        facts, why = ts.read_facts()
+        sock = web_unix_socket(wcfg, store_dir) if store_dir is not None else ""
+        line = ""
+        if sock:
+            import urllib.parse
+            try:
+                port = urllib.parse.urlsplit(str(wcfg.get("public_url") or "")).port
+            except ValueError:
+                port = None
+            base = "/" + str(wcfg.get("base_path") if wcfg.get("base_path") is not None
+                             else "/chat").strip().strip("/")
+            line = (f"sudo tailscale serve --bg --https={port or WEB_SERVE_PORT} "
+                    f"--set-path {base} unix:{sock}")
+        tcp = wcfg.get("tailscale_header_tcp", "auto")
+        tcp = ("on" if tcp else "off") if isinstance(tcp, bool) else str(tcp).strip().lower()
+        tcp = {"true": "on", "yes": "on", "1": "on", "false": "off", "no": "off",
+               "0": "off"}.get(tcp, tcp if tcp in ("auto", "on", "off") else "auto")
+        try:
+            resident = _owner_trust().resident_user()
+        except Exception:
+            resident = "ea-bot"
+        level, detail, fix = ts.posture(facts, why, socket_path=sock, tcp_mode=tcp,
+                                        blocked=ts.resident_blocked(resident), serve_line=line,
+                                        grace_until=web_tcp_grace_until(store))
+    except Exception as e:  # a row, never a crash
+        warn(name, f"the Tailscale check did not run ({e})")
+        return
+    {"ok": ok, "info": info}.get(level, warn)(name, detail, fix)
 
 
 def check_web(wcfg: dict) -> None:
@@ -1673,6 +1771,8 @@ def check_web(wcfg: dict) -> None:
              f"and no pairing token at {token}",
              f"set web.tailscale_login in {chat_json} to your login (`tailscale whois` shows "
              f"it), or start the bot once: it writes the pairing token there; {restart}")
+    if login and header_on and not container:
+        check_web_tailnet_header(wcfg, store_dir, store)
 
     # the store, and what it holds
     facts = _check_web_store(store, store_dir, ot.inside_roots(store, roots), chat_json, restart)
@@ -2155,7 +2255,7 @@ def check_hardening():
     the ea-bot user's tree (deploy/harden-permissions.sh). ea-bot can rewrite
     its own tree, so a service that trusts a path there is an escalation route.
     A WARN, not a FAIL: the EA runs without it, but a real install should have
-    it (see docs/SECURITY.md, "Owner services off the ea-bot tree")."""
+    it (see docs/security-model.md, "Owner services off the ea-bot tree")."""
     if sys.platform == "darwin":
         check_launchd_hardening()
         check_launchd_netpolicy()
@@ -2205,6 +2305,25 @@ def check_hardening():
              "ea-chat-bot loads an env file ea-bot can rewrite", fix)
     else:
         ok("hardening: services off the ea-bot tree")
+
+
+def check_mediator_guard(check=None):
+    """Linux: what owner processes outside the mail mediator's sandbox trust
+    is read-only to the running mediator (preprocessor/mediator_guard.py):
+    by path under its AppArmor profile, or by read-only mounts alone, which
+    an owner process's rewrite of a file lifts (#925). Silent when no
+    mediator runs. `check` stands in for mediator_guard.check in tests."""
+    if check is None:
+        try:
+            import mediator_guard
+        except Exception:
+            return
+        check = mediator_guard.check
+    got = check()
+    if got is None:
+        return
+    status, detail, fix = got
+    (ok if status == "PASS" else warn)("hardening: mediator guard", detail, fix)
 
 
 def check_decks(ea_dir: Path):
@@ -2370,7 +2489,7 @@ def check_privacy_rules():
 
 def check_pdf_reader():
     """The level the owner's processes read a sender's PDF at
-    (preprocessor/pdf_child.py, docs/SECURITY.md "Mail attachments"):
+    (preprocessor/pdf_child.py, docs/security-model.md "Mail attachments"):
     PASS in the sandbox; WARN in the separated fallback, with what holds
     there, and WARN when no PDF is read. An error in the choice reads as
     not read, as it does for the reads."""
@@ -2390,10 +2509,10 @@ def check_pdf_reader():
     elif c["level"] == pdf_child.SEPARATED:
         warn(name, line + ". A parser exploit there could read what that account can read",
              "a Linux kernel with Landlock (5.13 or later, landlock in the lsm list) and seccomp, or "
-             "sandbox-exec on macOS (docs/SECURITY.md, Mail attachments)")
+             "sandbox-exec on macOS (docs/security-model.md, Mail attachments)")
     else:
         warn(name, line, "install poppler-utils (pdftotext), or run on a Linux kernel with Landlock "
-                         "and seccomp (docs/SECURITY.md, Mail attachments)")
+                         "and seccomp (docs/security-model.md, Mail attachments)")
 
 
 def check_chat_reads():
@@ -2837,6 +2956,7 @@ def main() -> int:
         check_services()
         check_dashboard_bind()
         check_hardening()
+        check_mediator_guard()
         check_decks(ea_dir)
         check_plugins(ea_dir)
         check_plugin_secret_rotation(ea_dir)

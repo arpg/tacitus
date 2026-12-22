@@ -1,7 +1,7 @@
 """Who is on the other end of a loopback connection, on macOS.
 
 The web chat takes the Tailscale login header only on a connection that
-Tailscale's own daemon opened (web_frontend, docs/SECURITY.md "Web
+Tailscale's own daemon opened (web_frontend, docs/security-model.md "Web
 chat"). On Linux the client socket's uid comes from /proc/net/tcp. A Mac
 has no /proc. Its kernel lists every TCP socket in the sysctl
 `net.inet.tcp.pcblist_n`, which any user may read (netstat reads it):
@@ -38,8 +38,12 @@ opened_by_tailscale() is the check. Every part must hold:
 
 A client that resets its connection after its request frees the address
 pair, and a socket made after that could take the pair before the
-lookup. So the caller looks up, then checks that its own connection is
-still up (connection_up): while it is, no other socket can hold the pair.
+lookup. So the caller (web_frontend.login_refusal) looks up, then checks
+that its own connection is still up (web_frontend.connection_up): while
+it is, no other socket can hold the pair. After both, the shared checks
+of tailnet_source judge the request itself: another device of the
+tailnet, the daemon's version and TUN mode, and a release safe for TCP
+or proof that the assistant's account cannot use the daemon's local API.
 
 Tailscale on a Mac comes three ways (docs/macos-compat.md D): the
 standalone app (its extension runs as root) and `tailscaled` started
@@ -309,18 +313,6 @@ def peer_uid(peer: tuple, local: tuple, socks: list[Sock] | None = None) -> int 
     (client_socket), or None."""
     s = client_socket(peer, local, socks)
     return s.uid if s is not None else None
-
-
-def connection_up(conn: socket.socket) -> bool:
-    """True while this server's end of a connection is still connected:
-    the kernel then holds the address pair for it, so the client socket a
-    lookup just found is this connection's. A reset connection answers
-    getpeername with an error."""
-    try:
-        conn.getpeername()
-    except OSError:
-        return False
-    return True
 
 
 # the process table

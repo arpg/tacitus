@@ -115,7 +115,7 @@ ea-bot has no route to any of these.
   deck_serve.py re-validates there (plain slug, EA port range 3050-3069, the target port's
   LISTEN socket owned by ea-bot per /proc/net/tcp, no takeover of another user's path, no
   Funnel enabled on the node). There is no funnel verb, so a mediated route is tailnet-only
-  by construction. See SECURITY.md Layer 5, "Deck hosting rides the same boundary".
+  by construction. See security-model.md Layer 5, "Deck hosting rides the same boundary".
 - `style_profiles.py`: `sync`. The style refresh reads Sent Items with the owner's token and
   folds the messages into `state/style-profiles.db`, the file the owner's weekly cron writes
   too. The answer carries counts and the touched addresses, never a message; a failed read is

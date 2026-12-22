@@ -890,8 +890,9 @@ it cannot read `SLACK_APP_TOKEN` (`~/.ea-private/secrets.env`, owner `0600`).
 
 On the web chat, the anchor is the bot's own HTTP API on loopback,
 which takes a request as the owner's only with the owner's credential
-(the Tailscale login header on tailscaled's own connection, or the
-pairing cookie; Web chat, below). The 48-hour guard bounds a card's
+(the Tailscale login header on tailscaled's own connection for a request
+from another device of the tailnet, or the pairing cookie; Web chat,
+below). The 48-hour guard bounds a card's
 life. The LLM cannot open the store, read the pairing token or post as
 the owner.
 
@@ -981,19 +982,47 @@ only, so no Gmail send or calendar write rests on the verb check alone.
 read-only to it except ea-bot's home (the queue, the token files and the
 allowed roots), `/tmp`, sudo's state, its staging root and the
 owner-private directory, and of that directory what owner processes
-outside the sandbox load and trust stays read-only (`ReadOnlyPaths=`, a
-mount each, so it can be neither written, replaced nor removed): the
-services' env files, the chat settings, the plugin lock and the owner's
-plugins, the card and confirmation stores, the web chat's store and keys
-(#920). A name on that list that does not exist yet is skipped, so the
-mediator could create it. The owner's credential stores are hidden
-(`InaccessiblePaths=`: `~/.ssh`, `~/.gnupg`, cloud and developer tool
-logins, browser profiles, the keyring, the owner's own Claude login). Its
-network is not limited. `NoNewPrivileges=` and the options that imply it
-stay off, because the resident-side file copies run through `sudo -u
-ea-bot`. `deploy/mediator-sandbox.sh` holds the lines;
+outside the sandbox load and trust stays read-only: the services' env
+files, the chat settings, the plugin lock and its policy, the card and
+confirmation stores, the web chat's store and keys (#920). The owner's
+credential stores are hidden (`~/.ssh`, `~/.gnupg`, cloud and developer
+tool logins, browser profiles, the keyring, the owner's own Claude
+login). Its network is not limited. `NoNewPrivileges=` and the options
+that imply it stay off, because the resident-side file copies run through
+`sudo -u ea-bot`. `deploy/mediator-sandbox.sh` holds the lines;
 `enable-mail-mediation.sh` writes them into the unit and
 `harden-permissions.sh` into its drop-in.
+
+Two guards keep those owner files read-only (#925). The first is a
+read-only mount of each (`ReadOnlyPaths=`; the credential stores,
+`InaccessiblePaths=`). A mount sits on the file it was made on, and owner
+processes rewrite these files by rename (`owner_trust.write_owner_file`):
+the kernel's `vfs_rename` calls `detach_mounts` on the replaced file,
+which unmounts every mount on it in every mount namespace, so after the
+first rewrite the new file is writable to the mediator until the unit
+restarts. A name that does not exist when the unit starts gets no mount.
+`tests/test_mediator_guard_live.py` shows both on a real unit, on a
+disposable GitHub-hosted runner only. The second guard holds where
+AppArmor 4 or later runs (Ubuntu, Debian, SUSE): the unit runs under the
+profile `ea-mail-mediator` (`/etc/apparmor.d/ea-mail-mediator`, written
+and loaded by the same two scripts). It allows what an unconfined process
+may do except leaving the profile, loading policy, making a user
+namespace or changing mounts, and it refuses a write, a new file, a rename
+onto or away, a removal and a hard link at each listed name by its path,
+and any read of the credential stores. A path rule does not care which
+file sits at the name, so a rewrite, a name made later and a path through
+another process's `/proc/<pid>/root` change nothing. Where the profile
+cannot load (no AppArmor, an older parser, a home path a profile cannot
+carry plainly), the unit keeps the mounts alone. After the restart,
+`harden-permissions.sh` checks the mediator's label and one harmless
+request through its queue; when it answers only without the profile, it
+keeps the mounts alone and fails, saying so. The boundary audit and the
+doctor read the guard on the running unit (`preprocessor/mediator_guard.py`:
+the mediator's AppArmor label, and `access(W_OK)` of each listed file
+through its `/proc/<pid>/root`, which answers from the mediator's own
+mounts and writes nothing): a pass under the profile, a warning that names
+each file writable to the mediator, or one that says the guard rests on
+mounts alone.
 
 On macOS the mediator's LaunchDaemon starts it through the root-owned
 launcher with `--sandbox`, which runs it under `sandbox-exec` with a
@@ -1001,7 +1030,9 @@ root-owned profile (`deploy/macos/mediator-sandbox.sh`, written by
 `deploy/macos/install-services.sh`). The profile allows by default and
 denies what it names: writes outside the same roots (plus the owner's own
 temporary and cache folders, which macOS keeps per user, and `/dev`), the
-same read-only owner-private files, reads and writes of the owner's
+same read-only owner-private files (matched by path, so an owner
+process's rewrite of one leaves it read-only; `tests/test_mediator_guard_live.py`
+shows it on a GitHub-hosted Mac), reads and writes of the owner's
 credential stores (the keychains, `~/.ssh`, `~/.gnupg`, browser profiles,
 cloud and developer tool logins), launchd job creation, preference
 writes, Apple Events, the keychain's services and starting `launchctl`,
@@ -1225,8 +1256,10 @@ and only then calls `tailscale serve --set-path=/<slug>`. There is no
 funnel verb on either side, `scripts/disallowed-tools.txt` denies
 `tailscale funnel` and `serve reset` for every lane, and the owner's
 `build-deck.sh` reaches tailscale only through the PATH shim
-`scripts/deck-bin/tailscale`, which maps its two writes onto those verbs
-and refuses the rest. Its closing check (`curl https://<node>/<slug>/`)
+`scripts/deck-bin/tailscale`, which maps its two writes onto those verbs,
+its reads onto `deck_serve.py read` (a fixed set of tailscale reads the
+owner side runs, the status reads without the peer list), and refuses
+the rest; so ea-bot never uses tailscaled's local API itself. Its closing check (`curl https://<node>/<slug>/`)
 goes through `scripts/deck-bin/curl`, since the resident's network policy
 refuses it tailscale serve: the shim asks the mediated `deck_serve.py
 status` whether the route is the resident's and then fetches the deck's
@@ -1571,9 +1604,14 @@ Even if a malicious email convinces the LLM to act:
   on the Socket Mode websocket it opened with `SLACK_APP_TOKEN`, which
   ea-bot cannot read, and the bot accepts only the owner's user id
 - **Cannot press a button in the web chat**: the bot takes a click only
-  with the owner's credential (the Tailscale login on tailscaled's own
-  connection, or the pairing token, which lives in the owner-private
-  directory)
+  with the owner's credential (the Tailscale login on a connection proven
+  to be tailscale serve's, for a request from another device of the
+  tailnet; or the pairing token, which lives in the owner-private
+  directory). The network policy below is not what holds this line:
+  tailscaled makes connections that local programs ask it for, and the
+  policy never sees them. The chat's Unix socket, which only the Tailscale
+  daemon can open, and the deny of tailscaled's local API to ea-bot are
+  (Web chat)
 - **Cannot delete email or events**: delete operations are
   button-required and token-gated
 - **Cannot modify source code**: OS permission denied (`ea-bot` user
@@ -1609,7 +1647,15 @@ Even if a malicious email convinces the LLM to act:
   check runs through `scripts/deck-bin/curl`, which asks the mediated
   `deck_serve.py status` for the route and fetches the deck's loopback
   port. A listener of ea-bot answers loopback clients only. Unix sockets (the
-  mediator queue, tailscaled's LocalAPI, D-Bus) are outside it. The
+  mediator queue, tailscaled's LocalAPI, D-Bus) are outside it, and so is
+  any connection another process makes: tailscaled makes connections that
+  a local program asks it for, from its own socket, so "tcp 443 stays
+  shut" does not hold for a connection tailscaled makes for ea-bot. The
+  same root step therefore denies ea-bot tailscaled's local API (an ACL
+  entry on the socket's directory before each daemon start, a path unit
+  as a backstop, one daemon restart; Web chat). What
+  keeps the web chat's owner sign-in from ea-bot is the chat's own checks
+  (Web chat), not this policy. The
   internet stays open, so this is not an egress control either. The daily
   boundary audit probes it as ea-bot (`preprocessor/resident_netpolicy.py`).
   On macOS the same command loads the same facts and allowlist as pf rules
@@ -2146,44 +2192,160 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
 **What makes a request the owner's.** One of two credentials:
 
 1. The `Tailscale-User-Login` header equal to `web.tailscale_login`, on a
-   connection that tailscaled itself opened. tailscaled sets the header
-   and strips one a client sent, but any other local process can send
-   it to the loopback port. So the bot finds the client end of the TCP
-   connection in `/proc/net/tcp` and `/proc/net/tcp6` and requires the
-   uid of the `tailscaled` process (its `/proc/<pid>/status`, else the
-   owner of its control socket; kept, and looked up again on a
-   mismatch). On macOS (`botcore/botcore/chat/mac_peer.py`) the kernel's
-   TCP socket list (`net.inet.tcp.pcblist_n`, which any user may read)
-   gives the client socket's record, and every part of this must hold at
-   each request: the pair has exactly one established kernel socket (a
-   user-space network stack's flow is listed with no uid and makes the
-   answer no); root made it; the process that last used it is, at that
-   moment, a root process running Tailscale's daemon from its installed
-   path (the standalone app's network extension, whose bundle must carry
-   Tailscale's code signature, or `tailscaled`); and it is
-   no other process's delegate. Root alone is not enough: launchd and
-   other root services make sockets for a user's processes, and the
-   process that writes on such a socket is the user's, which the record
-   names. A root process can read the pairing token already, so the
-   daemon's own socket gains nothing it lacks. After the lookup the bot
-   checks that its own end of the connection is still connected: a client
-   that resets its connection after its request frees the address pair,
-   and a socket that takes the pair before the lookup would otherwise
-   answer for it. The App Store app's extension runs as the signed-in
-   user, so its sockets carry the uid every process of that user has:
-   with it, and on other systems, this path is off and each browser
-   pairs. `web.trust_tailscale_header: false` turns it off.
+   connection proven to be tailscale serve's, for a request from another
+   device of the tailnet (`botcore/botcore/chat/tailnet_source.py`; one
+   check, `web_frontend.login_refusal`, for the chat and the review
+   pages). tailscaled sets the header and strips one a client sent, so
+   the proof is about the connection. tailscale serve reaches the chat
+   one of two ways:
+
+   - **The Unix socket** (Linux; the strong way). The chat also listens
+     on `webchat-serve.sock` beside its store, in the owner-private
+     directory that no other account can open (`web.unix_socket` moves
+     it, into a directory that must pass the store's own check: this
+     user's, mode 0700, outside the resident's tree, or no socket is made
+     and TCP serves alone; `""` turns it off). The kernel names the process that connected
+     (`SO_PEERCRED`); it must be root and the Tailscale daemon itself (its
+     executable where the owner may read it, else the daemon unit's main
+     pid in systemd, else on a host without systemd its name). The socket
+     takes no TCP, so no program that can make a loopback TCP connection,
+     tailscaled's included, can pass for tailscale serve there. The owner
+     points tailscale serve at it once (docs/SETUP.md, Web chat, step 2).
+   - **Loopback TCP** (the weaker way, and the only way before that
+     step). The bot finds the client end of the TCP connection in
+     `/proc/net/tcp` and `/proc/net/tcp6` and requires root's uid, while
+     the Tailscale daemon runs as root (the main pid systemd records for
+     its unit, else a process named `tailscaled` whose uid the kernel
+     gives as 0; a process of another account named like it never counts;
+     kept, and looked up again on a mismatch), then
+     checks that its own end of the connection is still connected
+     (`connection_up`): a client that resets its connection after its
+     request frees the address pair, and a tailscaled socket that took
+     the pair before the lookup would otherwise answer for it. That proves
+     a socket of tailscaled's, not that tailscale serve wrote the request:
+     tailscaled makes connections that local programs ask it for, and
+     some releases can be led to carry a program's own bytes to a
+     loopback port. So over TCP the header also needs a kernel TUN device
+     (in userspace networking mode tailscaled forwards a connection to
+     the node's own address on to loopback with the client's bytes), and
+     either a release the chat lists as safe for this (`DIAL_SAFE`, 1.98
+     today; a release known to be safe joins it) or proof, read as the
+     owner, that the assistant's account cannot use tailscaled's local
+     API at all (`resident_blocked`): every daemon socket's directory
+     refuses it search, by an ACL entry or the mode; the daemon started
+     after the root step's drop-in put that deny in place before the
+     socket existed, so no connection opened before the deny survives
+     (the unit's start time against the drop-in's, both read as the
+     owner); and the daemon opens no SOCKS5 or HTTP proxy listener of its
+     own. Once
+     tailscale serve routes the chat to its Unix socket, the header over
+     TCP stops counting (`web.tailscale_header_tcp`: `"auto"`, the
+     default; `"on"` keeps it, as the owner's explicit choice; `"off"`
+     never takes it). An install that already ran (its store, made
+     before this code, holds messages) keeps the header over TCP on the
+     earlier checks for seven days from its first start on this code (the
+     store's `tcp_header_grace_from`, written before the TCP listener
+     serves), so an owner away from the computer with an unpaired phone is
+     not shut out at once; the status light shows it as a problem, a
+     must-read notice names the two steps and the end date, and the doctor
+     row says the date. A store this code makes carries the no-grace mark
+     from its creation, whoever opens it first, so a new install gets no
+     grace. The review pages (`draft_review.py`, `voice_eval.py`) take the
+     same check through one function, with the same hint and the same
+     grace.
+   - **Loopback TCP on macOS** (`botcore/botcore/chat/mac_peer.py`). A Mac
+     has no `/proc`, and the standalone app's network extension runs in
+     Apple's app sandbox, which refuses it a connect to a Unix socket
+     outside its own containers, so TCP is the only way there. The
+     kernel's TCP socket list (`net.inet.tcp.pcblist_n`, which any user
+     may read) gives the client socket's record, and at each request the
+     pair must have exactly one established kernel socket (a user-space
+     network stack's flow is listed with no uid and makes the answer no);
+     root made it; the process that last used it is, at that moment, a
+     root process running Tailscale's daemon from its installed path (the
+     standalone app's extension, whose bundle must carry Tailscale's code
+     signature, or `tailscaled`); and it is no other process's delegate.
+     Root alone is not enough: launchd and other root services make
+     sockets for a user's processes, and the process that writes on such
+     a socket is the user's, which the record names. Then the up check and
+     every check of the Linux TCP path apply through the same code: the
+     TUN device, the release list or the local API proof, the source
+     checks. The local API proof on a Mac (`resident_blocked`) reads what
+     the root step's loader found, as root, at most three minutes ago
+     (`/var/run/ea-resident-netpolicy.state`, root's): the resident's
+     network policy is in effect (pf refuses ea-bot every address of this
+     Mac, loopback included, so the standalone app's local API port and
+     any listener of the daemon's are closed to it); each local API
+     endpoint carries a deny entry for ea-bot (the standalone app's token
+     files, a read deny; the open-source daemon's socket, a write deny,
+     which refuses the connect); a read and a connect as ea-bot fail; and
+     no connection of ea-bot's to a daemon socket survives from before
+     the deny. The loader names the exact files it judged (their inodes),
+     so a socket a daemon restart made is not taken until the loader has
+     judged it, and the owner reads again that each endpoint's mode and
+     ACL refuse ea-bot. A Mac install gets no grace: the header never
+     counted there before. With the App Store app (its extension runs as
+     the signed-in user, whose uid every process of that user has) and on
+     other systems this path is off.
+
+   Either way the request must come from another device of the tailnet:
+   tailscaled is 1.98 or newer; `X-Forwarded-For` holds exactly one
+   address, inside the tailnet's ranges (100.64.0.0/10,
+   fd7a:115c:a1e0::/48), which `tailscale serve` sets to the source
+   device's address, replacing a value the client sent; and that address
+   is not this machine's (not loopback, not tailscaled's service
+   addresses, not a tailnet address the daemon reports for this node, not
+   an interface address: the kernel's interface table, and a bind test
+   while the kernel binds only addresses it holds). tailscaled forwards a
+   request that starts on this machine too, with the node owner's login,
+   so a browser on the bot's own machine pairs once with the token.
+
+   The node's addresses, the version, the TUN mode and the serve routes'
+   Unix targets come from `tailscale status --json` and `tailscale serve
+   status --json`, which the bot runs as the owner from a fixed path that
+   only root or the owner can change, and keeps for a minute; one caller
+   reads at a time, outside any lock, and the others take the last
+   answer. While the daemon cannot be read the header does not count. A
+   refused header leaves the cookie as the way in: the 401 says why and
+   where the token is, the bot logs each reason once, and the doctor's
+   `web chat: Tailscale sign-in` row and the status light say which way
+   the sign-in runs, with the serve command and the root step as the
+   fixes. `web.trust_tailscale_header: false` turns the header off.
+
+   The real bar: on loopback TCP any process that can have a
+   root-created socket carry its own bytes to the chat's port passes the
+   peer check, and then only the release list, the local API proof and
+   the source checks stand. The Unix socket removes TCP from the proof.
+   The root step (`deploy/enable-resident-netpolicy.sh`) takes
+   tailscaled's local API away from ea-bot, durably. On Linux a drop-in for the
+   daemon's unit runs `ExecStartPre=+` to put an ACL entry for ea-bot on
+   the socket's directory, and the same as its default ACL (which the
+   socket inherits), at every start, before the socket exists; a systemd
+   path unit puts the entry on the socket too, as a backstop; the step
+   ends with one restart of a daemon that started before the deny, last
+   and without waiting for it, so no earlier connection survives (the
+   tailnet drops for a few seconds; run over the tailnet, the restart goes
+   on after the step returns). A boundary audit line (`tailscaled:`)
+   checks the proof and that a connect made as ea-bot fails. ea-bot's own
+   reads of tailscaled go through the mediated `deck_serve.py read`.
+   On a Mac the root LaunchDaemon that keeps the network policy loaded
+   puts the deny entries in place every minute and records its proof
+   (above); the same audit line checks it there.
 
    Only the HTTP(S) proxy form of `tailscale serve` is supported (`--https`
-   or `--http` with an `http://` target). A raw TCP forward to the chat's
-   port (`tailscale serve --tcp`) passes each tailnet peer's bytes through
-   unchanged on tailscaled's own connection, so any peer on the tailnet
-   could send the header.
+   or `--http` with an `http://` or `unix:` target). A raw TCP forward to
+   the chat's port (`tailscale serve --tcp`) passes each tailnet peer's
+   bytes through unchanged on tailscaled's own connection, so any peer on
+   the tailnet could send the header.
 
-   A request that reaches `tailscale serve` from this machine itself,
-   through its own tailnet address, comes with the node owner's login on
-   tailscaled's own connection, on Linux and on a Mac alike: the check
-   cannot tell it from the owner's phone. #937 holds the fix.
+   One more reason to switch to the Unix socket: while the bot is down
+   (a restart, a deploy), its loopback TCP port is free, and any local
+   account, ea-bot included, could bind it and receive what tailscale
+   serve forwards there, the owner's login and cookies among it. The
+   resident's network policy refuses ea-bot's connects, not its listeners'
+   answers to a loopback client. The bot binds the port at once on start,
+   and a restart leaves the gap as short as before; the Unix socket, in a
+   directory no other account can open, has no such gap.
 2. The `ea_web` cookie equal to the pairing token in `pair_token_file`
    (HttpOnly, SameSite=Strict, Secure on https). A token file shorter
    than 16 characters is refused with a log line. Pairing attempts run
@@ -2193,7 +2355,9 @@ rules are in code (`botcore/botcore/chat/web_frontend.py`, its tests in
 **The loopback rule.** The server binds loopback, and loopback is not
 trust: every local user reaches the port, and a page can rebind a name
 to 127.0.0.1. A loopback peer is the owner only with the cookie, or with
-the header on tailscaled's own connection.
+the header on a connection proven to be tailscale serve's for a request
+from another device of the tailnet. The Unix socket is no loopback: no
+other account can open its directory.
 
 **What the bot serves at all.** `WebFrontend.start()` serves only a chat
 block from the owner-private `chat.json` (`ea_config.get_chat_source`
@@ -2476,14 +2640,15 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `scripts/install/setup-ea-user.sh` | Creates `ea-bot` user, `ea` group, file permissions |
 | `ea-chat-bot.py` | Button handlers, token issuance, user verification |
 | `preprocessor/chat/` | Chat frontends; the owner check on Slack; the card registry |
-| `botcore/botcore/chat/web_frontend.py` | Web chat: serves only the owner-private block and files; Host, Sec-Fetch-Site and Origin checks; the login header only on tailscaled's connection (Web chat, above) |
-| `botcore/botcore/chat/mac_peer.py` | On macOS, the client socket's record from the kernel's TCP socket list (its creator's uid and the process that last used it), that process checked as Tailscale's root daemon at each request (path, uid, the standalone app's signature), and the check that a connection is still up after the lookup (Web chat, above) |
+| `botcore/botcore/chat/web_frontend.py` | Web chat: serves only the owner-private block and files; Host, Sec-Fetch-Site and Origin checks; the login header only on tailscaled's connection, still up after the lookup (Web chat, above) |
+| `botcore/botcore/chat/tailnet_source.py` | Web chat: the login header only from tailscaled 1.98 or newer on a TUN device, for a request whose forwarded source is another device of the tailnet; the node's addresses and the daemon's version from `tailscale status` run as the owner (Web chat, above) |
+| `botcore/botcore/chat/mac_peer.py` | On macOS, the client socket's record from the kernel's TCP socket list (its creator's uid and the process that last used it), that process checked as Tailscale's root daemon at each request (path, uid, the standalone app's signature) (Web chat, above) |
 | `/home/<you>/.ea-private/` | owner-only `0700`: card registry, the web chat's store, button stores, Slack webhook file |
 | `preprocessor/graph_actions.py` | CLI-level token validation (defense layer 1) |
 | `preprocessor/graph_client.py` | Library-level token validation (defense layer 2) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: forward SAFE verbs, refuse GATED (Layer 5) |
 | `preprocessor/mail_mediator.py` | owner-side service: holds tokens, re-validates, executes SAFE verbs |
-| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
+| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/security-model.md, Layer 6) |
 | `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
 | `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
 | `preprocessor/graph_gate_signin.py` | The gate's own sign-in from the chat, off unless root turns it on: the link (PKCE, loopback redirect, Microsoft's login host, the gate's account), the claim of a pasted address, the code trade and the account check, inside the gate (Layer 6, "A sign-in from the chat") |
@@ -2495,10 +2660,10 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
 | `deploy/pin-auth-dir.sh` | Linux: `~ea-bot/.ea` and `~ea-bot/.ea/auth` each bound onto itself, so the resident cannot rename either; `--status` / `--rollback` / `--print` |
 | `deploy/tree-custody.sh` | The root installers' rules for ea-bot space: auth/ goes to the owner before anything else and only when the owner or root owns it already, an entry the owner does not own (or a file with other names) is quarantined, never chowned, mode fixes run as ea-bot, ownership is handed over only in a tree moved in that run |
-| `preprocessor/deck_serve.py` | Deck route tool: mediated `serve`/`off`/`status`; owner-side validation (slug, EA port range, ea-bot-owned listener, no takeover, no Funnel) |
+| `preprocessor/deck_serve.py` | Deck route tool: mediated `serve`/`off`/`status`, and `read` (a fixed set of tailscale reads run owner-side, the status reads without the peer list); owner-side validation (slug, EA port range, ea-bot-owned listener, no takeover, no Funnel) |
 | `preprocessor/doc_review.py` | Working docs as GitHub pull requests, run as ea-bot in its own clone with the fine-grained token of the EA's own GitHub account. Not mediated: the token is the boundary (one repo in a private GitHub org of the owner's, Contents and Pull requests read/write; it cannot create, delete or reconfigure a repo, add a collaborator, or reach any other private repo). The org gives members no base access and no repo creation. Branch protection needs a paid plan, so the token can push to `main` or merge; the guide forbids it and the daily `/home` backup keeps the clone. `purge` deletes only a `.md` under `~/.ea/docs` after a matching read-back |
 | `deploy/install-overleaf-token.sh`, `preprocessor/overleaf_tools.py` | Overleaf git access, run as ea-bot from its clones through `overleaf_tools.py` (the lane has no raw git) with a token minted on the EA's own Overleaf account (`~/.config/overleaf/token`, read by a `get`-only credential helper beside it). Not mediated: the token is the boundary, and the boundary is the collaborator list in Overleaf, which only the owner edits (Editor to write, Viewer to read; a project the EA is not invited to answers "Authentication failed"). The owner's own account-wide token never enters ea-bot space. Overleaf keeps full history, so a push is reversible by the owner, and git's stock `store` helper is kept away from this host because it erases the credential after any failed login. The tool runs git through `safe_git.py` (system and global config, hooks and attributes off; a clone whose `.git/config` holds anything outside a short allowlist, with no filters, drivers, includes, URL rewrites or proxies, is refused), sends the token only to `git.overleaf.com`, and never forces a push. `push` runs only from the bot after the owner clicks the card (publish_gate.py), with a token bound to the project id as well as the commit and base |
-| `scripts/deck-bin/tailscale` | PATH shim for the owner's deck scripts under ea-bot: reads pass through, the two route writes become deck_serve calls, everything else refused |
+| `scripts/deck-bin/tailscale` | PATH shim for the owner's deck scripts under ea-bot: the reads become `deck_serve.py read` and the two route writes deck_serve calls, so ea-bot never uses tailscaled's local API itself; everything else refused |
 | `scripts/deck-bin/curl` | PATH shim for the same scripts: the deck check `https://<node>/<slug>/` becomes the deck's loopback port once the mediated `deck_serve.py status` shows the route is the resident's; every other call is the real curl |
 | `deploy/enable-deck-builder.sh` | Read-only mounts of the owner's presentations under `/srv/ea`, linger for ea-bot, mediator restart; `--status` / `--rollback` |
 | `preprocessor/scheduled_sends.py` | HMAC approval credential for deferred sends (over draft id, time and content fingerprint); fail-closed verification in the `*/5` cron |

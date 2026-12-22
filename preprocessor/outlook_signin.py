@@ -12,7 +12,7 @@ browser shows a page that does not load, with the one-time code in its
 address. The owner pastes the address into the chat, and the bot trades
 the code with the PKCE verifier it kept owner-private.
 
-Who may start one (docs/SECURITY.md, Gated actions). Only the owner's tap
+Who may start one (docs/security-model.md, Gated actions). Only the owner's tap
 on the bot's own :lock: card, by the confirmation the Send buttons use:
 
     `connect Outlook`   the owner's own message (or the status light's
@@ -65,7 +65,7 @@ also reads the root marker at its fixed path (gate_installed).
 Where it does not apply, the reply says what does:
   - the Graph gate holds the sign-in and makes none from the chat (off, or
     a gate older than that): the gate's own step on the computer
-    (docs/SECURITY.md, The Graph gate);
+    (docs/security-model.md, The Graph gate);
   - the cache (the owner's, or the gate's) holds no account yet: the
     first sign-in is done at the computer, so there is an account to bind
     the chat sign-in to.
@@ -313,13 +313,13 @@ def gate_signin() -> dict | None:
 
 def _gate_line() -> str:
     return (f"On this computer the Graph gate holds the Outlook sign-in, so it is renewed on the "
-            f"computer: `{GATE_STEP}` (docs/SECURITY.md, The Graph gate). If someone set "
+            f"computer: `{GATE_STEP}` (docs/security-model.md, The Graph gate). If someone set "
             f"{_product()} up for you, ask them.")
 
 
 def _gate_first_line() -> str:
     return (f":information_source: The Graph gate holds no Outlook sign-in to renew yet. The first "
-            f"one is done on the computer: `{GATE_STEP}` (docs/SECURITY.md, The Graph gate). If "
+            f"one is done on the computer: `{GATE_STEP}` (docs/security-model.md, The Graph gate). If "
             f"someone set {_product()} up for you, ask them.")
 
 
