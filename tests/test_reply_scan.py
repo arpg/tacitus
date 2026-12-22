@@ -373,7 +373,7 @@ def test_the_block_goes_into_both_prompts_and_the_footer_after_the_reply_check()
     assert 'if "scan" in needed_modules and not sched_lane:' in turn
     fresh = turn.index("full_prompt = prompt\n")
     assert turn.rindex("prompt = prompt + \"\\n\\n\" + scan_block", 0, fresh) > 0
-    cont = turn.index('prompt = f"""{_PS[\'continuation_header\']}')
+    cont = turn.index("prompt, size_parts = continuation_prompt(")
     draft_journal = turn.index("# Draft-events journal", cont)
     assert "prompt = prompt + \"\\n\\n\" + scan_block" in turn[cont:draft_journal]
     check, footer = turn.index("reply check skipped"), turn.index("_rs.footer(missing")
@@ -383,7 +383,7 @@ def test_the_block_goes_into_both_prompts_and_the_footer_after_the_reply_check()
 
 
 def test_the_turn_budget_no_longer_forbids_the_scan():
-    turn = bot_source.turn()
+    turn = bot_source.templates()
     budget = turn[turn.index("Do NOT:\n- Read CLAUDE.md"):]
     budget = budget[:budget.index("Plan your tool calls")]
     assert "only search if you need a specific ID" not in budget

@@ -363,12 +363,24 @@ On a Mac, macOS asks before a program reads Mail or Calendar. Setup reads
 them only where the permission is already given; "Look in this Mac's Mail
 and Calendar" on the page (`mac` typed at the terminal's question,
 `setup_accounts.py --ask-mac` alone) lets macOS ask, on the Mac's screen,
-naming the app setup runs in, which
-then keeps the permission (System Settings > Privacy & Security changes
-it). Mail is never opened by setup: open it first for its accounts.
+naming the app setup runs in, which then keeps the permission. Setup says
+which app and why before macOS asks (the app is found from
+`TERM_PROGRAM`; an app it does not know is "the app you run setup in,
+usually Terminal"), and once macOS was asked, the list and the page's last
+steps say where to remove it: System Settings, Privacy & Security,
+Automation (Mail, under that app) and Calendars (that app). Mail is never
+opened by setup: open it first for its accounts.
 
-An Exchange or Microsoft 365 account is Outlook; a Google one is Gmail; a
-work address the computer cannot place is offered both ways. An account
+An Exchange or Microsoft 365 account is Outlook; a Google one is Gmail. A
+work address at the organization's own domain is placed by the domain's
+MX records: `*.mail.protection.outlook.com` is Microsoft 365, and
+`aspmx.l.google.com` or `*.google.com` is Google Workspace. Setup sends
+one DNS query for that MX record to the resolver in `/etc/resolv.conf`,
+carrying only the domain name, with a two-second limit; when every record
+names one service, the address is offered once, in that kind, and its row
+says where that came from and how to add the other kind. A mail filter in
+front of the domain, a mixed answer, an error, no network or no resolver
+leave the address offered both ways. `EA_SETUP_MX=off` skips the query. An account
 only the Mac's own Mail and Calendar read (iCloud, another mail server) is
 listed as "This Mac's Mail and Calendar" and cannot be picked until the
 assistant reads mail through them

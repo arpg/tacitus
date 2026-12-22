@@ -12,8 +12,9 @@ prints it with this script:
 A row is an address and the kinds of account that can hold it (KINDS): one
 kind when the source says which service it is, both Outlook and Gmail when
 the machine cannot tell (a work address at the organization's own domain).
-A pick is "kind:address". Nothing here signs in, goes over the network or
-writes a file. Standard library only: owner_steps.py, which install.sh runs
+A pick is "kind:address". Nothing here signs in or writes a file, and the
+only thing that goes over the network is one MX query for the domain of a
+work address (see "A work address" below). Standard library only: owner_steps.py, which install.sh runs
 before the Python packages exist, imports setup_questions.py, which imports
 this file.
 
@@ -30,6 +31,18 @@ Where the rows come from, each read only, each failure an empty answer:
             calendar accounts in Calendar (setup_accounts_mac.js, run by
             osascript)
 
+A work address. Which service holds an organization's mail is a fact the
+domain's MX records often name: *.mail.protection.outlook.com is Microsoft
+365, aspmx.l.google.com and *.google.com is Google Workspace. For a work
+address at a domain that is not webmail, work_kind() asks the resolver in
+/etc/resolv.conf, once, for that domain's MX records (one UDP packet that
+carries the domain name and nothing else, two seconds at most). When every
+record names the same service, the address is offered once, in that kind,
+and its row says where the answer came from and how to pick the other kind.
+A filter in front of the mail (a gateway's host name), a mixed answer, an
+error, no network and no resolver are all "cannot tell": both kinds are
+offered, as before. EA_SETUP_MX=off skips the lookup.
+
 The rows are offers. The default picks (`default_picks`) are only the
 choice an earlier setup recorded, else the work address, so a machine's
 other accounts never change what an answers file or Enter writes.
@@ -39,7 +52,9 @@ the script asks macOS only for the permission state, which shows no prompt,
 and reads Mail and Calendar only where the permission is already given.
 With --ask-mac (ask_mac=True) macOS shows its question on the Mac's screen,
 naming the app setup runs in, and that app keeps the answer (System
-Settings > Privacy & Security changes it). Mail is never opened: with Mail
+Settings > Privacy & Security changes it). The person is told which app
+and why before macOS asks (mac_before), and after setup where to remove
+the permission (mac_removal). Mail is never opened: with Mail
 closed, nothing is read from it.
 
 The kind "mac" (this Mac's own Mail and Calendar, for an account such as
@@ -55,6 +70,8 @@ import configparser
 import json
 import os
 import re
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -93,6 +110,13 @@ DOMAIN_KIND = {
     **{d: "gmail" for d in ("gmail.com", "googlemail.com")},
     **{d: "outlook" for d in ("outlook.com", "hotmail.com", "live.com", "msn.com")},
 }
+# An MX host name, by the kind of service that holds the mail: Microsoft 365's
+# mail protection hosts, and Google's mail hosts (aspmx.l.google.com and its
+# alternates, smtp.google.com, googlemail.com).
+MX_KIND = ((re.compile(r"\.mail\.protection\.outlook\.com$"), "outlook"),
+           (re.compile(r"(^|\.)(google|googlemail)\.com$"), "gmail"))
+MX_TIMEOUT_S = 2.0
+RESOLV_CONF = "/etc/resolv.conf"
 # GNOME Online Accounts providers, by kind.
 GOA_KIND = {"google": "gmail", "ms365": "outlook", "exchange": "outlook",
             "windows_live": "outlook"}
@@ -160,6 +184,157 @@ def host_kind(host: str) -> str:
         if pattern.search(host):
             return kind
     return ""
+
+# -- a work address's MX records ----------------------------------------------
+
+def mx_enabled(environ=None) -> bool:
+    """False when EA_SETUP_MX says off: setup then never asks the resolver."""
+    value = str((environ if environ is not None else os.environ).get("EA_SETUP_MX", "")).strip().lower()
+    return value not in ("off", "0", "no", "false")
+
+
+def nameservers(path: str = RESOLV_CONF, limit: int = 2) -> list[str]:
+    """The first resolvers in a resolv.conf; [] when there is no file."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) >= 2 and parts[0] == "nameserver" and parts[1] not in out:
+            out.append(parts[1].split("%", 1)[0])
+    return out[:limit]
+
+
+def mx_query(domain: str, qid: int) -> bytes | None:
+    """The DNS packet that asks for a domain's MX records (RFC 1035), or
+    None when the name is not a plain host name."""
+    try:
+        name = domain.strip().rstrip(".").encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+    labels = name.split(".")
+    if len(name) > 253 or not all(re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?", x)
+                                  for x in labels):
+        return None
+    body = b"".join(bytes([len(x)]) + x.encode("ascii") for x in labels) + b"\0"
+    return struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + body + struct.pack(">HH", 15, 1)
+
+
+def _dns_name(data: bytes, pos: int) -> tuple[str, int]:
+    """(the name at pos, the position after it in the record), following
+    compression pointers at most 20 times."""
+    labels, end, jumps = [], None, 0
+    while True:
+        n = data[pos]
+        if n & 0xC0 == 0xC0:
+            if end is None:
+                end = pos + 2
+            pos = ((n & 0x3F) << 8) | data[pos + 1]
+            jumps += 1
+            if jumps > 20:
+                raise ValueError("a name that loops")
+        elif n == 0:
+            return ".".join(labels).lower(), (end if end is not None else pos + 1)
+        else:
+            labels.append(data[pos + 1:pos + 1 + n].decode("ascii", "replace"))
+            pos += 1 + n
+
+
+def parse_mx(reply: bytes, qid: int) -> list[str] | None:
+    """The MX host names of a DNS answer, nearest first; None when the
+    answer is not a complete, successful reply to query `qid` (a wrong id,
+    an error code, a truncated packet, bytes that do not parse)."""
+    try:
+        rid, flags, qd, an, _ns, _ar = struct.unpack(">HHHHHH", reply[:12])
+        if rid != qid or not flags & 0x8000 or flags & 0x0200 or flags & 0x000F:
+            return None
+        pos = 12
+        for _ in range(qd):
+            _name, pos = _dns_name(reply, pos)
+            pos += 4
+        found = []
+        for _ in range(an):
+            _name, pos = _dns_name(reply, pos)
+            rtype, rclass, _ttl, rdlen = struct.unpack(">HHIH", reply[pos:pos + 10])
+            pos += 10
+            if rtype == 15 and rclass == 1:
+                pref = struct.unpack(">H", reply[pos:pos + 2])[0]
+                host, _ = _dns_name(reply, pos + 2)
+                found.append((pref, host))
+            pos += rdlen
+        return [h for _p, h in sorted(found)]
+    except (IndexError, struct.error, ValueError):
+        return None
+
+
+def mx_kind(hosts) -> str:
+    """The kind every MX host names: "outlook" or "gmail", else "" (no
+    host, a host this does not know such as a mail filter, or hosts of two
+    services)."""
+    kinds = set()
+    for host in hosts or []:
+        host = str(host).strip().lower().rstrip(".")
+        kinds.add(next((k for pattern, k in MX_KIND if pattern.search(host)), ""))
+    return kinds.pop() if len(kinds) == 1 else ""
+
+
+def lookup_mx(domain: str, *, servers=None, timeout: float = MX_TIMEOUT_S, query=None) -> list[str]:
+    """The MX host names of a domain from the system resolvers, [] on any
+    failure: no resolver, no network, a timeout, an error answer. One UDP
+    packet per resolver, the domain name in it and nothing else; `timeout`
+    seconds in all. `query(server, packet, seconds)` stands in for the
+    socket in a test."""
+    servers = nameservers() if servers is None else servers
+    qid = struct.unpack(">H", os.urandom(2))[0]
+    packet = mx_query(domain, qid)
+    if not servers or packet is None:
+        return []
+    deadline = time.monotonic() + timeout
+    for server in servers:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            reply = (query or _udp_query)(server, packet, left)
+        except (OSError, ValueError):
+            continue
+        hosts = parse_mx(reply, qid) if reply else None
+        if hosts is not None:
+            return hosts
+    return []
+
+
+def _udp_query(server: str, packet: bytes, seconds: float) -> bytes:
+    family = socket.AF_INET6 if ":" in server else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(seconds)
+        sock.sendto(packet, (server, 53))
+        return sock.recv(4096)
+
+
+_MX_CACHE: dict[str, str] = {}
+
+
+def work_kind(address: str, lookup=None) -> tuple[str, str]:
+    """(the kind the work address's MX records name, the domain), or ("", "")
+    when they do not name one. A webmail domain is classify()'s; `lookup(domain)`
+    returns the MX host names, and None means the system resolver, which is
+    not asked when EA_SETUP_MX is off and whose answer is kept for the run."""
+    domain = str(address or "").rsplit("@", 1)[-1].strip().lower().rstrip(".")
+    if classify(address) or "." not in domain:
+        return "", ""
+    if lookup is None:
+        if not mx_enabled():
+            return "", ""
+        if domain not in _MX_CACHE:
+            _MX_CACHE[domain] = mx_kind(lookup_mx(domain))
+        return _MX_CACHE[domain], domain
+    try:
+        return mx_kind(lookup(domain)), domain
+    except Exception:  # noqa: BLE001 - a lookup that fails cannot tell
+        return "", ""
 
 
 # -- the rows ---------------------------------------------------------------
@@ -257,7 +432,7 @@ def work_address(ea_dir: Path) -> str:
 PLACEHOLDERS = {"you@example.edu", "you@example.com", "you@gmail.com"}
 
 
-def install_rows(rows: Rows, ea_dir: Path) -> None:
+def install_rows(rows: Rows, ea_dir: Path, mx=None) -> None:
     rec = recorded(ea_dir)
     mail = rec.get("mail") or {}
     if mail.get("backend") == "gmail" and mail.get("account"):
@@ -266,7 +441,14 @@ def install_rows(rows: Rows, ea_dir: Path) -> None:
     work = work_address(ea_dir)
     if work:
         kind = classify(work)
-        rows.add(work, [kind] if kind else ["outlook", "gmail"], "work", work=True)
+        by_mx, domain = ("", "") if kind else work_kind(work, mx)
+        if by_mx:
+            other = "gmail" if by_mx == "outlook" else "outlook"
+            rows.add(work, [by_mx], "work", work=True)
+            rows.add(work, [], f"the mail records of {domain} name {KINDS[by_mx]['short']}. "
+                               f"If that is wrong, add {other}:{work} below")
+        else:
+            rows.add(work, [kind] if kind else ["outlook", "gmail"], "work", work=True)
     prof = _json(Path(ea_dir) / "config" / "user-profile.json")
     for addr in _strings(prof.get("gmail_accounts")):
         rows.add(addr, ["gmail"], "gmail_accounts")
@@ -377,6 +559,37 @@ def _thunderbird_identities(rows: Rows, prefs: dict) -> None:
 # -- a Mac ----------------------------------------------------------------------
 
 _MAC_CACHE: dict = {}
+# True once this run let macOS ask: setup then ends by saying where to remove
+# the permission (mac_removal).
+MAC_ASKED = False
+# The app macOS names in its question: the one setup runs in. TERM_PROGRAM
+# says which; any other app is "the app you run setup in".
+TERM_APPS = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
+             "WezTerm": "WezTerm", "ghostty": "Ghostty", "Hyper": "Hyper", "WarpTerminal": "Warp"}
+
+
+def mac_app(environ=None) -> str:
+    """The name of the app macOS will name when it asks, or "" when setup
+    cannot tell which app it runs in."""
+    return TERM_APPS.get(str((environ if environ is not None else os.environ).get("TERM_PROGRAM", "")), "")
+
+
+def mac_before(environ=None) -> str:
+    """What to tell the person before macOS asks: which app it names, why,
+    and what a yes lets that app do."""
+    app = mac_app(environ)
+    named = app or "the app you run setup in (usually Terminal)"
+    return (f"macOS will ask whether {named} may control Mail and read your calendars. It names "
+            f"{app or 'that app'} because setup runs in it. A yes stays with {app or 'that app'}: any "
+            f"program you run in it may then do the same, until you remove it. Setup uses it once, "
+            f"to list your accounts.")
+
+
+def mac_removal(environ=None) -> str:
+    """The one place to remove the permission setup's question gave."""
+    app = mac_app(environ) or "the app you ran setup in (usually Terminal)"
+    return (f"To remove the Mail and Calendar permission: open System Settings, Privacy & Security. "
+            f"Under Automation, switch Mail off for {app}. Under Calendars, switch {app} off.")
 
 
 def _run_osascript(opts: dict, timeout: float):
@@ -403,6 +616,9 @@ def mac_read(ask: bool = False, run=None, now=None) -> dict:
             and (kept["asked"] or not ask):
         return kept["doc"]
     rc, out, err = (run or _run_osascript)({"ask": bool(ask)}, MAC_TIMEOUT[bool(ask)])
+    if ask and rc is not None:
+        global MAC_ASKED
+        MAC_ASKED = True
     try:
         doc = json.loads(out) if rc == 0 else None
     except ValueError:
@@ -486,7 +702,7 @@ def mac_note(doc: dict, asked: bool) -> dict:
 # -- all of it --------------------------------------------------------------
 
 def found(ea_dir=None, *, home=None, platform: str | None = None, ask_mac: bool = False,
-          mac_run=None, xdg: str | None = None) -> dict:
+          mac_run=None, xdg: str | None = None, mx=None) -> dict:
     """{"rows": [...], "mac": None or {"read", "say", "can_ask"}}: every
     account this machine can name, merged by address."""
     ea_dir = Path(ea_dir or os.environ.get("EA_DIR") or Path.home() / ".ea")
@@ -495,7 +711,7 @@ def found(ea_dir=None, *, home=None, platform: str | None = None, ask_mac: bool 
         xdg = os.environ.get("XDG_CONFIG_HOME") or None
     platform = platform or sys.platform
     rows = Rows()
-    install_rows(rows, ea_dir)
+    install_rows(rows, ea_dir, mx)
     mac = None
     if platform == "darwin":
         doc = mac_read(ask_mac, run=mac_run)
@@ -503,8 +719,10 @@ def found(ea_dir=None, *, home=None, platform: str | None = None, ask_mac: bool 
         # Looking again can still read something: a question never asked or
         # never answered, or Mail opened since.
         states = {(doc.get(k) or {}).get("state") for k in ("mail", "calendar")}
-        mac = {**mac_note(doc, ask_mac),
-               "can_ask": bool(states & {"not asked yet", "timed out", "Mail is not open"})}
+        can_ask = bool(states & {"not asked yet", "timed out", "Mail is not open"})
+        mac = {**mac_note(doc, ask_mac), "can_ask": can_ask,
+               **({"before": mac_before()} if can_ask else {}),
+               **({"removal": mac_removal()} if MAC_ASKED else {})}
     else:
         goa_rows(rows, home, xdg)
     thunderbird_rows(rows, home)
@@ -526,11 +744,12 @@ def options(found_doc: dict, platform: str | None = None) -> list[dict]:
     return out
 
 
-def default_picks(ea_dir=None) -> list[str]:
+def default_picks(ea_dir=None, mx=None) -> list[str]:
     """What Enter takes: the choice an earlier setup recorded (its mail
     account first, then Outlook when the calendar is Outlook's), else the
-    work address in the kind its domain says, Outlook when it cannot tell,
-    as setup's mail question did before the list."""
+    work address in the kind its domain or its MX records say (work_kind),
+    Outlook when they cannot tell, as setup's mail question did before the
+    list."""
     ea_dir = Path(ea_dir or os.environ.get("EA_DIR") or Path.home() / ".ea")
     rec = recorded(ea_dir)
     work = work_address(ea_dir)
@@ -540,7 +759,8 @@ def default_picks(ea_dir=None) -> list[str]:
         if cal.get("backend") == "graph":
             picks.append(f"outlook:{work}")
         return picks
-    return [f"{classify(work) or 'outlook'}:{work}"]
+    kind = classify(work) or (work_kind(work, mx)[0] if work else "")
+    return [f"{kind or 'outlook'}:{work}"]
 
 
 # -- picks ------------------------------------------------------------------
@@ -633,6 +853,10 @@ def render(doc: dict, defaults: list[str]) -> str:
     if mac and mac.get("say"):
         lines.append(mac["say"] + (" To look in Mail and Calendar: add --ask-mac (macOS asks on "
                                    "this Mac's screen)." if mac.get("can_ask") else ""))
+        if mac.get("can_ask"):
+            lines.append(mac_before())
+    if mac and mac.get("removal"):
+        lines.append(mac["removal"])
     lines.append(f"Not listed? Add it as kind:address. Something else? Ask in {DISCUSSIONS}.")
     return "\n".join(lines)
 

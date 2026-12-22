@@ -1712,3 +1712,32 @@ def test_the_bots_sweep_takes_an_old_link_off_its_card(bot):
     bot["ns"]["_LAST_LINK_SWEEP"][0] = 0.0
     bot["ns"]["_sweep_outlook_links"]()
     assert bot["statuses"][-1] == ("C-dm", "card-9", O.expired_text())
+
+
+# ── a registration with no redirect for the chat ─────────────────────
+
+def test_the_link_names_the_redirect_only_for_a_registration_made_for_the_computer(ms, monkeypatch):
+    monkeypatch.setattr(gc, "CLIENT_PATH", "custom")
+    monkeypatch.setattr(gc, "GRAPH_AUTH_METHOD", "device_code")
+    text = _tap()["text"]
+    assert "AADSTS50011" in text and O.FIRST_STEP in text and "http://localhost" in text
+    assert "Mobile and desktop applications" in text
+    assert "—" not in text and not JARGON.search(text)
+    for client, method in (("custom", "interactive"), ("custom", ""), ("published", "device_code")):
+        monkeypatch.setattr(gc, "CLIENT_PATH", client)
+        monkeypatch.setattr(gc, "GRAPH_AUTH_METHOD", method)
+        assert "AADSTS50011" not in _tap()["text"], (client, method)
+
+
+@pytest.mark.parametrize("error,description", [
+    ("invalid_request", "AADSTS50011: The redirect URI does not match the ones configured"),
+    ("redirect_uri_mismatch", ""),
+])
+def test_a_redirect_mismatch_coming_back_says_the_registration_cannot_sign_in_here(ms, error, description):
+    from urllib.parse import quote_plus
+    out = _tap()
+    res = O.finish(f"http://localhost:8400/?error={error}&error_description={quote_plus(description)}"
+                   f"&state={out['state']}")
+    assert res["status"] == "error"
+    assert "cannot sign in here" in res["text"] and O.FIRST_STEP in res["text"]
+    assert "Option B" in res["text"] and "—" not in res["text"]

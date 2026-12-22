@@ -121,6 +121,9 @@ if not os.environ.get("WALL_TOOL_GUARD"):
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
+# Setup's accounts list asks the resolver for a work domain's MX records
+# (setup_accounts.work_kind); no test asks a real resolver.
+os.environ.setdefault("EA_SETUP_MX", "off")
 
 # Constructing MSAL performs remote discovery even when every API verb is mocked.
 import msal

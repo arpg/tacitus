@@ -132,11 +132,19 @@ def defs(first: str, last: str) -> str:
 TURN = ("_turn_gate", "_turn_session", "_turn_prompt", "_turn_run", "_turn_after", "TurnState",
         "handle_message_async")
 
+# The prompt phase's four templates (turn_prompt.py).
+TEMPLATES = ("scheduling_prompt", "reply_prompt", "main_prompt", "continuation_prompt")
+
 
 def turn() -> str:
     """The message turn's code (TURN), each function found by its name
     wherever it lives, the bot or a part, one after the other."""
     return "\n".join(defs(n, n) for n in TURN)
+
+
+def templates() -> str:
+    """The four templates the prompt phase builds, one builder after the other."""
+    return "\n".join(defs(n, n) for n in TEMPLATES)
 
 
 def block(start: str, end: str) -> str:

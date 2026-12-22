@@ -604,7 +604,7 @@ def test_scheduling_lane_is_one_session_per_thread():
                  "                _maybe_rotate_room_session(channel, thread_ts, is_thread_reply)")
     assert "\n            _bind_room_session(channel, thread_ts)" in hm[i:i + 500]
     assert "session_id, resuming, session_meta = _sessions.lookup(skey)" in hm
-    assert 'SCRIPT_DIR / "prompts/CLAUDE-scheduling.md"' in hm and "{task_block}" in hm
+    assert 'SCRIPT_DIR / "prompts/CLAUDE-scheduling.md"' in hm and "{task_block}" in bot_source.templates()
     assert "scheduling_only = sched_lane or" in hm
     assert 'conv_block = "" if sched_lane else' in hm
     assert 'run_model = _ea_config.get_models().get("scheduler") or MODEL' in hm
@@ -804,7 +804,7 @@ def test_a_side_session_runs_beside_its_thread():
                       BOT_SRC.index("threading.Thread(target=_restart_catchup")]
     assert 'kwargs={"session_key": d.get("session_key") or ""}' in catchup
     assert "if history and not session_key and _sessions.sides(thread_ts):" in hm
-    assert hm.index("SIDE_HISTORY_NOTE + history") > hm.index("The user replied:")
+    assert hm.index("SIDE_HISTORY_NOTE + history") > hm.index("continuation_prompt(")
     # the thread's drafts, in the fresh prompt and in the continuation
     assert "if not session_key and _sessions.sides(thread_ts) else \"\")" in hm
     assert hm.count('prompt = prompt + "\\n\\n" + side_drafts') == 2
@@ -1245,7 +1245,7 @@ def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
                   "preflight", "script name"):
         assert words in rule, words
     assert "\u2014" not in rule and "\u2013" not in rule
-    turn = bot_source.turn()
+    turn = bot_source.templates()
     assert turn.count("{OWNER_TEXT_RULE}") == 4
     for prompt in ('prompt = f"""{sched_core}',
                    'prompt = f"""You are an EA reply assistant.',
@@ -1308,7 +1308,7 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     # The compact prompt replaces the lane prompt only AFTER full_prompt
     # has captured the lane prompt: the Claude redo runs on the skill.
     assert body.index("full_prompt = prompt") < body.index("if scheduling_only and arm == \"remote\":")
-    assert body.index("if scheduling_only and arm == \"remote\":") < body.index("if resuming:\n        continuation_skills")
+    assert body.index("if scheduling_only and arm == \"remote\":") < body.index("if resuming:\n        prompt, size_parts = continuation_prompt(")
     # The arm's harness is bare: three tools, no CLAUDE.md or memory.
     assert 'arm_args = list(REMOTE_ARM_ARGS) if arm == "remote" else []' in body
     assert "] + session_flags + arm_args" in body
