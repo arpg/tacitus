@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """boundary-audit: does the owner and resident boundary still hold? Read-only.
 
-docs/SECURITY.md sets the posture in "Owner trust rules" (what an owner
+docs/security-model.md sets the posture in "Owner trust rules" (what an owner
 process may take from ea-bot space) and "Threat Model: What Prompt Injection
 Cannot Do". The doctor checks the first at install time. This runs the same
 owner-trust checks every day on the live install, plus the threat-model
@@ -692,7 +692,7 @@ MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TREE,
                      home: Path = GATE_HOME, env_file: Path = GATE_ENV, info=None,
                      log: Path | None = None, now: float | None = None) -> list[dict]:
-    """The Graph gate (docs/SECURITY.md, The Graph gate), on an install that
+    """The Graph gate (docs/security-model.md, The Graph gate), on an install that
     has it: the Microsoft sign-in is out of the owner's reach, the gate's
     tree is root's alone and holds the committed list, the gate enforces,
     and it answers. An install without the gate gets no line."""
@@ -1873,7 +1873,7 @@ def check_tailscaled_api(ctx: Ctx, system: str | None = None, probe=None,
     (tailnet_source.resident_blocked, read as the owner); the path unit
     that backs it up is enabled; and a connect made as the resident fails. The web
     chat trusts the Tailscale login over loopback TCP on more releases once
-    this holds (docs/SECURITY.md, Web chat). `probe` and `blocked` stand in
+    this holds (docs/security-model.md, Web chat). `probe` and `blocked` stand in
     for the resident's connect and the ACL reading in tests."""
     name = "tailscaled: the resident cannot use tailscaled's local API"
     if (system or platform.system()) != "Linux":

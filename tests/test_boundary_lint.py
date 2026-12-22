@@ -1,4 +1,4 @@
-"""The owner trust rules (docs/SECURITY.md) hold in the code, and the check
+"""The owner trust rules (docs/security-model.md) hold in the code, and the check
 that says so keeps its teeth.
 
 scripts/boundary_lint.py reports every place that bypasses the rules. The

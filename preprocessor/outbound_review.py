@@ -36,7 +36,7 @@ JSON, each log is read from its start (the last FRESH_MAX_BYTES at most)
 and the post says why; a bad file is set aside, never silently replaced.
 The bytes before a cursor are hashed, so a rewrite of reviewed records is
 named; records ea-bot rewrites or drops after the cursor, before the
-review reads them, look like records it never wrote (docs/SECURITY.md).
+review reads them, look like records it never wrote (docs/security-model.md).
 
 What it flags:
   * blocked: the address policy refused the fetch (SSRF guard fired).

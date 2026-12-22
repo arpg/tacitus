@@ -107,7 +107,7 @@ UPGRADE = ("upgrade Tailscale to 1.98 or newer (on Debian or Ubuntu: sudo apt-ge
 TUN_FIX = ("run tailscaled with its TUN device (without --tun=userspace-networking), then "
            "restart the bot")
 # The root step that takes tailscaled's local API away from the
-# assistant's account (docs/SECURITY.md, Web chat).
+# assistant's account (docs/security-model.md, Web chat).
 LOCAL_API_STEP = "sudo bash deploy/enable-resident-netpolicy.sh"
 NO_CLI = "no Tailscale command at a fixed place on this computer"
 TCP_WEAK = ("header sign-in runs over loopback TCP, the weaker mode: it rests on tailscaled "

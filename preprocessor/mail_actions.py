@@ -619,7 +619,7 @@ def _pick_images(rows: list[dict], args) -> tuple[list[dict], dict]:
 
 
 # ── read-attachment: a document read as text, as the resident ────────
-# No parser runs where the token is (docs/SECURITY.md; the Drive reader
+# No parser runs where the token is (docs/security-model.md; the Drive reader
 # and file_intake.py keep the same rule). The verb is not mediated
 # (LOCAL_VERBS): it runs in the caller's process and makes the provider's
 # own mediated reads, as letters_work.py does. Outlook: get-message lists

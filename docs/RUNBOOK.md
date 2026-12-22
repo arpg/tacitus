@@ -109,7 +109,7 @@ completed.
 > crons, agents, plugins, sentinel, the mediator) are in
 > `~/.ea-private/logs` (owner-private, ea-bot cannot reach). Logs an
 > ea-bot process writes stay in `~/.ea/logs` (`fetch-url.log`,
-> `missed-closures.log`). See docs/SECURITY.md, "Owner services off the
+> `missed-closures.log`). See docs/security-model.md, "Owner services off the
 > ea-bot tree"; docs/SETUP.md, "Logs", has each log's bound.
 
 ```bash
@@ -210,7 +210,7 @@ shared-conversation context until the pane returns.
 **Root cause history:** 2026-06-10 — a tool permission prompt
 (`Bash(date)`, not allowlisted) froze the lane 7 minutes with nobody
 at the keyboard → pane now runs `--dangerously-skip-permissions` (see
-SECURITY.md "Resident Pane"); same day, a paste landed after its
+security-model.md "Resident Pane"); same day, a paste landed after its
 Enter keystroke, stranding the message unsubmitted in the input box →
 send() now verifies the input box emptied and re-submits.
 

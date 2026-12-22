@@ -30,7 +30,7 @@ Registry: ~/.ea/state/slack-sessions.json
                "meta": {"use_mcp": bool, "model": str, "adopted_from": str}}}
 
 The registry is in the resident's space and the bot, an owner process,
-writes it through the resident (docs/SECURITY.md, "Owner trust rules").
+writes it through the resident (docs/security-model.md, "Owner trust rules").
 It is read with the resident's access (resident_io), so a symlink or a
 hard link at its name is refused, never followed. Every write is a
 read-modify-write inside resident_io's exclusive lock (_mutate), so the

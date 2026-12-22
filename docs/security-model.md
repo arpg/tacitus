@@ -2604,7 +2604,7 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/graph_client.py` | Library-level token validation (defense layer 2) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: forward SAFE verbs, refuse GATED (Layer 5) |
 | `preprocessor/mail_mediator.py` | owner-side service: holds tokens, re-validates, executes SAFE verbs |
-| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
+| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/security-model.md, Layer 6) |
 | `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
 | `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
 | `preprocessor/graph_gate_signin.py` | The gate's own sign-in from the chat, off unless root turns it on: the link (PKCE, loopback redirect, Microsoft's login host, the gate's account), the claim of a pasted address, the code trade and the account check, inside the gate (Layer 6, "A sign-in from the chat") |

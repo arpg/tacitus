@@ -1134,7 +1134,7 @@ def check_auth(ea_dir: Path, env: dict | None = None):
     except Exception:
         gated = False
     if gated:
-        # The Graph gate holds the Microsoft sign-in (docs/SECURITY.md, The
+        # The Graph gate holds the Microsoft sign-in (docs/security-model.md, The
         # Graph gate): no token file is the owner's to check.
         got = _graph_gate.info(fresh=True)
         fix = "sudo bash deploy/enable-graph-gate.sh --status"
@@ -1583,7 +1583,7 @@ def web_tcp_grace_until(store: Path | None) -> float | None:
 
 def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None,
                              store: Path | None = None) -> None:
-    """The `web chat: Tailscale sign-in` row (docs/SECURITY.md, Web chat):
+    """The `web chat: Tailscale sign-in` row (docs/security-model.md, Web chat):
     PASS when tailscale serve reaches the chat on its Unix socket; WARN
     while header sign-in runs over loopback TCP, the weaker mode, or is off
     for this daemon (with the serve command and the root step as the fixes);
@@ -2222,7 +2222,7 @@ def check_hardening():
     the ea-bot user's tree (deploy/harden-permissions.sh). ea-bot can rewrite
     its own tree, so a service that trusts a path there is an escalation route.
     A WARN, not a FAIL: the EA runs without it, but a real install should have
-    it (see docs/SECURITY.md, "Owner services off the ea-bot tree")."""
+    it (see docs/security-model.md, "Owner services off the ea-bot tree")."""
     if sys.platform == "darwin":
         check_launchd_hardening()
         check_launchd_netpolicy()
@@ -2456,7 +2456,7 @@ def check_privacy_rules():
 
 def check_pdf_reader():
     """The level the owner's processes read a sender's PDF at
-    (preprocessor/pdf_child.py, docs/SECURITY.md "Mail attachments"):
+    (preprocessor/pdf_child.py, docs/security-model.md "Mail attachments"):
     PASS in the sandbox; WARN in the separated fallback, with what holds
     there, and WARN when no PDF is read. An error in the choice reads as
     not read, as it does for the reads."""
@@ -2476,10 +2476,10 @@ def check_pdf_reader():
     elif c["level"] == pdf_child.SEPARATED:
         warn(name, line + ". A parser exploit there could read what that account can read",
              "a Linux kernel with Landlock (5.13 or later, landlock in the lsm list) and seccomp, or "
-             "sandbox-exec on macOS (docs/SECURITY.md, Mail attachments)")
+             "sandbox-exec on macOS (docs/security-model.md, Mail attachments)")
     else:
         warn(name, line, "install poppler-utils (pdftotext), or run on a Linux kernel with Landlock "
-                         "and seccomp (docs/SECURITY.md, Mail attachments)")
+                         "and seccomp (docs/security-model.md, Mail attachments)")
 
 
 def check_chat_reads():

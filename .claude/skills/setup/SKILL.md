@@ -15,7 +15,7 @@ question. Never guess a value the user has not given you.
 ## Read first: the invariants
 
 You are a code-editing agent with write access to this repository. These
-invariants come from `docs/SECURITY.md` and are not negotiable. If a
+invariants come from `docs/security-model.md` and are not negotiable. If a
 step fails, debug the cause; never "simplify around" it by weakening a
 security check.
 

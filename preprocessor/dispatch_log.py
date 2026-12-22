@@ -7,7 +7,7 @@ Not a feedback loop, only structured measurement for precision analysis.
 
 The database sits in the resident's state directory and the bot, an owner
 process, writes it, so every open goes through ledger.guarded_connect
-(docs/SECURITY.md, "Owner trust rules").
+(docs/security-model.md, "Owner trust rules").
 
 Usage:
     python3 dispatch_log.py stats [--handler <name>] [--days <n>]

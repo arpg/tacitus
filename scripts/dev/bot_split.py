@@ -121,7 +121,7 @@ ea-bot, the lane's environment), the streamed run with its tool log,
 retries and work record, the result, and stopping a thread's runs; and
 the mediator's checks the command line and the staged ids use. The
 isolation check itself stays in ea-chat-bot.py, which binds the user,
-home and binary it settles at its start (docs/SECURITY.md, Layer 1).""",
+home and binary it settles at its start (docs/security-model.md, Layer 1).""",
          # The streamed run goes last, so its block ends where the file ends,
          # as it ended at the logging section in the bot.
          spans=[("_NOT_LOGGED_IN", "_login_lost_message"), ("_plain_mail_id", "_mediation_enabled"),
@@ -292,7 +292,7 @@ user's calendars and the invitees'.""",
          spans=[("_ONLINE_PLACEHOLDERS", "_refuse_event_card")],),
 
     dict(module="send", title="Send execution: the Send, Schedule and Create presses",
-         doc="""Send execution (docs/SECURITY.md): a press on Send reads the draft again
+         doc="""Send execution (docs/security-model.md): a press on Send reads the draft again
 and sends only what its card showed (the fingerprint), through the
 preflight, a one-time token and the send verb, and a draft that changed
 gets a new card instead; a press on Schedule signs its queue entry the same
@@ -328,7 +328,7 @@ card, a room, a publish, a browser step, a sign-in).""",
                      end_at="# === end staged-action claim protocol")],),
 
     dict(module="event_presses", title="The Create, Reschedule and Delete presses",
-         doc="""The Create, Reschedule and Delete presses (docs/SECURITY.md): each reads
+         doc="""The Create, Reschedule and Delete presses (docs/security-model.md): each reads
 its payload from the owner-side store, refuses a stale card, checks at
 the press that the event still reads as its card showed, mints a one-time
 token and runs the calendar verb; Cancel drops the payload.""",

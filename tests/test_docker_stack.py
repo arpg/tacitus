@@ -448,7 +448,7 @@ def test_owner_roles_run_from_the_owner_copy():
     """The bot, the mediator and the scheduler run as the owner, who holds
     the tokens, so their command lines name /opt/ea-system (parent root)
     and never the tree in ea-bot's home, whose parent ea-bot owns and could
-    rename aside to plant code (docs/SECURITY.md, owner services off the
+    rename aside to plant code (docs/security-model.md, owner services off the
     ea-bot tree). The overlay install, which legitimately names the
     ea-bot tree, lives in its own function, not in a role's command."""
     text = (DOCKER / "entrypoint.sh").read_text()

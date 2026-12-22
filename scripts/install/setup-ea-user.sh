@@ -16,7 +16,7 @@
 # If this script fails, diagnose the specific step — do NOT "work
 # around" the failure by removing the ea-bot user requirement from
 # ea-chat-bot.py or run-agent.sh. Isolation is Layer 1 of the
-# security model (docs/SECURITY.md); the whole EA system's threat
+# security model (docs/security-model.md); the whole EA system's threat
 # model is built on it. See the /setup skill's "Read first: the
 # invariants" for the non-negotiable invariants.
 
@@ -31,7 +31,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
 ERROR: scripts/install/setup-ea-user.sh is Linux-only.
 
 On macOS, isolation is still MANDATORY (Layer 1 of the security model —
-see docs/SECURITY.md), but the user-creation commands are different.
+see docs/security-model.md), but the user-creation commands are different.
 
 Use the macOS-specific script:
     sudo bash scripts/install/setup-ea-user-macos.sh
@@ -368,7 +368,7 @@ visudo -cf "$SUDOERS_FILE" && echo "Sudoers syntax OK." || { echo "ERROR: sudoer
 # ── Step 7b: Enable mail mediation ────────────────────────────────
 # Run the privileged-side mediator service and move the Graph/Google
 # tokens out of ea-bot's reach, so the resident can read/draft but can
-# neither send mail nor read the raw tokens (see docs/SECURITY.md §
+# neither send mail nor read the raw tokens (see docs/security-model.md §
 # "Token custody"). Idempotent; if tokens aren't authed yet it just arms
 # mediation and prints how to finish. Non-fatal so setup completes either way.
 echo ""

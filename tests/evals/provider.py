@@ -35,7 +35,7 @@ sys.path.insert(0, str(PREPROCESS_DIR))
 import cli_limit  # noqa: E402
 
 # A full-mode run is a tool-using model running as the owner, so nothing
-# it reads may come from the resident's space (docs/SECURITY.md, "Owner
+# it reads may come from the resident's space (docs/security-model.md, "Owner
 # trust rules"). Its config comes from the eval's own made-up config, then
 # the repository's templates, never from the live ~/.ea/config, which the
 # resident writes.
