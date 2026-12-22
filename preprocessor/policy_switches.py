@@ -36,8 +36,22 @@ closure_hill_climb_enabled, admissions_filter_enabled, profile_features'
 drafting) apply the owner's copy when they read the install's own file in
 an owner process.
 
+The pause. `ea_enabled` in ea-config.json pauses every model run, and the
+resident can write it, so the resident can also lift a pause set there.
+`pause` writes the owner's own pause into policy.json (`"paused": true`):
+an owner process (the bot, the scheduled runs) then reads the assistant as
+paused whatever ea-config.json says (ea_config.is_ea_enabled), and only
+`resume`, run as the owner, lifts it. An install that never ran `pause`
+has no owner pause and reads as before. A policy.json that cannot be used
+is no pause (the switches above read as off, and the line on stderr says
+so).
+
+Turning a switch off, or on, writes both copies, so what the assistant's
+own notes say (the install overlay reads its copy) is what applies.
+
     policy_switches.py show [--json]
     policy_switches.py set <switch> on|off
+    policy_switches.py pause | resume
 """
 from __future__ import annotations
 
@@ -55,6 +69,9 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 POLICY_FILE = "policy.json"
 VERSION = 1
 SWITCHES = ("drafting", "guestless_events", "closure_hill_climb", "admissions_filter")
+# The owner's pause in policy.json, and the resident's switch it stands over.
+PAUSE_KEY = "paused"
+PAUSE_RESIDENT_KEY = "ea_enabled"
 # What each switch does, in plain words (show).
 SAYS = {
     "drafting": "Tacitus writes reply drafts",
@@ -213,6 +230,13 @@ def allows(name: str) -> bool:
 def _open_resident(name: str) -> bool:
     """Turn the resident's copy of `name` on (resident_io: as the resident
     when the owner runs this). False when the write failed."""
+    return _set_resident(name, True)
+
+
+def _set_resident(name: str, on: bool) -> bool:
+    """Write the resident's copy of `name` (a switch, or `ea_enabled`) as
+    on or off (resident_io: as the resident when the owner runs this).
+    False when the write failed."""
     try:
         import resident_io as _rio
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
@@ -227,14 +251,14 @@ def _open_resident(name: str) -> bool:
         if not isinstance(doc, dict):
             raise ValueError(f"{target} is not a JSON object; fix it by hand")
         before = json.dumps(doc, sort_keys=True)
-        if name == "drafting":
-            doc["drafting"] = True
+        if name in ("drafting", PAUSE_RESIDENT_KEY):
+            doc[name] = bool(on)
         else:
             block, key = {"guestless_events": ("guestless_events", "enabled"),
                           "closure_hill_climb": ("closure", "hill_climb"),
                           "admissions_filter": ("admissions_filter", "enabled")}[name]
             cur = doc.get(block) if isinstance(doc.get(block), dict) else {}
-            doc[block] = {**cur, key: True}
+            doc[block] = {**cur, key: bool(on)}
         if json.dumps(doc, sort_keys=True) == before:
             return None
         return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
@@ -246,9 +270,10 @@ def _open_resident(name: str) -> bool:
 
 
 def set_switch(name: str, on: bool) -> dict:
-    """The owner turns a switch on or off. Off writes the owner's copy;
-    on writes it and turns the resident's copy on too, so the switch opens.
-    Owner processes only: raises Refused in any other."""
+    """The owner turns a switch on or off: the owner's copy, then the
+    resident's copy the same way, so on opens the switch and off is what
+    the assistant's own notes say too (the install overlay reads the
+    resident's copy). Owner processes only: raises Refused in any other."""
     if name not in SWITCHES:
         raise ValueError(f"{name} is not a policy switch ({', '.join(SWITCHES)})")
     if not _owner():
@@ -260,6 +285,57 @@ def set_switch(name: str, on: bool) -> dict:
     out = {"switch": name, "owner": bool(on)}
     if on:
         out["resident_opened"] = _open_resident(name)
+    else:
+        out["resident_closed"] = _set_resident(name, False)
+    return out
+
+
+# ── the owner's pause ─────────────────────────────────────────────────
+
+def owner_paused() -> bool:
+    """Whether the owner paused the assistant in his own copy. False in
+    any process that is not the owner's (the resident's copy alone decides
+    there), when no pause was ever set, and when the copy cannot be used."""
+    if not _owner():
+        return False
+    try:
+        return _read().get(PAUSE_KEY) is True
+    except Refused as e:
+        _warn(f"{e}; every policy switch reads as off until it is fixed "
+              f"(policy_switches.py show)")
+        return False
+
+
+def _with_pause(old: str, on: bool) -> str | None:
+    """policy.json's new text with the pause set or lifted (its switches
+    filled first, as any write does). None when nothing changes."""
+    text = _filled(old) or old
+    doc = _parse(text)
+    if (doc.get(PAUSE_KEY) is True) == bool(on) and text == old:
+        return None
+    if on:
+        doc[PAUSE_KEY] = True
+        doc["paused_at"] = _now()
+    else:
+        doc.pop(PAUSE_KEY, None)
+        doc.pop("paused_at", None)
+    return _render(doc)
+
+
+def set_paused(on: bool) -> dict:
+    """The owner pauses or resumes the assistant. A pause is written to
+    the owner's copy only; a resume lifts it there and turns `ea_enabled`
+    on in ea-config.json too, so one command resumes whichever way the
+    pause was set. Owner processes only: raises Refused in any other."""
+    if not _owner():
+        raise Refused("only the part of Tacitus that runs as you may change this")
+    try:
+        _owner_trust.update_owner_file(path(), lambda old: _with_pause(old, on))
+    except (_owner_trust.OwnerTrustError, OSError) as e:
+        raise Refused(f"{path()} could not be written: {e}") from None
+    out = {"paused": bool(on)}
+    if not on:
+        out["resident_opened"] = _set_resident(PAUSE_RESIDENT_KEY, True)
     return out
 
 
@@ -297,8 +373,14 @@ def report() -> dict:
         mine = owner.get(s) if owner is not None else None
         rows[s] = {"owner": mine, "resident": res[s],
                    "applied": bool(res[s] and (mine if owner is not None else not why))}
+    try:
+        resident_on = bool(_ea_config().is_ea_enabled(_ea_config().CONFIG_FILE))
+    except Exception:
+        resident_on = True
     return {"owner_process": _owner(), "refused": why, "switches": rows,
-            "file": str(path()) if _owner() else ""}
+            "file": str(path()) if _owner() else "",
+            "paused": {"owner": owner_paused() if _owner() else None,
+                       "resident": not resident_on}}
 
 
 def render(rep: dict) -> str:
@@ -314,6 +396,14 @@ def render(rep: dict) -> str:
         lines.append(f"{s}: {on(r['applied']) if rep['owner_process'] else on(r['resident'])} "
                      f"({mine}assistant's {on(r['resident'])} in {WHERE[s]}). "
                      f"On means {SAYS[s]}.")
+    p = rep.get("paused") or {}
+    if p.get("owner"):
+        lines.append("Paused by you (policy_switches.py pause). Only `policy_switches.py resume`, "
+                     "run as yourself, lifts it.")
+    elif p.get("resident"):
+        lines.append("Paused in the assistant's copy (`ea_enabled: false` in ea-config.json), "
+                     "which the assistant's own account can also lift. `policy_switches.py pause` "
+                     "sets a pause only you can lift; `policy_switches.py resume` lifts both.")
     return "\n".join(lines)
 
 
@@ -326,10 +416,25 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("set", help="turn a switch on or off (as yourself)", allow_abbrev=False)
     t.add_argument("switch", choices=SWITCHES)
     t.add_argument("value", choices=("on", "off"))
+    sub.add_parser("pause", allow_abbrev=False,
+                   help="pause every model run until you resume (as yourself)")
+    sub.add_parser("resume", allow_abbrev=False,
+                   help="lift the pause, yours and the one in ea-config.json (as yourself)")
     a = ap.parse_args(argv)
     if a.cmd == "show":
         rep = report()
         print(json.dumps(rep, indent=1, sort_keys=True) if a.json else render(rep))
+        return 0
+    if a.cmd in ("pause", "resume"):
+        try:
+            out = set_paused(a.cmd == "pause")
+        except Refused as e:
+            print(f"Nothing changed: {e}.")
+            return 1
+        print(json.dumps(out, sort_keys=True))
+        if out.get("resident_opened") is False:
+            print("Your pause is lifted, but `ea_enabled` in ea-config.json could not be "
+                  "changed; set it to true there too.", file=sys.stderr)
         return 0
     try:
         out = set_switch(a.switch, a.value == "on")
@@ -340,6 +445,10 @@ def main(argv: list[str] | None = None) -> int:
     if out.get("resident_opened") is False:
         print(f"Your copy is on, but the assistant's copy in {WHERE[a.switch]} could not be "
               f"changed; turn it on there too.", file=sys.stderr)
+    if out.get("resident_closed") is False:
+        print(f"Your copy is off, which is what applies. The assistant's copy in "
+              f"{WHERE[a.switch]} could not be changed, so its own notes may still say on.",
+              file=sys.stderr)
     return 0
 
 

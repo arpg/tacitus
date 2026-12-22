@@ -122,6 +122,22 @@ if [[ "$EA_ENABLED" == "False" ]]; then
     exit 0
 fi
 
+# The owner's own pause (policy_switches.py pause). ea-config.json is the
+# resident's to write, so a pause set there is one the resident can lift;
+# this one sits in the owner's private copy and only `resume` lifts it.
+OWNER_PAUSED=$(EA_DIR="$EA_DIR" "$PYTHON3" -c "
+import sys
+sys.path.insert(0, sys.argv[1])
+import policy_switches
+print(policy_switches.owner_paused())
+" "$SCRIPT_DIR/preprocessor" 2>/dev/null || echo "unknown")
+if [[ "$OWNER_PAUSED" == "True" ]]; then
+    echo "[$(date +%H:%M:%S)] EA paused by the owner (policy_switches.py resume lifts it). Skipping."
+    exit 0
+elif [[ "$OWNER_PAUSED" != "False" ]]; then
+    echo "[$(date +%H:%M:%S)] WARNING: the owner's pause could not be read (policy_switches.py show); running as not paused."
+fi
+
 AGENT="${1:?Usage: run-agent.sh <agent-name> [--model sonnet|opus]}"
 shift
 
@@ -309,6 +325,15 @@ esac
 # nothing when the install has a file or is not academic, and a failure
 # never stops the run.
 EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/role_vocabulary.py" adopt --quiet \
+    >>"$LOG_FILE" 2>&1 || true
+
+# The owner's own copy of his addresses and his institution's domains
+# (preprocessor/owner_identity.py): made once from user-profile.json, in
+# the owner-private directory. From then on an owner process counts an
+# address as his, or a domain as internal, only when that copy names it
+# too, so a value written into the resident's file changes nothing. It
+# writes nothing when the copy exists, and a failure never stops the run.
+EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/owner_identity.py" adopt --quiet \
     >>"$LOG_FILE" 2>&1 || true
 
 # -------------------------------------------------------------------

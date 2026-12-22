@@ -175,6 +175,20 @@ if [[ "$EA_ENABLED" == "False" ]]; then
     echo "[$(date +%H:%M:%S)] EA paused (ea_enabled=false in ea-config.json). Skipping plugin."
     exit 0
 fi
+# The owner's own pause (policy_switches.py pause), which the resident's
+# file cannot lift: the same second gate as run-agent.sh.
+OWNER_PAUSED=$(EA_DIR="$EA_DIR" "$PYTHON3" -c "
+import sys
+sys.path.insert(0, sys.argv[1])
+import policy_switches
+print(policy_switches.owner_paused())
+" "$SCRIPT_DIR/preprocessor" 2>/dev/null || echo "unknown")
+if [[ "$OWNER_PAUSED" == "True" ]]; then
+    echo "[$(date +%H:%M:%S)] EA paused by the owner (policy_switches.py resume lifts it). Skipping plugin."
+    exit 0
+elif [[ "$OWNER_PAUSED" != "False" ]]; then
+    echo "[$(date +%H:%M:%S)] WARNING: the owner's pause could not be read (policy_switches.py show); running as not paused."
+fi
 
 PLUGIN_NAME="${1:?Usage: run-plugin.sh <plugin-name> [-- collect.py args...]}"
 shift || true

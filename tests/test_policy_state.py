@@ -378,15 +378,24 @@ def test_the_owner_turns_a_switch_on_and_off(tree, monkeypatch, capsys):
     assert ps.set_switch("closure_hill_climb", True) == {
         "owner": True, "resident_opened": True, "switch": "closure_hill_climb"}
     assert ea_config.closure_hill_climb_enabled()
-    assert ps.set_switch("guestless_events", False) == {"owner": False,
+    # Off writes both copies: the assistant's own notes (the install
+    # overlay reads its copy) then say what applies.
+    assert ps.set_switch("guestless_events", False) == {"owner": False, "resident_closed": True,
                                                         "switch": "guestless_events"}
     assert not ea_config.guestless_events_enabled()
+    assert json.loads((tree["ea"] / "config" / "ea-config.json").read_text())[
+        "guestless_events"] == {"enabled": False}
     rep = ps.report()
-    assert rep["switches"]["guestless_events"] == {"owner": False, "resident": True,
+    assert rep["switches"]["guestless_events"] == {"owner": False, "resident": False,
                                                    "applied": False}
     assert ps.main(["show"]) == 0
-    assert "guestless_events: off (yours off, assistant's on in ea-config.json)" in \
+    assert "guestless_events: off (yours off, assistant's off in ea-config.json)" in \
         capsys.readouterr().out
+    # the resident turning its copy back on opens nothing
+    _config(tree, guestless_events={"enabled": True}, closure={"hill_climb": True})
+    assert not ea_config.guestless_events_enabled()
+    assert ps.report()["switches"]["guestless_events"] == {"owner": False, "resident": True,
+                                                           "applied": False}
     # a resident file that does not parse is left as it is, and the owner is told
     (tree["ea"] / "config" / "ea-config.json").write_text("{broken")
     assert ps.set_switch("admissions_filter", True) == {
@@ -416,3 +425,57 @@ def test_setup_records_an_answer_that_turns_a_switch_on(tree, monkeypatch):
     user_init.write_profile({**values, "drafting": False}, {})
     assert json.loads(ps.path().read_text())["switches"]["drafting"] is True
     assert ea_config.profile_features()["drafting"] is False
+
+
+# ── 3. the owner's pause ──────────────────────────────────────────────
+
+def test_the_owners_pause_is_one_the_resident_cannot_lift(tree, monkeypatch, capsys):
+    """`ea_enabled` is in the resident's file, so the resident could lift a
+    pause set there. The owner's own pause sits in his copy: an owner
+    process reads the assistant as paused whatever ea-config.json says,
+    and only his `resume` lifts it."""
+    _config(tree, ea_enabled=True)
+    assert ps.main(["pause"]) == 1 and "Nothing changed" in capsys.readouterr().out
+    assert ea_config.is_ea_enabled() and not ps.owner_paused()
+    _as_owner(monkeypatch, ps)
+    # an install that never paused reads as before, and nothing is written
+    assert ea_config.is_ea_enabled() and not ps.path().exists()
+    assert ps.main(["pause"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"paused": True}
+    assert ps.owner_paused() and not ea_config.is_ea_enabled()
+    # the resident's file says enabled, and writing it again changes nothing
+    assert json.loads((tree["ea"] / "config" / "ea-config.json").read_text())["ea_enabled"] is True
+    _config(tree, ea_enabled=True)
+    assert not ea_config.is_ea_enabled()
+    assert ps.main(["show"]) == 0 and "Paused by you" in capsys.readouterr().out
+    # a resident process reads its own file, as before
+    _as_resident(monkeypatch)
+    assert ea_config.is_ea_enabled()
+    # a named file is read as written
+    _as_owner(monkeypatch, ps)
+    assert ea_config.is_ea_enabled(tree["ea"] / "config" / "ea-config.json")
+    # the pause leaves the switches as they were
+    assert set(json.loads(ps.path().read_text())["switches"]) == set(ps.SWITCHES)
+    # resume lifts his pause and the one in ea-config.json
+    _config(tree, ea_enabled=False)
+    assert ps.main(["resume"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"paused": False, "resident_opened": True}
+    assert not ps.owner_paused() and ea_config.is_ea_enabled()
+    assert "paused" not in json.loads(ps.path().read_text())
+
+
+def test_a_pause_in_the_residents_file_still_pauses(tree, monkeypatch, capsys):
+    _config(tree, ea_enabled=False)
+    assert not ea_config.is_ea_enabled()
+    _as_owner(monkeypatch, ps)
+    assert not ea_config.is_ea_enabled() and not ps.owner_paused()
+    assert ps.main(["show"]) == 0
+    assert "Paused in the assistant's copy" in capsys.readouterr().out
+
+
+def test_the_launchers_ask_for_the_owners_pause():
+    """run-agent.sh and run-plugin.sh skip a run the owner paused."""
+    for name in ("run-agent.sh", "run-plugin.sh"):
+        src = (ROOT / name).read_text()
+        assert "policy_switches.owner_paused()" in src, name
+        assert 'if [[ "$OWNER_PAUSED" == "True" ]]; then' in src, name

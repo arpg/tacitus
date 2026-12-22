@@ -1871,6 +1871,27 @@ rules, and where each is enforced:
   holds it) from `~/.ea-private/calendars.json` only, and write no
   calendar without it. scheduling-preferences.json keeps a copy for the
   lanes' wording.
+- **Whose mail is the owner's comes from the owner.** user-profile.json
+  names the owner's addresses and the institution's mail domains, and the
+  resident can write it. An owner process counts an address as his, or a
+  domain as internal or related, only when `~/.ea-private/identity.json`
+  names it too (`preprocessor/owner_identity.py`): the resident's file
+  can take a value away, never add one. Each scheduled run makes that
+  copy once from the profile (`adopt`); setup accepts the answers it
+  writes; `owner_identity.py accept` takes a later one, and the doctor
+  says when a value waits. A copy that fails the checks counts nothing.
+- **The owner's pause is the owner's.** `ea_enabled` in ea-config.json
+  pauses every model run, and the resident can lift a pause set there.
+  `policy_switches.py pause` writes a pause into
+  `~/.ea-private/policy.json`, which the bot and the scheduled runs read
+  whatever the resident's file says; `policy_switches.py resume` lifts
+  both.
+- **A close on the owner's word is checked against his words.** A quote
+  under three words counts only in his newest message or with a word of
+  the item (`closure.claim_heard`). A row a lane moved to another thread
+  does not fold at once into a row of that thread. A scheduled send
+  closes the rows the owner's record of the draft names and proposes a
+  row only the staged file names.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the

@@ -68,6 +68,43 @@ def owner(tmp_path, monkeypatch):
     return types.SimpleNamespace(tree=tree, priv=priv, auth=tree / "auth", tmp=tmp_path)
 
 
+# ── a test file run by hand ───────────────────────────────────────────
+
+def test_a_test_file_run_by_hand_with_no_tree_named_is_never_an_owner_process(tmp_path, monkeypatch):
+    """`python3 tests/test_x.py` as the owner, with neither EA_DIR nor
+    EA_PRIVATE_DIR set, was an owner process against the live tree: it
+    could read and write the owner's policy files. Its private dir is now
+    a path that cannot exist, so it is not an owner process and reaches
+    none of them. A tree named in the environment, and any other program,
+    read as before."""
+    main = types.ModuleType("__main__")
+    main.__file__ = str(ROOT / "tests" / "test_made_up_example.py")
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    home = tmp_path / "home"
+    (home / ".ea-private").mkdir(parents=True, mode=0o700)
+    monkeypatch.setattr(ot, "owner_home", lambda: home)
+    monkeypatch.setattr(ot, "hosts_ea_tree", lambda: False)
+    monkeypatch.setattr(ot, "install_ea_dir", lambda: home / ".ea")
+    monkeypatch.setattr(ot, "ea_dir", lambda: home / ".ea")
+    monkeypatch.delenv("EA_DIR", raising=False)
+    monkeypatch.delenv("EA_PRIVATE_DIR", raising=False)
+    assert ot.hand_run_test()
+    assert ot.default_private_dir() == ot.NO_PRIVATE_DIR and str(ot.private_dir()) == ot.NO_PRIVATE_DIR
+    assert not os.path.lexists(ot.NO_PRIVATE_DIR) and not ot.is_owner_process()
+    with pytest.raises(OSError):
+        ot.write_owner_file(ot.private_dir() / "policy.json", b"{}")
+    # a tree the caller named is the caller's choice
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(home / ".ea-private"))
+    assert not ot.hand_run_test() and ot.is_owner_process()
+    monkeypatch.delenv("EA_PRIVATE_DIR")
+    # any program that is not one of this checkout's test files reads as before
+    for path in (ROOT / "preprocessor" / "ledger.py", ROOT / "tests" / "run_wall.py",
+                 tmp_path / "tests" / "test_elsewhere.py"):
+        main.__file__ = str(path)
+        assert not ot.hand_run_test(), path
+        assert ot.default_private_dir() == str(home / ".ea-private") and ot.is_owner_process()
+
+
 # ── the checks ────────────────────────────────────────────────────────
 
 def test_check_owner_file_refuses_symlink_type_and_writable_modes(tmp_path):

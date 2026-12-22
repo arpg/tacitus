@@ -1642,7 +1642,9 @@ default, true posts the bot's own checks and reports
 `diagnostics` count only in the owner-private `chat.json`, which the web
 chat's Settings and `chat_notify.py debug on|off` write); the operational toggles `ea_enabled`
 (the master pause: cron agents exit at once and the bot answers "EA is
-paused"; token refresh and ledger sync continue),
+paused"; token refresh and ledger sync continue; the assistant's own
+account can write this file, so for a pause only you can lift run
+`python3 preprocessor/policy_switches.py pause`, and `resume` to lift it),
 `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug
 mode in the chat; the bot needs a restart for this one); `quiet_hours` and `travel_mode`;
 `admissions_filter`; `mail_gate`; `priority_alerts.mode`, which new mail

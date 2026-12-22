@@ -28,7 +28,7 @@ auto-close from inbox" or similar, run `autonomy_tiers.py
 inbox-completion --enabled off --quote "<their words>"` (`on` turns it
 back on); it is applied after the turn on the user's own words.
 
-Items with status `snoozed` are also checked — if the user manually
+Items with status `snoozed` are also checked: if the user manually
 moves a snoozed email back and then archives it, the item closes.
 
 A new message in a closed row's thread opens the row again (a `renew`
