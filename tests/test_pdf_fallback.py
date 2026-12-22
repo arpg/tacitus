@@ -389,3 +389,24 @@ def test_on_macos_a_separated_read_that_grows_is_ended(tmp_path, monkeypatch):
     monkeypatch.setattr(pdf_child, "MEMORY_BYTES", 200 << 20)
     tool = stand_in(tmp_path, "grower", '#!/usr/bin/perl\n$x = "a" x 400000000; sleep 30;\n')
     assert F.read(CALL, 6, tool_path=tool)[:2] == ("", pdf_child.MEMORY_FAILED)
+
+
+def test_every_architecture_the_kernel_tables_name_has_its_numbers():
+    """Each entry refuses the same five calls under its own audit tag
+    (EM number | 64-bit | little endian) and the numbers its kernel table
+    gives: x86_64's own, the generic table for aarch64 and riscv64,
+    powerpc's own for ppc64le."""
+    order = ("socket", "io_uring_setup", "shmget", "msgget", "semget")
+    want = {
+        "x86_64": (62, (41, 425, 29, 68, 64)),
+        "aarch64": (183, (198, 425, 194, 186, 190)),
+        "riscv64": (243, (198, 425, 194, 186, 190)),
+        "ppc64le": (21, (326, 425, 395, 399, 393)),
+    }
+    assert set(pdf_child._ARCH) == set(want)
+    for machine, (tag, calls) in pdf_child._ARCH.items():
+        em, numbers = want[machine]
+        assert set(calls) == set(order)
+        assert tag == 0xC0000000 | em
+        assert tuple(calls[n] for n in order) == numbers
+    assert set(json.loads(F._spec("/usr/bin/pdftotext", 6))["seccomp"]) == set(want)

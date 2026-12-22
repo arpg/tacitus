@@ -711,7 +711,13 @@ def _landlock() -> str:
 _ARCH = {"x86_64": (0xC000003E, {"socket": 41, "io_uring_setup": 425, "shmget": 29,
                                  "msgget": 68, "semget": 64}),
          "aarch64": (0xC00000B7, {"socket": 198, "io_uring_setup": 425, "shmget": 194,
-                                  "msgget": 186, "semget": 190})}
+                                  "msgget": 186, "semget": 190}),
+         # riscv64 uses the generic table, so aarch64's numbers.
+         "riscv64": (0xC00000F3, {"socket": 198, "io_uring_setup": 425, "shmget": 194,
+                                  "msgget": 186, "semget": 190}),
+         # ppc64le: arch/powerpc/kernel/syscalls/syscall.tbl.
+         "ppc64le": (0xC0000015, {"socket": 326, "io_uring_setup": 425, "shmget": 395,
+                                  "msgget": 399, "semget": 393})}
 
 
 def _seccomp() -> str:

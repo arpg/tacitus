@@ -6,3 +6,5 @@
 - **On a Mac, the separated PDF reader has a memory bound.** When the
   sandbox is missing, the owner watches the reader's memory and ends it
   past 1 GB, also when it runs as the assistant account.
+- **A PDF is read in the sandbox on riscv64 and ppc64le Linux.** The
+  reader's filter knows both, so those hosts keep the Landlock limits.
