@@ -73,6 +73,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,6 +92,11 @@ MAX_HASHES = 256
 MAX_ROUNDS = 20
 PIP_TIMEOUT_S = 900
 IMPORT_TIMEOUT_S = 180
+# One deadline for a whole pinned install (every download round, the install
+# and the import check): well inside the timer unit's TimeoutStartSec
+# (45 min, with the idle wait and the health gate), so a slow index ends as
+# an InstallError and its backoff, never as a killed unit.
+TOTAL_BUDGET_S = 1200
 
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 # A normalized public version (PEP 440): no local part, no wildcard.
@@ -562,7 +568,25 @@ def _pip_said(r) -> str:
     return " ".join((errors or lines)[-2:])[:300] or f"exit {r.returncode}"
 
 
-def _run_pip(run, words, common, step: str):
+def deadline_in(seconds: float = TOTAL_BUDGET_S) -> float:
+    """A deadline `seconds` from now, on the monotonic clock."""
+    return time.monotonic() + seconds
+
+
+def _left(deadline, timeout: float, step: str) -> float:
+    """The time a step may take: its own `timeout`, or what is left to
+    `deadline` (None: no deadline) when that is less. InstallError(step)
+    when none is left."""
+    if deadline is None:
+        return timeout
+    left = deadline - time.monotonic()
+    if left <= 1:
+        raise InstallError(step, f"the pinned install ran past its time budget ({TOTAL_BUDGET_S} s)")
+    return min(timeout, left)
+
+
+def _run_pip(run, words, common, step: str, deadline=None):
+    common = dict(common, timeout=_left(deadline, common["timeout"], step))
     try:
         r = run(words, **common)
     except (OSError, subprocess.SubprocessError) as e:
@@ -693,16 +717,19 @@ def _tidy_modes(top: Path) -> None:
 def install(entries: list[Entry], needed: list[Entry], target: Path, work: Path, *,
             index: str = DEFAULT_INDEX, python: str | None = None, cache=None, run=None,
             timeout: float = PIP_TIMEOUT_S, version=None, env: dict | None = None,
-            owners: dict | None = None) -> list[dict]:
+            owners: dict | None = None, deadline: float | None = None) -> list[dict]:
     """Install `needed` (plan's answer) and the dependencies they need on
     this machine, from `entries` (the whole list), into `target` (which
     must not exist yet), as the module's docstring says, with `work` (an
     owner-private folder) for what pip reads and downloads and `cache`
     (another, or None) for pip's download cache. [{"name", "version",
     "sha256"}] of what went in; InstallError when any step fails, and the
-    caller removes the target."""
+    caller removes the target. `deadline` (monotonic; default
+    TOTAL_BUDGET_S from now) bounds every step together."""
     if not needed:
         return []
+    if deadline is None:
+        deadline = deadline_in()
     if not index_ok(index):
         raise InstallError("index", "the package index is neither https:// nor file:///", final=True)
     python = python or sys.executable
@@ -723,7 +750,7 @@ def install(entries: list[Entry], needed: list[Entry], target: Path, work: Path,
         (step / "wheels").mkdir(parents=True, mode=0o700)
         (step / "pinned.txt").write_text(requirement_text(todo))
         _run_pip(run, pip_download_words(python, index, step / "wheels", step / "pinned.txt", cache),
-                 common, "download")
+                 common, "download", deadline)
         files = check_wheels(todo, step / "wheels")
         for row in files:
             got[row[0].key] = row
@@ -759,7 +786,8 @@ def install(entries: list[Entry], needed: list[Entry], target: Path, work: Path,
     if target.exists() or target.is_symlink():
         raise InstallError("install", f"{target} is there already")
     rows = list(got.values())
-    _run_pip(run, pip_install_words(python, target, [f for _e, f, _h, _i in rows]), common, "install")
+    _run_pip(run, pip_install_words(python, target, [f for _e, f, _h, _i in rows]), common, "install",
+             deadline)
     if not target.is_dir() or target.is_symlink():
         raise InstallError("install", "pip install made no target folder")
     _tidy_modes(target)
@@ -883,7 +911,7 @@ sys.exit(1 if bad else 0)
 
 
 def import_check(tree: Path, hook: Path, work: Path, *, python: str | None = None, run=None,
-                 timeout: float = IMPORT_TIMEOUT_S) -> list[str]:
+                 timeout: float = IMPORT_TIMEOUT_S, deadline: float | None = None) -> list[str]:
     """Import, in a child of `python` (the services' interpreter: its own
     site-packages and the user's, PYTHON* variables ignored, no bytecode
     written) with `hook` taking `<tree>/.packages`, each installed name and
@@ -893,6 +921,7 @@ def import_check(tree: Path, hook: Path, work: Path, *, python: str | None = Non
     names = import_names(tree / TARGET)
     froms = release_imports(tree, names)
     run = run or subprocess.run
+    timeout = _left(deadline, timeout, "import")
     try:
         r = run([python or sys.executable, "-E", "-B", "-c", _IMPORT_CHILD, str(hook), str(tree),
                  json.dumps(names), json.dumps(froms)], cwd=str(work), env=child_env(), capture_output=True,

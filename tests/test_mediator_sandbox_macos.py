@@ -93,9 +93,10 @@ def test_what_services_outside_the_sandbox_trust_is_read_only_to_the_mediator():
     for name in ("bot.env", "secrets.env", "chat.json", "calendars.json", "profile.json", "policy.json",
                  "button-payloads.json", "draft-confirmations.json", "pending-confirmations.json"):
         assert f'(literal "{priv}/{name}")' in ro, name
-    for name in ("plugin", "webchat"):
-        assert f'(prefix "{priv}/{name}")' in ro, name
-    for name in ("release-signing", "update"):
+    assert f'(prefix "{priv}/webchat")' in ro
+    for name in ("plugins.lock.json", "plugins-policy.json", "plugin-integrity-alerts.json"):
+        assert f'(literal "{priv}/{name}")' in ro, name
+    for name in ("plugins-staging", "plugin-backups", "release-signing", "update"):
         assert f'(subpath "{priv}/{name}")' in ro, name
     linux = re.search(r'^PRIVATE_READONLY="([^"]*)"', LINUX_SH.read_text(), re.M).group(1).split()
     mac = re.search(r'^PRIVATE_READONLY="([^"]*)"', SANDBOX_SH.read_text(), re.M).group(1).split("\n")
@@ -413,3 +414,31 @@ def test_the_doctor_names_the_sandbox_or_says_it_is_missing(tmp_path):
                   and os.lstat(p).st_uid == 0 and not os.lstat(p).st_mode & 0o022), None)
     if roots:
         assert doctor._launchd_sandbox(base + ["--sandbox", roots] + tail) == roots
+
+
+def test_what_the_mediator_itself_writes_is_not_read_only_to_it():
+    """The mediator's consume-token verb rewrites the plugin card token
+    file, and an owner plugin's verbs run in it with the plugin's state
+    directory, inside the owner plugins' folder, as their one writable
+    place: neither may be a read-only name here or in the Linux unit, or
+    the card buttons and those verbs fail once the sandbox is on. The
+    plugins' code stays guarded by the lock, which is read-only."""
+    import plugin_cards
+    import plugin_manifest
+    import plugin_registry
+    import mail_mediation as mm
+    assert "consume-token" in mm.SAFE["plugin_cards"]
+    assert tuple(plugin_manifest.DEFAULT_STATE_DIRS) == ("state",)
+    prof = _profile()
+    ro = prof[prof.index("(deny file-write*\n"):prof.index("(deny file-read* file-write*")]
+    priv = f"{OWNER}/.ea-private"
+    for name in (plugin_cards.TOKEN_FILE, plugin_cards.TOKEN_FILE + ".lock", plugin_registry.OWNER_PLUGINS_DIRNAME,
+                 plugin_registry.OWNER_PLUGINS_DIRNAME + "/example/state/token-cache.json"):
+        assert not re.search(r'\((literal|subpath|prefix) "%s/%s"' % (re.escape(priv), re.escape(name)), ro), name
+        # a prefix entry covers it, whatever its stem
+        for m in re.finditer(r'\(prefix "([^"]+)"\)', ro):
+            assert not f"{priv}/{name}".startswith(m.group(1)), (name, m.group(1))
+    assert f'(literal "{priv}/{plugin_registry.LOCK_FILE}")' in ro
+    linux = re.search(r'^PRIVATE_READONLY="([^"]*)"', LINUX_SH.read_text(), re.M).group(1).split()
+    assert plugin_cards.TOKEN_FILE not in linux and plugin_registry.OWNER_PLUGINS_DIRNAME not in linux
+    assert plugin_registry.LOCK_FILE in linux

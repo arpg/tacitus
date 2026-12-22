@@ -293,10 +293,18 @@ def _ps_memory(pid: int) -> int | None:
 
 def group_memory(pgid: int) -> int | None:
     """The memory in bytes of the process group `pgid`: the sum over the
-    processes libproc reads, else the leader's resident size by ps; None
-    when neither reads it."""
-    seen = [m for m in (process_memory(p) for p in group_pids(pgid)) if m is not None]
-    return sum(seen) if seen else _ps_memory(pgid)
+    processes, each read by libproc, else by ps (another user's process);
+    None when none is read."""
+    seen = []
+    for pid in group_pids(pgid):
+        used = process_memory(pid)
+        if used is None:
+            # libproc reads no other user's process (the separated reader
+            # as the assistant account); ps reads it.
+            used = _ps_memory(pid)
+        if used is not None:
+            seen.append(used)
+    return sum(seen) if seen else None
 
 
 def memory_watch(bound: int | None = None, reader=None):
@@ -703,7 +711,13 @@ def _landlock() -> str:
 _ARCH = {"x86_64": (0xC000003E, {"socket": 41, "io_uring_setup": 425, "shmget": 29,
                                  "msgget": 68, "semget": 64}),
          "aarch64": (0xC00000B7, {"socket": 198, "io_uring_setup": 425, "shmget": 194,
-                                  "msgget": 186, "semget": 190})}
+                                  "msgget": 186, "semget": 190}),
+         # riscv64 uses the generic table, so aarch64's numbers.
+         "riscv64": (0xC00000F3, {"socket": 198, "io_uring_setup": 425, "shmget": 194,
+                                  "msgget": 186, "semget": 190}),
+         # ppc64le: arch/powerpc/kernel/syscalls/syscall.tbl.
+         "ppc64le": (0xC0000015, {"socket": 326, "io_uring_setup": 425, "shmget": 395,
+                                  "msgget": 399, "semget": 393})}
 
 
 def _seccomp() -> str:

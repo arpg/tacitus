@@ -206,7 +206,7 @@ def bot(tmp_path, monkeypatch):
     fe.start()
     log = _Log()
     _Thread.started = []
-    ns = {"json": json, "re": re, "time": time, "uuid": __import__("uuid"),
+    ns = {"_signin_addresses": __import__("signin_addresses"), "json": json, "re": re, "time": time, "uuid": __import__("uuid"),
           "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": _chat, "_brand": __import__("brand"),
           "CHANNEL_ID": fe.main_channel, "SCHED_CHANNEL_ID": fe.sched_channel,
           "OWNER_USER_ID": fe.owner_id, "BOT_USER_ID_CELL": [fe.bot_user_id],

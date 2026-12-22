@@ -75,10 +75,19 @@ def _socket_path() -> str:
 
 
 def on() -> bool:
-    """True when this process must ask the gate."""
+    """True when this process must ask the gate. Only a marker that is not
+    there reads as no gate; one this process cannot look at (a permission
+    error, a path that is not a folder) reads as a gate, so the process
+    asks it and is refused, never sent to Microsoft directly."""
     if os.environ.get("EA_GRAPH_GATE") == "server":
         return False
-    return os.path.exists(_marker())
+    try:
+        os.stat(_marker())
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def installed() -> bool:

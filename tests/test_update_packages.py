@@ -837,3 +837,108 @@ def test_on_macos_the_install_and_the_hook_take_this_interpreter(tmp_path):
     rp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rp)
     assert rp.packages_dir(str(tree)) == str(tree / pp.TARGET)
+
+
+# ── loose ends of the pinned install: one budget, no leftovers ───────
+
+def test_one_deadline_bounds_every_step_of_a_pinned_install(tmp_path, monkeypatch):
+    """Each pip step and the import check get the time left to one
+    deadline, never more than their own limit; past it the install ends
+    as an InstallError, not as a killed unit."""
+    assert pp.TOTAL_BUDGET_S + 600 + 60 < 45 * 60
+    good = make_wheel(tmp_path / "w", "made-up-client", "1.2.3")
+    index_dir = tmp_path / "idx"
+    make_index(index_dir, [good])
+    right = pp.parse(entry("made-up-client", "1.2.3", sha(good)))
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(pp.time, "monotonic", lambda: clock["now"])
+    given = []
+    fake = _fake_pip(index_dir)
+
+    def run(argv, **kw):
+        given.append((argv[4], kw["timeout"]))
+        clock["now"] += 400
+        return fake(argv, **kw)
+    work = tmp_path / "work"
+    work.mkdir()
+    pp.install(right, right, tmp_path / "t1", work, index="file:///unused/", run=run,
+               version=_have({}), owners={}, deadline=clock["now"] + 1200)
+    assert given == [("download", 900), ("install", 800)]
+    # a slow index: the download takes what is left, and it ends as a download error
+    clock["now"], given[:] = 1000.0, []
+
+    def slow(argv, **kw):
+        given.append((argv[4], kw["timeout"]))
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    work2 = tmp_path / "work2"
+    work2.mkdir()
+    with pytest.raises(pp.InstallError) as e:
+        pp.install(right, right, tmp_path / "t2", work2, index="file:///unused/", run=slow,
+                   version=_have({}), owners={}, deadline=clock["now"] + 500)
+    assert e.value.code == "download" and not e.value.final and given == [("download", 500)]
+    # no time left before a step: the step is not started
+    with pytest.raises(pp.InstallError, match="time budget") as e:
+        pp.import_check(tmp_path, REPO / "preprocessor" / "release_packages.py", tmp_path, deadline=clock["now"],
+                        run=lambda *a, **kw: pytest.fail("started past the deadline"))
+    assert e.value.code == "import"
+
+
+def test_the_default_deadline_is_the_total_budget(tmp_path, monkeypatch):
+    good = make_wheel(tmp_path / "w", "made-up-client", "1.2.3")
+    make_index(tmp_path / "idx", [good])
+    right = pp.parse(entry("made-up-client", "1.2.3", sha(good)))
+    monkeypatch.setattr(pp.time, "monotonic", lambda: 50.0)
+    given = []
+    fake = _fake_pip(tmp_path / "idx")
+
+    def run(argv, **kw):
+        given.append(kw["timeout"])
+        return fake(argv, **kw)
+    _install(right, right, tmp_path / "t", tmp_path / "work", run)
+    assert given == [900, 900]
+    assert pp.deadline_in() == 50.0 + pp.TOTAL_BUDGET_S
+
+
+def test_a_killed_installs_work_folder_and_a_stale_pip_cache_are_cleaned(tmp_path, monkeypatch):
+    import time as _time
+    now = _time.time()
+    d = tmp_path / "update"
+    old, fresh = d / ".pinned-old1", d / ".pinned-new1"
+    for p in (old, fresh):
+        (p / "round-1" / "wheels").mkdir(parents=True)
+        (p / "round-1" / "wheels" / "a.whl").write_text("x")
+    os.utime(old, (now - 7200, now - 7200))
+    cache = d / "pip-cache"
+    (cache / "http" / "a").mkdir(parents=True)
+    (cache / "wheels").mkdir()
+    stale, kept = cache / "http" / "a" / "stale", cache / "wheels" / "kept"
+    stale.write_text("s" * 10)
+    kept.write_text("k" * 10)
+    os.utime(stale, (now - 40 * 86400, now - 40 * 86400))
+    outside = tmp_path / "outside"
+    outside.write_text("keep me")
+    os.utime(outside, (now - 90 * 86400, now - 90 * 86400))
+    (cache / "link").symlink_to(outside)
+    gone = update.prune_pinned(d, now)
+    assert gone == [".pinned-old1"] and not old.exists() and fresh.exists()
+    assert not stale.exists() and kept.exists() and not (cache / "http" / "a").exists()
+    assert outside.read_text() == "keep me"
+    # a size cap holds the cache, the least recently used going first
+    (cache / "wheels" / "older").write_text("o" * 100)
+    os.utime(cache / "wheels" / "older", (now - 5 * 86400, now - 5 * 86400))
+    monkeypatch.setattr(update, "CACHE_MAX_BYTES", 50)
+    update.prune_pinned(d, now)
+    assert not (cache / "wheels" / "older").exists() and kept.exists()
+    # nothing there at all is fine
+    assert update.prune_pinned(tmp_path / "none", now) == []
+
+
+def test_an_apply_removes_a_killed_runs_work_folder(pkg):
+    import time as _time
+    paths = pkg["paths"]
+    paths.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    old = paths.dir / ".pinned-killed"
+    old.mkdir()
+    os.utime(old, (_time.time() - 7200,) * 2)
+    _apply(pkg)
+    assert not old.exists()

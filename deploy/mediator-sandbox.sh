@@ -20,7 +20,7 @@
 #     there as code, environment, settings or gate state (PRIVATE_READONLY,
 #     each a read-only mount, so it can be neither written, replaced nor
 #     removed): the services' env files, the chat settings, the plugin lock
-#     and the owner's plugins, the card and confirmation stores, the web
+#     and its policy, the confirmation and button stores, the web
 #     chat's store and keys. A name in the list that does not exist yet is
 #     skipped, and the mediator could create it;
 #   * the mediator's staging root;
@@ -45,13 +45,19 @@
 # route check reads the resident's listener in /proc.
 
 # Under the owner-private directory: what owner processes outside the
-# sandbox trust. The macOS profile (deploy/macos/mediator-sandbox.sh) names
+# sandbox trust. Never a file or folder the mediator itself writes: the plugin
+# card tokens (plugin-card-tokens.json: the mediator's consume-token verb takes
+# a one-time token out of it) and the owner plugins' folder (plugins/: an
+# owner plugin's verbs and auth sources run in the mediator with the plugin's
+# state directory, inside that folder, as their only writable place). The
+# plugins' code stays guarded by the lock, which is read-only here and which
+# every owner process checks each plugin's files against before it runs one. The macOS profile (deploy/macos/mediator-sandbox.sh) names
 # the same, with a prefix for the plugin* and webchat* names.
 PRIVATE_READONLY="bot.env secrets.env chat.json routing.json calendars.json profile.json policy.json
 autonomy-tiers.json owner-rules.json privacy-rules.json remote-llm.json apply-host-confirmed.json
 button-payloads.json draft-confirmations.json pending-confirmations.json tool-gateway.token
-gate-passkey-origins.json plugins plugins.lock.json plugins-policy.json plugins-staging plugin-backups
-plugin-card-tokens.json plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
+gate-passkey-origins.json plugins.lock.json plugins-policy.json plugins-staging plugin-backups
+plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
 webchat-owner-ids.json webchat-pair.token webchat-vapid.json webchat-relay.json webchat-files
 release-signing update"
 # Under the owner's home: credential stores.

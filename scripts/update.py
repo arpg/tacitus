@@ -952,18 +952,76 @@ def install_pinned(paths: "Paths", staged: Path, needed: list, list_text: str, t
     cache = paths.dir / "pip-cache"
     cache.mkdir(mode=0o700, exist_ok=True)
     try:
+        deadline = pp.deadline_in()
         rows = pp.install(pp.parse(list_text), needed, staged / pp.TARGET, work,
-                          index=package_index(paths.private), cache=cache)
+                          index=package_index(paths.private), cache=cache, deadline=deadline)
         have = {pp.normalize(r["name"]): r["version"] for r in rows}
         short = [n for n, floor, _was in unmet
                  if pp.normalize(n) not in have or (floor and pp.below(have[pp.normalize(n)], floor))]
         if short:
             raise pp.InstallError("unmet", "the install does not meet " + ", ".join(short), final=True)
         pp.write_manifest(staged, pp.manifest(rows, tag, list_text))
-        pp.import_check(staged, TREE / "preprocessor" / "release_packages.py", work)
+        pp.import_check(staged, TREE / "preprocessor" / "release_packages.py", work, deadline=deadline)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return rows
+
+
+# A pinned install's work folder older than this is a run that was killed.
+WORK_STALE_S = 3600
+# What pip's cache keeps: files not used for this long go; the rest is held
+# under the size cap, the least recently used first.
+CACHE_KEEP_DAYS = 30
+CACHE_MAX_BYTES = 1 << 30
+
+
+def prune_pinned(update_dir: Path, now: float | None = None) -> list[str]:
+    """Remove the `.pinned-*` work folders of pinned installs that were
+    killed (older than WORK_STALE_S), and trim `pip-cache` (CACHE_KEEP_DAYS,
+    CACHE_MAX_BYTES). Only files and folders inside `update_dir` go; the
+    names of what went."""
+    now = time.time() if now is None else now
+    gone = []
+    try:
+        folders = list(update_dir.glob(".pinned-*"))
+    except OSError:
+        folders = []
+    for p in folders:
+        try:
+            if p.is_dir() and not p.is_symlink() and now - p.stat().st_mtime > WORK_STALE_S:
+                shutil.rmtree(p, ignore_errors=True)
+                gone.append(p.name)
+        except OSError:
+            pass
+    cache = update_dir / "pip-cache"
+    if cache.is_dir() and not cache.is_symlink():
+        files = []
+        for root, dirs, names in os.walk(cache):
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+            for n in names:
+                f = os.path.join(root, n)
+                try:
+                    st = os.lstat(f)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    files.append((max(st.st_atime, st.st_mtime), st.st_size, f))
+        files.sort()
+        total = sum(size for _t, size, _f in files)
+        for used, size, f in files:
+            if now - used > CACHE_KEEP_DAYS * 86400 or total > CACHE_MAX_BYTES:
+                try:
+                    os.unlink(f)
+                    total -= size
+                except OSError:
+                    pass
+        for root, dirs, _names in os.walk(cache, topdown=False):
+            for d in dirs:
+                try:
+                    os.rmdir(os.path.join(root, d))     # only an empty folder goes
+                except OSError:
+                    pass
+    return gone
 
 
 def _labels(rows: list[dict]) -> list[str]:
@@ -1467,6 +1525,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
     host = host or Host(paths.private)
     gate_kw = gate_kw or {}
     with Lock(paths.lock):
+        prune_pinned(paths.dir)
         st = base_status(paths)
         try:
             target = resolve_target(paths, st, channel=channel, tag=tag)
@@ -1667,6 +1726,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
                     f"{notes['previous'] or 'the start'} ({notes['source']})")
             _set_behind(paths, st)
             prune(paths.releases)
+            prune_pinned(paths.dir)
             save_status(paths, st)
             return 0
         say(f"{new_tag} failed the health gate ({detail}); switching back")
