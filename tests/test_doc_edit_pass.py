@@ -445,3 +445,28 @@ def test_split_runs_without_a_model(capsys):
 def test_no_em_dash_in_the_tool():
     assert dep.EM_DASH not in (ROOT / "scripts" / "dev" / "doc_edit_pass.py").read_text()
     assert types  # the module is used by the fakes above
+
+
+# ── 6. phrases a test pins ─────────────────────────────────────────────
+
+def test_a_phrase_a_test_pins_survives_word_for_word_and_on_one_line(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_x.py").write_text('def test_it():\n    assert "an absent `chat` block means Slack" in DOC\n')
+    doc = ("# T\n\nThe defaults in the code: no profile means `assistant`, and an absent\n"
+           "`chat` block means Slack, so an older install keeps Slack.\n")
+    pinned = dep.pinned_phrases(doc, tests)
+    assert pinned == ("an absent `chat` block means Slack",)
+    reworded = ("No profile means `assistant`. An absent `chat` block means Slack, so an older "
+                "install keeps Slack.\n")
+    assert any("a test pins" in r for r in dep.check_segment(doc.split("\n\n")[1], reworded, pinned))
+    kept = ("The code's defaults: no profile means `assistant`, and an absent `chat` block means "
+            "Slack, so an older install keeps Slack.\n")
+    out = dep.rewrap(kept, 40, pinned)
+    assert any("an absent `chat` block means Slack" in ln for ln in out.splitlines())
+
+
+def test_the_run_passes_the_pinned_phrases(tmp_path):
+    model = FakeModel(echo(lambda s: s.replace("runs every 15 minutes", "runs each quarter hour, 15 minutes")))
+    log = dep.edit_file("docs/x.md", DOC, model, tmp_path, pause=1, pinned=("runs every 15 minutes",))
+    assert any("a test pins" in r for c in log["chunks"] for r in c["reasons"])

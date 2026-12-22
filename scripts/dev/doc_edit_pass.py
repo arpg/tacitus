@@ -27,8 +27,10 @@ What the model never sees or changes:
   - in the prose it sees, the code spans, link targets, images, URLs and
     HTML tags must come back byte for byte, and so must every number,
     path, setting name, flag, identifier and issue or pull request
-    number. The check is mechanical (check_segment): a rewrite that loses
-    one, adds a number, drops a negation or a limit word ("only",
+    number, and every phrase a test pins (pinned_phrases: a string literal
+    of tests/*.py the document holds), which also stays on one line. The
+    check is mechanical (check_segment): a rewrite that loses one, adds a
+    number, drops a negation or a limit word ("only",
     "unless", "must"), changes the count of list items or writes an
     em-dash is rejected and asked for once more with the reason, then
     the original text is kept.
@@ -318,12 +320,41 @@ def _limit_count(text: str, word: str) -> int:
     return len(re.findall(r"\b" + re.escape(word) + r"\b", text, re.I))
 
 
-def check_segment(original: str, rewrite: str) -> list[str]:
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
+def pinned_phrases(text: str, tests_dir: Path) -> tuple[str, ...]:
+    """The phrases a test pins in this document: each string literal of the
+    test files, 12 characters or more with a space in it, that the document
+    holds (white space aside). A rewrite keeps each one word for word and
+    on one line, since a test reads the text with its line breaks."""
+    import ast
+    doc = _norm(text)
+    found: set[str] = set()
+    for f in sorted(tests_dir.glob("*.py")):
+        try:
+            tree = ast.parse(f.read_text())
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                lit = _norm(node.value)
+                if len(lit) >= 12 and " " in lit and "\n" not in node.value and lit in doc:
+                    found.add(lit)
+    return tuple(sorted(found, key=len, reverse=True))
+
+
+def check_segment(original: str, rewrite: str, pinned: tuple[str, ...] = ()) -> list[str]:
     """The reasons a rewrite of one prose segment is refused; [] when it
-    keeps everything it must."""
+    keeps everything it must, a phrase a test pins among it."""
     reasons: list[str] = []
     if not rewrite.strip():
         return ["the rewrite is empty"]
+    o_norm, n_norm = _norm(original), _norm(rewrite)
+    for p in pinned:
+        if p in o_norm and p not in n_norm:
+            reasons.append(f"lost a phrase a test pins: {p!r}")
     orig, new = kept_tokens(original), kept_tokens(rewrite)
     for kind in ("code", "image", "target", "url", "tag", "issue", "path", "flag", "ident", "number"):
         have = _counts(new[kind])
@@ -360,10 +391,14 @@ _UNBREAKABLE = re.compile(r"(`+)(?:(?!\1).)+?\1|!?\[[^\]]*\]\([^)]*\)", re.S)
 _GLUE = "\x00"
 
 
-def _words(line: str) -> list[str]:
-    """The words of a line, a code span, link or image counted as part of
-    the word it touches, so none is broken and no space is added."""
-    glued = _UNBREAKABLE.sub(lambda m: m.group(0).replace(" ", _GLUE), line)
+def _words(line: str, pinned: tuple[str, ...] = ()) -> list[str]:
+    """The words of a line, a code span, link, image or pinned phrase
+    counted as part of the word it touches, so none is broken and no space
+    is added."""
+    glued = _UNBREAKABLE.sub(lambda m: m.group(0).replace(" ", _GLUE), _norm(line))
+    for p in pinned:
+        if p in glued:
+            glued = glued.replace(p, p.replace(" ", _GLUE))
     return [w.replace(_GLUE, " ") for w in glued.split()]
 
 
@@ -375,7 +410,7 @@ def _width(original: str) -> int:
     return max(60, min(100, max(len(ln) for ln in lines)))
 
 
-def rewrap(text: str, width: int) -> str:
+def rewrap(text: str, width: int, pinned: tuple[str, ...] = ()) -> str:
     """Markdown prose filled to `width`: each paragraph and list item is one
     logical line, joined and refilled; a code span, link or image is never
     broken, also one that crossed a line break before."""
@@ -392,7 +427,7 @@ def rewrap(text: str, width: int) -> str:
             logical.append((lead, nxt, []))
         logical[-1][2].append(ln.strip())
     for first, nxt, raw in logical:
-        words = _words(" ".join(raw))
+        words = _words(" ".join(raw), pinned)
         if not words:
             out.append("")
             continue
@@ -407,7 +442,7 @@ def rewrap(text: str, width: int) -> str:
     return "\n".join(out)
 
 
-def _fit_newlines(original: str, rewrite: str) -> str:
+def _fit_newlines(original: str, rewrite: str, pinned: tuple[str, ...] = ()) -> str:
     """The rewrite filled to the original's width, with the original's
     leading indentation and trailing newlines, so it drops back into place."""
     if " ".join(rewrite.split()) == " ".join(original.split()):
@@ -416,7 +451,7 @@ def _fit_newlines(original: str, rewrite: str) -> str:
     lead = original[:len(original) - len(original.lstrip(" "))]
     if lead and not body.startswith(lead):
         body = lead + body.lstrip(" ")
-    body = rewrap(body, _width(original))
+    body = rewrap(body, _width(original), pinned)
     tail = original[len(original.rstrip("\n")):]
     return body + tail
 
@@ -640,7 +675,8 @@ class ChunkResult:
     questions: list[str] = field(default_factory=list)
 
 
-def edit_run(doc: str, section: Section, run: list[Block], model, pause: float) -> ChunkResult:
+def edit_run(doc: str, section: Section, run: list[Block], model, pause: float,
+             pinned: tuple[str, ...] = ()) -> ChunkResult:
     """One run of blocks through the model. Each prose segment is checked
     on its own: one that keeps everything is taken, one that loses
     something is asked again with the reasons, then kept as it was."""
@@ -675,11 +711,11 @@ def edit_run(doc: str, section: Section, run: list[Block], model, pause: float) 
             if new is None:
                 reasons.append(f"S{k}: missing from the answer")
                 continue
-            why = check_segment(run[idx].text, new)
+            why = check_segment(run[idx].text, new, pinned)
             if why:
                 reasons += [f"S{k}: {w}" for w in why]
                 continue
-            texts[idx] = _fit_newlines(run[idx].text, new)
+            texts[idx] = _fit_newlines(run[idx].text, new, pinned)
             pending.discard(idx)
             taken += 1
         if not pending:
@@ -724,7 +760,8 @@ def check_input(path: Path, root: Path = ROOT) -> str:
 
 
 def edit_file(rel: str, text: str, model, out: Path, *, pause: float = PAUSE_S,
-              chunk_chars: int = CHUNK_CHARS, budget: list[int] | None = None) -> dict:
+              chunk_chars: int = CHUNK_CHARS, budget: list[int] | None = None,
+              pinned: tuple[str, ...] = ()) -> dict:
     """The pass over one document; writes the rewrite, the notes and the
     log under `out`, and returns the log."""
     cache_path = out / ".cache" / (rel.replace("/", "__") + ".json")
@@ -746,7 +783,7 @@ def edit_file(rel: str, text: str, model, out: Path, *, pause: float = PAUSE_S,
                 c = cache[key]
                 # The cache keeps the edited texts; each is fitted to its
                 # place again, so a fix to the fitting reaches it with no call.
-                texts = [_fit_newlines(b.text, t) if b.kind == PROSE and t != b.text else t
+                texts = [_fit_newlines(b.text, t, pinned) if b.kind == PROSE and t != b.text else t
                          for b, t in zip(run, c["texts"])]
                 res = ChunkResult(texts, c["status"], c.get("reasons", []),
                                   c.get("contradictions", []), c.get("questions", []))
@@ -756,7 +793,7 @@ def edit_file(rel: str, text: str, model, out: Path, *, pause: float = PAUSE_S,
                 res = ChunkResult([b.text for b in run], "not-asked", [stopped or "the call budget is spent"])
             else:
                 try:
-                    res = edit_run(rel, section, run, model, pause)
+                    res = edit_run(rel, section, run, model, pause, pinned)
                 except PassAborted as e:
                     stopped = str(e)
                     res = ChunkResult([b.text for b in run], "not-asked", [stopped])
@@ -820,8 +857,9 @@ def cmd_run(args) -> int:
     code = 0
     for rel in rels:
         t0 = time.time()
-        log = edit_file(rel, (ROOT / rel).read_text(), model, out, pause=args.pause,
-                        chunk_chars=args.chunk_chars, budget=budget)
+        text = (ROOT / rel).read_text()
+        log = edit_file(rel, text, model, out, pause=args.pause, chunk_chars=args.chunk_chars,
+                        budget=budget, pinned=pinned_phrases(text, ROOT / "tests"))
         print(f"{rel}: {log['counts']} in {time.time() - t0:.0f} s"
               + (f"; STOPPED: {log['stopped']}" if log["stopped"] else ""), flush=True)
         if log["stopped"]:
