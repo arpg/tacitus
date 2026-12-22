@@ -223,7 +223,8 @@ def test_the_bot_withdraws_the_stopped_request():
     assert body.index("_turn_cancel.record_stop(") < body.index("_LIVE_RUNS.stop("), \
         "the request is written before the stop, so a waiting message reads it"
     assert "before_stop=remember_stop" in body, "the note is written only for an accepted stop"
-    turn = bot_source.turn()      # the turn's phases in the order they run
+    # the turn's phases in the order they run, then the prompt's templates
+    turn = bot_source.turn() + bot_source.templates()
     j = turn.index("held_session_lock = session_lock")
     k = turn.index("stopped_note = _turn_cancel.take_stop_note(_sessions, skey, session_meta)")
     assert j < k, "the note is taken after the wait, from the meta the last lookup read"
