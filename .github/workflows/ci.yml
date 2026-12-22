@@ -301,9 +301,10 @@ jobs:
     # on Linux a transient systemd unit with the mediator's own lines, with
     # and without its AppArmor profile, an owner file rewritten from outside;
     # on macOS the sandbox-exec profile. It needs root and host tools, which
-    # the wall's guard refuses, so it runs here, outside the wall, on a pull
-    # request that touches a platform path, a full run and main. pytest -s
-    # prints each probe's answers into the log.
+    # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
+    # so it runs here, outside the wall, on a pull request that touches a
+    # platform path, a full run and main. pytest -s prints each probe's
+    # answers into the log.
     name: sandbox-live (${{ matrix.os }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.platform == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
@@ -323,7 +324,7 @@ jobs:
         run: python3 -m pip install -r requirements.txt pytest
 
       - name: The mediator's sandbox, run for real
-        run: python3 -m pytest tests/test_mediator_guard_live.py -v -s -rs
+        run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
 
   wall-shifted:
     # The wall's files (not the browser lane) with every clock 40 days on

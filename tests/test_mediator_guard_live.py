@@ -14,10 +14,10 @@ rewrite there changes nothing.
 They need root (systemd-run, apparmor_parser) or change machine state, so
 they run only on a disposable GitHub-hosted runner, never on a developer's
 machine: scripts/dev/vm_install_check.py ci_refusal decides, as it does
-for the install check. The wall refuses every host tool a test runs
-(tests/live_paths/_tool_guard.py), so they skip there and run in CI's own
-`sandbox-live` job, which prints each probe's answers. Made-up homes and
-values only.
+for the install check. The wall, and tests/conftest.py in any pytest run,
+refuse every host tool a test runs (tests/live_paths/_tool_guard.py), so
+they skip there; CI's own `sandbox-live` job runs them with --noconftest
+and prints each probe's answers. Made-up homes and values only.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ REFUSAL = vic.ci_refusal()
 pytestmark = [
     pytest.mark.skipif(bool(REFUSAL), reason=f"a disposable runner only: {REFUSAL}"),
     pytest.mark.skipif(bool(os.environ.get("WALL_TOOL_GUARD")),
-                       reason="the wall refuses host tools; CI's sandbox-live job runs these"),
+                       reason="the host-tool guard is on; CI's sandbox-live job runs these (--noconftest)"),
 ]
 
 REFUSED = {"EROFS", "EACCES", "EPERM", "EXDEV", "EBUSY"}
