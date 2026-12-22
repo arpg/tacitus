@@ -199,6 +199,34 @@ def test_rewrap_adds_no_space_after_a_link():
     assert dep.rewrap("See [the dir](docs/x.md); then `a b`.", 72) == "See [the dir](docs/x.md); then `a b`."
 
 
+def test_rewrap_joins_a_code_span_that_crossed_a_line():
+    text = ("The chat names `enable-graph-gate.sh\n--sign-in`. Then a long sentence follows "
+            "with `another span` in it and more words to fill the line well past the width.")
+    out = dep.rewrap(text, 60)
+    assert max(len(ln) for ln in out.splitlines()) <= 60
+    assert "`enable-graph-gate.sh --sign-in`" in out and "`another span`" in out
+
+
+def test_a_cached_rewrite_is_fitted_again_and_cache_only_asks_nothing(tmp_path):
+    model = FakeModel(echo(lambda s: s.replace("The doctor checks", "The check reads")))
+    dep.edit_file("docs/x.md", DOC, model, tmp_path, pause=1)
+    cache = next((tmp_path / ".cache").iterdir())
+    data = json.loads(cache.read_text())
+    for c in data.values():
+        c["texts"] = [t.replace("\n", " ") if "The check reads" in t else t for t in c["texts"]]
+    cache.write_text(json.dumps(data))
+    log = dep.edit_file("docs/x.md", DOC, None, tmp_path, pause=1)
+    out = (tmp_path / "docs/x.md").read_text()
+    assert "The check reads" in out and max(len(ln) for ln in out.split("```")[0].splitlines()) <= 72
+    assert "not-asked" not in log["counts"]
+
+
+def test_cache_only_keeps_what_the_cache_lacks(tmp_path):
+    log = dep.edit_file("docs/x.md", DOC, None, tmp_path, pause=1)
+    assert (tmp_path / "docs/x.md").read_text() == DOC
+    assert log["counts"].get("not-asked") == 2
+
+
 def test_rewrap_never_breaks_a_code_span_or_a_link():
     text = ("A long line with `a code span with spaces` and [a link with words](docs/x.md) "
             "that goes on well past the width of the page.")

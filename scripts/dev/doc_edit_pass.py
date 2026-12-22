@@ -12,6 +12,7 @@ checks it against the code before any of it goes into the tree.
     python3 scripts/dev/doc_edit_pass.py split docs/plugins.md          # the sections and blocks; no model
     python3 scripts/dev/doc_edit_pass.py run --out <dir> README.md docs/plugins.md
     python3 scripts/dev/doc_edit_pass.py run --out <dir> --max-calls 20 docs/updates.md
+    python3 scripts/dev/doc_edit_pass.py run --out <dir> --cache-only docs/updates.md   # rebuild; no model
 
 For each file the run writes, under `--out`, the rewritten Markdown at the
 file's own path, `<path>.notes.md` (per section: the statements that look
@@ -376,9 +377,10 @@ def _width(original: str) -> int:
 
 def rewrap(text: str, width: int) -> str:
     """Markdown prose filled to `width`: each paragraph and list item is one
-    logical line, refilled; a code span, link or image is never broken."""
+    logical line, joined and refilled; a code span, link or image is never
+    broken, also one that crossed a line break before."""
     out: list[str] = []
-    logical: list[tuple[str, str, list[str]]] = []   # (first indent, next indent, words)
+    logical: list[tuple[str, str, list[str]]] = []   # (first indent, next indent, raw lines)
     for ln in text.splitlines():
         if not ln.strip():
             logical.append(("", "", []))
@@ -388,8 +390,9 @@ def rewrap(text: str, width: int) -> str:
             lead = ln[:len(ln) - len(ln.lstrip(" "))]
             nxt = " " * len(m.group(0)) if m else lead
             logical.append((lead, nxt, []))
-        logical[-1][2].extend(_words(ln.strip()))
-    for first, nxt, words in logical:
+        logical[-1][2].append(ln.strip())
+    for first, nxt, raw in logical:
+        words = _words(" ".join(raw))
         if not words:
             out.append("")
             continue
@@ -741,8 +744,14 @@ def edit_file(rel: str, text: str, model, out: Path, *, pause: float = PAUSE_S,
             res: ChunkResult | None = None
             if key in cache:
                 c = cache[key]
-                res = ChunkResult(c["texts"], c["status"], c.get("reasons", []),
+                # The cache keeps the edited texts; each is fitted to its
+                # place again, so a fix to the fitting reaches it with no call.
+                texts = [_fit_newlines(b.text, t) if b.kind == PROSE and t != b.text else t
+                         for b, t in zip(run, c["texts"])]
+                res = ChunkResult(texts, c["status"], c.get("reasons", []),
                                   c.get("contradictions", []), c.get("questions", []))
+            elif model is None and any(b.kind == PROSE for b in run):
+                res = ChunkResult([b.text for b in run], "not-asked", ["cache only: not in the cache"])
             elif stopped or (budget is not None and budget[0] <= 0 and any(b.kind == PROSE for b in run)):
                 res = ChunkResult([b.text for b in run], "not-asked", [stopped or "the call budget is spent"])
             else:
@@ -806,7 +815,7 @@ def cmd_run(args) -> int:
     out = Path(args.out).resolve()
     if str(out).startswith(str(ROOT.resolve()) + os.sep):
         raise SystemExit("doc_edit_pass: --out must be outside the checkout")
-    model = LocalModel()
+    model = None if args.cache_only else LocalModel()
     budget = [args.max_calls] if args.max_calls else None
     code = 0
     for rel in rels:
@@ -818,7 +827,8 @@ def cmd_run(args) -> int:
         if log["stopped"]:
             code = 3
             break
-    print(f"model calls: {model.calls}; waited {model.waited_s:.0f} s for the server")
+    if model is not None:
+        print(f"model calls: {model.calls}; waited {model.waited_s:.0f} s for the server")
     return code
 
 
@@ -834,6 +844,8 @@ def main(argv=None) -> int:
     rp.add_argument("--pause", type=float, default=PAUSE_S, help=f"seconds between calls (at least {MIN_PAUSE_S:g})")
     rp.add_argument("--chunk-chars", type=int, default=CHUNK_CHARS)
     rp.add_argument("--max-calls", type=int, default=0, help="stop asking after this many runs (0: no limit)")
+    rp.add_argument("--cache-only", action="store_true",
+                    help="write the results from the cache alone; no model, nothing asked")
     args = ap.parse_args(argv)
     if getattr(args, "pause", PAUSE_S) < MIN_PAUSE_S:
         ap.error(f"--pause is at least {MIN_PAUSE_S:g} seconds")
