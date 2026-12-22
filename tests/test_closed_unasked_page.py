@@ -70,8 +70,10 @@ def ea(tmp_path, monkeypatch):
     # the keep check reads the install's mail records: none here
     monkeypatch.setattr(page_mod, "_mark_keep", lambda rows: None)
     cp.forget()
+    page_mod._drop_decisions()
     yield d
     cp.forget()
+    page_mod._drop_decisions()
 
 
 def _db(ea: Path) -> sqlite3.Connection:
@@ -598,3 +600,37 @@ def test_the_page_words_cover_the_kinds_that_start_quiet_and_the_limit_of_close_
     assert "only when the same kind of evidence was right" not in part
     assert "A few kinds start that way" in part
     assert "unless your record already lets that kind close every item" in part
+
+
+
+def test_a_get_leaves_the_shared_cache_and_keeps_the_decisions_between_requests(ea, monkeypatch):
+    _db(ea)
+    _policy(ea)
+    page = page_mod.WebSettings(_fe()[0])
+    page.get()
+    cached = dict(cp._CACHE)
+    reads = []
+    real = cp.decisions
+    monkeypatch.setattr(cp, "decisions", lambda *a, **k: reads.append(1) or real(*a, **k))
+    page.get()
+    page.get()
+    assert cp._CACHE == cached          # a GET does not drop what the bot's closures cache
+    assert not reads                    # the kept read serves the next GETs
+    page_mod._drop_decisions()
+    page.get()
+    assert len(reads) == 1
+
+
+def test_a_hand_set_from_the_shell_shows_at_once_and_a_save_drops_the_kept_decisions(ea, monkeypatch):
+    _db(ea)
+    _policy(ea)
+    page = page_mod.WebSettings(_fe()[0])
+    assert _by(page.get())[SIG]["hand"] == "auto"
+    cp.set_hand(SIG, cp.QUIET)          # as the shell does: this process's cache is not told
+    s = _by(page.get())[SIG]
+    assert (s["hand"], s["now"]) == ("quiet", "Closes without asking")
+    reads = []
+    real = cp.decisions
+    monkeypatch.setattr(cp, "decisions", lambda *a, **k: reads.append(1) or real(*a, **k))
+    page.save({"signal": SIG, "hand": "ask"})
+    assert len(reads) == 1
