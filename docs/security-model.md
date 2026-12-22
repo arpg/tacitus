@@ -2145,6 +2145,20 @@ rules, and where each is enforced:
   `deploy/harden-permissions.sh`, both services' `EnvironmentFile`s are
   in `~/.ea-private`; the script refuses to finish if a unit still loads a
   file in ea-bot space.
+- **Packages go one way: from the owner's release to ea-bot, read
+  only.** A release's Python packages come from its signed pinned list
+  into the release's own folders, which the owner holds
+  (docs/updates.md, "New packages"). An owner or root process takes only
+  `.packages` of its own release. The second folder, for ea-bot's own
+  environment, is taken only by a process whose copy of the code another
+  account holds, and only when the folder, its record and every folder
+  above them are that owner's or root's alone and the record names that
+  process's interpreter and the commit its copy is at
+  (`preprocessor/release_packages.py`). To fill it the owner reads
+  ea-bot's environment as a listing (folder names and `RECORD` lines,
+  no link followed) and never runs its interpreter or pip
+  (`preprocessor/resident_packages.py`); a false listing changes which
+  verified files go into ea-bot's folder and never holds an update.
 - **Trust anchors are checked where they are used.** The scheduled-send
   HMAC key, the token files and the auth directory must be owned by this
   user, not symlinks, and not writable by any other user, and a file must

@@ -201,6 +201,23 @@ def _resident_home() -> Path:
     return owner_trust.resident_home("ea-bot")
 
 
+def _venv_holder(venv: Path) -> str:
+    """The account that holds ea-bot's venv folder when it is not ea-bot
+    (its name, else its number); "" when ea-bot holds it or it cannot be
+    told. pip run as ea-bot cannot write into a folder another account
+    holds."""
+    try:
+        uid, want = os.lstat(venv).st_uid, pwd.getpwnam("ea-bot").pw_uid
+    except (OSError, KeyError):
+        return ""
+    if uid == want:
+        return ""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
 def _as_ea_bot(*cmd: str) -> subprocess.CompletedProcess | None:
     """Run a read-only probe as ea-bot (sudo -n; the owner may run commands
     as ea-bot). ea-bot's ~/.claude is 0700, so the owner cannot look inside
@@ -2620,22 +2637,93 @@ def check_resident_packages() -> None:
     on it when it holds every line). Reads the names of the venv's
     dist-info folders and nothing else, as the lanes do; never runs that
     interpreter or pip. WARN names the missing packages and the one command
-    to run as ea-bot. No row when there is no venv or no account."""
+    to run as ea-bot. No row when there is no venv or no account.
+
+    A package the installed release holds for that venv in its own folder
+    (`.packages.resident`, from the release's pinned list) counts as held
+    and is named. A package below its `>=` floor counts as lacking, so an
+    environment older than requirements.txt gives a WARN. When another
+    account than ea-bot holds the venv folder, the row says that the
+    command as ea-bot cannot write there. When
+    the update that installed this release could not fill that folder,
+    the row says why (the updater's status); when ea-bot's copy of the
+    code is at another commit than the release, its processes do not take
+    the folder, and the row says so. The fix then names the command that
+    asks ea-bot's own Python which folder it takes."""
     import claude_cli
+    import resident_packages as rpk
     try:
-        venv = _resident_home() / "ea-system" / ".venv"
+        lanes = _resident_home() / "ea-system"
     except KeyError:
         return
-    req = REPO / "requirements.txt"
+    venv, req = lanes / ".venv", REPO / "requirements.txt"
     gone = claude_cli.resident_venv_missing(venv, req)
     if gone is None:
         return
-    if not gone:
-        ok("ea-bot: packages", "its Python environment holds every package in requirements.txt")
+    held = rpk.supplied(REPO, venv)
+    rec = rpk.record(REPO)
+    lacks = list(gone)
+    try:        # the floors too, where the environment reads
+        sys.path.insert(0, str(REPO / "scripts" / "install"))
+        import install_plan
+        env = rpk.read_venv(venv)
+
+        def version(name):
+            return held.get(rpk.normalize(name)) or env.version(name)
+        if env is not None:
+            lacks = [(f"{n}>={floor}" if floor else n) + (f" (installed {have})" if have else "")
+                     for n, floor, have in install_plan.unmet(install_plan.requirement_lines(req.read_text()),
+                                                              version)]
+    except Exception:
+        pass
+    notes = []
+    if rec is not None and not held:
+        notes.append("the installed release's packages for the assistant are for another environment "
+                     f"({rec.get('prefix') or '?'}, {rec.get('python') or '?'})")
+    elif held and release_packages.head_commit(str(lanes)) != rec.get("commit"):
+        notes.append("its copy of the code is not at the installed release, so its processes do not take "
+                     "the release's packages until the next update or deploy")
+    ask = (f"; what its own Python takes: sudo -u ea-bot {venv / 'bin' / 'python3'} "
+           f"{lanes / 'preprocessor' / 'release_packages.py'}") if rec is not None else ""
+    if not lacks and not notes:
+        ok("ea-bot: packages", "its Python environment holds every package in requirements.txt"
+           + (f"; from the release's pinned list: {', '.join(f'{n} {v}' for n, v in sorted(held.items()))}"
+              if held else ""))
         return
-    warn("ea-bot: packages",
-         f"its Python environment lacks {', '.join(gone)}; its lanes run on the system python3 until then",
-         f"run: {claude_cli.resident_install_command(venv, req)}")
+    if lacks:
+        try:
+            import update_status
+            st = update_status.load_status(_private_dir()).get("resident_packages") or {}
+            if st.get("why") and st.get("version") == update_status.installed(REPO).get("version"):
+                notes.append(f"the update to {st['version']} did not install them: {str(st['why'])[:300]}")
+        except Exception:
+            pass
+    said = [f"its Python environment lacks {', '.join(lacks)}"] if lacks else []
+    if gone:
+        said.append("its lanes run on the system python3 until then")
+    holder = _venv_holder(venv) if lacks else ""
+    if holder:
+        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so the command "
+                     "below cannot write there as ea-bot: run its pip as the account that holds it, or "
+                     "give the folder to ea-bot first")
+    warn("ea-bot: packages", "; ".join(said + notes),
+         (f"run: {claude_cli.resident_install_command(venv, req)}" if lacks
+          else "python3 scripts/update.py status") + ask)
+
+
+def check_packages_here() -> None:
+    """For a run of the doctor on the assistant account's own Python: which
+    release folder this process takes (release_packages.explain), or why
+    it takes the one that is there for it. No row for the owner, and none
+    when the installed release holds no folder for the assistant."""
+    info = release_packages.explain()
+    if info.get("kind") == "resident":
+        ok("packages: this Python", f"takes the installed release's packages for the assistant ({info['folder']})")
+    elif info.get("why") not in ("", "own-tree", "none", "no-release"):
+        warn("packages: this Python",
+             f"takes no packages of the installed release: {info.get('detail') or info.get('why')} "
+             f"({info['interpreter']['executable']}, {info['interpreter']['python']})",
+             "the owner's doctor names what the assistant's environment lacks: python3 scripts/ea-doctor.py")
 
 
 def check_updates(ea_dir: Path) -> None:
@@ -2939,6 +3027,7 @@ def main() -> int:
         check_logs(ea_dir)
         check_updates(ea_dir)
         check_resident_packages()
+        check_packages_here()
         if a.probe_claude:
             check_claude_probe()
         if a.probe_codex:
