@@ -13,7 +13,7 @@ The list's records are xnu's private structs (bsd/netinet/in_pcblist.c,
 get_pcblist_n): a head, per socket an xinpcb_n, an xsocket_n, two
 xsockbuf_n, an xsockstat_n and an xtcpcb_n, each starting with its
 length and its kind, padded to 8 bytes, under `#pragma pack(4)`, and a
-tail that repeats the head's counts. The offsets below are those
+tail that repeats the head's generation. The offsets below are those
 structs', the same on arm64 and x86_64 (checked on a Mac by compiling
 against them; tests/test_mac_peer.py reads the kernel's own list there).
 A record of another length or kind, a tail that does not match the head,
@@ -76,7 +76,7 @@ XSO_SOCKET, XSO_RCVBUF, XSO_SNDBUF, XSO_STATS, XSO_INPCB, XSO_TCPCB = (
     0x001, 0x002, 0x004, 0x008, 0x010, 0x020)
 _ALL_TCP = XSO_SOCKET | XSO_RCVBUF | XSO_SNDBUF | XSO_STATS | XSO_INPCB | XSO_TCPCB
 # sizeof(struct xinpgen), the list's head and tail: xig_len, xig_count,
-# xig_gen (the PCB generation, 8 bytes at 8).
+# xig_gen (the PCB generation, 8 bytes at 8), xig_sogen.
 XIG_LEN = 24
 # The lengths this code knows; another one is a layout it does not.
 XINPCB_LEN, XSOCKET_LEN, XTCPCB_LEN = 104, 104, 204
@@ -172,8 +172,8 @@ def _layout(why: str) -> None:
 
 
 class Changed(ValueError):
-    """The list changed while the kernel wrote it (the tail's counts are
-    not the head's): read it again."""
+    """The list changed while the kernel wrote it (the tail's generation
+    is not the head's): read it again."""
 
 
 def ip_key(ip: str) -> bytes | None:
@@ -196,11 +196,14 @@ def _addr(raw: bytes, v4: bool) -> bytes:
 
 def parse_pcblist(buf: bytes) -> list[Sock]:
     """The sockets of a `net.inet.tcp.pcblist_n` answer. Changed when the
-    tail's count or generation is not the head's; ValueError when it is
-    not a list in the layout this code knows."""
+    tail's PCB generation is not the head's (the kernel writes both under
+    the list's lock, so a difference means the list changed while it was
+    read; the counts are not compared, since the user-space flows they
+    include are gathered before the lock); ValueError when it is not a
+    list in the layout this code knows."""
     if len(buf) < XIG_LEN or struct.unpack_from("=I", buf, 0)[0] != XIG_LEN:
         raise ValueError("no list head")
-    head = struct.unpack_from("=IQ", buf, 4)
+    head_gen = struct.unpack_from("=Q", buf, 8)[0]
     out: list[Sock] = []
     off, seen, at = XIG_LEN, 0, {}
     while True:
@@ -211,7 +214,7 @@ def parse_pcblist(buf: bytes) -> list[Sock]:
             # The tail: a whole xinpgen that ends the answer.
             if size != XIG_LEN or off + XIG_LEN != len(buf):
                 raise ValueError("a short record before the end")
-            if struct.unpack_from("=IQ", buf, off + 4) != head:
+            if struct.unpack_from("=Q", buf, off + 8)[0] != head_gen:
                 raise Changed("the list changed while it was read")
             break
         if off + size > len(buf):

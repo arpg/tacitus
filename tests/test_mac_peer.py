@@ -82,7 +82,7 @@ def sock(local=PEER, remote=LOCAL, *, state=ESTABLISHED, uid=0, pid=495, epid=0,
 
 def table(*socks: bytes, tail: bool = True, tail_gen: int = 5, tail_count: int | None = None) -> bytes:
     """A whole answer: the head (xig_len 24, xig_count, xig_gen, xig_sogen),
-    the sockets and the tail, which repeats the head's count and gen."""
+    the sockets and the tail, which repeats the head's gen."""
     head = struct.pack("=IIQQ", 24, len(socks), 5, 9)
     end = struct.pack("=IIQQ", 24, len(socks) if tail_count is None else tail_count, tail_gen, 11)
     return head + b"".join(socks) + (end if tail else b"")
@@ -153,9 +153,10 @@ def test_a_list_in_another_layout_or_one_that_changed_gives_none(caplog, monkeyp
         with pytest.raises(ValueError):
             mp.parse_pcblist(buf)
     # the tail's generation or count is not the head's: the list changed
-    for changed in (table(good, tail_gen=6), table(good, tail_count=2)):
-        with pytest.raises(mp.Changed):
-            mp.parse_pcblist(changed)
+    with pytest.raises(mp.Changed):
+        mp.parse_pcblist(table(good, tail_gen=6))
+    # the counts may differ: user-space flows are gathered before the lock
+    assert len(mp.parse_pcblist(table(good, tail_count=2))) == 1
     assert len(mp.parse_pcblist(table(good))) == 1
     # sockets() reads again while it changes, and logs a layout it does not know once
     monkeypatch.setattr(mp, "DARWIN", True)

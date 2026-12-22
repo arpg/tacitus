@@ -347,6 +347,9 @@ def web_env(env, monkeypatch):
     monkeypatch.setattr(wf, "tailscaled_uid", lambda refresh=False: os.geteuid())
     if not wf.PROC_NET[0].exists():
         monkeypatch.setattr(wf, "peer_uid", lambda peer, local: os.geteuid())
+    if wf.DARWIN:
+        # a Mac's check names Tailscale's daemon process: this process stands in
+        monkeypatch.setattr(wf.mac_peer, "opened_by_tailscale", lambda peer, local: True)
     # each request is one from another device of the tailnet
     monkeypatch.setattr(wf.WebFrontend, "header_refusal", lambda self, forwarded, **kw: "")
 
