@@ -54,6 +54,27 @@ def test_v1_reads_as_before():
     assert norm["capabilities"]["tools"] == ["Bash(python3 {plugin_dir}/*.py *)"]
 
 
+def test_a_declared_secret_a_plugin_may_never_set_is_refused():
+    """A declaration is what a run may load (plugin_env.mode), so one of a
+    name the helper never sets (a shell, loader, proxy, interpreter, Claude
+    or EA_* name) is refused before it can be accepted."""
+    for name in ("SHELLOPTS", "HTTPS_PROXY", "CLAUDE_CONFIG_DIR", "EA_GRAPH_LANE", "LD_PRELOAD"):
+        errs = _errors_for(lambda r, n=name: r["capabilities"].__setitem__("secrets", [n]))
+        assert any("never set" in e and name in e for e in errs), (name, errs)
+    assert not _errors_for(lambda r: r["capabilities"].__setitem__("secrets", ["MADE_UP_TOKEN"]))
+
+
+def test_a_v1_manifest_may_declare_its_secrets():
+    norm, errors = PM.normalize({"name": "old", "enabled": True, "secrets": ["MADE_UP_TOKEN"]}, "old")
+    assert errors == [] and norm["capabilities"]["secrets"] == ["MADE_UP_TOKEN"]
+    assert PM.capability_summary(norm)["secrets"] == ["MADE_UP_TOKEN"]
+    _norm, errors = PM.normalize({"name": "old", "secrets": ["PS4"]}, "old")
+    assert any("never set" in e for e in errors)
+    # One that declares none keeps the digest it had before v1 could declare.
+    plain, _ = PM.normalize({"name": "old", "enabled": True}, "old")
+    assert plain["capabilities"]["secrets"] == []
+
+
 def _errors_for(mutate) -> list:
     raw = _raw()
     mutate(raw)
