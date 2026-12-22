@@ -1,4 +1,4 @@
-"""The Graph gate (docs/SECURITY.md, The Graph gate): the list, the gate's
+"""The Graph gate (docs/security-model.md, The Graph gate): the list, the gate's
 own checks, the wire, and graph_client with the gate installed. Every name,
 address and id here is made up."""
 import base64
@@ -312,7 +312,7 @@ def test_no_sign_in_is_said_plainly():
 
 # -- the wire, and graph_client with the gate installed -------------------------
 # The gate knows its caller by SO_PEERCRED, which Linux alone has: the gate
-# is a Linux feature (docs/SECURITY.md), and so are the tests of its socket.
+# is a Linux feature (docs/security-model.md), and so are the tests of its socket.
 needs_peer_cred = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
                                      reason="the gate reads its caller's uid with SO_PEERCRED (Linux)")
 

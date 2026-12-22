@@ -13,7 +13,7 @@ This document covers two things the rest of the docs only sketch:
    turn actually needs, instead of re-sending the whole operating manual
    every message.
 
-For the security threat model see [docs/SECURITY.md](SECURITY.md); for
+For the security threat model see [docs/security-model.md](security-model.md); for
 the end-to-end message flow and prompt construction see
 [docs/ARCHITECTURE.md](ARCHITECTURE.md); for the token-custody design
 see [docs/mail-mediation-spec.md](mail-mediation-spec.md).
@@ -120,7 +120,7 @@ Key properties:
 - **User: `ea-bot`.** The interactive session is NOT you (the owner account). It is the
   unprivileged service account whose home is `/home/ea-bot` and whose only
   writable state is the shared `~/.ea`. This is the sandbox boundary; see
-  §6 and [docs/SECURITY.md](SECURITY.md) Layer 1.
+  §6 and [docs/security-model.md](security-model.md) Layer 1.
 - **Model: `claude-opus-5-5[1m]`** by default (override with
   `EA_RESIDENT_MODEL`). Interactive conversations run on Opus. The
   scheduled agents pick their own default in `run-agent.sh` — Opus 5.5,
@@ -331,7 +331,7 @@ around:
    them; GATED verbs are refused there too. So a prompt-injected resident
    cannot send mail because it physically **cannot obtain a send-capable
    credential**, not merely because it is told not to. See
-   [docs/SECURITY.md](SECURITY.md) and
+   [docs/security-model.md](security-model.md) and
    [docs/mail-mediation-spec.md](mail-mediation-spec.md).
 
 The relationship between the harness and mediation is worth stating plainly:
@@ -364,7 +364,7 @@ into an unapproved send.
 
 - [docs/ARCHITECTURE.md](ARCHITECTURE.md) -- full message flow, prompt
   construction, approval-gate lifecycle, preprocessing pipeline.
-- [docs/SECURITY.md](SECURITY.md) -- threat model, autonomy tiers, the
+- [docs/security-model.md](security-model.md) -- threat model, autonomy tiers, the
   four defense layers, and what prompt injection cannot do.
 - [docs/mail-mediation-spec.md](mail-mediation-spec.md) -- the
   token-custody design and its rollout.

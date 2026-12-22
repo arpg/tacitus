@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static check for the owner trust rules (docs/SECURITY.md, "Owner trust rules").
+"""Static check for the owner trust rules (docs/security-model.md, "Owner trust rules").
 
 Owner processes (the bot, the mediator, the crons, the deploy hook) hold the
 tokens and take nothing from the resident's space (`~/.ea`, `/home/ea-bot`)
@@ -1806,7 +1806,7 @@ def staged() -> dict[str, str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="static check for the owner trust rules "
-                                             "(docs/SECURITY.md)")
+                                             "(docs/security-model.md)")
     ap.add_argument("files", nargs="*", help="repository-relative files to scan (default: all)")
     ap.add_argument("--staged", action="store_true", help="scan the staged content of staged files")
     ap.add_argument("--all", action="store_true", help="list baselined hits too")
@@ -1843,7 +1843,7 @@ def main(argv=None) -> int:
         if new:
             sys.stdout.flush()
             print(f"\nboundary_lint: {len(new)} hit(s) bypass the owner trust rules "
-                  f"(docs/SECURITY.md, \"Owner trust rules\"). Use the named helper; an "
+                  f"(docs/security-model.md, \"Owner trust rules\"). Use the named helper; an "
                   f"accepted exception goes in tests/boundary_baseline.json with a reason.",
                   file=sys.stderr)
     return 1 if new or (stale and not a.staged) or errors else 0

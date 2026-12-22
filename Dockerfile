@@ -147,7 +147,7 @@ RUN set -eu; \
 
 # The code: /opt/ea-system for the owner's jobs and services, and the
 # deployed copy in ea-bot's home, where the chat lanes run Claude. Both
-# belong to the owner and no one else can write them (docs/SECURITY.md,
+# belong to the owner and no one else can write them (docs/security-model.md,
 # owner trust rules); the deployed copy is readable by group ea. The
 # install overlay (CLAUDE.local.md) is not in the image: the entrypoint
 # renders it from the config and installs it in the deployed copy at start.

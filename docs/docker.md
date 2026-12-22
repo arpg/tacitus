@@ -220,7 +220,7 @@ owner's jobs and services (the bot, the mediator, the scheduler and the
 `/home/ea-bot/ea-system` for the Claude sessions the chat lanes start.
 Both belong to the owner and no one else can write them. No owner
 process runs code from the copy in ea-bot's home, whose parent ea-bot
-owns (`docs/SECURITY.md`, owner services off the ea-bot tree).
+owns (`docs/security-model.md`, owner services off the ea-bot tree).
 
 ## Claude login
 

@@ -1,4 +1,4 @@
-"""The web chat's hardening (docs/SECURITY.md, Web chat): who may call the
+"""The web chat's hardening (docs/security-model.md, Web chat): who may call the
 API (Host, Sec-Fetch-Site, Origin), who the owner is (the login header only
 from tailscaled's own connection), what the bot serves at all (a trusted
 chat block, private files outside the resident's tree), how bodies and

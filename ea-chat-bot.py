@@ -52,7 +52,7 @@ EA_DIR = (Path.home() / ".ea").resolve()  # resolve symlink so ea-bot gets /home
 SCRIPT_DIR = Path(__file__).resolve().parent
 # The bot runs as the owner; its own logs go to the owner-private dir
 # (ea-bot cannot traverse it). The shared EA_DIR/logs stays for the
-# logs ea-bot writes. See docs/SECURITY.md and preprocessor/log_paths.py.
+# logs ea-bot writes. See docs/security-model.md and preprocessor/log_paths.py.
 LOG_DIR = _owner_log_dir()
 
 # Secrets come by the owner_trust rule: the unit's environment, then the
@@ -75,7 +75,7 @@ from preprocessor import chat as _chat
 from preprocessor import atomic_io as _atomic
 # Owner access to the resident's space (~/.ea): writes, and reads whose
 # content reaches a prompt, a post or a decision, go through resident_io,
-# with the resident's access (docs/SECURITY.md, "Owner trust rules").
+# with the resident's access (docs/security-model.md, "Owner trust rules").
 from preprocessor import resident_io as _resident_io
 from preprocessor import reply_files as _reply_files
 from preprocessor import mail_links as _mail_links
@@ -167,7 +167,7 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         # briefing goes (Home, or a post as before).
         from preprocessor import home_screen as _home_screen
         _web.home = _home_screen.Home(_web)
-        # The owner's passkey for a send (docs/SECURITY.md, The Graph gate):
+        # The owner's passkey for a send (docs/security-model.md, The Graph gate):
         # with a key installed for the gate, a tap on Send, Schedule or
         # Send all is answered with a request the owner's device signs.
         _web.proof = lambda ev, answer: _gate_proof(ev, answer)
@@ -338,10 +338,10 @@ except Exception:
 
 # ---------------------------------------------------------------------------
 # Process isolation: Claude subprocesses run as the dedicated `ea-bot`
-# Unix user. This is Layer 1 of the security model (see docs/SECURITY.md)
+# Unix user. This is Layer 1 of the security model (see docs/security-model.md)
 # — it is the mechanism that prevents Claude from modifying its own
 # source code, tampering with config files, or reading auth tokens.
-# Everything under "What prompt injection cannot do" in SECURITY.md
+# Everything under "What prompt injection cannot do" in docs/security-model.md
 # depends on this layer being active.
 #
 # Isolation is MANDATORY. There is no opt-out switch, no "auto fallback
@@ -415,7 +415,7 @@ def _require_isolation_user() -> str:
                 "=" * 72,
                 "",
                 "Process isolation is Layer 1 of the EA security model (see",
-                "docs/SECURITY.md). It is the mechanism that prevents Claude",
+                "docs/security-model.md). It is the mechanism that prevents Claude",
                 "from modifying its own source code, tampering with config",
                 "files, or reading auth tokens. There is no fail-open path.",
                 "",
@@ -436,7 +436,7 @@ if os.environ.get("EA_ISOLATION_MODE"):
     sys.stderr.write(
         "FATAL: EA_ISOLATION_MODE is no longer supported. The bot always "
         "runs with ea-bot isolation; there is no opt-out. Remove the env "
-        "var and ensure the ea-bot user exists. See docs/SECURITY.md.\n"
+        "var and ensure the ea-bot user exists. See docs/security-model.md.\n"
     )
     sys.exit(2)
 

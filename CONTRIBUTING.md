@@ -39,7 +39,7 @@ first; the operating file is read on every turn of every install.
 - The [code of conduct](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1)
   applies in issues, Discussions and pull requests.
 - Open an issue first for a change larger than a small fix.
-- Read `docs/SECURITY.md`. The approval gates (the Send and Create buttons),
+- Read `docs/security-model.md`. The approval gates (the Send and Create buttons),
   the mail mediator and the separate OS user are the core of the design. A
   change that weakens them will not be merged.
 - Read `docs/plugins.md`. A capability for one person or one institution
@@ -110,7 +110,7 @@ ea-system/                     # this repository
 │   └── ...
 ├── ea_plugins/                # helpers a plugin imports: scoped ledger, mediated mail
 ├── skills/                    # instruction sets for the scheduled agents
-├── docs/                      # INSTALL.md, SETUP.md, ARCHITECTURE.md, SECURITY.md, the runbook
+├── docs/                      # INSTALL.md, SETUP.md, ARCHITECTURE.md, security-model.md, the runbook
 ├── docs/ea/                   # topic guides appended to CLAUDE.md when a message needs them
 ├── .claude/agents/            # the email-author subagent
 ├── .claude/skills/setup/      # the /setup install skill

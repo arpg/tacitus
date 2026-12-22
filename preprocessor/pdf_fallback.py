@@ -32,7 +32,7 @@ same file) and the sudo policy lets the owner run it as that account,
 which cannot read the mail token; else as the owner. As the owner, a
 parser exploit can still read what the owner can read, the token cache
 included: that is what the sandbox removes and this level does not
-(docs/SECURITY.md, "Mail attachments").
+(docs/security-model.md, "Mail attachments").
 
 The program's first stderr line names what held (`PDF-SEPARATED <how>`,
 written before pdftotext starts). The owner takes stdout as untrusted

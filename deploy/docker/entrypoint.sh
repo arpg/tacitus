@@ -15,7 +15,7 @@
 # Owner services run from /opt/ea-system, the copy whose parent root
 # owns. The deployed copy in ea-bot's home is where Claude sessions run;
 # its parent is ea-bot's, so an owner process never runs code from it
-# (docs/SECURITY.md, owner services off the ea-bot tree).
+# (docs/security-model.md, owner services off the ea-bot tree).
 #
 # Roles:
 #   init             prepare the volumes, render the install overlay and

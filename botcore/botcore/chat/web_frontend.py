@@ -318,7 +318,7 @@ STORE_FILE = "webchat.sqlite"
 FILES_DIR = "webchat-files"
 PAIR_FILE = "webchat-pair.token"
 # The Unix socket tailscale serve may reach the chat on (Linux), beside the
-# store in the owner-private directory (docs/SECURITY.md, Web chat).
+# store in the owner-private directory (docs/security-model.md, Web chat).
 UNIX_SOCKET_FILE = "webchat-serve.sock"
 # The HTTPS port docs/SETUP.md publishes the chat on with tailscale serve.
 WEB_SERVE_PORT = 8444
@@ -3641,7 +3641,7 @@ class WebFrontend(ChatFrontend):
         self.store_path = Path(store_path)
         # The Unix socket tailscale serve may reach the chat on: Linux only,
         # beside the store unless the block names another path; "" turns it
-        # off (tailnet_source, docs/SECURITY.md, Web chat).
+        # off (tailnet_source, docs/security-model.md, Web chat).
         sock = cfg.get("unix_socket")
         if not (sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")):
             self.unix_path = ""
@@ -4349,7 +4349,7 @@ class WebFrontend(ChatFrontend):
         if not self.trusted_config:
             return ("the chat block does not come from the owner-private chat.json, so its "
                     "bind, public_url, login and token file may not be the owner's; the web "
-                    "chat serves only that block (docs/SECURITY.md, Web chat)")
+                    "chat serves only that block (docs/security-model.md, Web chat)")
         return None
 
     def _place_refusal(self) -> str | None:

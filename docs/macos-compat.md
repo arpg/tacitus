@@ -29,7 +29,7 @@ into ea-bot's space.
 
 Isolation runs Claude subprocesses as a separate `ea-bot` Unix user so
 Claude cannot touch source code, config, or auth tokens. It is
-**mandatory**: Layer 1 of the security model (`docs/SECURITY.md`). Both
+**mandatory**: Layer 1 of the security model (`docs/security-model.md`). Both
 `ea-chat-bot.py` and `run-agent.sh` refuse to start if the `ea-bot` user is
 missing, and there is no `EA_ISOLATION_MODE` opt-out. An earlier iteration
 of the code auto-disabled isolation on Darwin; that behaviour has been

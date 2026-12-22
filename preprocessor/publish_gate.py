@@ -35,7 +35,7 @@ mediated install the bot mints into the owner-private directory and the
 resident's check goes through the mediator, so no file the resident writes
 passes it. The git credentials stay in ea-bot space, so the gate binds the
 EA's tools, not the token: a lane with raw git and the token could push
-without it (docs/SECURITY.md, "Public publishing").
+without it (docs/security-model.md, "Public publishing").
 """
 from __future__ import annotations
 
