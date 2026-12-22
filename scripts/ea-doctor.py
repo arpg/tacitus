@@ -1526,6 +1526,42 @@ def _web_private_problem(path: Path, kind: str) -> str | None:
     return None
 
 
+def _tailnet_source():
+    """botcore/botcore/chat/tailnet_source.py from this checkout, loaded by
+    path (standard library only)."""
+    import importlib.util
+    name = "_doctor_tailnet_source"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "botcore" / "botcore" / "chat" / "tailnet_source.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod                  # its dataclass looks itself up there
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return mod
+
+
+def check_web_tailnet_header() -> None:
+    """The `web chat: Tailscale sign-in` row: the bot takes the login
+    header only from tailscaled 1.98 or newer, and only for a request from
+    another device of the tailnet (docs/SECURITY.md, Web chat). The
+    daemon's version, read as you, as the bot reads it; info when this
+    computer has no Tailscale command at a fixed place."""
+    name = "web chat: Tailscale sign-in"
+    try:
+        ts = _tailnet_source()
+        facts, why = ts.read_facts()
+        level, detail, fix = ts.describe(facts, why)
+    except Exception as e:  # a row, never a crash
+        warn(name, f"the Tailscale check did not run ({e})")
+        return
+    {"ok": ok, "info": info}.get(level, warn)(name, detail, fix)
+
+
 def check_web(wcfg: dict) -> None:
     """The web chat's block as the bot serves it (docs/webchat.md, Config
     and Identity and auth): the settings (from the owner-private chat.json,
@@ -1641,6 +1677,8 @@ def check_web(wcfg: dict) -> None:
              f"and no pairing token at {token}",
              f"set web.tailscale_login in {chat_json} to your login (`tailscale whois` shows "
              f"it), or start the bot once: it writes the pairing token there; {restart}")
+    if login and header_on and not container:
+        check_web_tailnet_header()
 
     # the store, and what it holds
     facts = _check_web_store(store, store_dir, ot.inside_roots(store, roots), chat_json, restart)
