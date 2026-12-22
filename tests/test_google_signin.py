@@ -200,6 +200,51 @@ def test_an_unknown_or_old_link_is_refused(signin, monkeypatch):
     assert G.finish(_redirect("../../etc/passwd" + "x" * 20))["status"] == "error"
 
 
+def test_six_pastes_at_once_trade_the_code_once(signin, monkeypatch):
+    """A double paste, or the app sending one message twice: each paste
+    claims the link by renaming its record before any trade, so one
+    finishes and the others hear it was used, with one token request."""
+    import threading
+    out = G.start("you@gmail.com")
+    trades, lock = [], threading.Lock()
+
+    class SlowFlow(FakeFlow):
+        def fetch_token(self, code):
+            with lock:
+                trades.append(code)
+            time.sleep(0.05)
+            return {"scope": G.SERVICES["drive"]["scopes"]}
+    monkeypatch.setattr(G, "_flow", lambda scopes, **kw: SlowFlow())
+    gate, results = threading.Barrier(6), []
+
+    def paste():
+        gate.wait()
+        res = G.finish(_redirect(out["state"]))
+        with lock:
+            results.append(res)
+    threads = [threading.Thread(target=paste) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert len(trades) == 1, trades
+    assert sorted(r["status"] for r in results) == ["error"] * 5 + ["ok"]
+    assert all("used already" in r["text"] for r in results if r["status"] == "error")
+    # The record keeps the done mark only: no verifier stays behind.
+    assert json.loads((signin["dir"] / f"{out['state']}.used").read_text()) == {}
+    assert not (signin["dir"] / f"{out['state']}.json").exists()
+
+
+def test_a_failed_trade_uses_the_link_up_too(signin, monkeypatch):
+    out = G.start("you@gmail.com")
+    _fake_flow(monkeypatch, error=RuntimeError("(invalid_grant) Bad Request"))
+    assert "only once" in G.finish(_redirect(out["state"]))["text"]
+    _fake_flow(monkeypatch, token={"scope": G.SERVICES["drive"]["scopes"]})
+    again = G.finish(_redirect(out["state"]))
+    assert again["status"] == "error" and "used already" in again["text"]
+    assert json.loads((signin["dir"] / f"{out['state']}.used").read_text()) == {}
+
+
 # ---------------------------------------------------------------------------
 # The bot's side: the command, the pasted address, the staged request
 # ---------------------------------------------------------------------------

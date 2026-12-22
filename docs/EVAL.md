@@ -422,6 +422,13 @@ Exit codes: 0 green, 1 red or amber, 2 harness, 3 skipped, 4 limited.
   not run" line, never an alarm), a skipped run or a run that stopped
   before its verdict records nothing. Toggle: `release_tests_enabled` in the
   owner-private `~/.ea-private/evals.json`; off, the light never shows it.
+- Hourly (`crontab.master`, optional): `tests/release/run_weekly.sh
+  --if-limited` runs the suite again only when the newest full run was
+  `limited` and its limit has reset (`resets_at`, else six hours after the
+  run). It prints and posts nothing otherwise, and a retry that meets the
+  limit again posts no second "could not run" line. One run holds
+  `release-tests/.run.lock`; another that meets it exits at once. The line:
+  `17 * * * * $HOME/ea-system/tests/release/run_weekly.sh --if-limited >> $HOME/.ea-private/logs/release-tests.log 2>&1`
 - Cutting a tag: `scripts/cut-tag.sh v1.2.0 [-m "..."] [--push]` checks
   the branch, the tree and the CHANGELOG heading, runs the suite on HEAD
   as `--tag v1.2.0`, and tags on green or amber. Red or harness stops it

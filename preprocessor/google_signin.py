@@ -372,34 +372,33 @@ def is_redirect(text: str) -> bool:
     return find_redirect(text) is not None
 
 
-def _load(state: str) -> dict | None:
+def _take(state: str) -> dict | None:
+    """Claim a link's record for its one use, whatever comes next: its file
+    is renamed to `<state>.used` first, in the checked folder, so of two
+    pastes one rename wins and the other finds the file gone (as
+    outlook_signin._take does). The winner reads the record from its new
+    name, which then keeps only the mark that the link was ours and is
+    done, never the verifier. None when the link was not waiting; {} when
+    its record cannot be read."""
     if not _STATE_RE.fullmatch(state or ""):
         return None
-    path = _pending_dir() / f"{state}.json"
+    d = _pending_dir()
     try:
-        record = json.loads(_owner_trust.read_owner_file(path))
+        with _owner_trust.open_owner_dir(d) as dfd:
+            os.rename(f"{state}.json", f"{state}.used", src_dir_fd=dfd, dst_dir_fd=dfd)
+    except (FileNotFoundError, _owner_trust.OwnerTrustError):
+        return None
+    try:
+        record = json.loads(_owner_trust.read_owner_file(d / f"{state}.used"))
     except (FileNotFoundError, ValueError, OSError, _owner_trust.OwnerTrustError):
-        return None
-    if not isinstance(record, dict) or record.get("state") != state:
-        return None
-    if time.time() - float(record.get("created") or 0) > PENDING_TTL_S:
-        _drop(state)
-        return {"expired": True}
-    return record
-
-
-def _drop(state: str) -> None:
-    """Forget a link's verifier, leaving a mark that the link was ours and
-    is done (`<state>.used`), so its address pasted again is told apart
-    from one no link of the bot's made."""
+        record = None
     try:
-        _owner_trust.write_owner_file(_pending_dir() / f"{state}.used", "{}")
+        _owner_trust.write_owner_file(d / f"{state}.used", "{}")
     except (OSError, _owner_trust.OwnerTrustError):
         pass
-    try:
-        (_pending_dir() / f"{state}.json").unlink()
-    except OSError:
-        pass
+    if not isinstance(record, dict) or record.get("state") != state:
+        return {}
+    return record
 
 
 def _was_ours(state: str) -> bool:
@@ -449,31 +448,37 @@ def _narrowed(creds, scopes: list[str], granted: set[str]):
 
 def finish(text: str) -> dict:
     """Trade the code in a pasted address for a token, save it and check it.
-    Returns {"status": "ok"|"api_off"|"error", "text": <the chat reply>, ...}."""
+    The paste claims the link first (_take), so of two pastes of one
+    address, or a double tap of Send, only one trades the code; the other
+    hears it was used. Returns {"status": "ok"|"api_off"|"error", "text":
+    <the chat reply>, ...}."""
     found = find_redirect(text)
     if not found:
         return {"status": "error", "text": ":x: That message holds no sign-in address."}
     state, code, error = found
-    record = _load(state)
-    if record and record.get("expired"):
+    record = _take(state)  # one use, whatever comes next
+    if record is None and _was_ours(state):
+        return {"status": "error",
+                "text": ":information_source: That sign-in address was used already, so nothing "
+                        "more changed."}
+    if record is None:
+        # No link this module made (or one long gone): a warning, never a
+        # way on with it (signin_addresses.unmatched_text).
+        return {"status": "error", "text": _addresses.unmatched_text()}
+    try:
+        age = time.time() - float(record.get("created") or 0)
+    except (TypeError, ValueError):
+        age = -1
+    if not record or not 0 <= age <= PENDING_TTL_S:
         return {"status": "error",
                 "text": ":x: That sign-in link is more than two days old, so its address no longer "
                         "works. Say `connect Google Drive <account>` (or Google Calendar, or Gmail) "
                         "for a new one."}
-    if not record and _was_ours(state):
-        return {"status": "error",
-                "text": ":information_source: That sign-in address was used already, so nothing "
-                        "more changed."}
-    if not record:
-        # No link this module made (or one long gone): a warning, never a
-        # way on with it (signin_addresses.unmatched_text).
-        return {"status": "error", "text": _addresses.unmatched_text()}
     service, requested = record["service"], record["account"]
     spec = SERVICES.get(service) or SERVICES["drive"]
     asked = _record_scopes(record, spec)
     again = f"Say `connect {spec['label']} {requested}` for a new link."
     if error or not code:
-        _drop(state)
         why = "you did not allow the access" if error == "access_denied" else f"Google answered {error or 'no code'}"
         return {"status": "error", "text": f":x: The sign-in did not finish: {why}. {again}"}
     # Google returns only the scopes the user left ticked; the check below
@@ -485,12 +490,10 @@ def finish(text: str) -> dict:
     except SigninError as e:
         return {"status": "error", "text": e.text}
     except Exception as e:  # noqa: BLE001 - oauthlib raises its own error classes
-        _drop(state)
         detail = "it works only once, and only for about ten minutes" \
             if "invalid_grant" in str(e) else str(e)[:160]
         return {"status": "error",
                 "text": f":x: Google refused that sign-in address: {detail}. {again}"}
-    _drop(state)
     granted = _granted(token)
     missing = set(spec["scopes"]) - granted
     if missing:

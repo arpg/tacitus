@@ -331,6 +331,8 @@ GENERIC_CHECK =("warn", "A check failed", f"One of {_brand.product()}'s own chec
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
 # turns do not run there), and the breakers (the breaker source reads them).
+# How the sentinel's recent_failures detail names a failed-attempt file (sentinel.FAILED_ATTEMPT; a test holds the two together).
+FAILED_ATTEMPT = "failed-attempt file:"
 SENTINEL_NOISE = frozenset({"crontab_drift", "resident_pane", "circuit_breakers"})
 # The deploy check when the program files are not protected: a problem.
 _UNSAFE_TREE = ("problem", "Program files unprotected",
@@ -371,6 +373,14 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         if check == "mail_sign_in" and _signed_in_since(ctx, checked):
             continue
         detail = str(r.get("detail") or "")[:DETAIL_CHARS]
+        if check == "recent_failures":
+            # A failed run the briefing checks and the record of scheduled runs already show (or that a retry
+            # mended) is not a second condition: only a failed-attempt file, which nothing else sees, is.
+            files = [h.strip() for h in detail.split(";") if FAILED_ATTEMPT in h]
+            if not files:
+                continue
+            detail = "Failed-attempt files in the last day: " + "; ".join(
+                h.split(FAILED_ATTEMPT, 1)[1].strip() for h in files)
         level, title, line, todo, push = _sentinel_words(check, detail)
         action = dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None
         if check == "mail_sign_in" and _outlook_from_chat():
@@ -394,7 +404,7 @@ def sentinel_cleared(ctx: Ctx) -> list[dict]:
         if not isinstance(c, dict):
             continue
         check, until = str(c.get("check") or ""), _ts(c.get("until"))
-        if not _NAME_RE.match(check) or check in SENTINEL_NOISE or not until \
+        if not _NAME_RE.match(check) or check in SENTINEL_NOISE or check == "recent_failures" or not until \
                 or ctx.now - until > HISTORY_KEEP_S:
             continue
         level, title, line, _todo, _push = _sentinel_words(check, "")

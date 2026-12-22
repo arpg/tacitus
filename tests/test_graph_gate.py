@@ -489,9 +489,22 @@ print(json.dumps(sorted({os.path.relpath(os.path.realpath(m.__file__), root)
 
 def test_no_test_sees_the_machines_gate():
     """conftest.py points the marker at a path that does not exist, so a
-    test on a machine with the gate installed never asks the live gate."""
+    test on a machine with the gate installed never asks the live gate;
+    and the fixed path the owner's own sign-in reads, through its module
+    attribute, since no environment variable moves it."""
     assert os.environ["EA_GRAPH_GATE_MARKER"] != client.MARKER
     assert not os.path.exists(os.environ["EA_GRAPH_GATE_MARKER"]) and not client.on()
+    assert client.ROOT_MARKER != client.MARKER and not client.installed()
+
+
+def test_the_root_marker_is_read_whatever_the_environment_says(tmp_path, monkeypatch):
+    root = tmp_path / "enabled"
+    root.write_text("")
+    monkeypatch.setattr(client, "ROOT_MARKER", str(root))
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "pointed-elsewhere"))
+    assert client.installed() and not client.on()
+    root.unlink()
+    assert not client.installed()
 
 
 # -- the owner's passkey -----------------------------------------------------------

@@ -31,6 +31,19 @@ for _name in [n for n in os.environ if n.startswith("GIT_")]:
 # the live gate. No test sees the machine's gate: the marker it reads is a
 # path that does not exist. A test of the gate itself names its own.
 os.environ["EA_GRAPH_GATE_MARKER"] = os.path.join(tempfile.tempdir, "ea-test-no-graph-gate")
+# The owner's own Outlook sign-in also reads root's marker at its fixed
+# path, which no environment variable moves (graph_gate_client.installed,
+# outlook_signin.gate_installed). Its module attribute points at the same
+# missing path, set once here on the module every `import
+# graph_gate_client` then finds, so no test sees that marker either.
+import sys as _sys
+_preprocessor = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "preprocessor")
+_sys.path.insert(0, _preprocessor)
+try:
+    import graph_gate_client as _gate_client
+finally:
+    _sys.path.remove(_preprocessor)
+_gate_client.ROOT_MARKER = os.environ["EA_GRAPH_GATE_MARKER"]
 
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in

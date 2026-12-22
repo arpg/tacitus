@@ -16,7 +16,9 @@ The child, before it reads a byte:
 - has an empty environment, `/` as its directory and no descriptor but
   its three pipes, so no token, key or path an owner variable names;
 - bounds itself: address space, CPU time, open files, no file it may
-  grow, no core;
+  grow, no core; macOS refuses the address-space limit, so there the
+  owner watches the child's memory and ends it past the same bound
+  (memory_watch);
 - on Linux, confines itself with what the kernel offers any user, with
   no install step: no_new_privs; a Landlock domain in which it may read
   only the system's programs and libraries, the Python install, the
@@ -77,6 +79,8 @@ MAX_TEXT_BYTES = 4_000_000
 MAX_FRAME_BYTES = MAX_TEXT_BYTES + 2100
 MAX_INPUT_BYTES = 64_000_000
 MEMORY_BYTES = 1 << 30
+MEMORY_FAILED = "failed: the PDF reader went past its memory bound"
+WATCH_EVERY_S = 0.1
 CPU_SECONDS = 60
 OPEN_FILES = 64
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", "LANG": "C.UTF-8",
@@ -214,6 +218,131 @@ def full(confined: str) -> bool:
     return linux or "sandbox-exec" in parts
 
 
+# ── the memory watch (macOS) ─────────────────────────────────────────
+#
+# macOS refuses the address-space limit: setrlimit(RLIMIT_AS), an alias of
+# RLIMIT_RSS there, and setrlimit(RLIMIT_DATA) both fail. So on macOS the
+# owner bounds the child's memory itself: every WATCH_EVERY_S while the
+# child runs it adds up the memory of the child's process group (the child
+# and any program it started, pdftotext included) and ends the group past
+# MEMORY_BYTES, and the read fails (MEMORY_FAILED). A process's memory is
+# the larger of its resident size and its physical footprint; the footprint
+# counts the pages macOS compresses, which the resident size leaves out.
+# libproc (proc_listpids, proc_pid_rusage, in libSystem) reads a process of
+# the same user with no privilege; `ps -o rss=` for the child alone is the
+# fallback. The bound is the watch's interval late at most. Linux keeps
+# RLIMIT_AS, which the kernel holds.
+
+_LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
+_PROC_PGRP_ONLY = 2
+_RUSAGE_INFO_V0 = 0
+_RUSAGE_FIELDS = ("user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups", "pageins",
+                  "wired_size", "resident_size", "phys_footprint", "proc_start_abstime",
+                  "proc_exit_abstime")
+
+
+def _libsystem():
+    import ctypes
+    return ctypes.CDLL(_LIBSYSTEM, use_errno=True)
+
+
+def process_memory(pid: int) -> int | None:
+    """One process's memory in bytes (the larger of its resident size and
+    its physical footprint), or None where libproc cannot read it."""
+    import ctypes
+
+    class RusageInfoV0(ctypes.Structure):
+        _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in _RUSAGE_FIELDS]
+    try:
+        info = RusageInfoV0()
+        if _libsystem().proc_pid_rusage(ctypes.c_int(int(pid)), ctypes.c_int(_RUSAGE_INFO_V0),
+                                        ctypes.byref(info)) != 0:
+            return None
+    except (OSError, AttributeError, ValueError, TypeError):
+        return None
+    return max(int(info.resident_size), int(info.phys_footprint))
+
+
+def group_pids(pgid: int) -> list[int]:
+    """The processes of the process group `pgid` (libproc), else the
+    leader alone."""
+    import ctypes
+    try:
+        lib = _libsystem()
+        need = lib.proc_listpids(ctypes.c_uint32(_PROC_PGRP_ONLY), ctypes.c_uint32(int(pgid)), None, 0)
+        if need <= 0:
+            return [int(pgid)]
+        buf = (ctypes.c_int * (need // ctypes.sizeof(ctypes.c_int) + 32))()
+        got = lib.proc_listpids(ctypes.c_uint32(_PROC_PGRP_ONLY), ctypes.c_uint32(int(pgid)), buf,
+                                ctypes.sizeof(buf))
+    except (OSError, AttributeError, ValueError, TypeError):
+        return [int(pgid)]
+    pids = [p for p in buf[:max(0, got) // ctypes.sizeof(ctypes.c_int)] if p > 0]
+    return pids or [int(pgid)]
+
+
+def _ps_memory(pid: int) -> int | None:
+    try:
+        r = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True,
+                           text=True, timeout=5, env={"PATH": "/usr/bin:/bin"})
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    kib = r.stdout.strip()
+    return int(kib) * 1024 if r.returncode == 0 and kib.isdigit() else None
+
+
+def group_memory(pgid: int) -> int | None:
+    """The memory in bytes of the process group `pgid`: the sum over the
+    processes libproc reads, else the leader's resident size by ps; None
+    when neither reads it."""
+    seen = [m for m in (process_memory(p) for p in group_pids(pgid)) if m is not None]
+    return sum(seen) if seen else _ps_memory(pgid)
+
+
+def memory_watch(bound: int | None = None, reader=None):
+    """The watch read_sandboxed hands pdf_fallback.run_capped: "memory"
+    once the group the child leads holds more than `bound` bytes
+    (MEMORY_BYTES), else ''."""
+    limit = MEMORY_BYTES if bound is None else int(bound)
+    read = reader or group_memory
+
+    def check(pid: int) -> str:
+        used = read(pid)
+        return "memory" if used is not None and used > limit else ""
+    return check
+
+
+def watches_memory() -> bool:
+    """Whether the owner bounds the child's memory by watching it: on
+    macOS, where the kernel refuses the limit, when this process can read
+    its own memory that way."""
+    return sys.platform == "darwin" and (process_memory(os.getpid()) is not None
+                                         or _ps_memory(os.getpid()) is not None)
+
+
+def _watch_here() -> bool:
+    """Whether read_sandboxed watches the child's memory: on macOS, where
+    the kernel holds no address-space limit."""
+    return sys.platform == "darwin"
+
+
+def with_watch(confined: str) -> str:
+    """The child's confinement word as the owner reads with it: an
+    address-space limit the platform refused (`unbounded-as`) is held by
+    the owner's watch (`rss-watch`)."""
+    out, held = [], False
+    for part in str(confined or "").split("+"):
+        if part.startswith("unbounded-"):
+            names = part[len("unbounded-"):].split(".")
+            held = held or "as" in names
+            names = [n for n in names if n != "as"]
+            if names:
+                out.append("unbounded-" + ".".join(names))
+        elif part:
+            out.append(part)
+    return "+".join(out + (["rss-watch"] if held else []))
+
+
 class ProbeError(RuntimeError):
     pass
 
@@ -253,6 +382,8 @@ def _pdf_utils():
 
 def _choose() -> dict:
     confined = _probe()
+    if watches_memory():
+        confined = with_watch(confined)
     if full(confined):
         return {"level": SANDBOXED, "confined": confined, "tool": "", "user": "", "why": ""}
     fb = _fallback()
@@ -402,11 +533,14 @@ def read_sandboxed(pdf_bytes: bytes, max_pages: int = 10, *, runner=None) -> tup
     """(text, status) of a PDF read in the confined child. Any answer but a
     clean frame from a fully confined child is ("", "failed: ..."): no
     text from a child that did not answer as one. The child's stdout is
-    taken up to MAX_FRAME_BYTES; one byte more ends it."""
+    taken up to MAX_FRAME_BYTES; one byte more ends it. On macOS the owner
+    watches the child's memory (memory_watch) and ends it past
+    MEMORY_BYTES."""
+    watch = {"watch": memory_watch(), "watch_every": WATCH_EVERY_S} if _watch_here() else {}
     try:
         p = (runner or _fallback().run_capped)(
             command(max_pages), input=bytes(pdf_bytes), timeout=TIMEOUT_S, cap=MAX_FRAME_BYTES,
-            env=dict(ENV), cwd="/", close_fds=True, start_new_session=True)
+            env=dict(ENV), cwd="/", close_fds=True, start_new_session=True, **watch)
     except subprocess.TimeoutExpired:
         return "", f"failed: the PDF reader ran past {TIMEOUT_S} s"
     except (OSError, subprocess.SubprocessError) as e:
@@ -414,6 +548,8 @@ def read_sandboxed(pdf_bytes: bytes, max_pages: int = 10, *, runner=None) -> tup
     problem = getattr(p, "problem", "") or ""
     if problem == "timeout":
         return "", f"failed: the PDF reader ran past {TIMEOUT_S} s"
+    if problem == "memory":
+        return "", MEMORY_FAILED
     if problem.startswith("start"):
         return "", f"failed: the PDF reader did not start ({problem[len('start: '):] or 'unknown'})"
     reply = _unframe(p.stdout or b"") if p.returncode == 0 and not problem else None

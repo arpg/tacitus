@@ -21,9 +21,14 @@ for one passes the text through `redact`. They are:
   - a conversation's default title (session_registry.title_from_message)
   - the conversation index (session_index.py)
 
-and where the front end lets the bot change the owner's message (the web
-chat), the pasted message itself is replaced with the redacted text once
-the bot answered it.
+The web chat's store keeps the owner's words through `redact` from the
+first write on (botcore's owner_text, installed by the chat package): the
+bot is handed the message as typed, and the store's row, its search index
+and its event log never hold the code, not even before the bot answers.
+Where the front end lets the bot change the owner's message after (the web
+chat), the bot also replaces it with the redacted text once it answered;
+Slack lets a bot change only its own posts, so there the readers above
+are the whole rule.
 
 An address is found with or without its scheme (a copy from a phone's
 address bar may drop it), on either loopback name and any port, and is a

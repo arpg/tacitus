@@ -269,6 +269,7 @@ from typing import Any
 from . import files as _files
 from . import find as _find
 from . import names as _names
+from . import owner_text as _owner_text
 from . import relay_crypto, web_bundle, web_push, web_push_policy
 from .base import (
     AlreadyArchived,
@@ -2650,7 +2651,11 @@ class WebStore:
                 kind: str, text: str, card: dict | None, file: dict | None, at: float,
                 event: str | None, history: bool) -> dict:
         """add_message's insert, inside the caller's transaction; it links a
-        card or a pointer to a card to its conversation (_link)."""
+        card or a pointer to a card to its conversation (_link). The owner's
+        words go in as the host keeps them (owner_text.keep), from this
+        first write on."""
+        if author == OWNER:
+            text = _owner_text.keep(text or "")
         cur = self._conn.execute(
             "INSERT INTO messages(channel, id, thread_key, author, kind, text, card, file, "
             "reactions, posted_at, updated_at, history) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -2706,7 +2711,8 @@ class WebStore:
         """Change a message's fields (text, kind, card, file, reactions) and
         append `event`; None when there is no such message. A message the
         owner removed keeps no text, card or file: a change to those is
-        dropped."""
+        dropped. A new text of the owner's is kept as the host keeps it
+        (owner_text.keep)."""
         bad = set(fields) - {"text", "kind", "card", "file", "reactions"}
         if bad:
             raise ValueError(f"not a message field: {sorted(bad)}")
@@ -2720,6 +2726,8 @@ class WebStore:
                       if row["deleted_at"] is None or k not in ("text", "card", "file")}
             if not change:
                 return self._msg_json(row)
+            if "text" in change and row["author"] == OWNER:
+                change["text"] = _owner_text.keep(change["text"] or "")
             sets, args = ["updated_at=?"], [time.time()]
             for key, val in change.items():
                 if key in ("card", "file", "reactions"):
@@ -2767,7 +2775,9 @@ class WebStore:
         """The owner's new text for a message: the text it replaces joins the
         row's edit history (`edits`, a JSON list of {"text", "at"}) and
         updated_at rises, with an `update` event. The same text writes
-        nothing."""
+        nothing. The new text is kept as the host keeps it (owner_text.keep)."""
+        text = _owner_text.keep(text or "")
+
         def change(row: sqlite3.Row) -> dict | None:
             if (row["text"] or "") == text:
                 return None
@@ -5648,7 +5658,9 @@ class WebFrontend(ChatFrontend):
         again, never a silent "ok". `tap`: a canned text a tap sent (the
         app's mark), so none of it is his typed words; `typed`: the words
         he typed within `text` when a caller wraps them in its own (the
-        core's owner_words reads both from `raw`)."""
+        core's owner_words reads both from `raw`). The dispatch carries
+        `text` as typed; the store keeps it as the host keeps the owner's
+        words (owner_text.keep)."""
         seen = self._nonce_seen(nonce)
         if seen is not None:
             return seen, None
