@@ -67,7 +67,12 @@ computer: the chat and the status light name `enable-graph-gate.sh
 --sign-in`. Where root turned the gate's sign-in from the chat on, the
 gate makes the sign-in itself and the owner's side only relays the link
 and the pasted address ("A sign-in from the chat" under Layer 6, which
-says what turning it on trades).
+says what turning it on trades). The owner's own sign-in never runs where
+root installed the gate: whether a process asks the gate follows
+`EA_GRAPH_GATE_MARKER` first (a test hook), so each step also reads
+root's marker at its fixed path (`graph_gate_client.installed`), and a
+process whose environment points the hook elsewhere is refused with the
+gate's step all the same.
 
 - **The trigger is a tap.** `connect Outlook` (the owner's own message,
   or the status light's Sign in again, which says it) only posts a :lock:
@@ -103,10 +108,13 @@ says what turning it on trades).
   owner's kept words, the thread history a turn reads, the chat the
   briefing and the lanes read (`chat_read.py`), a conversation's export,
   its default title and the conversation index. On the web chat the
-  pasted message itself is changed to leave the address out once the bot
-  answered it; Slack lets a bot change only its own posts, so there the
-  owner's message stays as sent and only those readers leave the code
-  out. An address whose state is no link the bot sent (Outlook's or
+  store keeps the owner's words with the address left out from its first
+  write on (botcore's `owner_text`, which the chat package points at
+  `signin_addresses.redact`): the bot is handed the message as typed, and
+  the store's row, its search index and its event log never hold the
+  code, even before the bot answers. Slack lets a bot change only its own
+  posts, so there the owner's message stays as sent and only those
+  readers leave the code out. An address whose state is no link the bot sent (Outlook's or
   Google's), or that has no state at all, gets a warning not to go on
   with that link, never a way on with it.
 - **Only the same account.** `finish` trades the code into a cache of
@@ -133,7 +141,7 @@ says what turning it on trades).
 | Archive email | do-and-tell | Moves to archive (reversible, not deletion) |
 | Read/search email and calendar | ungated | Read-only |
 | Read Google Docs and Drive files | ungated | Read-only: `drive_client.py read`, `search` and `download`, SAFE verbs the mediator runs with a token that holds only the `drive.readonly` scope; no Drive write verb exists. A download lands in the resident's own space through the mediator's output staging, and the owner side never parses a file's bytes |
-| Ask for a Google sign-in link | ungated | The EA stages `pending-google-signin.json` (an account and a service: Drive, Calendar or Gmail) and the bot posts a sign-in link; `connect Google Drive <account>`, `connect Google Calendar <account>` and `connect Gmail <account>` do the same. Each asks for the scopes its client asks for in a terminal, and Gmail asks for label changes only when the account's sign-in allows them already or the user's own chat message says `with labels` for an account with no Gmail sign-in (never from the staged file, never widening a token). Nothing is granted until the user approves at Google and pastes the address the browser lands on. The bot answers that message itself and never hands it to a model, and no reader that hands chat text on keeps the code ("No copy of a pasted address goes on", above); an address no link of the bot's made gets a warning; it trades the code with the PKCE verifier it kept in the owner-private directory (`preprocessor/google_signin.py`), so the code alone redeems nothing and works once. The log names the message and keeps the code out |
+| Ask for a Google sign-in link | ungated | The EA stages `pending-google-signin.json` (an account and a service: Drive, Calendar or Gmail) and the bot posts a sign-in link; `connect Google Drive <account>`, `connect Google Calendar <account>` and `connect Gmail <account>` do the same. Each asks for the scopes its client asks for in a terminal, and Gmail asks for label changes only when the account's sign-in allows them already or the user's own chat message says `with labels` for an account with no Gmail sign-in (never from the staged file, never widening a token). Nothing is granted until the user approves at Google and pastes the address the browser lands on. The bot answers that message itself and never hands it to a model, and no reader that hands chat text on keeps the code ("No copy of a pasted address goes on", above); an address no link of the bot's made gets a warning; it claims the link by renaming its record before anything else, so of two pastes one trades the code and the other hears it was used, and trades the code with the PKCE verifier it kept in the owner-private directory (`preprocessor/google_signin.py`), so the code alone redeems nothing and works once. The log names the message and keeps the code out |
 | Read Teams DMs | ungated | Read-only. Through Graph, the SAFE verb `graph_actions.py get-teams-chats` with a separate delegated Chat.Read token; or a SAFE verb of the teams-dms owner plugin (`get-teams-dms`, the Teams chat service), run by the mediator from the owner's lock. The plugin wins when installed |
 | Create/move/delete an attendee-less hold on the EA-Managed calendar | ungated | The assistant's own rule store. Nothing on it has attendees, so nothing there mails anyone, and `calendar_reconciler.py` rewrites it every 30 minutes anyway. Enforced on both sides of the mediation boundary; every other calendar write stays button-required. Which calendar that is comes from the owner-private `calendars.json` (`owner_trust.py seed --calendar`), never from the resident's own `scheduling-preferences.json`; with no such file, no calendar write is ungated and the reconciler writes nothing. Only a process known to be the resident (its user, or a test's scratch tree) reads the config's id, as a hint; every other process, including an owner process the owner checks misclassify, reads the private file only (`mail_mediation.owner_side`). A move or delete there also needs the event to have no attendees and EA-Managed as its organizer. |
 
@@ -1043,6 +1051,15 @@ what the platform gives any user, with no install step:
 | Writes | nothing | nothing |
 | Network | no socket at all (seccomp), so neither TCP nor the mail gate's Unix socket | none |
 | Other processes | no ptrace; no signal outside its domain (Landlock 6 and later) | signals to itself only |
+| Memory | the kernel's address-space limit | the owner's watch, below |
+
+macOS refuses the memory limit (`setrlimit` of `RLIMIT_AS` and of
+`RLIMIT_DATA` both fail there), so the owner holds it: every 100 ms it
+adds up the memory of the child's process group (each process's resident
+size or physical footprint, whichever is larger, read with libproc), and
+past 1 GB it ends the group and the read fails ("the PDF reader went past
+its memory bound"). The bound is at most one interval late. `--check`
+names it `rss-watch`. The CPU time limit holds on both.
 
 The owner takes back only a clean frame from a child that says it is
 fully confined: the status, the text's length, how it was confined, then
@@ -1716,6 +1733,15 @@ rules, and where each is enforced:
   then `~/.ea-private/secrets.env`, then the legacy `~/.ea/.env.secrets`
   only if it is a regular file, not a symlink, owned by this user and
   writable by no one else.
+- **A plugin's secrets never pass through an owner process.**
+  `run-plugin.sh` starts a plugin's collector and its Claude run behind
+  `scripts/env-file-exec.py`, run as the resident: the helper reads the
+  plugin's `.env.secrets` as data (the loader, interpreter and identity
+  variables refused), sets the rest in its own environment and runs the
+  command. The sudo command lines name the file only, never a value or a
+  name: an argument list shows to every local account for the run's
+  length, and a Mac has no `hidepid`. `tests/test_no_token_on_argv.py`
+  runs both commands and reads the process list while they run.
 - **Units load owner-private env files only.** After
   `deploy/harden-permissions.sh`, both services' `EnvironmentFile`s are
   in `~/.ea-private`; the script refuses to finish if a unit still loads a

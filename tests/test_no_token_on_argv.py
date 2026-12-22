@@ -245,5 +245,240 @@ def test_no_owner_code_reads_the_token_to_pass_it_on():
     assert not bad, bad
 
 
+# ── a plugin's own secrets (run-plugin.sh) ──────────────────────────────
+#
+# A plugin's .env.secrets lives in the resident's space. run-plugin.sh used
+# to read it and put each KEY=VALUE on the `sudo -u ea-bot env ...` lines of
+# the plugin's collector and its Claude run (#848). Now the resident's
+# scripts/env-file-exec.py reads the file and execs the command, and the
+# command lines name the file only. These tests run the two blocks of
+# run-plugin.sh as they are, through bash, with a stub sudo that records
+# each argument list and its environment and runs the command as this
+# user, a stub claude that records its own and takes a snapshot of the
+# process list while the whole chain runs, and a made-up secret.
+
+PLUGIN_SECRET_NAME = "PLUGIN_PROBE_KEY_X9"
+PLUGIN_SECRET = "plugin-made-up-" + "V4lue-" * 5
+PLUGIN_QUOTED = "plugin-quoted-" + "Qv-" * 6
+RUN_PLUGIN = ROOT / "run-plugin.sh"
+
+PLUGIN_SUDO = """#!/bin/sh
+# Records the call (each argument ended by a NUL, the call by a record
+# separator) and its environment, then runs the command as this user.
+for a in "$@"; do printf '%s\\000' "$a"; done >> "$SUDO_ARGV"
+printf '\\036' >> "$SUDO_ARGV"
+env >> "$SUDO_ENV"
+pwd >> "$SUDO_CWD"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -n) shift ;;
+        -u) shift 2 ;;
+        --) shift; break ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+exec "$@"
+"""
+
+PLUGIN_CLAUDE = """#!/bin/sh
+# The model run's claude: records its arguments and environment, takes the
+# process list while every process of the run is alive, and ends with a
+# result event.
+for a in "$@"; do printf '%s\\n' "$a"; done > "{out}/claude-argv"
+env > "{out}/claude-env"
+if command -v ps >/dev/null 2>&1; then
+    ps -A -ww -o command= > "{out}/ps-model" 2>/dev/null || echo no-ps > "{out}/ps-model"
+else
+    echo no-ps > "{out}/ps-model"
+fi
+echo '{{"type": "result", "result": ":sparkles: the digest", "total_cost_usd": 0}}'
+"""
+
+PLUGIN_COLLECT = """import json, os, subprocess
+try:
+    snap = subprocess.run(["ps", "-A", "-ww", "-o", "command="], capture_output=True,
+                          text=True, timeout=30).stdout
+except (OSError, subprocess.SubprocessError):
+    snap = "no-ps"
+open({ps!r}, "w").write(snap or "no-ps")
+open({env!r}, "w").write(json.dumps(dict(os.environ)))
+print(json.dumps({{"should_post": True}}))
+"""
+
+
+def _plugin_owner_python(real: str) -> str:
+    """The owner's python3 for the model block: the work record is off, the
+    cost logger records its environment and passes the post on, and any
+    other call (scripts/run-bounded.py where no `timeout` exists) runs the
+    real interpreter."""
+    return ("#!/bin/sh\n"
+            'case "$*" in\n'
+            "  *item_work*) exit 1 ;;\n"
+            '  *log_claude_cost.py*) env > "$OWNER_LOGGER_ENV"; out=$(cat)\n'
+            '    case "$out" in *\'"type": "result"\'*) printf \'%s\\n\' ":sparkles: the digest"; exit 0 ;; esac\n'
+            "    exit 1 ;;\n"
+            "esac\n"
+            f'exec "{real}" "$@"\n')
+
+
+def _plugin_block(start: str, end: str) -> str:
+    src = RUN_PLUGIN.read_text()
+    i = src.index(start)
+    return src[i:src.index(end, i)]
+
+
+def _plugin_model_block() -> str:
+    m = re.search(r'\nset \+e\n# The work record \(preprocessor/item_work\.py.*?\n'
+                  r'    log "Claude invocation failed \(rc=\$rc\)\."\n    exit "\$rc"\nfi\n',
+                  RUN_PLUGIN.read_text(), re.S)
+    assert m, "the model run block is gone from run-plugin.sh"
+    return m.group(0)
+
+
+def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT) -> dict:
+    """run-plugin.sh's collect step and its model run, through bash, with a
+    made-up secret in the plugin's .env.secrets. Returns what each part
+    recorded."""
+    import shlex
+    import host_tools
+    out = tmp_path / "out"
+    out.mkdir()
+    bot_home = tmp_path / "bot-home"
+    plugin = bot_home / ".ea" / "plugins" / "demo"
+    (plugin / "state").mkdir(parents=True)
+    (bot_home / ".local" / "bin").mkdir(parents=True)
+    claude = bot_home / ".local" / "bin" / "claude"
+    claude.write_text(PLUGIN_CLAUDE.format(out=out))
+    claude.chmod(0o755)
+    (plugin / "collect.py").write_text(PLUGIN_COLLECT.format(ps=str(out / "ps-collect"),
+                                                             env=str(out / "collect-env.json")))
+    (plugin / ".env.secrets").write_text(
+        f"{PLUGIN_SECRET_NAME}={PLUGIN_SECRET}\n"
+        f'export PLUGIN_QUOTED_X9="{PLUGIN_QUOTED}"\n'
+        "LD_PRELOAD=/made/up/lib.so\nPYTHONPATH=/made/up\nENABLE_CLAUDEAI_MCP_SERVERS=true\n")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name, body in (("sudo", PLUGIN_SUDO), ("python3-owner", _plugin_owner_python(sys.executable))):
+        (tools / name).write_text(body)
+        (tools / name).chmod(0o755)
+    log_file = tmp_path / "plugin.log"
+    q = shlex.quote
+    prelude = (
+        "set -euo pipefail\n"
+        f"PYTHON3={q(str(tools / 'python3-owner'))}\nSCRIPT_DIR={q(str(ROOT))}\n"
+        f"OWNER_IO={q(str(ROOT / 'scripts' / 'owner-io.sh'))}\nEA_DIR={q(str(bot_home / '.ea'))}\n"
+        f"EA_BOT_HOME={q(str(bot_home))}\nEA_BOT_SCRIPT_DIR={q(str(resident_tree))}\n"
+        f"EA_BOT_PLUGIN_DIR={q(str(plugin))}\nEA_BOT_PLUGIN_STATE={q(str(plugin / 'state'))}\n"
+        f"EA_BOT_COLLECT_OUT={q(str(plugin / 'state' / 'last-collect.json'))}\n"
+        f"EA_BOT_PYTHON3={q(sys.executable)}\nPLUGIN_NAME=demo\nCHANNEL_KEY=demo\n"
+        "PLUGIN_RUN_ID=cron-plugin-demo-20261120-090000\nLEDGER_SCOPE=read=own,write=none\n"
+        f"LOG_FILE={q(str(log_file))}\nLOG_DIR={q(str(tmp_path))}\nCOLLECT_EXTRA_ARGS=()\n"
+        'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
+        + next(ln for ln in RUN_PLUGIN.read_text().splitlines() if ln.startswith("sudo() {")) + "\n")
+    model_prelude = (
+        'PROMPT="Begin now."\nTIMEOUT=60\nMODEL=sonnet\nALLOWED_TOOLS=Read\n'
+        "DISALLOWED_TOOLS=WebFetch\nCLAUDE_FLAGS=()\nMCP_ENV=(ENABLE_CLAUDEAI_MCP_SERVERS=false)\n"
+        "MCP_FLAGS=(--strict-mcp-config)\n")
+    script = (prelude + _plugin_block('log "Running collect.py..."', "COLLECT_SIZE=")
+              + model_prelude + _plugin_model_block() + 'printf "OUT<%s>" "$CLAUDE_OUTPUT"\n')
+    env = {"PATH": host_tools.stub_path(tools), "HOME": str(tmp_path),
+           "SUDO_ARGV": str(out / "sudo-argv"), "SUDO_ENV": str(out / "sudo-env"),
+           "SUDO_CWD": str(out / "sudo-cwd"), "OWNER_LOGGER_ENV": str(out / "logger-env")}
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=180,
+                       cwd=str(tmp_path))
+    assert r.returncode == 0 and "OUT<:sparkles: the digest>" in r.stdout, (
+        r.stdout[-600:], r.stderr[-800:], log_file.read_text()[-800:] if log_file.exists() else "")
+    calls = [c.split("\0")[:-1] for c in (out / "sudo-argv").read_text().split("\x1e") if c]
+    return {"calls": calls, "sudo_env": (out / "sudo-env").read_text(),
+            "sudo_cwd": (out / "sudo-cwd").read_text().split("\n")[:-1],
+            "collect_env": json.loads((out / "collect-env.json").read_text()),
+            "claude_env": dict(ln.split("=", 1) for ln in (out / "claude-env").read_text().splitlines()
+                               if "=" in ln),
+            "claude_argv": (out / "claude-argv").read_text(),
+            "logger_env": (out / "logger-env").read_text(),
+            "ps": {"collect": (out / "ps-collect").read_text(), "model": (out / "ps-model").read_text()},
+            "log": log_file.read_text()}
+
+
+def _plugin_runs(calls: list[list[str]]) -> list[list[str]]:
+    """The two sudo calls that start the plugin's own commands (the rest
+    are owner-io.sh's reads and writes as the resident)."""
+    return [c for c in calls if any(a.endswith("env-file-exec.py") or a == "-c" for a in c)
+            and any(a == "env" for a in c)]
+
+
+def test_a_plugins_secrets_reach_its_commands_and_no_argument_list(tmp_path):
+    got = _run_a_plugin(tmp_path)
+    # The plugin contract holds: the collector and the model run see the
+    # file's variables; the refused ones never reach them; the runner's own
+    # settings win over the file's.
+    assert got["collect_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
+    assert got["collect_env"]["PLUGIN_QUOTED_X9"] == PLUGIN_QUOTED
+    assert "LD_PRELOAD" not in got["collect_env"]
+    assert got["collect_env"]["PYTHONPATH"] == f"{ROOT}/preprocessor:{ROOT}"
+    assert got["collect_env"]["EA_PLUGIN_NAME"] == "demo"
+    assert got["claude_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
+    assert got["claude_env"]["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    assert "LD_PRELOAD" not in got["claude_env"] and "PYTHONPATH" not in got["claude_env"]
+    assert "LD_PRELOAD, PYTHONPATH" in got["log"] and PLUGIN_SECRET not in got["log"]
+    # The two plugin commands went through the helper, with the file's path.
+    runs = _plugin_runs(got["calls"])
+    assert len(runs) == 2, got["calls"]
+    for cmd in runs:
+        assert str(tmp_path / "bot-home" / ".ea" / "plugins" / "demo" / ".env.secrets") in cmd
+    # Every hop starts from /, which the assistant's account can read (on a
+    # Mac a Python started in the owner's directory stops at its first
+    # import), never from the directory the runner was started in.
+    assert got["sudo_cwd"] and set(got["sudo_cwd"]) == {"/"}, got["sudo_cwd"]
+    # No argument list holds a value or a name: not sudo's, not claude's.
+    for cmd in got["calls"] + [got["claude_argv"].splitlines()]:
+        for a in cmd:
+            for bad in (PLUGIN_SECRET, PLUGIN_QUOTED, PLUGIN_SECRET_NAME, "PLUGIN_QUOTED_X9"):
+                assert bad not in a, "a plugin's secret on a command line"
+    # No owner process holds a value: not sudo's environment, not the cost
+    # logger's (an owner process reads nothing of the file).
+    for owner_env in (got["sudo_env"], got["logger_env"]):
+        assert PLUGIN_SECRET not in owner_env and PLUGIN_SECRET_NAME not in owner_env
+
+
+def test_the_process_list_never_shows_a_plugins_secret(tmp_path):
+    """The live check, on Linux and on a Mac: while the collector runs and
+    while the model runs, every process's arguments (what any local
+    account reads) hold neither the value nor its name."""
+    got = _run_a_plugin(tmp_path)
+    running = {"collect": str(tmp_path / "bot-home" / ".ea" / "plugins" / "demo" / "collect.py"),
+               "model": str(tmp_path / "bot-home" / ".local" / "bin" / "claude")}
+    seen = 0
+    for when, snap in got["ps"].items():
+        if snap.strip() == "no-ps":
+            continue
+        seen += 1
+        assert running[when] in snap, f"{when}: the snapshot missed the run"
+        for bad in (PLUGIN_SECRET, PLUGIN_QUOTED, PLUGIN_SECRET_NAME):
+            assert bad not in snap, f"{when}: a plugin's secret in the process list"
+    if not seen:
+        pytest.skip("no ps on this host")
+
+
+def test_a_resident_tree_without_the_helper_runs_its_text_from_the_owners_tree(tmp_path):
+    """Where the resident's copy of the code lacks the helper (a tree the
+    deploy has not reached yet), its program text from run-plugin.sh's own
+    tree goes on the command line: code, never a secret."""
+    got = _run_a_plugin(tmp_path, resident_tree=tmp_path / "old-tree")
+    assert got["collect_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
+    assert got["claude_env"][PLUGIN_SECRET_NAME] == PLUGIN_SECRET
+    for cmd in _plugin_runs(got["calls"]):
+        assert cmd[cmd.index("-c") + 1] == (ROOT / "scripts" / "env-file-exec.py").read_text().rstrip("\n")
+    for cmd in got["calls"]:
+        assert not [a for a in cmd if PLUGIN_SECRET in a or PLUGIN_SECRET_NAME in a]
+
+
+def test_the_runner_never_reads_the_plugins_secrets_itself():
+    src = "\n".join(ln for ln in RUN_PLUGIN.read_text().splitlines() if not ln.lstrip().startswith("#"))
+    assert ".env.secrets" in src and '"$OWNER_IO" kv' not in src and "PLUGIN_SECRETS_ENV" not in src
+    assert src.count('"${ENV_FILE_EXEC[@]}"') == 2
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

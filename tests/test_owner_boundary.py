@@ -334,16 +334,70 @@ def test_shared_paths_are_handled_as_ea_bot():
     assert _io(w, "mv", str(w["private"] / "a"), str(s / "b")).returncode != 0
 
 
+ENV_FILE_EXEC = REPO / "scripts" / "env-file-exec.py"
+SHOW_ENV = ("import json, os; print(json.dumps({k: os.environ.get(k) for k in "
+            "('API_KEY', 'TOKEN', 'GLOB', 'PATH', 'LD_PRELOAD', 'PYTHONPATH', 'EA_DIR', 'SPACED')}))")
+
+
+def _env_file_exec(path: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-I", str(ENV_FILE_EXEC), str(path), "--",
+                           sys.executable, "-I", "-c", SHOW_ENV],
+                          capture_output=True, text=True, timeout=60,
+                          env=env if env is not None else {"PATH": os.environ["PATH"]})
+
+
 def test_plugin_secrets_parse_as_data():
+    """scripts/env-file-exec.py, which the resident runs in front of a
+    plugin's commands, reads the plugin's secrets as data and refuses the
+    loader, interpreter and identity variables, naming keys only."""
     w = _world()
+    marker = w["root"] / "ran"
     f = w["private"] / "plugin.env.secrets"
     f.write_text("API_KEY=abc$def\nTOKEN=\"quoted\"\nGLOB=*\nPATH=/evil\n"
                  "LD_PRELOAD=/evil.so\nPYTHONPATH=/evil\nEA_DIR=/evil\n"
-                 "SPACED=a b\n")
-    r = _io(w, "kv", str(f))
-    entries = r.stdout.split("\0")[:-1]
-    assert entries == ["API_KEY=abc$def", "TOKEN=quoted", "GLOB=*"], entries
+                 f"SPACED=a b\nexport X=`touch {marker}`\n")
+    r = _env_file_exec(f)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got == {"API_KEY": "abc$def", "TOKEN": "quoted", "GLOB": "*", "PATH": os.environ["PATH"],
+                   "LD_PRELOAD": None, "PYTHONPATH": None, "EA_DIR": None, "SPACED": None}, got
     assert "EA_DIR, LD_PRELOAD, PATH, PYTHONPATH" in r.stderr and "SPACED" in r.stderr
+    assert "/evil" not in r.stderr and "abc$def" not in r.stderr
+    assert not marker.exists()
+
+
+def test_plugin_secrets_file_missing_or_not_a_file_still_runs_the_command():
+    w = _world()
+    r = _env_file_exec(w["private"] / "absent")
+    assert r.returncode == 0 and r.stderr == "" and json.loads(r.stdout)["API_KEY"] is None
+    fifo = w["private"] / "fifo"
+    os.mkfifo(fifo, 0o600)
+    r = _env_file_exec(fifo)
+    assert r.returncode == 0 and "not a regular file" in r.stderr, r.stderr
+    bad = subprocess.run([sys.executable, "-I", str(ENV_FILE_EXEC), str(fifo), "--",
+                          str(w["root"] / "no-such-command")], capture_output=True, text=True,
+                         timeout=60, env={"PATH": os.environ["PATH"]})
+    assert bad.returncode == 127 and "command not found" in bad.stderr
+    assert subprocess.run([sys.executable, "-I", str(ENV_FILE_EXEC), str(fifo)], capture_output=True,
+                          timeout=60, env={"PATH": os.environ["PATH"]}).returncode == 2
+
+
+def test_the_plugin_secrets_parser_reads_lines_as_owner_io_does():
+    """Two parsers read the one line format: owner-io.sh's for the owner's
+    env files, env-file-exec.py's for a plugin's. Each line splits into the
+    same key and value in both."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("env_file_exec", ENV_FILE_EXEC)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    owner = _owner_io_python()
+    text = "\n".join([
+        "# comment", "", "A=1", "export B=two", "C='single quoted'", 'D="double # kept"',
+        "E=plain # a comment", "F='open", 'G="closed" trailing', "H=", "not a line",
+        "  I = spaced", "J=x=y", "K='q' # note", "lower_case=ok",
+    ])
+    assert helper.entries(text) == owner["_entries"](text)
+    assert helper.unquote(" 'v' ") == owner["_unquote"](" 'v' ")
 
 
 # ── run-agent.sh and run-plugin.sh write ea-bot space as ea-bot ─────────

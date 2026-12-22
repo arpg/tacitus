@@ -1358,3 +1358,26 @@ def test_the_pdf_record_is_read_only_as_an_owner_file(ctx):
     _write(ctx.private / PC.RECORD, {"version": 1, "level": "not-read", "how": "<b>made up</b>",
                                      "since": NOW, "last": NOW})
     assert L.src_pdf(ctx) == []
+
+
+def test_a_failed_run_in_a_log_is_not_a_second_condition_but_a_failed_attempt_file_is(ctx, tmp_path, monkeypatch):
+    """The sentinel's recent_failures stays whole for its own alert; the light shows it only for a
+    failed-attempt file, which no other check or record sees."""
+    import sentinel as S
+    assert L.FAILED_ATTEMPT == S.FAILED_ATTEMPT
+    logs = tmp_path / "joblogs"
+    logs.mkdir()
+    monkeypatch.setattr(S, "LOG_DIR", logs)
+    (logs / "morning-briefing-20260610-040001.log").write_text("OUTPUT VALIDATION FAILED\nretried\nPosted.\n")
+    ok, detail = S.check_recent_failures()
+    assert not ok and "OUTPUT VALIDATION FAILED" in detail   # the sentinel's own alert keeps it
+    sentinel(ctx, [{"check": "recent_failures", "ok": ok, "detail": detail}])
+    assert L.src_sentinel(ctx) == []                          # a run that recovered is no condition
+    (logs / "morning-briefing-failed-attempt-20260610.txt").write_text("made-up")
+    ok, detail = S.check_recent_failures()
+    sentinel(ctx, [{"check": "recent_failures", "ok": ok, "detail": detail}])
+    [cond] = L.src_sentinel(ctx)
+    assert cond.id == "sentinel:recent_failures" and cond.level == "warn"
+    assert "morning-briefing-failed-attempt-20260610.txt" in cond.detail and "OUTPUT VALIDATION" not in cond.detail
+    sentinel(ctx, [], cleared=[{"check": "recent_failures", "since": iso(NOW - 3000), "until": iso(NOW - 600)}])
+    assert L.sentinel_cleared(ctx) == []

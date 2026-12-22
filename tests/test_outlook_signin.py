@@ -1621,3 +1621,77 @@ def test_the_marker_override_is_the_owners_alone_and_fails_closed(ms, tmp_path, 
     with pytest.raises(O.Refused) as e:
         O.check()
     assert O.FIRST_STEP in e.value.text and ms["fake"].calls == []
+
+
+def test_beside_an_installed_gate_the_owner_side_refuses_whatever_the_environment(ms, tmp_path,
+                                                                                   monkeypatch):
+    """Where root installed the gate, the owner's own sign-in never runs,
+    even in a process whose EA_GRAPH_GATE_MARKER points elsewhere and with
+    an owner cache that holds the account (#891): check, begin and finish
+    each read root's marker at its fixed path and name the gate's step,
+    and nothing reaches Microsoft or the owner's cache."""
+    import graph_gate_client as gate_client
+    nonce = O.new_card()
+    O.claim_card(nonce)
+    token = _mint(nonce)
+    out = O.begin({"token": token, "nonce": nonce, "card": {"channel": "C", "id": "m"}})
+    landed = ms["fake"].authorize(_link(out["text"]))            # a link made before root installed it
+    before = ms["cache"].read_bytes()
+    ms["fake"].calls.clear()
+    root = tmp_path / "root-gate-enabled"
+    root.write_text("")
+    monkeypatch.setattr(gate_client, "ROOT_MARKER", str(root))
+    monkeypatch.setenv("EA_GRAPH_GATE_MARKER", str(tmp_path / "pointed-elsewhere"))
+    assert not O.gate_on() and O.gate_installed()
+    ok, why = O.available()
+    assert not ok and O.GATE_STEP in why
+    with pytest.raises(O.Refused) as e:
+        O.check()
+    assert O.GATE_STEP in e.value.text
+    nonce2 = O.new_card()
+    O.claim_card(nonce2)
+    token2 = _mint(nonce2)
+    with pytest.raises(O.Refused) as e:
+        O.begin({"token": token2, "nonce": nonce2})
+    assert O.GATE_STEP in e.value.text
+    res = O.finish(landed)
+    assert res["status"] == "error" and "Graph gate holds the Outlook sign-in" in res["text"]
+    assert ms["fake"].calls == [] and ms["cache"].read_bytes() == before
+    # The refused begin spent neither the tap's token nor the card.
+    monkeypatch.setattr(gate_client, "ROOT_MARKER", str(tmp_path / "gone"))
+    assert O.begin({"token": token2, "nonce": nonce2})["status"] == "link"
+
+
+def _age(state, seconds):
+    """A link's record made `seconds` ago."""
+    path = O._dir() / f"{state}.json"
+    rec = json.loads(path.read_text())
+    rec["created"] = time.time() - seconds
+    path.write_text(json.dumps(rec))
+
+
+def test_a_link_past_its_time_is_dropped_with_its_card_after_a_restart(ms):
+    old = _tap({"channel": "C-card", "id": "card-old"})
+    fresh = _tap({"channel": "C-card", "id": "card-fresh"})
+    _age(old["state"], 16 * 60)
+    _age(fresh["state"], 5 * 60)
+    assert O.drop_expired_links() == [{"channel": "C-card", "id": "card-old"}]
+    assert O.drop_expired_links() == []                    # each link ends once
+    late = O.finish(ms["fake"].authorize(_link(old["text"])))
+    assert late["status"] == "error" and "card" not in late
+    assert O.finish(ms["fake"].authorize(_link(fresh["text"])))["status"] == "ok"   # a link still in time works
+
+
+def test_the_bots_sweep_takes_an_old_link_off_its_card(bot):
+    bot["ns"]["_handle_outlook_signin"]("C-main", "t1", "m1", "connect Outlook")
+    _press(bot, bot["cards"][0][2])
+    link = bot["statuses"][-1]
+    assert "login.microsoftonline.com" in link[2]
+    [state] = [p.stem for p in O._dir().glob(O.STATE_PREFIX + "*.json")]
+    bot["ns"]["_LAST_LINK_SWEEP"][0] = 0.0
+    bot["ns"]["_sweep_outlook_links"]()
+    assert bot["statuses"][-1] == link                      # still in time: the card keeps its link
+    _age(state, 16 * 60)
+    bot["ns"]["_LAST_LINK_SWEEP"][0] = 0.0
+    bot["ns"]["_sweep_outlook_links"]()
+    assert bot["statuses"][-1] == ("C-dm", "card-9", O.expired_text())

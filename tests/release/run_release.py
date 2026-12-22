@@ -73,6 +73,13 @@ measured (not harness, not limited), or --baseline <run id>. A harness or
 limited run does not mark the fingerprint as run, so the next scheduled
 run tries again.
 
+A limited run is tried again when its limit has reset: `--retry-due`
+exits 0 when the newest full run is `limited` and its reset has passed
+(`resets_at`, else RETRY_AFTER_S after the run), else 3 and prints
+nothing; `--retry` runs as that retry (no skip, and a second limit posts
+no line). run_weekly.sh --if-limited does both, for an hourly cron line.
+One run holds the store's lock: another that meets it exits 3 at once.
+
 Exit: 0 green, 1 red or amber, 2 harness, 3 skipped (unchanged, or no
 case ran), 4 limited.
 
@@ -88,6 +95,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -805,6 +813,38 @@ def verdict_for(lanes: dict, baseline: dict | None) -> tuple[str, list[str]]:
     return "green", reasons
 
 
+# How long after a limited run the next try waits when the CLI gave only words for the reset.
+RETRY_AFTER_S = 6 * 3600
+
+
+def retry_due(runs: list[dict], now: float) -> bool:
+    """Whether the newest run is a full run a limit stopped and that limit
+    has reset: at `resets_at` when the run kept one, else RETRY_AFTER_S
+    after the run. A later run of any verdict ends the wait."""
+    if not runs or runs[-1].get("verdict") != "limited" or runs[-1].get("partial"):
+        return False
+    last = runs[-1]
+    at = (last.get("limit") or {}).get("resets_at")
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0:
+        return now >= at
+    try:
+        return now >= dt.datetime.fromisoformat(str(last.get("run_at"))).timestamp() + RETRY_AFTER_S
+    except ValueError:
+        return False
+
+
+def hold_store(store: Path):
+    """The store's run lock, or None when another run holds it."""
+    _private_dir(store)
+    fh = (store / ".run.lock").open("a")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
 def read_runs(store: Path) -> list[dict]:
     p = store / "runs.jsonl"
     if not p.exists():
@@ -907,6 +947,10 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=int, default=BRIEFING_TIMEOUT_S)
     ap.add_argument("--skip-if-unchanged", action="store_true",
                     help="exit 3 when code, models and switches match the last run")
+    ap.add_argument("--retry-due", action="store_true",
+                    help="print nothing; exit 0 when the newest run was limited and its limit has reset, else 3")
+    ap.add_argument("--retry", action="store_true",
+                    help="this run retries a limited one: it never skips as unchanged and posts no line for a second limit")
     ap.add_argument("--alert", action="store_true", help="post a red, amber or harness verdict to chat")
     ap.add_argument("--dry-run", action="store_true", help="show routing and cases; call no model")
     ap.add_argument("--json", action="store_true")
@@ -914,6 +958,14 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     store = store_dir()
+    if a.retry_due or a.retry:
+        lock = hold_store(store)  # kept open for the run
+        if lock is None:
+            return EXIT_SKIPPED
+        if a.retry_due:
+            return EXIT_GREEN if retry_due(read_runs(store), time.time()) else EXIT_SKIPPED
+        if not retry_due(read_runs(store), time.time()):
+            return EXIT_SKIPPED
     sw = switches()
     model = a.claude_model or claude_model()
     owners = route(sw, a.harness)
@@ -1044,7 +1096,9 @@ def main(argv=None) -> int:
         print(report_text(summary, results, skipped, a.verbose))
         print(f"  stored: {store / 'runs' / (run_id + '.json')}")
 
-    if a.alert and verdict == "limited":
+    if a.retry and verdict == "limited":
+        pass  # the first limit posted its line; a retry that meets the limit again posts none
+    elif a.alert and verdict == "limited":
         # Not an alarm and not a failed run: one quiet line.
         _alert(f"Release tests {run_id} could not run: {cli_limit.words(limit)}. "
                f"{len(not_run)} of {len(plan)} cases did not run; the next run tries again.",

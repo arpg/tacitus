@@ -30,12 +30,12 @@ request that closed the gap.
 | No crontab or `at` job of its own | `/etc/cron.deny`, `/etc/at.deny` (the hardening) | `/usr/lib/cron/cron.deny`, `at.deny` (`deploy/deny-resident-cron.sh`); before it, ea-bot installed a crontab | proven | PR #868 |
 | No persistent job of its own | systemd user units, linger off | launchd refuses a bootstrap, load or submit from ea-bot, which has no login session; the audit lists its `~/Library/LaunchAgents` | proven | PR #868 |
 | No ssh login as it | `DenyUsers` drop-in (`ssh-deny-resident.sh`) | the same drop-in (macOS includes `sshd_config.d/*`); PAM also refuses its `/usr/bin/false` shell | proven: with a real shell and the Remote Login group, ea-bot logged in and forwarded a port; with the drop-in, refused | PR #868 |
-| Other users' processes hidden from it | `/proc` with `hidepid=invisible` | none: every account sees every process's arguments (not its environment) | missing (no Mac setting) | #848 |
-| No secret on a command line | the Claude token, the gateway token and the Graph secret go as files | the same; the cron lanes' Graph secret moved to a file; a plugin's secrets still go on the sudo line | degraded | #848 |
+| Other users' processes hidden from it | `/proc` with `hidepid=invisible` | none: every account sees every process's arguments (not its environment), so no secret goes on a command line | missing (no Mac setting) | PR #903 |
+| No secret on a command line | the Claude token, the gateway token and the Graph secret go as files; a plugin's secrets reach its commands through `scripts/env-file-exec.py`, run as the resident | the same; the cron lanes' Graph secret moved to a file | test (`tests/test_no_token_on_argv.py` reads the process list during a plugin run) | PR #903 |
 | The token folder pinned | bind mounts (`pin-auth-dir.sh`) | none: ea-bot can rename `auth/` or `~/.ea` aside, which stops mail and plants nothing; the audit says so | missing | #852 |
 | No reach to local services and networks | nftables per uid (`enable-resident-netpolicy.sh`) | pf rules per uid in the anchor `com.apple/250.ea-resident` (the same script runs `deploy/macos/resident-netpolicy.sh`); a root job every minute refills this Mac's addresses and networks from the live interfaces and checks the policy is in effect; link-local through lo0 refused to every user; ICMP, multicast and a neighbour's IPv6 link-local are outside pf's `user` match | degraded: on the test Mac ea-bot was refused at the web chat's port, the LAN gateway, this Mac's tailnet and link-local addresses and an IPv4-mapped loopback, and reached the tailnet resolver, names and the internet, while the owner reached all of them; a network joined later (an alias on en0) was refused within the job's next run; the same after a reboot; `pfctl -d` was undone at once; a lo0 skip, a main ruleset without the anchor point and an earlier pass quick each made the job report "not in effect" and the doctor warn; multicast from ea-bot reached a listener | PR #910, #909 |
 | The mediator's writes confined | systemd sandbox (`mediator-sandbox.sh`) | none | missing | #846 |
-| A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); no memory bound (macOS refuses the limit) | degraded | #847, #662 |
+| A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); macOS refuses the memory limit, so the owner watches the child's process group every 100 ms and ends it past 1 GB; the CPU limit holds | proven: a child that wrote 3 GB was ended at 1.2 GB within a second (without the watch it wrote all 3 GB); a CPU-bound child ended at its limit | PR #905 |
 | The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #868 |
 | A second name of a file kept out of `auth/` | `fs.protected_hardlinks` and the link count | the link count (`deploy/tree-custody.sh`) | test | |
 | The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`) | none | missing | #851 |
@@ -76,7 +76,7 @@ request that closed the gap.
 
 ## Counts
 
-Of the 36 rows: 15 proven, 9 test, 4 degraded, 7 missing, 1 not
+Of the 36 rows: 16 proven, 10 test, 2 degraded, 7 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
