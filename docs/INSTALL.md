@@ -13,12 +13,13 @@ browser, and your phone. [Your steps](#your-steps) lists them. A
 `reviewer` install without Google needs three.
 
 [SETUP.md](SETUP.md) is the reference behind each step. You need it only
-when a step fails or you want the background; setup and the health check
+when a step fails or you want the background. Setup and the health check
 point you to the right section.
 
 ## 1. Before you start
 
-Start the IT request first. Everything else fits in one sitting.
+Start the IT request first. You can complete everything else in one
+sitting.
 
 | What | Needed for | Lead time | How |
 |---|---|---|---|
@@ -32,15 +33,16 @@ Start the IT request first. Everything else fits in one sitting.
 | A Slack workspace | `assistant` and `collaborator` on Slack instead | minutes | One private channel and one bot app (SETUP.md "Slack"). |
 | A model you host | advanced, optional | varies | Any OpenAI-compatible endpoint (vLLM, Ollama). It reads mail and writes drafts in place of Claude. Setup skips it unless you ask (SETUP.md "Advanced: your own model"). See [docs/remote-llm.md](remote-llm.md). |
 
-Python 3.10 to 3.14 must be on the machine. On macOS use Homebrew's
-Python; Apple's `/usr/bin/python3` is 3.9. `install.sh` checks this and
-names the command that installs what is missing.
-[install-macos.md](install-macos.md) is the Mac path one step at a time,
-with what each step shows and what to do when it shows something else.
+The machine must have Python 3.10 through 3.14 installed. On macOS, use
+Homebrew's Python. Apple's `/usr/bin/python3` is version 3.9, which is
+too old. `install.sh` checks the Python version and names the command
+that installs whatever is missing. [install-macos.md](install-macos.md)
+walks you through the Mac setup one step at a time. It shows what each
+step displays and what to do when it displays something unexpected.
 
 ## 2. Choose a mode
 
-Setup asks this first. `assistant` is the default.
+Setup asks this question first. `assistant` is the default mode.
 
 | Mode | What you get | Time to install |
 |---|---|---|
@@ -48,46 +50,49 @@ Setup asks this first. `assistant` is the default.
 | `assistant` | One chat on your phone: the web chat (or Slack) with the EA channel, your DM with the Send and Create cards, scheduling and digests in the same app, plugins. No project rooms. | Longer: the seven steps below. |
 | `collaborator` | The assistant, plus a room for each big project. | The same as `assistant`. |
 
-Without a chat there are no cards, and sending needs a card's token. So
-a `reviewer` install cannot send mail or create an event at all. For a
-reviewer that writes no drafts either, set `"drafting": false` in
-`~/.ea/config/ea-config.json`; a deny list in every launcher enforces it.
+Without a chat, there are no cards. Sending requires a card's token. A
+`reviewer` install therefore cannot send mail or create an event at all.
+To configure a reviewer so that it also writes no drafts, set
+`"drafting": false` in `~/.ea/config/ea-config.json`. A deny list in
+every launcher enforces this setting.
 
 To add the chat later, run
-`./scripts/install/setup.sh --profile assistant --install-cron` (it
-records the new mode), then `claude "/setup"` in the checkout. Setup
-skips what is already done. Between `assistant` and `collaborator`
-nothing else changes:
-`python3 preprocessor/ea_config.py set-profile collaborator` turns the
-project rooms on, and `set-profile assistant` turns them off.
+`./scripts/install/setup.sh --profile assistant --install-cron` (this
+records the new mode), then run `claude "/setup"` in the checkout.
+Setup skips steps that are already done. Between `assistant` and
+`collaborator`, nothing else changes. Run
+`python3 preprocessor/ea_config.py set-profile collaborator` to turn
+the project rooms on. Run `set-profile assistant` to turn them off.
 
 ## 3. Run the installer
 
-On the machine the EA will run on:
+Run this on the machine where the EA will run:
 
 ```bash
 git clone https://github.com/arpg/tacitus.git ea-system && cd ea-system && ./install.sh   # clone, install, open setup
 ```
 
-Or from anywhere, with no checkout yet:
+Or run this from any directory, even when no checkout exists yet:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/arpg/tacitus/main/install.sh | bash   # the same installer, fetched
 ```
 
-`install.sh` checks git, curl, Python and sudo, and names the command for
-anything missing. It says how many of the later steps are yours and how
-many ask for your password. It installs Claude Code if it is not on your PATH,
-clones the repository to `~/ea-system` when you are not already in a
-checkout, installs the Python packages, and opens Claude Code on the
-`/setup` skill. Running it again says what is already done and moves on.
+`install.sh` checks for git, curl, Python and sudo. It names the command for
+anything it finds missing. It reports how many of the later steps you must
+perform yourself and how many require your password. It installs Claude Code
+if Claude Code is not on your PATH. It clones the repository to `~/ea-system`
+when you are not already inside a checkout. It installs the Python packages.
+It opens Claude Code on the `/setup` skill. Running `install.sh` again reports
+what is already done and moves on to the remaining steps.
 
-With Codex on your PATH and no Claude Code, it installs no Claude Code.
-It says that setup will use Codex and starts the setup page
-(`scripts/install/setup_web.py`), which asks the same questions in your
-browser with no AI behind it and ends with the steps left for the
-terminal. It records the pick in `~/.local/share/ea-system/harness`, and
-setup's "Claude or Codex" question starts from it.
+If Codex is on your PATH and Claude Code is not installed, the script
+does not install Claude Code. It tells you that setup will use Codex. It
+starts the setup page (`scripts/install/setup_web.py`), which asks the
+same questions in your browser with no AI behind it and ends with the
+steps left for the terminal. It records your choice in
+`~/.local/share/ea-system/harness`. The "Claude or Codex" question in
+setup starts from that recorded choice.
 
 | Option | Effect |
 |---|---|
@@ -101,19 +106,19 @@ setup's "Claude or Codex" question starts from it.
 
 ### Keep a second terminal open
 
-Some steps need your password or a pasted address: the Google sign-in
-and the one root step (steps 4 and 6 below). Claude Code cannot type
-those for you. Setup asks you to open a second terminal in the checkout, gives
-you the exact line to run there, and checks the result before it goes
-on.
+Some steps need your password or a pasted address. These are the Google
+sign-in and the one root step (steps 4 and 6 below). Claude Code cannot type
+those for you. Setup asks you to open a second terminal in the checkout. It
+gives you the exact line to run there. It checks the result before it goes on.
 
 ### What setup asks
 
-Setup first offers a page in your browser: the same questions, one
-screen per topic, on your phone or laptop ([docs/setup-web.md](setup-web.md)).
-The page writes the same files as the terminal and signs in to nothing;
-setup goes on from where the page stops. Or answer in the terminal, one
-question at a time.
+Setup first opens a page in your browser. The page shows the same questions,
+one screen per topic, on your phone or laptop
+([docs/setup-web.md](setup-web.md)). The page writes the same files as the
+terminal and does not sign in to any service. Setup continues from where the
+page stops. Alternatively, you can answer in the terminal, one question at a
+time.
 
 The first run asks about eight questions: the mode and the notice, your
 name and work address, your time zone, the chat and its address, and
@@ -205,20 +210,21 @@ steps 3, 4 and 5. A `collaborator` install has the same seven steps
 as `assistant`. With Slack in place of the web chat, the Slack app
 (SETUP.md "Slack") comes before step 6 and there is no step 7.
 
-Each part of step 6 is its own script, which also runs alone: the one
-command only orders them and asks once. On macOS step 6 is the same command,
-with the same one screen; it takes the macOS order in
-`deploy/apply-host-macos.sh` (SETUP.md "macOS notes" and "launchd"): the
-account with `dscl` (`scripts/install/setup-ea-user-macos.sh`), the
-overlay, ea-bot's token login (ea-bot has no keychain), the web chat's
-`tailscale serve` line, the LaunchDaemons
-(`deploy/macos/install-services.sh`), mail mediation
-(`deploy/enable-mail-mediation.sh`) and the cron lines: seven steps for
-`assistant`, as on Linux.
+Each part of step 6 is its own script, and each script also runs on its own.
+The single command only orders the scripts and asks once. On macOS step 6 is
+the same command, with the same one screen. It follows the macOS
+order defined in `deploy/apply-host-macos.sh` (see SETUP.md "macOS notes"
+and "launchd"). The steps are: the account with `dscl`
+(`scripts/install/setup-ea-user-macos.sh`), the overlay, ea-bot's token
+login (ea-bot has no keychain), the web chat's `tailscale serve` line, the
+LaunchDaemons (`deploy/macos/install-services.sh`), mail mediation
+(`deploy/enable-mail-mediation.sh`), and the cron lines: seven
+steps for `assistant`, as on Linux.
 
 ### Use Tacitus on your other devices
 
-Once the chat runs on one device, add the others from it.
+Once the chat runs on one device, add the other devices from that
+device.
 
 - **With Tailscale** on the other device: sign it in to your tailnet and
   open the chat's address (`https://<host>.<tailnet>.ts.net:8444/chat`).
@@ -232,36 +238,36 @@ Once the chat runs on one device, add the others from it.
   shows a six-digit code: tap **Approve** on the first device only when
   it shows the same six digits. Never send the code through chat or mail.
 
-A computer set up the second way runs the app from the hosted site, so
-you trust that site when you set it up and at each update of the app,
-as you trust the relay's copy ([docs/webchat-relay.md](webchat-relay.md),
-"The hosted app"). Send and Create buttons stay off on it unless you
-allow them when you approve.
+A computer set up the second way runs the app from the hosted site. You
+trust that site when you set it up and at each update of the app, as you
+trust the relay's copy ([docs/webchat-relay.md](webchat-relay.md), "The
+hosted app"). Send and Create buttons stay off on it unless you allow
+them when you approve.
 
 ### Choosing a chat platform
 
-The `assistant` and `collaborator` modes need a chat platform. The chat carries the most
-sensitive text you have: quoted mail, draft replies, calendar detail.
-The platform decides who holds that text.
+The `assistant` and `collaborator` modes need a chat platform. The chat carries your
+most sensitive text: quoted mail, draft replies, and calendar detail. The platform
+determines who holds that text.
 
 | Platform | Where the conversation lives | What leaves your machine | History | Approvals | Phone | Setup |
 |---|---|---|---|---|---|---|
 | The web chat (recommended) | A file in your owner-private directory, inside your backups | Notifications, encrypted to your browser; off the tailnet, sealed relay frames | Unlimited and yours | Buttons on each card | The installed web app over your tailnet, or through the relay | SETUP.md "Web chat": a settings block and one `tailscale serve` line |
 | Slack | Slack's servers, under Slack's terms and retention | Every message, file and card, with drafts and quoted mail | 90 days visible on the free tier | Buttons, and an Edit dialog | The Slack app | SETUP.md "Slack" |
 
-The EA behaves the same on both. The web chat is self-hosted: the bot
-serves it, and no chat server or third party holds the conversation.
-Use Slack if you already live there and accept its terms. A Slack
-install can also run the web chat beside it (shadow mode, SETUP.md
-"Beside Slack (shadow mode)"): each post appears in both, and you answer
-in either.
+The EA behaves the same on both platforms. The web chat is self-hosted:
+the bot serves it, and no chat server or third party holds the
+conversation. Use Slack if you already use it and accept its terms. A
+Slack install can also run the web chat beside it (shadow mode, SETUP.md
+"Beside Slack (shadow mode)"): each post appears in both, and you can
+reply in either.
 
-New chat features land in the web chat. Slack keeps working as it is
-and gets fixes, not new features. On its own, the web chat carries every
-post: the briefings and the plugins' posts land in the `ea` channel, the
-mail digests in a channel of their own, scheduling requests from mail
-open as conversations in its Scheduling channel, and the doctor checks
-its settings.
+New chat features are added to the web chat first. Slack continues to
+work as it does now and receives fixes, but not new features. On its
+own, the web chat carries every post: the briefings and the plugins'
+posts appear in the `ea` channel, the mail digests appear in a channel
+of their own, scheduling requests from mail open as conversations in its
+Scheduling channel, and the doctor checks its settings.
 
 ## 4. Check the install
 
@@ -269,12 +275,12 @@ its settings.
 python3 scripts/ea-doctor.py --profile <name>   # check each part the mode needs
 ```
 
-The doctor prints PASS, WARN or FAIL for each part. Each FAIL carries
+The doctor prints PASS, WARN or FAIL for each part. Each FAIL includes
 its fix and the SETUP.md section that explains it. Warnings about
-features your mode does not use are expected. Run it again at any
-time. The root step is step 6 above; run it again at any time, from the
-copy in `/opt/ea-system` (on macOS from your checkout), and it runs only
-what is missing:
+features your mode does not use are expected. You can run it again at
+any time. The root step is step 6 above. Run it again from the copy in
+`/opt/ea-system` (on macOS, from your checkout). It runs only what is
+missing:
 
 ```bash
 sudo bash /opt/ea-system/deploy/apply-host.sh   # run each root step the boundary audit finds missing
@@ -286,19 +292,20 @@ To see a briefing now, without waiting for the morning:
 ./run-agent.sh morning-briefing --now   # one briefing now; --now skips the 4 AM gate
 ```
 
-On `assistant` and `collaborator` it posts in the `ea` channel. On
-`reviewer` it is in `~/.ea/state/reports/morning-briefing-latest.md`, and
-on your phone if you set up the push. The same command gives a reviewer
-a report whenever it wants one.
+On `assistant` and `collaborator`, it posts in the `ea` channel. On
+`reviewer`, it is in `~/.ea/state/reports/morning-briefing-latest.md`,
+and on your phone if you set up the push. The same command gives a
+reviewer a report whenever it wants one.
 
 ## 5. The first week
 
-The morning briefing ends with one preference question a day for a
-week. Answer in the thread (or in the shell on `reviewer`). The EA stores
-each answer in your words as a standing rule. Say "stop the questions"
-to end the series.
+The morning briefing ends with one preference question each day for a
+week. Answer the question in the thread, or in the shell on `reviewer`.
+The EA stores each answer in your own words as a standing rule. Say "stop
+the questions" to end the series.
 
-What you can change later, by asking the EA or by editing the file:
+You can change each rule later. You can change a rule by asking the EA
+or by editing the file:
 
 | Setting | What it controls | Where it lives |
 |---|---|---|
@@ -313,19 +320,18 @@ What you can change later, by asking the EA or by editing the file:
 
 ## Other ways to install
 
-**Docker.** The EA runs as containers on one host, with no account,
-unit or crontab on the host. On `assistant` and `collaborator` the bot container serves the
-web chat behind a TLS proxy you run (a Caddy example ships beside
-`compose.yaml`), so no chat server is needed.
-[docs/docker.md](docker.md) covers the first run, the volumes, the web
-chat and the differences from a host install.
+**Docker.** The EA runs as containers on one host. No account, unit or crontab is needed on
+the host. On `assistant` and `collaborator`, the bot container serves the web chat behind a
+TLS proxy that you run. A Caddy example ships beside `compose.yaml`. No chat server is
+needed. [docs/docker.md](docker.md) covers the first run, the volumes, the web chat and the
+differences from a host install.
 
 **Without Claude Code.** The `scripts/install/user_init.py` wizard writes your
-preferences and config files interactively. It does not create the
-service account, the services or the scheduled jobs; it ends with the
-steps left for your install, the list the setup page ends with, and
-SETUP.md has the detail. The setup page, `python3 scripts/install/setup_web.py`, asks
-the same questions in a browser ([docs/setup-web.md](setup-web.md)).
+preferences and config files interactively. It does not create the service account,
+the services or the scheduled jobs. It ends with the steps left for your install,
+which is the list the setup page ends with. SETUP.md has the detail. The setup page,
+`python3 scripts/install/setup_web.py`, asks the same questions in a browser
+([docs/setup-web.md](setup-web.md)).
 
 ```bash
 python3 scripts/install/user_init.py                       # every phase
@@ -338,17 +344,17 @@ python3 scripts/install/user_init.py --update              # every phase, showin
 
 **Updates install themselves.** On an install with an update channel (a
 new install's template says `auto`), an hourly job installs each new
-signed release once nothing is running, and switches back on its own
-when the release does not come up healthy. The morning briefing says
+signed release once nothing is running, and switches back on its own when
+the release does not come up healthy. The morning briefing says
 `Updated to vX.Y.Z` once, the doctor's `updates` row and the `version`
-chat command say what runs, and `python3 /opt/ea-system/scripts/update.py
-status` says the rest. A release that needs a Python package the install
-lacks installs it from the release's own signed list of exact versions
-and hashes, into that release's folder; a package the list does not
-cover waits, and the doctor and the briefing name the one command that
-installs it, after which the next hourly run installs the release
-(`"packages": "off"` in `~/.ea-private/update.json` makes every such
-release wait).
+chat command say what runs, and
+`python3 /opt/ea-system/scripts/update.py status` says the rest. A
+release that needs a Python package the install lacks installs it from
+the release's own signed list of exact versions and hashes, into that
+release's folder. A package the list does not cover waits, and the doctor
+and the briefing name the one command that installs it, after which the
+next hourly run installs the release. Setting `"packages": "off"` in
+`~/.ea-private/update.json` makes every such release wait.
 [docs/updates.md](updates.md) is the design, and says how to turn updates
 on for an install made before them.
 
@@ -361,51 +367,51 @@ sudo bash /opt/ea-system/deploy/apply-host.sh  # run any root step the new code 
 python3 scripts/ea-doctor.py                   # check the result
 ```
 
-On macOS run `apply-host.sh` from your checkout. Its services step runs
-only when a LaunchDaemon is missing or not loaded, so after an update
+On macOS, run `apply-host.sh` from your checkout. Its services step
+runs only when a LaunchDaemon is missing or not loaded. After an update
 that changes the LaunchDaemons or the launcher, also run
-`sudo bash deploy/macos/install-services.sh` from your checkout, which
-rewrites them. The audit's Linux-only scripts print as not available.
+`sudo bash deploy/macos/install-services.sh` from your checkout. This
+command rewrites the LaunchDaemons and the launcher. The audit's
+Linux-only scripts print as not available.
 
-`apply-host.sh` is the one root step on Linux and macOS, at the install and after every update.
-On an install that has them it says in one line that the install's own
-steps are done (the service account, the overlay, the Claude login, the
-web chat's address, the hardening, the cron lines); `--plan` lists each
-one as done. Then it runs the
-boundary audit, runs only the root scripts whose checks fail (hardening,
-mail mediation, the auth pin, the network policy, ssh, the process view;
-on a Mac the auth pin and the process view have no form and are listed as
-not available), says in plain words what each one does and why, and
-checks again.
-`--plan` shows what it would run and changes nothing.
+`apply-host.sh` is the one root step on Linux and macOS. Run it at install time and after every
+update. On an install that has the install's own steps, `apply-host.sh` says in one line that
+those steps are done: the service account, the overlay, the Claude login, the web chat's
+address, the hardening, the cron lines. `--plan` lists each step as done. Then `apply-host.sh`
+runs the boundary audit. It runs only the root scripts whose checks fail: hardening, mail
+mediation, the auth pin, the network policy, ssh, the process view. On a Mac, the auth pin and
+the process view have no form and are listed as not available. The script says in plain words
+what each script does and why. Then it checks again. `--plan` shows what it would run and
+changes nothing.
 
-The pull runs the post-merge hook (setup turned it on with
-`git config core.hooksPath .githooks`). The hook copies the new code to
-the service account and to `/opt/ea-system`, restarts the bot only when
-running code changed, and runs the tests and the prompt evals
-(`EA_POSTCOMMIT_TESTS=0`, or `"eval_postcommit_enabled": false` in the
-owner-private `~/.ea-private/evals.json`, skips them). The
-doctor then checks the result.
+The pull runs the post-merge hook. Setup turned it on with
+`git config core.hooksPath .githooks`. The hook copies the new code to
+the service account and to `/opt/ea-system`. It restarts the bot only
+when running code changed. It runs the tests and the prompt evals. Set
+`EA_POSTCOMMIT_TESTS=0`, or set `"eval_postcommit_enabled": false` in
+the owner-private `~/.ea-private/evals.json`, to skip them. The doctor
+then checks the result.
 
-**From the pre-release line (v1.2.0 and earlier) on the Outlook web
-token path** (`GRAPH_AUTH_METHOD=playwright`, a pasted token, or a cron
-line that runs `token_refresh.py`): v0.1.0 moved that path to the owner
-plugin [outlook-web-auth](https://github.com/arpg/tacitus-plugin-outlook-web-auth).
-Install it and replace the old cron line as its README says ("Moving from
-the core's copy"), or Outlook access stops when the current token
-expires. The doctor fails `auth: outlook web token path` until then.
+**From the pre-release line (v1.2.0 and earlier) on the Outlook web token path**
+(`GRAPH_AUTH_METHOD=playwright`, a pasted token, or a cron line that runs
+`token_refresh.py`): v0.1.0 moved that path to the owner plugin
+[outlook-web-auth](https://github.com/arpg/tacitus-plugin-outlook-web-auth).
+Install the plugin and replace the old cron line as its README says ("Moving from
+the core's copy"). Otherwise, Outlook access stops when the current token expires.
+The doctor fails `auth: outlook web token path` until you do this.
 
 After a change to the config templates or the scheduled jobs, also run
-`./scripts/install/setup.sh --profile <name> --install-cron`. It adds new
-templates, keeps the files you have, and installs the new cron lines. In
-Docker: `git pull` (the new code), `docker compose build` (the new
-image), then `docker compose up -d` (the containers on it).
+`./scripts/install/setup.sh --profile <name> --install-cron`. This
+command adds new templates, keeps the files you have, and installs the
+new cron lines. In Docker: run `git pull` to get the new code,
+`docker compose build` to build the new image, then
+`docker compose up -d` to start the containers on it.
 
 ## Uninstall
 
-Stop the services and jobs, remove what the installers created, and keep
-or delete your data. Run these as your own account, with `sudo` where
-shown.
+Stop the services and jobs. Remove the files that the installers
+created. Keep or delete your data. Run these commands as your own
+account. Use `sudo` where shown.
 
 On Linux:
 
@@ -435,23 +441,23 @@ rm ~/.ea && sudo mv /Users/ea-bot/.ea ~/.ea && sudo chown -R "$(id -un)": ~/.ea 
 sudo dscl . -delete /Users/ea-bot && sudo dscl . -delete /Groups/ea && sudo rm -rf /Users/ea-bot   # the user, the group, its home
 ```
 
-These stay until you delete them: `~/.ea` (the ledger, the config, and
-the tokens in `auth/`), `~/.ea-private` (your secrets, the push and chat
-settings, the web chat's history and its nightly snapshots in
+These files stay until you delete them: `~/.ea` (the ledger, the config,
+and the tokens in `auth/`), `~/.ea-private` (your secrets, the push and
+chat settings, the web chat's history and its nightly snapshots in
 `backups/webchat/`, the owner logs), the checkout, your own Claude Code
 (`~/.local/bin/claude`), and the Python packages with the
 `~/.local/share/ea-system` shim. Also revoke the EA's access where you
 granted it: the Microsoft app's consent (or ask IT to remove the
 registration), the Google OAuth client, the claude.ai connectors, and
-the Slack app if you used Slack. A Docker install is
-`docker compose down -v` (the `-v` deletes the volumes and every token
-in them).
+the Slack app if you used Slack. To remove a Docker install, run
+`docker compose down -v`. The `-v` flag deletes the volumes and every
+token in them.
 
 Before you delete `~/.ea-private`, keep a copy of the web chat if you
-want its history: `scripts/webchat-backup.sh --label final` writes one
-snapshot to `~/.ea-private/backups/webchat/<date>-final/` (the store, its
-uploads, the relay key, the pairing token); copy that folder somewhere
-private.
+want its history. Run `scripts/webchat-backup.sh --label final`. This
+writes one snapshot to `~/.ea-private/backups/webchat/<date>-final/`. The
+snapshot contains the store, its uploads, the relay key, and the pairing
+token. Copy that folder somewhere private.
 
 ## If something fails
 

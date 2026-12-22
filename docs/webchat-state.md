@@ -1,20 +1,22 @@
 # Web chat: the state of a conversation (contract, v0)
 
 Every thread in the web chat gets one **state**, shown as a sticker on
-its card, and a **Needs you** view gathers the threads that wait on the
-owner across every channel: mail that needs a reply, a question the bot
-asked, a card with live buttons, a scheduling thread waiting for a pick.
-Rules set the state when the evidence is decisive; a model sets it when
-it is not. The owner can override with one tap. With one list (the web
-chat's default; docs/webchat.md, Home, "One list") the Needs you view and
-its count give way to Home, which lists each `needs_you` conversation
-that is not already about one of its items.
+its card. A **Needs you** view gathers the threads that wait on the owner
+across every channel. These include mail that needs a reply, a question
+the bot asked, a card with live buttons, and a scheduling thread waiting
+for a pick. Rules set the state when the evidence is decisive. A model
+sets the state when the evidence is not. The owner can override the state
+with one tap. The web chat's default is one list (docs/webchat.md, Home,
+"One list"). With one list, the Needs you view and its count give way to
+Home. Home lists each `needs_you` conversation that is not already about
+one of its items.
 
-The bot side is `botcore/botcore/chat/thread_state.py` (the rules, the
-model step's prompt and parser, the engine) and the store and routes in
-`web_frontend.py`; the EA's ledger read and model route are
-`preprocessor/web_thread_state.py`. "Changes from v0" at the end lists
-where this page departs from the contract as first agreed.
+The bot side is `botcore/botcore/chat/thread_state.py`, which contains
+the rules, the model step's prompt and parser, and the engine. The
+store and routes are in `web_frontend.py`. The EA's ledger read and
+model route are in `preprocessor/web_thread_state.py`. "Changes from
+v0" at the end of this page lists where this page departs from the
+contract as first agreed.
 
 ## States
 
@@ -26,12 +28,13 @@ where this page departs from the contract as first agreed.
 | `done` | closed: nothing left to do here | "Done" |
 | `none` | no action implied (a briefing, a digest, a notice, small talk) | no sticker |
 
-`by` says who set it: `rule`, `model` or `owner`. An `owner` state is
-sticky: rules and the model do not change it until a new message lands
-in the thread after the owner set it. `reason` is one short plain
-sentence for the owner ("The card still has its Send button", "You asked
-for the budget draft and the bot has not answered", "The model read the
-thread: the colleague has not replied yet").
+The `by` field records who set the state: `rule`, `model` or `owner`. An
+`owner` state is sticky. Rules and the model do not change it until
+a new message arrives in the thread after the owner set it. The `reason`
+field contains one short plain sentence for the owner. Examples: "The
+card still has its Send button", "You asked for the budget draft and the
+bot has not answered", "The model read the thread: the colleague has not
+replied yet".
 
 ## Rules (decisive, in this order; the first that fires wins)
 
@@ -171,64 +174,72 @@ thread: the colleague has not replied yet").
 ## The stale shelf
 
 A `needs_you` or `waiting` state is stale when its conversation has been
-quiet for 7 days. Quiet counts from the newest of: the thread's last
-message (the bot's nudge does not count), and the owner's own tap (an
-owner-set state is fresh for 7 days from the tap). The state's own `at`
-does not count, so a new state on an old conversation goes straight to
-the shelf: the rules and the model re-judge old conversations all the
-time, and a state set today on a conversation quiet for a month is not
-this week's work. Each tick sets every mark from that age, both ways (a
-message that lands takes the conversation off the shelf), with one
-`thread_state` event each time a mark changes; a write of the state does
-the same for its own row (`thread_state.is_stale`). The threads rows,
-the needs rows, the POST's answer and every `thread_state` event carry
-`stale`. The app shows a stale state with a muted sticker, and Today and
-Active now do not list it (The app). That sticker still counts its days from
-`state_at`; the conversation's own age is the row's `last_at` (or
-`state_at` when `state_by` is `owner`), which the app has in every row.
+quiet for 7 days. Quiet is measured from the newer of two timestamps: the
+thread's last message (the bot's nudge does not count), and the owner's own
+tap (an owner-set state is fresh for 7 days from the tap). The state's own
+`at` timestamp does not count. A new state on an old conversation therefore
+goes straight to the shelf. The rules and the model re-judge old
+conversations all the time. A state set today on a conversation that has
+been quiet for a month is not this week's work. Each tick sets every mark
+from that age, in both directions. A message that lands takes the
+conversation off the shelf. Each time a mark changes, one `thread_state`
+event is emitted. A write of the state does the same for its own row
+(`thread_state.is_stale`). The threads rows, the needs rows, the POST's
+answer and every `thread_state` event carry `stale`. The app shows a stale
+state with a muted sticker. Today and Active now do not list it (The app).
+The sticker still counts its days from `state_at`. The conversation's own
+age is the row's `last_at`, or `state_at` when `state_by` is `owner`. The
+app has this value in every row.
 
 ## The nudge
 
 When a `needs_you` conversation's owner last wrote in it 24 hours ago or
-more (a conversation the owner never wrote in gets no nudge), and it is
-not on the stale shelf (active within 7 days: an older one shelves
-instead), the bot posts one line there: "Still need this? Reply here, or
-tap Done." The state's own `at` does not count. Once per
-conversation (the `nudges` table). Never on a state the owner set
-(Not done: the owner just said so), never on a conversation that opens
-with an automated post (rule 7's test: a notifier key, or the title
-patterns) or with a card, and never while a card in it or linked to it
-is live (its button is the nudge). At most 10 a tick, the longest
-waiting first, in channels that are not archived; none while the owner's
+more, the bot posts one line there: "Still need this? Reply here, or tap
+Done." A conversation the owner never wrote in gets no nudge. The
+state's own `at` does not count. The conversation must not be on the
+stale shelf: a conversation active within 7 days is eligible, an older
+one shelves instead. The bot nudges each conversation at most once,
+tracked in the `nudges` table. The bot never nudges a state the owner
+set, because the owner just said so (Not done). The bot never nudges a
+conversation that opens with an automated post (rule 7's test: a
+notifier key, or the title patterns) or with a card. The bot never
+nudges while a card in it or linked to it is live, because its button is
+the nudge. At most 10 nudges per tick, the longest waiting first, in
+channels that are not archived. The bot sends none while the owner's
 quiet hours hold (the EA's `quiet_hours.should_defer("normal")`; a check
 that fails counts as quiet).
 
-The nudge is a bot message in the web store alone (`post_nudge`: the
-message and its `nudges` row in one transaction): it shows in the thread
-and counts as unread like any bot message, sends no push, and in shadow
-mode nothing reaches the primary. The rules and the model never read
-it: the engine drops the ids in `nudges` from the thread it judges, so
-`judged_seq` stays where it was, no rule moves and the model is not
-asked again. Through the relay it is one more message.
+The nudge is a bot message that exists only in the web store. The
+`post_nudge` function writes the message and its `nudges` row in one
+transaction. The nudge shows in the thread and counts as unread, like
+any other bot message. It sends no push notification. In shadow mode,
+nothing reaches the primary. The rules engine and the model never read
+the nudge. The engine drops the ids listed in `nudges` from the thread
+it evaluates. Because of this, `judged_seq` stays where it was. No rule
+moves. The model is not asked again. Through the relay, the nudge is one
+more message.
 
 ## The model
 
-Task `thread_state` in the routing table (docs/model-routing.md), `local`
-by default. The engine reads the route once a tick
-(`web_thread_state.route`):
+The routing table (docs/model-routing.md) has a task called
+`thread_state`. Its default value is `local`. The engine reads this route
+once per tick (`web_thread_state.route`):
 
-- `local` (set to local, with a local model set up): the local endpoint
-  (`remote_llm.chat`, purpose `chat-thread-state`, with the answer's JSON
-  schema), as `tagging` uses it, one thread a call.
+- `local` (set to local, with a local model set up): the engine calls the
+  local endpoint (`remote_llm.chat`, purpose `chat-thread-state`, with
+  the answer's JSON schema), the same way `tagging` uses it. It makes one
+  call per thread.
 - `hosted` (set to hosted, or set to local or auto with no local model
-  set up: the table reads `local` with no endpoint as hosted): Claude,
-  one call a tick (below).
-- `auto` (set to auto, with a local model): the local model first; when
-  it does not answer (down, or its breaker open), the threads it left
-  that tick go to the hosted call.
+  set up: the table reads `local` with no endpoint as hosted): the engine
+  calls Claude. It makes one call per tick (below).
+- `auto` (set to auto, with a local model): the engine tries the local
+  model first. When the local model does not answer (it is down, or its
+  circuit breaker is open), the threads it left that tick go to the
+  hosted call.
 
-The model is asked only about threads the owner has written in: rule 7
-settles every thread Tacitus started that the owner never wrote in.
+The model is asked only about threads the owner has written in. Rule 7
+settles every thread that Tacitus started and the owner never wrote
+in.
 
 Input: the thread's messages (author, time,
 text, card titles and outcomes; never a card's body, fields or quoted
@@ -251,69 +262,71 @@ parse, the thread keeps its previous state (`none` when it had none),
 answer it could use. A call that no model answers writes nothing; the
 next tick asks again.
 
-**The hosted step.** One tool-less run of the Claude CLI as the
+**The hosted step.** This is one tool-less run of the Claude CLI as the
 resident (`mail_privacy._run_claude`: the call the nightly ledger
 reconcile, the briefing's pre-send review and the scheduling backstop
-make), on the `thread_state` model of `ea-config.json`'s `models`, else
-`opus`, with a 5-minute limit. It runs in the bot's own process on a
-worker thread of the engine, never as a chat turn, so the rules keep
-running on every change while it waits; while one call is under way the
-next tick starts none. One call holds up to 20 threads, newest first, as
-many as fit 100 KB of prompt (a command-line argument holds 128 KiB),
-the rest wait for the next tick. The prompt is
-`thread_state.BATCH_PROMPT`: the same words as the local prompt, with
-each thread's part (`batch_part`: its channel, its linked rows, the
-owner's word and its messages, as the local prompt gives them, at what
-the keep rule below lets a hosted model read) under a ref line
-(`=== conversation c1 ===`; a message line always opens with its
-author, so no message can forge one). Output: one JSON array of
-`{"ref", "state", "reason", "confidence"}`, parsed as strictly as the
-local answer (`parse_batch`: one array, a code fence allowed, nothing
-else; each item exactly those keys, checked as `parse_answer` checks
-one), with the same 0.6 floor. A thread whose item fails the checks, or
-that the array answers twice, keeps its state as an answer that does not
-parse does; a thread the array leaves out writes nothing and is asked
-again next tick; an answer that is no array at all counts as an answer
-that does not parse for each thread. A run that fails (no login, a usage
-limit, the time limit) writes nothing, keeps every state, and is logged
-once an hour; the next tick asks again. Cost: one hosted call a tick at
-most (every 5 minutes), and none when no thread is due. A change the
-rules leave open brings the tick forward only for the local model, so
-the hosted call keeps the 5-minute pace and one call holds what the tick
-gathers. What Claude reads is the thread text a chat turn in that topic
-shows it when the chat runs hosted; with the `chat` task set to local,
-set `thread_state` to local too to keep chat text off the hosted model.
-Each answer the observer hears carries `via` (local or hosted), and its
-closure label keeps it as `model_via`, and `closure_eval.py` scores the
-two models apart (docs/ea/closure-signals.md, "By model").
+make). It uses the `thread_state` model from the `models` section of
+`ea-config.json`, or `opus` if none is set, with a 5-minute limit. It
+runs in the bot's own process on a worker thread of the engine, never as
+a chat turn. The rules keep running on every change while it waits.
+While one call is under way, the next tick starts none. One call holds
+up to 20 threads, newest first, as many as fit 100 KB of prompt (a
+command-line argument holds 128 KiB). The rest wait for the next tick.
+The prompt is `thread_state.BATCH_PROMPT`. It uses the same words as the
+local prompt. Each thread's part (`batch_part`: its channel, its linked
+rows, the owner's word and its messages, as the local prompt gives them,
+at what the keep rule below lets a hosted model read) sits under a ref
+line (`=== conversation c1 ===`). A message line always opens with its
+author, so no message can forge a ref line. Output: one JSON array of
+`{"ref", "state", "reason", "confidence"}`. The output is parsed as
+strictly as the local answer (`parse_batch`: one array, a code fence
+allowed, nothing else; each item has exactly those keys, checked as
+`parse_answer` checks one). The same 0.6 confidence floor applies. A
+thread whose item fails the checks, or that the array answers twice,
+keeps its state as an answer that does not parse does. A thread the
+array leaves out writes nothing and is asked again next tick. An answer
+that is no array at all counts as an answer that does not parse for each
+thread. A run that fails (no login, a usage limit, the time limit)
+writes nothing, keeps every state, and is logged once an hour. The next
+tick asks again. Cost: one hosted call a tick at most (every 5 minutes),
+and none when no thread is due. A change the rules leave open brings the
+tick forward only for the local model. The hosted call keeps the
+5-minute pace, and one call holds what the tick gathers. What Claude
+reads is the thread text a chat turn in that topic shows it when the
+chat runs hosted. With the `chat` task set to local, set `thread_state`
+to local too to keep chat text off the hosted model. Each answer the
+observer hears carries `via` (local or hosted). Its closure label keeps
+it as `model_via`. `closure_eval.py` scores the two models apart
+(docs/ea/closure-signals.md, "By model").
 
 **What the model reads about items.** The thread-state call is a lane
-that runs on its own, never a turn the owner started, so what a hosted
+that runs on its own, never a turn the owner started. What a hosted
 model may read about a conversation follows the keep level of what the
 conversation is about (`web_thread_state.about`, through
 `item_context.for_conversations` and its one keep decision, `view`):
 
-- What it is about: the rows it links to, the mail conversations its
-  cards name, the thread an alert or a hand-off opened for an item
+- What it covers: the rows it links to, the mail conversations its cards
+  name, the thread an alert or a hand-off opened for an item
   (`item_threads`), and the cards it links to in Action requests. Its
   level is the strictest of theirs (`keep_gate`, failing closed: mail
-  whose records cannot be read is `local`).
+  whose records cannot be read is `local`). The level controls which
+  conversations reach the hosted model.
 - Its messages go to the hosted model only when that level is `full`.
   The messages mix the owner's words with Tacitus's, and a turn he
-  started may have read kept mail into them, so a conversation about
+  started may have read kept mail into them. A conversation about
   anything kept below `full` is not in the hosted call at all: no ref
   line, no rows, no messages. The owner's own model reads it whole
   (`web_thread_state.kept_answer`, whatever the route, when a local
-  model is set up); when none answers, code sets its state, `by` rule,
-  so a model reads it again once one can (`thread_state.code_state`:
-  the owner's standing word; an open linked row is needs you, or waiting
-  when it waits on someone; Tacitus's last message asks him something;
-  else the state stays).
+  model is set up). When no local model answers, code sets its state,
+  `by` rule, so a model reads it again once one can
+  (`thread_state.code_state`: the owner's standing word; an open linked
+  row is needs you, or waiting when it waits on someone; Tacitus's last
+  message asks him something; else the state stays).
 - A conversation that names no item has no level to read. On an install
   that keeps mail on its own machine (a local model is set up) it reads
   as `local` and goes the same way: a turn he started may have restated
-  kept mail in it without naming the mail. On an install with no local
-  model nothing is kept, and it goes as before.
+  kept mail in it without naming the mail. On an install with
+  no local model nothing is kept, and it goes as before.
 - In the hosted call each linked row goes at its item's view (a kept
   row: its type, status and date and the fixed line, never its last
   action), and a card's title at its own items' level (a kept card:
@@ -326,60 +339,62 @@ conversation is about (`web_thread_state.about`, through
 The owner's word reaches both models as his word
 (`item_context.owner_word`): his quote where he gave one, else the
 decision in plain words that say whose words they are ("by his tap; the
-app's words for it", "Tacitus's note, not his words"), and the close note
-of a row his word closed is left out of the row. A reopen ends his word
-at once. The model proposes and code admits (`thread_state.admit`): when
-his word that no reply is needed covers every item the conversation
-names (no open row on them but the reply he said needs none), or he
-holds one with Not done and the rest are covered or held, the model may
-set done, none, waiting or working; a needs you becomes done ("You said
-this needs no reply.") or waiting ("You put this aside for now."). The
-closure label keeps the model's own state beside the one written. The
-rules hold to the same word (rules 1, 5a and 6).
+app's words for it", "Tacitus's note, not his words"). The close note of
+a row his word closed is left out of the row. A reopen ends his word at
+once. The model proposes and code admits (`thread_state.admit`): when his
+word that no reply is needed covers every item the conversation names (no
+open row on them but the reply he said needs none), or he holds one with
+Not done and the rest are covered or held, the model may set done, none,
+waiting or working. A needs you becomes done
+("You said this needs no reply.") or waiting
+("You put this aside for now."). The closure label keeps the model's own
+state beside the one written. The rules hold to the same word (rules 1,
+5a and 6).
 
 Each call's record (`item_work`, task `thread_state`) names the items it
-was about, with their keep level and the views the call took; an answer
-code held to his word is a `verdict`, a state code set with no model a
-`decision`. With the item context shadow on, each tick also compares
-every conversation's state with the state of the items it names, codes
-and hashed keys only, and changes neither (`item_context.py report`):
-`done_open` (the conversation says done; an item it names is open and
-needs him), `held_needs_you` (it says needs you; an item is held),
-`no_reply_needs_you` (it says needs you; his no-reply word covers every
-item), with who set the conversation's state; and `kept_off` (a
-conversation the keep rule holds off the hosted model, counted on either
-route) and `kept_code` (one code set), `linked` or `unlinked`; and
+was about, with their keep level and the views the call took. An answer
+code held to his word is a `verdict`. A state code set with no model is
+a `decision`. With the item context shadow on, each tick also compares
+every conversation's state with the state of the items it names. It uses
+codes and hashed keys only, and changes neither
+(`item_context.py report`). It reports `done_open` (the conversation
+says done; an item it names is open and needs him), `held_needs_you` (it
+says needs you; an item is held), and `no_reply_needs_you` (it says
+needs you; his no-reply word covers every item), with who set the
+conversation's state. It also reports `kept_off` (a conversation the
+keep rule holds off the hosted model, counted on either route) and
+`kept_code` (one code set), `linked` or `unlinked`. It also reports
 `not_done_unheld` (a Not done that held nothing, so it needs him as
 before), `linked` or `unlinked`.
 
 When the model runs: a tick every 5 minutes. The tick first runs the
 rules over every thread with a message in the last 14 days (newest
-first, at most 500; channels not archived), so a rule that turns with
-time (the 20 minutes, a card's age, a ledger row closed, a phone
-approved) moves the sticker with no new message. The rules also run over
-every thread in Needs you, whatever its age (500 threads in all at
-most), so a state the rules now settle moves on the next tick: a
-model's state on a thread the owner never wrote in turns `none` with no
-new message. It then asks the model about the threads the rules leave
-open (each one the owner has written in) whose newest `seq` is past the
-`judged_seq` recorded for them, or whose state a rule set and no rule
-holds now, newest first: on the local model 20 calls per tick at most,
-and none after a call that no model answered; on the hosted model one
-call. The first tick runs at start. With the local model, a change the
-rules cannot settle brings the next tick forward to one minute after the
-last one. Rules run at once on every event that changes a thread (a
-message, a card outcome, a reaction, in the bot or a command-line
-sender: the engine reads the store's event log every second), so a
-sticker never waits for the model when a rule is decisive.
+first, at most 500; channels not archived). A rule that turns with time
+(the 20 minutes, a card's age, a ledger row closed, a phone approved)
+moves the sticker with no new message. The rules also run over every
+thread in Needs you, whatever its age (500 threads in all at most). A
+state the rules now settle moves on the next tick: a model's state on a
+thread the owner never wrote in turns `none` with no new message. It
+then asks the model about the threads the rules leave open (each one the
+owner has written in) whose newest `seq` is past the `judged_seq`
+recorded for them, or whose state a rule set and no rule holds now,
+newest first. On the local model, 20 calls per tick at most, and none
+after a call that no model answered. On the hosted model, one call. The
+first tick runs at start. With the local model, a change the rules
+cannot settle brings the next tick forward to one minute after the last
+one. Rules run at once on every event that changes a thread (a message,
+a card outcome, a reaction, in the bot or a command-line sender: the
+engine reads the store's event log every second). A sticker never waits
+for the model when a rule is decisive.
 
-The event stream counts live events from the moment it subscribes (its
-watermark is read under the store's lock with the subscription), so an
+The event stream counts live events from the moment it subscribes. Its
+watermark is read under the store's lock with the subscription. An
 event a client causes as soon as it reads the stream's first line is
 never taken for an old one.
 
 ## Store
 
-New tables in `webchat.sqlite`, made when the store opens:
+Opening the store creates new tables in `webchat.sqlite`:
 
 ```
 thread_state(channel TEXT, thread_key TEXT, state TEXT, by TEXT, reason TEXT,
@@ -389,16 +404,18 @@ thread_origin(channel TEXT, thread_key TEXT, origin TEXT, at REAL,
               PRIMARY KEY (channel, thread_key))
 ```
 
-`judged_seq` is the newest message seq the state was judged on (for the
-owner's override, the newest when the owner set it). `at` changes when
-the state, `by` or the reason changes; a write that changes only
-`judged_seq` is silent. A rule's or the model's write never goes back:
-it is dropped when the row was judged on a newer message, or when the
-owner set it on the same message or a newer one. `stale` is the stale
-shelf's mark (a store from before gets the column at 0). `thread_origin`
-holds the notifier key (`chat_notify`'s channel key, `notifier` for its
-other posts) of an automated post that opened the thread; rule 7 reads
-it. A moved thread takes both rows with it.
+`judged_seq` is the newest message sequence number that the state was
+judged on. For the owner's override, it is the newest sequence number
+when the owner set the override. `at` changes when the state, `by`, or
+the reason changes. A write that changes only `judged_seq` is silent. A
+rule's or the model's write never replaces a newer write. The write is
+dropped when the row was judged on a newer message, or when the owner
+set the override on the same message or a newer one. `stale` is the
+stale shelf's mark. A store from before this column existed gets the
+column at 0. `thread_origin` holds the notifier key of an automated post
+that opened the thread. This is `chat_notify`'s channel key, or
+`notifier` for its other posts. Rule 7 reads `thread_origin`. A moved
+thread takes both rows with it.
 
 ```
 card_link(channel TEXT, thread_key TEXT, card_channel TEXT, card_id TEXT, at REAL,
@@ -406,20 +423,17 @@ card_link(channel TEXT, thread_key TEXT, card_channel TEXT, card_id TEXT, at REA
 nudges(channel TEXT, thread_key TEXT, msg_id TEXT, at REAL, PRIMARY KEY (channel, thread_key))
 ```
 
-`card_link` links a conversation to a card in another thread. A card
-row's own JSON names the conversation it reports back to (`ea_channel`
-and `thread_ts`, as the card registry keeps them): the store links it
-when the card is stored or changed, through post_card and mirror_card
-alike. A bot message that holds a pointer links the conversation it sits
-in to the card its link names: the web chat's hash route
-(`#/<channel>/<thread>/<message>`) or Slack's permalink. A card in the conversation's own thread is no link. The rows
-the store held before the table are linked once, when the states start
-(the meta key `card_link_backfill`), and the rules then run on every
-linked conversation in a channel that is not archived, whatever its age
-(at most 500). A change to a card (`card`, `status` or `update` event)
-runs the rules on the conversations linked to it. A moved conversation
-takes its links and its nudge with it; a card filed in another channel
-stays linked.
+`card_link` links a conversation to a card in another thread. A card row's own JSON names the
+conversation it reports back to, using `ea_channel` and `thread_ts` as the card registry keeps them.
+The store creates the link when the card is stored or changed, through post_card and mirror_card
+alike. A bot message that holds a pointer links the conversation it sits in to the card its link
+names. The pointer is the web chat's hash route (`#/<channel>/<thread>/<message>`) or Slack's
+permalink. A card in the conversation's own thread is not linked. The rows the store held before the
+table existed are linked once, when the states start. This is tracked by the meta key
+`card_link_backfill`. The rules then run on every linked conversation in a channel that is not
+archived, whatever its age. At most 500 conversations are processed. A change to a card (`card`,
+`status`, or `update` event) runs the rules on the conversations linked to it. A moved conversation
+takes its links and its nudge with it. A card filed in another channel stays linked.
 
 Each override is also a labelled example: one JSON line in
 `thread-state-labels.jsonl` beside the store (the owner-private dir,
@@ -451,10 +465,10 @@ reads the thread again, and rule 1 puts it aside. A Not done with nothing
 to hold (no linked row, or none open) is as before: needs you, and the
 shadow counts it (`not_done_unheld`). See docs/ea/closure-signals.md.
 
-The header button flips its label when a rule changes the open thread's
-state (a press on a card settles it a moment later). A tap that lands
-within 2 seconds of a flip was aimed at the old label, so the app drops
-it: a card's Done followed at once by the header's Done never lands as Not done.
+The header button flips its label when a rule changes the open thread's state. A
+press on a card settles it a moment later. A tap that lands within 2 seconds of
+a flip was aimed at the old label, so the app drops it. A card's Done followed
+at once by the header's Done never lands as Not done.
 
 ## API (under `base_path`, owner-only like the rest)
 
@@ -474,78 +488,91 @@ A threads row:
  "stale": false}
 ```
 
-A needs row is the same with `"channel_name": "dm"`.
+A needs row is the same as a threads row, with `"channel_name": "dm"`.
 
 ## The app
 
-- **Sticker** on each thread card: top-right beside the time. `needs_you` in the accent colour with weight, `waiting` in the warn colour, `working` muted with a small pulse (none under reduced motion), `done` muted with a check. `none` shows nothing. The reason is the card's `title` attribute and is read by screen readers.
-- **What waits on the owner** is on Today, one ranked list from `/api/home` (docs/webchat.md, Today); the app makes no read of `/api/needs` and draws no Needs you list, "This week" part or "Older" shelf. Everything's Active now counts the threads that wait on the owner (a card that acts, or `needs_you` that is not stale) and narrows the list to them. A conversation folded at Today's foot (Still open) has one button, "Done with the N conversations", which asks once and then posts `done` to the state route for each, one at a time.
-- **A stale sticker** is muted (no accent, no amber) and says how long the state has waited: "Needs you · 9 days", "Waiting · 16 days", in every list.
-- **Filter chips** at the top of a channel's thread list: All, Needs you, Waiting, Done. The choice is per browser (localStorage), default All.
-- **Override**: in the thread header a small button "Done" (or "Not done" when the state is done); long-press on a card does the same on a phone. It calls the state route; the sticker updates from the SSE event. After a Not done that holds its item the sticker is "Waiting" ("You put this aside for now."), and the conversation leaves the Needs you list: it is under the Waiting chip of its channel.
-- The app keeps every id and class the tests pin; new strings are plain words; the line cap in `test_the_app_stays_small` rises with a reason line.
+- **Sticker** on each thread card: top-right beside the time. `needs_you` in the accent colour with
+  weight, `waiting` in the warn colour, `working` muted with a small pulse (none under reduced
+  motion), `done` muted with a check. `none` shows nothing. The reason is the card's `title`
+  attribute and is read by screen readers.
+- **What waits on the owner** is on Today, one ranked list from `/api/home` (docs/webchat.md,
+  Today); the app makes no read of `/api/needs` and draws no Needs you list, "This week" part or
+  "Older" shelf. Everything's Active now counts the threads that wait on the owner (a card that
+  acts, or `needs_you` that is not stale) and narrows the list to them. A conversation folded at
+  Today's foot (Still open) has one button, "Done with the N conversations". This button asks once
+  and then posts `done` to the state route for each conversation, one at a time.
+- **A stale sticker** is muted (no accent, no amber) and says how long the state has waited: "Needs
+  you · 9 days", "Waiting · 16 days", in every list.
+- **Filter chips** at the top of a channel's thread list: All, Needs you, Waiting, Done. The choice
+  is per browser (localStorage), default All.
+- **Override**: in the thread header a small button "Done" (or "Not done" when the state is done).
+  Long-press on a card does the same on a phone. It calls the state route. The sticker updates from
+  the SSE event. After a Not done, the item holds its place and the sticker is "Waiting"
+  ("You put this aside for now."). The conversation leaves the Needs you list: it is under the
+  Waiting chip of its channel.
+- The app keeps every id and class the tests pin. New strings are plain words. The line cap in
+  `test_the_app_stays_small` rises with a reason line.
 
 ## Out of scope for v0
 
-Slack gets no stickers; in shadow mode the state lives in the web store
-only.
+Slack does not support stickers. In shadow mode, the state is stored
+only in the web store.
 
 ## Changes from v0
 
-The contract as first agreed is the first commit of this page. The
-bot side changed it here:
+The original contract is recorded in the first commit of this
+page. The bot side changed it in the following ways:
 
-- **The conversation learns its card's outcome** (the closure analysis:
-  63% of cards come from an owner conversation, whose state never saw the
-  card in the DM). Rule 2b, the `card_link` table and its backfill are
-  new; a change to a card runs the rules on its conversations.
-- **The stale shelf** (a state open past a day is usually abandoned: 78%
-  of the owner conversations open at 24 hours never settle, and 13 of 16
-  live cards were 9 to 32 days old): `stale` on the rows and the events,
-  marked by the tick past 7 days; the app shows the muted sticker with its
-  age and counts the fresh ones only (Active now).
-- **The nudge** after 24 hours (the `nudges` table): one line, once, never
+- **The conversation learns its card's outcome.** The closure analysis found
+  that 63% of cards come from an owner conversation whose state never saw the
+  card in the DM. Rule 2b, the `card_link` table and its backfill are new. A
+  change to a card runs the rules on its conversations.
+- **The stale shelf.** A state open past a day is usually abandoned. The data
+  shows that 78% of the owner conversations open at 24 hours never settle, and
+  13 of 16 live cards were 9 to 32 days old. The `stale` flag is set on the
+  rows and the events, marked by the tick past 7 days. The app shows the muted
+  sticker with its age and counts the fresh ones only (Active now).
+- **The nudge** after 24 hours (the `nudges` table): one line, sent once, never
   read by the rules or the model.
-- **The stale age is the conversation's, not the state's** (the first
-  eval against the owner's taps: every state was new, so nothing shelved
-  for a week while Needs you filled with old conversations). `stale`
-  counts from the thread's last message or the owner's tap, whichever is
-  newer, both ways each tick; a new state on an old conversation is
-  stale at once. The nudge's 24 hours count from the owner's last message
-  (or tap), and it never goes to a conversation on the shelf.
-- **Rule 7 covers every thread the owner never wrote in** (a notice
-  the history copy took in with no notifier key, matching no title pattern, got
-  "Needs you" because the model read "held back, review" as an ask). A
-  thread Tacitus started that the owner never wrote in is `none` unless
-  an earlier rule fired; the model reads only threads the owner wrote
-  in; the tick runs the rules over every thread in Needs you too, so the
-  model's old states there turn `none` at once; the nudge needs the
-  owner's message or tap.
-- **The hosted model step** is built (the same eval: the local model
-  called every tapped conversation needs_you, and the owner marked them
-  done). `hosted`, and `local` or `auto` with no local model set up, ask
-  Claude, one call a tick over up to 20 threads; `auto` with a local
-  model hands it the threads the local model could not answer.
-- **The owner's change to a card outranks the card** (rule 1a: a reply
-  such as "make it shorter" under a live card kept the sticker on Needs
-  you while the bot worked on the change and the card was about to be
-  replaced). An owner message after every card the conversation holds or
-  links to, with no answer yet, is `working` ("Tacitus is working on your
-  change.") for 20 minutes and a stuck turn after, ahead of rules 2 and
-  2b; a new card, a revised card or a message from the bot hands the
-  conversation back to them. Every other rule keeps its place, and the
-  model is not asked about more threads than before. Its closure label's
-  rule id is `1a-reply-over-card`; its stuck turn is `3-stuck`, as rule
-  3's is.
+- **The stale age is the conversation's, not the state's.** The first eval
+  against the owner's taps showed that every state was new, so nothing was
+  shelved for a week while Needs you filled with old conversations. `stale`
+  counts from the thread's last message or the owner's tap, whichever is newer,
+  checked both ways each tick. A new state on an old conversation is stale at
+  once. The nudge's 24 hours count from the owner's last message (or tap), and
+  it never goes to a conversation on the shelf.
+- **Rule 7 covers every thread the owner never wrote in.** A notice the history
+  copy took in with no notifier key, matching no title pattern, got "Needs you"
+  because the model read "held back, review" as an ask. A thread Tacitus
+  started that the owner never wrote in is `none` unless an earlier rule fired.
+  The model reads only threads the owner wrote in. The tick runs the rules over
+  every thread in Needs you too, so the model's old states there turn `none` at
+  once. The nudge needs the owner's message or tap.
+- **The hosted model step** is built. The same eval showed that the local model
+  called every tapped conversation needs_you, and the owner marked them done.
+  `hosted`, and `local` or `auto` with no local model set up, ask Claude, one
+  call a tick over up to 20 threads. `auto` with a local model hands it the
+  threads the local model could not answer.
+- **The owner's change to a card outranks the card** (rule 1a: a reply such as
+  "make it shorter" under a live card kept the sticker on Needs you while the
+  bot worked on the change and the card was about to be replaced). An owner
+  message after every card the conversation holds or links to, with no answer
+  yet, is `working` ("Tacitus is working on your change.") for 20 minutes and a
+  stuck turn after, ahead of rules 2 and 2b. A new card, a revised card or a
+  message from the bot hands the conversation back to them. Every other rule
+  keeps its place, and the model is not asked about more threads than before.
+  Its closure label's rule id is `1a-reply-over-card`; its stuck turn is
+  `3-stuck`, as rule 3's is.
 
-- **From the closure analysis** (the owner's past conversations,
-  cards and ledger rows): rule 5 (the bot's check => done) is dropped;
-  rule 3 has a second half (no answer past 20 minutes, or a failed turn,
-  is `needs_you`: "Tacitus did not answer this. Ask again."); rule 6
-  hands an open row of a type outside the three to the model with its
-  deadline and last action, and reads `waiting` as a status; rule 2a
-  (the new-device notice) is new; overrides are logged as labelled
-  examples; the model's reason is cut to one sentence.
+- **From the closure analysis** (the owner's past conversations, cards
+  and ledger rows): rule 5 (the bot's check => done) is dropped. Rule 3
+  has a second half: no answer past 20 minutes, or a failed turn, is
+  `needs_you` ("Tacitus did not answer this. Ask again."). Rule 6 hands
+  an open row of a type outside the three to the model with its deadline
+  and last action, and reads `waiting` as a status. Rule 2a (the
+  new-device notice) is new. Overrides are logged as labelled examples.
+  The model's reason is cut to one sentence.
 - **The threads route** is the existing `/api/channels/<id>/threads`,
   not `/api/threads?channel=<id>`.
 - **Rule 2** counts a card older than the card registry's 7 days as not
@@ -555,29 +582,27 @@ bot side changed it here:
   question mark.
 - **Rule 7** reads a notifier key that `chat_notify` records in
   `thread_origin` when it posts.
-- **The model**: an answer that does not parse keeps the previous state
-  like low confidence does; a call no model answers writes nothing.
+- **The model**: an answer that does not parse keeps the previous state,
+  like low confidence does. A call no model answers writes nothing.
 - **The tick** runs the rules over every active thread (cap 500) before
-  the model pass, re-asks the model about a rule's state that no longer
-  holds, and comes forward to one minute after a change the rules left
-  open.
+  the model pass. It re-asks the model about a rule's state that no
+  longer holds. It comes forward to one minute after a change the rules
+  left open.
 - **`/api/needs`** leaves out archived channels, and `needs` is a
   reserved channel id. **The POST** answers the thread's row (with
   `channel_name`), as the app reads it.
 - **Writing back to the ledger**, out of scope in v0, is in: an owner's
   Done closes a linked open row on their word and logs the missed
-  closure, and Not done rejects a proposal or reopens a recent
-  automatic close (docs/ea/closure-signals.md). The engine has an
-  `observer` for this, which also keeps each tap and model answer as a
-  closure label.
-- **The store** writes never go back (a stale model answer or a rule
-  never replaces a newer judgment or the owner's override), and a moved
+  closure. Not done rejects a proposal or reopens a recent automatic
+  close (docs/ea/closure-signals.md). The engine has an `observer` for
+  this, which also keeps each tap and model answer as a closure label.
+- **The store** writes never go back: a stale model answer or a rule
+  never replaces a newer judgment or the owner's override. A moved
   thread takes its state.
 - **Linked cards reach the model** (a failed or expired card in the DM
   left rule 2b undecided, and the model's prompt did not say the card
   existed): each linked card is one line in the prompt's messages, local
-  and hosted alike, and both prompts say what a card in Action requests
-  is.
+  and hosted alike. Both prompts say what a card in Action requests is.
 - **No nudge after Not done** (the nudge asked "Still need this?" a day
   after the owner tapped Not done): a state the owner set is never
-  nudged, and the nudge's clock is the owner's last message alone.
+  nudged. The nudge's clock is the owner's last message alone.

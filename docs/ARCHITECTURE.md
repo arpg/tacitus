@@ -250,7 +250,8 @@ it as a link (docs/webchat.md, Home, One list).
 
 A click reaches the bot as an interaction payload on its own Socket
 Mode websocket, opened with the app-level token; the bot verifies no
-Slack signature and checks the clicker against `EA_SLACK_OWNER_ID`. In
+Slack signature and checks the clicker against the owner id in the
+owner-private `chat.json` (`slack.owner_user_id`). In
 the web chat the same card is a message in the DM (the app's Action
 requests, which takes button presses only) with the same buttons;
 a click reaches the bot through the app's own API, which serves only
@@ -3226,7 +3227,7 @@ How button-required actions move from Claude's intent to actual execution.
                               1. preflight-check (empty body?
                                  missing recipients? Teams link?)
                               2. request-confirm --> one-time token
-                                 (stored in pending-confirmations.json,
+                                 (owner-private pending-confirmations.json,
                                   30-min TTL, file-locked)
                               3. send-draft --confirm-token <token>
                                  (validated at CLI + library layers)
@@ -3578,9 +3579,11 @@ account holds `owner` on the calendar).
   ------                     ------------------        -------
   send-draft                 graph_actions.py +        :lock: Send button
                              graph_client.py
-  create-event (always,      graph_actions.py +        :lock: Create button
-   incl. attendee-less       graph_client.py           (one per event; a
-   holds and series)                                    series is one button)
+  create-event (with         graph_actions.py +        :lock: Create button
+   attendees; an Outlook      graph_client.py           (one per event; a
+   event with none is                                   series is one button)
+   created by the bot at
+   once, same token check)
   create/update/delete-     google_calendar_client.py :lock: Create /
    event on a Google          (token bound to account   Reschedule / Delete
    calendar ("calendar"       and title, or account     (staged with

@@ -50,7 +50,7 @@ request that closed the gap.
 | Updates | systemd timer | LaunchDaemon, hourly | test: loaded on the test Mac, no release installed there yet | |
 | The web chat on the tailnet | `tailscale serve` | the same | proven (loopback HTTP 200, the serve line) | |
 | The web chat trusts the Tailscale sign-in | `/proc/net/tcp` names the client | no `/proc`: each browser pairs once with the token | degraded | #850 |
-| The bot reaps runs a restart orphaned | `pgrep -af`, `/proc/<pid>/status` | BSD `pgrep -a` prints no command and there is no `/proc`: nothing is reaped | missing | #849 |
+| The bot reaps runs a restart orphaned | `ps -axo pid=,ppid=,command=` (`preprocessor/orphan_reap.py`) | the same listing (BSD `pgrep -a` prints ids only and there is no `/proc`) | test | PR #922 |
 | The web chat backup | the script | the same, launchd restore lines | proven (backup written) | |
 
 ## Scheduled work
