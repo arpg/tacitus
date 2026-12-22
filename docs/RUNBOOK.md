@@ -13,12 +13,13 @@ status` prints all checks on demand.
 
 ## 1. Bot dead after reboot (2026-06-09)
 
-**Symptom:** No responses in #ai-assistant; no bot process running.
-Briefings may still post (cron is independent of the bot).
+**Symptom:** The #ai-assistant channel has no responses. No bot
+process is running. Briefings may still post, because cron runs
+independently of the bot.
 
 **Diagnosis:**
 ```bash
-systemctl status ea-chat-bot          # system unit — the live one
+systemctl status ea-chat-bot          # system unit: the live one
 pgrep -af ea-chat-bot.py              # expect exactly ONE process
 ```
 
@@ -29,21 +30,23 @@ systemctl is-enabled ea-chat-bot      # must be 'enabled' to survive reboot
 sudo systemctl enable ea-chat-bot     # if not
 ```
 
-**Detection:** sentinel checks `service_active` AND `service_enabled`
-(the enabled check catches the time bomb *before* the next reboot).
+**Detection:** The sentinel checks both `service_active` and
+`service_enabled`. The enabled check catches the problem *before* the
+next reboot.
 
-**Root cause history:** the service was found dead AND disabled after a
-reboot; nothing was watching. The internal watchdog only protects a
-running process — it cannot start a stopped unit.
+**Root cause history:** After a reboot, the service was found dead and
+disabled. Nothing was watching it. The internal watchdog only protects
+a process that is already running. It cannot start a stopped unit.
 
 ---
 
 ## 2. Duplicate bot / stale-code orphan (the double-reply class)
 
-**Symptom:** Inconsistent replies; some messages handled with OLD
-behavior; double-processing; or messages silently swallowed. Slack
-Socket Mode round-robins events across all connected consumers, so a
-second bot process steals a share of the traffic.
+**Symptom:** Inconsistent replies. Some messages are handled with
+OLD behavior. Messages may be double-processed or silently
+swallowed. Slack Socket Mode distributes events across all connected
+consumers in round-robin fashion. A second bot process therefore
+steals a share of the traffic.
 
 **Diagnosis:**
 ```bash
@@ -52,35 +55,36 @@ systemctl --user is-active ea-chat-bot  # must NOT be active
 systemctl show -p MainPID --value ea-chat-bot  # the legitimate PID
 ```
 
-**Fix:** kill every ea-chat-bot.py PID that is not the system unit's
+**Fix:** Kill every ea-chat-bot.py PID that is not the system unit's
 MainPID. If a user-level unit file reappears at
-`~/.config/systemd/user/ea-chat-bot.service`, delete it and
-`systemctl --user daemon-reload` — the ONLY unit is the system one.
+`~/.config/systemd/user/ea-chat-bot.service`, delete it and run
+`systemctl --user daemon-reload`. The ONLY unit is the system one.
 
-**Detection:** sentinel check `no_duplicate_bot`; the deploy hook's
-orphan reaper (post-commit) kills non-MainPID bot processes after each
-deploy.
+**Detection:** The sentinel check `no_duplicate_bot` detects this
+condition. The deploy hook's orphan reaper (post-commit) kills
+non-MainPID bot processes after each deploy.
 
-**Root cause history:** the deploy hook used to restart the *user*
-unit: it started a duplicate consumer AND the reaper then killed the
-system unit's process (it keyed MainPID off the wrong unit). Fixed
-2026-06-09 (commit 731fe60): hook targets the system unit via a narrow
-sudoers grant (`/etc/sudoers.d/ea-chat-bot`, restart-only).
+**Root cause history:** The deploy hook used to restart the *user*
+unit. This started a duplicate consumer. The reaper then killed the
+system unit's process because it keyed MainPID off the wrong unit.
+Fixed 2026-06-09 (commit 731fe60): the hook now targets the system
+unit via a narrow sudoers grant (`/etc/sudoers.d/ea-chat-bot`,
+restart-only).
 
-**Unit name:** the bot is `ea-chat-bot.service` (it was `ea-slack-bot`
-when Slack was the only chat front end). On a host whose unit still
-carries the old name, `sudo bash deploy/rename-chat-bot.sh` moves the
-unit, its drop-in and the sudoers grant over in one restart; until then
-the deploy hook and the sentinel fall back to the old unit. The tree no longer carries an `ea-slack-bot.py` shim: a
-unit whose ExecStart still names it needs the rename first.
+**Unit name:** The bot runs as `ea-chat-bot.service`. It was previously named `ea-slack-bot` when
+Slack was the only chat front end. On a host whose unit still carries the old name, run
+`sudo bash deploy/rename-chat-bot.sh` to move the unit, its drop-in, and the sudoers grant over in
+one restart. Until the rename is done, the deploy hook and the sentinel fall back to the old unit
+name. The tree no longer carries an `ea-slack-bot.py` shim. A unit whose ExecStart still names that
+script needs the rename first.
 
 ---
 
 ## 3. Zombie websocket (bot alive, hears nothing)
 
-**Symptom:** Bot process running, service active, but no reactions to
-Slack messages. Logs show no RAW message events while messages are
-being sent.
+**Symptom:** The bot process is running and the service is active,
+but the bot does not react to Slack messages. Logs show no RAW
+message events while messages are being sent.
 
 **Diagnosis:**
 ```bash
@@ -88,29 +92,31 @@ tail -50 ~/.ea-private/logs/chat-bot.log      # (slack-bot.log on an older insta
 journalctl -u ea-chat-bot --since "1 hour ago" | tail -30
 ```
 
-**Fix:** `sudo systemctl restart ea-chat-bot` (the only sudoers-granted
-verb). The watchdog should have done this automatically — if it didn't,
-capture the log tail into an incident note before restarting.
+**Fix:** Run `sudo systemctl restart ea-chat-bot`. This is the only
+verb granted in sudoers. The watchdog should have restarted the service
+automatically. If it did not, capture the log tail into an incident
+note before restarting.
 
-**Detection:** in-bot watchdog thread runs `auth_test` every 5 min with
-a HARD 30 s timeout (enforced since 2026-06-09 — before that a hung
-socket hung the watchdog itself) and exits the process on failure;
-systemd `Restart=always` revives it.
+**Detection:** A watchdog thread inside the bot runs `auth_test` every
+5 minutes. It enforces a hard 30-second timeout, which has been in
+place since 2026-06-09. Before that date, a hung socket could hang the
+watchdog itself. The watchdog exits the process on failure. Systemd
+`Restart=always` then revives the process.
 
 ---
 
 ## 4. Briefing ran but never reached the chat
 
-**Symptom:** No morning briefing in the channel; agent log says the run
-completed.
+**Symptom:** The morning briefing does not appear in the channel. The
+agent log says the run completed.
 
-**Diagnosis:**
-> **Where logs live.** Logs written only by owner processes (the bot's
-> crons, agents, plugins, sentinel, the mediator) are in
-> `~/.ea-private/logs` (owner-private, ea-bot cannot reach). Logs an
-> ea-bot process writes stay in `~/.ea/logs` (`fetch-url.log`,
-> `missed-closures.log`). See docs/security-model.md, "Owner services off the
-> ea-bot tree"; docs/SETUP.md, "Logs", has each log's bound.
+**Diagnosis:** > **Where logs live.** Logs written only by owner
+processes (the bot's crons, agents, plugins, sentinel, the mediator)
+are in `~/.ea-private/logs`. These logs are owner-private, and ea-bot
+cannot reach them. Logs that an ea-bot process writes stay in
+`~/.ea/logs` (`fetch-url.log`, `missed-closures.log`). See
+docs/security-model.md, "Owner services off the ea-bot tree". See
+docs/SETUP.md, "Logs", for each log's bound.
 
 ```bash
 cat ~/.ea/state/agent-post-success.json   # marker written only on real post
@@ -122,20 +128,22 @@ cat ~/.ea/state/deferred-posts.json       # quiet-hours queue stuck?
 (webhook outage, validation failure). Neither has today → cron or the
 4AM-local gate never fired.
 
-**Fix:** re-run by hand: `/home/<you>/ea-system/run-agent.sh
-morning-briefing`. If the deferred queue is stuck, flush:
+**Fix:** Re-run by hand:
+`/home/<you>/ea-system/run-agent.sh morning-briefing`. If
+the deferred queue is stuck, flush it:
 `python3 preprocessor/quiet_hours.py flush --force`.
 
-**Detection:** sentinel checks `briefing_posted` / `afternoon_posted` /
-`weekly_audit` (post markers, with ran-vs-posted disambiguation),
-`deferred_queue`, and `recent_failures`.
+**Detection:** The sentinel checks `briefing_posted`,
+`afternoon_posted`, and `weekly_audit`. These are post markers that
+distinguish between a run completing and a message being posted. The
+sentinel also checks `deferred_queue` and `recent_failures`.
 
 ---
 
 ## 5. Cron silently dead / crontab drift
 
-**Symptom:** Everything stops at once (briefings, ledger sync, sentinel
-itself if cron is fully dead).
+**Symptom:** Everything stops at once: briefings, ledger sync, and the
+sentinel itself if cron is fully dead.
 
 **Diagnosis:**
 ```bash
@@ -144,41 +152,43 @@ diff <(crontab -l) $HOME/crontab.master
 systemctl status cron
 ```
 
-**Fix:** `crontab $HOME/crontab.master` reinstalls the master. Edit
-the MASTER, never `crontab -e`: the sentinel flags drift in either
-direction.
+**Fix:** Run `crontab $HOME/crontab.master` to reinstall the master
+crontab. Edit the master file directly. Never use `crontab -e`. The
+sentinel flags drift in either direction.
 
-**Detection:** sentinel checks `cron_heartbeat` (ledger-sync mtime) and
-`crontab_drift`. Note: if cron itself is dead the sentinel doesn't run
-either — that case surfaces as total silence; the daily rhythm of
-briefings is the human-level backstop.
+**Detection:** The sentinel checks `cron_heartbeat` (the mtime of
+ledger-sync) and `crontab_drift`. If cron itself is dead, the sentinel
+does not run either. In that case, the failure surfaces as total
+silence. The daily rhythm of briefings serves as the human-level
+backstop.
 
 ---
 
 ## 6. Calendar source silently empty
 
-**Symptom:** Scheduling proposals conflict with real meetings; a Google
-account's events are missing from availability.
+**Symptom:** Scheduling proposals conflict with real meetings. Events
+from a Google account are missing from availability.
 
-**Diagnosis:** check `calendar_fetch_errors` in
-`~/.ea/state/briefing-latest.json`; re-run
-`python3 preprocessor/google_calendar_client.py get-events --email
+**Diagnosis:** Check `calendar_fetch_errors` in
+`~/.ea/state/briefing-latest.json`. Re-run `python3
+preprocessor/google_calendar_client.py get-events --email
 <acct> --start <iso> --end <iso>` and look for auth errors.
 
 **Fix:** refresh the account token (see docs/AUTHENTICATION.md).
 
 **Detection:** `calendar_fetch_errors` is populated by
 google_calendar_client/preprocess and the briefing skills MUST lead
-with a `:warning:` when it is non-empty (since 2026-06-09 — before
+with a `:warning:` when it is non-empty (since 2026-06-09; before
 that, a dead account read as "completely free").
 
 ---
 
 ## 7. Resident pane stalled or down (2026-06-10)
 
-**Symptom:** Slack messages answered slowly or with ":hourglass: still
-working / needs attention"; or replies come from the per-thread
-fallback lane (footer lacks `_EA resident:`).
+**Symptom:** Slack messages are answered slowly, or with ":hourglass:
+still working / needs attention". Alternatively, replies come from the
+per-thread fallback lane, which means the footer lacks
+`_EA resident:`.
 
 **Diagnosis:**
 ```bash
@@ -188,8 +198,8 @@ python3 preprocessor/resident_bridge.py status
 ```
 Things you may find in the pane:
 - *Bypass Permissions acceptance dialog* (fresh ea-bot config): select
-  "Yes, I accept" — `ensure` pre-seeds this but version changes can
-  re-prompt.
+  "Yes, I accept". The `ensure` command pre-seeds this setting, but
+  version changes can re-prompt.
 - *Text stranded in the input box* (paste/submit race): press Enter.
   The bridge has a submit-verify guard, but a human nudge never hurts.
 - *Claude exited* (auth, update, crash): the window shows the exit
@@ -201,13 +211,13 @@ bash scripts/ea-resident-pane.sh ensure   # respawns, RESUMES same conversation
 bash scripts/ea-resident-pane.sh rotate   # nuclear: fresh conversation
 ```
 Dispatches automatically fall back to the per-thread session lane
-while the pane is down — messages are never lost, but they lose the
+while the pane is down. Messages are never lost, but they lose the
 shared-conversation context until the pane returns.
 
 **Detection:** sentinel check `resident_pane`; bot logs
-"Resident bridge unavailable — falling back".
+"Resident bridge unavailable, falling back".
 
-**Root cause history:** 2026-06-10 — a tool permission prompt
+**Root cause history:** 2026-06-10: a tool permission prompt
 (`Bash(date)`, not allowlisted) froze the lane 7 minutes with nobody
 at the keyboard → pane now runs `--dangerously-skip-permissions` (see
 security-model.md "Resident Pane"); same day, a paste landed after its
@@ -236,29 +246,30 @@ python3 preprocessor/calendar_reconciler.py
 | `op: instance_gap` | a cancelled source occurrence was restored; Google cannot resurrect a cancelled mirror instance | if protection for that date matters, delete the whole mirror and let the next run recreate the series clean (then re-cancel the release that logs) |
 | retime planned every run | recurrence comparison regression (Google rewrites stored RRULEs) | fixed via `_rrule_signature`; if it recurs, compare the two RRULE strings in the plan output |
 
-The reconciler never touches events lacking `[auto]` in the title. Its
-Slack summary posts to the personal channel and respects quiet hours, so
-an overnight change surfaces with the morning digest.
+The reconciler never touches events that do not have `[auto]` in the
+title. Its Slack summary posts to the personal channel and respects
+quiet hours. An overnight change surfaces with the morning digest.
 
 ---
 
 ## 9. Chat frontend switch and rollback
 
-The chat platform is `chat.frontend` in the chat block, which the bot
-reads from the owner-private `~/.ea-private/chat.json`: `"web"` (the web
-chat, self-hosted and recommended) or `"slack"`. An install with no
-`chat` block runs Slack. Any other value stops the bot at start
-(`unknown chat frontend ...; expected one of slack, memory, web`), and
-the doctor's `chat: frontend` row fails until the block names `web` or
+The chat platform is set by `chat.frontend` in the chat block. The bot
+reads this value from the owner-private `~/.ea-private/chat.json`. Valid
+values are `"web"` (the web chat, self-hosted and recommended) and
+`"slack"`. An install with no `chat` block runs Slack. Any other value
+stops the bot at start
+(`unknown chat frontend ...; expected one of slack, memory, web`). The
+doctor's `chat: frontend` row fails until the block names `web` or
 `slack`.
 
-**Switch to the web chat:** `"frontend": "web"` and the `web` block of
-SETUP.md "Web chat" (step 1) in `~/.ea-private/chat.json`; the
-`tailscale serve` line of step 2; `sudo systemctl restart ea-chat-bot`
-(the unit name stays). The log shows `web chat serving on
-127.0.0.1:8470/chat/`. To try it beside Slack first, keep
-`"frontend": "slack"` and add `"shadow": "web"` (SETUP.md "Beside Slack
-(shadow mode)").
+**Switch to the web chat:** set `"frontend": "web"` and add the `web`
+block from SETUP.md "Web chat" (step 1) in `~/.ea-private/chat.json`.
+Add the `tailscale serve` line from step 2. Then run
+`sudo systemctl restart ea-chat-bot` (the unit name stays). The log
+shows `web chat serving on 127.0.0.1:8470/chat/`. To try the web chat
+beside Slack first, keep `"frontend": "slack"` and add
+`"shadow": "web"` (SETUP.md "Beside Slack (shadow mode)").
 
 **Rollback:** set `"frontend": "slack"` and restart. The Slack tokens
 and `EA_SLACK_*` lines are untouched by a switch, so this is the whole
@@ -289,10 +300,10 @@ order:
    "Web chat", step 4).
 
 **Detection:** the in-bot watchdog calls the frontend's `ping()` every
-5 minutes and exits on failure; systemd restarts it. `ea-doctor.py`
-checks the secrets for the configured frontend (the two Slack tokens)
-and the web chat's settings, sign-in, store and backup (its `web chat:`
-rows).
+5 minutes and exits on failure. Systemd restarts the bot.
+`ea-doctor.py` checks the secrets for the configured frontend (the two
+Slack tokens) and the web chat's settings, sign-in, store and backup
+(its `web chat:` rows).
 
 ---
 
@@ -315,31 +326,33 @@ per lane:
 | interactive | `graph` | `graph_actions.py`, `scheduling_engine.py` and `email_writer.py` run from a chat turn, the mediator's SAFE ops, the chat bot's own tool runs | each call makes one attempt (the probe): success closes the breaker, failure re-opens it |
 | background | `graph-background` | every cron tick and agent lane: `run-agent.sh` (preprocess, the briefing lanes), `run-plugin.sh`, `mail_tagger`, `ledger_sync`, `closure_scrubber`, `calendar_reconciler`, `admissions_filter`, `mail_privacy`, `mail_gate`, and any other importer of `graph_client` | calls fail fast with `CircuitOpen` |
 
-The lane comes from the caller: `graph_get(..., lane=)`, else
-`EA_GRAPH_LANE` (a cron script sets `background`, the CLIs a chat turn
-runs default to `interactive`), else background. A mediated request
-carries the caller's `EA_GRAPH_LANE` in its `lane` field; the mediator
-runs the child in `background` only when the request asks for it. A
-background failure never opens the interactive breaker, so the person's
-own requests keep working while the ticks are throttled.
+The lane comes from the caller. The caller sets it with
+`graph_get(..., lane=)`. If no lane is set, the system reads
+`EA_GRAPH_LANE`. A cron script sets `EA_GRAPH_LANE` to `background`.
+CLIs that a chat turn runs default to `interactive`. If neither is set,
+the lane is `background`. A mediated request carries the caller's
+`EA_GRAPH_LANE` in its `lane` field. The mediator runs the child in
+`background` only when the request asks for it. A background failure
+never opens the interactive breaker. This means the person's own
+requests keep working while the scheduled ticks are throttled.
 
-An interactive call also stops retrying once its next wait would take it
-past 45 s from its first attempt (the mediator ends its child at 120 s). A throttled `graph_actions` verb
-exits 75 with one plain line on stderr, which the EA passes on. A
-`scheduling_engine.py` verb exits 75 the same way when Graph stayed
-throttled or down (HTTP 502, 503 or 504, a timeout, no connection)
-through a call's retries: "Outlook did not answer (Microsoft returned
-HTTP 504). Run the same command again in a minute." Microsoft's 504s
-come in bursts of a few minutes; a run after the burst succeeds.
+An interactive call also stops retrying once its next wait would take it past 45 s from its first
+attempt. The mediator ends its child at 120 s. A throttled `graph_actions` verb exits with code 75
+and prints one plain line on stderr, which the EA passes on. A `scheduling_engine.py` verb exits 75
+the same way when Graph stayed throttled or down (HTTP 502, 503 or 504, a timeout, or no connection)
+through a call's retries. The message is: "Outlook did not answer (Microsoft returned HTTP 504). Run
+the same command again in a minute." Microsoft's 504 responses come in bursts of a few minutes. A
+run after the burst succeeds.
 
-The mail tagger and `ledger_sync check` back off further: a tick that met
-a 429 makes the job's next 3 ticks skip (`~/.ea/state/tick-backoff.json`)
-and logs one line per skip.
+The mail tagger and `ledger_sync check` back off further. A tick that met
+a 429 makes the job skip its next 3 ticks. The backoff state is in
+`~/.ea/state/tick-backoff.json`. The job logs one line per skip.
 
 ### The ledger sync's reads
 
-`ledger_sync check` reads the mailbox one of three ways, the owner's
-setting `reads` in `~/.ea-private/ledger-sync.json`:
+`ledger_sync check` reads the mailbox in one of three modes. The
+owner sets the mode with the `reads` setting in
+`~/.ea-private/ledger-sync.json`:
 
 | `reads` | Requests a run | What decides |
 |---|---|---|
@@ -348,37 +361,38 @@ setting `reads` in `~/.ea-private/ledger-sync.json`:
 | `listing` | 2 (the inbox's count and its one-page listing), and the rows an answer can change | the listing, with every row read once a day |
 
 `python3 /opt/ea-system/preprocessor/ledger_sync.py reads` prints the
-setting, the last seven days (runs, runs compared, the plan's listed,
-skipped and read rows, disagreements, runs whose listing could not be
-used, and each way's requests on the compared runs) and the last
-disagreements by row id. Home's first visit of a week says how many there
-were last week.
+current setting, the last seven days of data (runs, runs compared, the
+plan's listed, skipped and read rows, disagreements, runs whose listing
+could not be used, and each mode's requests on the compared runs), and
+the last disagreements by row id. The first run of a week also reports
+how many disagreements there were the previous week.
 
 - A disagreement names a row whose listing answer differed from its own
-  read: a listed row its read did not find in the inbox, or a skipped row
-  its read found in the inbox or changed. One now and then is a move made
-  between the run's reads and its listing. Several, or one a day on the
-  same row, mean the listing misses something: keep `shadow` and look at
-  that row's mail.
-- A run whose listing cannot be used (its length is not the folder's
-  count, an id is listed twice, the listing failed) reads every row, so
-  it costs what `per-row` costs and decides as it does.
-- After a few days with no disagreement:
+  read. This means either a listed row was not found in the inbox by the
+  read, or a skipped row was found in the inbox or changed by the read. An
+  occasional disagreement is a move made between the run's reads and its
+  listing. Several disagreements, or one a day on the same row, mean the
+  listing misses something. Keep `shadow` and look at that row's mail.
+- A run whose listing cannot be used (its length is not the folder's count,
+  an id is listed twice, or the listing failed) reads every row. It costs
+  the same as `per-row` and decides the same way.
+- After a few days with no disagreement, switch to listing mode:
   `python3 /opt/ea-system/preprocessor/ledger_sync.py reads --set listing`.
-  `--set shadow` or `--set per-row` goes back at once; the next run reads
-  the new setting.
+  `--set shadow` or `--set per-row` switches back at once. The next run
+  reads the new setting.
 
 The closure scrubber's hourly check bounds its own reads
-(`closure_scrubber.read_graph`): Sent Items, the inbox and the archive for
-14 days, and the calendar from the earliest open scheduling row (7 days
-back at most) to 14 days ahead, each with only the fields its signals use
-and a cap on pages. The run has a 240-second limit and one retry ladder:
-after a call has retried, a later failure ends the reads, and the run logs
-one `Graph reads ended early` line and scrubs with what it read.
+(`closure_scrubber.read_graph`). It reads Sent Items, the inbox and the
+archive for 14 days. It reads the calendar from the earliest open
+scheduling row (7 days back at most) to 14 days ahead. Each read requests
+only the fields its signals use and has a cap on pages. The run has a
+240-second limit and one retry ladder. After a call has retried, a later
+failure ends the reads. The run logs one `Graph reads ended early` line
+and scrubs with whatever it read.
 
 **Diagnosis:** each call that meets a 429 logs one warning with Graph's
-`Retry-After` and the first 200 characters of its answer, which names
-the limit (`ApplicationThrottled`, `MailboxConcurrency`):
+`Retry-After` and the first 200 characters of its answer. The answer
+names the limit (`ApplicationThrottled`, `MailboxConcurrency`):
 
 ```bash
 grep -h "WARNING: Graph HTTP 429" ~/.ea-private/logs/*.log | tail
@@ -387,23 +401,23 @@ python3 preprocessor/retry_policy.py         # the breakers, open and all
 cat ~/.ea/state/tick-backoff.json            # the jobs skipping ticks
 ```
 
-Compare the minute of the first 429 with the crontab: jobs that start in
+Compare the minute of the first 429 with the crontab. Jobs that start in
 the same minute (the `:20` closure scrubber run beside the 2-, 5- and
 10-minute ticks) add up against Exchange's per-mailbox limits.
 
-**Fix:** none is needed for a short throttle; the breaker and the skips
-clear on their own. For a recurring one, move the heavy job off the
-shared minute in the crontab master, or lower its read volume.
+**Fix:** none is needed for a short throttle. The breaker and the skips
+clear on their own. For a recurring throttle, move the heavy job off
+the shared minute in the crontab master, or lower its read volume.
 
 **Detection:** sentinel check `circuit_breakers` lists each open breaker
-by key and says what it does: `graph` (the owner's own mail actions still
-try once each) or `graph-background` (background mail jobs are failing
-fast).
+by key and says what it does. `graph` means the owner's own mail actions
+still try once each. `graph-background` means background mail jobs are
+failing fast.
 
 ## Incident-note template (`docs/_local/incidents/YYYY-MM-DD-slug.md`)
 
 ```markdown
-# <date> — <one-line title>
+# <date>: <one-line title>
 **Symptom:** what was observed, by whom, when.
 **Root cause:** the actual mechanism, not the proximate error.
 **Fix:** commands run / commits landed (hashes).

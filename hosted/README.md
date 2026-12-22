@@ -1,18 +1,19 @@
 # The hosted Tacitus app
 
 This site serves the Tacitus web chat app to a computer that cannot reach
-its owner's bot directly: a work laptop, a library computer, a machine
-without Tailscale. The owner opens "Add a device" in the chat on a phone
-or computer that is already signed in, chooses "A computer", and gets a
-short code. On the new computer they open this site, type the code, and
-approve the six-digit code it shows on the first device. From then on the
-computer talks to the bot through a relay, and every message is sealed
-end to end between the two.
+its owner's bot directly. Examples include a work laptop, a library
+computer, or a machine without Tailscale. The owner opens "Add a device"
+in the chat on a phone or computer that is already signed in. The owner
+chooses "A computer" and gets a short code. On the new computer, the
+owner opens this site and types the code. Then the owner approves the
+six-digit code that the first device shows. From then on, the computer
+talks to the bot through a relay. Every message is sealed end to end
+between the two devices.
 
 The code comes from the public Tacitus repository
-(<https://github.com/arpg/tacitus>), and nothing here changes it. This
-repository holds only the build, the release key it checks against and
-the list of relays.
+(<https://github.com/arpg/tacitus>). Nothing here changes it. This
+repository holds only the build, the release key it checks against,
+and the list of relays.
 
 ## What is in this repository
 
@@ -25,15 +26,17 @@ the list of relays.
 
 ## What the site serves
 
-- The app's files, exactly as they are in the release: the folder
-  `botcore/botcore/chat/webui/` of the release tag.
-- `relays.json`, from this repository. A computer that types a code asks
-  each relay in this list, in order, for the sealed setup it belongs to.
-  A bot whose relay is not listed adds its relay to the address it shows.
-- `release.txt`: the release it serves, in three lines: `tag`, the
-  release tag; `commit`, the commit the tag names; `files`, the sha256 of
-  the app's list of files and their hashes (build.py says how it is made).
-  A bot at the same release names the same list in the manifest it signs.
+- The app's files, exactly as they appear in the release: the folder
+  `botcore/botcore/chat/webui/` from the release tag.
+- `relays.json`, from this repository. A computer that types a code
+  queries each relay in this list, in order, for the sealed setup that the
+  code belongs to. A bot whose relay is not in this list adds its relay
+  address to the address it displays.
+- `release.txt`: identifies the release the site serves, in three lines.
+  `tag` is the release tag. `commit` is the commit that the tag names.
+  `files` is the sha256 hash of the app's file list and their individual
+  hashes (build.py describes how this hash is computed). A bot running the
+  same release includes the same file list in the manifest that it signs.
 
 ## How a release gets here
 
@@ -61,36 +64,38 @@ repository. Each action it uses is pinned to one commit.
 ## Who may change this repository
 
 Only the owner of the Tacitus project keeps write access here. No one
-else, no team and no bot account.
+else has it: no team and no bot account.
 
 The reason: whoever can push to this repository decides what code this
-site serves, and so what code runs on every computer paired through it.
-Changed code could read everything a paired computer shows in its chat
-and type as its owner. The chat checks the app it runs against the code
-its own bot signed, but it trusts this site at two moments: when a
-computer is set up here, and each time the browser fetches the app's
-service worker (`sw.js`) from here. So:
+site serves. That code runs on every computer paired through the site. Changed code
+could read everything a paired computer shows in its chat and type as
+its owner. The chat checks the app it runs against the code its own bot
+signed. However, the chat trusts this site at two moments. The first
+moment is when a computer is set up here. The second moment is each
+time the browser fetches the app's service worker (`sw.js`) from here.
+Therefore:
 
-- Keep write access to the owner's account alone, with two-factor
-  sign-in.
+- Keep write access to the owner's account alone. Enable two-factor
+  sign-in on that account.
 - Keep the branch rule on `main` that blocks force pushes and deletions.
 - Never add a deploy key, a bot account or a personal access token with
   write access.
 - Publish no other Pages site from this organization. GitHub serves
-  every other repository's site at `<owner>.github.io/<name>/`, the same
-  address as far as the browser is concerned, and a page there could
-  use a paired computer's key.
+  every other repository's site at `<owner>.github.io/<name>/`. The
+  browser treats this as the same origin as this site. A page there
+  could use a paired computer's key.
 - Review every change to `build.py`, `deploy.yml`, `release-key.pub` and
   `relays.json` as you would a change to the app.
 
-A computer paired through this site is as safe as this repository's
-access list. A phone or computer that opens the chat on its own bot's
-address (over Tailscale, or on the bot's machine) never depends on this
-site.
+A computer paired through this site is only as safe as this
+repository's access list. A phone or computer that opens the chat on
+its own bot's address (over Tailscale, or on the bot's machine) never
+depends on this site.
 
 ## Setting it up
 
-The Tacitus repository has an owner script for this. By hand:
+The Tacitus repository includes an owner script that automates this
+setup. To set it up manually:
 
 1. Create the public repository `<owner>/<owner>.github.io`.
 2. Put the files of the Tacitus repository's `hosted/` folder in it:
@@ -115,15 +120,16 @@ variable `SITE_URL` to its address, so the workflow reads the right
 
 ## A new release key
 
-When the Tacitus project changes its release key, its releases list the
-new key, and this site stops at the newest release the old key covers:
-the run warns that the tag changes `.release-key.pub`. Check the new key
-against the project's announcement, add its line to `release-key.pub`,
-and run the workflow. Remove a key's line when the project retires it.
+The Tacitus project sometimes changes its release key. When this
+happens, the project's releases list the new key. This site stops at the
+newest release that the old key covers. A workflow run warns that the
+tag changes `.release-key.pub`. Check the new key against the project's
+announcement. Add its line to `release-key.pub`. Then run the workflow.
+Remove a key's line when the project retires that key.
 
 ## Checking what it serves
 
-`release.txt` names the tag and commit. To check the files yourself:
+`release.txt` names the tag and the commit. To check the files yourself:
 
 ```bash
 python3 build.py fetch --src /tmp/tacitus.git
@@ -131,4 +137,4 @@ python3 build.py build --src /tmp/tacitus.git --key release-key.pub --tag vX.Y.Z
 cat /tmp/site/release.txt
 ```
 
-The `files` line must match the site's.
+The `files` line must match the site's `files` line.
