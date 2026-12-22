@@ -278,6 +278,31 @@ def test_a_scheduling_thread_joins_everything_only_while_it_waits_off_the_stale_
     assert not errors, errors
 
 
+def test_the_header_search_finds_a_thread_by_a_word_of_a_message_between_its_first_and_last(app):
+    """#896: the filter reads a thread's title, first message and latest
+    reply as loaded and asks the server's index for the rest. "Tuesday" is
+    only in the weekly thread's middle message; a word in no message hides
+    every row; a word of the first message and one of the middle together
+    still find it."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    talk_open(page)
+    rows = page.locator("#messages .trow")
+    weekly = page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")
+    page.click("#talk-find")
+    page.fill("#talk-q", "tuesday")
+    expect(rows).to_have_count(1)
+    expect(weekly).to_have_count(1)
+    page.fill("#talk-q", "monday tuesday")
+    expect(weekly).to_have_count(1)
+    page.fill("#talk-q", "tuesday zebra")
+    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
+    page.press("#talk-q", "Escape")
+    expect(rows.first).to_be_visible()
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("width", [382, 1280])
 def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     """The conversation is a channel of threads, as Slack's: each thread

@@ -973,7 +973,10 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
         rec.update(status="error", error=str(e)[:300])
         return rec
     except Exception as e:
-        rec.update(status="error", error=f"frozen setup failed: {str(e)[:250]}")
+        # Anything the endpoint did not raise: the frozen setup's own steps
+        # (thread read, row, answer), or, with none frozen, the extraction's.
+        what = "frozen setup failed" if _frozen_setup() else "extraction failed"
+        rec.update(status="error", error=f"{what}: {str(e)[:250]}")
         return rec
     # What a paraphrase loses, taken from the text in code: the links,
     # a few verbatim sentences with figures or questions, the files.
@@ -2924,6 +2927,45 @@ def _tagger_states() -> dict:
     return out
 
 
+# The kinds of an extraction error, in the words the report uses: counts
+# only, never the error's text. The first match wins.
+ERROR_KINDS = (
+    ("mail read", ("fetch failed",)),
+    ("breaker open", ("circuit open",)),
+    ("endpoint", ("HTTP ", "request failed", "server error", "no free request slot",
+                  "the remote endpoint", "remote-llm.json", "answered by")),
+    ("frozen setup", ("frozen setup failed",)),
+    ("extraction code", ("extraction failed",)),
+)
+ERROR_KIND_OTHER = "model answer"
+
+
+def error_kind(rec: dict) -> str:
+    """The kind of one errored record, by the first words of its error (a
+    fixed word, never the text). A record the model was still loading for is
+    an endpoint error; a text the model answered badly (not JSON, empty) is
+    the model's answer."""
+    if rec.get("loading"):
+        return "endpoint"
+    text = str(rec.get("error") or "")
+    for kind, starts in ERROR_KINDS:
+        if text.startswith(starts):
+            return kind
+    return ERROR_KIND_OTHER
+
+
+def errors_by_kind(recs) -> dict[str, int]:
+    """{kind: count} of the errored records, kinds with none left out, in
+    the report's order."""
+    counts: dict[str, int] = {}
+    for r in recs:
+        if r.get("status") == "error":
+            k = error_kind(r)
+            counts[k] = counts.get(k, 0) + 1
+    order = [k for k, _ in ERROR_KINDS] + [ERROR_KIND_OTHER]
+    return {k: counts[k] for k in order if k in counts}
+
+
 def measure(*, graph=None, now: datetime | None = None, with_mail: bool = True) -> dict:
     """Every number the reports use, from the store plus three reads:
     sent mail (did the user reply), the ledger and the tagger log."""
@@ -2940,6 +2982,7 @@ def measure(*, graph=None, now: datetime | None = None, with_mail: bool = True) 
     out: dict = {"messages": len(recs),
                  "ok": len(ok),
                  "errors": sum(1 for r in recs if r.get("status") == "error"),
+                 "errors_by_kind": errors_by_kind(recs),
                  "not_yet_redone": sum(1 for r in recs if r.get("status") == "withheld")}
     reasons: dict[str, int] = {}
     levels = {lvl: 0 for lvl in privacy_rules.LEVELS}
@@ -3152,7 +3195,9 @@ def summary_text(m: dict, s: dict, day_n: int, cfg: dict | None = None) -> str:
     title = f"Remote LLM shadow run, day {day_n}" if testing else "Remote LLM report"
     lines = [f"*{title}* ({_switch_text(cfg)}; numbers only)"]
     lines.append(
-        f"Mail: {m['messages']} messages. {m['ok']} extracted, {m['errors']} errors. "
+        f"Mail: {m['messages']} messages. {m['ok']} extracted, {m['errors']} errors"
+        + (" (" + ", ".join(f"{k} {v}" for k, v in m["errors_by_kind"].items()) + ")"
+           if m.get("errors_by_kind") else "") + ". "
         f"Warm p95 {_fmt(m.get('latency_p95_s'))} s. {m.get('cold_starts', 0)} cold starts.")
     reload_line = _reload_line(m.get("reloads") or {})
     if reload_line:
