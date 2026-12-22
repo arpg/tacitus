@@ -1,15 +1,17 @@
 # macOS Compatibility
 
-The install on a Mac is [install-macos.md](install-macos.md), step by step,
-and every difference from a Linux install, with how far it is shown to work
-and the issue that holds the open work, is in
-[dev/macos-parity.md](dev/macos-parity.md). This page keeps what the first
-installs on a Mac taught and what the code now does about each point.
+The Mac install steps are in [install-macos.md](install-macos.md). That
+page also lists every difference from a Linux install, how far each
+difference is shown to work, and the issue that tracks the open work. The
+current status of each difference is in
+[dev/macos-parity.md](dev/macos-parity.md). This page records what the
+first Mac installs revealed and what the code now does about each point.
 
-A Mac can also skip the Graph and Google app registrations and use the
-accounts in System Settings > Internet Accounts, through EventKit and
-Mail.app: [macos-native-accounts.md](macos-native-accounts.md) (a design
-with a prototype; #520).
+A Mac can also skip the Graph and Google app registrations. Instead, it
+can use the accounts set up in System Settings > Internet Accounts,
+through EventKit and Mail.app. See
+[macos-native-accounts.md](macos-native-accounts.md) for a design with a
+prototype (#520).
 
 ---
 
@@ -36,27 +38,30 @@ of the code auto-disabled isolation on Darwin; that behaviour has been
 removed because any fail-open path silently invalidates the security model.
 
 `sudo -u ea-bot` behaves the same way on a Mac. The differences are in
-the tools and in what macOS offers around the account; the parity table
-lists each, among them the ones a Mac cannot give yet (other users'
-processes stay visible, the token folder cannot be pinned, no network
-policy).
+the tools and in the features macOS provides around the account. The
+parity table lists each difference. The table includes features that a
+Mac cannot provide yet. For example, other users' processes remain
+visible, the token folder cannot be pinned, and there is no network
+policy.
 
-- The ea-bot user's home lives under `/Users/`. The code looks the path up
+- The ea-bot user's home lives under `/Users/`. The code looks up the path
   via `pwd.getpwnam`, so no path is hardcoded.
 - User management uses `dscl` rather than `useradd`.
 
 **Setup:** the one root step, `sudo bash deploy/apply-host.sh`, runs
 `scripts/install/setup-ea-user-macos.sh` as its first step. It creates a
-hidden `ea-bot` service account (UID 499, not on the login window, shell
-`/usr/bin/false`, no password), deploys the source tree to
-`/Users/ea-bot/ea-system/`, sets the same permission model as the Linux
-script (source read-only, state read-write, config read-only), gives
-ea-bot its own Claude Code, and writes the sudoers rule that lets you run
-any command as ea-bot (the bot and `run-agent.sh` run `sudo -u ea-bot env
-... claude`, so a claude-only rule would refuse them; it gives ea-bot
-nothing). Re-runnable.
+hidden `ea-bot` service account with UID 499. The account does not appear
+on the login window, uses shell `/usr/bin/false`, and has no password. It
+deploys the source tree to `/Users/ea-bot/ea-system/`. It sets the same
+permission model as the Linux script: source is read-only, state is
+read-write, and config is read-only. It gives ea-bot its own Claude Code.
+It writes the sudoers rule that lets you run any command as ea-bot. The
+bot and `run-agent.sh` run `sudo -u ea-bot env ... claude`, so a
+claude-only rule would refuse them. The rule gives ea-bot nothing. The
+setup is re-runnable.
 
-**Manual fallback** if the script hits issues on your macOS version:
+**Manual fallback** if the script encounters issues on your macOS
+version:
 ```bash
 sudo dscl . -create /Users/ea-bot
 sudo dscl . -create /Users/ea-bot UserShell /usr/bin/false
@@ -68,26 +73,30 @@ sudo dscl . -create /Users/ea-bot IsHidden 1
 sudo dscl . -create /Users/ea-bot Password '*'    # dscl -passwd refuses '*' on current macOS
 sudo mkdir -p /Users/ea-bot && sudo chown ea-bot:ea /Users/ea-bot && sudo chmod 750 /Users/ea-bot
 ```
-Then run the root step again; it does only what is still missing, and
-the bot's startup log says `isolation: ENFORCED user=ea-bot home=/Users/ea-bot ...`.
+Then run the root step again. The script performs only the steps that are still
+missing. The bot's startup log says
+`isolation: ENFORCED user=ea-bot home=/Users/ea-bot ...`.
 
 ### 3. Python
 
-Apple's `/usr/bin/python3` is 3.9, below the floor. `install.sh` installs
-Homebrew's `python@3.12` when no supported one is there, records it as
-`~/.local/share/ea-system/bin/python3`, and installs the packages into it;
-a Mac install has no venv (docs/SETUP.md "macOS notes"). The services name
-that interpreter, and the crontab block `scripts/install/setup.sh` writes
-starts with a `PATH` line that names it, since cron's own PATH finds
-Apple's 3.9 (#865).
+Apple's `/usr/bin/python3` is version 3.9, which is below the minimum
+supported version. When no supported Python is present, `install.sh`
+installs Homebrew's `python@3.12`. It records the interpreter at
+`~/.local/share/ea-system/bin/python3` and installs the required packages
+into it. A Mac install does not use a virtual environment (see
+docs/SETUP.md "macOS notes"). The services reference that interpreter by
+its recorded path. The crontab block that `scripts/install/setup.sh`
+writes begins with a `PATH` line that names this interpreter. This is
+necessary because cron's own `PATH` resolves to Apple's 3.9 (#865).
 
 ### 4. Portable shell
 
-`readlink -f`, `stat -c` and coreutils `timeout` are not on a Mac (or not
-in the same form). The scripts that run there resolve links with Python or
-`cd -P`, fall back to `stat -f`, and `run-plugin.sh` bounds a plugin's run
-with `scripts/run-bounded.py` where `timeout` is missing (#866). The root
-step's macOS order is bash 3.2, the one macOS ships.
+macOS does not include `readlink -f`, `stat -c`, or the coreutils
+`timeout` command, or does not provide them in the same form. The scripts
+that run on macOS resolve symbolic links with Python or `cd -P`, fall back
+to `stat -f`, and `run-plugin.sh` bounds a plugin's run with
+`scripts/run-bounded.py` when `timeout` is not available (#866). The root
+step uses bash 3.2 on macOS, which is the version macOS ships.
 
 ### 5. Timezone detection (`scripts/install/user_init.py`)
 
@@ -96,10 +105,11 @@ before falling back to `timedatectl` and `/etc/timezone`.
 
 ### 6. Services
 
-The bot and the mail mediator are root-owned LaunchDaemons that run as
-you (`deploy/macos/install-services.sh`, the macOS form of the hardening;
-[macos-services.md](macos-services.md)). The root step writes and loads
-them; there is no LaunchAgent to write by hand.
+The bot and the mail mediator are root-owned LaunchDaemons that run under
+your user account. The script `deploy/macos/install-services.sh` installs
+them. This script is the macOS form of the hardening process described in
+[macos-services.md](macos-services.md). The root step writes and loads
+the daemons. There is no LaunchAgent to write by hand.
 
 ---
 
@@ -107,11 +117,10 @@ them; there is no LaunchAgent to write by hand.
 
 ### A. Order: config templates before Google auth
 
-Copy the config templates (`scripts/install/setup.sh`) BEFORE running Google Calendar auth
-(SETUP.md "Google OAuth app").
-`google_calendar_client.py --setup` reads `~/.ea/config/scheduling-preferences.json`
-and fails if it doesn't exist. Populate the `calendars` section with the user's
-Google accounts before running `--setup`.
+Copy the config templates from `scripts/install/setup.sh` before you run Google Calendar
+auth (SETUP.md "Google OAuth app"). The command `google_calendar_client.py --setup` reads
+`~/.ea/config/scheduling-preferences.json`. It fails if that file does not exist. Add the
+user's Google accounts to the `calendars` section of the file before you run `--setup`.
 
 ### B. Google Cloud OAuth: add test users
 
@@ -127,15 +136,18 @@ Interactivity:
 2. Subscribe to bot events: `message.channels` and `message.groups`
 3. Save (reinstall app if prompted)
 
-Without this, the bot connects but receives zero message events. Symptom: logs
-show "Bolt app is running" but no "RAW message event" lines appear.
+Without this configuration, the bot connects but receives zero message events.
+The symptom is that logs show "Bolt app is running" but no "RAW message event"
+lines appear.
 
 ### D. Web chat: every browser pairs by token
 
-The web chat takes the `Tailscale-User-Login` header only when the
-connection's client end belongs to tailscaled, and that check reads
-`/proc/net/tcp`. macOS has no `/proc`, so the header is never taken and a
-tailnet device gets `401 {"error": "not the owner", "hint": ...}` until it
-is paired. Pair each browser once with `~/.ea-private/webchat-pair.token`
-(SETUP.md "Web chat", step 4); the `ea_web` cookie keeps it signed in.
-#850 weighs a way to trust the header on a Mac.
+The web chat reads the `Tailscale-User-Login` header only when the
+connection's client end belongs to tailscaled. It performs this check by
+reading `/proc/net/tcp`. macOS has no `/proc` filesystem. As a result, the
+header is never accepted on macOS. A tailnet device receives
+`401 {"error": "not the owner", "hint": ...}` until it is paired. Pair
+each browser once using the token at `~/.ea-private/webchat-pair.token`
+(see SETUP.md "Web chat", step 4). The `ea_web` cookie keeps the browser
+signed in after pairing. Issue #850 discusses a way to trust the header on
+macOS.

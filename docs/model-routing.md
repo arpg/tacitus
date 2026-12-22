@@ -17,28 +17,28 @@
 ## Words
 
 - **local**: the OpenAI-compatible endpoint in `<private dir>/remote-llm.json`
-  (`remote_llm.py`), the `local` tier in chat. "Local" means the owner
-  chose where it runs: on the Mac itself, on the owner's own server, or
-  on a colleague's. The endpoint must be https; a model on the same Mac
+  (`remote_llm.py`), and the `local` tier in chat. "Local" means the owner
+  chose where it runs: on the Mac itself, on the owner's own server, or on a
+  colleague's machine. The endpoint must use https. A model on the same Mac
   sits behind a TLS proxy (`tailscale serve`, Caddy).
-- **hosted**: Claude through Claude Code, Codex through the Codex CLI,
-  or Antigravity through Google's `agy` CLI. The `hosted_default` switch
-  picks the provider for tasks it supports. The `hosted` map overrides
-  that pick per task.
-- **auto**: the remote layer's switches and the `tiers` block decide, as
-  they did before the table.
-- **task**: one kind of model work with its own inputs, for example
-  "write an email body" or "read a new message into a record". The code
-  has ten: `mail`, `tagging`, `drafting`, `digests`, `briefing`,
-  `audit`, `scheduling`, `chat`, `thread_state` and `review`.
+- **hosted**: Claude through Claude Code, Codex through the Codex CLI, or
+  Antigravity through Google's `agy` CLI. The `hosted_default` switch picks
+  the provider for tasks it supports. The `hosted` map overrides that pick per
+  task.
+- **auto**: the remote layer's switches and the `tiers` block decide, as they
+  did before the table.
+- **task**: one kind of model work with its own inputs, for example "write an
+  email body" or "read a new message into a record". The code has ten: `mail`,
+  `tagging`, `drafting`, `digests`, `briefing`, `audit`, `scheduling`, `chat`,
+  `thread_state` and `review`.
 
 ## The tasks
 
 Each task names work that one or more switches already served. `auto`
-keeps that switch; `local` and `hosted` outrank it. "What the local
+keeps that switch. `local` and `hosted` outrank it. "What the local
 model sees" is what reaches the endpoint when the task runs there. The
 Settings screen names each task by its plain label (`TASKS` in
-`model_routing.py`); the key is the name in `routing.json` and on the
+`model_routing.py`). The key is the name in `routing.json` and on the
 command line.
 
 | Task | On the Settings screen | The work | The switch `auto` keeps | What the local model sees |
@@ -54,13 +54,13 @@ command line.
 | `thread_state` | Noticing what needs you | the state of a web chat thread the rules leave open (docs/webchat-state.md) | none: `auto` runs the local model, and the hosted model takes the threads left when it does not answer | only threads the owner has written in: the thread's messages (card titles and outcomes, never a card's body), the channel, the linked ledger rows' type, status, deadline and last action, the owner's own word on its items; a thread about anything kept below full never reaches the hosted model (the local model reads it, else code sets it) |
 | `review` | Checking its own work | the briefing's pre-send review, the nightly ledger reconcile, the scheduling backstop, the hand-offs from the briefings and the audit | none: hosted only | nothing |
 
-Letters have no task: the `email-author` subagent writes them, whatever
+Letters have no task. The `email-author` subagent writes them, whatever
 `drafting` says.
 
 ## The routing table
 
-One owner-private file, `<private dir>/routing.json` (0600). It holds
-one key, `tasks`:
+The routing table lives in one owner-private file,
+`<private dir>/routing.json` (0600). The file holds one key, `tasks`:
 
 ```json
 {
@@ -110,8 +110,9 @@ one key, `tasks`:
 
 ## The hosted model: one switch
 
-Moving from Claude to Codex and back is one value, not a sweep of the
-tasks. `routing.json` holds the switch beside the tasks:
+Switching from Claude to Codex and back requires changing one value,
+not updating each task individually. `routing.json` holds the switch
+alongside the tasks:
 
 ```json
 {
@@ -121,31 +122,31 @@ tasks. `routing.json` holds the switch beside the tasks:
 }
 ```
 
-- **`hosted_default`** is the provider for each supported task that runs hosted,
-  by its value or by `auto`. Flip it and each supported
-  task without an override moves together: the chat and scheduling lanes
-  (their default tier), the briefings, the audit and the digests
-  (`run-agent.sh` asks `model_routing.py harness`), and the tool-less
-  calls of the tagger, the thread states and the review (`hosted_text`).
-- **`hosted`** holds the overrides: a task the owner set apart keeps its
-  model when the switch moves. It is empty by default. "Use default" on
-  the Settings screen, or `set-hosted --clear-task <task>`, drops one.
-- **A task a model cannot take** reads Claude whatever the switch says:
-  `mail` hosted is the gate off and `drafting` hosted is the turn's own
-  model, so neither has a hosted model of its own. `show` and the screen
-  mark such a task `fixed` and say why.
-- **No switch set** (the key absent, as on an install from before it):
-  every task without an override runs on Claude, and the chat and
-  scheduling lanes keep a `codex` lane default from the `tiers` block, as
-  before. Once the switch is set it outranks that lane default.
-- **A table from before the switch.** The earlier Settings screen saved
-  a model for every task. When `hosted_default` is absent and the file
-  names a model for every task that has a choice, the switch is the one
-  model they all name, or, when they name two, the `chat` entry's model
-  (the one the owner talks to); each task whose entry differs from it
-  stays an override, so no task moves. The next save writes the file in
-  that shape. A file that names only some tasks keeps its entries as
-  overrides and sets no switch.
+- **`hosted_default`** sets the provider for each supported task that runs
+  hosted, either by its own value or by `auto`. Change this value and every
+  supported task without an override moves together: the chat and scheduling
+  lanes (their default tier), the briefings, the audit and the digests
+  (`run-agent.sh` asks `model_routing.py harness`), and the tool-less calls of
+  the tagger, the thread states and the review (`hosted_text`).
+- **`hosted`** holds the overrides. A task the owner set apart keeps its model
+  when the switch moves. This field is empty by default. "Use default" on the
+  Settings screen, or `set-hosted --clear-task <task>`, removes one override.
+- **A task a model cannot take** always reads Claude, regardless of the switch.
+  `mail` hosted is the gate off and `drafting` hosted is the turn's own model,
+  so neither has a hosted model of its own. `show` and the screen mark such a
+  task `fixed` and explain why.
+- **No switch set** (the key absent, as on an install from before it existed):
+  every task without an override runs on Claude, and the chat and scheduling
+  lanes keep a `codex` lane default from the `tiers` block, as before. Once the
+  switch is set, it takes priority over that lane default.
+- **A table from before the switch.** The earlier Settings screen saved a model
+  for every task. When `hosted_default` is absent and the file names a model for
+  every task that has a choice, the switch is the one model they all name. If
+  they name two models, the switch is the `chat` entry's model (the one the
+  owner talks to). Each task whose entry differs from the switch stays an
+  override, so no task moves. The next save writes the file in the new format. A
+  file that names only some tasks keeps its entries as overrides and sets no
+  switch.
 
 ```text
 $ python3 /opt/ea-system/preprocessor/model_routing.py set-hosted codex
@@ -159,11 +160,11 @@ $ python3 /opt/ea-system/preprocessor/model_routing.py show
 - *Reading your mail* (`mail`): auto, hosted on Claude (fixed: it has no hosted model of its own to pick), ...
 ```
 
-`set <task> claude|codex` still writes one override.
+`set <task> claude|codex` still writes a single override.
 
-**Which model a chat turn runs on**, strongest first. The same order
-holds in the scheduling channel and the proactive scheduler, with the
-`scheduling` task in place of `chat`.
+**Which model a chat turn runs on**, listed from strongest to
+weakest. The same order applies in the scheduling channel and the
+proactive scheduler, with the `scheduling` task in place of `chat`.
 
 | | Source | Scope | Example |
 |---|---|---|---|
@@ -177,58 +178,62 @@ holds in the scheduling channel and the proactive scheduler, with the
 | 8 | a `codex` lane default | the lane | `tiers.lanes.main = "codex"`, only with no switch and no override |
 | 9 | today's knobs, on Claude | the turn | an adopted session's model, a room's specialist, the scheduler model, the A/B's drawn arm, `EA_MODEL` |
 
-Under Claude (6 or 7) a `fable` lane default stays `fable` and a room
-keeps its specialist's model; under Codex they run on Codex. The task's
-value `hosted` moves a pick that would run on `local` (5, the A/B draw,
-a local session) to the hosted model 6 or 7 names; the stakes rule and a
-missing local model do the same. `EA_MODEL` and `tiers.models.opus`
-name the Claude model a Claude turn runs on; neither picks between
-Claude and Codex.
+Under Claude (6 or 7), a `fable` lane default stays `fable` and a room
+keeps its specialist's model. Under Codex, these run on Codex. The
+task's value `hosted` moves a pick that would run on `local` (5, the A/B
+draw, a local session) to the hosted model that rows 6 or 7 name. The
+stakes rule and a missing local model also move a pick to the hosted
+model. `EA_MODEL` and `tiers.models.opus` name the Claude model a Claude
+turn runs on. Neither setting picks between Claude and Codex.
 
-Over every row sits the chat floor (below): while it holds, a pick that
-would run a chat or scheduling turn on the owner's own model (rows 1 to
-5, an A/B draw, a local session) runs on the hosted model rows 6 to 8
-name, and `model_tiers.resolve` says so with `floor: "local_chat"`.
+The chat floor (described below) applies over every row. While the
+floor holds, a pick that would run a chat or scheduling turn on the
+owner's own model (rows 1 to 5, an A/B draw, a local session) runs on
+the hosted model that rows 6 to 8 name. `model_tiers.resolve` reports
+this with `floor: "local_chat"`.
 
 ## One pick for most people
 
-The Models page opens on the switch alone, as "Which AI does the work"
-with Claude and Codex, and keeps every other choice (each task's value
-and its own pick, the presets, the owner's own model, the floors' lines)
-under Advanced, a disclosure closed each time the page opens.
+The Models page opens on the switch alone, labeled
+"Which AI does the work" with Claude and Codex. Every other choice stays
+under Advanced, a disclosure that is closed each time the page opens.
+These choices include each task's value and its own pick, the presets,
+the owner's own model, and the floors' lines.
 `model_routing.simple_view` gives the screen what it needs as `simple`
 in the page's data:
 
 - **The pick** saves `hosted_default` alone, at once, through the same
   route and `save` as the rest. It never writes a task's value or an
-  override, so a task on the owner's own model stays there and a task
-  set apart keeps its model. The change log line shows `hosted_default`
+  override. A task on the owner's own model stays there, and a task set
+  apart keeps its model. The change log line shows `hosted_default`
   only.
-- **One model set up.** `hosted_ready` says which hosted models this
-  host can run: the harness's program on the resident's PATH and, for
-  Codex, its login file (`~/.codex/auth.json` in the resident's home).
-  Claude's login sits in a folder the owner cannot open, so only its
-  program counts. A check the owner cannot make counts as set up. With
-  exactly one set up, the screen names it in place of the choice, and
-  offers "Use <name>" when the switch names the other.
-- **Custom settings.** The screen says so in one line, with Open
-  Advanced, when a task runs on the owner's own model now (its row is
+- **One model set up.** `hosted_ready` lists which hosted models this
+  host can run. A model counts as runnable when the harness's program
+  is on the resident's PATH and, for Codex, its login file
+  (`~/.codex/auth.json` in the resident's home) is present. Claude's
+  login sits in a folder the owner cannot open, so only its program
+  counts. A check the owner cannot make counts as set up. When exactly
+  one model is set up, the screen names it in place of the choice. It
+  offers "Use <name>" when the switch names the other model.
+- **Custom settings.** The screen shows one line with an Open Advanced
+  link when a task runs on the owner's own model now (its row is
   `local` or `mixed`), when a task has an override, or, with no switch
   set, when the tiers block puts a task on the other model. The line
   says a pick changes only the tasks that follow it.
 
 `@claude`, `@codex`, `@fable`, `@local`, `use ...`, `set-hosted`,
-`set`, `preset` and the `routing` chat command are the advanced paths
-and work as before.
+`set`, `preset` and the `routing` chat command are the advanced
+paths. They work as before.
 
 ## Presets
 
-A preset is a whole table under a name, the owner's stash of settings:
-the task values, the switch and the overrides. `apply` writes a
-preset's task values and its switch (a preset without a switch leaves
-it as it is) and makes its overrides the whole override map, so a
-built-in clears every override. `save` keeps the table in force under a
-name in `routing.json`'s `presets`; a later save keeps them.
+A preset is a named table of settings: task values, a switch, and
+overrides. `apply` writes a preset's task values and its switch. A
+preset without a switch leaves the switch as it is. `apply` also
+replaces the entire override map with the preset's overrides, so a
+built-in preset clears every override. `save` stores the current table
+under a name in `routing.json`'s `presets`. A later save under the same
+name replaces the earlier one.
 
 | Preset | On the screen | Task values | Switch |
 |---|---|---|---|
@@ -236,12 +241,13 @@ name in `routing.json`'s `presets`; a later save keeps them.
 | `claude` | All Claude | `hosted` for every task, `local` for thread_state | `claude` |
 | `codex` | All Codex | `hosted` for every task, `local` for thread_state | `codex` |
 
-The built-ins are `BUILTIN_PRESETS` in `model_routing.py`, defined in
-code and never written; a saved preset cannot take their names. Under
-the keep floor a preset's `hosted` on mail, tagging or digests is
-written as `auto`, and the answer says so in a line; a value another
-floor refuses (the chat floor, the stakes floor) refuses the whole
-preset.
+The built-in presets are defined in `BUILTIN_PRESETS` in
+`model_routing.py`. They are never written to disk. A saved preset
+cannot use a built-in preset's name. Under the keep floor, a preset's
+`hosted` value for mail, tagging, or digests is written as `auto`,
+and the response includes a line that says so. If a value is refused
+by another floor, such as the chat floor or the stakes floor, the
+entire preset is refused.
 
 ```text
 $ python3 /opt/ea-system/preprocessor/model_routing.py preset list
@@ -252,47 +258,52 @@ $ python3 /opt/ea-system/preprocessor/model_routing.py preset save "Travel week"
 $ python3 /opt/ea-system/preprocessor/model_routing.py preset apply codex
 ```
 
-Under Advanced, the Models page has a Presets row at its top: a button for each
-preset, the one the table matches pressed (a saved preset before a
-built-in that makes the same table), and "Save current as...", which
-asks for a name in the browser's own box. A pressed button is sent
-alone on Save (`{"preset": "<name>"}`), and "Save current as..." sends
-`{"preset": {"save": "<name>"}}`; the rows redraw from the answer. The
-change log line of an applied preset names it (`preset`), and a saved
-one is `presets.<name>`.
+Under Advanced, the Models page has a Presets row at the top. The row contains
+a button for each preset. The button for the preset that matches the current
+table is pressed. When a saved preset and a built-in preset produce the same
+table, the saved preset's button is pressed. The row also has a
+"Save current as..." button, which opens the browser's own dialog to ask for a
+name. A pressed button is sent alone on Save as `{"preset": "<name>"}`.
+"Save current as..." sends `{"preset": {"save": "<name>"}}`. The rows redraw
+from the response. The change log line of an applied preset names it
+(`preset`). A saved preset appears as `presets.<name>`.
 
 ## Adding a hosted model
 
-The policy code never names a hosted model. It asks `model_routing` by
-class: `is_hosted(name)`, `is_local(name)`, `is_base(name)` (Claude, the
-model the bot's own harness runs and every fallback goes to) and
-`for_model(name)`, which finds a registry entry from a key, a chat tier,
-an arm or a recorded model id. A new hosted model is:
+The policy code never names a hosted model directly. It asks
+`model_routing` by class. The classes are `is_hosted(name)`,
+`is_local(name)`, `is_base(name)`, and `for_model(name)`.
+`is_base(name)` identifies the model the bot's own harness runs and
+every fallback goes to, which is Claude. `for_model(name)` finds a
+registry entry from a key, a chat tier, an arm, or a recorded model id.
+A new hosted model is:
 
-1. **One entry in `ea_config.HOSTED_MODELS`:** its name, its harness,
-   its chat tier, its arm, the prefixes of its model ids and the routing
+1. **One entry in `ea_config.HOSTED_MODELS`:** its name, its harness, its
+   chat tier, its arm, the prefixes of its model ids, and the routing
    tasks it can take. The tiers, the aliases (`@<tier>`, `use <tier>`,
    `[<tier>]`), the footer's name, the A/B arms, the Settings choices,
-   the switch and the validation take it from there.
+   the switch, and the validation all take it from there.
 2. **A harness, when it runs on a program that has none yet:** a turn
    runner in the bot's `_HARNESS_TURNS`, a tool-less call in
    `hosted_text.CALLS`, a lane runner in `run-agent.sh`, and a line in
-   `HARNESS_LIMITS` when the harness cannot do something in chat
-   (`harness_limit` decides whether the limit holds on this host: Codex's
-   holds only with no mediator). A model on the Codex CLI reuses Codex's
-   harness and needs none of it.
+   `HARNESS_LIMITS` when the harness cannot do something in chat.
+   `harness_limit` decides whether the limit holds on this host. Codex's
+   limit holds only with no mediator. A model on the Codex CLI reuses
+   Codex's harness and needs none of these.
 
 `tests/test_hosted_switch.py` adds a made-up model with one entry and
 checks that each of those places takes it. It also scans the production
-code for a branch on a hosted model's name: a new one fails the test
-unless its file is in the test's allowlist with the reason (a harness
-file, or a record that labels the hosted side of a measure).
+code for a branch on a hosted model's name. A new branch fails the test
+unless its file is in the test's allowlist with the reason. Valid
+reasons are a harness file or a record that labels the hosted side of a
+measure.
 
 ## How the lanes read it
 
-There is no compile step and no `apply`: each lane asks the table at the
-point where it already reads its switch, on its next run or turn, with
-no restart. A table that cannot be read leaves each switch as it is.
+There is no compile step and no `apply`. Each lane reads the table at
+the point where it already reads its switch. This happens on the lane's
+next run or turn, with no restart. If the table cannot be read, each
+switch keeps its current value.
 
 | Task | Decision point | `local` | `hosted` |
 |---|---|---|---|
@@ -307,73 +318,69 @@ no restart. A table that cannot be read leaves each switch as it is.
 | `thread_state` | `web_thread_state.route` | the local model judges a thread the rules leave open, one thread a call (`auto`: the hosted call takes the threads left when it does not answer) | one tool-less hosted call a tick (`hosted_text.run`, as the reconcile and the backstop: Claude with the `thread_state` model in `models`, else opus, or Codex) over up to 20 threads, one JSON array back; none when no thread is due; a failure keeps the states and logs once an hour |
 | `review` | `remote_briefing.audit_judge` | refused | always, on Claude or Codex (`hosted_text`) |
 
-`remote_llm.py switches` shows each switch's `effective` value with the
-table applied.
+`remote_llm.py switches` shows each switch's `effective` value after
+the table is applied.
 
 **Precedence in chat and scheduling turns:** the table in "The hosted
-model: one switch" above, the one place it is written. `hosted` moves
-only a pick that would run on `local`. The stakes rule sits over every
-pick but the tag (below).
+model: one switch" above is the one place precedence is written.
+`hosted` changes only a pick that would otherwise run on `local`. The
+stakes rule applies to every pick except the tag (below).
 
 ## The floors
 
 Three rules in code sit under every value. No file lowers them.
 
 0. **The chat floor, for now.** `chat` (the lanes main, dm and room) and
-   `scheduling` (sched-channel and proactive) never run on the owner's
-   own model while `local_chat_ready` in `ea-config.json` is false, its
-   default. `set chat local`, `set scheduling local` and a preset that
-   names either `local` are refused with one line; an `@local` tag or a
+   `scheduling` (sched-channel and proactive) never run on the owner's own
+   model while `local_chat_ready` in `ea-config.json` is false, which is
+   the default. `set chat local`, `set scheduling local` and a preset that
+   names either `local` are refused with one line. An `@local` tag or a
    `use local` pin on those lanes answers with the same line, pins
-   nothing and runs the turn on the hosted model; a lane default, the
-   table's `local` and an A/B draw (the on-prem arm, the pipeline) run on
-   the hosted model too, and the scheduling agent's `enforce` reads
-   `shadow`. `model_tiers.resolve` carries `floor: "local_chat"` (and the
-   note `local_chat`, which the footer says as "your own model: not yet"),
-   and the bot logs it. The Settings screen disables "Your own model" on
-   those two rows and shows the line under them; `show` says "your own
-   model: not yet" on them. The line, in plain words:
+   nothing, and runs the turn on the hosted model. A lane default, the
+   table's `local` and an A/B draw (the on-prem arm, the pipeline) also
+   run on the hosted model. The scheduling agent's `enforce` reads
+   `shadow`. `model_tiers.resolve` carries `floor: "local_chat"` and the
+   note `local_chat`, which the footer says as "your own model: not yet".
+   The bot logs it. The Settings screen disables "Your own model" on those
+   two rows and shows the line under them. `show` says
+   "your own model: not yet" on them. The line, in plain words:
 
    > Your own model does not hold up in conversation yet. Talking with you
    > and finding meeting times stay on Claude or Codex for now.
 
-   Setting `local_chat_ready` to true lifts it once the local model holds
-   up in conversation.
+   Setting `local_chat_ready` to true lifts this floor once the local
+   model holds up in conversation.
 
-1. **The stakes floor.** `review` is hosted only: `routing_from_block`
-   gives it `hosted` whatever the file says, and a save of `local` is
-   refused. In chat and scheduling turns the per-message stakes rule
-   (`model_tiers.STAKES_RE`: money, a budget, a contract, a legal matter,
-   a dean or a program officer, a decline, tenure, personnel, a
-   complaint) moves a `local` pick to `opus`, as it does a lane default.
-   The user's own `@local` tag stays the one exception. The local
-   briefing keeps its own rails in `remote_briefing`: no draft to a dean
-   or a program officer, on money, a contract or a legal matter, or for a
-   decline; each becomes a decision for the user.
-   **Not built:** the stakes rule on every task. A draft the local writer
-   is asked for, and a briefing item, that match the stakes rule are not
+1. **The stakes floor.** `review` is hosted only: `routing_from_block` gives it
+   `hosted` whatever the file says, and a save of `local` is refused. In chat and
+   scheduling turns, the per-message stakes rule (`model_tiers.STAKES_RE`: money, a
+   budget, a contract, a legal matter, a dean or a program officer, a decline,
+   tenure, personnel, a complaint) moves a `local` pick to `opus`, as it does a lane
+   default. The user's own `@local` tag stays the one exception. The local briefing
+   keeps its own rails in `remote_briefing`: no draft to a dean or a program officer,
+   on money, a contract or a legal matter, or for a decline. Each of these becomes a
+   decision for the user. **Not built:** the stakes rule on every task. A draft the
+   local writer is asked for, and a briefing item, that match the stakes rule are not
    moved to the hosted model by the table.
-2. **The keep floor.** `mail`, `tagging` and `digests` read new mail in
-   an owner process (`digests` the list and admissions mail), so `hosted`
-   there would hand kept mail to a hosted model, Claude or Codex. While the keep list
+2. **The keep floor.** `mail`, `tagging` and `digests` read new mail in an owner
+   process (`digests` the list and admissions mail), so `hosted` there would hand
+   kept mail to a hosted model, Claude or Codex. While the keep list
    (`keep_from_frontier` in `remote-llm.json`, read under its old name
-   `keep_from_anthropic` too) keeps anything (a domain,
-   an address, or the admissions rule, which is on unless it says
-   `"admissions": false`), `hosted` on any of the three reads `auto`, and
-   a save of `hosted` is refused. The mail gate and the mediator's kept
-   checks then keep that mail from every other task, as before the
-   table. An install with no local model keeps the admissions rule on
-   too, so its Settings screen offers `local` and `auto` for these
-   three; `auto` runs them on Claude there, as before. The line under
-   these rows names admissions mail only while the admissions switch
-   (`admissions_filter.enabled`) is on; elsewhere it says "a kind of
-   mail" (`model_routing.keep_floor`).
+   `keep_from_anthropic` too) keeps anything (a domain, an address, or
+   the admissions rule, which is on unless it says `"admissions": false`), `hosted`
+   on any of the three reads `auto`, and a save of `hosted` is refused. The mail gate
+   and the mediator's kept checks then keep that mail from every other task, as
+   before the table. An install with no local model keeps the admissions rule on too,
+   so its Settings screen offers `local` and `auto` for these three. `auto` runs them
+   on Claude there, as before. The line under these rows names admissions mail only
+   while the admissions switch (`admissions_filter.enabled`) is on. Elsewhere it says
+   "a kind of mail" (`model_routing.keep_floor`).
 
 **When both apply** (a contract question from a kept domain), neither
-model decides: the local model writes its record, and the item goes to
+model decides. The local model writes its record, and the item goes to
 the user as a decision with that record only, the way a kept message
 that asks for something becomes a `kept-` ledger row. **Not built** as a
-routing rule; the `kept-` row and the briefing's rails are the paths
+routing rule. The `kept-` row and the briefing's rails are the paths
 today.
 
 ## Visible, and checked
@@ -414,21 +421,21 @@ today.
 ## What the table adds over the switches
 
 - **One place.** The choice was spread over the switches in
-  `remote-llm.json` and the `tiers` block of `ea-config.json`; the table
+  `remote-llm.json` and the `tiers` block of `ea-config.json`. The table
   names tasks the way the owner thinks of them.
-- **Judgment stays hosted.** `review` cannot be moved to the local model,
-  and the stakes rule sits over a local table value in chat and
-  scheduling turns. Drafts and briefing items: not built (above).
+- **Judgment stays hosted.** `review` cannot be moved to the local model.
+  The stakes rule sits over a local table value in chat and scheduling
+  turns. Drafts and briefing items are not built (above).
 - **The keep floor on the tasks that read new mail.** `mail`, `tagging`
-  and `digests` cannot go to Claude while the keep list keeps anything,
-  the admissions rule included.
+  and `digests` cannot go to Claude while the keep list keeps anything.
+  This includes the admissions rule.
 - **No change until the owner sets a value.** Every task but `review`
-  defaults to `auto`, so a new install and an install with its switches
-  set both run as before. The design's `hosted` default for a task with
-  no entry was not built; a task added later takes the default
+  defaults to `auto`. A new install and an install with its switches set
+  both run as before. The design's `hosted` default for a task with no
+  entry was not built. A task added later takes the default
   `ea_config.DEFAULTS` gives it.
 - **One switch between hosted models.** Claude to Codex and back is
-  `hosted_default`, with the per-task overrides kept across a flip; no
+  `hosted_default`. The per-task overrides are kept across a flip. No
   lane needs an edit when the owner swaps them.
 
 What it does not add: a model choice inside a task (that stays the
@@ -437,52 +444,52 @@ model do. The gates, the buttons and the mediator are the same for both.
 
 ## On a Mac
 
-The `local` endpoint can be the Mac itself: an OpenAI-compatible server
-(llama.cpp, Ollama or an MLX server) on loopback, behind `tailscale serve`
-or Caddy for https, then `remote_llm.py init --endpoint https://...`. A
-27B model at 4-bit quantization is about 15 GB of weights, so 32 GB or
-more of unified memory. With the native backend
+The `local` endpoint can be the Mac itself. Run an OpenAI-compatible
+server (llama.cpp, Ollama or an MLX server) on loopback. Place it behind
+`tailscale serve` or Caddy for https. Then run
+`remote_llm.py init --endpoint https://...`. A 27B model at 4-bit
+quantization uses about 15 GB of weights, so the Mac needs 32 GB or more
+of unified memory. With the native backend
 ([macos-native-accounts.md](macos-native-accounts.md)) and every task but
-`review` set to `local` in the Settings screen, mail and calendars stay
-on the Mac. Claude then sees only the `review` work, letters, the stakes
-turns and the owner's own `@opus` or `@fable` picks, and the mail gate
-and the mediator's kept checks keep the keep list's mail from all of
-them.
+`review` set to `local` in the Settings screen, mail and calendars stay on
+the Mac. Claude then sees only the `review` work, letters, the stakes
+turns and the owner's own `@opus` or `@fable` picks. The mail gate and the
+mediator's kept checks keep the keep list's mail from all of them.
 ## Antigravity
 
 Antigravity can take chat and scheduling turns through Google's `agy` CLI.
 Install an `agy` version that supports `--settings` and JSON streaming on the
-EA service account's PATH. Run `agy` interactively as that account to sign in,
-then verify it from the owner account with
-`python3 -m preprocessor.antigravity_turn` from the EA checkout: it checks
-that the CLI answers and that its sandbox has no network (below).
+EA service account's PATH. Run `agy` interactively as that account to sign in.
+Then verify it from the owner account. Run
+`python3 -m preprocessor.antigravity_turn` from the EA checkout. This command
+checks that the CLI answers and that its sandbox has no network (below).
 
-Select Antigravity in Models, set it for Chat or Scheduling in Advanced, or
-start a chat message with `@antigravity`. For briefings, audits, reviews and other
-background tasks, use a per-task override to keep using Codex when Antigravity
-is the default. Antigravity runs
-each chat turn in a separate sandbox. The bot's normal approval cards cover
-mail and calendar actions. Cancel stops an Antigravity turn at once, as it
-stops a Codex or Claude turn, and a turn past its time is stopped the same
-way: the bot asks `agy` to end (SIGTERM, which `sudo` passes on) and ends
-it after ten seconds if it is still running. When `agy` cannot run at all
-(not installed on the service account's PATH, or `sudo` refuses it), the
-Claude run takes the turn with the usual fallback notice.
+Select Antigravity in Models, set it for Chat or Scheduling in Advanced, or start
+a chat message with `@antigravity`. For briefings, audits, reviews and other
+background tasks, use a per-task override to keep using Codex when Antigravity is
+the default. Antigravity runs each chat turn in a separate sandbox. The bot's
+normal approval cards cover mail and calendar actions. Cancel stops
+an Antigravity turn at once, as it stops a Codex or Claude turn. A turn past its
+time limit is stopped the same way: the bot asks `agy` to end (SIGTERM, which
+`sudo` passes on) and ends it after ten seconds if it is still running. When `agy`
+cannot run at all (not installed on the service account's PATH, or `sudo` refuses
+it), the Claude run takes the turn with the usual fallback notice.
 
-The CLI runs a turn's shell commands with no allow list, so, as for Codex,
-the sandbox's closed network is what keeps a turn from sending what it
-reads anywhere. Codex states that itself; `agy` does not, so a turn starts
-only on a network probe that passed. The probe runs one command in the
-`agy` sandbox, in the live turns' mode and policy, that opens a TCP
-connection to a public address, looks up a public name and checks for a
-proxy setting (`preprocessor/net_probe.py`), and runs the same command as
-the service account outside the sandbox. It passes when the sandboxed
-command ran, reached nothing and saw no proxy, while the one outside
-reached the internet (else the check cannot tell). The result is kept in
-the owner's private folder (`antigravity-net.json`, `sandbox_proof.py`):
-a pass holds for a day and for the `agy` binary it was made with, then
-the next turn probes again; a failure stands for ten minutes. With no pass
-in force an Antigravity turn does not start, the Claude run takes the
-turn, and Models shows Antigravity as not set up. The readiness command
-above runs both probes and keeps the result. An install that never picks
+The CLI runs a turn's shell commands with no allow list. As for Codex, the
+sandbox's closed network is what keeps a turn from sending what it reads
+anywhere. Codex states that itself; `agy` does not. So a turn starts only
+on a network probe that passed. The probe runs one command in the `agy`
+sandbox, in the live turns' mode and policy, that opens a TCP connection
+to a public address, looks up a public name and checks for a proxy setting
+(`preprocessor/net_probe.py`). It also runs the same command as
+the service account outside the sandbox. The probe passes when the
+sandboxed command ran, reached nothing and saw no proxy, while the one
+outside reached the internet. If the outside command cannot reach the
+internet, the check cannot tell. The result is kept in the owner's
+private folder (`antigravity-net.json`, `sandbox_proof.py`). A pass holds
+for a day and for the `agy` binary it was made with. After that, the next
+turn probes again. A failure stands for ten minutes. With no pass in
+force, an Antigravity turn does not start. The Claude run takes the turn,
+and Models shows Antigravity as not set up. The readiness command above
+runs both probes and keeps the result. An install that never picks
 Antigravity runs none of this.
