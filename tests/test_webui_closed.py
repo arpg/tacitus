@@ -97,6 +97,7 @@ def test_the_page_lists_the_closes_undoes_one_and_sets_a_kind_by_hand(app, width
     wait_for(lambda: stub.unasked_posts[-1], equals={"signal": SIG, "hand": "quiet"})
     expect(page.locator("#cl-note")).to_have_text("Saved.")
     expect(kinds.nth(1).locator("input[value=quiet]")).to_be_checked()
+    expect(kinds.nth(1).locator("input[value=quiet]")).to_be_focused()   # the redraw keeps the keys on the choice
     expect(kinds.nth(1).locator(".cl-now")).to_have_text("Closes without asking")
     kinds.nth(1).locator("label:has-text('Ask me')").click()
     wait_for(lambda: stub.unasked_posts[-1], equals={"signal": SIG, "hand": "ask"})

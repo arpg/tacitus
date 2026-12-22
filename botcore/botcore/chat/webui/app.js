@@ -5148,7 +5148,7 @@ function renderClosed(d) {
   else if (d.on === false) $('cl-note').textContent = `Closing without asking is turned off on this computer, so ${B.assistant} asks every time.`;
 }
 async function saveClosed(body) {
-  const ctl = [...$('closed-settings').querySelectorAll('input, button')];
+  const ctl = [...$('closed-settings').querySelectorAll('input, button')], group = document.activeElement?.name;
   ctl.forEach((el) => { el.disabled = true; }); // one save at a time: each answer is the whole page
   $('cl-note').textContent = '';
   let got = null, said = '';
@@ -5161,6 +5161,7 @@ async function saveClosed(body) {
     got = await call('GET', '/settings/closed').catch(() => null);
   }
   if (got) renderClosed(got); else ctl.forEach((el) => { el.disabled = false; });
+  (group && $('cl-kinds').querySelector(`[name="${group}"]:checked`) || $('settings-back')).focus(); // the redraw took the focus: back on the choice, or on Back
   $('cl-note').textContent = said;
 }
 

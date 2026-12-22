@@ -225,6 +225,16 @@ def test_with_nothing_closed_the_page_shows_the_watched_kind_and_the_ones_that_s
         assert "llm:" not in text and "_" not in text and "Other evidence" not in text, text
 
 
+def test_every_kind_the_page_can_show_from_the_start_has_a_name_in_plain_words():
+    known = set(cp.WATCHED) | set(cp.SEEDED) | set(cp.LLM_LOOP) | {b for b in cp.SEEDED_RENEWED if cp.in_loop(b)}
+    assert not sorted(known - set(page_mod.NAMES))
+    names = [page_mod.name(s) for s in page_mod.NAMES]
+    assert len(set(names)) == len(names)
+    for text in names + [page_mod.name("some_new:sign-al")]:
+        assert not JARGON.search(text) and "_" not in text and ":" not in text, text
+    assert page_mod.name("some_new:sign-al+task") == "Other evidence (some new sign al)"
+
+
 def test_with_no_policy_yet_only_the_watched_kind_shows(ea):
     _db(ea)
     got = page_mod.WebSettings(_fe()[0]).get()
