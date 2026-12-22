@@ -24,3 +24,14 @@ def test_a_one_line_title_and_a_subject_field_are_kept():
     got = ar.block({"card": {"kind": "send", "title": "Confirm send\nsecond line",
                              "fields": [{"label": "Subject", "value": "Visit"}]}, "text": ""})
     assert got["what"] == "Visit"
+
+
+def test_other_kinds_keep_the_first_line_of_a_title_of_several():
+    reply = (":inbox_tray: *Send the budget table*\n"
+             "From A Person, 3 days ago.\nNo draft yet.")
+    got = ar.block({"card": {"kind": "replies", "title": reply, "fields": []}, "text": ""})
+    assert (got["action"], got["what"]) == ("Reply owed", "Send the budget table")
+    done = (":white_check_mark: *Done:* Plan the lab visit\n"
+            "Items like this are done about nine times in ten, so it is off your list.")
+    got = ar.block({"card": {"kind": "closed", "title": done}, "text": ""})
+    assert (got["action"], got["what"]) == ("Done for you", "Done: Plan the lab visit")
