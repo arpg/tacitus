@@ -478,3 +478,135 @@ def test_the_weekly_report_has_a_reload_line():
     assert line == ("Own model reloads: 14 in 7 days (2.0 a day; 12-01 2), 55 min lost to them, "
                     "20 answers while loading. Failures apart from reloads: 4 (1 outage, 25 min).")
     assert mp._reload_line({}) == ""
+
+
+# ── the light's grace, from the loads measured here (#883) ────────────
+# On a server that other users switch to other models, a load is often two
+# or three in a row, so one load's length (LOAD_MAX_S) is no measure of a
+# normal one. The light waits as long as the loads measured over the last
+# two weeks run (their 95th percentile and a minute), never less than two
+# slow loads and never more than GRACE_MAX_S.
+
+DAY = 86400.0
+
+
+def _history(lengths, now=T0, spread=DAY):
+    """Made-up loads, evenly spaced over `spread` seconds before `now`."""
+    step = spread / max(1, len(lengths))
+    return {"loads": [[now - (i + 1) * step, float(s)] for i, s in enumerate(reversed(lengths))]}
+
+
+def test_with_few_loads_measured_the_grace_is_two_slow_loads():
+    assert rl.load_grace_s({}, T0) == rl.DOWN_AFTER_S
+    assert rl.load_grace_s(_history([900] * (rl.GRACE_MIN_N - 1)), T0) == rl.DOWN_AFTER_S
+
+
+def test_single_and_double_loads_keep_the_floor():
+    hist = _history([218, 221, 437, 440, 219, 436, 222, 437, 218, 437, 220, 445] * 2)
+    assert rl.load_grace_s(hist, T0) == rl.DOWN_AFTER_S
+
+
+def test_triple_loads_raise_the_grace_past_them():
+    """One episode in seven is three loads in a row (657 s), as on the
+    install that filed #883: the grace covers them, so none of them shows."""
+    lengths = [218] * 8 + [437] * 9 + [657] * 3
+    g = rl.load_grace_s(_history(lengths), T0)
+    assert g == 657 + rl.GRACE_PAD_S
+    assert all(s < g for s in lengths)
+
+
+def test_a_reload_longer_than_the_measured_ones_still_shows():
+    lengths = [218] * 30 + [437] * 30 + [657] * 6 + [880, 963]
+    g = rl.load_grace_s(_history(lengths), T0)
+    assert 657 < g < 963
+    # Frequent long outages never lift it past the ceiling.
+    assert rl.load_grace_s(_history([3 * 3600] * 50), T0) == rl.GRACE_MAX_S
+
+
+def test_loads_older_than_the_window_do_not_count():
+    old = _history([900] * 40, now=T0 - (rl.GRACE_DAYS + 1) * DAY)
+    recent = _history([218] * 20)
+    assert rl.load_grace_s({"loads": old["loads"] + recent["loads"]}, T0) == rl.DOWN_AFTER_S
+    st = dict(old)
+    rl.keep_load(st, T0, 437)
+    assert st["loads"] == [[round(T0), 437]]
+    rl.keep_load(st, T0 + 1, 10 * 3600)
+    assert st["loads"][-1] == [round(T0 + 1), rl.GRACE_MAX_S]
+
+
+def test_the_state_keeps_its_loads_and_drops_what_is_not_one():
+    raw = {"last_ok": T0, "loads": [[T0, 437], [T0, "x"], ["y", 1], [T0, -5], [T0], [T0, 218.0]]}
+    assert rl._clean_state(raw)["loads"] == [[T0, 437.0], [T0, 218.0]]
+    raw["loads"] = [[T0 + i, 1] for i in range(rl.LOADS_KEPT + 20)]
+    assert len(rl._clean_state(raw)["loads"]) == rl.LOADS_KEPT
+
+
+def test_each_episode_that_ends_in_an_answer_is_kept():
+    st = {}
+    rl.apply_failure(st, "HTTP 503: " + SWITCHING, T0)
+    got = rl.apply_ok(st, T0 + 437, T0 + 330)          # asked near the estimate
+    assert got["reload_s"] == 437 and st["loads"] == [[round(T0 + 437), 437]]
+    for t in (T0 + 1000, T0 + 1400, T0 + 1800):
+        rl.apply_failure(st, "HTTP 503: " + SWITCHER_DOWN, t)
+    got = rl.apply_ok(st, T0 + 2000, T0 + 1990)
+    assert got["outage_s"] == 1000 and st["loads"][-1] == [round(T0 + 2000), 1000]
+    rl.apply_ok(st, T0 + 2100)                       # no episode: nothing kept
+    assert len(st["loads"]) == 2
+
+
+def test_an_install_from_before_takes_its_loads_from_the_call_log(env):
+    t = env.clock.t - 3 * DAY
+    for i in range(12):
+        base = t + i * 3600
+        for rec in (_rec(base), _rec(base + 600, False, "HTTP 503: " + SWITCHING),
+                    _rec(base + 1257, latency_ms=4000)):
+            rl.append("calls.jsonl", rec)
+    owner_trust.write_owner_file(rl.store_dir() / rl.RELOAD_FILE, json.dumps(
+        {"last_ok": env.clock.t - 900, "episode": {"since": env.clock.t - 437, "seen": env.clock.t - 200,
+                                                   "until": env.clock.t, "answers": 2}}).encode(), mode=0o600)
+    got = rl._note_ok(started=env.clock.t - 5)
+    assert got["reload_s"] == 437
+    st = rl.reload_state()
+    assert len(st["loads"]) == 13 and st["loads"][-1][1] == 437
+    # The log's twelve loads, as replay measures them (no one asked near
+    # their end, so each is the estimate), then this one.
+    assert [x[1] for x in st["loads"][:-1]] == [rl.LOAD_S] * 12
+    assert rl.load_grace_s(st) == rl.DOWN_AFTER_S
+    assert rl.reload_stats(days=7, now=env.clock.t)["grace_s"] == rl.DOWN_AFTER_S
+
+
+def test_the_light_waits_as_long_as_the_loads_measured_here(env, monkeypatch):
+    """An episode inside the measured grace stays off the light; one that
+    outlasts it shows at once; with nothing measured it is two slow loads."""
+    now = env.clock.t
+    lengths = [218] * 8 + [437] * 9 + [657] * 3
+    owner_trust.write_owner_file(rl.store_dir() / rl.RELOAD_FILE,
+                                 json.dumps(_history(lengths, now)).encode(), mode=0o600)
+    g = rl.load_grace_s()
+    assert g == 657 + rl.GRACE_PAD_S and L.local_grace_s() == g
+    state = {"configured": True, "model": "local-model", "reachable": False, "detail": "Down."}
+    monkeypatch.setattr(mr, "local_status", lambda verbose=False: dict(state))
+    monkeypatch.setattr(mr, "hosted_default", lambda routing=None: "codex")
+    state["down_since"] = now - 660                  # a triple load, past DOWN_AFTER_S
+    assert light(env) == []
+    state["down_since"] = now - g - 1                # longer than any measured
+    [c] = light(env)
+    assert c.grace_s == 0 and c.since == now - g - 1
+    # No episode (the breaker paused calls): the grace from first sight.
+    state.pop("down_since")
+    [c] = light(env)
+    assert c.grace_s == g
+    # Nothing measured: the old grace.
+    owner_trust.write_owner_file(rl.store_dir() / rl.RELOAD_FILE, b"{}\n", mode=0o600)
+    state["down_since"] = now - rl.DOWN_AFTER_S + 30
+    assert light(env) == []
+    state["down_since"] = now - rl.DOWN_AFTER_S - 1
+    assert len(light(env)) == 1
+
+
+def test_the_report_says_how_long_the_light_lets_a_load_run():
+    import mail_privacy as mp
+    line = mp._reload_line({"days": 7, "reloads": 3, "lost_s": 900, "outages": 0, "outage_s": 0,
+                            "loading": 4, "down": 0, "error": 0, "by_day": {}, "grace_s": 720})
+    assert line.endswith(f"Failures apart from reloads: 0. The status light lets a load run 12 min "
+                         f"(the loads of the last {rl.GRACE_DAYS} days).")
