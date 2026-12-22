@@ -205,8 +205,11 @@ sign-in. Never ask where their mail is: offer the numbered list `python3
 scripts/install/setup_accounts.py` prints (the setup page's list) with
 AskUserQuestion, multiSelect, "Other" typed as `kind:address`
 (`outlook:you@example.edu`); a "Not yet" row says why. On a Mac whose Mail
-or Calendar was not read, ask whether macOS may ask (the terminal app keeps
-that permission); on a yes, run it with `--ask-mac`. With two or more
+or Calendar was not read, tell the user which app macOS will name and why
+(the list prints it: the terminal app keeps that permission), ask whether
+macOS may ask, and on a yes run it with `--ask-mac`; the list it prints then
+ends with where to remove the permission, so repeat that line at the end
+of setup. With two or more
 picked, ask whose mail the EA works on. Write `accounts`, `mail-account`
 and each picked kind's answers below to `answers-auth.json`, run the `auth`
 phase, delete the file. Neither kind: the list's Discussions link.
