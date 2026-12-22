@@ -42,9 +42,13 @@ from test_web_frontend import (  # noqa: E402
 
 wp = wf.web_push
 ts = wf.tailnet_source
-# The real reader, taken before conftest's stand-in replaces it for each test.
-REAL_READ_FACTS = ts.read_facts
-REAL_MAIN_PIDS = ts.daemon_main_pids
+# The real readers: conftest puts stand-ins in their place as the module
+# loads, and keeps these.
+REAL = getattr(ts, "_REAL", {"read_facts": ts.read_facts, "daemon_main_pids": ts.daemon_main_pids,
+                             "unit_show": ts.unit_show})
+REAL_READ_FACTS = REAL["read_facts"]
+REAL_MAIN_PIDS = REAL["daemon_main_pids"]
+REAL_UNIT_SHOW = REAL["unit_show"]
 
 
 @pytest.fixture
@@ -856,21 +860,28 @@ def test_whether_the_assistant_is_kept_out_of_the_local_api(tmp_path, monkeypatc
                                                       "DropInPaths": dropin})   # others may write it
 
 
-def test_the_daemon_unit_and_its_command_line(monkeypatch):
+def test_the_daemon_unit_and_its_command_line(tmp_path, monkeypatch):
     shows = {"tailscaled.service": {"MainPID": "0"},
              "snap.tailscale.tailscaled.service": {"MainPID": "77", "DropInPaths": "x"}}
     assert ts.daemon_unit(lambda unit, props: shows[unit]) == (
         "snap.tailscale.tailscaled.service", shows["snap.tailscale.tailscaled.service"])
     assert ts.daemon_unit(lambda unit, props: None) is None
-    assert ts.daemon_proxies(os.getpid()) is False
-    assert ts.daemon_proxies(2 ** 22 + 12345) is None
+    proc = tmp_path / "proc"
+    for pid, args in ((5, [b"/usr/sbin/tailscaled", b"--state=x"]),
+                      (6, [b"/usr/sbin/tailscaled", b"--socks5-server=localhost:1055"]),
+                      (7, [b"/usr/sbin/tailscaled", b"--outbound-http-proxy-listen=localhost:1"])):
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "cmdline").write_bytes(b"\0".join(args) + b"\0")
+    assert ts.daemon_proxies(5, str(proc)) is False
+    assert ts.daemon_proxies(6, str(proc)) is True and ts.daemon_proxies(7, str(proc)) is True
+    assert ts.daemon_proxies(8, str(proc)) is None            # unreadable: unknown, never blocked
     monkeypatch.setattr(ts, "_first_trusted", lambda paths: "/usr/bin/systemctl")
     seen = []
 
     def run(argv, **kw):
         seen.append(argv)
         return SimpleNamespace(returncode=0, stdout="MainPID=5\nDropInPaths=/a /b\n", stderr="")
-    assert ts.unit_show("tailscaled.service", ("MainPID", "DropInPaths"), run) == {
+    assert REAL_UNIT_SHOW("tailscaled.service", ("MainPID", "DropInPaths"), run) == {
         "MainPID": "5", "DropInPaths": "/a /b"}
     assert seen[0][-1] == "--property=MainPID,DropInPaths"
 

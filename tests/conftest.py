@@ -75,6 +75,54 @@ class _NoRootGate(_importlib_abc.MetaPathFinder):
 
 _sys.meta_path.insert(0, _NoRootGate())
 
+# The web chat asks the host's Tailscale daemon and systemd about the
+# daemon (botcore.chat.tailnet_source: `tailscale status`, `systemctl show`).
+# No test may: as the module loads, under any test file and at any point,
+# those readers become stand-ins that answer "no daemon, no unit". The
+# real ones stay as the module's _REAL, for a test of the readers that
+# passes its own runner. The per-test fixture below puts the stand-ins
+# back after a test that changes them.
+_DAEMON_READERS = {
+    "read_facts": lambda run=None: (None, "no daemon in tests"),
+    "daemon_main_pids": lambda refresh=False, run=None: frozenset(),
+    "unit_show": lambda unit, props, run=None: None,
+}
+
+
+class _NoDaemonLoader(_importlib_abc.Loader):
+    """tailnet_source's own loader, then the stand-in readers."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def create_module(self, spec):
+        return self.inner.create_module(spec)
+
+    def exec_module(self, module):
+        self.inner.exec_module(module)
+        module._REAL = {name: getattr(module, name) for name in _DAEMON_READERS}
+        for name, stub in _DAEMON_READERS.items():
+            setattr(module, name, stub)
+
+
+class _NoDaemon(_importlib_abc.MetaPathFinder):
+    NAMES = ("botcore.chat.tailnet_source",)
+
+    def find_spec(self, name, path=None, target=None):
+        if name not in self.NAMES:
+            return None
+        for finder in _sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(name, path, target)
+            if spec is not None and spec.loader is not None:
+                spec.loader = _NoDaemonLoader(spec.loader)
+                return spec
+        return None
+
+
+_sys.meta_path.insert(0, _NoDaemon())
+
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in
 # it) then disagrees with a test holding the unresolved name. Every test,
@@ -374,16 +422,18 @@ def _no_resident_codex_dirs(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_live_tailscale_daemon(monkeypatch):
-    """The web chat reads the Tailscale daemon's status before it takes the
-    login header (botcore.chat.tailnet_source.read_facts). No test asks the
-    host's daemon: every test gets "no daemon" and an empty cache; a test of
-    the reader keeps a reference taken when its file is imported and passes
+    """The web chat reads the Tailscale daemon's status and systemd's record
+    of it before it takes the login header (botcore.chat.tailnet_source).
+    No test asks the host's: every test starts with the stand-in readers
+    (the import hook above), an empty cache and no published posture; a
+    test of a reader takes the real one from the module's _REAL and passes
     its own runner."""
     mod = _sys.modules.get("botcore.chat.tailnet_source")
     if mod is not None:
-        monkeypatch.setattr(mod, "read_facts", lambda run=None: (None, "no daemon in tests"))
+        for name, stub in _DAEMON_READERS.items():
+            monkeypatch.setattr(mod, name, stub)
         monkeypatch.setattr(mod, "_cache", {"facts": None, "at": 0.0, "why": "", "reading": None})
-        monkeypatch.setattr(mod, "daemon_main_pids", lambda refresh=False, run=None: frozenset())
+        monkeypatch.setattr(mod, "_pids", {"pids": frozenset(), "at": 0.0})
         monkeypatch.setattr(mod, "_POSTURE", [])
     yield
 

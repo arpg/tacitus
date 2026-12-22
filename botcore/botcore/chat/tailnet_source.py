@@ -607,17 +607,22 @@ def deny_started(unit: str, info: dict, *, clock_offset: float | None = None) ->
     return started > 0 and started > st.st_mtime - offset
 
 
-def daemon_proxies(pid: int) -> bool | None:
+def daemon_proxies(pid: int, proc: str = "/proc") -> bool | None:
     """True when the daemon runs with a local proxy listener of its own
-    (PROXY_FLAGS); None when its command line cannot be read."""
+    (PROXY_FLAGS); False when its command line names none; None when it
+    cannot be read (which never counts as blocked)."""
     try:
-        args = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        with open(f"{proc}/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")
     except OSError:
         return None
     return any(a.decode("utf-8", "replace").startswith(PROXY_FLAGS) for a in args)
 
 
-def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = None,
+_UNSET = object()
+
+
+def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = _UNSET,
                      proxies: Callable[[int], bool | None] | None = None) -> bool | None:
     """True only when the account `user` provably cannot use tailscaled's
     local API, read as this user: every daemon socket's directory refuses
@@ -651,7 +656,7 @@ def resident_blocked(user: str, paths=DAEMON_SOCKETS, *, unit: Any = None,
             return False
     if not found:
         return None
-    got = daemon_unit() if unit is None else unit
+    got = daemon_unit() if unit is _UNSET else unit
     if not got or not deny_started(got[0], got[1]):
         return False
     return (proxies or daemon_proxies)(int(got[1]["MainPID"])) is False
