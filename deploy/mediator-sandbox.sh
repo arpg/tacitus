@@ -306,6 +306,12 @@ mediator_sandbox_report() {
 
 MEDIATOR_AA_NAME=ea-mail-mediator
 MEDIATOR_AA_FILE=/etc/apparmor.d/ea-mail-mediator
+# Where the root step leaves its reason when this host's AppArmor runs and
+# the step still declines the profile for a cause another run does not
+# change. Root's file, outside /etc/apparmor.d (the boot loads every file
+# there as a profile): the owner's guard check reads it
+# (preprocessor/mediator_guard.py), the mediator cannot write it.
+MEDIATOR_AA_DECLINED=/etc/ea/mediator-apparmor.declined
 # The profile's two forms, the newer first (mediator_apparmor_profile).
 MEDIATOR_AA_ABIS="4.0 3.0"
 # The rule on sockets with an abstract address, which either form carries
@@ -564,6 +570,25 @@ if len(sys.argv) > 1 and sys.argv[1]:
     return "$rc"
 }
 
+# _aa_declined <reason>: keep the reason this host's AppArmor does not hold
+# the profile in $MEDIATOR_AA_DECLINED, with the kernel that was asked; with
+# no reason, take the file away. One line each, written whole by rename. A
+# folder or file that cannot be written costs the step nothing: the guard
+# check then names the step as before.
+_aa_declined() {
+    local dir
+    if [ -z "$1" ]; then
+        rm -f "$MEDIATOR_AA_DECLINED" 2>/dev/null || true
+        return 0
+    fi
+    dir="$(dirname "$MEDIATOR_AA_DECLINED")"
+    [ -d "$dir" ] || mkdir -m 755 "$dir" 2>/dev/null || return 0
+    ( umask 022; printf '%s\nkernel=%s\n' "$(printf '%s' "$1" | tr -d '\n' | cut -c1-400)" "$(uname -r)" \
+        > "$MEDIATOR_AA_DECLINED.new" ) 2>/dev/null \
+        && mv -f "$MEDIATOR_AA_DECLINED.new" "$MEDIATOR_AA_DECLINED" 2>/dev/null || true
+    return 0
+}
+
 # mediator_apparmor_install <owner home>: as root, write the profile and load
 # it, in the first form this host's parser takes and under which a process
 # can still make a unix socket and is refused a look into another process
@@ -576,17 +601,20 @@ if len(sys.argv) > 1 and sys.argv[1]:
 # with it a process loses a socket its work needs), or no answer.
 # Returns 0 when the kernel holds it, else 1 with the reason; a profile
 # that cannot be enforced is removed, so the boot does not try it and no
-# unit names it.
+# unit names it. A reason another run on this host does not change (the
+# parser takes no form, no form serves under this kernel, the home's path)
+# is kept in $MEDIATOR_AA_DECLINED for the guard check; any other outcome
+# takes that file away.
 # Needs AppArmor 3 or later and a home whose path a profile carries plainly.
 mediator_apparmor_install() {
-    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" untested="" rc=0 abstract=unusable
+    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" untested="" rc=0 abstract=unusable stays=""
     if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
         why="AppArmor is not enabled on this host"
     elif ! command -v apparmor_parser >/dev/null 2>&1; then
         why="apparmor_parser is not installed (the apparmor package)"
     else
         case "$home" in
-            /*[!A-Za-z0-9._/-]*|/) why="the home $home has a character a profile path does not carry plainly" ;;
+            /*[!A-Za-z0-9._/-]*|/) why="the home $home has a character a profile path does not carry plainly"; stays=1 ;;
             /*) ;;
             *) why="the home $home is not an absolute path" ;;
         esac
@@ -640,6 +668,7 @@ mediator_apparmor_install() {
             break
         done
         if [ -z "$took" ] && [ -z "$why" ]; then
+            stays=1
             if [ -z "$parsed" ]; then
                 why="this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1)) does not take the profile; it needs 3.0 or later"
             else
@@ -656,10 +685,13 @@ mediator_apparmor_install() {
             apparmor_parser --remove "$MEDIATOR_AA_FILE" >/dev/null 2>&1 || true
             rm -f "$MEDIATOR_AA_FILE"
         fi
+        _aa_declined "${stays:+$why}"
         echo "  the mediator's AppArmor profile: not used ($why)."
         echo "  Its owner files stay read-only by mount alone, which an owner process's rewrite of a file lifts until the mediator restarts."
+        [ -z "$stays" ] || echo "  Another run of this step on this host changes nothing; run it again after an AppArmor or kernel update."
         return 1
     fi
+    _aa_declined ""
     echo "  the mediator's AppArmor profile: $MEDIATOR_AA_FILE, loaded in its form for AppArmor $took (its owner files stay read-only by path)"
     if [ "$abstract" = abstract ]; then
         echo "  with its rule on abstract addresses: a socket with no path (a display that asks a local user for no cookie) is refused"

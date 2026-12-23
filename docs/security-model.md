@@ -1273,8 +1273,18 @@ mediator's mount table for it and names it when no mount is on it. The
 warning says why the profile is not in use, names what else is open, and
 names a fix only when one changes the level: the root step on a host that
 can run the profile or whose unit lacks a line, a restart of the mediator
-when a mount went, none when the mounts are all the host has. The status
-light shows the audit's row.
+when a mount went, none when the mounts are all the host has. A host whose
+AppArmor runs can still not hold the profile: the root step declines it
+when the parser takes no form of it, when no form serves under the kernel,
+or when the home's path has a character a profile does not carry plainly.
+The step then leaves its reason, with the kernel it asked, in
+`/etc/ea/mediator-apparmor.declined`, a file of root's that the mediator
+cannot write, and takes the file away when a later run loads the profile.
+The guard reads it only as a regular file that root holds and no one else
+can write. The warning then gives the step's reason and names the step as
+one to run again after an AppArmor or kernel update, not as a fix for now;
+once the running kernel is another one than the step asked, the step is
+the fix again. The status light shows the audit's row.
 
 The mounts are the mediator's own, and it runs as you, so two ways lead
 past them to everything you may write (#941). Each is closed twice where

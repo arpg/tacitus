@@ -129,7 +129,10 @@ script has its own undo:
 `enable-graph-gate.sh --rollback`, each run with `sudo bash` from the
 same folder. The mediator's AppArmor profile is
 `/etc/apparmor.d/ea-mail-mediator`: unload it with `sudo apparmor_parser
--R /etc/apparmor.d/ea-mail-mediator`, then remove the file. Each undo
+-R /etc/apparmor.d/ea-mail-mediator`, then remove the file. On a host
+where the step declined the profile, its reason is in
+`/etc/ea/mediator-apparmor.declined`; the audit shows it, and `sudo rm`
+of that file makes the audit name the step as the fix again. Each undo
 takes a protection away; the next audit names it again.
 
 ## 2. The assistant's network limit

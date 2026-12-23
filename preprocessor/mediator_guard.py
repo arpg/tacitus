@@ -63,7 +63,8 @@ This reads the running mediator and changes nothing:
     answers this account there;
   * the profile file the root step wrote, against what the code writes now,
     and whether it carries the rule on abstract addresses;
-  * this host: the systemd version, and whether AppArmor can run here.
+  * this host: the systemd version, whether AppArmor can run here, and
+    the reason the root step left when it declined the profile.
 
 The boundary audit (scripts/boundary-audit.py) and the doctor show the
 verdict; the status light shows the audit's (preprocessor/status_light.py,
@@ -92,6 +93,11 @@ PROFILE = "ea-mail-mediator"
 PROFILE_FILE = Path("/etc/apparmor.d/ea-mail-mediator")
 APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
 FIX = "sudo bash deploy/harden-permissions.sh"
+# Where the root step (mediator_apparmor_install) leaves its reason when
+# AppArmor runs here and the step declines the profile for a cause another
+# run does not change; MEDIATOR_AA_DECLINED in deploy/mediator-sandbox.sh.
+DECLINED_FILE = Path("/etc/ea/mediator-apparmor.declined")
+MAX_DECLINED = 1000
 SHOWN = 4
 PRIVATE_PIDS_SINCE = 257
 
@@ -185,10 +191,45 @@ def no_apparmor(enabled: Path = APPARMOR_ENABLED, which=shutil.which) -> str:
     return ""
 
 
+def declined(path: Path = DECLINED_FILE, holder: int = 0, kernel: str | None = None) -> tuple[str, bool]:
+    """(the reason the root step left when it declined the profile on this
+    host, whether the kernel it asked is the one that runs now); ("", False)
+    when there is none. The file counts only as a regular file that
+    `holder` (root) holds and no one else can write, within MAX_DECLINED
+    bytes: the mediator runs as the owner, and a reason it could write
+    would take the fix out of the verdict. No link is followed. The
+    reason is its first line, kept to what prints; a file with no
+    `kernel=` line counts as asked under this kernel."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return "", False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != holder or st.st_mode & 0o022 or st.st_size > MAX_DECLINED:
+            return "", False
+        lines = os.read(fd, MAX_DECLINED).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return "", False
+    finally:
+        os.close(fd)
+    why = "".join(c for c in (lines[0] if lines else "") if c.isprintable()).strip()[:400]
+    if not why:
+        return "", False
+    asked = next((ln[len("kernel="):].strip() for ln in lines[1:] if ln.startswith("kernel=")), "")
+    now = os.uname().release if kernel is None else kernel
+    return why, not asked or asked == now
+
+
 def host() -> dict:
-    """What this host offers the sandbox: the systemd version (0 unknown)
-    and why AppArmor cannot run here ('' when it can)."""
-    return {"systemd": systemd_version(), "no_apparmor": no_apparmor()}
+    """What this host offers the sandbox: the systemd version (0 unknown),
+    why AppArmor cannot run here ('' when it can), and, where it can, the
+    reason the root step left when it declined the profile (`declined`,
+    '' when none) with whether this kernel is the one it asked
+    (`declined_now`)."""
+    cannot = no_apparmor()
+    why, now = ("", False) if cannot else declined()
+    return {"systemd": systemd_version(), "no_apparmor": cannot, "declined": why, "declined_now": now}
 
 
 def declared(priv: Path, value: str) -> set[str]:
@@ -450,7 +491,8 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: str =
     """(status, detail, fix) for what inspect() read: PASS when the profile
     holds, WARN when the guard rests on mounts alone or is gone. The fix
     is empty when no run of the root step changes the level (a host that
-    cannot run the profile, with a unit that has every line it can). The
+    cannot run the profile, or one where the step declined it under the
+    kernel that runs now, with a unit that has every line it can). The
     detail ends with what the level leaves open (still_open). `abstract`
     is what the profile on disk says of abstract addresses
     (profile_abstract): a profile from before that rule, and one whose
@@ -492,12 +534,24 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: str =
                 "")
     readable = r.get("readable") or []
     exposed = (f" Credential stores it can read: {_names(readable)}." if readable else "")
-    cannot = (r.get("host") or {}).get("no_apparmor") or ""
+    facts = r.get("host") or {}
+    cannot = facts.get("no_apparmor") or ""
+    left = "" if cannot else str(facts.get("declined") or "")
     ways, fixable = _ways_out(r)
     ways = (f" {ways}" if ways else "") + _open_words(r, "")
     if cannot:
         why = (f" This host cannot run the AppArmor profile that holds them by path ({cannot}), "
                "so the mounts are the level it has.")
+    elif left and facts.get("declined_now"):
+        # The step would decline again: it is no fix until the host changes.
+        why = (f" This host's AppArmor does not hold the profile that keeps them read-only by path: the "
+               f"root step declined it ({left}). The mounts are the level this host has; run the root "
+               f"step again after an AppArmor or kernel update ({FIX}).")
+        cannot = left
+    elif left:
+        why = (" The AppArmor profile, which keeps them read-only by path, is not in use: the root step "
+               f"declined it under an earlier kernel ({left}). This host's kernel changed since, so the "
+               "step asks again.")
     else:
         why = " The AppArmor profile, which keeps them read-only by path, is not in use."
     if lapsed:

@@ -288,6 +288,91 @@ def test_a_host_that_cannot_run_the_profile_gets_the_weaker_level_named_with_its
     assert mg.verdict(r3)[2] == mg.FIX
 
 
+WHY = "under this host's AppArmor (made-up parser 4, kernel 6.0-made-up) a process in the profile " \
+      "is refused a unix socket of its own, in the form for 4.0 3.0"
+
+
+@root_only
+def test_a_host_whose_step_declined_the_profile_gets_the_reason_and_no_fix_that_changes_nothing(tmp_path):
+    """AppArmor runs, and the root step declined the profile under the
+    kernel that runs now: the verdict gives the step's reason and names
+    the step only as one to run again after an update."""
+    home, proc = _world(tmp_path)
+    _pid_ns(proc, own=True)
+    left = dict(NEW, declined=WHY, declined_now=True)
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=left)
+    status, detail, fix = mg.verdict(r)
+    assert status == "WARN" and fix == ""
+    assert f"the root step declined it ({WHY})" in detail and "is not in use" not in detail
+    assert f"run the root step again after an AppArmor or kernel update ({mg.FIX})" in detail
+    # no reason recorded: as before
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=NEW)
+    status, detail, fix = mg.verdict(r)
+    assert "is not in use." in detail and "declined" not in detail and fix == mg.FIX
+    # a reason from under another kernel: the step has something new to ask
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home),
+                   facts=dict(left, declined_now=False))
+    status, detail, fix = mg.verdict(r)
+    assert "declined it under an earlier kernel" in detail and WHY in detail and fix == mg.FIX
+    # what the unit can still get is a fix all the same
+    _pid_ns_other = tmp_path / "c"
+    home3, proc3 = _world(_pid_ns_other)
+    _pid_ns(proc3, own=False)
+    r = mg.inspect(home3, PID, proc=proc3, names=NAMES, read_only=_listed(home3), facts=left)
+    assert mg.verdict(r)[2] == mg.FIX
+    # a lapsed mount: the restart puts it back
+    home2, proc2 = _world(tmp_path / "b", guarded=("chat.json", "plugins.lock.json", "plugins-staging"))
+    _pid_ns(proc2, own=True)
+    r = mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only=_listed(home2), facts=left)
+    assert mg.verdict(r)[2] == "sudo systemctl restart ea-mail-mediator"
+
+
+def test_the_steps_reason_counts_only_from_a_file_no_one_but_its_holder_writes(tmp_path):
+    """The mediator runs as the owner. A reason it could write would take
+    the fix out of the verdict, so the file counts only as a regular file
+    that root holds and no one else can write."""
+    me = os.geteuid()
+    f = tmp_path / "declined"
+    f.write_text(f"{WHY}\nkernel=6.0-made-up\n")
+    os.chmod(f, 0o644)
+    assert mg.declined(f, holder=me, kernel="6.0-made-up") == (WHY, True)
+    assert mg.declined(f, holder=me, kernel="6.1-made-up") == (WHY, False)
+    # another account's file (here: this account's, where root's is asked for)
+    if me != 0:
+        assert mg.declined(f, kernel="6.0-made-up") == ("", False)
+    assert mg.declined(f, holder=me + 4242, kernel="6.0-made-up") == ("", False)
+    # writable by a group or by all
+    for mode in (0o664, 0o646):
+        os.chmod(f, mode)
+        assert mg.declined(f, holder=me, kernel="6.0-made-up") == ("", False)
+    os.chmod(f, 0o644)
+    # a link to such a file, a folder, no file, too long, no first line
+    link = tmp_path / "link"
+    link.symlink_to(f)
+    assert mg.declined(link, holder=me) == ("", False)
+    assert mg.declined(tmp_path, holder=me) == ("", False)
+    assert mg.declined(tmp_path / "none", holder=me) == ("", False)
+    f.write_text("x" * (mg.MAX_DECLINED + 1))
+    assert mg.declined(f, holder=me) == ("", False)
+    f.write_text("\nkernel=6.0-made-up\n")
+    assert mg.declined(f, holder=me) == ("", False)
+    # what does not print is dropped, and no kernel line counts as this kernel
+    f.write_text("made-up \x1b[31mreason\x07\n")
+    assert mg.declined(f, holder=me, kernel="any") == ("made-up [31mreason", True)
+
+
+def test_the_reason_is_read_only_where_apparmor_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(mg, "systemd_version", lambda: 259)
+    monkeypatch.setattr(mg, "declined", lambda: (WHY, True))
+    monkeypatch.setattr(mg, "no_apparmor", lambda: "AppArmor is not enabled on this host")
+    assert mg.host() == {"systemd": 259, "no_apparmor": "AppArmor is not enabled on this host",
+                         "declined": "", "declined_now": False}
+    monkeypatch.setattr(mg, "no_apparmor", lambda: "")
+    assert mg.host() == {"systemd": 259, "no_apparmor": "", "declined": WHY, "declined_now": True}
+    # the path is the one the root step writes
+    assert f"MEDIATOR_AA_DECLINED={mg.DECLINED_FILE}\n" in mg.SANDBOX_SH.read_text()
+
+
 @root_only
 def test_without_the_profile_the_ways_past_the_mounts_are_named(tmp_path):
     """#941: what another process's /proc entry and the session's sockets
