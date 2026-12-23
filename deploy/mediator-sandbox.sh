@@ -159,7 +159,8 @@ button-payloads.json draft-confirmations.json pending-confirmations.json tool-ga
 gate-passkey-origins.json plugins.lock.json plugins-policy.json plugins-staging plugin-backups
 plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
 webchat-owner-ids.json webchat-pair.token webchat-vapid.json webchat-relay.json webchat-files
-webchat-serve.sock release-signing update"
+webchat-serve.sock release-signing update
+identity.json closure-policy.json owner-decisions.jsonl"
 # webchat-serve.sock is the socket root's tailscale serve hands the owner's
 # web chat requests to: whoever holds the name gets them. The profile's
 # rule refuses a bind, a removal and a rename at it. Its mount goes each

@@ -933,3 +933,11 @@ def test_the_label_check_takes_the_profile_alone_or_in_a_stack():
         r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_enforced "$1"', "_", text])
         assert (r.returncode == 0) == want, text
         assert mediator_guard.enforced(text) == want, text
+
+
+def test_the_owner_private_records_owner_processes_trust_are_read_only_to_the_mediator():
+    """The owner's identity record, his closure policy and his decisions
+    record steer owner processes; no verb the mediator runs writes them."""
+    ro, _ = _lists()
+    for name in ("identity.json", "closure-policy.json", "owner-decisions.jsonl"):
+        assert name in ro, name

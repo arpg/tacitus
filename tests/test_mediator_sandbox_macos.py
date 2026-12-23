@@ -91,7 +91,8 @@ def test_what_services_outside_the_sandbox_trust_is_read_only_to_the_mediator():
     ro = prof[prof.index("(deny file-write*\n"):prof.index("(deny file-read* file-write*")]
     priv = f"{OWNER}/.ea-private"
     for name in ("bot.env", "secrets.env", "chat.json", "calendars.json", "profile.json", "policy.json",
-                 "button-payloads.json", "draft-confirmations.json", "pending-confirmations.json"):
+                 "button-payloads.json", "draft-confirmations.json", "pending-confirmations.json",
+                 "identity.json", "closure-policy.json", "owner-decisions.jsonl"):
         assert f'(literal "{priv}/{name}")' in ro, name
     assert f'(prefix "{priv}/webchat")' in ro
     for name in ("plugins.lock.json", "plugins-policy.json", "plugin-integrity-alerts.json"):
