@@ -12,7 +12,7 @@ on the short list below, each with the reason it is safe.
 
 The scan is by shape and is not complete: it knows the shapes listed in
 `pid_checks` and cannot follow a pid through a variable (`os.kill(pid, sig)`
-with a name for the signal), a `/proc` path held in a default parameter, an
+with a name for the signal), a shell string such as `kill -0 %d`, a `/proc` prefix held in a variable or a default parameter, an
 importlib load, a program a tool starts by path, relative imports, or the
 files of `botcore/`. A new shape of the same class gets a line in
 `pid_checks` and one in the self-test.
@@ -61,6 +61,16 @@ def _callee(call: ast.Call) -> str | None:
     return None
 
 
+def _signal_is_zero(call: ast.Call) -> bool:
+    """A `kill`-style call whose signal is the constant 0, given by position
+    or as the `sig` or `signal` keyword."""
+    sig = call.args[1] if len(call.args) == 2 else None
+    for kw in call.keywords:
+        if kw.arg in ("sig", "signal"):
+            sig = kw.value
+    return isinstance(sig, ast.Constant) and sig.value == 0 and not isinstance(sig.value, bool)
+
+
 def _is_liveness_argv(elts: list[ast.expr]) -> bool:
     """An argv list that asks the process table: `pgrep ...`, `pidof ...`,
     `ps ...` or `kill -0 ...`."""
@@ -81,8 +91,11 @@ def pid_checks(source: str) -> list[tuple[int, str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fname = _callee(node)
-            if (fname == "kill" and len(node.args) == 2
-                    and isinstance(node.args[1], ast.Constant) and node.args[1].value == 0):
+            if fname in ("kill", "killpg") and _signal_is_zero(node):
+                found.append((node.lineno, ast.unparse(node)))
+                continue
+            if (fname == "Process" and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "psutil"):
                 found.append((node.lineno, ast.unparse(node)))
                 continue
             if fname in PID_EXISTS_NAMES:
@@ -161,12 +174,18 @@ def test_the_scanner_finds_each_form_of_a_pid_test():
     assert pid_checks("from pathlib import Path\nx = Path('/proc', str(pid))\n")
     assert pid_checks("from os import kill\nkill(pid, 0)\n")
     assert pid_checks("import psutil\npsutil.pid_exists(pid)\n")
+    assert pid_checks("import os\nos.killpg(pgid, 0)\n")
+    assert pid_checks("import os\nos.kill(pid=p, sig=0)\n")
+    assert pid_checks("import os\nos.kill(p, sig=0)\n")
+    assert pid_checks("import psutil\npsutil.Process(pid).is_running()\n")
     assert pid_checks("import os\nos.getpgid(pid)\n")
     assert pid_checks("import os\nos.pidfd_open(pid)\n")
     # a signal that ends a process, and a read of the process's own entries, are not tests
     assert not pid_checks("import os, signal\nos.kill(pid, signal.SIGTERM)\n")
     assert not pid_checks("x = open('/proc/self/status')\ny = open('/proc/net/tcp')\n")
     assert not pid_checks("import os\nx = os.path.join('/proc', 'net', 'tcp')\n")
+    assert not pid_checks("import os, signal\nos.killpg(pgid, signal.SIGKILL)\n")
+    assert not pid_checks("import multiprocessing\nmultiprocessing.Process(target=f)\n")
     assert not pid_checks("import subprocess\nsubprocess.run(['ls', '-l'])\n")
     assert not pid_checks("import subprocess\nsubprocess.run(['kill', str(pid)])\n")
 

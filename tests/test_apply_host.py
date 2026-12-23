@@ -552,15 +552,15 @@ def test_the_status_of_a_real_tailscale_reads_as_the_hand_written_one_does(tmp_p
     """The files named `captured-<version>-*` are the output of `tailscale
     serve status --json` from a real client (host name and socket path made
     up, every other byte kept). The root step reads them as it reads the
-    hand-written configs; the socket capture is the same bytes as the
-    hand-written one."""
+    hand-written configs; the 1.106.4 socket capture is the same bytes
+    as the hand-written one."""
     script, env, log, state, owner = _host(tmp_path)
     sock = socket_at(_chat_socket(owner))
     captured = sorted(p.name for p in SERVE_FIXTURES.glob("captured-*.json"))
-    assert {n.split("-", 2)[2] for n in captured} == {"socket.json", "tcp.json"}, captured
+    assert {n.rsplit("-", 1)[1] for n in captured} >= {"socket.json", "tcp.json"}, captured
     for name in captured:
-        kind = name.split("-", 2)[2]
-        if kind == "socket.json":
+        kind = name.rsplit("-", 1)[1]
+        if name == "captured-1.106.4-socket.json":
             assert serve_fixture(name, sock) == serve_fixture(kind, sock), name
         (state / "serve.json").write_text(serve_fixture(name, sock))
         section = _serve_section(script, env)

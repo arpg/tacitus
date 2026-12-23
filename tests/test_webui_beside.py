@@ -306,7 +306,8 @@ def test_the_header_search_finds_a_thread_by_a_word_of_a_message_between_its_fir
 def test_the_header_search_reads_only_the_place_it_filters(app):
     """#973: the filter asks the index for the place on show. A word that is
     only in a middle message of a thread in another channel finds no row
-    here, and the stub's search keeps to the `channel` it is given."""
+    here. The request carries the `channel` on show (none under Everything),
+    and the stub's search keeps to the `channel` it is given."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, 1280)
@@ -326,6 +327,8 @@ def test_the_header_search_reads_only_the_place_it_filters(app):
     def asked():
         return [a for a in stub.owner_actions if a["verb"] == "search" and a["q"] == "quokka"]
     wait_for(lambda: asked())
+    wait_for(lambda: page.evaluate("TALKQ.hit.has(listKey() + \"\\n\" + \"quokka\")"))  # the index's answer is applied
+    expect(page.locator("#messages .trow")).to_have_count(0)
     # Everything asks the index about every place: no `channel` on the request
     assert [a["channel"] for a in asked()] == [None], asked()
     # a channel on show asks for that channel alone
@@ -336,6 +339,8 @@ def test_the_header_search_reads_only_the_place_it_filters(app):
     page.fill("#talk-q", "quokka")
     expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
     wait_for(lambda: asked())
+    wait_for(lambda: page.evaluate("TALKQ.hit.has(listKey() + \"\\n\" + \"quokka\")"))
+    expect(page.locator("#messages .trow")).to_have_count(0)
     assert [a["channel"] for a in asked()] == [W.ROOM], asked()
     assert not errors, errors
 
