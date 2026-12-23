@@ -928,7 +928,7 @@ def _own_addresses() -> set[str]:
     """The owner's own address, which a reply-all does not count."""
     try:
         prof = json.loads((EA_DIR / "config" / "user-profile.json").read_text())
-        return {str(prof.get("email") or "").lower()} - {""}
+        return {_institution.own_address(prof)} - {""}
     except Exception:
         return set()
 

@@ -859,7 +859,11 @@ def owner_names() -> tuple[str, ...]:
             import resident_io
         text = resident_io.read_text(_hs()._ea_dir() / "config" / "user-profile.json")
         prof = json.loads(text) if text else {}
-        email = str(prof.get("email") or "").strip().lower()
+        if __package__:
+            from . import institution
+        else:
+            import institution
+        email = institution.own_address(prof)
         name = " ".join(str(prof.get("name") or "").split())
         first = name.split(" ")[0] if name else ""
         if len(first) >= 2 and first.isalpha():

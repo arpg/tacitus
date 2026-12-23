@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+"""Static check that each owner-held fact has one reader.
+
+Some facts decide a security question: which addresses are the owner's,
+which mail domains are internal, whether the assistant is paused, which
+gates are open, a task's autonomy tier, which evidence closes an item at
+once, which model reads mail, whose chat actions count as the owner's,
+which plugins the owner installed. Each has an owner-private source
+(a file in the owner-private directory) and a copy in the assistant's
+tree, which the assistant account can write. An owner process must take
+the fact from the owner's source. So each fact has ONE reader: the
+function that applies the owner's source in an owner process. Any other
+read of the assistant-writable copy, from code that can run in an owner
+process, is a second answer to the same question, and this check reports
+it.
+
+FACTS is the table: the fact, the assistant-writable copy (file and, when
+the file holds other values too, the keys), the owner-private source, and
+the module that holds the one reader. EXCEPTIONS lists each accepted read
+outside the reader with its reason: one entry per file and fact, with the
+source line of each accepted read, so a new read in an excepted file still
+fails.
+
+What counts as a read. For a fact with keys: a `.get("<key>")` or
+`["<key>"]` on a value that came from the copy. A value comes from the
+copy when it is the result of a raw loader the fact names (`ea_config.load`,
+`institution.profile`), of a JSON parser or loader over an expression that
+names the file (its path, or the text read from it), of a function in the
+same module that returns such a value, or when it is a name the fact lists as a
+hint (`profile`, `prof`). For a whole-file fact
+(the file holds nothing else): any expression that builds the copy's path,
+which is the file's name not joined to the owner-private directory.
+
+What it leaves out. Code on the resident side of an owner check (the body
+of `if not is_owner_process(): ...`), which never runs in an owner process;
+the modules that run only as the resident (boundary_lint.RESIDENT_MODULES);
+tests. It follows a value inside one function, through module-level names
+and through a call of a function in the same module, not into another
+module or an object attribute, and it does not see a key held in a
+variable.
+
+Usage:
+    owner_facts_lint.py            scan; exit 1 on a read not in EXCEPTIONS
+    owner_facts_lint.py --all      list every read outside a reader, the accepted ones too
+    owner_facts_lint.py --table    print the table of facts
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import boundary_lint as bl  # noqa: E402
+
+REPO = bl.REPO
+
+_PROFILE_ADDRESS_KEYS = ("email", "secondary_email", "work_email", "personal_email", "gmail",
+                         "alt_emails", "aliases", "gmail_accounts")
+
+
+@dataclass(frozen=True)
+class Fact:
+    name: str
+    says: str                      # the security question it decides
+    copy: str                      # the assistant-writable copy's file name
+    keys: tuple = ()               # key paths in the copy; () means the whole file
+    owner_source: str = ""         # the owner-private file
+    reader: str = ""               # module:function, the one reader
+    reader_files: tuple = ()       # the files that hold the reader and the two-copy rule
+    loaders: tuple = ()            # (module, function, key path the result starts at)
+    hints: tuple = ()              # local names that hold the copy's parsed content
+    # In a path: joined to the owner-private directory, or to the
+    # repository's own template (`__file__`), so not the install's copy.
+    private_markers: tuple = ("private_dir", "owner_path", ".ea-private", "private", "__file__")
+
+
+FACTS = (
+    Fact(name="owner.addresses",
+         says="which mail addresses are the owner's own",
+         copy="user-profile.json",
+         keys=tuple((k,) for k in _PROFILE_ADDRESS_KEYS),
+         owner_source="identity.json",
+         reader="preprocessor/institution.py:owner_addresses",
+         reader_files=("preprocessor/institution.py", "preprocessor/owner_identity.py"),
+         loaders=(("institution", "profile", ()),),
+         hints=("profile", "prof", "user_profile")),
+    Fact(name="institution.domains",
+         says="which mail domains are internal or related",
+         copy="user-profile.json",
+         keys=(("institution", "domains"), ("institution", "related_domains"),
+               ("institution", "safety_rail_domain")),
+         owner_source="identity.json",
+         reader="preprocessor/institution.py:domains",
+         reader_files=("preprocessor/institution.py", "preprocessor/owner_identity.py"),
+         loaders=(("institution", "profile", ()), ("institution", "block", ("institution",))),
+         hints=("profile", "prof", "user_profile")),
+    Fact(name="switch.paused",
+         says="whether the assistant is paused",
+         copy="ea-config.json",
+         keys=(("ea_enabled",),),
+         owner_source="policy.json",
+         reader="preprocessor/ea_config.py:is_ea_enabled",
+         reader_files=("preprocessor/ea_config.py", "preprocessor/policy_switches.py"),
+         loaders=(("ea_config", "load", ()), ("ea_config", "stored_config", ()))),
+    Fact(name="switch.gates",
+         says="which gates are open (drafting, guestless events, the closure hill climb, "
+              "the admissions filter)",
+         copy="ea-config.json",
+         keys=(("drafting",), ("guestless_events",), ("closure", "hill_climb"),
+               ("admissions_filter",)),
+         owner_source="policy.json",
+         reader="preprocessor/ea_config.py:owner_allows",
+         reader_files=("preprocessor/ea_config.py", "preprocessor/policy_switches.py"),
+         loaders=(("ea_config", "load", ()), ("ea_config", "stored_config", ()))),
+    Fact(name="routing",
+         says="which model reads which kind of mail",
+         copy="ea-config.json",
+         keys=(("routing",),),
+         owner_source="routing.json",
+         reader="preprocessor/ea_config.py:get_routing_source",
+         reader_files=("preprocessor/ea_config.py",),
+         loaders=(("ea_config", "load", ()), ("ea_config", "stored_config", ()))),
+    Fact(name="chat.owner",
+         says="whose chat actions count as the owner's, and where the chat is served",
+         copy="ea-config.json",
+         keys=(("chat",),),
+         owner_source="chat.json",
+         reader="preprocessor/ea_config.py:get_chat_source",
+         reader_files=("preprocessor/ea_config.py",),
+         loaders=(("ea_config", "load", ()), ("ea_config", "stored_config", ()))),
+    Fact(name="autonomy.tiers",
+         says="what the assistant may do without asking",
+         copy="autonomy-tiers.json",
+         owner_source="autonomy-tiers.json",
+         reader="preprocessor/autonomy_tiers.py:load",
+         reader_files=("preprocessor/autonomy_tiers.py",)),
+    Fact(name="closure.policy",
+         says="which evidence closes an item at once or without a card",
+         copy="closure-policy.json",
+         owner_source="closure-policy.json",
+         reader="preprocessor/closure_policy.py:load",
+         reader_files=("preprocessor/closure_policy.py",)),
+    Fact(name="plugins.lock",
+         says="which plugins the owner installed, at which content",
+         copy="plugins.lock.json",
+         owner_source="plugins.lock.json",
+         reader="preprocessor/plugin_registry.py:read_lock",
+         reader_files=("preprocessor/plugin_registry.py",)),
+)
+
+BY_NAME = {f.name: f for f in FACTS}
+
+# Accepted reads of a copy outside the fact's reader: {file, fact, reason,
+# lines}. `lines` holds the source line of each accepted read, whitespace
+# collapsed. A read not listed fails; a listed line no read matches fails
+# too, so the list only shrinks. `lines: None` accepts every read of that
+# fact in the file: only for a step the owner runs by hand at a terminal
+# whose job is to write the copy or to compare the two copies.
+_SETUP = ("setup writes the copy from the answers the owner types at the terminal and "
+          "hands the same answers to the owner's source")
+_DOCTOR = "the doctor names the copy to check that it exists and to say where it differs from the owner's source"
+_CORPUS = ("an offline study tool the owner runs by hand over his own mail; it labels a corpus "
+           "and decides nothing in the install")
+_NOTES = ("renders the assistant's own notes (CLAUDE.local.md) from the assistant's own "
+          "files; what it prints is shown to the assistant and gates nothing")
+EXCEPTIONS: tuple = (
+    {"file": "preprocessor/ledger_sync.py", "fact": "autonomy.tiers",
+     "reason": "an owner process reads the tiers through autonomy_tiers.owner_load; the copy's "
+               "path is tested for existence only there, and read on the resident's side",
+     "lines": ['AUTONOMY_FILE = EA_DIR / "config" / "autonomy-tiers.json"']},
+    {"file": "preprocessor/letters_work.py", "fact": "autonomy.tiers",
+     "reason": "the path is handed to autonomy_tiers.tier_of, which reads the owner's tiers in "
+               "an owner process and this copy only in any other",
+     "lines": ['return (autonomy_tiers.tier_of(task, EA_DIR / "config" / "autonomy-tiers.json")']},
+    {"file": "preprocessor/persistence_digest.py", "fact": "autonomy.tiers",
+     "reason": "the digest names the copy to report a change to it to the owner; it takes no "
+               "tier from it",
+     "lines": ['"{ea}/config/autonomy-tiers.json": ("per_contact_overrides", "tiers"),']},
+    {"file": "preprocessor/role_vocabulary.py", "fact": "owner.addresses",
+     "reason": "chooses which words the install shows (academic or general); no mail is kept, "
+               "closed or sent on it",
+     "lines": ['values = [prof.get("email")]']},
+    {"file": "preprocessor/role_vocabulary.py", "fact": "institution.domains",
+     "reason": "chooses which words the install shows (academic or general); no mail is kept, "
+               "closed or sent on it",
+     "lines": ['doms = inst.get("domains")', 'values.append(inst.get("safety_rail_domain"))']},
+    {"file": "preprocessor/install_overlay.py", "fact": "owner.addresses", "reason": _NOTES,
+     "lines": ['if profile.get("email"):', 'lines.append(f"- Work address: {profile[\'email\']}")',
+               'gmail = [a for a in profile.get("gmail_accounts") or [] if isinstance(a, str)]']},
+    {"file": "preprocessor/install_overlay.py", "fact": "chat.owner", "reason": _NOTES,
+     "lines": ['chat = cfg.get("chat") if isinstance(cfg.get("chat"), dict) else {}']},
+    {"file": "scripts/build_closure_corpus.py", "fact": "owner.addresses", "reason": _CORPUS,
+     "lines": None},
+    {"file": "scripts/build_closure_corpus.py", "fact": "institution.domains", "reason": _CORPUS,
+     "lines": None},
+    {"file": "scripts/ea-doctor.py", "fact": "autonomy.tiers", "reason": _DOCTOR, "lines": None},
+    {"file": "scripts/ea-doctor.py", "fact": "chat.owner", "reason": _DOCTOR, "lines": None},
+    {"file": "scripts/install/install_plan.py", "fact": "chat.owner",
+     "reason": "the install plan shows the owner both chat blocks and which one applies; the "
+               "owner's process still reads only the owner's",
+     "lines": None},
+    {"file": "scripts/install/setup_accounts.py", "fact": "owner.addresses", "reason": _SETUP,
+     "lines": None},
+    {"file": "scripts/install/user_init.py", "fact": "chat.owner", "reason": _SETUP, "lines": None},
+    {"file": "scripts/install/user_init.py", "fact": "switch.gates", "reason": _SETUP, "lines": None},
+)
+
+
+@dataclass(frozen=True)
+class Read:
+    file: str
+    line: int
+    fact: str
+    code: str
+
+    @property
+    def key(self) -> tuple:
+        return (self.file, self.fact, self.code)
+
+    def render(self) -> str:
+        f = BY_NAME[self.fact]
+        return (f"{self.file}:{self.line}: {self.fact}: a second read of {f.copy} for "
+                f"{f.says}; use {f.reader}")
+
+
+# ── the scan ──────────────────────────────────────────────────────────
+
+# A local name that holds the copy's path or its text, not yet parsed.
+_FILE = ("<file>",)
+
+
+def _parses(callee: str) -> bool:
+    low = callee.lower()
+    return "json" in low or "load" in low
+_COPIES = frozenset({"dict", "deepcopy", "copy"})
+
+
+def _strings(node) -> list[str]:
+    return [n.value for n in ast.walk(node)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+
+def _names(node) -> set[str]:
+    out = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name):
+            out.add(n.id)
+        elif isinstance(n, ast.Attribute):
+            out.add(n.attr)
+    return out
+
+
+def _is_file_string(s: str, copy: str) -> bool:
+    return s == copy or s.endswith("/" + copy)
+
+
+def _module_of(expr, aliases: dict) -> str | None:
+    """The module an attribute's receiver names: an imported name, a lazy
+    import function (`_ea_config()`), or `_mod("ea_config")`."""
+    if isinstance(expr, ast.Name):
+        return aliases.get(expr.id)
+    if isinstance(expr, ast.Call):
+        if expr.args and isinstance(expr.args[0], ast.Constant) and isinstance(expr.args[0].value, str):
+            return expr.args[0].value.rsplit(".", 1)[-1]
+        name = bl._callee(expr.func).strip("_")
+        return name or None
+    if isinstance(expr, ast.Attribute):
+        return expr.attr
+    return None
+
+
+class _Module:
+    def __init__(self, rel: str, tree: ast.Module):
+        self.rel = rel
+        self.tree = tree
+        self.aliases: dict[str, str] = {}        # local name -> module stem
+        self.imported: dict[str, tuple] = {}     # local name -> (module stem, function)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    stem = a.name.rsplit(".", 1)[-1]
+                    self.aliases[a.asname or a.name.split(".", 1)[0]] = stem
+            elif isinstance(node, ast.ImportFrom):
+                mod = (node.module or "").rsplit(".", 1)[-1]
+                for a in node.names:
+                    self.aliases.setdefault(a.asname or a.name, a.name)
+                    if mod:
+                        self.imported[a.asname or a.name] = (mod, a.name)
+        self.stem = Path(rel).stem
+
+
+def _file_names(m: _Module, copy: str) -> set:
+    """The module-level names whose value names the copy's file."""
+    consts: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for node in m.tree.body:
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [t.id for t in targets if isinstance(t, ast.Name)]
+            if not names or set(names) <= consts:
+                continue
+            if (any(_is_file_string(s, copy) for s in _strings(node.value))
+                    or _names(node.value) & consts):
+                consts.update(names)
+                changed = True
+    return consts
+
+
+class _Scan:
+    """One module against one fact."""
+
+    def __init__(self, m: _Module, fact: Fact, lines: list[str]):
+        self.m, self.fact, self.lines = m, fact, lines
+        self.consts = _file_names(m, fact.copy)
+        # What this module's own functions return from the copy: {function:
+        # key path}, filled as their return statements are seen.
+        self.returns: dict[str, tuple] = {}
+        self.reads: list[Read] = []
+        self._seen: set = set()
+        self.leaves = {k[-1] for k in fact.keys}
+        self._file_nodes: dict[int, tuple] = {}
+        # What this module's own calls hand to its functions: {(function,
+        # parameter): key path}, filled as the calls are seen.
+        self.handed: dict[tuple, tuple] = {}
+        self.params: dict[str, list] = {}
+        for fn in ast.walk(m.tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                a = fn.args
+                self.params.setdefault(fn.name, [x.arg for x in a.posonlyargs + a.args])
+
+    # a value's place in the copy: a key path, or None when it is not from it
+    def path(self, node, env: dict):
+        f = self.fact
+        if isinstance(node, ast.Await):
+            return self.path(node.value, env)
+        if isinstance(node, ast.Name):
+            got = env.get(node.id)
+            return None if got == _FILE else got
+        if isinstance(node, ast.BoolOp):
+            for v in node.values:
+                p = self.path(v, env)
+                if p is not None:
+                    return p
+            return None
+        if isinstance(node, ast.IfExp):
+            for v in (node.body, node.orelse):
+                p = self.path(v, env)
+                if p is not None:
+                    return p
+            return None
+        if isinstance(node, ast.Subscript):
+            base = self.path(node.value, env)
+            key = bl._const_str(node.slice)
+            if base is not None and key is not None:
+                return base + (key,)
+            return None
+        if isinstance(node, ast.Call):
+            callee = bl._callee(node.func)
+            if isinstance(node.func, ast.Attribute):
+                if callee == "get" and node.args:
+                    base = self.path(node.func.value, env)
+                    key = bl._const_str(node.args[0])
+                    if base is not None and key is not None:
+                        return base + (key,)
+                mod = _module_of(node.func.value, self.m.aliases)
+                for lmod, lfn, start in f.loaders:
+                    if callee == lfn and mod == lmod:
+                        return tuple(start)
+            elif isinstance(node.func, ast.Name):
+                got = self.m.imported.get(callee)
+                for lmod, lfn, start in f.loaders:
+                    if got == (lmod, lfn) or (self.m.stem == lmod and callee == lfn):
+                        return tuple(start)
+                if callee in self.returns:
+                    return self.returns[callee]
+            if _parses(callee) and any(self._names_file(a, env) for a in node.args):
+                return ()   # json.loads(path.read_text()), _json("ea-config.json")
+            if callee in _COPIES and node.args:
+                return self.path(node.args[0], env)
+        return None
+
+    def _names_file(self, node, env: dict | None = None) -> bool:
+        got = self._file_nodes.get(id(node))
+        if got is None:
+            got = (any(_is_file_string(s, self.fact.copy) for s in _strings(node)), _names(node))
+            self._file_nodes[id(node)] = got
+        literal, names = got
+        if literal or names & self.consts:
+            return True
+        return bool(env) and any(env.get(n) == _FILE for n in names)
+
+    def _report(self, node) -> None:
+        line = getattr(node, "lineno", 0)
+        code = bl._norm(self.lines[line - 1]) if 0 < line <= len(self.lines) else ""
+        key = (line, self.fact.name)
+        if key not in self._seen:
+            self._seen.add(key)
+            self.reads.append(Read(self.m.rel, line, self.fact.name, code))
+
+    @staticmethod
+    def _last_key(n) -> str | None:
+        """The constant key of `x.get("k")` or `x["k"]`, else None."""
+        if isinstance(n, ast.Subscript):
+            return bl._const_str(n.slice)
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "get" and n.args):
+            return bl._const_str(n.args[0])
+        return None
+
+    def _note_handed(self, call: ast.Call, env: dict) -> None:
+        """A call of one of this module's functions with a value from the
+        copy: that function's parameter holds the same value."""
+        if not isinstance(call.func, ast.Name) or call.func.id not in self.params:
+            return
+        names = self.params[call.func.id]
+        pairs = list(zip(names, call.args)) + [(k.arg, k.value) for k in call.keywords if k.arg]
+        for name, value in pairs:
+            p = self.path(value, env)
+            if p is not None:
+                self.handed.setdefault((call.func.id, name), p)
+
+    def _check_expr(self, node, env: dict) -> None:
+        keys = set(self.fact.keys)
+        for n in ast.walk(node):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(n, ast.Call):
+                self._note_handed(n, env)
+            if keys:
+                if self._last_key(n) in self.leaves and self.path(n, env) in keys:
+                    self._report(n)
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str) \
+                    and _is_file_string(n.value, self.fact.copy):
+                self._report(n)
+
+    def _own_exprs(self, st) -> list:
+        """The expressions a statement holds itself, not its nested blocks."""
+        out = []
+        for name, value in ast.iter_fields(st):
+            if name in ("body", "orelse", "finalbody", "handlers", "cases"):
+                continue
+            for v in value if isinstance(value, list) else [value]:
+                if isinstance(v, ast.AST):
+                    out.append(v)
+        return out
+
+    def _private_path(self, st) -> bool:
+        """A whole-file fact's statement that joins the name to the
+        owner-private directory, or only defines the name."""
+        names = _names(st)
+        if any(mark in n for n in names for mark in self.fact.private_markers):
+            return True
+        if any(mark in s for s in _strings(st) for mark in self.fact.private_markers):
+            return True
+        if isinstance(st, (ast.Assign, ast.AnnAssign)) and bl._const_str(st.value) is not None:
+            return True   # NAME = "file.json": a bare name, no place yet
+        return False
+
+    def block(self, stmts: list, env: dict, resident: bool = False) -> None:
+        aliases = bl.predicate_aliases(bl._assignments(stmts, {})) if stmts else {}
+
+        def visit(st, res):
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.function(st, env, res)
+                return
+            if isinstance(st, ast.ClassDef):
+                self.block(st.body, dict(env), res)
+                return
+            if isinstance(st, (ast.Assign, ast.AnnAssign)) and st.value is not None:
+                targets = st.targets if isinstance(st, ast.Assign) else [st.target]
+                p = self.path(st.value, env)
+                if p is None and self.fact.keys and self._names_file(st.value, env):
+                    p = _FILE   # the copy's path or text, parsed later
+                for t in targets:
+                    if isinstance(t, ast.Name):
+                        if p is not None:
+                            env[t.id] = p
+                        elif t.id not in self.fact.hints:
+                            env.pop(t.id, None)
+            if res:
+                return
+            if self.fact.keys:
+                for e in self._own_exprs(st):
+                    self._check_expr(e, env)
+            elif not self._private_path(st):
+                for e in self._own_exprs(st):
+                    self._check_expr(e, env)
+
+        bl.visit_blocks(stmts, resident, visit, aliases)
+
+    def _note_returns(self, fn, env: dict) -> None:
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Return) and n.value is not None:
+                p = self.path(n.value, env)
+                if p is not None:
+                    self.returns.setdefault(fn.name, p)
+
+    def function(self, fn, outer: dict, resident: bool) -> None:
+        env = dict(outer)
+        args = fn.args
+        for a in args.posonlyargs + args.args + args.kwonlyargs:
+            env.pop(a.arg, None)
+            if a.arg in self.fact.hints:
+                env[a.arg] = ()
+            elif (fn.name, a.arg) in self.handed:
+                env[a.arg] = self.handed[(fn.name, a.arg)]
+        self.block(fn.body, env, resident)
+        self._note_returns(fn, env)
+
+    def run(self) -> list[Read]:
+        for _ in range(5):   # until the calls and returns hand on nothing new
+            before = (len(self.handed), len(self.returns))
+            self.reads, self._seen = [], set()
+            self.block(self.m.tree.body, {}, False)
+            if (len(self.handed), len(self.returns)) == before:
+                break
+        return self.reads
+
+
+def owner_code(files: list[str]) -> list[str]:
+    """The Python files that can run in an owner process."""
+    out = []
+    for rel in files:
+        if not rel.endswith(".py") or rel.startswith("tests/") or "/tests/" in rel:
+            continue
+        if rel in bl.RESIDENT_MODULES or rel in bl.HELPER_FILES or rel.startswith("scripts/owner_facts_lint"):
+            continue
+        if any(part in bl.SKIP_DIRS for part in Path(rel).parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def lint_sources(sources: dict[str, str], facts=FACTS) -> tuple[list[Read], list[str]]:
+    reads: list[Read] = []
+    errors: list[str] = []
+    for rel in sorted(sources):
+        text = sources[rel]
+        if not any(f.copy in text for f in facts) and not any(
+                lfn in text for f in facts for _, lfn, _ in f.loaders) and not any(
+                h in text for f in facts for h in f.hints):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as e:
+            errors.append(f"{rel}: {e}")
+            continue
+        m = _Module(rel, tree)
+        lines = text.splitlines()
+        for f in facts:
+            if rel in f.reader_files:
+                continue
+            if f.keys:
+                if not any(f'"{k[-1]}"' in text or f"'{k[-1]}'" in text for k in f.keys):
+                    continue
+            elif f.copy not in text:
+                continue
+            reads.extend(_Scan(m, f, lines).run())
+    reads.sort(key=lambda r: (r.file, r.line, r.fact))
+    return reads, errors
+
+
+def lint(root: Path = REPO) -> tuple[list[Read], list[str]]:
+    sources = {}
+    for rel in owner_code(bl.repo_files(root)):
+        text = bl._read(root, rel)
+        if text is not None:
+            sources[rel] = text
+    return lint_sources(sources)
+
+
+def compare(reads: list[Read], exceptions=None) -> tuple[list[Read], list[tuple]]:
+    """(reads no exception accepts, exception lines no read matches)."""
+    exceptions = EXCEPTIONS if exceptions is None else exceptions
+    left: dict[tuple, int] = {}
+    whole: dict[tuple, int] = {}
+    for e in exceptions:
+        if e["lines"] is None:
+            whole[(e["file"], e["fact"])] = 0
+            continue
+        for line in e["lines"]:
+            k = (e["file"], e["fact"], line)
+            left[k] = left.get(k, 0) + 1
+    new = []
+    for r in reads:
+        if (r.file, r.fact) in whole:
+            whole[(r.file, r.fact)] += 1
+        elif left.get(r.key, 0) > 0:
+            left[r.key] -= 1
+        else:
+            new.append(r)
+    stale = sorted(k for k, n in left.items() for _ in range(n))
+    stale += sorted((f, fact, "(every read in the file)") for (f, fact), n in whole.items() if not n)
+    return new, stale
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--table", action="store_true")
+    args = ap.parse_args(argv)
+    if args.table:
+        for f in FACTS:
+            keys = ", ".join(".".join(k) for k in f.keys) or "the whole file"
+            print(f"{f.name}: {f.says}\n  copy: {f.copy} ({keys})\n"
+                  f"  owner source: {f.owner_source}\n  reader: {f.reader}")
+        return 0
+    reads, errors = lint()
+    for e in errors:
+        print(f"owner_facts_lint: {e}", file=sys.stderr)
+    new, stale = compare(reads)
+    for r in (reads if args.all else new):
+        print(r.render() + f"\n    {r.code}")
+    for file, fact, line in stale:
+        print(f"{file}: {fact}: an accepted line no read matches any more: {line}")
+    return 1 if (new or stale or errors) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

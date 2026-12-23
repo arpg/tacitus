@@ -263,7 +263,10 @@ try:
     if _profile_text is not None:
         _profile = json.loads(_profile_text)
         # Use email field if it's a gmail address, otherwise check calendar accounts
-        _email = _profile.get("email", "")
+        # institution.own_address: the bot runs as the owner, so the profile's
+        # address counts only when the owner's own copy holds it too
+        import institution as _institution_mod
+        _email = _institution_mod.own_address(_profile)
         _USER_EMAIL = _email
         if "@gmail.com" in _email:
             _GMAIL_ACCOUNT = _email
@@ -299,7 +302,8 @@ def _profile_google_calendars() -> str:
     try:
         text = _resident_io.read_text(_profile_path)
         profile = json.loads(text) if text else {}
-        gmail = {str(a).strip().lower() for a in profile.get("gmail_accounts") or []}
+        import institution as _institution_mod
+        gmail = {a.lower() for a in _institution_mod.own_gmail_accounts(profile)}
         labels: dict[str, str] = {}
         prefs_text = _resident_io.read_text(_profile_path.parent / "scheduling-preferences.json")
         for key, cal in ((json.loads(prefs_text) if prefs_text else {}).get("calendars") or {}).items():

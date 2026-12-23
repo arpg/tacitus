@@ -343,7 +343,8 @@ def main(argv=None) -> int:
     if not users:
         try:
             prof = json.loads((Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "config" / "user-profile.json").read_text())
-            users = {str(prof.get("email") or "").lower()} | {str(a).lower() for a in prof.get("aliases") or []}
+            import institution
+            users = institution.owner_addresses(prof)
         except (OSError, ValueError):
             users = set()
     print(json.dumps(analyze(msgs, users, tz=_tz(args.tz or None)), indent=1))

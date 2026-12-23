@@ -1,0 +1,308 @@
+"""Each owner-held fact has one reader (scripts/owner_facts_lint.py).
+
+A fact that decides a security question (whose addresses are the owner's,
+which domains are internal, the pause, the gates, the tiers, the closure
+policy, the routing, the chat owner, the plugin lock) has an owner-private
+source and a copy the assistant account can write. An owner process takes
+it through one function. Pinned here:
+
+  1. The repository holds no read of a copy outside the fact's reader and
+     the listed exceptions, and every listed exception still matches.
+  2. The table is well formed: every reader exists, every exception has a
+     reason and names a fact.
+  3. What the check sees and what it leaves alone, on small sources
+     written here, so a change that blinds it fails too.
+  4. The readers the fixes use apply the owner's copy.
+
+Made-up addresses and domains, scratch trees.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(1, str(REPO / "preprocessor"))
+
+import owner_facts_lint as ofl  # noqa: E402
+
+ME = "owner@example.edu"
+PLANTED = "someone.else@elsewhere.example.org"
+
+
+# ── the repository ────────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def repo_reads():
+    return ofl.lint()
+
+
+def test_no_second_reader_outside_the_table(repo_reads):
+    reads, errors = repo_reads
+    assert not errors, errors
+    new, _ = ofl.compare(reads)
+    assert not new, ("an owner-held fact is read from the assistant-writable copy outside its "
+                     "one reader (call the reader, or add an exception with its reason to "
+                     "EXCEPTIONS in scripts/owner_facts_lint.py):\n"
+                     + "\n".join(r.render() + "\n    " + r.code for r in new))
+
+
+def test_every_exception_still_matches_a_read(repo_reads):
+    reads, _ = repo_reads
+    _, stale = ofl.compare(reads)
+    assert not stale, ("exceptions no read matches any more; remove them from EXCEPTIONS:\n"
+                       + "\n".join(f"{f} {fact}: {line}" for f, fact, line in stale))
+
+
+def test_the_table_is_well_formed():
+    names = [f.name for f in ofl.FACTS]
+    assert len(names) == len(set(names))
+    for f in ofl.FACTS:
+        assert f.says and f.copy and f.owner_source, f.name
+        path, _, func = f.reader.partition(":")
+        assert path in f.reader_files, f.name
+        tree = ast.parse((REPO / path).read_text())
+        defined = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        assert func in defined, f"{f.name}: {f.reader} is not a function"
+        for rel in f.reader_files:
+            assert (REPO / rel).is_file(), rel
+    seen = set()
+    for e in ofl.EXCEPTIONS:
+        assert set(e) == {"file", "fact", "reason", "lines"}, e
+        assert (REPO / e["file"]).is_file(), e["file"]
+        assert e["fact"] in ofl.BY_NAME, e["fact"]
+        assert (e["file"], e["fact"]) not in seen, f"one entry per file and fact: {e['file']}"
+        seen.add((e["file"], e["fact"]))
+        reason = e["reason"]
+        assert reason.strip() and "\n" not in reason and len(reason) <= 220, reason
+        assert "—" not in reason, reason
+        if e["lines"] is None:
+            # every read in the file: only a step the owner runs by hand
+            assert e["file"].startswith("scripts/"), e["file"]
+        else:
+            assert e["lines"] and all(line == " ".join(line.split()) for line in e["lines"]), e
+
+
+def test_the_table_names_the_facts_the_gates_rest_on():
+    assert {"owner.addresses", "institution.domains", "switch.paused", "switch.gates", "routing",
+            "chat.owner", "autonomy.tiers", "closure.policy", "plugins.lock"} <= set(ofl.BY_NAME)
+
+
+# ── what the check sees ───────────────────────────────────────────────
+
+HEAD = ("import json, os\nfrom pathlib import Path\n"
+        "EA_DIR = Path(os.environ.get('EA_DIR', str(Path.home() / '.ea')))\n")
+
+
+def _reads(source: str, rel: str = "preprocessor/some_lane.py") -> list:
+    reads, errors = ofl.lint_sources({rel: HEAD + source})
+    assert not errors, errors
+    return [(r.fact, r.code) for r in reads]
+
+
+def _facts(source: str, rel: str = "preprocessor/some_lane.py") -> list:
+    return sorted({fact for fact, _ in _reads(source, rel)})
+
+
+def test_a_key_read_from_the_parsed_copy_is_a_hit():
+    src = ("def mine():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    return prof.get('email')\n")
+    assert _facts(src) == ["owner.addresses"]
+
+
+def test_the_path_and_the_text_are_followed_to_the_parse():
+    src = ("def mine(reader):\n"
+           "    path = EA_DIR / 'config' / 'user-profile.json'\n"
+           "    text = reader(path)\n"
+           "    d = json.loads(text) if text else {}\n"
+           "    return d['gmail_accounts']\n")
+    assert _facts(src) == ["owner.addresses"]
+
+
+def test_a_nested_key_needs_its_whole_path():
+    src = ("def doms():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    inst = prof.get('institution') or {}\n"
+           "    return inst.get('domains'), prof.get('domains'), inst.get('name')\n")
+    assert _reads(src) == [("institution.domains",
+                            "return inst.get('domains'), prof.get('domains'), inst.get('name')")]
+
+
+def test_a_raw_loader_of_another_module_is_a_source():
+    src = ("import ea_config\nimport institution as _inst\n"
+           "def paused():\n"
+           "    return not ea_config.load().get('ea_enabled', True)\n"
+           "def chat():\n"
+           "    return ea_config.load().get('chat')\n"
+           "def model():\n"
+           "    cfg = ea_config.stored_config()\n"
+           "    return cfg['routing']\n"
+           "def me():\n"
+           "    return _inst.profile().get('email'), _inst.block().get('related_domains')\n")
+    assert _facts(src) == ["chat.owner", "institution.domains", "owner.addresses", "routing",
+                           "switch.paused"]
+
+
+def test_a_lazy_import_and_a_from_import_are_followed():
+    src = ("from ea_config import load\n"
+           "def _mod(name):\n    import importlib\n    return importlib.import_module(name)\n"
+           "def a():\n    return load().get('guestless_events')\n"
+           "def b():\n    return _mod('ea_config').load().get('closure', {}).get('hill_climb')\n")
+    assert [fact for fact, _ in _reads(src)] == ["switch.gates", "switch.gates"]
+
+
+def test_a_value_handed_to_a_function_of_the_module_is_followed():
+    src = ("def _load():\n"
+           "    return json.loads((EA_DIR / 'config' / 'ea-config.json').read_text())\n"
+           "def _section(cfg, other):\n"
+           "    return cfg.get('chat'), other.get('chat')\n"
+           "def render():\n"
+           "    return _section(_load(), {})\n")
+    assert _reads(src) == [("chat.owner", "return cfg.get('chat'), other.get('chat')")]
+
+
+def test_a_hinted_name_holds_the_profile():
+    src = "def addrs(prof):\n    return prof.get('aliases')\n"
+    assert _facts(src) == ["owner.addresses"]
+
+
+def test_other_keys_and_other_dicts_are_not_hits():
+    src = ("def name():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    return prof.get('name'), prof.get('timezone')\n"
+           "def sender(msg):\n"
+           "    return msg.get('email'), msg['chat']\n"
+           "def derived():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    user = {'email': 'x', 'name': prof.get('name')}\n"
+           "    return user['email']\n")
+    assert _reads(src) == []
+
+
+def test_the_resident_side_of_an_owner_check_is_not_a_hit():
+    src = ("import owner_trust\n"
+           "def tiers():\n"
+           "    if owner_trust.is_owner_process():\n"
+           "        return {}\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    return prof.get('email')\n"
+           "def other():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    if not owner_trust.is_owner_process():\n"
+           "        return prof.get('email')\n"
+           "    return ''\n")
+    assert _reads(src) == []
+
+
+def test_the_reader_itself_and_resident_only_modules_are_left_out():
+    src = ("def profile():\n"
+           "    return json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "def owner_addresses():\n    return profile().get('email')\n")
+    assert _reads(src, "preprocessor/institution.py") == []
+    assert _facts(src) == ["owner.addresses"]
+    assert "preprocessor/poll_filler.py" not in ofl.owner_code(["preprocessor/poll_filler.py"])
+    assert ofl.owner_code(["tests/test_x.py", "preprocessor/a.py", "run-agent.sh"]) == ["preprocessor/a.py"]
+
+
+def test_a_whole_file_fact_is_a_hit_wherever_the_copys_path_is_built():
+    src = ("TIERS = EA_DIR / 'config' / 'autonomy-tiers.json'\n"
+           "def state():\n"
+           "    return json.loads((EA_DIR / 'state' / 'closure-policy.json').read_text())\n")
+    assert _facts(src) == ["autonomy.tiers", "closure.policy"]
+
+
+def test_the_owner_private_path_and_the_bare_name_are_not_hits():
+    src = ("import owner_trust\n"
+           "STORE_NAME = 'autonomy-tiers.json'\n"
+           "LOCK_FILE = 'plugins.lock.json'\n"
+           "def store():\n"
+           "    return owner_trust.private_dir() / 'autonomy-tiers.json'\n"
+           "def template():\n"
+           "    return Path(__file__).resolve().parents[1] / 'config' / 'autonomy-tiers.json'\n")
+    assert _reads(src) == []
+
+
+def test_an_exception_accepts_only_its_own_lines():
+    src = ("def a():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    return prof.get('email')\n"
+           "def b():\n"
+           "    prof = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    return prof.get('aliases')\n")
+    reads, _ = ofl.lint_sources({"preprocessor/x.py": HEAD + src})
+    exc = [{"file": "preprocessor/x.py", "fact": "owner.addresses", "reason": "r",
+            "lines": ["return prof.get('email')", "return prof.get('gone')"]}]
+    new, stale = ofl.compare(reads, exc)
+    assert [r.code for r in new] == ["return prof.get('aliases')"]
+    assert stale == [("preprocessor/x.py", "owner.addresses", "return prof.get('gone')")]
+    whole = [{"file": "preprocessor/x.py", "fact": "owner.addresses", "reason": "r", "lines": None}]
+    assert ofl.compare(reads, whole) == ([], [])
+    assert ofl.compare([], whole)[1] == [("preprocessor/x.py", "owner.addresses",
+                                          "(every read in the file)")]
+
+
+# ── the readers the fixes use ─────────────────────────────────────────
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    import owner_identity as oi
+    ea = tmp_path / "ea"
+    (ea / "config").mkdir(parents=True)
+    priv = tmp_path / "priv"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_DIR", str(ea))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setattr(oi, "_is_owner", lambda: False)
+    monkeypatch.setattr(oi, "_WARNED", set())
+    return ea
+
+
+def _profile(ea: Path, **kw) -> None:
+    (ea / "config" / "user-profile.json").write_text(json.dumps(kw))
+
+
+def test_own_address_and_gmail_accounts_take_the_owners_copy(tree, monkeypatch):
+    """Bypass: the main address and the Gmail accounts were read straight
+    from the profile in owner processes, so a value written there was the
+    owner's address for the bot and the scheduled runs."""
+    import institution
+    import owner_identity as oi
+    mine = "owner.mail@example.com"
+    _profile(tree, email=ME, gmail_accounts=[mine])
+    assert institution.own_address() == ME
+    assert institution.own_gmail_accounts() == [mine]
+    monkeypatch.setattr(oi, "_is_owner", lambda: True)
+    assert oi.adopt()["written"] is True
+    _profile(tree, email=PLANTED, gmail_accounts=[mine, PLANTED])
+    # the owner's process: the planted values do not count
+    assert institution.own_address() == ""
+    assert institution.own_gmail_accounts() == [mine]
+    assert institution.own_address({"email": PLANTED}) == ""
+    assert institution.own_address({"email": ME.upper()}) == ME
+    assert institution.own_domain() == ""
+    # any other process reads its own file as before
+    monkeypatch.setattr(oi, "_is_owner", lambda: False)
+    assert institution.own_address() == PLANTED
+    assert institution.own_gmail_accounts() == [mine, PLANTED]
+
+
+def test_the_lanes_that_read_the_address_go_through_the_reader(tree, monkeypatch):
+    import owner_identity as oi
+    import scheduling_engine
+    import remote_briefing
+    _profile(tree, email=ME)
+    monkeypatch.setattr(scheduling_engine, "EA_DIR", tree)
+    monkeypatch.setattr(remote_briefing, "EA_DIR", tree)
+    assert scheduling_engine._user_email() == ME
+    assert remote_briefing._own_addresses() == {ME}
+    monkeypatch.setattr(oi, "_is_owner", lambda: True)
+    assert oi.adopt()["written"] is True
+    _profile(tree, email=PLANTED)
+    assert scheduling_engine._user_email() == ""
+    assert remote_briefing._own_addresses() == set()

@@ -215,7 +215,8 @@ def _user_addrs() -> set:
         prof = json.loads((ea / "config" / "user-profile.json").read_text())
     except (OSError, ValueError):
         return set()
-    return {str(prof.get("email") or "").lower()} | {str(a).lower() for a in prof.get("aliases") or []}
+    import institution
+    return institution.owner_addresses(prof)
 
 
 def run(days: int, *, post: bool, json_path: str) -> dict:

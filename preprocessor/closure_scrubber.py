@@ -359,7 +359,11 @@ def _user_identity_tokens() -> set[str]:
                 out.add(t)
 
     _absorb(data.get("name") or "")
-    email = (data.get("email") or "").lower()
+    try:
+        import institution
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import institution
+    email = institution.own_address(data)
     if "@" in email:
         local, _, domain = email.partition("@")
         _absorb(local)
@@ -3024,8 +3028,11 @@ def _load_user_gmail_accounts() -> list[str]:
     cfg = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "config" / "user-profile.json"
     try:
         data = json.loads(cfg.read_text())
-        accts = data.get("gmail_accounts") or []
-        return [a for a in accts if isinstance(a, str)]
+        try:
+            import institution
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import institution
+        return institution.own_gmail_accounts(data)
     except Exception:
         return []
 
