@@ -163,8 +163,15 @@ def test_a_list_in_another_layout_or_one_that_changed_gives_none(caplog, monkeyp
     answers = [table(good, tail_gen=6), table(good)]
     monkeypatch.setattr(mp, "socket_table", lambda: answers.pop(0))
     assert len(mp.sockets()) == 1 and not answers
+    # a list that keeps changing is read for the time budget, then gives none
+    monkeypatch.setattr(mp, "READ_BUDGET_S", 0.05)
     monkeypatch.setattr(mp, "socket_table", lambda: table(good, tail_gen=6))
     assert mp.sockets() is None
+    # one that holds still after many changes is read
+    monkeypatch.setattr(mp, "READ_BUDGET_S", 30)
+    answers = [table(good, tail_gen=6)] * 9 + [table(good)]
+    monkeypatch.setattr(mp, "socket_table", lambda: answers.pop(0))
+    assert len(mp.sockets()) == 1 and not answers
     monkeypatch.setattr(mp, "socket_table", lambda: table(sock(so_len=96)))
     assert mp.sockets() is None and mp.sockets() is None
     lines = [r.getMessage() for r in caplog.records if "does not parse" in r.getMessage()]

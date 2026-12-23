@@ -1005,6 +1005,21 @@ def _updater_builds() -> set[str]:
     return {os.path.realpath(os.path.dirname(os.path.abspath(exe))), _updater_base()}
 
 
+def _same_build(base: str) -> bool:
+    """Whether the folder a venv names as `home` is this run's Python
+    build: one of `_updater_builds`, or a folder whose interpreter file
+    leads to the file this run's Python is (Homebrew on a Mac names its
+    `opt` or Cellar `bin`, whose files are links into the framework)."""
+    if not base:
+        return False
+    if os.path.realpath(base) in _updater_builds():
+        return True
+    exe = getattr(sys, "_base_executable", "") or sys.executable
+    mine = os.path.realpath(exe)
+    names = {os.path.basename(mine), os.path.basename(exe), "python3", "python"}
+    return any(os.path.realpath(os.path.join(base, n)) == mine for n in names)
+
+
 def resident_plan(paths: "Paths", commit: str) -> dict | None:
     """What the release at `commit` (verified) needs that the assistant
     account's own Python environment, `<its copy>/.venv`, lacks, and the
@@ -1050,7 +1065,7 @@ def resident_plan(paths: "Paths", commit: str) -> dict | None:
                       "it installs files for its own Python version only, so the pip command "
                       "below installs them")
         return out
-    if not venv.base or os.path.realpath(venv.base) not in _updater_builds():
+    if not _same_build(venv.base):
         out["why"] = ("the assistant's environment is not shown to be made from the updater's own "
                       f"Python build (its pyvenv.cfg {'names another interpreter' if venv.base else 'names none'}); "
                       "files built for one build can fail in another, so the pip command below installs them")

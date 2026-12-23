@@ -280,21 +280,34 @@ def socket_table() -> bytes | None:
     return None
 
 
+# How long sockets() keeps reading while the list changes under it, and
+# the pause between reads. Every socket opened or closed on the machine
+# changes the list's generation, so a busy machine (a test wall, a build)
+# can change it before three reads in a row finish.
+READ_BUDGET_S = 2.0
+READ_PAUSE_S = 0.005
+
+
 def sockets() -> list[Sock] | None:
-    """The kernel's TCP sockets, read again (up to three times) while the
-    list changes under the read; None when it cannot be read or parsed."""
-    for _ in range(3):
+    """The kernel's TCP sockets, read again while the list changes under
+    the read (at least three reads, then until READ_BUDGET_S has passed);
+    None when it cannot be read or parsed, or never held still."""
+    deadline = time.monotonic() + READ_BUDGET_S
+    tries = 0
+    while True:
+        tries += 1
         table = socket_table()
         if table is None:
             return None
         try:
             return parse_pcblist(table)
         except Changed:
-            continue
+            if tries >= 3 and time.monotonic() >= deadline:
+                return None
+            time.sleep(READ_PAUSE_S)
         except (ValueError, struct.error) as e:
             _layout(str(e))
             return None
-    return None
 
 
 def client_socket(peer: tuple, local: tuple, socks: list[Sock] | None = None) -> Sock | None:
