@@ -39,7 +39,7 @@ the same commands with the checkout's path.
 | [3. The web chat on its private socket](#3-the-web-chat-on-its-private-socket) | Linux web chat, when the doctor's `web chat: Tailscale sign-in` row warns | the `tailscale serve ... unix:...` line the row prints |
 | [4. The Graph gate's code](#4-the-graph-gates-code) | an install with the Graph gate, when the audit says its list differs | `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update` |
 | [5. A plugin's secrets](#5-a-plugins-secrets) | when the doctor shows `plugin <name>: rotate its secrets` | new values in the plugin's `.env.secrets` |
-| [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
+| [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` or `plugin <name>: ledger access refused` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
 
 Steps 1, 2 and 4 are root commands. Step 1 runs steps 2 and 4 itself
 when its audit finds them due, so on most days step 1 is the only
@@ -316,14 +316,30 @@ python3 /opt/ea-system/scripts/ea-plugin.py adopt <name>                        
 python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities    # after you read them
 ```
 
-The doctor's row prints the `adopt` line with the plugin's folder.
+The doctor's row prints the first line with the plugin's folder. Read
+what it shows before you run the second: the plugin's files are in the
+assistant's space, and the refusal notice exists whether or not you put
+the plugin there.
 
 **When.** The doctor shows `plugin <name>: not adopted`. That is an
 old-style (v1) plugin with no entry in your plugin lock: nothing checks
-its files, and its own `plugin.json` decides what it does. Adopt it
+its files, so it is switched off. It gets no chat trigger, no tool
+grant and no scheduled run until you adopt it. The same refusal, with
+the first command, is in the plugin's run log, on the status light of
+the web chat, and once on the health channel. Adopt it
 again after you add a `"secrets": [...]` list to its `plugin.json`, so
 that its runs load only the secret names you accepted
 ([plugins.md](plugins.md), "secrets").
+
+The doctor shows `plugin <name>: ledger access refused` when a run of
+the plugin asked the ledger for more than the manifest you accepted
+grants. The call was refused, so the run stopped or missed rows. If you
+want the plugin to have that access, add it to the plugin's
+`plugin.json` (`"context": {"ledger_read": "own", "ledger_write":
+"own"}`; `"ledger_read": "all"` lets it read your rows too) and adopt
+it again. For a plugin installed from git, update it with `ea-plugin.py
+update <name>` once its release declares the access. The row goes after
+the plugin's next run that makes no refused call.
 
 **What it does.** It records the plugin in your lock with the hash of
 each file and the manifest you read. From then on your lock decides

@@ -113,13 +113,58 @@ def _clean_domain(value: str) -> str:
     return str(value or "").strip().lower().lstrip("@")
 
 
+def own_address(prof: dict | None = None) -> str:
+    """The user's main address (the profile's `email`), lowercased; '' when
+    there is none, and in an owner process also when the owner's copy does
+    not hold it. `prof` is a profile the caller already read. The one
+    answer to "which address is the user's own" for a caller that wants
+    one address: the party a reply never counts as the other side, the
+    account a scheduled step acts for."""
+    data = profile() if prof is None else prof if isinstance(prof, dict) else {}
+    email = str(data.get("email") or "").strip().lower()
+    if "@" not in email or not _identity().allowed("addresses", [email]):
+        return ""
+    return email
+
+
+def own_gmail_accounts(prof: dict | None = None) -> list[str]:
+    """The Gmail accounts the profile names (`gmail_accounts`), in order;
+    in an owner process only those the owner's copy holds too."""
+    data = profile() if prof is None else prof if isinstance(prof, dict) else {}
+    raw = data.get("gmail_accounts")
+    listed = [a.strip() for a in raw if isinstance(a, str) and a.strip()] if isinstance(raw, list) else []
+    kept = set(_identity().allowed("addresses", [a.lower() for a in listed]))
+    return [a for a in listed if a.lower() in kept]
+
+
+def own_draft_gmail(prof: dict | None = None) -> str:
+    """The Gmail account the chat bot's draft and Send steps use when a
+    card names none: the main address when it is a Gmail address, else the
+    first Gmail address among the profile's `calendar_accounts`, else the
+    first of `gmail_accounts`. In an owner process only an address the
+    owner's copy holds too; '' when there is none."""
+    data = profile() if prof is None else prof if isinstance(prof, dict) else {}
+    main = own_address(data)
+    if "@gmail.com" in main:
+        return main
+    raw = data.get("calendar_accounts")
+    listed = []
+    for cal in raw if isinstance(raw, list) else []:
+        addr = cal.get("email") if isinstance(cal, dict) else cal
+        if isinstance(addr, str) and "@gmail.com" in addr:
+            listed.append(addr.strip())
+    kept = set(_identity().allowed("addresses", [a.lower() for a in listed]))
+    for addr in listed:
+        if addr.lower() in kept:
+            return addr
+    return next(iter(own_gmail_accounts(data)), "")
+
+
 def own_domain() -> str:
     """The domain of the user's own address, '' when there is none (in an
     owner process, also when the owner's copy does not hold the address)."""
-    email = str(profile().get("email") or "").strip().lower()
-    if "@" not in email or not _identity().allowed("addresses", [email]):
-        return ""
-    return _clean_domain(email.rsplit("@", 1)[-1])
+    email = own_address()
+    return _clean_domain(email.rsplit("@", 1)[-1]) if email else ""
 
 
 def _resident_own_domain() -> str:

@@ -262,7 +262,11 @@ def user_profile(reader=None) -> dict:
     if not isinstance(d, dict):
         raise ProfileError(f"could not read {path}")
     name = str(d.get("name") or d.get("full_name") or "").strip()
-    email = str(d.get("email") or "").strip()
+    try:
+        import institution
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import institution
+    email = institution.own_address(d)
     if not name or not email:
         raise ProfileError(f"{path} has no name or email")
     return {"name": name, "first": name.split()[0], "email": email,

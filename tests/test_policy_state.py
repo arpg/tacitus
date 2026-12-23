@@ -10,7 +10,9 @@ Pinned here:
      a demotion from its copy and never a promotion, and writes nothing.
   2. The policy switches (policy_switches.py): an owner process takes a
      switch as on only when the owner's copy allows it too; that copy is
-     adopted once from the resident's files; the resident's files can turn
+     adopted once from the resident's files, by `adopt` and never by a
+     read (the mail mediator's tools read it where they cannot write it);
+     the resident's files can turn
      a switch off, never on; a copy that fails the checks turns every
      switch off; a resident process reads its own files; the owner's `set`
      and setup's answers write the owner's copy.
@@ -20,7 +22,9 @@ Every path is in a scratch tree, every clock is pinned.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -312,12 +316,16 @@ def _applied() -> dict:
             "admissions_filter": ea_config.admissions_filter_enabled()}
 
 
-def test_the_first_owner_read_copies_every_switch_and_the_resident_can_only_turn_one_off(
+def test_adopt_copies_every_switch_and_the_resident_can_only_turn_one_off(
         tree, monkeypatch):
     _config(tree, guestless_events={"enabled": False}, admissions_filter={"enabled": True})
     _as_owner(monkeypatch, ps)
     first = {"drafting": True, "guestless_events": False, "closure_hill_climb": True,
              "admissions_filter": True}
+    # A read gives what adopt would write, and writes nothing.
+    assert _applied() == first and not ps.path().exists()
+    assert ps.adopt() == {"written": True, "why": "copied from the assistant's copy: " + ", ".join(ps.SWITCHES)}
+    assert ps.adopt() == {"written": False, "why": "the copy names every switch"}
     assert _applied() == first
     doc = json.loads(ps.path().read_text())
     assert doc["switches"] == first and set(doc["adopted"]) == set(ps.SWITCHES)
@@ -331,6 +339,120 @@ def test_the_first_owner_read_copies_every_switch_and_the_resident_can_only_turn
             closure={"hill_climb": False}, admissions_filter={"enabled": False})
     assert not any(_applied().values())
     assert json.loads(ps.path().read_text())["switches"] == first
+
+
+def _no_write(monkeypatch) -> list:
+    """policy.json as the mail mediator's tools have it: every write is
+    refused. The list takes each try."""
+    tried = []
+
+    def refuse(path, fn, **kw):
+        tried.append(str(path))
+        raise OSError(30, "Read-only file system", str(path))
+    monkeypatch.setattr(ps._owner_trust, "update_owner_file", refuse)
+    return tried
+
+
+def test_a_read_never_writes_where_the_file_is_read_only(tree, monkeypatch, capsys):
+    """In a child of the mail mediator policy.json cannot be written. A
+    read there tries no write, takes each switch the copy names from the
+    copy and each one it lacks from the resident's copy, and warns of
+    nothing."""
+    _config(tree, guestless_events={"enabled": True}, admissions_filter={"enabled": True},
+            closure={"hill_climb": False})
+    _as_owner(monkeypatch, ps)
+    tried = _no_write(monkeypatch)
+    # No copy at all: the resident's values, the ones adopt would write.
+    assert _applied() == {"drafting": True, "guestless_events": True, "closure_hill_climb": False,
+                          "admissions_filter": True}
+    assert ps.unadopted() == list(ps.SWITCHES)
+    # A copy from before two of the switches existed.
+    text = json.dumps({"version": 1, "switches": {"drafting": True, "guestless_events": False}})
+    ps.path().write_text(text)
+    ps.path().chmod(0o600)
+    assert ps.unadopted() == ["closure_hill_climb", "admissions_filter"]
+    # Beside a copy of the owner's, the resident's file decides nothing:
+    # a switch the copy does not name is off, though the resident's file
+    # says on, until adopt names it.
+    assert ps.owner_copy() == {"drafting": True, "guestless_events": False,
+                               "closure_hill_climb": False, "admissions_filter": False}
+    assert _applied() == {"drafting": True, "guestless_events": False, "closure_hill_climb": False,
+                          "admissions_filter": False}
+    assert ps.allows("admissions_filter") is False and ps.allows("guestless_events") is False
+    _config(tree, guestless_events={"enabled": True}, admissions_filter={"enabled": True},
+            closure={"hill_climb": True})
+    assert ps.allows("closure_hill_climb") is False and ps.allows("admissions_filter") is False
+    assert ps.owner_paused() is False
+    rep = ps.report()
+    assert rep["unadopted"] == ["closure_hill_climb", "admissions_filter"] and not rep["refused"]
+    assert "Not in your copy yet: closure_hill_climb, admissions_filter. They count as off" in ps.render(rep)
+    assert rep["switches"]["admissions_filter"]["applied"] is False
+    assert ps.main(["show"]) == 0
+    assert tried == [] and ps.path().read_text() == text
+    assert sorted(x.name for x in tree["priv"].iterdir()) == ["policy.json"]
+    assert "reads as off" not in capsys.readouterr().err
+    # adopt, where the file cannot be written, says so and raises nothing.
+    out = ps.adopt()
+    assert out["written"] is False and "Read-only file system" in out["why"] and len(tried) == 1
+    assert ps.main(["adopt", "--quiet"]) == 0 and capsys.readouterr().out == ""
+
+
+def test_adopt_fills_only_the_switches_the_copy_lacks(tree, monkeypatch, capsys):
+    _config(tree, guestless_events={"enabled": True}, admissions_filter={"enabled": True})
+    assert ps.adopt() == {"written": False, "why": "not the owner's process"}
+    assert not ps.path().exists()
+    _as_owner(monkeypatch, ps)
+    ps.path().write_text(json.dumps({"version": 1, "switches": {"drafting": False, "guestless_events": False},
+                                     "paused": True}))
+    ps.path().chmod(0o600)
+    assert ps.main(["adopt"]) == 0
+    assert "your copy was written (copied from the assistant's copy: closure_hill_climb, admissions_filter)" \
+        in capsys.readouterr().out
+    doc = json.loads(ps.path().read_text())
+    assert doc["switches"] == {"drafting": False, "guestless_events": False, "closure_hill_climb": True,
+                               "admissions_filter": True}
+    assert set(doc["adopted"]) == {"closure_hill_climb", "admissions_filter"} and doc["paused"] is True
+    assert ps.unadopted() == [] and "Not in your copy yet" not in ps.render(ps.report())
+    # From here the resident's file opens nothing more.
+    _config(tree, drafting=True, guestless_events={"enabled": True}, admissions_filter={"enabled": True})
+    assert _applied() == doc["switches"]
+    # A copy that cannot be used is not written over.
+    ps.path().write_text("[1, 2]")
+    out = ps.adopt()
+    assert out["written"] is False and ps.path().read_text() == "[1, 2]"
+
+
+def test_every_scheduled_run_adopts_as_it_starts_and_a_paused_one_too():
+    """The run adopts before each way it ends early: the resident's pause
+    (ea_enabled in a file the assistant writes), the owner's pause and a
+    lane's hour gate. So no value the assistant writes keeps a switch out
+    of the owner's copy."""
+    src = (ROOT / "run-agent.sh").read_text()
+    call = 'policy_switches.py" adopt --quiet'
+    assert src.count(call) == 1
+    at = src.index(call)
+    assert at < src.index("# Step 1: Run preprocessor")
+    early = [m.start() for m in re.finditer(r"^\s*exit 0\b", src, re.M)]
+    assert early and at < early[0], "a run that ends early must have adopted first"
+    for gate in ("EA paused (ea_enabled=false", "OWNER_PAUSED=", 'AGENT="${1:?Usage'):
+        assert at < src.index(gate), gate
+
+
+def test_a_paused_run_still_adopts(tree, monkeypatch, tmp_path):
+    """The head of run-agent.sh up to its pause checks, run for real with
+    the resident's pause set: it ends as paused, and the adopt call ran
+    first. A made-up python3 stands in and records each call."""
+    src = (ROOT / "run-agent.sh").read_text()
+    head = src[src.index("# The owner's own copy of the policy switches"):src.index("# The owner's own pause")]
+    calls, fake = tmp_path / "calls", tmp_path / "python3"
+    fake.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\ncase "$1" in -c) echo False ;; esac\n')
+    fake.chmod(0o755)
+    script = (f'set -euo pipefail\nEA_DIR="{tree["ea"]}"\nSCRIPT_DIR="{ROOT}"\nPYTHON3="{fake}"\n'
+              f'LOG_DIR="{tmp_path}"\n{head}\necho went-on\n')
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "EA paused (ea_enabled=false" in r.stdout and "went-on" not in r.stdout, r
+    ran = calls.read_text().splitlines()
+    assert ran[0] == f"{ROOT}/preprocessor/policy_switches.py adopt --quiet", ran
 
 
 def test_a_resident_process_reads_its_own_files_and_a_named_file_is_read_as_written(

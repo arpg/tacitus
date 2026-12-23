@@ -3366,3 +3366,47 @@ def test_thread_replies_newest_keeps_the_parent_and_the_last_messages(tmp_path):
         assert [m.text for m in short] == [m.text for m in f.thread_replies("main", ref.thread_key, 1000)]
     finally:
         f.stop()
+
+
+def test_every_gated_card_kind_reaches_the_page_locked_and_no_other_does(tmp_path):
+    """The lock in the app comes from the card itself: the store hands each
+    card out with `locked` when its kind is in action_requests.GATED, the one
+    list, and without it otherwise, whatever the stored card says."""
+    from botcore.chat import action_requests as ar
+    store = wf.WebStore(tmp_path / "w.sqlite")
+    store.upsert_channel("dm", "dm", "dm")
+    kinds = sorted(set(ar.GATED) | set(ar.ACTIONS) | set(ar.HOME_KINDS) | {"", "made_up"})
+    assert set(ar.GATED) < set(kinds)
+    for kind in kinds:
+        # a stored card cannot say it for itself, either way
+        stored = {"kind": kind, "title": "A card", "locked": kind not in ar.GATED}
+        m = store.add_message("dm", mid=None, thread_key=None, author="bot", kind="card", text="", card=stored)
+        for got in (m, store.message("dm", m["id"])):
+            assert got["card"].get("locked", False) is (kind in ar.GATED), kind
+            assert ("locked" in got["card"]) is (kind in ar.GATED), kind
+    store.close()
+
+
+def test_a_send_card_is_locked_in_action_requests_and_in_its_thread(tmp_path):
+    f = make(tmp_path)
+    f.start()
+    try:
+        ref = f.post_card("dm", card())
+        waiting = json.loads(owner(f, "GET", "/api/requests")[2])["waiting"]
+        assert [j["card"]["locked"] for j in waiting if j["id"] == ref.id] == [True]
+        rows = json.loads(owner(f, "GET", f"/api/channels/dm/threads/{ref.thread_key}")[2])
+        assert [j["card"]["locked"] for j in rows if j["id"] == ref.id] == [True]
+    finally:
+        f.stop()
+
+
+def test_home_and_the_item_registry_read_the_one_gated_list():
+    """No second copy: Home's and the registry's gated kinds are the list in
+    botcore's action_requests, and neither file spells the kinds out."""
+    from botcore.chat import action_requests as ar
+    import home_items
+    import item_registry
+    assert home_items.GATED_CARDS == ar.GATED == item_registry.GATED == item_registry._gated()
+    for name in ("home_items.py", "item_registry.py"):
+        src = (ROOT / "preprocessor" / name).read_text(encoding="utf-8")
+        assert '"plugin", "publish"' not in src and "frozenset({\"send\", \"bulk\", \"schedule\", \"event\"" not in src, name

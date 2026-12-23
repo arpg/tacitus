@@ -422,8 +422,7 @@ def account(kind: str, *, owner: bool | None = None, config_path=None) -> str:
         ea_config = _mod("ea_config")
         cfg = Path(config_path or ea_config.CONFIG_FILE)
         prof = json.loads((cfg.parent / "user-profile.json").read_text())
-        email = prof.get("email") if isinstance(prof, dict) else ""
-        return email.strip().lower() if isinstance(email, str) else ""
+        return _mod("institution").own_address(prof)
     except Exception:
         return ""
 

@@ -3147,7 +3147,8 @@ def cmd_propose_meeting(args):
 def _user_email() -> str:
     try:
         prof = json.loads((EA_DIR / "config" / "user-profile.json").read_text())
-        return str(prof.get("email", "")).strip().lower()
+        import institution
+        return institution.own_address(prof)
     except Exception:
         return ""
 

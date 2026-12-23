@@ -301,8 +301,10 @@ jobs:
     # on Linux a transient systemd unit with the mediator's own lines, with
     # and without its AppArmor profile, an owner file rewritten from outside,
     # each way past the unit's mounts tried, the calls of the mediator's own
-    # work made, and mail_mediator.py itself run in it; on macOS the
-    # sandbox-exec profile. Three Ubuntu releases, because the sandbox has a
+    # work made, and mail_mediator.py itself run in it (where a process left
+    # behind in its process list is cleared); on macOS the sandbox-exec
+    # profile, with mail_mediator.py itself and a PDF read under it. Three
+    # Ubuntu releases, because the sandbox has a
     # form for each: AppArmor 3 (22.04), AppArmor 4 with a systemd before
     # PrivatePIDs= (24.04), and both new (the latest). It needs root and host tools, which
     # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
@@ -316,6 +318,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest]
+        # What the root step must find of the profile's rule on sockets
+        # with an abstract address under each runner's kernel: "abstract"
+        # where the kernel holds it. The tests hold the step to this, so a
+        # step that stops writing the rule fails here.
+        include:
+          - os: ubuntu-latest
+            abstract: abstract
+          - os: ubuntu-24.04
+            abstract: abstract
+          - os: ubuntu-22.04
+            abstract: abstract
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -336,6 +349,8 @@ jobs:
           sudo --version | head -1
 
       - name: The mediator's sandbox, run for real
+        env:
+          MEDIATOR_ABSTRACT_EXPECTED: ${{ matrix.abstract }}
         run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
 
   wall-shifted:

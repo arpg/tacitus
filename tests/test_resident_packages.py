@@ -909,7 +909,38 @@ def test_an_interpreter_reached_through_a_link_from_another_folder_is_the_same_b
     """Homebrew, Nix and alternatives-style installs reach the interpreter
     file through a link into another folder: a venv made from the link
     names the link's folder as `home`, which is not the folder of the file
-    the link leads to."""
+    the link leads to. The config is written by hand, since a framework
+    build (macOS) resolves the link itself and names the real folder."""
+    real_exe = os.path.realpath(getattr(sys, "_base_executable", "") or sys.executable)
+    linkbin = tmp_path / "linkbin"
+    linkbin.mkdir()
+    link = linkbin / "python3"
+    link.symlink_to(real_exe)
+    venv_dir = fake_venv(tmp_path, home=str(linkbin))
+    venv = rpk.read_venv(venv_dir)
+    assert venv is not None and os.path.realpath(venv.base) == os.path.realpath(linkbin)
+    assert os.path.realpath(linkbin) != os.path.dirname(real_exe)
+    monkeypatch.setattr(sys, "_base_executable", str(link), raising=False)
+    assert os.path.realpath(venv.base) in update._updater_builds()
+    # the same check, the other way round: run through the link's target
+    monkeypatch.setattr(sys, "_base_executable", real_exe, raising=False)
+    assert os.path.realpath(venv.base) not in update._updater_builds()
+    assert os.path.dirname(real_exe) in update._updater_builds()
+    # a folder of another interpreter file is another build, a folder of a
+    # link to this one is the same build
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "python3").write_text("")
+    assert not update._same_build(str(other)) and not update._same_build("")
+    (other / "python3").unlink()
+    (other / "python3").symlink_to(real_exe)
+    assert update._same_build(str(other))
+
+
+def test_a_real_environment_made_through_a_link_is_the_same_build(tmp_path, monkeypatch):
+    """Whichever folder the interpreter puts in `home` (the link's on
+    Linux, the real file's on a macOS framework build), the run that made
+    it reads it as its own build."""
     real_exe = os.path.realpath(getattr(sys, "_base_executable", "") or sys.executable)
     linkbin = tmp_path / "linkbin"
     linkbin.mkdir()
@@ -920,17 +951,8 @@ def test_an_interpreter_reached_through_a_link_from_another_folder_is_the_same_b
     assert made.returncode == 0, made.stderr
     venv = rpk.read_venv(tmp_path / "venv")
     assert venv is not None
-    if os.path.realpath(venv.base) != os.path.realpath(linkbin):
-        # A framework build resolves the link itself, so its venv names the
-        # target's folder: this host cannot make the case.
-        pytest.skip("this interpreter names the folder of its own file, not the link's")
-    assert os.path.realpath(linkbin) != os.path.dirname(real_exe)
     monkeypatch.setattr(sys, "_base_executable", str(link), raising=False)
-    assert os.path.realpath(venv.base) in update._updater_builds()
-    # the same check, the other way round: run through the link's target
-    monkeypatch.setattr(sys, "_base_executable", real_exe, raising=False)
-    assert os.path.realpath(venv.base) not in update._updater_builds()
-    assert os.path.dirname(real_exe) in update._updater_builds()
+    assert update._same_build(venv.base)
 
 
 @needs_pip

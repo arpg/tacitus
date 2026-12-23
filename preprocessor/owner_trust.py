@@ -19,6 +19,7 @@ The checks:
       link (macOS has no fs.protected_hardlinks, so there the resident can
       give any file it can reach a second name).
   read_owner_file / write_owner_file / set_owner_file_mode / update_owner_file
+  / append_owner_file
       the same checks on open descriptors (the directory opened with
       O_NOFOLLOW, the file opened relative to it with O_NOFOLLOW), so the
       object checked is the object read or replaced, and a rename in the
@@ -469,6 +470,39 @@ def write_owner_file(path, data, *, mode: int = 0o600, allow_private_group: bool
             except OSError:
                 pass
             raise
+
+
+def append_owner_file(path, data, *, mode: int = 0o600, create_only: bool = False) -> bool:
+    """Append `data` to `path` in one write, after the owner checks on its
+    directory and on the file, both on the open descriptors. The file is
+    made (mode `mode`) when it is missing. With `create_only` nothing is
+    written to a file that is already there, and the answer is False: the
+    first line of a record, written once whoever asks first. One write of
+    a line under the pipe buffer size lands whole beside another
+    process's."""
+    p = Path(path)
+    raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | _O_CLOEXEC
+    with open_owner_dir(p.parent) as dfd:
+        if create_only:
+            try:
+                fd = os.open(p.name, flags | os.O_EXCL, mode, dir_fd=dfd)
+            except FileExistsError:
+                return False
+        else:
+            try:
+                fd = os.open(p.name, flags, mode, dir_fd=dfd)
+            except OSError as e:
+                if e.errno in (errno.ELOOP, errno.EMLINK):
+                    raise OwnerTrustError(
+                        f"{p} is a symlink; an owner process does not follow it") from None
+                raise
+        try:
+            _check_stat(os.fstat(fd), p, "file", False)
+            os.write(fd, raw)
+        finally:
+            os.close(fd)
+    return True
 
 
 def update_owner_file(path, fn, *, mode: int = 0o600) -> bool:

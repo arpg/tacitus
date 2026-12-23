@@ -113,7 +113,10 @@ def test_a_locked_plugin_that_fails_the_check_gets_no_run_grants(ctx):
     assert R.run_tool_grants("example-notes", str(ctx.dest), lock=ctx.lock_path) == []
 
 
-def test_a_v1_plugin_grants_skip_its_state_dir(tmp_path):
+def test_a_v1_plugin_grants_skip_its_state_dir(tmp_path, monkeypatch):
+    # A process that cannot read the owner's lock: where it can, a v1 plugin
+    # the lock does not hold gets no grant at all (test_plugin_run_policy.py).
+    monkeypatch.setattr(R, "_is_owner", lambda: False)
     pdir = tmp_path / "plugins" / "old"
     (pdir / "lib").mkdir(parents=True)
     (pdir / "plugin.json").write_text(json.dumps(
@@ -125,7 +128,8 @@ def test_a_v1_plugin_grants_skip_its_state_dir(tmp_path):
     R._CACHE["sig"] = None
     chat = R.plugin_tool_grants(tmp_path / "plugins")
     assert chat == [f"Bash(python3 {pdir}/collect.py *)"]
-    run = R.run_tool_grants("old", str(pdir), lock={"plugins": {}})
+    assert R.run_tool_grants("old", str(pdir), lock={"plugins": {}}) == []
+    run = R.run_tool_grants("old", str(pdir))
     assert f"Bash(python3 {pdir}/collect.py *)" in run
     assert f"Bash(python3 {pdir}/lib/helper.py *)" in run
     for g in chat + run:

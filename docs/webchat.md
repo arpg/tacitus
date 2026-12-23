@@ -419,7 +419,10 @@ text is then "" (The owner's own actions).
 
 `card` is the `ConfirmationCard` as JSON (`dataclasses.asdict`; see
 `botcore/botcore/chat/cards.py`: title, fields, body, quoted, actions,
-selects and the rest as they are). `file` is `{"id","name","url","mimetype","size"}`.
+selects and the rest as they are), with `locked: true` when the press of
+its kind passes the confirmation gate (`action_requests.GATED`, the one
+list of those kinds; the app draws the lock from this mark and keeps no
+list). `file` is `{"id","name","url","mimetype","size"}`.
 `reactions` is a list of `Status` values (`types.py`), the strings as
 Slack names (`eyes`, `hourglass_flowing_sand`, `white_check_mark`, `x`,
 `warning`, `double_vertical_bar`, `question`).

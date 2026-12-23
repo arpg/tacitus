@@ -362,7 +362,7 @@ def refusal(body: str, recipients, *, owner_allows: str = "", now: "datetime | N
     if str(owner_allows or "").strip():
         return None
     import institution
-    own = str(institution.profile().get("email") or "").strip().lower()
+    own = institution.own_address()
     people = [a for a in (str(x or "").strip().strip("<>").lower() for x in recipients or ())
               if a and a != own]
     if not people:

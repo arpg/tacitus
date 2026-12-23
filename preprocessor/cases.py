@@ -74,6 +74,7 @@ import os
 import re
 import sqlite3
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -286,6 +287,14 @@ def _closure():
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
         from preprocessor import closure
     return closure
+
+
+def _links():
+    try:
+        import case_links
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import case_links
+    return case_links
 
 
 def _now() -> str:
@@ -988,7 +997,9 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     room's project (_room_place). A row linked as the case's (`role`
     "case") becomes the case's row only when the case has none, or its row
     is gone: a later request never takes it over (second_request decides
-    what such a row is)."""
+    what such a row is). In an owner process (intake, the owner's own
+    step) the link also goes into the owner's record (case_links.py),
+    which says later that no model lane made it."""
     r = _row(conn, ledger_id)
     if r is None or not _ledger().is_core_row(r):
         return False
@@ -1017,7 +1028,92 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
                      (ledger_id, _now(), case_id))
     _room_place(conn, case_id, ledger_id, actor=actor)
     _tree(conn, case_id)
+    if _record_links and _is_owner() and not _closure().resident_actor(actor):
+        _links().note(ledger_id, case_id, by=actor or "code:cases", part=part_id, role=role)
     return True
+
+
+# Whether link_row writes the owner's record. An owner step that links
+# rows by the database as it stands (a migration of rows that exist)
+# turns it off (links_unrecorded): such a link repeats what the database
+# says, which a model lane may have written, so it proves nothing.
+_record_links = True
+
+
+@contextmanager
+def links_unrecorded():
+    """Inside it, link_row writes nothing to the owner's record."""
+    global _record_links
+    was, _record_links = _record_links, False
+    try:
+        yield
+    finally:
+        _record_links = was
+
+
+def is_done_signal(signal: str, entry: dict) -> bool:
+    """Whether `signal` is one of the row's own case kind: its delivery,
+    its decline or its case-done signal."""
+    link = case_link(entry)
+    k = kind(link["kind"]) if link else None
+    return bool(k) and signal in k.signal_names
+
+
+def is_decline_signal(signal: str, entry: dict) -> bool:
+    """Whether `signal` is the decline of the row's own case kind."""
+    link = case_link(entry)
+    k = kind(link["kind"]) if link else None
+    return bool(k) and signal == k.signal_names[1]
+
+
+DONE_PENDING = ("Recorded. The item closes when this run ends: a delivery once the user's own "
+                "record says the item is this work's, a decline once his words are found in his "
+                "own messages. Otherwise it stays open for his OK on a card. Do not report it as "
+                "closed.")
+
+
+def _settle_done(conn, case_id: str, ledger_id: str, signal: str, note: str, evidence: dict, *,
+                 actor: str = "", quote: str = "", declined: bool = False) -> dict:
+    """Close a case's row by the kind's own signal (a part delivered or
+    declined, the case done). Intake and the owner's own steps close it at
+    once. A case verb a model lane ran (a resident's `cli:<lane>`) is a
+    claim the owner's process settles when the run ends
+    (closure.claim_done): the lane can put any row into a case and mark it
+    delivered, so the row closes only on the owner's record of the link,
+    and a decline only on his words. In a lane no owner step follows, a
+    proposal."""
+    c = _closure()
+    if not c.resident_actor(actor):
+        return c.settle(conn, ledger_id, signal=signal, actor=actor or "cases", note=note,
+                        evidence=evidence, sweep=False)
+    led = _ledger()
+    return c.claim_done(conn, ledger_id, signal=signal, case_id=case_id, run=led._rule_run(),
+                        lane=led._lane(), actor=actor, note=note, evidence=evidence, quote=quote,
+                        declined=declined)
+
+
+def _done_result(out: dict, res: dict) -> None:
+    """Fold one _settle_done answer into a verb's result: the ids closed,
+    or the ids that wait (`pending`) with the line that says so."""
+    if res.get("action") == "closed":
+        out["closed"] += res.get("ids") or []
+    elif res.get("action") in ("claimed", "proposed"):
+        out.setdefault("pending", [])
+        out["pending"] += [i for i in res.get("ids") or [] if i not in out["pending"]]
+        out["note"] = DONE_PENDING
+
+
+def _fold(conn, case_id: str, ledger_id: str, into_id: str, note: str, *, actor: str = "") -> dict:
+    """Fold one row of a case into another as its repeat. Intake and the
+    owner's own steps fold at once. A case verb a model lane ran (a
+    resident's `cli:<lane>`) put the row beside the other itself, so its
+    fold is a proposal the owner confirms (a confirm folds it)."""
+    c = _closure()
+    if c.resident_actor(actor):
+        return c.propose(conn, ledger_id, signal=REPEAT_SIGNAL, actor=actor, note=c.FOLD_WHY,
+                         evidence={"of": into_id, "case": case_id, "fold": c.CASE_FOLD})
+    return c.settle(conn, ledger_id, signal="duplicate_of", actor=actor or "cases", note=note,
+                    evidence={"duplicate_of": into_id})
 
 
 # ── a later request on a case that has its row ─────────────────────────
@@ -1371,16 +1467,14 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
                     _ledger().patch(ledger_id, {"deadline": old_row["deadline"]},
                                     actor=actor or "code:cases", verb="case-part", touch=False,
                                     conn=conn)
-                _closure().settle(conn, lid, signal="duplicate_of", actor=actor or "cases",
-                                  note=f"the same {noun} {k.part_noun} as {ledger_id}",
-                                  evidence={"duplicate_of": ledger_id})
+                _fold(conn, case_id, lid, ledger_id,
+                      f"the same {noun} {k.part_noun} as {ledger_id}", actor=actor)
             else:
                 # A second row for the same part (a reminder's own row): it
                 # folds into the part's row.
                 link_row(conn, ledger_id, case_id, existing, actor=actor)
-                _closure().settle(conn, ledger_id, signal="duplicate_of", actor=actor or "cases",
-                                  note=f"the same {noun} {k.part_noun} as {lid}",
-                                  evidence={"duplicate_of": lid})
+                _fold(conn, case_id, ledger_id, lid,
+                      f"the same {noun} {k.part_noun} as {lid}", actor=actor)
         sets["updated_at"] = now
         conn.execute(f"UPDATE case_parts SET {', '.join(x + ' = ?' for x in sets)} WHERE id = ?",
                      (*sets.values(), existing))
@@ -1576,12 +1670,14 @@ def add_material(conn, case_id: str, kind: str, ref: str, *, actor: str = "") ->
 
 # ── states ─────────────────────────────────────────────────────────────
 
-def set_state(conn, part_id: str, state: str, evidence: str = "", actor: str = "") -> dict:
+def set_state(conn, part_id: str, state: str, evidence: str = "", actor: str = "", *,
+              quote: str = "") -> dict:
     """Move a part to `state`. The kind's delivered state closes its ledger
-    row (closure.settle, the kind's delivered signal) and, when nothing is
-    left open, the case and its own row. `declined` closes the row on the
-    owner's decision. Returns {"part", "state", "closed": [ids],
-    "case_closed": bool}."""
+    row (the kind's delivered signal) and, when nothing is left open, the
+    case and its own row. `declined` closes the row on the owner's
+    decision (`quote`: his words for it). A model lane's mark closes
+    nothing by itself (_settle_done): its rows are `pending`. Returns
+    {"part", "state", "closed": [ids], "case_closed": bool}."""
     ensure_schema(conn)
     _writable(conn)
     d = conn.execute("SELECT * FROM case_parts WHERE id = ?", (part_id,)).fetchone()
@@ -1613,14 +1709,14 @@ def set_state(conn, part_id: str, state: str, evidence: str = "", actor: str = "
         delivered_sig, declined_sig, _done = k.signal_names
         sig = delivered_sig if state == k.delivered else declined_sig
         what = k.delivered if state == k.delivered else "declined"
-        res = _closure().settle(conn, d["ledger_id"], signal=sig, actor=actor or "cases",
-                                note=f"{k.noun} {what}: {d['name'] or k.part_noun}"
-                                     + (f" ({evidence})" if evidence else ""),
-                                evidence={k.name if k.name == "letter" else "part": part_id,
-                                          "evidence": evidence}, sweep=False)
-        if res.get("action") == "closed":
-            out["closed"] += res.get("ids") or []
-    done = _maybe_close_case(conn, d["case_id"], actor=actor)
+        res = _settle_done(conn, d["case_id"], d["ledger_id"], sig,
+                           f"{k.noun} {what}: {d['name'] or k.part_noun}"
+                           + (f" ({evidence})" if evidence else ""),
+                           {k.name if k.name == "letter" else "part": part_id,
+                            "evidence": evidence},
+                           actor=actor, quote=quote, declined=state != k.delivered)
+        _done_result(out, res)
+    done = _maybe_close_case(conn, d["case_id"], actor=actor, quote=quote, out=out)
     out["case_closed"] = done is not None
     out["closed"] += done or []
     _tree(conn, d["case_id"])
@@ -1635,9 +1731,11 @@ def record_delivered(conn, part_id: str, evidence: str, *, actor: str = "") -> d
     return set_state(conn, part_id, _kind_for_case(conn, d["case"]).delivered, evidence, actor)
 
 
-def _maybe_close_case(conn, case_id: str, *, actor: str = "") -> list[str] | None:
+def _maybe_close_case(conn, case_id: str, *, actor: str = "", quote: str = "",
+                      out: dict | None = None) -> list[str] | None:
     """A case with every part finished closes itself, with its own row.
-    Returns the ledger ids closed, or None when the case stays open."""
+    Returns the ledger ids closed, or None when the case stays open. A row
+    that waits for the owner's step (_settle_done) goes into `out`."""
     c = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
     if c is None or c["status"] != "open":
         return None
@@ -1654,12 +1752,18 @@ def _maybe_close_case(conn, case_id: str, *, actor: str = "") -> list[str] | Non
     if c["case_ledger_id"]:
         _d, declined_sig, done_sig = k.signal_names
         sig = declined_sig if status == "declined" else done_sig
-        res = _closure().settle(conn, c["case_ledger_id"], signal=sig, actor=actor or "cases",
-                                note=(f"{k.noun} declined" if status == "declined"
-                                      else f"Every {k.noun.lower()} of this case is {k.delivered}"),
-                                evidence={"case": case_id}, sweep=False)
-        if res.get("action") == "closed":
-            closed += res.get("ids") or []
+        res = _settle_done(conn, case_id, c["case_ledger_id"], sig,
+                           (f"{k.noun} declined" if status == "declined"
+                            else f"Every {k.noun.lower()} of this case is {k.delivered}"),
+                           {"case": case_id}, actor=actor, quote=quote,
+                           declined=status == "declined")
+        got = {"closed": []}
+        _done_result(got, res)
+        closed += got["closed"]
+        if out is not None and got.get("pending"):
+            out.setdefault("pending", [])
+            out["pending"] += [i for i in got["pending"] if i not in out["pending"]]
+            out["note"] = got["note"]
     return closed
 
 
@@ -1707,7 +1811,9 @@ def accept(conn, case_id: str, *, actor: str = "", quote: str = "", do_by: str =
 def decline(conn, case_id: str, *, actor: str = "", quote: str = "") -> dict:
     """The owner will not do it: every open part is declined and its row
     closes, and the case closes with its own row. The reply that says so
-    is his decision too: no lane drafts it on its own."""
+    is his decision too: no lane drafts it on its own. A lane's decline
+    closes its rows when the run ends, once `quote` is found in the
+    owner's own messages (_settle_done); until then they are `pending`."""
     ensure_schema(conn)
     _writable(conn)
     c = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
@@ -1718,26 +1824,30 @@ def decline(conn, case_id: str, *, actor: str = "", quote: str = "") -> dict:
                  (_now(), case_id))
     if k.decision:
         _answer_open(conn, case_id, k.decision.qkind, k.decision.no[0], actor)
-    closed = []
+    closed: list = []
+    waits: dict = {"closed": closed}
     for d in conn.execute("SELECT id, state FROM case_parts WHERE case_id = ?",
                           (case_id,)).fetchall():
         if d["state"] in OPEN_STATES:
-            closed += set_state(conn, d["id"], "declined", quote or "the owner declined",
-                                actor=actor)["closed"]
+            got = set_state(conn, d["id"], "declined", quote or "the owner declined",
+                            actor=actor, quote=quote)
+            closed += got["closed"]
+            if got.get("pending"):
+                _done_result(waits, {"action": "claimed", "ids": got["pending"]})
     left = conn.execute("SELECT status FROM cases WHERE id = ?", (case_id,)).fetchone()
     if left and left["status"] == "open":
         # No part yet: the case and its own row close here.
         conn.execute("UPDATE cases SET status = 'declined', closed_at = ?, updated_at = ? "
                      "WHERE id = ? AND status = 'open'", (_now(), _now(), case_id))
         if c["case_ledger_id"]:
-            res = _closure().settle(conn, c["case_ledger_id"], signal=k.signal_names[1],
-                                    actor=actor or "cases", note=f"{k.noun} declined",
-                                    evidence={"case": case_id, "quote": quote}, sweep=False)
-            if res.get("action") == "closed":
-                closed += res.get("ids") or []
+            res = _settle_done(conn, case_id, c["case_ledger_id"], k.signal_names[1],
+                               f"{k.noun} declined", {"case": case_id, "quote": quote},
+                               actor=actor, quote=quote, declined=True)
+            _done_result(waits, res)
     _event(conn, case_id, "decline", actor=actor, evidence={"quote": quote} if quote else "")
     _tree(conn, case_id)
-    return {"case": case_id, "decision": "declined", "closed": closed}
+    return {"case": case_id, "decision": "declined", "closed": closed,
+            **{key: waits[key] for key in ("pending", "note") if key in waits}}
 
 
 def record_draft(conn, case_id: str, path: str, part_id: str = "", *, actor: str = "") -> dict:
@@ -1810,9 +1920,8 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
         sets.append("case_ledger_id = ?")
         params.append(a["case_ledger_id"])
     elif a["case_ledger_id"] and b["case_ledger_id"]:
-        _closure().settle(conn, a["case_ledger_id"], signal="duplicate_of", actor=actor or "cases",
-                          note=f"the same {k.noun.lower()} case as {b['case_ledger_id']}",
-                          evidence={"duplicate_of": b["case_ledger_id"]})
+        _fold(conn, into_id, a["case_ledger_id"], b["case_ledger_id"],
+              f"the same {k.noun.lower()} case as {b['case_ledger_id']}", actor=actor)
     if b["decision"] == "" and a["decision"]:
         sets.append("decision = ?")
         params.append(a["decision"])
@@ -1826,6 +1935,8 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
         remember(conn, al["key"], into_id, "item")
     conn.execute("UPDATE cases SET status = 'merged', closed_at = ?, notes = ?, "
                  "updated_at = ? WHERE id = ?", (now, f"merged into {into_id}", now, from_id))
+    if _is_owner() and not _closure().resident_actor(actor):
+        _links().moved(from_id, into_id)
     _event(conn, into_id, "merge", actor=actor, evidence={"from": from_id})
     _event(conn, from_id, "merged", actor=actor, evidence={"into": into_id})
     _tree(conn, from_id, into_id)   # the merged case lets go of its rows first

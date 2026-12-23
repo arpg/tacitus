@@ -2473,7 +2473,7 @@ def _gmail_accounts() -> list[str]:
     try:
         ri = _mod("resident_io")
         prof = json.loads(ri.read_text(_ot.ea_dir() / "config" / "user-profile.json") or "{}")
-        return [a for a in prof.get("gmail_accounts") or [] if isinstance(a, str) and a]
+        return _mod("institution").own_gmail_accounts(prof)
     except Exception:
         return []
 

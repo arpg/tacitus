@@ -1,0 +1,114 @@
+#!/bin/sh
+# mac_accounts_probe: the entry to the read-only probe of a Mac's own mail
+# and calendar accounts (issue #520; docs/dev/mac-accounts-probe.md).
+#
+#     scripts/dev/mac_accounts_probe [the options of mac_accounts_probe.py]
+#     scripts/dev/mac_accounts_probe --via-terminal [options]
+#
+# It finds a Python 3 without making macOS ask to install anything, then
+# runs mac_accounts_probe.py beside it, which only reads (its own first
+# lines say how that is kept).
+#
+# --via-terminal is for an SSH session with the same person logged in at the
+# Mac's screen. A permission prompt cannot be answered through SSH, and
+# macOS would give the permission to the SSH server's helper. So this writes
+# a one-line command file in a new private temporary folder, asks Terminal on
+# the Mac's screen to run it (the prompts then name Terminal), waits for the
+# report, prints it here and removes the temporary folder. It runs open
+# once, for that command file, and nothing else on the Mac's screen.
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+driver="$here/mac_accounts_probe.py"
+WAIT_SECONDS=1800
+
+if [ "$(uname -s)" != "Darwin" ]; then
+    echo "The probe runs on macOS only: it asks Mail and EventKit on this machine." >&2
+    exit 2
+fi
+
+# /usr/bin/python3 is a stub until Apple's Command Line Tools are there:
+# running it would raise an install dialog. xcode-select -p answers without
+# one.
+py=""
+for p in "${PROBE_PYTHON:-}" /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    if [ -n "$p" ] && [ -x "$p" ]; then py="$p"; break; fi
+done
+if [ -z "$py" ] && /usr/bin/xcode-select -p >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then
+    py=/usr/bin/python3
+fi
+if [ -z "$py" ]; then
+    echo "The probe needs Python 3, and this Mac has none yet." >&2
+    echo "Run: xcode-select --install   (Apple's Command Line Tools; a window asks, about 10 minutes)" >&2
+    echo "Then run this again." >&2
+    exit 3
+fi
+
+if [ "${1:-}" != "--via-terminal" ]; then
+    exec "$py" "$driver" "$@"
+fi
+shift
+
+console=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null || echo "")
+if [ "$console" != "$(id -un)" ]; then
+    [ "$console" = "root" ] && console="nobody (the login window)"
+    echo "--via-terminal needs you ($(id -un)) logged in at this Mac's screen; now it is: ${console:-nobody}." >&2
+    echo "Log in at the screen (or over Screen Sharing), then run this again." >&2
+    exit 4
+fi
+
+# Only plain option words go into the command file.
+args=""
+for a in "$@"; do
+    case "$a" in
+        --out|--out=*)
+            echo "--via-terminal prints the report here; leave --out out." >&2; exit 2 ;;
+        *[!A-Za-z0-9=_.-]*|"")
+            echo "--via-terminal takes plain options only, not: $a" >&2; exit 2 ;;
+    esac
+    args="$args $a"
+done
+
+dir=$(mktemp -d "${TMPDIR:-/tmp}/tacitus-probe.XXXXXX") || exit 1
+[ -d "$dir" ] || exit 1
+# The folder holds the report, so it goes when this ends, however it ends.
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' INT TERM HUP
+# The three paths go into the command file inside double quotes.
+case "$py$driver$dir" in
+    *[\"\$\`\\]*)
+        echo "--via-terminal cannot run from a folder whose name has a quote, \$, \` or \\ in it." >&2
+        exit 2 ;;
+esac
+cat > "$dir/run.command" <<EOF
+#!/bin/sh
+echo "The Tacitus Mac accounts probe (reads only). macOS may ask twice; the report goes back to your SSH session."
+"$py" "$driver" --out "$dir/report.txt"$args
+echo \$? > "$dir/done"
+echo "Done. You can close this window."
+EOF
+chmod 700 "$dir/run.command"
+if ! /usr/bin/open -a Terminal "$dir/run.command"; then
+    echo "Terminal could not be started on the Mac's screen." >&2
+    exit 4
+fi
+echo "Terminal on the Mac's screen is running the probe. Answer the prompts there." >&2
+waited=0
+while [ ! -f "$dir/done" ] && [ "$waited" -lt "$WAIT_SECONDS" ]; do
+    sleep 2
+    waited=$((waited + 2))
+done
+if [ ! -f "$dir/done" ]; then
+    echo "No report after $WAIT_SECONDS seconds; close the Terminal window on the Mac and run this again." >&2
+    exit 5
+fi
+if [ ! -f "$dir/report.txt" ]; then
+    echo "The probe in Terminal wrote no report; the Terminal window on the Mac says why." >&2
+    exit 6
+fi
+cat "$dir/report.txt"
+status=$(cat "$dir/done")
+case "$status" in
+    ""|*[!0-9]*) status=6 ;;
+esac
+exit "$status"

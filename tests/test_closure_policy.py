@@ -570,8 +570,8 @@ def test_the_bot_cards_settled_proposals_once_and_acts_on_the_clicks():
     batch_id = card.actions[0].value
     ev = types.SimpleNamespace(value=batch_id, card=types.SimpleNamespace(channel="dm", id="1"))
     ns["handle_close_all_proposed"](ev)
-    assert [a for a in cli if a[0] == "confirm"] == [("confirm", "--id", "ae28"),
-                                                    ("confirm", "--id", "t2")]
+    assert [a for a in cli if a[0] == "confirm"] == [("confirm", "--id", "ae28", "--surface", "card"),
+                                                    ("confirm", "--id", "t2", "--surface", "card")]
     assert calls["status"][-1] == ":white_check_mark: Done. 2 are off your list."
     ev1 = types.SimpleNamespace(value="ae28", card=types.SimpleNamespace(channel="dm", id="2"))
     ns["handle_keep_open_proposed"](ev1)
@@ -636,7 +636,7 @@ def test_one_by_one_posts_the_row_cards_in_the_batch_thread_and_each_names_its_r
     one = types.SimpleNamespace(value=singles[0].actions[0].value,
                                 card=types.SimpleNamespace(channel="dm", id="m2"))
     ns["handle_close_proposed"](one)
-    assert cli == [("confirm", "--id", "t1")] and len(ns["_load_close_batches"]()) == 1
+    assert cli == [("confirm", "--id", "t1", "--surface", "card")] and len(ns["_load_close_batches"]()) == 1
 
 
 # ── the card shows each row's thread ───────────────────────────────────

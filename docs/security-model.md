@@ -1014,7 +1014,15 @@ a different draft, or re-points at other content fails verification and
 is dropped with an alarm. A bare `pre-approved:` marker fails too. A
 version 1 entry (`pre-approved:v1:`) binds no content, so the cron
 drops it with an alarm that says to schedule it again, even when its
-MAC is valid. Both checks that can fail
+MAC is valid. The rows the send closes are bound at the same click:
+`schedule-send` takes the rows the owner's record of the draft names
+then, no wider than the rows the card held when it went up, and signs
+that list with the same key, bound to the entry's credential
+(`scheduled_sends.rows_signature`). When the send goes out, only a list
+whose signature verifies is closed. A row the draft came to name after
+the click, a row only the queue entry names, and every row of an entry
+with no signed list get a close proposal for the owner to confirm; the
+mail itself still goes out as approved. Both checks that can fail
 without user involvement (ISO parse, key readable) run BEFORE the
 one-time token is consumed, so an operational fault never burns an
 approval.
@@ -1275,8 +1283,12 @@ leads into its own mounts, where none of the sandbox's apply, and shows its
 memory and environment. The profile refuses the mediator every look into
 another process. Others may still look at the mediator, which is how the
 audit reads it. On systemd 257 or later the unit also sets `PrivatePIDs=yes`,
-so the mediator has a process list of its own with no other process in it
-(the mediator is process 1 there, so it handles SIGTERM itself). Without
+so the mediator has a process list of its own with no other process in it.
+Process 1 of such a list is handed every process whose parent ends first,
+so the mediator forks at its start (`preprocessor/first_process.py`):
+process 1 stays as a small first process that waits for whatever it is
+handed and passes a stop on, and the mediator runs as its child and waits
+only for the children it starts. Without
 the profile `ProtectProc=invisible` hides what other users run. With the
 profile that line is left out, since the kernel hides from a process each
 `/proc` entry it may not look into and the mediator's own programs would
@@ -1288,7 +1300,17 @@ it exists at the start. The profile refuses a listed set by path whenever
 it is made (key agents, terminal multiplexers, the display, the bus,
 editors' servers) and the session bus as D-Bus names it. The display's
 cookie files and the input method's bus folder are hidden with the
-credential stores. A third way is a group: systemd gives the unit every
+credential stores. A socket with an abstract address has no path (the
+display's, which on many desktops asks a local user for no cookie). The
+profile carries one rule that refuses a connect and a datagram to every
+such address, where the host's kernel holds it: each kernel line mediates
+those its own way, so the root step asks, under the profile, whether a
+process is refused such a connect and such a datagram and keeps the
+sockets its work needs, and writes the rule only then. The step's output,
+the profile on disk and the audit's verdict say which form the host has.
+A step that got no answer from the kernel says that, not that the kernel
+lacks the rule, and the audit warns until a run of the step has an
+answer. A third way is a group: systemd gives the unit every
 group your account has, and a group can open a daemon that acts as root for
 whoever connects (a container or virtual machine manager's control
 socket). The mediator needs none of them, so the unit hides those sockets
@@ -1296,16 +1318,23 @@ and their folders and the profile refuses them by path. Without the
 profile the hiding of a socket lasts until its daemon makes the socket
 again, and the audit names one that answers. What stays open: with neither
 the profile nor systemd 257, another process of yours through `/proc`;
-without the profile, a socket made in `/tmp` after the mediator starts;
-with it, a socket some other program of yours opens under `/tmp` or your
-home with a name the list does not have, and one with an abstract address,
-the display's among them, which on many desktops asks a local user for no
-cookie (the profile has no rule on those: each kernel line mediates them
-its own way, and CI cannot show such a rule holding on all three pairs it
-runs). So your session is closed to the mediator as far as the lists reach,
-not as a class (#941 stays open for that). `sandbox-live` in CI tries each
-way on three Ubuntu releases, makes the calls of the mediator's own work in
-the same unit and runs `mail_mediator.py` itself in it.
+without the profile, a socket made in `/tmp` after the mediator starts and
+every socket with an abstract address; with it, a socket with an abstract
+address where the kernel does not hold the rule; and at either level a
+file or a socket of yours under `/tmp` or your home, or a daemon's socket a
+group of yours opens, with a name the lists do not have. `/tmp` is a write
+root the mediator shares with the assistant's account, and the mediator
+runs as you. A `/tmp` of the mediator's own does not fit: the programs it
+starts as the assistant's account (a Codex turn's forwarded verbs, a
+plugin's script, the browser tools) share the unit's mounts and name files
+in the real `/tmp` themselves. So your session is closed to the mediator
+as far as the lists and the rule on abstract addresses reach, not as a
+class (#941 stays open for that), and the audit's verdict ends with what
+the host's level leaves open. `sandbox-live` in CI tries each way on three
+Ubuntu releases, makes the calls of the mediator's own work in the same
+unit and runs `mail_mediator.py` itself in it, where it also leaves a
+process behind in the unit's process list and shows the first process
+clears it.
 
 On macOS, the mediator's LaunchDaemon starts it through a root-owned launcher
 with `--sandbox`. This runs the mediator under `sandbox-exec` with a root-owned
@@ -1316,7 +1345,9 @@ denies writes to the owner's own temporary and cache folders, which macOS keeps
 per user, and to `/dev`. It denies reads of the same read-only owner-private
 files. These files are matched by path, so if an owner process rewrites one, it
 stays read-only. `tests/test_mediator_guard_live.py` shows this on a
-GitHub-hosted Mac. It denies reads and writes of the owner's credential stores:
+GitHub-hosted Mac, and runs `mail_mediator.py` itself under the profile
+there: it answers a request through its queue, and a PDF read from inside
+the profile gives the text and the confinement of a read outside it. It denies reads and writes of the owner's credential stores:
 the keychains, `~/.ssh`, `~/.gnupg`, browser profiles, and cloud and developer
 tool logins. It denies launchd job creation, preference writes, Apple Events, the
 keychain's services, and starting `launchctl`, `osascript`, `open`, `defaults` or
@@ -2200,11 +2231,73 @@ rules, and where each is enforced:
   both.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
-  (`closure.claim_heard`). A row a lane moved to another thread
-  does not fold at once into a row of that thread, and a repeat folds at
-  once only into the row that was on the list first. A scheduled send
-  closes the rows the owner's record of the draft names and proposes a
-  row only the staged file names.
+  (`closure.claim_heard`). A repeat folds at once only into the row
+  that was on the list first.
+- **Mail reaches a row only by the keys the row came with.** A row is
+  joined to the owner's mail by its thread on either provider and by
+  its source message. When a write that was not the owner's set one of
+  those keys (`ledger._thread_set_by_lane`; a model's match counts as
+  not his, in any process), evidence that arrives through the row's
+  mail proposes on it and never closes it (`closure.thread_is_lanes`):
+  his reply or archive, a service's acknowledgement, his answer to an
+  invite. Such a row does not fold at once into a row of that thread,
+  and the sweep that closes a thread's earlier rows with the row his
+  reply answered leaves it open with a proposal.
+- **A scheduled send closes the rows the owner's click bound to it.**
+  The click signs the list, no wider than the rows the card held when it
+  went up, and the owner's side records which list the newest click on
+  a draft signed (`scheduled_sends.note_press`). Any other row is
+  proposed.
+- **A work case closes a row only on the owner's record.** The owner's
+  side keeps its own record of the rows it put into a work case, and
+  where (`~/.ea-private/case-links.json`, `case_links.py`: intake, the
+  owner's tap, his shell; never a model lane's verb, and never a step
+  that links rows by the ledger as it stands). What a lane says about
+  a case's row is a claim the owner's step checks after the run
+  (`ledger.py check-claims`), and otherwise a proposal the owner
+  confirms:
+  - a repeat folds when the record holds both rows in the same place
+    of the case they share now (`ledger.owner_joined`): one part, or
+    the case's own request. Rows of two parts are two pieces of work;
+  - a delivery closes the part's row when the record holds that row in
+    that case (`ledger.owner_linked`);
+  - a decline closes on the owner's words, found in his own messages.
+
+  A fold a case verb itself makes (a second row on a part, a merge of
+  two cases) is a proposal when a lane ran the verb.
+- **The owner's decisions on his items are his own record.** The ledger
+  is a database the resident can write: a row's `closed_by`, its
+  `close_vetoes` and the event log say who closed it and what the owner
+  kept open, and all three are fields the resident could write. Each
+  close an owner process makes, each row the owner keeps open or opens
+  again, and his answer to a Same matter offer also go into
+  `~/.ea-private/owner-decisions.jsonl` (`preprocessor/decision_record.py`:
+  0600, appended, row ids, signal names and hashes only). An owner
+  process asks that record where it honours such a decision, and reads
+  the decision's facts from the record's line, not from the row: which
+  signal closed a row, at which tier and by which actor; a hash of the
+  words a close rests on; the signals of the proposal a close answered.
+  A close the row says was the owner's, with no line, is not his: Home
+  shows it as the assistant's, with Not done, the Closed without asking
+  page lists it, and it is no word of his on the thread. A close the
+  record holds under another signal, or on other words, is read as the
+  record has it. The hill climb credits one decision for each close line,
+  and only for the signals that line names. It counts a refusal the
+  record holds (a kept-open row, a close he opened again) whatever the
+  event log says. A refusal taken off the row still stands. A merge of a
+  pair he said is not the same matter is taken apart on the next run, in
+  either direction. A row the resident opens again on his word is written
+  into the record by the owner's step after the turn
+  (`closure.note_seen_open`), so the earlier close written back onto the
+  row does not stand. The record decides from one hour after it begins.
+  It begins with the set of rows that are closed then; such a row keeps
+  the state the ledger gives it, and the hill climb's credit from before
+  the record is capped at what stood then. The doctor reports a record
+  that cannot be used. The limits: the resident can still write a close
+  into the database, and such a close is read as the assistant's own; a
+  merge of one of a kept-apart pair into a third row is not undone; a
+  close event of the owner's word from before the record is read from the
+  event log.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the
@@ -2441,6 +2534,21 @@ accepts. The script's docstring says what it treats as resident space and
 what it leaves out (code on the resident side of an owner check,
 resident-only tools, and the install and diagnostic steps run at a
 terminal).
+
+`scripts/owner_facts_lint.py` checks the second half of the rule: each
+fact that decides a security question has one reader. Its table (`FACTS`)
+names each fact, the copy in resident space, the owner-private source and
+the one function that applies that source in an owner process: the
+owner's addresses and the institution's domains (`identity.json`,
+`institution.owner_addresses`, `own_address`, `own_draft_gmail`, `domains`), the pause and
+the gate switches (`policy.json`, `ea_config.is_ea_enabled`,
+`owner_allows`), the routing (`routing.json`), the chat owner
+(`chat.json`), the autonomy tiers, the closure policy and the plugin
+lock. Any other read of the copy from code that can run in an owner
+process fails `tests/test_owner_facts_lint.py`. An accepted read is a
+line in `EXCEPTIONS` with its reason; a listed line that no longer
+matches fails too. To read one of these facts, call its reader; pass it
+the profile you already parsed when you have one.
 
 **What it CAN do (by design):**
 - Create a draft: drafts sit in Outlook Drafts harmlessly until the

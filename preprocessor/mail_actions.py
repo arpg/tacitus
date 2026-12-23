@@ -125,7 +125,8 @@ def _gmail_account(account: str | None) -> str:
         return account
     path = Path(os.environ.get("EA_DIR", Path.home() / ".ea")) / "config" / "user-profile.json"
     try:
-        listed = json.loads(path.read_text()).get("gmail_accounts") or []
+        import institution
+        listed = institution.own_gmail_accounts(json.loads(path.read_text()))
     except (OSError, ValueError, AttributeError):
         listed = []
     first = listed[0] if listed else ""

@@ -40,6 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import draft_lock  # noqa: E402  (one owner-side lock per draft, shared with the send path)
+import first_process  # noqa: E402  (reaps for the mediator when it would be process 1)
 import mail_mediation as M  # noqa: E402
 import resident_io  # noqa: E402  (queue reads and writes with the resident's access)
 
@@ -977,12 +978,15 @@ def _gate_filter(tool, verb, argv, run_id, out):
 
 
 def _gate_error(tool, verb, run_id, e, argv=()) -> str:
+    gmail = False
     try:
         import mail_privacy
+        # A Gmail read is gated as its Outlook twin is (mail_privacy.gmail_read).
+        gmail = bool(mail_privacy.gmail_read(tool, verb, list(argv)))
         tool, verb = mail_privacy.as_graph_read(tool, verb, list(argv))
     except Exception:
         pass
-    if not str(run_id or "").startswith("cron-") or tool != "graph_actions":
+    if not str(run_id or "").startswith("cron-") or not (gmail or tool == "graph_actions"):
         return ""
     try:
         import remote_llm
@@ -1013,11 +1017,11 @@ def _cleanup(req_path: str):
 
 
 def _stop_on_sigterm() -> None:
-    """Leave at SIGTERM at once, as a process with no handler does. Under
-    PrivatePIDs= (deploy/mediator-sandbox.sh) the mediator is process 1 of
-    a process list of its own, and the kernel hands such a process only
-    the signals it handles: without a handler a stop or a restart of the
-    unit waits out systemd's stop timeout. systemd ends the children."""
+    """Leave at SIGTERM at once, as a process with no handler does.
+    systemd ends the children. The kernel hands process 1 of a process
+    list only the signals it handles; under PrivatePIDs=
+    (deploy/mediator-sandbox.sh) the first process is first_process.py's,
+    which passes the signal on, and the mediator is its child."""
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 
 
@@ -1037,6 +1041,11 @@ def main():
     global _run_as_resident
     _run_as_resident = _sudo_resident_io
 
+    # As process 1 of a process list of its own (PrivatePIDs=) the mediator
+    # would be handed every process whose parent ends first and never wait
+    # for one. A small first process does that; the mediator goes on as its
+    # child and waits only for the children it starts.
+    first_process.split()
     # setgid + group-writable so ea-bot can enqueue; created with the
     # resident's access, and an existing directory is kept as it is.
     _stop_on_sigterm()
