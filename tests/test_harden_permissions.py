@@ -347,6 +347,7 @@ def test_the_profile_can_carry_one_rule_on_abstract_addresses(tmp_path):
     address and logs each refusal; nothing else changes. The root step
     writes that form only where this host's kernel holds the rule, and
     the step's report reads which form is on disk."""
+    import os
     import subprocess
     rule = '  audit deny unix (connect, send) peer=(addr="@**"),'
     for abi in ("4.0", "3.0"):
@@ -374,7 +375,8 @@ def test_the_profile_can_carry_one_rule_on_abstract_addresses(tmp_path):
         f = tmp_path / "ea-mail-mediator"
         f.write_text(on_disk)
         return subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$0"; mediator_sandbox_report apparmor',
-                               str(f)], capture_output=True, text=True, check=True).stdout
+                               str(f)], capture_output=True, text=True, check=True,
+                              env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION="259")).stdout
     assert "and every socket with an abstract address" in report(
         _sandbox_call('mediator_apparmor_profile /home/owner 3.0 "" abstract'))
     assert "(not one with an abstract address)" in report(_sandbox_call("mediator_apparmor_profile /home/owner 3.0"))
