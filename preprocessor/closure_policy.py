@@ -207,8 +207,43 @@ HANDS = (QUIET, HAND_ASK)
 # The signals the owner waits on: `show` and `progress` say what each
 # still needs before it closes quietly (progress()), and a move of one to
 # closing without a card, or back to asking, is also told in the EA
-# channel, not only in debug mode (_tell). The words name each for him.
-WATCHED = {"llm:reconcile-elsewhere": "A reply you may have given in another thread"}
+# channel, not only in debug mode (_tell), in the words NAMES gives it.
+WATCHED = ("llm:reconcile-elsewhere",)
+
+# The most of an unnamed signal's own name a plain line repeats.
+NAME_CHARS = 40
+# Each kind of evidence in a person's words. A signal with no name here
+# has the shape of a signal's name or reads "Other evidence" alone; with
+# the shape it reads as the start of its own name, the marks taken out
+# (name()). The ledger's events give the page its signals, and the
+# assistant's account can write those, so no text of theirs reaches the
+# page whole.
+NAMES = {
+    "llm:reconcile-elsewhere": "You answered it in another conversation",
+    "llm:reconcile-no-ask": "The new mail asks nothing of you",
+    "llm:whose-move": "The next step is someone else's",
+    "quiet_week": "Nothing new came for a week",
+    "llm:reconcile": "The nightly check of your list found it finished",
+    "llm:reconcile-lapsed": "The nightly check found its date had passed",
+    "llm:reconcile-duplicate": "It repeats another item",
+    "llm:housekeeping": "An old item nothing has touched",
+    "llm:open-claims-audit": "A check of what you said you would do found it finished",
+    "llm:mail-tick": "New mail shows it is finished",
+    "user_replied_outlook": "You replied from Outlook",
+    "user_replied_gmail": "You replied from Gmail",
+    "replied_to_new_ask": "You answered the new message",
+    "user_archived": "You moved its mail out of your inbox",
+    "replied_and_archived": "You replied and moved its mail out of your inbox",
+    "replied_with_document": "You replied with a file",
+    "reply_in_thread": "You wrote in its conversation",
+    "user_wrote_in_thread": "You wrote to the people in its conversation",
+    "handled_in_thread": "Your message in its conversation covers it",
+    "inbound_ack:submission-ack": "A confirmation of your submission arrived",
+    "meeting_response_sent": "You answered the invitation",
+    "lapsed": "Its date passed",
+    "calendar_event_match": "A matching meeting is on your calendar",
+    "confirmation_email": "A confirmation arrived",
+}
 # The weeks progress() reads for a signal's rate of decisions.
 RATE_WEEKS = 4
 
@@ -777,26 +812,33 @@ def _buttons() -> bool:
         return True
 
 
-def recorded(signal: str) -> str:
+def recorded(signal: str, data: dict | None = None, fresh: tuple[bool, bool] | None = None) -> str:
     """PROMOTED, DEMOTED or "" as the file this process reads records it
     for this signal, with the switch, the owner's hand and the buttons
     applied: what the closure report shows. A quiet hand makes a signal
     that asks quiet (a promoted or demoted one keeps its state); an ask
-    hand makes one that closes at once ask."""
+    hand makes one that closes at once ask. `data` is a policy the caller
+    read itself (load()); with it the cached file is not consulted. `fresh`
+    is the switch and the buttons as the caller read them (enabled(),
+    _buttons()); with it the cache is not consulted for them either."""
     if not in_loop(signal):
         return ""
-    got = _cached()
+    if fresh is not None:
+        got = {"on": fresh[0], "buttons": fresh[1], "data": data or {}}
+    else:
+        got = _cached()
     if not got["on"]:
         return ""
-    rec = (got["data"].get("signals") or {}).get(signal)
+    policy = got["data"] if data is None else data
+    rec = (policy.get("signals") or {}).get(signal)
     if not isinstance(rec, dict):
         # No record yet: a seeded signal starts quiet once the hill climb
         # has a file (the nightly run records it with its first decision),
         # unless the policy is frozen or was reset.
-        rec = ({"state": QUIET} if got["data"] and seeded(signal)
-               and not got["data"].get("frozen") and not got["data"].get("unseeded") else {})
+        rec = ({"state": QUIET} if policy and seeded(signal)
+               and not policy.get("frozen") and not policy.get("unseeded") else {})
     st = rec.get("state") or ""
-    hand = hand_of(got["data"], signal)
+    hand = hand_of(policy, signal)
     if hand == HAND_ASK and st in AT_ONCE:
         st = ""
     elif hand == QUIET and st == "":
@@ -912,6 +954,19 @@ def demote_now(signal: str, how: str, *, entry_id: str = "") -> bool:
 
 _ORIGIN_WORDS = {"+" + _ledger.ORIGIN_MAIL_WORK: "on mail that asks for work",
                  "+" + _ledger.ORIGIN_WORK: "on rows Tacitus tracks"}
+
+
+def name(signal: str) -> str:
+    """A signal (or policy key) in the owner's words."""
+    base = base_signal(signal)
+    known = NAMES.get(base)
+    if known:
+        return known
+    if not _SIGNAL_RE.fullmatch(base):
+        return "Other evidence"
+    words = " ".join(base.replace("llm:", "").replace(":", " ").replace("_", " ").replace("-", " ").split())
+    words = words[:NAME_CHARS].strip()
+    return f"Other evidence ({words})" if words else "Other evidence"
 
 
 def label(key: str) -> str:
@@ -1121,7 +1176,7 @@ def _tell_line(c: dict) -> str:
         who = _brand.assistant()
     except Exception:
         who = "Tacitus"
-    words = WATCHED.get(base_signal(c.get("signal")), label(c.get("signal")))
+    words = name(c.get("signal"))
     if c.get("to") in AT_ONCE:
         head = (f"{words}: {who} now closes these without a card, but never one with a date ahead, "
                 "money or a priority sender. Each close is listed with Not done.")
@@ -1163,7 +1218,7 @@ def progress(signal: str, ds: list[Decision], *, now: datetime | None = None,
     base = base_signal(signal)
     since = _iso(now - timedelta(weeks=RATE_WEEKS))
     keys = sorted({d.signal for d in ds if base_signal(d.signal) == base} | {base})
-    out = {"signal": base, "words": WATCHED.get(base, ""), "hand": hand_of(data, base), "keys": []}
+    out = {"signal": base, "words": name(base) if base in WATCHED else "", "hand": hand_of(data, base), "keys": []}
     for k in keys:
         mine = [d for d in ds if d.signal == k and d.track in PROPOSING]
         last = mine[-WINDOW:]

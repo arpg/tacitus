@@ -1108,6 +1108,10 @@ copy that reaches the bot through the relay reads the page and shows no
 control. No chat turn and no tool of the assistant's sets a hand: the page
 takes no staged request, and `closure_policy.py hand` refuses a process
 that is not the owner's.
+The page reads the owner's file, the switch and the buttons fresh on each
+visit. The bot's own closures keep the policy they cached for up to five
+minutes, so a change made from the shell shows on the page at once and
+reaches the bot's closures within five minutes.
 The ledger's events name the signals, and the assistant's account can
 write those: a signal the page has no name for reads "Other evidence"
 with at most the start of a name in a signal's shape, and only a kind the
