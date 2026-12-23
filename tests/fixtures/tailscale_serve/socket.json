@@ -1,0 +1,26 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    },
+    "8444": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "host.tail0000.ts.net:443": {
+      "Handlers": {
+        "/decks": {
+          "Proxy": "http://127.0.0.1:3050/decks"
+        }
+      }
+    },
+    "host.tail0000.ts.net:8444": {
+      "Handlers": {
+        "/chat": {
+          "Proxy": "unix:@SOCKET@"
+        }
+      }
+    }
+  }
+}

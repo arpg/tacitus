@@ -38,7 +38,8 @@
 # /usr/bin/python3 that keeps this terminal; ea-bot's steps, which ask
 # nothing, run through sudo. Bash 3.2, the one macOS ships: no arrays and no
 # bash 4 forms. It uses apply-host.sh's red, grn, bold, read_plan, plan_get,
-# serve_args, config_tree, TOKEN_PROBE, REAL_USER, CODE and PLAN.
+# plan_is_confirmed, serve_args, serve_read, serve_ok, serve_line,
+# config_tree, TOKEN_PROBE, REAL_USER, CODE and PLAN.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   echo "This file is part of the one root step: run  sudo bash deploy/apply-host.sh" >&2
@@ -219,7 +220,8 @@ mac_done(){
       local ts
       [ -n "$(plan_get port)" ] || return 1
       ts="$(mac_tailscale)" || return 1
-      [ "$(serve_found "$ts")" != none ] ;;
+      serve_read "$ts"
+      serve_ok ;;
     # The mediator's LaunchDaemon names its sandbox (deploy/macos/
     # mediator-sandbox.sh): one written before the sandbox is written again.
     services)
@@ -267,6 +269,14 @@ mac_run(){
         red "  Tailscale is not installed: install it and sign in on this Mac and your phone (docs/SETUP.md 'Web chat'), then run this again"
         return 1
       fi
+      # A route that is there is never replaced, and a status that cannot be
+      # read is not "no route".
+      serve_read "$ts"
+      case "$SERVE_STATE" in
+        none) ;;
+        unix|tcp|other) grn "  left as it is: $(serve_line)"; return 0 ;;
+        *) red "  $(serve_line)"; red "  nothing was published or changed"; return 1 ;;
+      esac
       "$ts" serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" \
         "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
     services)
@@ -296,7 +306,7 @@ mac_run(){
 # The steps: the same loop as Linux, with one screen before any change.
 # Sets INSTALL_FAILED to the steps that failed.
 mac_install_steps(){
-  local u todo="" n=0 i=0 failed_units="" profile
+  local u todo="" n=0 i=0 failed_units="" profile ts
   if [ -z "$REAL_HOME" ]; then
     red "no home for $REAL_USER in the directory service (dscl): the install's root steps are skipped"
     return 0
@@ -328,7 +338,10 @@ mac_install_steps(){
     case " $todo " in
       *" $u "*) echo "  to do  $(mac_title "$u"): $(mac_what "$u")" ;;
       *)        echo "  done   $(mac_title "$u")"
-                [ "$u" = web-serve ] && [ "$PLAN" = 1 ] && ts="$(mac_tailscale)" && echo "           $(serve_found_line "$ts")" ;;
+                if [ "$u" = web-serve ] && [ "$PLAN" = 1 ] && ts="$(mac_tailscale)"; then
+                  serve_read "$ts"
+                  echo "           $(serve_line)"
+                fi ;;
     esac
   done
   if [ -n "$(plan_get refusals)" ]; then
@@ -352,6 +365,13 @@ mac_install_steps(){
     exit 1
   fi
   trap 'as_owner rm -f "$CONFIRMED" 2>/dev/null' EXIT
+  # The screen read ea-bot's copy a second time. When its serve values are
+  # not the ones this run read first, the copy changed in between.
+  if [ -n "$PLAN_JSON" ] && ! plan_is_confirmed; then
+    red "Setup's config changed while this ran: the web chat's values on the screen are not the ones read before it."
+    red "Nothing was changed. Check $(config_tree)/config/ea-config.json, then run this again."
+    exit 1
+  fi
   for u in $todo; do
     i=$((i + 1))
     bold "Step $i of $n: $(mac_title "$u")"

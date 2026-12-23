@@ -15,12 +15,15 @@
 #   overlay          the install overlay every session reads (preprocessor/install_overlay.py)
 #   bot-login        ea-bot's year-long Claude login (scripts/install/ea-bot-token.sh)
 #   harden           the services from /opt/ea-system (deploy/harden-permissions.sh)
-#   web-serve        the web chat on the tailnet (tailscale serve), on a web chat install:
-#                    on the chat's private Unix socket, which the bot opens once the
-#                    services run (so this step comes after them). A route that is
-#                    there already, on the socket or over loopback TCP, is left as it is
 #   trust            your private settings, when a value to trust is new after the
 #                    hardening (preprocessor/owner_trust.py seed)
+#   web-serve        the web chat on the tailnet (tailscale serve), on a web chat install:
+#                    on the chat's private Unix socket, which the bot opens once the
+#                    services run (so this step comes after them). Its values are read
+#                    again from your private chat.json, never from ea-bot's copy. A route
+#                    to the chat that is there already, on its socket, on a socket of
+#                    yours or over loopback TCP, is left as it is; any other route on the
+#                    chat's address is named and the step fails without changing it
 #   cron             the owner's cron lines, pointed there (scripts/install/setup.sh --install-cron)
 #
 # Before the first of them changes anything, one screen shows every value the
@@ -101,7 +104,7 @@ bot_home(){ local h; h="$(getent passwd ea-bot 2>/dev/null | cut -d: -f6)"; echo
 EA_BOT_HOME="$(bot_home)"
 PRIV="$REAL_HOME/.ea-private"
 CONFIRMED="$PRIV/apply-host-confirmed.json"
-INSTALL_UNITS="service-account overlay bot-login harden web-serve trust cron"
+INSTALL_UNITS="service-account overlay bot-login harden trust web-serve cron"
 # The python3 your own processes use: the one install.sh chose, else the system's.
 OWNER_PY=/usr/bin/python3
 [ -x "$REAL_HOME/.local/share/ea-system/bin/python3" ] && OWNER_PY="$REAL_HOME/.local/share/ea-system/bin/python3"
@@ -141,8 +144,23 @@ s = d.get("serve") or {}
 print({"profile": d.get("profile") or "", "must": len(d.get("must") or []),
        "web": 1 if d.get("web") else 0, "https": s.get("https_port", ""),
        "path": s.get("path", ""), "port": s.get("port", ""), "unix": s.get("unix", ""),
+       "seeded": 1 if d.get("seeded") else 0, "notes": "; ".join(d.get("notes") or []),
        "refusals": "; ".join(d.get("refusals") or [])}.get(sys.argv[1], ""))
 ' "$1"
+}
+# 0 when the serve values on the confirm screen (kept in its file) are the
+# ones this run read into PLAN_JSON: ea-bot's copy did not change between
+# the two reads.
+plan_is_confirmed(){
+  as_owner cat "$CONFIRMED" 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    shown = json.load(sys.stdin).get("serve")
+    read = json.loads(sys.argv[1]).get("serve")
+except Exception:
+    sys.exit(1)
+sys.exit(0 if shown == read else 1)
+' "$PLAN_JSON"
 }
 # The web chat's two targets for tailscale serve. On Linux the chat opens a
 # Unix socket in your private folder, where the kernel names the process
@@ -156,30 +174,142 @@ serve_target(){
   if [ "$OS" != Darwin ] && [ -n "$sock" ]; then echo "unix:$sock"; else serve_tcp; fi
 }
 serve_args(){ echo "--bg --https=$(plan_get https) --set-path $(plan_get path) $(serve_target)"; }
-# What tailscale serve has for the chat now: "unix" (a Unix socket target on
-# the chat's path, the chat's own or one you chose), "tcp" (the chat's
-# loopback port) or "none". Read from `tailscale serve status`; $1 is the
-# tailscale command.
-serve_found(){
-  local st sock path
-  st="$("${1:-tailscale}" serve status 2>/dev/null)" || st=""
-  sock="$(plan_get unix)"; path="$(plan_get path)"
-  if [ -n "$sock" ] && printf '%s\n' "$st" | grep -qF "unix:$sock"; then echo unix
-  elif printf '%s\n' "$st" | grep -F -- " $path " | grep -qF "unix:"; then echo unix
-  elif printf '%s\n' "$st" | grep -qF "$(serve_tcp)"; then echo tcp
-  else echo none; fi
+# What tailscale serve has on the chat's address now, read from `tailscale
+# serve status --json`: the handler on exactly the chat's HTTPS port and
+# path (the rule of the chat's own tailnet_source.parse_serve_unix for a
+# socket target). It prints "<state><tab><detail>":
+#   none     no handler there
+#   unix     the chat's own socket, exactly (detail "missing": not there now)
+#   other    another socket, which is yours and in a folder only you or root
+#            can write (detail: the target)
+#   tcp      the chat's loopback port and path, exactly
+#   bad      anything else (detail: what and why): a socket in ea-bot's
+#            space, one that is not yours or does not exist, a target that
+#            is not the chat, two targets, or Funnel on for the address
+#   unknown  the answer is not the serve config
+# Arguments: HTTPS port, path, the chat's socket, the TCP target, your home
+# (its owner is you), then the folders ea-bot controls.
+SERVE_PROBE='import json, os, stat, sys
+https, path, sock, tcp, home = sys.argv[1:6]
+roots = [os.path.realpath(r) for r in sys.argv[6:] if r]
+def out(state, detail=""):
+    print(state + "\t" + detail)
+    sys.exit(0)
+text = sys.stdin.read().strip()
+try:
+    cfg = json.loads(text) if text else {}
+except ValueError:
+    out("unknown", "`tailscale serve status --json` did not print the serve config")
+if not isinstance(cfg, dict):
+    out("unknown", "`tailscale serve status --json` did not print the serve config")
+want = path.rstrip("/") or "/"
+found, funnel = set(), False
+webs = cfg.get("Web")
+for hostport, web in (webs.items() if isinstance(webs, dict) else ()):
+    if str(hostport).rsplit(":", 1)[-1] != https or not isinstance(web, dict):
+        continue
+    handlers = web.get("Handlers")
+    for mount, h in (handlers.items() if isinstance(handlers, dict) else ()):
+        if (str(mount).rstrip("/") or "/") != want:
+            continue
+        proxy = h.get("Proxy") if isinstance(h, dict) else None
+        found.add(proxy if isinstance(proxy, str) and proxy else "(not a proxy)")
+        allow = cfg.get("AllowFunnel")
+        if isinstance(allow, dict) and allow.get(hostport):
+            funnel = True
+if not found:
+    out("none")
+if len(found) > 1:
+    out("bad", "it has more than one target (" + ", ".join(sorted(found)) + ")")
+target = found.pop()
+if funnel:
+    out("bad", "Funnel is on for it, so " + target + " answers the public internet; turn it off with  "
+        "sudo tailscale funnel --https=" + https + " off  and run this again")
+try:
+    owner = os.stat(home).st_uid
+except OSError:
+    out("unknown", "your home " + home + " could not be read")
+if "unix:" in target:
+    p = os.path.normpath(target.split("unix:", 1)[1].split("?", 1)[0])
+    try:
+        st = os.lstat(p)
+    except OSError:
+        st = None
+    mine = st is not None and stat.S_ISSOCK(st.st_mode) and st.st_uid == owner
+    if sock and p == os.path.normpath(sock):
+        if st is None:
+            out("unix", "missing")
+        out("unix") if mine else out("bad", target + " is not a socket of yours")
+    real = os.path.realpath(p)
+    for r in roots:
+        if real == r or real.startswith(r.rstrip("/") + "/"):
+            out("bad", target + " is inside " + r + ", which the assistant controls")
+    if st is None:
+        out("bad", "no socket is at " + target + ", so the address answers with an error")
+    if not mine:
+        out("bad", target + " is not a socket of yours")
+    try:
+        d = os.stat(os.path.dirname(p))
+    except OSError:
+        out("bad", "the folder of " + target + " could not be read")
+    if d.st_uid not in (0, owner) or d.st_mode & 0o022:
+        out("bad", "another account can write the folder of " + target)
+    out("other", target)
+if target.rstrip("/") == tcp.rstrip("/"):
+    out("tcp")
+out("bad", "it proxies to " + target + ", which is not the chat")'
+# serve_read [tailscale command]: sets SERVE_STATE and SERVE_DETAIL. A
+# status call that fails is "unknown", never "none".
+SERVE_STATE=""
+SERVE_DETAIL=""
+serve_read(){
+  local st line
+  if st="$("${1:-tailscale}" serve status --json 2>/dev/null)"; then
+    line="$(printf '%s' "$st" | python3 -I -c "$SERVE_PROBE" "$(plan_get https)" "$(plan_get path)" \
+      "$(plan_get unix)" "$(serve_tcp)" "$REAL_HOME" "$EA_BOT_HOME" "$(config_tree)" 2>/dev/null)"
+    [ -n "$line" ] || line="unknown	the serve config could not be read"
+  else
+    line="unknown	\`tailscale serve status --json\` failed; is Tailscale running and signed in?"
+  fi
+  SERVE_STATE="${line%%	*}"
+  SERVE_DETAIL="${line#*	}"
 }
-# One line for --plan under a done web chat step: which route was found.
-serve_found_line(){
-  case "$(serve_found "${1:-tailscale}")" in
-    unix) echo "tailscale serve reaches it on a private Unix socket, the strong way" ;;
-    tcp)  if [ "$OS" != Darwin ] && [ -n "$(plan_get unix)" ]; then
-            echo "tailscale serve reaches it over loopback TCP, the weaker way, and this step leaves it so: to move it to the chat's private socket, run  sudo tailscale serve $(serve_args)"
+# 0 when the route serve_read found reaches the chat and is left as it is.
+serve_ok(){ case "$SERVE_STATE" in unix|tcp|other) return 0 ;; *) return 1 ;; esac; }
+# 0 when that route is one to tell the person about on every run: it is
+# not on the chat's own socket where this machine has one.
+serve_weak(){
+  case "$SERVE_STATE" in
+    other) return 0 ;;
+    tcp) [ "$OS" != Darwin ] && [ -n "$(plan_get unix)" ] ;;
+    *) return 1 ;;
+  esac
+}
+# One line for the route serve_read found.
+serve_line(){
+  local fix
+  fix="sudo tailscale serve $(serve_args)"
+  case "$SERVE_STATE" in
+    unix) if [ "$SERVE_DETAIL" = missing ]; then
+            echo "tailscale serve reaches it on the chat's private Unix socket, the strong way; the socket is not there now (the chat opens it when it starts)"
+          else
+            echo "tailscale serve reaches it on a private Unix socket, the strong way"
+          fi ;;
+    other) echo "tailscale serve reaches it on $SERVE_DETAIL, a socket of yours that is not the chat's own, and this step leaves it so: to point it at the chat's socket, run  $fix" ;;
+    tcp)  if serve_weak; then
+            echo "tailscale serve reaches it over loopback TCP, the weaker way, and this step leaves it so: to move it to the chat's private socket, run  $fix"
           else
             echo "tailscale serve reaches it over loopback TCP"
           fi ;;
+    unknown) echo "the route could not be read: $SERVE_DETAIL" ;;
+    bad)  echo "tailscale serve has a route on the chat's address that this step does not take or change: $SERVE_DETAIL. The line that points it at the chat:  $fix" ;;
   esac
 }
+# What an older Tailscale says when it is given a socket as a target. Only
+# this refusal sends the step to loopback TCP; any other error stops it.
+SERVE_NO_UNIX='invalid argument format|supported schemes|unsupported scheme|unknown scheme|invalid target'
+# Set by a step that ran, for its "done" line.
+UNIT_NOTE=""
 
 TOKEN_PROBE='import json,sys
 try:
@@ -242,11 +372,12 @@ unit_done(){
       id ea-bot >/dev/null 2>&1 || return 1
       as_bot test -e "$EA_BOT_HOME/.claude/.credentials.json" 2>/dev/null \
         || as_bot /usr/bin/python3 -I -c "$TOKEN_PROBE" "$EA_BOT_HOME/.claude/settings.json" 2>/dev/null ;;
-    # A route on the chat's Unix socket counts, and so does one over
-    # loopback TCP: this step never replaces a route that is there.
+    # A route to the chat counts: on its own socket, on a socket of yours,
+    # or over loopback TCP. This step never replaces a route that is there.
     web-serve)
       [ -n "$(plan_get port)" ] || return 1
-      [ "$(serve_found)" != none ] ;;
+      serve_read
+      serve_ok ;;
     harden) [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ] ;;
     trust) read_plan; [ -n "$PLAN_JSON" ] && [ "$(plan_get must)" = 0 ] ;;
     cron) crontab -l -u "$REAL_USER" 2>/dev/null | grep -v '^[[:space:]]*#' | grep -qF "$LIVE/" ;;
@@ -275,26 +406,49 @@ unit_run(){
         red "  Tailscale is not installed: install it and sign in on this machine and your phone (docs/SETUP.md 'Web chat'), then run this again"
         return 1
       fi
-      local sock found
-      sock="$(plan_get unix)"; found="$(serve_found)"
-      if [ "$found" != none ]; then
-        # Never from the socket back to TCP, and never over a route you made.
-        grn "  left as it is: $(serve_found_line)"
-        return 0
+      # The values root gives to tailscale serve come from your private
+      # chat.json only, which the hardening or the trust step wrote from the
+      # screen you confirmed; install_steps read the plan again before this.
+      if [ "$(plan_get seeded)" != 1 ]; then
+        red "  waits for your private chat settings ($PRIV/chat.json), which the hardening writes from the values you confirmed: nothing was published"
+        return 1
       fi
+      local sock said rc
+      sock="$(plan_get unix)"
+      serve_read
+      case "$SERVE_STATE" in
+        none) ;;
+        unix|tcp|other)
+          # Never from the socket back to TCP, and never over a route you made.
+          if serve_weak; then red "  left as it is: $(serve_line)"; else grn "  left as it is: $(serve_line)"; fi
+          return 0 ;;
+        *)
+          # Unknown is not "none": nothing is published on a guess.
+          red "  $(serve_line)"
+          red "  nothing was published or changed"
+          return 1 ;;
+      esac
+      [ -z "$(plan_get notes)" ] || echo "  $(plan_get notes)"
       if [ -n "$sock" ]; then
         [ -S "$sock" ] || echo "  the chat opens $sock when it starts; until then the address answers with an error"
-        if tailscale serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" "unix:$sock"; then
+        said="$(mktemp)"
+        tailscale serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" "unix:$sock" 2>&1 | tee "$said"
+        rc="${PIPESTATUS[0]}"
+        if [ "$rc" = 0 ]; then
+          rm -f "$said"
           return 0
         fi
-        if tailscale serve status 2>/dev/null | grep -qF "unix:"; then
-          red "  tailscale serve reported an error, and a Unix socket route is there: it is left as it is"
+        if ! grep -qiE "$SERVE_NO_UNIX" "$said"; then
+          rm -f "$said"
+          red "  tailscale serve reported an error (above). It is not the refusal an older release gives for a socket target, so nothing was published over TCP: fix it, then run this again"
           return 1
         fi
-        red "  this Tailscale did not take the chat's private socket as a target (an older release does not)."
+        rm -f "$said"
+        red "  this Tailscale ($(tailscale version 2>/dev/null | head -n 1)) did not take the chat's private socket as a target (an older release does not)."
         echo "  Publishing over loopback TCP instead, the weaker way. Upgrade Tailscale, then run the line the doctor's 'web chat: Tailscale sign-in' row prints."
       fi
-      tailscale serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" "$(serve_tcp)" ;;
+      tailscale serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" "$(serve_tcp)" || return 1
+      UNIT_NOTE=" over loopback TCP, the weaker way" ;;
     harden)
       if [ -f "$CONFIRMED" ]; then
         bash "$CODE/deploy/harden-permissions.sh" --confirmed "$CONFIRMED"
@@ -342,20 +496,31 @@ install_steps(){
   done
   if [ "$PLAN" != 1 ] && [ -z "$todo" ] && { [ "$(plan_get must)" -eq 0 ] 2>/dev/null || [ -z "$PLAN_JSON" ]; }; then
     grn "The install's root steps: all done."
+    # The web chat's route, when it is not on the chat's own socket.
+    if unit_applies web-serve && serve_weak; then red "  the web chat: $(serve_line)"; fi
     return 0
   fi
   bold "The install's root steps (each runs only when its check finds it missing)"
   for u in $INSTALL_UNITS; do
     unit_applies "$u" || continue
     case " $todo " in
-      *" $u "*) echo "  to do  $(unit_title "$u"): $(unit_what "$u")" ;;
+      *" $u "*) echo "  to do  $(unit_title "$u"): $(unit_what "$u")"
+                if [ "$u" = web-serve ]; then
+                  serve_read
+                  case "$SERVE_STATE" in bad|unknown) red "           $(serve_line)" ;; esac
+                fi ;;
       *)        echo "  done   $(unit_title "$u")"
-                [ "$u" = web-serve ] && [ "$PLAN" = 1 ] && echo "           $(serve_found_line)" ;;
+                if [ "$u" = web-serve ]; then
+                  serve_read
+                  if serve_weak; then red "           $(serve_line)"
+                  elif [ "$PLAN" = 1 ]; then echo "           $(serve_line)"; fi
+                fi ;;
     esac
   done
   if [ -n "$(plan_get refusals)" ]; then
     red "  setup's config cannot be taken as it is: $(plan_get refusals)"
   fi
+  [ -z "$(plan_get notes)" ] || echo "  the web chat: $(plan_get notes)"
   if [ "$PLAN" = 1 ]; then
     [ -z "$todo" ] && grn "  Every step is done."
     return 0
@@ -374,17 +539,28 @@ install_steps(){
     exit 1
   fi
   trap 'as_owner rm -f "$CONFIRMED" 2>/dev/null' EXIT
+  # The screen read ea-bot's copy a second time. When its serve values are
+  # not the ones this run read first, the copy changed in between.
+  if [ -n "$PLAN_JSON" ] && ! plan_is_confirmed; then
+    red "Setup's config changed while this ran: the web chat's values on the screen are not the ones read before it."
+    red "Nothing was changed. Check $(config_tree)/config/ea-config.json, then run this again."
+    exit 1
+  fi
   for u in $todo; do
     i=$((i + 1))
     bold "Step $i of $n: $(unit_title "$u")"
+    # After the hardening the web chat's values come from your private
+    # chat.json, so the route is never built from ea-bot's copy.
+    [ "$u" = web-serve ] && read_plan
     if unit_done "$u"; then
       grn "  done by an earlier step"
       continue
     fi
     echo "  What: $(unit_what "$u")"
     echo "  Why:  $(unit_why "$u")"
+    UNIT_NOTE=""
     if unit_run "$u"; then
-      grn "  $(unit_title "$u"): done"
+      grn "  $(unit_title "$u"): done$UNIT_NOTE"
     else
       red "  $(unit_title "$u"): failed (see above); the steps after it still run"
       failed_units="$failed_units $u"

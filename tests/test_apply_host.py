@@ -264,7 +264,74 @@ def _sh(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-def _host(tmp_path, chat=None):
+SERVE_FIXTURES = ROOT / "tests" / "fixtures" / "tailscale_serve"
+SERVE_HOST = "host.tail0000.ts.net"
+
+
+def fake_tailscale(state, log) -> str:
+    """The body of a tailscale for the root step. `serve status --json`
+    prints {state}/serve.json (an empty config without one) and exits 1
+    with {state}/status-fails. `serve ... <target>` logs the call and makes
+    the route to that target. A Unix socket target is refused as a release
+    from before them does with {state}/no-unix, and fails with the text of
+    {state}/unix-error when that file is there."""
+    route = ('{"TCP":{"8444":{"HTTPS":true}},"Web":{"%s:8444":{"Handlers":{"/chat":{"Proxy":"%%s"}}}}}'
+             % SERVE_HOST)
+    return ('if [ "$1" = version ]; then echo 1.98.1; exit 0; fi\n'
+            'if [ "$2" = status ]; then\n'
+            f'  [ -e {state}/status-fails ] && {{ echo "failed to connect to local tailscaled" >&2; exit 1; }}\n'
+            f'  if [ -e {state}/serve.json ]; then cat {state}/serve.json; else echo "{{}}"; fi\n'
+            '  exit 0\n'
+            'fi\n'
+            f'echo "tailscale $*" >> {log}\n'
+            'target="${@: -1}"\n'
+            'case "$target" in unix:*)\n'
+            f'  [ -e {state}/no-unix ] && {{ echo "invalid argument format" >&2; exit 1; }}\n'
+            f'  [ -e {state}/unix-error ] && {{ cat {state}/unix-error >&2; exit 1; }} ;;\n'
+            'esac\n'
+            f"printf '{route}\\n' \"$target\" > {state}/serve.json\n")
+
+
+def serve_config(target: str, port: int = 8444, path: str = "/chat", funnel: bool = False) -> str:
+    """A serve config, as `tailscale serve status --json` prints it, with
+    one handler."""
+    cfg = {"TCP": {str(port): {"HTTPS": True}},
+           "Web": {f"{SERVE_HOST}:{port}": {"Handlers": {path: {"Proxy": target}}}}}
+    if funnel:
+        cfg["AllowFunnel"] = {f"{SERVE_HOST}:{port}": True}
+    return json.dumps(cfg, indent=2) + "\n"
+
+
+def serve_fixture(name: str, socket_path="") -> str:
+    """A file of tests/fixtures/tailscale_serve: serve configs in the form
+    `tailscale serve status --json` prints (ipn.ServeConfig), with more
+    than one listener, host names made up, and the socket path filled in."""
+    return (SERVE_FIXTURES / name).read_text().replace("@SOCKET@", str(socket_path))
+
+
+def served(state) -> str:
+    """The target of the chat's handler in the fake's serve config."""
+    return json.loads((state / "serve.json").read_text())["Web"][f"{SERVE_HOST}:8444"]["Handlers"]["/chat"]["Proxy"]
+
+
+def socket_at(path: Path) -> Path:
+    """A real Unix socket at `path` (bound by its name: a test's path is
+    longer than a socket address may be)."""
+    import os
+    import socket
+    path.parent.mkdir(parents=True, exist_ok=True)
+    here = os.getcwd()
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        os.chdir(path.parent)
+        s.bind(path.name)
+    finally:
+        os.chdir(here)
+        s.close()
+    return path
+
+
+def _host(tmp_path, chat=None, web=None):
     import os
     code, owner, bot, live, state, fake = (tmp_path / n for n in
                                            ("code", "owner", "bot", "live", "state", "bin"))
@@ -284,7 +351,7 @@ def _host(tmp_path, chat=None):
         (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
     block = chat if chat is not None else {
         "frontend": "web", "web": {"port": 8470, "base_path": "/chat", "public_url": WEB_URL,
-                                   "tailscale_login": WEB_LOGIN}}
+                                   "tailscale_login": WEB_LOGIN, **(web or {})}}
     (owner / ".ea" / "config" / "ea-config.json").write_text(json.dumps(
         {"profile": "assistant" if chat is None else "reviewer", "profile_version": 2,
          "chat": block}))
@@ -320,15 +387,7 @@ def _host(tmp_path, chat=None):
     _sh(fake / "sudo", 'case "$*" in *boundary-audit.py*) echo \'{"results": []}\' ;;\n'
                        f'  "-n -u ea-bot true") [ -e {state}/ea-bot ] ;;\n'
                        f'  *) echo "sudo $*" >> {log}; exit 1 ;; esac\n')
-    # tailscale: `serve status` prints the routes; `serve ... <target>` logs
-    # and makes the route to that target. With {state}/no-unix it refuses a
-    # Unix socket target, as a release from before them does.
-    _sh(fake / "tailscale", f'if [ "$2" = status ]; then cat {state}/serve.txt 2>/dev/null; exit 0; fi\n'
-                            f'echo "tailscale $*" >> {log}\n'
-                            'target="${@: -1}"\n'
-                            f'case "$target" in unix:*) [ -e {state}/no-unix ] && '
-                            '{ echo "invalid argument format" >&2; exit 1; } ;; esac\n'
-                            f'echo "|-- /chat proxy $target" > {state}/serve.txt\n')
+    _sh(fake / "tailscale", fake_tailscale(state, log))
     _sh(fake / "crontab", f'cat {state}/crontab 2>/dev/null\n')
     _sh(fake / "uname", "echo Linux\n")
     env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER="owner",
@@ -392,7 +451,7 @@ def test_a_new_install_is_one_command_with_one_screen(tmp_path):
     a send path are typed back, the rest take one yes; each step then says
     what and why, runs in order, and the seed gets the confirmed values."""
     script, env, log, state, owner = _host(tmp_path)
-    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    rc, out = _on_a_terminal(script, env, TYPED)
     assert rc == 0, out
     screen = out.index("Every value this run uses, on one screen")
     assert screen < out.index("Step 1 of 6: the service account")
@@ -414,7 +473,7 @@ def test_a_new_install_is_one_command_with_one_screen(tmp_path):
                      "setup.sh"], _logged(log)
     sock = f"unix:{owner}/.ea-private/webchat-serve.sock"
     assert f"tailscale serve --bg --https=8444 --set-path /chat {sock}" in _logged(log)
-    assert (state / "serve.txt").read_text().strip() == f"|-- /chat proxy {sock}"
+    assert served(state) == sock
     # Non-interactive: the cron step installs the lines and starts no sign-in.
     assert "setup.sh --install-cron --non-interactive" in _logged(log)
     seen = json.loads((state / "confirmed-seen.json").read_text())
@@ -445,7 +504,7 @@ def test_plan_on_a_done_install_lists_each_step_as_done(tmp_path):
                       "the hardened services", "the web chat on your tailnet", "the cron lines"], section
     assert "to do" not in section and "  Every step is done." in section
     # and which route it found for the web chat
-    assert "tailscale serve reaches it on a private Unix socket, the strong way" in section
+    assert "tailscale serve reaches it on the chat's private Unix socket, the strong way" in section
     assert len(_logged(log)) == 7, "--plan ran nothing"
 
 
@@ -456,80 +515,303 @@ def _serve_section(script, env) -> str:
     return r.stdout.split("The install's root steps", 1)[1].split("Checking this machine", 1)[0]
 
 
+TYPED = f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n"
+DONE = r"^  done   the web chat on your tailnet$"
+TO_DO = "to do  the web chat on your tailnet"
+
+
+def _chat_socket(owner) -> Path:
+    return owner / ".ea-private" / "webchat-serve.sock"
+
+
 def test_a_route_to_the_chats_socket_is_done_and_is_never_moved_back_to_tcp(tmp_path):
     """A host that moved tailscale serve to the chat's Unix socket: the web
     chat step is done, --plan says which route it found, and a full run
-    never calls tailscale serve, so the route stays on the socket."""
+    never calls tailscale serve, so the route stays on the socket. The
+    status is a config with a second listener, as a real host prints."""
     script, env, log, state, owner = _host(tmp_path)
-    route = f"|-- /chat proxy unix:{owner}/.ea-private/webchat-serve.sock\n"
-    (state / "serve.txt").write_text("https://host.tail0000.ts.net:8444 (tailnet only)\n" + route)
+    sock = socket_at(_chat_socket(owner))
+    route = serve_fixture("socket.json", sock)
+    (state / "serve.json").write_text(route)
     section = _serve_section(script, env)
-    assert re.search(r"^  done   the web chat on your tailnet$", section, re.M), section
+    assert re.search(DONE, section, re.M), section
     assert "on a private Unix socket, the strong way" in section
-    assert "to do  the web chat" not in section and "http://127.0.0.1" not in section
-    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert TO_DO not in section and "http://127.0.0.1" not in section
+    rc, out = _on_a_terminal(script, env, TYPED)
     assert rc == 0, out
     assert "Step 5 of 5: the cron lines" in out and "the web chat on your tailnet" not in out.split("Step 1 of 5")[1]
     assert not any(ln.startswith("tailscale") for ln in _logged(log)), _logged(log)
-    assert (state / "serve.txt").read_text().endswith(route)
-
-
-def test_a_socket_route_you_chose_on_the_chats_path_counts_too(tmp_path):
-    script, env, log, state, owner = _host(tmp_path)
-    route = "|-- /chat proxy unix:/srv/made-up/chat.sock\n"
-    (state / "serve.txt").write_text(route)
+    assert (state / "serve.json").read_text() == route
+    # the same route while the chat is down: still done, and the line says the socket is not there
+    sock.unlink()
     section = _serve_section(script, env)
-    assert re.search(r"^  done   the web chat on your tailnet$", section, re.M), section
-    assert "on a private Unix socket" in section
-    # a socket route on another path is another program's
-    (state / "serve.txt").write_text("|-- /decks proxy unix:/srv/made-up/decks.sock\n")
-    assert "to do  the web chat on your tailnet" in _serve_section(script, env)
+    assert re.search(DONE, section, re.M) and "the socket is not there now" in section
 
 
-def test_a_route_over_tcp_is_left_as_it_is_and_plan_prints_the_line_that_moves_it(tmp_path):
+def test_only_the_handler_on_the_chats_own_port_and_path_counts(tmp_path):
+    """The check read the status as text and took any line with `unix:` on
+    the chat's path, or the chat's TCP target anywhere, for the chat's
+    route. It reads the config: the handler on exactly the chat's HTTPS
+    port and path, and its target exactly."""
+    script, env, log, state, owner = _host(tmp_path)
+    sock = socket_at(_chat_socket(owner))
+    # the chat's socket on another port, and on another path: not the chat's route
+    (state / "serve.json").write_text(serve_fixture("elsewhere.json", sock))
+    assert TO_DO in _serve_section(script, env)
+    (state / "serve.json").write_text(serve_config(f"unix:{sock}", path="/other"))
+    assert TO_DO in _serve_section(script, env)
+    # the chat's TCP target as the start of another one, on another port
+    (state / "serve.json").write_text(serve_config("http://127.0.0.1:8470/chatty", port=443, path="/chatty"))
+    assert TO_DO in _serve_section(script, env)
+    # the chat's socket path as the start of another path
+    (state / "serve.json").write_text(serve_config(f"unix:{sock}.evil"))
+    section = _serve_section(script, env)
+    assert TO_DO in section and f"no socket is at unix:{sock}.evil" in section
+    assert "the strong way" not in section
+    # another program on the chat's own address
+    (state / "serve.json").write_text(serve_config("http://127.0.0.1:9999/chat"))
+    section = _serve_section(script, env)
+    assert TO_DO in section and "it proxies to http://127.0.0.1:9999/chat, which is not the chat" in section
+    # the right socket, open to the public internet
+    (state / "serve.json").write_text(serve_fixture("funnel.json", sock))
+    section = _serve_section(script, env)
+    assert TO_DO in section and "Funnel is on for it" in section
+    assert "sudo tailscale funnel --https=8444 off" in section and "the strong way" not in section
+    # the TCP route among other listeners
+    (state / "serve.json").write_text(serve_fixture("tcp.json"))
+    section = _serve_section(script, env)
+    assert re.search(DONE, section, re.M) and "over loopback TCP, the weaker way" in section
+
+
+def test_another_socket_of_yours_warns_and_one_in_the_assistants_home_fails(tmp_path):
+    """A socket route that is not the chat's own counted as done and
+    "strong" whatever the socket. One of yours, in a folder only you can
+    write, is left and named with the line that moves it. One in the
+    assistant's home is not taken: the step fails and changes nothing."""
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, TYPED)
+    assert rc == 0, out
+    calls = len(_logged(log))
+    mine = socket_at(tmp_path / "srv" / "chat.sock")
+    mine.parent.chmod(0o700)
+    (state / "serve.json").write_text(serve_config(f"unix:{mine}"))
+    section = _serve_section(script, env)
+    assert re.search(DONE, section, re.M), section
+    assert f"on unix:{mine}, a socket of yours that is not the chat's own" in section
+    fix = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{_chat_socket(owner)}"
+    assert fix in section and "the strong way" not in section
+    # and on a run without --plan, in one line
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "The install's root steps: all done." in r.stdout
+    assert f"a socket of yours that is not the chat's own" in r.stdout and fix in r.stdout
+    # the same folder, open to another account
+    mine.parent.chmod(0o777)
+    section = _serve_section(script, env)
+    assert TO_DO in section and "another account can write the folder" in section
+    mine.parent.chmod(0o700)
+    # a socket in the assistant's home
+    theirs = socket_at(tmp_path / "bot" / "run" / "chat.sock")
+    route = serve_config(f"unix:{theirs}")
+    (state / "serve.json").write_text(route)
+    section = _serve_section(script, env)
+    assert TO_DO in section and f"is inside {tmp_path / 'bot'}, which the assistant controls" in section
+    assert "the strong way" not in section
+    rc, out = _on_a_terminal(script, env, "yes\n")
+    assert rc == 1, out
+    assert "nothing was published or changed" in out and "the web chat on your tailnet: failed" in out
+    assert len(_logged(log)) == calls and (state / "serve.json").read_text() == route
+
+
+def test_a_route_over_tcp_is_left_as_it_is_and_every_run_prints_the_line_that_moves_it(tmp_path):
     """An install from before the socket: the step counts as done, so an
-    update changes nothing by itself; --plan says the route is the weaker
-    one and prints the line that moves it."""
+    update changes nothing by itself; --plan and a plain run both say the
+    route is the weaker one and print the line that moves it."""
     script, env, log, state, owner = _host(tmp_path)
-    route = "|-- /chat proxy http://127.0.0.1:8470/chat\n"
-    (state / "serve.txt").write_text(route)
+    route = serve_config("http://127.0.0.1:8470/chat")
+    (state / "serve.json").write_text(route)
     section = _serve_section(script, env)
-    assert re.search(r"^  done   the web chat on your tailnet$", section, re.M), section
+    assert re.search(DONE, section, re.M), section
     assert "over loopback TCP, the weaker way, and this step leaves it so" in section
-    assert (f"sudo tailscale serve --bg --https=8444 --set-path /chat "
-            f"unix:{owner}/.ea-private/webchat-serve.sock") in section
-    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    fix = f"sudo tailscale serve --bg --https=8444 --set-path /chat unix:{_chat_socket(owner)}"
+    assert fix in section
+    rc, out = _on_a_terminal(script, env, TYPED)
     assert rc == 0, out
     assert not any(ln.startswith("tailscale") for ln in _logged(log)), _logged(log)
-    assert (state / "serve.txt").read_text() == route
+    assert (state / "serve.json").read_text() == route
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0 and "The install's root steps: all done." in r.stdout, r.stdout + r.stderr
+    assert "the web chat: tailscale serve reaches it over loopback TCP, the weaker way" in r.stdout
+    assert fix in r.stdout
 
 
 def test_a_tailscale_that_takes_no_socket_target_gets_tcp_with_the_reason(tmp_path):
     script, env, log, state, owner = _host(tmp_path)
     (state / "no-unix").touch()
-    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    rc, out = _on_a_terminal(script, env, TYPED)
     assert rc == 0, out
     assert "did not take the chat's private socket as a target" in out
     assert "Publishing over loopback TCP instead, the weaker way" in out
+    # the step's own line says which way it went
+    assert "the web chat on your tailnet: done over loopback TCP, the weaker way" in out
     calls = [ln for ln in _logged(log) if ln.startswith("tailscale")]
     assert [c.rsplit(" ", 1)[1].split(":", 1)[0] for c in calls] == ["unix", "http"], calls
-    assert (state / "serve.txt").read_text().strip() == "|-- /chat proxy http://127.0.0.1:8470/chat"
+    assert served(state) == "http://127.0.0.1:8470/chat"
 
 
-def test_the_step_never_replaces_a_route_it_finds():
-    """unit_run's own guard, apart from the check that lists the step: a
-    route found (either kind) returns before any `tailscale serve` that
-    would write one, and the TCP form runs only where no socket route is."""
-    src = SCRIPT.read_text()
-    run = src[src.index("unit_run(){"):src.index("install_steps(){")]
-    step = run[run.index("    web-serve)"):run.index("    harden)")]
-    guard = step.index('if [ "$found" != none ]; then')
-    assert guard < step.index('"unix:$sock"') < step.index('"$(serve_tcp)"')
-    assert "return 0" in step[guard:step.index('"unix:$sock"')]
-    assert step.count("tailscale serve --bg") == 2
-    # macOS has no socket of the chat's: its order keeps TCP, and counts a socket route as done
+def _seeded(owner, **web) -> None:
+    """Your private chat.json, as the hardening writes it."""
+    f = owner / ".ea-private" / "chat.json"
+    f.write_text(json.dumps({"frontend": "web", "web": {"port": 8470, "public_url": WEB_URL,
+                                                        "tailscale_login": WEB_LOGIN, **web}}))
+    f.chmod(0o600)
+
+
+def _drive(script, env, call: str):
+    """Run `call` with the script's own functions, as root on the fake
+    host: the script up to where it starts its steps, then the call."""
+    src = Path(script).read_text()
+    head = src[:src.index('INSTALL_FAILED=""\ninstall_steps || exit 1')]
+    return subprocess.run(["bash", "-c", head + "\n" + call, str(script)], capture_output=True, text=True,
+                          env=env, stdin=subprocess.DEVNULL)
+
+
+RUN_SERVE = 'read_plan; unit_run web-serve; echo "rc=$? note=$UNIT_NOTE"'
+
+
+def _serve_calls(log) -> list[str]:
+    return [ln.rsplit(" ", 1)[1] for ln in _logged(log) if ln.startswith("tailscale serve")]
+
+
+def test_the_step_itself_never_replaces_a_route_that_appeared_after_the_listing(tmp_path):
+    """unit_run's own guard, reached with a route that was not there when
+    the steps were listed: either kind is left, and no `tailscale serve`
+    call is made."""
+    script, env, log, state, owner = _host(tmp_path)
+    _seeded(owner)
+    for route, said in ((serve_fixture("socket.json", _chat_socket(owner)), "the chat's private Unix socket"),
+                        (serve_fixture("tcp.json"), "over loopback TCP, the weaker way")):
+        (state / "serve.json").write_text(route)
+        r = _drive(script, env, RUN_SERVE)
+        assert "rc=0 note=\n" in r.stdout and "left as it is: " in r.stdout and said in r.stdout, r.stdout + r.stderr
+        assert _serve_calls(log) == [] and (state / "serve.json").read_text() == route
+    # a route it does not take is not replaced either
+    route = serve_config("http://127.0.0.1:9999/chat")
+    (state / "serve.json").write_text(route)
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=1" in r.stdout and "nothing was published or changed" in r.stdout, r.stdout + r.stderr
+    assert _serve_calls(log) == [] and (state / "serve.json").read_text() == route
+    # with no route it publishes on the socket
+    (state / "serve.json").unlink()
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=0 note=\n" in r.stdout, r.stdout + r.stderr
+    assert _serve_calls(log) == [f"unix:{_chat_socket(owner)}"]
+
+
+def test_a_status_that_cannot_be_read_is_not_no_route(tmp_path):
+    """A failed `tailscale serve status` read as "no route", so a host with
+    the socket route could reach the publish, and its TCP fallback. It is
+    unknown: the step is not done, publishes nothing and fails."""
+    script, env, log, state, owner = _host(tmp_path)
+    _seeded(owner)
+    (state / "serve.json").write_text(serve_fixture("socket.json", _chat_socket(owner)))
+    (state / "status-fails").touch()
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=1" in r.stdout and "the route could not be read" in r.stdout, r.stdout + r.stderr
+    assert "nothing was published or changed" in r.stdout and _serve_calls(log) == []
+    section = _serve_section(script, env)
+    assert TO_DO in section and "the route could not be read" in section
+    # an answer that is not the serve config is unknown too
+    (state / "status-fails").unlink()
+    (state / "serve.json").write_text("Warning: client version != tailscaled server version\n")
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=1" in r.stdout and _serve_calls(log) == [], r.stdout + r.stderr
+
+
+def test_only_the_refusal_of_a_socket_target_falls_back_to_tcp(tmp_path):
+    """Any failure of the socket call was read as "an older release" and
+    answered with a TCP publish. Only that release's refusal is; another
+    error (a busy port, a daemon that restarts) stops the step with
+    nothing published."""
+    script, env, log, state, owner = _host(tmp_path)
+    _seeded(owner)
+    (state / "unix-error").write_text("error: listener already exists for port 8444\n")
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=1" in r.stdout and "listener already exists for port 8444" in r.stdout, r.stdout + r.stderr
+    assert "nothing was published over TCP" in r.stdout
+    assert _serve_calls(log) == [f"unix:{_chat_socket(owner)}"] and not (state / "serve.json").exists()
+    # the release's own refusal: TCP, and the result says so
+    (state / "unix-error").unlink()
+    (state / "no-unix").touch()
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=0 note= over loopback TCP, the weaker way" in r.stdout, r.stdout + r.stderr
+    assert _serve_calls(log)[1:] == [f"unix:{_chat_socket(owner)}", "http://127.0.0.1:8470/chat"]
+
+
+def test_the_route_is_built_from_your_private_chat_settings_only(tmp_path):
+    """Root gave tailscale serve values read from the assistant's copy of
+    the config. The step runs only once your private chat.json exists, and
+    takes its values from that file."""
+    script, env, log, state, owner = _host(tmp_path, web={"port": 8471})
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=1" in r.stdout and "waits for your private chat settings" in r.stdout, r.stdout + r.stderr
+    assert _serve_calls(log) == []
+    # chat.json names another port and turns the socket off: those are the values used
+    _seeded(owner, port=8472, unix_socket="")
+    r = _drive(script, env, RUN_SERVE)
+    assert "rc=0" in r.stdout and _serve_calls(log) == ["http://127.0.0.1:8472/chat"], r.stdout + r.stderr
+
+
+def test_a_socket_the_assistant_could_open_is_refused_before_anything_runs(tmp_path):
+    """With no private chat.json yet the plan reads the assistant's copy of
+    the config. A socket path there, or a store the socket lies beside, in
+    the assistant's tree or home or in a folder anyone can write, gave root
+    that path for `tailscale serve`. It is a refusal: nothing runs."""
+    wide = tmp_path / "wide"
+    wide.mkdir()
+    wide.chmod(0o777)
+    for n, (web, word) in enumerate((
+            ({"unix_socket": str(tmp_path / "h0" / "owner" / ".ea" / "run" / "c.sock")}, "which the resident controls"),
+            ({"unix_socket": "/home/ea-bot/run/c.sock"}, "which the resident controls"),
+            ({"store_path": str(wide / "webchat.sqlite")}, "mode 0o777"))):
+        script, env, log, state, owner = _host(tmp_path / f"h{n}", web=web)
+        r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "setup's config cannot be taken as it is" in r.stdout and word in r.stdout, r.stdout
+        assert "unix:" not in r.stdout and "the web chat on your tailnet" not in r.stdout
+        rc, out = _on_a_terminal(script, env, TYPED)
+        assert rc == 1 and "Nothing was changed." in out and word in out, out
+        assert _logged(log) == [] and not (state / "serve.json").exists()
+
+
+def test_a_config_that_changes_while_the_screen_is_up_stops_the_run(tmp_path):
+    """The values for tailscale serve were read before the screen, and the
+    screen read the config again. A copy changed between the two reads
+    showed a clean screen while root used the first values."""
+    script, env, log, state, owner = _host(tmp_path)
+    conf = owner / ".ea" / "config" / "ea-config.json"
+    doc = json.loads(conf.read_text())
+    doc["chat"]["web"]["unix_socket"] = ""
+    (state / "flipped.json").write_text(json.dumps(doc))
+    _sh(tmp_path / "bin" / "runuser",
+        'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift\n'
+        f'case " $* " in *" confirm "*) cp {state}/flipped.json {conf} ;; esac\n'
+        'exec "$@"\n')
+    rc, out = _on_a_terminal(script, env, TYPED)
+    assert rc == 1, out
+    assert "Setup's config changed while this ran" in out and "Nothing was changed." in out
+    assert _logged(log) == []
+    assert not (owner / ".ea-private" / "apply-host-confirmed.json").exists()
+
+
+def test_the_macos_order_keeps_tcp_and_leaves_a_route_it_finds():
+    """macOS has no socket of the chat's: its order publishes over TCP
+    only, behind the same read of the route (tests/test_apply_host_macos.py
+    runs it)."""
     mac = (ROOT / "deploy" / "apply-host-macos.sh").read_text()
-    assert '[ "$(serve_found "$ts")" != none ]' in mac and "unix:" not in mac.split("mac_run(){")[1].split("web-serve)")[1].split(";;")[0]
+    step = mac.split("mac_run(){")[1].split("    web-serve)")[1].split("    services)")[0]
+    assert "unix:" not in step and step.index('serve_read "$ts"') < step.index('"$ts" serve --bg')
 
 
 def test_a_value_not_typed_back_changes_nothing(tmp_path):
