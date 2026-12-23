@@ -756,10 +756,17 @@ def test_a_relayed_file_is_a_raster_image_or_plain_bytes():
 
 
 def test_the_apps_gated_card_kinds_are_the_bots():
-    """A card whose press passes the confirmation gate shows a lock; the app
-    keeps its own list of those kinds, and it is the one in
-    botcore/chat/action_requests.py."""
+    """A card whose press passes the confirmation gate shows a lock. The bot
+    says which (`locked` on the card, from the one list in
+    botcore/chat/action_requests.py); the app keeps no list of kinds and
+    draws the lock from that mark alone."""
     sys.path.insert(0, str(TESTS.parent / "botcore"))
     from botcore.chat import action_requests
-    line = re.search(r"^const GATED = new Set\(\[(.*?)\]\);", read("app.js"), re.M).group(1)
-    assert set(re.findall(r"'([a-z_]+)'", line)) == set(action_requests.GATED)
+    js = read("app.js")
+    assert "const GATED" not in js and "GATED.has(" not in js
+    body = js[js.index("function renderCard(msg)"):]
+    assert "if (c.locked === true) head.prepend(emojiNode('lock'), ' ');" in body[:body.index("\n}\n")]
+    # no line of the app names two of the gated kinds as strings: a list of them would
+    names = [f"'{k}'" for k in action_requests.GATED]
+    listed = [ln for ln in js.splitlines() if sum(n in ln for n in names) >= 4]
+    assert not listed, listed
