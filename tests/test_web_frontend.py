@@ -44,8 +44,16 @@ def as_tailscaled(f: WebFrontend) -> WebFrontend:
     the checks of the forwarded source and the daemon's version have their
     own tests (test_web_hardening)."""
     uid = os.geteuid()
+
+    def own(peer, local) -> bool:
+        got = wf.peer_uid(peer, local)
+        if got != uid and wf.DARWIN:
+            # A refusal here fails the test with a bare 401: say why the lookup gave no socket.
+            print(f"as_tailscaled: the peer lookup gave uid {got}: {wf.mac_peer.last_reason()}",
+                  file=sys.stderr)
+        return got == uid
     if wf.PROC_NET[0].exists() or wf.DARWIN:
-        f.peer_is_tailscaled = lambda peer, local: wf.peer_uid(peer, local) == uid
+        f.peer_is_tailscaled = own
     else:
         f.peer_is_tailscaled = lambda peer, local: True
     f.header_refusal = lambda forwarded, **kw: ""
