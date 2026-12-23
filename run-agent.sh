@@ -336,6 +336,15 @@ EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/role_vocabulary.py" adopt 
 EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/owner_identity.py" adopt --quiet \
     >>"$LOG_FILE" 2>&1 || true
 
+# The owner's own copy of the policy switches (preprocessor/policy_switches.py):
+# a switch that copy does not name yet (a first run, or a switch a newer
+# release adds) is copied from ea-config.json, once, in the owner-private
+# directory. A read of a switch never writes: the mail mediator and its
+# tools read the file where they cannot write it. It writes nothing when
+# the copy names every switch, and a failure never stops the run.
+EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/policy_switches.py" adopt --quiet \
+    >>"$LOG_FILE" 2>&1 || true
+
 # -------------------------------------------------------------------
 # Step 1: Run preprocessor (no Claude tokens)
 # -------------------------------------------------------------------

@@ -131,7 +131,7 @@ Turning a switch off in `ea-config.json` works as before. Turning one on
 needs your copy too: `python3
 /opt/ea-system/preprocessor/policy_switches.py set
 <switch> on` (as yourself; it turns both copies on). Your copy is made
-from `ea-config.json` the first time it is needed, and setup records an
+from `ea-config.json` by the first scheduled run, and setup records an
 answer that turns a switch on in it. `policy_switches.py show` lists
 both copies and what applies.
 
