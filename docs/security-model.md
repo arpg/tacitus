@@ -1014,7 +1014,15 @@ a different draft, or re-points at other content fails verification and
 is dropped with an alarm. A bare `pre-approved:` marker fails too. A
 version 1 entry (`pre-approved:v1:`) binds no content, so the cron
 drops it with an alarm that says to schedule it again, even when its
-MAC is valid. Both checks that can fail
+MAC is valid. The rows the send closes are bound at the same click:
+`schedule-send` takes the rows the owner's record of the draft names
+then, no wider than the rows the card held when it went up, and signs
+that list with the same key, bound to the entry's credential
+(`scheduled_sends.rows_signature`). When the send goes out, only a list
+whose signature verifies is closed. A row the draft came to name after
+the click, a row only the queue entry names, and every row of an entry
+with no signed list get a close proposal for the owner to confirm; the
+mail itself still goes out as approved. Both checks that can fail
 without user involvement (ISO parse, key readable) run BEFORE the
 one-time token is consumed, so an operational fault never burns an
 approval.
@@ -2201,10 +2209,22 @@ rules, and where each is enforced:
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A row a lane moved to another thread
-  does not fold at once into a row of that thread, and a repeat folds at
+  does not fold at once into a row of that thread, the owner's reply or
+  archive on that thread proposes on it and never closes it
+  (`closure.thread_is_lanes`), and a repeat folds at
   once only into the row that was on the list first. A scheduled send
-  closes the rows the owner's record of the draft names and proposes a
-  row only the staged file names.
+  closes the rows the owner's click bound to it and proposes any other.
+- **A shared work case is not evidence by itself.** A model lane can put
+  a row into a work case with a case verb, so two rows in one case do
+  not fold on a lane's word. The owner's side keeps its own record of
+  the links it made (`~/.ea-private/case-links.json`, `case_links.py`:
+  intake, the owner's tap, his shell; never a lane's verb). A lane's
+  fold of two rows of one case is a claim the owner's step checks after
+  the run (`ledger.py check-claims`, `ledger.owner_joined`): it closes
+  when that record holds both rows in the case they share now, and
+  otherwise stays a proposal the owner confirms. A fold a case verb
+  itself makes (a second row on a part, a merge of two cases) is a
+  proposal when a lane ran the verb.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the

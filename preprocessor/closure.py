@@ -140,6 +140,11 @@ MAIL_DONE_SIGNALS = frozenset({"replied_and_archived", "replied_with_document"})
 # not asked again when he writes in the thread once more (vetoed()).
 THREAD_REPLY_SIGNALS = REPLY_SIGNALS | frozenset({
     "reply_in_thread", "user_wrote_in_thread", "handled_in_thread"})
+# Evidence that reaches a row through its mail thread: the owner's own
+# message there, or his archive of it. A thread a model lane gave a row
+# (ledger._thread_set_by_lane) is not the row's own, so such evidence
+# proposes on it and never closes (thread_is_lanes).
+THREAD_EVIDENCE = THREAD_REPLY_SIGNALS | ARCHIVE_SIGNALS | MAIL_DONE_SIGNALS
 # Bookkeeping that loses no obligation: a duplicate folded into a row that
 # stays open, a detector sibling answered by the same evidence, and an
 # item that follows its parts (ledger.roll_up: every part done, every part
@@ -677,6 +682,20 @@ def already_closed(conn, entry_id: str) -> dict:
             "closed_by": str(by.get("signal") or "") if isinstance(by, dict) else ""}
 
 
+def thread_is_lanes(conn, entry: dict, signal: str) -> bool:
+    """True when `signal` reaches the row through its thread (THREAD_EVIDENCE)
+    and a write that was not the owner's put the row on that thread: a
+    lane could move any row onto a thread the owner is about to answer, so
+    his reply there is a proposal on it, never a close. A history that
+    cannot be read counts as a lane's move."""
+    if signal not in THREAD_EVIDENCE or is_plugin_row(entry):
+        return False
+    try:
+        return bool(_ledger._thread_set_by_lane(conn, entry.get("id") or ""))
+    except Exception:
+        return True
+
+
 def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
            note: str, evidence=None, evidence_ts: str = "",
            sweep: bool | None = None, why: str = "") -> dict:
@@ -706,6 +725,9 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
         return {"action": "vetoed", "why": f"the user kept this row open against {signal}"}
     t = tier(signal, entry)
     move = hill_move(signal, entry, actor, t)
+    if (t == DECISIVE or move in AT_ONCE) and thread_is_lanes(conn, entry, signal):
+        return propose(conn, entry_id, signal=signal, actor=actor, note=why or note,
+                       evidence=evidence, evidence_ts=evidence_ts, _row=row)
     if move == DEMOTED:
         return propose(conn, entry_id, signal=signal, actor=actor, note=why or note,
                        evidence=evidence, evidence_ts=evidence_ts, _row=row, _tier=DEMOTED)
@@ -898,8 +920,9 @@ def propose_or_promote(conn: sqlite3.Connection, entry_id: str, *, signal: str, 
             return {"action": "skipped", "why": cases.refusal(entry)}
         if _ledger.is_item(entry) and not cases.is_case_row(entry):
             return {"action": "skipped", "why": _ledger.ITEM_REFUSAL}
-        move = "" if vetoed(entry, signal, evidence_ts) else hill_move(signal, entry, actor,
-                                                                       PROPOSAL)
+        move = "" if (vetoed(entry, signal, evidence_ts)
+                      or thread_is_lanes(conn, entry, signal)) else hill_move(
+            signal, entry, actor, PROPOSAL)
         if move in AT_ONCE:
             ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
                              evidence_ts=evidence_ts, tier_=move, why=note,

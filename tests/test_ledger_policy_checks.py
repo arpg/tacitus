@@ -543,6 +543,37 @@ def test_the_record_of_case_links_is_the_owners_alone(led, monkeypatch):
     assert mode == 0o600
 
 
+def _reply_seen(rid: str) -> dict:
+    """The owner's process found his own reply on the row's thread."""
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    try:
+        res = closure.settle(conn, rid, signal="user_replied_outlook", actor="closure_scrubber",
+                             note="the user replied in its thread")
+        conn.commit()
+        return res
+    finally:
+        conn.close()
+
+
+def test_his_reply_on_a_thread_a_lane_gave_a_row_proposes(led, monkeypatch, capsys):
+    """Bypass: a lane moved a reply row onto another thread, and the
+    owner's reply there closed it. A thread a lane gave a row is not its
+    own: his reply is a proposal on it. On a thread his own process set
+    the reply closes as before (and on the thread a row came with:
+    test_closure_policy.py)."""
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-a2", "--conversation-id", "conv-9")
+    assert rc == 0 and row("response-a2")["conversation_id"] == "conv-9"
+    assert _reply_seen("response-a2")["action"] == "proposed"
+    assert row("response-a2")["status"] == "open"
+    led["owner"]["is"] = True
+    monkeypatch.delenv("EA_RUN_ID")
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-a1", "--conversation-id", "conv-7")
+    assert rc == 0, out
+    assert _reply_seen("response-a1")["action"] == "closed"
+    assert row("response-a2")["status"] == "open"
+
+
 def test_a_repeat_with_his_words_closes_both_once_the_words_are_found(led, monkeypatch, capsys):
     in_chat_turn(monkeypatch)
     rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of", "response-a1",

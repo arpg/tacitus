@@ -438,6 +438,9 @@ def _execute_schedule_send(channel: str, thread_ts: str,
         fingerprint = row.get("fingerprint") or ""
         if confirm_msg_ts and str(row.get("message_ts") or "") != str(confirm_msg_ts):
             fingerprint = ""
+        # The rows this card held when it went up: the send closes no row
+        # the draft came to name after that (schedule-send signs the list).
+        card_rows = row.get("rows") if fingerprint and isinstance(row.get("rows"), list) else None
         current = _fetch_draft_body(draft_id)
         if "error" in current:
             return _fail(f":x: Could not read the draft to schedule: {current['error']}")
@@ -488,6 +491,8 @@ def _execute_schedule_send(channel: str, thread_ts: str,
             "--description", description or "Scheduled send",
             f"--confirm-token={token}",
         ]
+        if card_rows is not None:
+            cmd.append(f"--card-rows={json.dumps(card_rows)}")
         if ledger_id:
             cmd.extend(["--ledger-id", ledger_id])
         result = sp.run(cmd, capture_output=True, text=True, timeout=30,
