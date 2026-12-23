@@ -2431,7 +2431,7 @@ fact that decides a security question has one reader. Its table (`FACTS`)
 names each fact, the copy in resident space, the owner-private source and
 the one function that applies that source in an owner process: the
 owner's addresses and the institution's domains (`identity.json`,
-`institution.owner_addresses`, `own_address`, `domains`), the pause and
+`institution.owner_addresses`, `own_address`, `own_draft_gmail`, `domains`), the pause and
 the gate switches (`policy.json`, `ea_config.is_ea_enabled`,
 `owner_allows`), the routing (`routing.json`), the chat owner
 (`chat.json`), the autonomy tiers, the closure policy and the plugin

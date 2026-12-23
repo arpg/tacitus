@@ -306,3 +306,100 @@ def test_the_lanes_that_read_the_address_go_through_the_reader(tree, monkeypatch
     _profile(tree, email=PLANTED)
     assert scheduling_engine._user_email() == ""
     assert remote_briefing._own_addresses() == set()
+
+
+# ── forms of a read the check follows ─────────────────────────────────
+
+CFG = "EA_DIR / 'config' / 'ea-config.json'"
+
+
+def test_a_file_opened_in_a_with_block_is_followed_to_its_parse():
+    inline = ("def paused():\n"
+              f"    with open({CFG}) as fh:\n"
+              "        cfg = json.load(fh)\n"
+              "    return cfg.get('ea_enabled')\n")
+    named = ("def paused():\n"
+             f"    path = {CFG}\n"
+             "    with path.open() as fh:\n"
+             "        cfg = json.load(fh)\n"
+             "    return cfg['ea_enabled']\n")
+    assert _facts(inline) == ["switch.paused"]
+    assert _facts(named) == ["switch.paused"]
+
+
+def test_a_helper_with_any_name_that_is_handed_the_file_is_a_parse():
+    src = ("def paused(_read):\n"
+           f"    cfg = _read({CFG})\n"
+           "    return cfg.get('ea_enabled')\n")
+    assert _facts(src) == ["switch.paused"]
+    by_keyword = ("def paused(fetch):\n"
+                  f"    cfg = fetch(source={CFG})\n"
+                  "    return cfg.get('ea_enabled')\n")
+    assert _facts(by_keyword) == ["switch.paused"]
+
+
+def test_a_tuple_assignment_and_a_walrus_are_followed():
+    pair = ("def paused():\n"
+            f"    cfg, err = json.loads(({CFG}).read_text()), None\n"
+            "    return cfg.get('ea_enabled')\n")
+    unpacked = ("def paused(_read):\n"
+                f"    cfg, err = _read({CFG})\n"
+                "    return cfg.get('ea_enabled')\n")
+    walrus = ("def paused():\n"
+              f"    if (cfg := json.loads(({CFG}).read_text())) and cfg.get('ea_enabled'):\n"
+              "        return True\n"
+              "    return cfg.get('drafting')\n")
+    assert _facts(pair) == ["switch.paused"]
+    assert _facts(unpacked) == ["switch.paused"]
+    assert _facts(walrus) == ["switch.gates", "switch.paused"]
+
+
+def test_pop_and_setdefault_read_a_key_as_get_does():
+    src = ("def route():\n"
+           f"    cfg = json.loads(({CFG}).read_text())\n"
+           "    chat = cfg.setdefault('chat', {})\n"
+           "    return cfg.pop('routing'), chat\n")
+    assert _facts(src) == ["chat.owner", "routing"]
+
+
+def test_a_private_word_elsewhere_in_the_statement_hides_no_read():
+    """A name with `private` in it, or `__file__`, counts only inside the
+    path expression that holds the file's name."""
+    src = ("private = 1\n"
+           "def tiers():\n"
+           "    return json.loads((EA_DIR / 'config' / 'autonomy-tiers.json').read_text()), private\n")
+    assert _facts(src) == ["autonomy.tiers"]
+    beside = ("def tiers(private_dir):\n"
+              "    mine = private_dir() / 'x.json', EA_DIR / 'config' / 'autonomy-tiers.json'\n"
+              "    return mine, __file__\n")
+    assert _facts(beside) == ["autonomy.tiers"]
+    owners = ("def tiers(private_dir):\n"
+              "    return json.loads((private_dir() / 'autonomy-tiers.json').read_text())\n")
+    template = ("def tiers():\n"
+                "    return (Path(__file__).parent / 'templates' / 'autonomy-tiers.json').read_text()\n")
+    assert _facts(owners) == [] and _facts(template) == []
+
+
+def test_the_bots_default_gmail_account_takes_the_owners_copy(tree, monkeypatch):
+    """Bypass: with a main address that is not a Gmail address, the bot's
+    default Gmail account at start was the first Gmail entry of the
+    profile's calendar_accounts, unchecked."""
+    import institution
+    import owner_identity as oi
+    mine = "owner.mail@gmail.com"
+    planted = "planted.account@gmail.com"
+    _profile(tree, email=ME, gmail_accounts=[mine], calendar_accounts=[ME, {"email": mine}])
+    assert institution.own_draft_gmail() == mine
+    monkeypatch.setattr(oi, "_is_owner", lambda: True)
+    assert oi.adopt()["written"] is True
+    _profile(tree, email=ME, gmail_accounts=[mine], calendar_accounts=[planted, mine])
+    assert institution.own_draft_gmail() == mine
+    _profile(tree, email=ME, calendar_accounts=[planted])
+    assert institution.own_draft_gmail() == ""
+    monkeypatch.setattr(oi, "_is_owner", lambda: False)
+    assert institution.own_draft_gmail() == planted
+    # the bot's start reads it through that one reader
+    src = (REPO / "ea-chat-bot.py").read_text()
+    assert "_GMAIL_ACCOUNT = _institution_mod.own_draft_gmail(_profile)" in src
+    assert '_profile.get("calendar_accounts"' not in src
+    assert "owner.draft_account" in ofl.BY_NAME

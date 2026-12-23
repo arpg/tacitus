@@ -14,6 +14,11 @@ read of the assistant-writable copy, from code that can run in an owner
 process, is a second answer to the same question, and this check reports
 it.
 
+Not in the table: the install mode, the calendars the assistant may read,
+the privacy rules, the owner's rules that close rows, the remote model's
+settings and the plugin policy. A second reader of one of those is not
+reported (issue #1008).
+
 FACTS is the table: the fact, the assistant-writable copy (file and, when
 the file holds other values too, the keys), the owner-private source, and
 the module that holds the one reader. EXCEPTIONS lists each accepted read
@@ -21,15 +26,18 @@ outside the reader with its reason: one entry per file and fact, with the
 source line of each accepted read, so a new read in an excepted file still
 fails.
 
-What counts as a read. For a fact with keys: a `.get("<key>")` or
-`["<key>"]` on a value that came from the copy. A value comes from the
-copy when it is the result of a raw loader the fact names (`ea_config.load`,
-`institution.profile`), of a JSON parser or loader over an expression that
-names the file (its path, or the text read from it), of a function in the
-same module that returns such a value, or when it is a name the fact lists as a
-hint (`profile`, `prof`). For a whole-file fact
-(the file holds nothing else): any expression that builds the copy's path,
-which is the file's name not joined to the owner-private directory.
+What counts as a read. For a fact with keys: a `.get("<key>")`,
+`.pop("<key>")`, `.setdefault("<key>")` or `["<key>"]` on a value that came
+from the copy. A value comes from the copy when it is the result of a raw
+loader the fact names (`ea_config.load`, `institution.profile`), of any
+call handed an expression that names the file (its path, the text read from
+it, or the handle `with open(...) as f` binds), unless the call only builds
+a path or reads text (_PATH_ONLY), of a function in the same module that
+returns such a value, or when it is a name the fact lists as a hint
+(`profile`, `prof`). A value is followed through a plain, a tuple and a
+walrus assignment. For a whole-file fact (the file holds nothing else): any
+expression that builds the copy's path, which is the file's name not joined
+to the owner-private directory in that same path expression.
 
 What it leaves out. Code on the resident side of an owner check (the body
 of `if not is_owner_process(): ...`), which never runs in an owner process;
@@ -72,8 +80,9 @@ class Fact:
     reader_files: tuple = ()       # the files that hold the reader and the two-copy rule
     loaders: tuple = ()            # (module, function, key path the result starts at)
     hints: tuple = ()              # local names that hold the copy's parsed content
-    # In a path: joined to the owner-private directory, or to the
-    # repository's own template (`__file__`), so not the install's copy.
+    # In the path expression that holds the file's name: joined to the
+    # owner-private directory, or to the repository's own template
+    # (`__file__`), so not the install's copy.
     private_markers: tuple = ("private_dir", "owner_path", ".ea-private", "private", "__file__")
 
 
@@ -96,6 +105,15 @@ FACTS = (
          reader="preprocessor/institution.py:domains",
          reader_files=("preprocessor/institution.py", "preprocessor/owner_identity.py"),
          loaders=(("institution", "profile", ()), ("institution", "block", ("institution",))),
+         hints=("profile", "prof", "user_profile")),
+    Fact(name="owner.draft_account",
+         says="which Gmail account the chat bot drafts and sends from when a card names none",
+         copy="user-profile.json",
+         keys=(("calendar_accounts",),),
+         owner_source="identity.json",
+         reader="preprocessor/institution.py:own_draft_gmail",
+         reader_files=("preprocessor/institution.py", "preprocessor/owner_identity.py"),
+         loaders=(("institution", "profile", ()),),
          hints=("profile", "prof", "user_profile")),
     Fact(name="switch.paused",
          says="whether the assistant is paused",
@@ -190,6 +208,16 @@ EXCEPTIONS: tuple = (
     {"file": "preprocessor/install_overlay.py", "fact": "owner.addresses", "reason": _NOTES,
      "lines": ['if profile.get("email"):', 'lines.append(f"- Work address: {profile[\'email\']}")',
                'gmail = [a for a in profile.get("gmail_accounts") or [] if isinstance(a, str)]']},
+    {"file": "preprocessor/install_overlay.py", "fact": "owner.draft_account", "reason": _NOTES,
+     "lines": ['cals = [a for a in profile.get("calendar_accounts") or [] if isinstance(a, str)]']},
+    {"file": "ea-chat-bot.py", "fact": "owner.draft_account",
+     "reason": "lists the calendars by name in the prompt text the assistant reads; no draft or "
+               "send takes an account from it",
+     "lines": ['for cal in profile.get("calendar_accounts") or []:']},
+    {"file": "preprocessor/chatbot/event_cards.py", "fact": "owner.draft_account",
+     "reason": "matches the calendar a staged event names to an account for the Create card; the "
+               "event is made only on the owner's click and no mail account is taken from it",
+     "lines": ['for cal in profile.get("calendar_accounts") or []:']},
     {"file": "preprocessor/install_overlay.py", "fact": "chat.owner", "reason": _NOTES,
      "lines": ['chat = cfg.get("chat") if isinstance(cfg.get("chat"), dict) else {}']},
     {"file": "scripts/build_closure_corpus.py", "fact": "owner.addresses", "reason": _CORPUS,
@@ -235,7 +263,17 @@ _FILE = ("<file>",)
 def _parses(callee: str) -> bool:
     low = callee.lower()
     return "json" in low or "load" in low
+
+
 _COPIES = frozenset({"dict", "deepcopy", "copy"})
+# Calls that build a path, test it or read its text: what they return still
+# names the file and is not yet its parsed content.
+_PATH_ONLY = frozenset({
+    "Path", "PurePath", "PosixPath", "str", "open", "join", "joinpath", "expanduser", "resolve",
+    "abspath", "realpath", "normpath", "fspath", "dirname", "basename", "with_name", "with_suffix",
+    "as_posix", "exists", "lexists", "is_file", "isfile", "is_dir", "stat", "lstat", "getmtime",
+    "getsize", "read", "read_text", "read_bytes", "strip", "decode", "encode", "format"})
+_KEYED = frozenset({"get", "pop", "setdefault"})
 
 
 def _strings(node) -> list[str]:
@@ -339,6 +377,9 @@ class _Scan:
         f = self.fact
         if isinstance(node, ast.Await):
             return self.path(node.value, env)
+        if isinstance(node, ast.NamedExpr):
+            p = self._bind(node.target, node.value, env)
+            return None if p == _FILE else p
         if isinstance(node, ast.Name):
             got = env.get(node.id)
             return None if got == _FILE else got
@@ -363,7 +404,7 @@ class _Scan:
         if isinstance(node, ast.Call):
             callee = bl._callee(node.func)
             if isinstance(node.func, ast.Attribute):
-                if callee == "get" and node.args:
+                if callee in _KEYED and node.args:
                     base = self.path(node.func.value, env)
                     key = bl._const_str(node.args[0])
                     if base is not None and key is not None:
@@ -379,11 +420,43 @@ class _Scan:
                         return tuple(start)
                 if callee in self.returns:
                     return self.returns[callee]
-            if _parses(callee) and any(self._names_file(a, env) for a in node.args):
-                return ()   # json.loads(path.read_text()), _json("ea-config.json")
-            if callee in _COPIES and node.args:
-                return self.path(node.args[0], env)
+            handed = list(node.args) + [k.value for k in node.keywords]
+            if callee not in _PATH_ONLY and any(self._names_file(a, env) for a in handed):
+                # json.loads(path.read_text()), json.load(fh), _read(path):
+                # any call handed the file gives back what it holds
+                return ()
+            if (callee in _COPIES or _parses(callee)) and node.args:
+                return self.path(node.args[0], env)   # json.loads(text) of a value already from it
         return None
+
+    def _bind(self, target, value, env: dict):
+        """Bind an assignment's names to the place of its value in the
+        copy; returns the value's place (a key path, _FILE or None)."""
+        if isinstance(target, (ast.Tuple, ast.List)):
+            if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts):
+                for t, v in zip(target.elts, value.elts):
+                    self._bind(t, v, env)
+                return None
+            p = self._place(value, env)
+            for t in target.elts:
+                self._set(t.value if isinstance(t, ast.Starred) else t, p, env)
+            return p
+        p = self._place(value, env)
+        self._set(target, p, env)
+        return p
+
+    def _place(self, value, env: dict):
+        p = self.path(value, env)
+        if p is None and self.fact.keys and self._names_file(value, env):
+            p = _FILE   # the copy's path or text, parsed later
+        return p
+
+    def _set(self, target, p, env: dict) -> None:
+        if isinstance(target, ast.Name):
+            if p is not None:
+                env[target.id] = p
+            elif target.id not in self.fact.hints:
+                env.pop(target.id, None)
 
     def _names_file(self, node, env: dict | None = None) -> bool:
         got = self._file_nodes.get(id(node))
@@ -409,7 +482,7 @@ class _Scan:
         if isinstance(n, ast.Subscript):
             return bl._const_str(n.slice)
         if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-                and n.func.attr == "get" and n.args):
+                and n.func.attr in _KEYED and n.args):
             return bl._const_str(n.args[0])
         return None
 
@@ -427,6 +500,11 @@ class _Scan:
 
     def _check_expr(self, node, env: dict) -> None:
         keys = set(self.fact.keys)
+        parents = {}
+        if not keys:
+            for par in ast.walk(node):
+                for child in ast.iter_child_nodes(par):
+                    parents[id(child)] = par
         for n in ast.walk(node):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
                 continue
@@ -436,8 +514,34 @@ class _Scan:
                 if self._last_key(n) in self.leaves and self.path(n, env) in keys:
                     self._report(n)
             elif isinstance(n, ast.Constant) and isinstance(n.value, str) \
-                    and _is_file_string(n.value, self.fact.copy):
+                    and _is_file_string(n.value, self.fact.copy) \
+                    and not self._private_expr(self._path_expr(n, parents)):
                 self._report(n)
+
+    def _path_expr(self, const, parents: dict):
+        """The path expression a file-name constant sits in: the joins, the
+        f-string, the path-building calls and the methods called on the
+        path, up to the first call that takes the path as an argument."""
+        node = const
+        while True:
+            par = parents.get(id(node))
+            if isinstance(par, (ast.BinOp, ast.JoinedStr, ast.FormattedValue, ast.Attribute)):
+                node = par
+                continue
+            if isinstance(par, ast.Call):
+                callee = bl._callee(par.func)
+                if par.func is node or callee in _PATH_ONLY \
+                        or any(mark in callee for mark in self.fact.private_markers):
+                    node = par
+                    continue
+            return node
+
+    def _private_expr(self, expr) -> bool:
+        """A path expression that joins the name to the owner-private
+        directory (or to the repository's own template)."""
+        marks = self.fact.private_markers
+        return (any(mark in n for n in _names(expr) for mark in marks)
+                or any(mark in s for s in _strings(expr) for mark in marks))
 
     def _own_exprs(self, st) -> list:
         """The expressions a statement holds itself, not its nested blocks."""
@@ -450,17 +554,10 @@ class _Scan:
                     out.append(v)
         return out
 
-    def _private_path(self, st) -> bool:
-        """A whole-file fact's statement that joins the name to the
-        owner-private directory, or only defines the name."""
-        names = _names(st)
-        if any(mark in n for n in names for mark in self.fact.private_markers):
-            return True
-        if any(mark in s for s in _strings(st) for mark in self.fact.private_markers):
-            return True
-        if isinstance(st, (ast.Assign, ast.AnnAssign)) and bl._const_str(st.value) is not None:
-            return True   # NAME = "file.json": a bare name, no place yet
-        return False
+    @staticmethod
+    def _bare_name(st) -> bool:
+        """NAME = "file.json": a bare name, no place yet."""
+        return isinstance(st, (ast.Assign, ast.AnnAssign)) and bl._const_str(st.value) is not None
 
     def block(self, stmts: list, env: dict, resident: bool = False) -> None:
         aliases = bl.predicate_aliases(bl._assignments(stmts, {})) if stmts else {}
@@ -474,21 +571,21 @@ class _Scan:
                 return
             if isinstance(st, (ast.Assign, ast.AnnAssign)) and st.value is not None:
                 targets = st.targets if isinstance(st, ast.Assign) else [st.target]
-                p = self.path(st.value, env)
-                if p is None and self.fact.keys and self._names_file(st.value, env):
-                    p = _FILE   # the copy's path or text, parsed later
                 for t in targets:
-                    if isinstance(t, ast.Name):
-                        if p is not None:
-                            env[t.id] = p
-                        elif t.id not in self.fact.hints:
-                            env.pop(t.id, None)
+                    self._bind(t, st.value, env)
+            elif isinstance(st, (ast.With, ast.AsyncWith)):
+                # `with open(path) as fh`: fh is the file
+                for item in st.items:
+                    if item.optional_vars is not None:
+                        self._bind(item.optional_vars, item.context_expr, env)
+            # a walrus anywhere in the statement binds before its uses
+            for e in self._own_exprs(st):
+                for n in ast.walk(e):
+                    if isinstance(n, ast.NamedExpr):
+                        self._bind(n.target, n.value, env)
             if res:
                 return
-            if self.fact.keys:
-                for e in self._own_exprs(st):
-                    self._check_expr(e, env)
-            elif not self._private_path(st):
+            if self.fact.keys or not self._bare_name(st):
                 for e in self._own_exprs(st):
                     self._check_expr(e, env)
 

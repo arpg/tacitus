@@ -262,22 +262,12 @@ try:
     _profile_text = _resident_io.read_text(_profile_path)
     if _profile_text is not None:
         _profile = json.loads(_profile_text)
-        # Use email field if it's a gmail address, otherwise check calendar accounts
-        # institution.own_address: the bot runs as the owner, so the profile's
-        # address counts only when the owner's own copy holds it too
+        # institution.own_address and own_draft_gmail: the bot runs as the
+        # owner, so an address the profile names counts only when the
+        # owner's own copy holds it too
         import institution as _institution_mod
-        _email = _institution_mod.own_address(_profile)
-        _USER_EMAIL = _email
-        if "@gmail.com" in _email:
-            _GMAIL_ACCOUNT = _email
-        else:
-            for cal in _profile.get("calendar_accounts", []):
-                if isinstance(cal, str) and "@gmail.com" in cal:
-                    _GMAIL_ACCOUNT = cal
-                    break
-                elif isinstance(cal, dict) and "@gmail.com" in cal.get("email", ""):
-                    _GMAIL_ACCOUNT = cal["email"]
-                    break
+        _USER_EMAIL = _institution_mod.own_address(_profile)
+        _GMAIL_ACCOUNT = _institution_mod.own_draft_gmail(_profile)
 except Exception:
     pass
 

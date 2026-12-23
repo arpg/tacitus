@@ -137,6 +137,29 @@ def own_gmail_accounts(prof: dict | None = None) -> list[str]:
     return [a for a in listed if a.lower() in kept]
 
 
+def own_draft_gmail(prof: dict | None = None) -> str:
+    """The Gmail account the chat bot's draft and Send steps use when a
+    card names none: the main address when it is a Gmail address, else the
+    first Gmail address among the profile's `calendar_accounts`, else the
+    first of `gmail_accounts`. In an owner process only an address the
+    owner's copy holds too; '' when there is none."""
+    data = profile() if prof is None else prof if isinstance(prof, dict) else {}
+    main = own_address(data)
+    if "@gmail.com" in main:
+        return main
+    raw = data.get("calendar_accounts")
+    listed = []
+    for cal in raw if isinstance(raw, list) else []:
+        addr = cal.get("email") if isinstance(cal, dict) else cal
+        if isinstance(addr, str) and "@gmail.com" in addr:
+            listed.append(addr.strip())
+    kept = set(_identity().allowed("addresses", [a.lower() for a in listed]))
+    for addr in listed:
+        if addr.lower() in kept:
+            return addr
+    return next(iter(own_gmail_accounts(data)), "")
+
+
 def own_domain() -> str:
     """The domain of the user's own address, '' when there is none (in an
     owner process, also when the owner's copy does not hold the address)."""
