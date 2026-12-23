@@ -304,7 +304,14 @@ def test_the_relay_down_and_connected(ctx):
     assert L.src_relay(ctx) == []
 
 
-def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, tmp_path):
+def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, tmp_path, monkeypatch):
+    import pwd
+    real = pwd.getpwnam
+
+    def ea_bot_is(uid):
+        monkeypatch.setattr(pwd, "getpwnam",
+                            lambda n: types.SimpleNamespace(pw_uid=uid) if n == "ea-bot" else real(n))
+    ea_bot_is(os.geteuid())
     home = tmp_path / "bothome"
     venv = home / "ea-system" / ".venv"
     (venv / "bin").mkdir(parents=True)
@@ -318,9 +325,15 @@ def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, t
     [c] = L.src_resident_packages(ctx)
     assert (c.level, c.title) == ("warn", "The assistant needs a package")
     assert "alpha" in c.detail
-    # pip as the account that holds the environment, with the list beside it
-    assert f"{venv}/bin/python3 -m pip install -r {home / 'ea-system' / 'requirements.txt'}" in c.detail
+    # the assistant holds the environment: its pip, as ea-bot, with the list beside it
+    assert (f"Fix: run sudo -u ea-bot {venv}/bin/python3 -m pip install -r "
+            f"{home / 'ea-system' / 'requirements.txt'}") in c.detail
     assert str(ctx.live / "requirements.txt") not in c.detail
+    # another account holds it: the updater's run, and no path in the assistant's home
+    ea_bot_is(os.geteuid() + 4242)
+    [c] = L.src_resident_packages(ctx)
+    assert c.detail.endswith(f"Fix: run python3 {ctx.live / 'scripts' / 'update.py'} run")
+    assert str(home) not in c.detail and "pip" not in c.detail
     (site / "alpha-1.0.dist-info").mkdir()
     assert L.src_resident_packages(ctx) == []
 

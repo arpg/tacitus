@@ -608,6 +608,10 @@ def test_the_doctor_says_which_packages_the_environment_lacks_and_why_the_update
     _release(pkg, "v0.1.3", "made-up-client>=1.2\nmade-up-old>=2.0\n", entry("made-up-other", "1.0", H))
     _versions(monkeypatch, {"made-up-client": "1.3.0", "made-up-old": "2.0"})
     assert _apply(pkg) == 0
+    import pwd
+    real = pwd.getpwnam       # the assistant's account holds its environment
+    monkeypatch.setattr(pwd, "getpwnam",
+                        lambda n: type("P", (), {"pw_uid": os.geteuid()})() if n == "ea-bot" else real(n))
     [r] = _doctor(monkeypatch, pkg, home)()
     assert r["name"] == "ea-bot: packages" and r["status"] == "WARN"
     assert "its Python environment lacks made-up-client>=1.2, made-up-old>=2.0 (installed 1.0)" in r["detail"]
@@ -615,8 +619,8 @@ def test_the_doctor_says_which_packages_the_environment_lacks_and_why_the_update
     assert "the update to v0.1.3 did not install them: its requirements-pinned.txt does not cover " \
            "made-up-client (not in the pinned list), made-up-old (not in the pinned list)" in r["detail"]
     # the list is the copy beside the environment, never the release's own file
-    assert r["fix"].endswith(f"{home / 'ea-system' / '.venv'}/bin/python3 -m pip install -r "
-                             f"{home / 'ea-system' / 'requirements.txt'}")
+    assert r["fix"].split(";")[0] == (f"run: sudo -u ea-bot {home / 'ea-system' / '.venv'}/bin/python3 "
+                                      f"-m pip install -r {home / 'ea-system' / 'requirements.txt'}")
     assert str(Path(os.path.realpath(pkg["live"])) / "requirements.txt") not in r["fix"]
     assert venv.exists()
 
@@ -728,8 +732,8 @@ def test_record_files_that_name_too_many_things_read_as_no_environment(tmp_path,
 
 def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, monkeypatch):
     """pip run as the assistant's account cannot write into a venv folder
-    another account holds: the row says who holds it, and the command
-    runs pip as that account."""
+    another account holds: the row says who holds it, and the fix is the
+    updater's run, with no path in the assistant's home."""
     import pwd
     fake_venv(pkg["lanes"], {"made-up-old": "1.0"})
     _release(pkg, "v0.1.3", "made-up-old>=2.0\n", entry("made-up-other", "1.0", H))
@@ -748,7 +752,8 @@ def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, m
     [r] = rows()
     assert r["status"] == "WARN" and "made-up-old>=2.0 (installed 1.0)" in r["detail"]
     assert f"the account {pwd.getpwuid(ME).pw_name} holds that environment's folder, not ea-bot" in r["detail"]
-    assert r["fix"].startswith(f"run: {home / 'ea-system' / '.venv'}/bin/python3 -m pip install -r ")
+    assert r["fix"].startswith("run: python3 ") and "/scripts/update.py run" in r["fix"]
+    assert str(home) not in r["fix"].split(";")[0] and "pip" not in r["fix"]
 
 
 # ── another try, once the release is installed ───────────────────────

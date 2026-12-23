@@ -2753,9 +2753,10 @@ def check_resident_packages() -> None:
     and is named. A package below its `>=` floor counts as lacking, so an
     environment older than requirements.txt gives a WARN. When another
     account than ea-bot holds the venv folder, the row says so and the
-    command runs pip as that account. The command names ea-bot's copy of
-    requirements.txt; when that copy is not the release's list, the row
-    says so. When
+    fix is the updater's run, which stays in the owner's space: no fix has
+    the owner or root run a file by a path in ea-bot's home. The command
+    as ea-bot names ea-bot's copy of requirements.txt; when that copy is
+    not the release's list, the row says so. When
     the update that installed this release could not fill that folder,
     the row says why (the updater's status); when ea-bot's copy of the
     code is at another commit than the release, its processes do not take
@@ -2816,13 +2817,14 @@ def check_resident_packages() -> None:
         said.append("its lanes run on the system python3 until then")
     holder = claude_cli.resident_venv_holder(venv) if lacks else ""
     if holder:
-        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so its pip "
-                     "runs as that account")
-    if lacks and not _same_list(lanes / "requirements.txt", req):
+        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so no command "
+                     "here installs into it: the updater fills the release's own folder for the assistant "
+                     "from its pinned list")
+    if lacks and not holder and not _same_list(lanes / "requirements.txt", req):
         notes.append("its copy of requirements.txt is not the release's list, so the command installs "
                      "what that copy names; the next update or deploy brings the copy to the release")
     warn("ea-bot: packages", "; ".join(said + notes),
-         (f"run: {claude_cli.resident_install_command(venv, holder)}" if lacks
+         (f"run: {claude_cli.resident_install_command(venv, holder, REPO / 'scripts' / 'update.py')}" if lacks
           else "python3 scripts/update.py status") + ask)
 
 

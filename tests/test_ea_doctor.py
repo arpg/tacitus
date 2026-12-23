@@ -602,25 +602,31 @@ def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_pat
     assert rows() == []
 
 
-def test_the_packages_fix_runs_pip_as_the_account_that_holds_the_environment(tmp_path, monkeypatch):
-    """Two layouts. The command's account can write the environment, and
-    the list it names is the copy beside the environment, never the file
-    in the release (the owner's home on a checkout install)."""
+def test_the_packages_fix_gives_the_owner_no_command_on_a_path_in_the_assistants_home(tmp_path, monkeypatch):
+    """Two layouts. The assistant's home is the assistant's to rearrange,
+    so a command that names a path there runs as ea-bot or is not named:
+    when another account holds the environment, the fix is the updater's
+    own run, in the release."""
     import pwd
     import shlex
     me = pwd.getpwuid(os.geteuid()).pw_name
     mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, ["alpha"])
     copy = home / "ea-system" / "requirements.txt"
 
-    # this account holds the folder, ea-bot is another account: no sudo
+    # this account holds the folder, ea-bot is another account
     _ea_bot_is(monkeypatch, os.geteuid() + 4242)
     [r] = rows()
     assert r["status"] == "WARN"
     assert f"the account {me} holds that environment's folder, not ea-bot" in r["detail"]
-    assert "cannot write" not in r["detail"]
+    assert "the updater fills the release's own folder" in r["detail"]
     words = shlex.split(r["fix"].removeprefix("run: "))
-    assert words == [f"{venv}/bin/python3", "-m", "pip", "install", "-r", str(copy)]
-    assert os.access(venv, os.W_OK) and os.access(copy, os.R_OK)
+    assert words == ["python3", str(tmp_path / "scripts" / "update.py"), "run"]
+    assert str(home) not in r["fix"] and "pip" not in r["fix"]
+    # the copy of the list is not part of that fix, so the row says nothing of it
+    copy.write_text("alpha>=1\n")
+    [r] = rows()
+    assert "not the release's list" not in r["detail"] and str(home) not in r["fix"]
+    copy.write_text(req.read_text())
 
     # ea-bot holds the folder: as ea-bot, with the copy in its own home
     _ea_bot_is(monkeypatch, os.geteuid())
@@ -641,15 +647,37 @@ def test_the_packages_fix_runs_pip_as_the_account_that_holds_the_environment(tmp
     assert "its copy of requirements.txt is not the release's list" in r["detail"]
 
 
-def test_the_install_command_names_another_holder_for_sudo(tmp_path):
+def test_only_ea_bot_runs_a_command_that_names_a_path_in_its_home(tmp_path, monkeypatch):
+    """Whoever the environment's holder reads as, a command that names a
+    path under the assistant's home starts with `sudo -u ea-bot`; every
+    other command stays in the release."""
+    import pwd
+    import shlex
     sys.path.insert(0, str(REPO / "preprocessor"))
     import claude_cli
-    venv = tmp_path / "bothome" / "ea-system" / ".venv"
-    tail = f"{venv}/bin/python3 -m pip install -r {venv.parent / 'requirements.txt'}"
-    assert claude_cli.resident_install_command(venv, "") == "sudo -u ea-bot " + tail
-    assert claude_cli.resident_install_command(venv, "root") == "sudo " + tail
-    assert claude_cli.resident_install_command(venv, "made-up-admin") == "sudo -u made-up-admin " + tail
-    assert claude_cli.resident_install_command(venv, "#4242") == "sudo -u '#4242' " + tail
+    home = tmp_path / "bothome"
+    venv = home / "ea-system" / ".venv"
+    venv.mkdir(parents=True)
+    updater = tmp_path / "release with a space" / "scripts" / "update.py"
+    me = pwd.getpwuid(os.geteuid()).pw_name
+
+    def safe(cmd):
+        return cmd.startswith("sudo -u ea-bot ") or str(home) not in cmd
+
+    for holder in (me, "root", "made-up-admin", "#4242"):
+        cmd = claude_cli.resident_install_command(venv, holder, updater)
+        assert safe(cmd), cmd
+        assert shlex.split(cmd) == ["python3", str(updater), "run"]
+        assert not cmd.startswith("sudo")
+    cmd = claude_cli.resident_install_command(venv, "", updater)
+    assert cmd == f"sudo -u ea-bot {venv}/bin/python3 -m pip install -r {venv.parent / 'requirements.txt'}"
+    # the holder read from the folder: this account holds it, ea-bot is another
+    _ea_bot_is(monkeypatch, os.geteuid() + 4242)
+    cmd = claude_cli.resident_install_command(venv, updater=updater)
+    assert safe(cmd) and "pip" not in cmd, cmd
+    # with no updater named, the one beside the code that asks
+    assert shlex.split(claude_cli.resident_install_command(venv, me)) == \
+        ["python3", str(REPO / "scripts" / "update.py"), "run"]
 
 
 def _pdf_level(monkeypatch, choice):

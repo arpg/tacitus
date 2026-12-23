@@ -466,15 +466,16 @@ mediator_apparmor_asks() { command -v aa-exec >/dev/null 2>&1 && [ -x /usr/bin/p
 # which the mediator's work needs (sudo's log, the name lookup, the route
 # check's call to tailscaled), and is refused a look into another process
 # (the root link of process 1, which root may read unless a profile
-# refuses it). 1 when it gets no socket, 3 when the look is allowed. With
-# the second argument it also asks about the rule on abstract addresses:
-# a listener outside the profile waits at two of them, one for a connect
-# and one for a datagram, and the answer is 0 only when the process under
-# the profile is refused both. 4 when one of them went through: this
-# kernel does not hold the rule. 5 when the question got no answer (the
-# listener did not start, a socket the work needs failed for a reason
-# other than a refusal, or the try ended some other way), which says
-# nothing of the kernel. The listener makes its own name from 128 random
+# refuses it). 1 when it is refused a socket, 3 when the look is allowed.
+# With the second argument it also asks about the rule on abstract
+# addresses: a listener outside the profile waits at two of them, one for
+# a connect and one for a datagram, and the answer is 0 only when the
+# process under the profile is refused both. 4 when one of them went
+# through: this kernel does not hold the rule. 5, for either question,
+# when it got no answer (the listener did not start, aa-exec did not
+# start the try, a socket the work needs failed for a reason other than a
+# refusal, or the try ended some other way), which says nothing of the
+# kernel. The listener makes its own name from 128 random
 # bits and hands it over in a file only root reads: abstract names are
 # one space for every account on the host, so a name another account
 # could guess is one it could take first. A parser and a kernel of
@@ -537,7 +538,7 @@ try:
 except PermissionError:
     sys.exit(1)
 except OSError:
-    sys.exit(5 if len(sys.argv) > 1 and sys.argv[1] else 1)
+    sys.exit(5)
 if os.getpid() != 1 and os.geteuid() == 0:
     try:
         os.readlink("/proc/1/root")
@@ -563,18 +564,19 @@ if len(sys.argv) > 1 and sys.argv[1]:
     if [ -n "$listener" ]; then
         kill "$listener" 2>/dev/null || true; wait "$listener" 2>/dev/null || true
         rm -f "$ready"
-        # Only the answers the try itself gives count; anything else (the
-        # try did not start, a signal ended it) is no answer.
-        case "$rc" in 0|1|3|4) ;; *) rc=5 ;; esac
     fi
+    # Only the answers the try itself gives count; anything else (the try
+    # did not start, a signal ended it) is no answer.
+    case "$rc" in 0|1|3|4) ;; *) rc=5 ;; esac
     return "$rc"
 }
 
 # _aa_declined <reason>: keep the reason this host's AppArmor does not hold
-# the profile in $MEDIATOR_AA_DECLINED, with the kernel that was asked; with
-# no reason, take the file away. One line each, written whole by rename. A
-# folder or file that cannot be written costs the step nothing: the guard
-# check then names the step as before.
+# the profile in $MEDIATOR_AA_DECLINED, with the kernel and the parser that
+# were asked; with no reason, take the file away. One line each, each cut
+# by bytes so the whole stays within what the guard check reads, written
+# whole by rename. A folder or file that cannot be written costs the step
+# nothing: the guard check then names the step as before.
 _aa_declined() {
     local dir
     if [ -z "$1" ]; then
@@ -583,7 +585,8 @@ _aa_declined() {
     fi
     dir="$(dirname "$MEDIATOR_AA_DECLINED")"
     [ -d "$dir" ] || mkdir -m 755 "$dir" 2>/dev/null || return 0
-    ( umask 022; printf '%s\nkernel=%s\n' "$(printf '%s' "$1" | tr -d '\n' | cut -c1-400)" "$(uname -r)" \
+    ( umask 022; printf '%s\nkernel=%s\nparser=%s\n' "$(printf '%s' "$1" | tr -d '\n' | head -c 400)" \
+        "$(uname -r | head -c 100)" "$(apparmor_parser --version 2>/dev/null | head -n 1 | head -c 200)" \
         > "$MEDIATOR_AA_DECLINED.new" ) 2>/dev/null \
         && mv -f "$MEDIATOR_AA_DECLINED.new" "$MEDIATOR_AA_DECLINED" 2>/dev/null || true
     return 0
@@ -602,12 +605,14 @@ _aa_declined() {
 # Returns 0 when the kernel holds it, else 1 with the reason; a profile
 # that cannot be enforced is removed, so the boot does not try it and no
 # unit names it. A reason another run on this host does not change (the
-# parser takes no form, no form serves under this kernel, the home's path)
-# is kept in $MEDIATOR_AA_DECLINED for the guard check; any other outcome
-# takes that file away.
+# parser takes no form, every form it takes got the kernel's answer and
+# none serves, the home's path) is kept in $MEDIATOR_AA_DECLINED for the
+# guard check; any other outcome takes that file away. A form whose
+# question got no answer (mediator_apparmor_serves, 5) is not such a
+# reason: the next run asks again.
 # Needs AppArmor 3 or later and a home whose path a profile carries plainly.
 mediator_apparmor_install() {
-    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" untested="" rc=0 abstract=unusable stays=""
+    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" silent="" untested="" rc=0 abstract=unusable stays=""
     if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
         why="AppArmor is not enabled on this host"
     elif ! command -v apparmor_parser >/dev/null 2>&1; then
@@ -637,7 +642,8 @@ mediator_apparmor_install() {
                 case "$rc" in
                     0) ;;
                     3) open="$open $abi"; continue ;;
-                    *) refused="$refused $abi"; continue ;;
+                    1) refused="$refused $abi"; continue ;;
+                    *) silent="$silent $abi"; continue ;;
                 esac
                 # The same form with the rule on abstract addresses, when
                 # this parser takes it and this kernel holds it.
@@ -668,10 +674,15 @@ mediator_apparmor_install() {
             break
         done
         if [ -z "$took" ] && [ -z "$why" ]; then
-            stays=1
             if [ -z "$parsed" ]; then
+                stays=1
                 why="this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1)) does not take the profile; it needs 3.0 or later"
+            elif [ -n "$silent" ]; then
+                # No answer is no reason that lasts: nothing is kept, and
+                # the guard check goes on naming this step.
+                why="the step got no answer to whether a process in the profile keeps a unix socket of its own, in the form for$silent (the try did not start or ended some way of its own); run this step again"
             else
+                stays=1
                 why="under this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1), kernel $(uname -r)) a process in the profile"
                 [ -z "$refused" ] || why="$why is refused a unix socket of its own, in the form for$refused"
                 [ -z "$refused" ] || [ -z "$open" ] || why="$why, and"
@@ -706,6 +717,7 @@ mediator_apparmor_install() {
     fi
     [ -z "$refused" ] || echo "  (under this kernel the form for$refused refuses a process a unix socket of its own, so it is not used)"
     [ -z "$open" ] || echo "  (under this kernel the form for$open does not refuse a look into another process, so it is not used)"
+    [ -z "$silent" ] || echo "  (the step got no answer for the form for$silent, so it is not used; run this step again to ask once more)"
     [ -z "$untested" ] || echo "  (not tested: this host has no aa-exec or no /usr/bin/python3 to ask with whether a process under the profile keeps a unix socket; if mail stops, journalctl -k -g $MEDIATOR_AA_NAME shows what it refused)"
     return 0
 }

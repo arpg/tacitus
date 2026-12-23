@@ -191,10 +191,26 @@ def no_apparmor(enabled: Path = APPARMOR_ENABLED, which=shutil.which) -> str:
     return ""
 
 
-def declined(path: Path = DECLINED_FILE, holder: int = 0, kernel: str | None = None) -> tuple[str, bool]:
+def parser_version() -> str:
+    """The first line of `apparmor_parser --version`, as the root step
+    records it; "" when there is no parser or it gives none."""
+    exe = shutil.which("apparmor_parser") or next(
+        (f"{d}/apparmor_parser" for d in ("/sbin", "/usr/sbin") if os.path.exists(f"{d}/apparmor_parser")), "")
+    if not exe:
+        return ""
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return (out.splitlines() or [""])[0].strip()[:200]
+
+
+def declined(path: Path = DECLINED_FILE, holder: int = 0, kernel: str | None = None,
+             parser: str | None = None) -> tuple[str, bool]:
     """(the reason the root step left when it declined the profile on this
-    host, whether the kernel it asked is the one that runs now); ("", False)
-    when there is none. The file counts only as a regular file that
+    host, whether the kernel and the AppArmor parser it asked are the ones
+    here now); ("", False) when there is none. A `parser=` line is compared
+    only when this host's parser gives a version now. The file counts only as a regular file that
     `holder` (root) holds and no one else can write, within MAX_DECLINED
     bytes: the mediator runs as the owner, and a reason it could write
     would take the fix out of the verdict. No link is followed. The
@@ -218,15 +234,22 @@ def declined(path: Path = DECLINED_FILE, holder: int = 0, kernel: str | None = N
         return "", False
     asked = next((ln[len("kernel="):].strip() for ln in lines[1:] if ln.startswith("kernel=")), "")
     now = os.uname().release if kernel is None else kernel
-    return why, not asked or asked == now
+    if asked and asked != now:
+        return why, False
+    took = next((ln[len("parser="):].strip() for ln in lines[1:] if ln.startswith("parser=")), "")
+    if took:
+        here = parser_version() if parser is None else parser
+        if here and here != took:
+            return why, False
+    return why, True
 
 
 def host() -> dict:
     """What this host offers the sandbox: the systemd version (0 unknown),
     why AppArmor cannot run here ('' when it can), and, where it can, the
     reason the root step left when it declined the profile (`declined`,
-    '' when none) with whether this kernel is the one it asked
-    (`declined_now`)."""
+    '' when none) with whether this kernel and this parser are the ones
+    it asked (`declined_now`)."""
     cannot = no_apparmor()
     why, now = ("", False) if cannot else declined()
     return {"systemd": systemd_version(), "no_apparmor": cannot, "declined": why, "declined_now": now}
@@ -550,8 +573,8 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: str =
         cannot = left
     elif left:
         why = (" The AppArmor profile, which keeps them read-only by path, is not in use: the root step "
-               f"declined it under an earlier kernel ({left}). This host's kernel changed since, so the "
-               "step asks again.")
+               f"declined it under an earlier kernel or AppArmor ({left}). This host changed since, so "
+               "the step asks again.")
     else:
         why = " The AppArmor profile, which keeps them read-only by path, is not in use."
     if lapsed:

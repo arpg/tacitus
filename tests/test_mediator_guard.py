@@ -313,7 +313,7 @@ def test_a_host_whose_step_declined_the_profile_gets_the_reason_and_no_fix_that_
     r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home),
                    facts=dict(left, declined_now=False))
     status, detail, fix = mg.verdict(r)
-    assert "declined it under an earlier kernel" in detail and WHY in detail and fix == mg.FIX
+    assert "declined it under an earlier kernel or AppArmor" in detail and WHY in detail and fix == mg.FIX
     # what the unit can still get is a fix all the same
     _pid_ns_other = tmp_path / "c"
     home3, proc3 = _world(_pid_ns_other)
@@ -359,6 +359,41 @@ def test_the_steps_reason_counts_only_from_a_file_no_one_but_its_holder_writes(t
     # what does not print is dropped, and no kernel line counts as this kernel
     f.write_text("made-up \x1b[31mreason\x07\n")
     assert mg.declined(f, holder=me, kernel="any") == ("made-up [31mreason", True)
+
+
+def test_the_steps_reason_is_for_the_kernel_and_the_parser_it_asked(tmp_path, monkeypatch):
+    """After an AppArmor update under the same kernel the step can get
+    another answer, so it is the fix again. A host whose parser gives no
+    version now, and a file with no parser line, count as the same."""
+    me = os.geteuid()
+    f = tmp_path / "declined"
+    f.write_text(f"{WHY}\nkernel=6.0-made-up\nparser=made-up parser 4.0\n")
+    os.chmod(f, 0o644)
+    same = dict(holder=me, kernel="6.0-made-up")
+    assert mg.declined(f, parser="made-up parser 4.0", **same) == (WHY, True)
+    assert mg.declined(f, parser="made-up parser 4.1", **same) == (WHY, False)
+    assert mg.declined(f, parser="", **same) == (WHY, True)
+    assert mg.declined(f, holder=me, kernel="6.1-made-up", parser="made-up parser 4.0") == (WHY, False)
+    # the version comes from this host's parser when none is given
+    monkeypatch.setattr(mg, "parser_version", lambda: "made-up parser 5")
+    assert mg.declined(f, **same) == (WHY, False)
+    monkeypatch.setattr(mg, "parser_version", lambda: "made-up parser 4.0")
+    assert mg.declined(f, **same) == (WHY, True)
+    f.write_text(f"{WHY}\nkernel=6.0-made-up\n")
+    monkeypatch.setattr(mg, "parser_version", lambda: 1 / 0)      # no parser line: not asked
+    assert mg.declined(f, **same) == (WHY, True)
+
+
+def test_the_parser_version_is_its_first_line_or_nothing(tmp_path, monkeypatch):
+    exe = tmp_path / "apparmor_parser"
+    exe.write_text("#!/bin/sh\necho 'made-up parser version 4.0'\necho 'more'\n")
+    exe.chmod(0o755)
+    monkeypatch.setattr(mg.shutil, "which", lambda name: str(exe) if name == "apparmor_parser" else None)
+    assert mg.parser_version() == "made-up parser version 4.0"
+    exe.write_text("#!/bin/sh\nexit 1\n")
+    assert mg.parser_version() == ""
+    exe.unlink()
+    assert mg.parser_version() == ""     # a parser that is gone never raises
 
 
 def test_the_reason_is_read_only_where_apparmor_runs(tmp_path, monkeypatch):

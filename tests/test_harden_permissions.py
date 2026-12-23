@@ -489,7 +489,7 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     # The step keeps that reason, with the kernel it asked, for the guard
     # check, and says that another run changes nothing.
     assert left.read_text() == ("this host's AppArmor (made-up parser 2) does not take the profile; it needs "
-                                f"3.0 or later\nkernel={os.uname().release}\n")
+                                f"3.0 or later\nkernel={os.uname().release}\nparser=made-up parser 2\n")
     assert os.stat(left).st_mode & 0o777 == 0o644 and not left.with_name(left.name + ".new").exists()
     assert "run it again after an AppArmor or kernel update" in r.stdout
     # A parser that takes both forms, under a kernel where the newer one
@@ -524,11 +524,38 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     why = left.read_text().splitlines()
     assert why[0].endswith("is refused a unix socket of its own, in the form for 4.0 3.0")
     assert why[1] == f"kernel={os.uname().release}" and f"not used ({why[0]})." in r.stdout
+    assert why[2] == "parser=made-up parser 4"
+    assert "profile ea-mail-mediator flags" not in log.read_text()
     import sys
     sys.path.insert(0, str(REPO / "preprocessor"))
     import mediator_guard
-    assert mediator_guard.declined(left, holder=os.geteuid()) == (why[0], True)
-    assert "profile ea-mail-mediator flags" not in log.read_text()
+    assert mediator_guard.declined(left, holder=os.geteuid(), parser="made-up parser 4") == (why[0], True)
+    assert mediator_guard.declined(left, holder=os.geteuid(), parser="made-up parser 5") == (why[0], False)
+    # A try that gave no answer is no reason that lasts: an aa-exec that
+    # does not start the try, or a try that ends some way of its own,
+    # leaves no profile and no reason file, so the guard check goes on
+    # naming this step. A reason kept by an earlier run goes too.
+    for serves in ("exit 2", "exit 126", "kill -9 $$", f'grep -q "allow all" "{loaded}" && exit 1; exit 2'):
+        assert left.exists() or serves != "exit 2"
+        r = run(both, serves=serves)
+        assert r.returncode == 1, (serves, r.stdout, r.stderr)
+        assert "the step got no answer" in r.stdout and "run this step again" in r.stdout, (serves, r.stdout)
+        assert "Another run of this step on this host changes nothing" not in r.stdout, serves
+        assert not left.exists() and not target.exists(), serves
+    # One form with no answer and one that serves: the one that serves stays.
+    r = run(both, serves=f'grep -q "allow all" "{loaded}" && exit 2; exit 0')
+    assert r.returncode == 0 and "loaded in its form for AppArmor 3.0" in r.stdout, (r.stdout, r.stderr)
+    assert "the step got no answer for the form for 4.0" in r.stdout
+    # A reason longer than the guard reads, with characters of several
+    # bytes: the step cuts by bytes, so the guard still takes the file.
+    r = subprocess.run(
+        ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_DECLINED="$0"; _aa_declined "$1"', str(left),
+         "the home /home/" + "\u00e9" * 900 + " has a character"],
+        capture_output=True, text=True, env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
+    assert r.returncode == 0 and left.stat().st_size <= mediator_guard.MAX_DECLINED, left.stat().st_size
+    kept, same = mediator_guard.declined(left, holder=os.geteuid(), parser="made-up parser 4")
+    assert kept.startswith("the home /home/") and same
+    left.unlink()
     # A form under which a look into another process is not refused (the
     # check's exit 3) is not taken either: the rule is what the profile is for.
     r = run(both, serves=f'grep -q "allow all" "{loaded}" && exit 3; exit 0')
@@ -655,7 +682,9 @@ def test_the_step_keeps_its_reason_only_while_it_declines(tmp_path):
                                why, str(path)], capture_output=True, text=True)
     r = keep("a made-up reason\nwith a second line")
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
-    assert left.read_text() == f"a made-up reasonwith a second line\nkernel={os.uname().release}\n"
+    said = left.read_text().splitlines()
+    assert said[:2] == ["a made-up reasonwith a second line", f"kernel={os.uname().release}"]
+    assert len(said) == 3 and said[2].startswith("parser=") and left.read_text().endswith("\n")
     assert os.stat(left).st_mode & 0o777 == 0o644 and os.stat(left.parent).st_mode & 0o777 == 0o755
     assert keep("x" * 900).returncode == 0 and len(left.read_text().splitlines()[0]) == 400
     assert keep("").returncode == 0 and not left.exists()

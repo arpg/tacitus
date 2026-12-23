@@ -1277,14 +1277,16 @@ when a mount went, none when the mounts are all the host has. A host whose
 AppArmor runs can still not hold the profile: the root step declines it
 when the parser takes no form of it, when no form serves under the kernel,
 or when the home's path has a character a profile does not carry plainly.
-The step then leaves its reason, with the kernel it asked, in
+A try that gave no answer is none of these: the step keeps no reason for
+it and stays the fix.
+The step then leaves its reason, with the kernel and the parser it asked, in
 `/etc/ea/mediator-apparmor.declined`, a file of root's that the mediator
 cannot write, and takes the file away when a later run loads the profile.
 The guard reads it only as a regular file that root holds and no one else
 can write. The warning then gives the step's reason and names the step as
 one to run again after an AppArmor or kernel update, not as a fix for now;
-once the running kernel is another one than the step asked, the step is
-the fix again. The status light shows the audit's row.
+once the running kernel or the parser is another one than the step asked,
+the step is the fix again. The status light shows the audit's row.
 
 The mounts are the mediator's own, and it runs as you, so two ways lead
 past them to everything you may write (#941). Each is closed twice where

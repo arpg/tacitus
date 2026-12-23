@@ -363,6 +363,6 @@ lock entry; an adopted v1 plugin keeps its folder.
 | Row | Where it is described |
 |---|---|
 | `updates`, and the briefing's `Owner step: run ...` line (a package a release needs and its pinned list does not cover) | [updates.md](updates.md), "New packages" |
-| `ea-bot: packages` (the assistant's own Python environment lacks a package) | the row's fix line names the one command to run as the assistant's account |
+| `ea-bot: packages` (the assistant's own Python environment lacks a package) | the row's fix line names the one command: pip as the assistant's account when that account holds the environment, else the updater's run. Neither has you or root run a file in the assistant's home |
 | `PDF reader` (PDFs read with less protection, or not read) | [security-model.md](security-model.md), "Mail attachments" |
 | `graph gate:` lines other than its list | [security-model.md](security-model.md), Layer 6 |

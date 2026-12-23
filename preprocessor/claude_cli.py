@@ -313,7 +313,9 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
 
     Read from the names of the venv's *.dist-info directories. The venv
     is in ea-bot's home, so the owner reads the listing and never runs
-    that interpreter; a false listing changes only ea-bot's own PATH.
+    that interpreter, and no fix named from this listing has the owner or
+    root run a file there (resident_install_command); a false listing
+    changes only ea-bot's own PATH and which fix is named.
 
     A package the release beside `requirements` holds for that venv in
     its own folder, from its pinned list (`.packages.resident`,
@@ -348,8 +350,9 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
 
 def resident_venv_holder(venv) -> str:
     """The account that holds ea-bot's venv folder when it is not ea-bot
-    (its name, else `#<number>`, the form sudo takes); "" when ea-bot holds
-    it or it cannot be told. pip writes there only as that account."""
+    (its name, else `#<number>`); "" when ea-bot holds it or it cannot be
+    told. One look at a folder in ea-bot's home: it says which fix to name
+    and gives nobody a right (resident_install_command)."""
     import pwd
     try:
         uid, want = os.lstat(venv).st_uid, pwd.getpwnam("ea-bot").pw_uid
@@ -363,33 +366,32 @@ def resident_venv_holder(venv) -> str:
         return f"#{uid}"
 
 
-def resident_install_command(venv, holder: str | None = None) -> str:
-    """The one command that gives ea-bot's venv every package of its
-    requirements, for the layout found. pip runs as the account that holds
-    the venv folder (`holder`; read from the folder when not given): with
-    no `sudo` when that is the account of this process, as ea-bot when
-    ea-bot holds it. The list is the copy of requirements.txt beside the
-    venv, which each of those accounts reads; a list in the owner's home
-    is never named, since another account cannot read it. Named in the
-    doctor and the status light; no process here runs it."""
-    import pwd
+def resident_install_command(venv, holder: str | None = None, updater=None) -> str:
+    """The one command for a package ea-bot's venv lacks, for the layout
+    found (`holder` is resident_venv_holder's answer; read from the folder
+    when not given). Named in the doctor and the status light; no process
+    here runs it.
+
+    When ea-bot holds the venv: its own pip, as ea-bot, on the copy of
+    requirements.txt beside the venv. That is the only form that names a
+    path in ea-bot's home, and it runs with ea-bot's rights alone.
+
+    When another account holds it: the updater's own run (`updater`, the
+    release's scripts/update.py), which fills the release's
+    `.packages.resident` folder from the signed pinned list. ea-bot's home
+    is ea-bot's to rearrange, so a path under it can lead to a file of
+    ea-bot's choosing by the time a command runs; the owner and root
+    therefore get no command on such a path, whoever the folder's holder
+    reads as."""
     import shlex
     venv = Path(venv)
     if holder is None:
         holder = resident_venv_holder(venv)
-    try:
-        me = pwd.getpwuid(os.geteuid()).pw_name
-    except KeyError:
-        me = f"#{os.geteuid()}"
-    if not holder:
-        who = "sudo -u ea-bot "
-    elif holder == me:
-        who = ""
-    elif holder == "root":
-        who = "sudo "
-    else:
-        who = f"sudo -u {shlex.quote(holder)} "
-    return f"{who}{venv / 'bin' / 'python3'} -m pip install -r {venv.parent / 'requirements.txt'}"
+    if holder:
+        if updater is None:
+            updater = Path(__file__).resolve().parent.parent / "scripts" / "update.py"
+        return f"python3 {shlex.quote(str(updater))} run"
+    return f"sudo -u ea-bot {venv / 'bin' / 'python3'} -m pip install -r {venv.parent / 'requirements.txt'}"
 
 
 def resident_path_dirs(venv, local_bin, requirements) -> list[str]:

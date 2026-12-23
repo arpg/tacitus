@@ -843,7 +843,7 @@ def src_resident_packages(ctx: Ctx) -> list[Condition]:
     gone = claude_cli.resident_venv_missing(venv, req)
     if not gone:
         return []
-    cmd = claude_cli.resident_install_command(venv)
+    cmd = claude_cli.resident_install_command(venv, updater=ctx.live / "scripts" / "update.py")
     return [Condition("resident-packages", "warn", "The assistant needs a package",
                       f"{_brand.product()}'s own Python environment lacks a package, so some of its work can fail.",
                       f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK,
