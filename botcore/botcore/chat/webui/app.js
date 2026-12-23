@@ -257,7 +257,7 @@ async function request(method, path, body) {
   if (res.status === 401 && !t.relay) { showPair(); throw new Error('This browser is not signed in.'); }
   if (t.relay && t === T) {
     if (res.status === 403 && data && data.pending) relayNote(pendingNote(t.rec));
-    else if (res.status === 403 && !relayCopy()) pathNote(); // a refused button: the note says why, with the way back
+    else if (res.status === 403 && awayHere()) pathNote(); // a refused button: the note says why, with the way back
     else relayNote('');
   }
   if (!res.ok) throw Object.assign(new Error((data && (data.error || data.said)) || `HTTP ${res.status}`), { status: res.status, proof: data && data.proof, passEnded: Boolean(data && data.pass_ended) });
@@ -4500,6 +4500,8 @@ function relayTransport(rec) {
 // the API said (0: no answer), so a 401 (the bot is there, and this browser is not signed in to it) is told apart from a
 // bot out of reach. On the bot's own origin the relay is never the last word: tryDirect asks the API again and moves back.
 const PATH = { status: 0, ui: null, tries: 0, timer: null, trying: null, asked: false, told: false };
+// The bot's own copy of the app on the relay: the one place with a way back. A pairing with no address has none.
+const awayHere = () => { try { return Boolean(T.relay && !relayCopy()); } catch { return false; } };
 async function pickTransport() {
   const rec = await loadPairing();
   if (!rec) { T = DIRECT; watchDirect(); return; }
@@ -4535,7 +4537,7 @@ async function directGet(path, ms = 4000) {
 function watchDirect() {
   clearTimeout(PATH.timer);
   PATH.timer = null;
-  if (!T.relay || relayCopy() || S.halted) return;
+  if (!awayHere() || S.halted) return;
   const steps = tryDirect.steps;
   PATH.timer = setTimeout(() => {
     PATH.timer = null;
@@ -4548,7 +4550,7 @@ function watchDirect() {
 function tryDirect(asked = false) {
   PATH.asked ||= asked;
   PATH.trying ||= (async () => {
-    const off = () => !T.relay || relayCopy() || S.halted || !S.ready || !$('pair').hidden;
+    const off = () => !awayHere() || S.halted || !S.ready || !$('pair').hidden;
     if (off()) return;
     const res = await directGet('/me', tryDirect.ms);
     const me = res && res.status === 200 ? await res.json().catch(() => null) : null;
@@ -4572,7 +4574,7 @@ tryDirect.ms = 10000; // how long one try waits for the answer
 // slept while the page was hidden opens through reconnect, which picks the transport itself.
 function pathEvents() {
   const again = () => {
-    if (document.hidden || !T.relay || relayCopy() || (S.es && S.es.asleep)) return;
+    if (document.hidden || !awayHere() || (S.es && S.es.asleep)) return;
     PATH.tries = 1;
     tryDirect().finally(watchDirect);
   };
@@ -4590,7 +4592,7 @@ async function followPath(me) {
   PATH.ui = relay;
   try {
     const now = me || await call('GET', '/me');
-    if (relay && !relayCopy()) await lookAgain(now).catch(() => {}); // a release signed meanwhile comes through the relay
+    if (awayHere()) await lookAgain(now).catch(() => {}); // a release signed meanwhile comes through the relay
     S.me = now;
   } catch (e) { PATH.ui = null; throw e; }
   if (Boolean(T.relay) !== relay) return followPath(); // moved again meanwhile
@@ -4609,7 +4611,7 @@ async function followPath(me) {
 // The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
 // the owner's network just failed.
 function pathNote(failed = false) {
-  if (!T.relay || relayCopy()) return holdNote('');
+  if (!awayHere()) return holdNote('');
   if (PATH.status === 401) {
     PATH.told = true;
     return holdNote(`Your own network answers, but this ${phoneHere() ? 'phone' : 'browser'} is not signed in there, so it uses `
@@ -5150,7 +5152,7 @@ function connWords() {
 }
 function connLine() {
   $('settings-conn').textContent = connWords();
-  const own = Boolean(T.relay && !relayCopy()); // the relay on the bot's own origin: the way to the other path
+  const own = awayHere(); // the relay on the bot's own origin: the way to the other path
   $('settings-direct').hidden = !own;
   $('settings-direct').textContent = own && PATH.status === 401 ? 'Sign in on my own network' : 'Try my own network';
 }
