@@ -293,7 +293,9 @@ else:
 # A v2 manifest (docs/plugins.md) runs from the owner's lock: the lock
 # decides whether it is enabled, and the schedule that matches the extra
 # arguments gives the model, the timeout, the skill and which model writes
-# the post. A v1 manifest decides all of that itself.
+# the post. A v1 manifest the lock does not hold gets past the refusal
+# below only where this process cannot read the lock, and decides all of
+# that itself.
 LLM_MODE="claude"
 SKILL_REL="skill.md"
 if [[ "$LOCKED" == "1" || "$(read_manifest_field "manifest_version")" == "2" ]]; then
@@ -454,9 +456,11 @@ log "Running collect.py..."
 # Which names: ea-bot can write the plugin's .env.secrets and its
 # plugin.json, so the owner's lock decides. A locked plugin passes the
 # secret names of the manifest the owner accepted (--names), and the
-# helper skips and logs any other name; a v1 plugin that declares none
-# (unadopted, or adopted before v1 manifests could declare them) passes
-# --undeclared (plugin_env.mode). Either way the helper never sets a name
+# helper skips and logs any other name; an adopted v1 plugin that declares
+# none (adopted before v1 manifests could declare them) passes --undeclared
+# (plugin_env.mode). A v1 plugin the owner never adopted was refused above;
+# LOCKED=0 here means this process cannot read the owner's lock, and such a
+# run passes --undeclared too. Either way the helper never sets a name
 # on its deny list: the loader's, the shell's, the proxies' and
 # certificates', an interpreter's, the Claude CLI's, and every EA_* name.
 PLUGIN_SECRETS_FILE="$EA_BOT_PLUGIN_DIR/.env.secrets"

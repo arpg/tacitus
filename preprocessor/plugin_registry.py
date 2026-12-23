@@ -1403,10 +1403,14 @@ def schedule_config(manifest: dict, args=(), name: str = "", lock=None) -> dict:
     """What run-plugin.sh runs for a plugin and its extra arguments: the
     schedule whose args match, else the first, with `enabled`.
 
-    A v1 manifest decides for itself (its own `enabled`; llm claude, skill
-    skill.md). A plugin the owner's lock names runs from the manifest in
-    the lock and only when the lock enables it, whatever version the live
-    plugin.json claims; the live file decides nothing."""
+    A plugin the owner's lock names runs from the manifest in the lock
+    and only when the lock enables it, whatever version the live
+    plugin.json claims; the live file decides nothing. A v1 manifest the
+    lock does not hold is not enabled where this process can read the
+    lock (_lock_known): the owner never adopted it, as
+    discover_interactive_plugins and run_tool_grants answer. Where the
+    lock cannot be read, a v1 manifest decides for itself (its own
+    `enabled`; llm claude, skill skill.md)."""
     name = name or str((manifest or {}).get("name") or "")
     if PM.version(manifest or {}) == 2 or name in locked_names(lock):
         lp = get_plugin(name, lock=lock)
@@ -1415,7 +1419,7 @@ def schedule_config(manifest: dict, args=(), name: str = "", lock=None) -> dict:
                     "timeout_seconds": 1800, "skill": "skill.md"}
         return {"enabled": True, **_pick_schedule(lp.manifest, args)}
     norm, _errors = PM.normalize(manifest or {})
-    return {"enabled": bool(norm.get("enabled")), **_pick_schedule(norm, args)}
+    return {"enabled": bool(norm.get("enabled")) and not _lock_known(lock), **_pick_schedule(norm, args)}
 
 
 def locked_names(lock=None) -> set:

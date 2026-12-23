@@ -473,6 +473,27 @@ def test_an_unadopted_v1_plugin_is_refused_and_says_how_to_adopt_it(registry, tm
     assert R.adopt_command("loose-notes") == f"python3 {ROOT}/scripts/ea-plugin.py adopt loose-notes"
 
 
+def test_an_unadopted_v1_plugin_has_no_enabled_schedule_where_the_lock_reads(registry, tmp_path, monkeypatch):
+    """schedule_config answers as the other readers do: a v1 manifest the
+    lock does not hold is not enabled, whatever its own `enabled` says.
+    Where the lock cannot be read, the manifest decides as before."""
+    R = registry
+    pdir = _plugins(tmp_path)
+    live = json.loads((pdir / "loose-notes" / "plugin.json").read_text())
+    assert live.get("enabled") is True
+    got = R.schedule_config(live, (), name="loose-notes", lock=LOCK)
+    assert got["enabled"] is False and got["skill"] == "skill.md" and got["llm"] == "claude"
+    assert R.schedule_config(live, (), name="loose-notes", lock={"plugins": {}})["enabled"] is False
+    # an owner's process with no lock handed in reads the lock itself
+    monkeypatch.setattr(R, "_is_owner", lambda: True)
+    monkeypatch.setattr(R, "locked_names", lambda lock=None: set())
+    assert R.schedule_config(live, (), name="loose-notes")["enabled"] is False
+    # a process that cannot read the lock cannot tell: the manifest's own answer
+    monkeypatch.setattr(R, "_is_owner", lambda: False)
+    assert R.schedule_config(live, (), name="loose-notes")["enabled"] is True
+    assert R.schedule_config(dict(live, enabled=False), (), name="loose-notes")["enabled"] is False
+
+
 HOSTILE = ("x;touch PWNED;echo", "$(touch PWNED)", "a b", "--zone=owner", "-x", "x\x1b[2Jy",
            "`id`", "x'y", "n" * 65)
 

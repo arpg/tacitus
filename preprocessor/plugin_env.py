@@ -21,9 +21,13 @@ Which names. The resident can write the plugin's `.env.secrets` and its
 neither decides what reaches the commands. The owner's lock does: run-
 plugin.sh passes `--names`, the `capabilities.secrets` of the manifest the
 owner accepted, and a name the file sets that is not among them is
-skipped and named in the run log. A v1 plugin that declares none (its
-format had no declaration) passes `--undeclared`, every name that passes
-the checks below, each named in the log as undeclared (docs/plugins.md).
+skipped and named in the run log. An adopted v1 plugin that declares none
+(its format had no declaration) passes `--undeclared`, every name that
+passes the checks below, each named in the log as undeclared
+(docs/plugins.md). A v1 plugin the owner never adopted gets no run. The
+one run of a plugin the lock does not hold is in a process that cannot
+read the owner's lock, which is no owner's process: it passes
+`--undeclared` too.
 Whatever the mode, a name must match NAME and must not match DENIED: the
 variables that steer the loader, the C library, the shell, the proxies
 and certificates, an interpreter, the Claude CLI, git, sudo, and every
@@ -219,9 +223,12 @@ def mode(manifest: dict, locked: bool) -> list[str] | None:
     """The names a run may load, or None for any name that passes
     allowed(). A plugin in the owner's lock loads only what its accepted
     manifest declares; a v2 manifest always declares (none is an empty
-    list). A v1 plugin that declares nothing, adopted or not, loads every
-    allowed name: its format had no declaration, and an unadopted one's
-    plugin.json is the resident's own."""
+    list). An adopted v1 plugin that declares nothing loads every allowed
+    name: its format had no declaration. `locked` false with a v1 manifest
+    is a run in a process that cannot read the owner's lock (run-plugin.sh
+    refuses a v1 plugin the owner never adopted before it asks this); no
+    owner-held declaration exists there, so it loads every allowed name
+    as well."""
     names = declared(manifest)
     if manifest.get("manifest_version") == 2:
         return names

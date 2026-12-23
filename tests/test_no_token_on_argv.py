@@ -524,12 +524,12 @@ def test_the_collectors_snapshot_would_see_a_value_on_its_sudo_line(tmp_path):
     assert LEAK in got["ps"]["collect"]
 
 
-def test_an_unadopted_v1_plugin_loads_what_passes_the_deny_list_and_says_so(tmp_path):
-    """A v1 plugin the owner never adopted has no owner-held declaration;
-    its own plugin.json is the resident's. It loads every name that passes
-    the checks, as before, never a denied one, and the log names them."""
-    got = _run_a_plugin(tmp_path, locked="0", manifest={"name": "demo", "enabled": True,
-                                                         "secrets": [PLUGIN_SECRET_NAME]})
+def test_an_adopted_v1_plugin_that_declares_none_loads_what_passes_the_deny_list_and_says_so(tmp_path):
+    """A v1 plugin adopted before its format could declare secrets has no
+    declaration in the lock. It loads every name that passes the checks,
+    never a denied one, and the log names them."""
+    got = _run_a_plugin(tmp_path, locked="1", manifest={"manifest_version": 1, "name": "demo",
+                                                         "enabled": True})
     for env in (got["collect_env"], got["claude_env"]):
         assert env[PLUGIN_SECRET_NAME] == PLUGIN_SECRET and env[UNDECLARED_NAME] == UNDECLARED
     _no_denied_name_from_the_file(got["collect_env"], {"EA_GRAPH_LANE": "background"})
@@ -537,6 +537,25 @@ def test_an_unadopted_v1_plugin_loads_what_passes_the_deny_list_and_says_so(tmp_
     assert "loaded with no declaration" in got["log"] and UNDECLARED_NAME in got["log"]
     for cmd in _plugin_runs(got["calls"]):
         assert "--undeclared" in cmd and "--names" not in cmd
+
+
+def test_which_names_a_run_may_load_by_format_and_lock():
+    """plugin_env.mode: the lock's declaration decides for an adopted
+    plugin; None (any allowed name) only where no declaration can exist."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("plugin_env_mode", ROOT / "preprocessor" / "plugin_env.py")
+    pe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pe)
+    declares = {"manifest_version": 1, "name": "demo", "capabilities": {"secrets": ["MADE_UP_KEY"]}}
+    assert pe.mode(declares, True) == ["MADE_UP_KEY"]
+    assert pe.mode({"manifest_version": 1, "name": "demo"}, True) is None
+    assert pe.mode({"manifest_version": 2, "name": "demo", "capabilities": {"secrets": []}}, True) == []
+    assert pe.mode({"manifest_version": 2, "name": "demo", "capabilities": {"secrets": []}}, False) == []
+    # a run that cannot read the owner's lock: no owner-held declaration
+    assert pe.mode(declares, False) is None
+    # run-plugin.sh refuses a v1 plugin the owner never adopted before it asks for the mode
+    src = (ROOT / "run-plugin.sh").read_text()
+    assert src.index("plugin_registry.py\" unadopted-v1") < src.index("plugin_env.py\" mode \"$LOCKED\"")
 
 
 def test_an_adopted_v1_plugin_that_declares_its_secrets_loads_only_those(tmp_path):
