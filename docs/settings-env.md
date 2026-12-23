@@ -101,7 +101,6 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_PIN_FSTAB` | `deploy/pin-auth-dir.sh` | `/etc/fstab` |
 | `EA_PLUGIN_DIR` | `preprocessor/plugin_cards.py`, `preprocessor/plugin_registry.py`, `run-plugin.sh` |  |
 | `EA_PLUGIN_LEDGER` | `ea_plugins/ledger.py`, `preprocessor/plugin_registry.py`, `run-plugin.sh` |  |
-| `EA_PLUGIN_LEDGER_MODE` | `ea_plugins/ledger.py`, `run-plugin.sh` |  |
 | `EA_PLUGIN_LOCAL_COPY` | `preprocessor/plugin_install.py` |  |
 | `EA_PLUGIN_NAME` | `ea_plugins/ledger.py`, `ea_plugins/mail.py`, `preprocessor/ledger.py`, `preprocessor/owner_rules.py`, `preprocessor/plugin_cards.py`, `preprocessor/plugin_registry.py`, and 1 more | `''` |
 | `EA_POLL_DIRECT` | `preprocessor/mail_mediator.py`, `preprocessor/poll_filler.py` |  |

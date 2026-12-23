@@ -576,11 +576,11 @@ def test_run_plugin_collect_passes_secrets_as_data_and_writes_as_ea_bot():
     assert r.returncode == 0, (r.stderr[-800:], log_file.read_text()[-800:] if log_file.exists() else "")
     got = json.loads((plugin / "state" / "last-collect.json").read_text())
     # The collector runs as a scheduled lane, with the run's ledger access
-    # (warned about, not refused, there).
+    # and no mode that softens it.
     assert got == {"PLUGIN_TOKEN": "tok$en", "GLOB": "*",
                    "PATH": "/usr/local/bin:/usr/bin:/bin", "EA_PLUGIN_NAME": "demo",
                    "EA_RUN_ID": "cron-plugin-demo-20261120-090000",
-                   "EA_PLUGIN_LEDGER": "read=own,write=none", "EA_PLUGIN_LEDGER_MODE": "warn"}, got
+                   "EA_PLUGIN_LEDGER": "read=own,write=none", "EA_PLUGIN_LEDGER_MODE": None}, got
     log = w["sudo_log"].read_text()
     assert "exec cat > \"$1\" sh " + str(plugin / "state" / "last-collect.json") in log, log
 

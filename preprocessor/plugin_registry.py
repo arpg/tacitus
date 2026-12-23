@@ -3,11 +3,13 @@ what each one may do (docs/plugins.md).
 
 Two kinds of plugin manifest exist (plugin_manifest.py):
 
-- **v1** plugins (no `manifest_version`) the owner never adopted behave as
-  they always did (UNADOPTED_V1_GRANTS). Their own `plugin.json` under
-  ``~/.ea/plugins/<name>/`` decides `enabled`, the cron schedule and the
-  ``slack`` (or ``chat``) block that the live bot loads into its prompt
-  when a message matches (once adopted, the copy in the lock decides)::
+- **v1** plugins (no `manifest_version`) act only once the owner adopts
+  them under the lock (``ea-plugin.py adopt``). One he never adopted gets
+  no chat skill, no tool grant and no scheduled run from an owner process,
+  and the refusal names the command that adopts it (unadopted_v1_note).
+  Once adopted, the copy of its manifest in the lock decides `enabled`,
+  the cron schedule and the ``slack`` (or ``chat``) block that the live
+  bot loads into its prompt when a message matches::
 
       "slack": {
           "skill": "skill.md",
@@ -101,29 +103,36 @@ def _warn(msg: str) -> None:
 
 
 # A v1 plugin the owner never adopted under the lock (`ea-plugin.py adopt`)
-# has no integrity check and no accepted capabilities: its own plugin.json
-# decides what it does, and its grants cover whatever files are on disk.
-# While this is True it keeps its chat skill, its tool grants and its
-# scheduled run, with a warning when the bot loads it, in each run's log
-# and in the doctor. The next release sets it to False: such a plugin then
-# gets no chat skill, no tool grant and no scheduled run until it is adopted.
-UNADOPTED_V1_GRANTS = True
+# has no integrity check and no accepted capabilities: its own plugin.json,
+# a file in the resident's space, would decide what it does, and its grants
+# would cover whatever files are on disk. An owner process gives it nothing:
+# no chat skill, no tool grant, no scheduled run. The refusal says so with
+# the command that adopts it: when the bot loads its plugins, in the run's
+# log, once on the health channel (note_refusal), on the status light and in
+# the doctor.
 _UNADOPTED_WARNED: set = set()
+_UNADOPTED_REFUSED: dict = {}
+_UNADOPTED_TOLD: set = set()
 
 
-def unadopted_v1_note(name: str) -> str:
-    """The warning for the v1 plugin `name`, which the owner never adopted."""
-    then = ("it keeps working for this release; the next release gives it no chat trigger "
-            "and no schedule until it is adopted" if UNADOPTED_V1_GRANTS else
-            "it gets no chat trigger and no schedule until it is adopted")
-    return (f"plugin {name} is a v1 plugin the owner never adopted, so nothing checks its "
-            f"files: {then} (as the owner: ea-plugin.py adopt {name} --accept-capabilities)")
+def adopt_command(dirname: str) -> str:
+    """The owner's command that adopts the plugin in the folder `dirname`."""
+    return f"python3 {CORE_DIR}/scripts/ea-plugin.py adopt {dirname} --accept-capabilities"
 
 
-def _note_unadopted(name: str) -> None:
+def unadopted_v1_note(name: str, dirname: str = "") -> str:
+    """The refusal for the v1 plugin `name` (in the plugins folder
+    `dirname`, default its name), which the owner never adopted."""
+    return (f"plugin {name} is switched off: it is an old-style (v1) plugin the owner never "
+            f"adopted, so nothing checks its files, and it gets no chat trigger, no tool grant "
+            f"and no scheduled run until it is adopted. To switch it on, read what it may do "
+            f"and accept it, as the owner: {adopt_command(dirname or name)}")
+
+
+def _note_unadopted(name: str, dirname: str = "") -> None:
     if name not in _UNADOPTED_WARNED:
         _UNADOPTED_WARNED.add(name)
-        _warn(unadopted_v1_note(name))
+        _warn(unadopted_v1_note(name, dirname))
 
 
 def _lock_known(lock) -> bool:
@@ -172,8 +181,7 @@ def ledger_scope(manifest) -> str:
     "own" only the plugin's own rows. `context.ledger_write` "own" or true
     writes the plugin's own rows (the helper tags each). Anything else, or
     no context block, grants nothing. run-plugin.sh passes the manifest the
-    run acts on: the owner's lock for a locked plugin, the live plugin.json
-    for a v1 plugin the owner never adopted."""
+    run acts on, which is the one in the owner's lock."""
     ctx = manifest.get("context") if isinstance(manifest, dict) else None
     ctx = ctx if isinstance(ctx, dict) else {}
 
@@ -182,6 +190,130 @@ def ledger_scope(manifest) -> str:
     r, w = ctx.get("ledger_read"), ctx.get("ledger_write")
     read = "all" if (r is True or r == "all") else ("own" if granted(r) else "none")
     return f"read={read},write={'own' if granted(w) else 'none'}"
+
+
+# ── refusals the owner is told about ──────────────────────────────────
+#
+# A grant a plugin has no right to is refused, never run with a warning:
+# an old-style plugin the owner never adopted (`unadopted`), and a ledger
+# call outside the access the accepted manifest grants (`ledger`, which the
+# plugin ledger helper refuses in the collector and in the model run). Each
+# refusal is recorded here, owner-private, so the owner hears of it once on
+# the health channel and reads it on the status light and in the doctor
+# until it is put right. Every word of a notice is this module's own: a
+# run's output is the resident's, so only the fact that a refusal happened
+# is taken from it, never its text.
+
+REFUSALS_FILE = "plugin-refusals.json"
+REFUSAL_KINDS = ("unadopted", "ledger")
+_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def ledger_refusal_note(name: str) -> str:
+    """The refusal for a ledger call of plugin `name` outside its grant."""
+    return (f"plugin {name} asked the ledger for more than its accepted manifest grants, and "
+            f"the call was refused, so its run may have stopped or missed rows. To grant it, "
+            f"declare the access in its plugin.json (\"context\": {{\"ledger_read\": \"own\", "
+            f"\"ledger_write\": \"own\"}}; \"ledger_read\": \"all\" to read your rows too), "
+            f"then accept the change, as the owner: {adopt_command(name)} (a plugin installed "
+            f"from git: python3 {CORE_DIR}/scripts/ea-plugin.py update {name}, once its "
+            f"release declares the access)")
+
+
+def refusal_note(name: str, kind: str, dirname: str = "") -> str:
+    return ledger_refusal_note(name) if kind == "ledger" else unadopted_v1_note(name, dirname)
+
+
+def _refusals_path(private=None) -> Path:
+    return Path(private or _owner_trust.private_dir()) / REFUSALS_FILE
+
+
+def refusals(private=None) -> dict:
+    """{plugin: {kind: when}} for the refusals on record. Empty when this
+    is not an owner process or the record cannot be read."""
+    if not _is_owner() and private is None:
+        return {}
+    try:
+        data = json.loads(_owner_trust.read_owner_file(_refusals_path(private)))
+    except Exception:
+        return {}
+    out = {}
+    for name, kinds in (data.items() if isinstance(data, dict) else ()):
+        if isinstance(name, str) and _NAME_RE.match(name) and isinstance(kinds, dict):
+            kept = {k: str(v) for k, v in kinds.items() if k in REFUSAL_KINDS}
+            if kept:
+                out[name] = kept
+    return out
+
+
+def _post_refusal(text: str) -> bool:
+    """A refusal goes where a plugin's integrity failure goes: the status
+    light on the web chat (status_light.src_plugins reads the state), the
+    health channel anywhere else."""
+    return _post_health(text)
+
+
+def note_refusal(name: str, kind: str, dirname: str = "", private=None, post=None) -> bool:
+    """Record that plugin `name` was refused (`kind` in REFUSAL_KINDS) and
+    tell the owner, once for as long as the record stands. Owner processes
+    only. True when a notice was posted now."""
+    if kind not in REFUSAL_KINDS or not _NAME_RE.match(str(name)):
+        return False
+    if not _is_owner() and private is None:
+        return False
+    seen = refusals(private if private is not None else _owner_trust.private_dir())
+    if kind in seen.get(name, {}):
+        return False
+    words = refusal_note(name, kind, dirname)
+    text = f":no_entry: *Plugin refused*: {words[0].upper()}{words[1:]}."
+    try:
+        ok = bool((post or _post_refusal)(text))
+    except Exception as e:
+        _warn(f"refusal notice for {name} not posted: {e}")
+        ok = False
+    if ok:
+        from datetime import datetime, timezone
+        seen.setdefault(name, {})[kind] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            _owner_trust.write_owner_file(_refusals_path(private), json.dumps(seen, sort_keys=True),
+                                          mode=0o600)
+        except Exception as e:
+            _warn(f"refusal record not saved: {e}")
+    return ok
+
+
+def clear_refusal(name: str, kind: str, private=None) -> bool:
+    """Forget the refusal of `kind` for plugin `name` (it was put right):
+    a later one is told again. True when a record was removed."""
+    if not _is_owner() and private is None:
+        return False
+    seen = refusals(private if private is not None else _owner_trust.private_dir())
+    if kind not in seen.get(name, {}):
+        return False
+    del seen[name][kind]
+    if not seen[name]:
+        del seen[name]
+    try:
+        _owner_trust.write_owner_file(_refusals_path(private), json.dumps(seen, sort_keys=True),
+                                      mode=0o600)
+    except Exception as e:
+        _warn(f"refusal record not saved: {e}")
+        return False
+    return True
+
+
+def refused_plugins(plugins_dir=None, lock=None, private=None) -> list[dict]:
+    """[{"name", "dir", "kind", "note"}] for every plugin an owner process
+    refuses something now: each old-style plugin that is switched on and
+    was never adopted, by the lock, and each recorded ledger refusal. What
+    the status light and the doctor show."""
+    out = [{"name": r["name"], "dir": r["dir"], "kind": "unadopted",
+            "note": unadopted_v1_note(r["name"], r["dir"])}
+           for r in unadopted_v1_plugins(plugins_dir, lock=lock) if r["enabled"]]
+    for name, kinds in sorted(refusals(private).items()):
+        if "ledger" in kinds:
+            out.append({"name": name, "dir": name, "kind": "ledger", "note": ledger_refusal_note(name)})
+    return out
 
 
 # ── v1 discovery ──────────────────────────────────────────────────────
@@ -228,12 +360,14 @@ def _interactive_from(name: str, pdir: Path, chat: dict):
 def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
     """Return ``[InteractivePlugin]`` for enabled plugins with a chat block.
 
-    A v1 plugin the owner never adopted comes from its own manifest under
-    the plugins dir (UNADOPTED_V1_GRANTS). A locked plugin, v2 or a v1
-    plugin adopted in place, comes from the owner's lock (enabled, accepted,
-    its files unchanged), and only on the default scan or when a lock is
-    passed in: a test that hands in its own plugins dir never sees the live
-    lock.
+    A locked plugin, v2 or a v1 plugin adopted in place, comes from the
+    owner's lock (enabled, accepted, its files unchanged), and only on the
+    default scan or when a lock is passed in: a test that hands in its own
+    plugins dir never sees the live lock. A v1 plugin the owner never
+    adopted is refused where the lock can be read (an owner process, or a
+    lock handed in), with one line on stderr that names the adopt command;
+    a process that cannot read the lock cannot tell, and reads it from its
+    own manifest under the plugins dir.
 
     Cached by manifest mtimes; rescans only when a plugin.json changes.
     Never raises: a malformed manifest, bad regex, or missing skill file is
@@ -261,9 +395,10 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
     # whatever its live plugin.json says: a resident that rewrites a locked
     # plugin's manifest as v1 gets no skill, grant or schedule back.
     locked = locked_names(lock) if use_lock else set()
-    # Whether a plugin missing from the lock is one the owner never adopted
-    # (UNADOPTED_V1_GRANTS), which only a process that reads the lock knows.
+    # Whether a plugin missing from the lock is one the owner never adopted,
+    # which only a process that reads the lock knows.
     judge = use_lock and _lock_known(lock)
+    refused: dict = {}
     for mp in manifests:
         try:
             manifest = json.loads(mp.read_text())
@@ -283,9 +418,9 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
             continue  # scheduled-only plugin; not interactive
         name = manifest.get("name") or mp.parent.name
         if judge:
-            _note_unadopted(name)
-            if not UNADOPTED_V1_GRANTS:
-                continue
+            _note_unadopted(name, mp.parent.name)
+            refused[str(name)] = mp.parent.name
+            continue  # refused: no skill, and so no tool grant
         p = _interactive_from(name, mp.parent, slack)
         if p is not None:
             plugins.append(p)
@@ -300,9 +435,33 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
                 if p is not None:
                     plugins.append(p)
 
+    if plugins_dir is None:
+        # The live scan's refusals, for the one notice the owner gets
+        # (alert_unadopted).
+        _UNADOPTED_REFUSED.clear()
+        _UNADOPTED_REFUSED.update(refused)
     _CACHE["sig"] = sig
     _CACHE["plugins"] = plugins
     return plugins
+
+
+def unadopted_pending() -> bool:
+    """True while the live scan refused a chat plugin this process has not
+    told the owner about yet."""
+    return bool(set(_UNADOPTED_REFUSED) - _UNADOPTED_TOLD)
+
+
+def alert_unadopted(private=None, post=None) -> int:
+    """Tell the owner of each old-style chat plugin the live scan refused:
+    once per process here, and once for as long as the record stands
+    (note_refusal). Returns the number of notices posted."""
+    posted = 0
+    for name, dirname in sorted(_UNADOPTED_REFUSED.items()):
+        if name in _UNADOPTED_TOLD:
+            continue
+        _UNADOPTED_TOLD.add(name)
+        posted += bool(note_refusal(name, "unadopted", dirname, private=private, post=post))
+    return posted
 
 
 # ── tool grants: one rule per entry point ─────────────────────────────
@@ -392,9 +551,11 @@ def locked_tool_grants(lp, root=None) -> list[str]:
 def plugin_tool_grants(plugins_dir=None, lock=None) -> list:
     """Allowlist patterns for interactive plugins' own scripts.
 
-    For an enabled v1 interactive plugin the owner never adopted, one rule
-    per top-level `.py` file of its directory, so a plugin whose skill the
-    bot loads can run its own code. A locked plugin's grants come from its
+    A plugin whose skill the bot loads can run its own code; one whose
+    skill it refuses (a v1 plugin the owner never adopted) gets no rule. For
+    a v1 interactive plugin read from its own manifest (a process that
+    cannot read the lock), one rule per top-level `.py` file of its
+    directory. A locked plugin's grants come from its
     accepted manifest (a v1 chat plugin's is the same `.py` template) over
     the files its lock entry hashed, and only while its files match the lock
     (verified_plugins). No rule names a file under a state dir. Gated verbs
@@ -420,9 +581,10 @@ def run_tool_grants(name: str, root, lock=None) -> list[str]:
     """The Bash grants run-plugin.sh gives one plugin's scheduled run, with
     `root` as the plugin directory the run sees. A locked plugin gets its
     accepted templates over its locked files (a v1 plugin adopted in place:
-    python3 on each of them), and nothing when its files no longer match;
-    a v1 plugin the owner never adopted gets python3 on each file of its
-    directory outside the state dirs while UNADOPTED_V1_GRANTS holds."""
+    python3 on each of them), and nothing when its files no longer match.
+    A v1 plugin the owner never adopted gets nothing where the lock can be
+    read; a process that cannot read it gets python3 on each file of the
+    directory outside the state dirs, as it cannot tell."""
     if name in locked_names(lock):
         lp = verified_plugin(name, lock=lock)
         if lp is None:
@@ -433,7 +595,7 @@ def run_tool_grants(name: str, root, lock=None) -> list[str]:
         # An owner-zone plugin's verified files are in the owner's space,
         # never in the resident's copy of the directory.
         return locked_tool_grants(lp, root if lp.zone == "agent" else None)
-    if not UNADOPTED_V1_GRANTS and _lock_known(lock):
+    if _lock_known(lock):
         return []
     return expand_tool_grants([V1_RUN_TEMPLATE], root, plugin_files_on_disk(root))
 
@@ -1216,10 +1378,16 @@ if __name__ == "__main__":
     sub.add_parser("ledger-scope", help="the ledger access the manifest on stdin grants a run "
                                         "(read=<all|own|none>,write=<own|none>)")
     p_uv = sub.add_parser("unadopted-v1",
-                          help="for a v1 plugin the owner never adopted: print the warning, exit 0 "
-                               "while it keeps its grants, 3 when it has none; exit 1 for any "
-                               "other plugin")
+                          help="for a v1 plugin the owner never adopted: print the refusal and "
+                               "exit 3; exit 1 for any other plugin")
     p_uv.add_argument("--plugin", required=True)
+    p_uv.add_argument("--alert", action="store_true",
+                      help="tell the owner on the health channel too (once)")
+    p_rf = sub.add_parser("refusal", help="record a refusal of one plugin and tell the owner once "
+                                          "(the default), or forget it with --clear")
+    p_rf.add_argument("--plugin", required=True)
+    p_rf.add_argument("--kind", required=True, choices=REFUSAL_KINDS)
+    p_rf.add_argument("--clear", action="store_true")
     args = ap.parse_args()
     if args.cmd == "denied-tools":
         print(",".join(denied_tools()))
@@ -1251,10 +1419,19 @@ if __name__ == "__main__":
             raw = {}
         print(ledger_scope(raw))
     elif args.cmd == "unadopted-v1":
-        if not any(args.plugin in (p["name"], p["dir"]) for p in unadopted_v1_plugins()):
+        row = next((p for p in unadopted_v1_plugins() if args.plugin in (p["name"], p["dir"])), None)
+        if row is None:
             sys.exit(1)
-        print(unadopted_v1_note(args.plugin))
-        sys.exit(0 if UNADOPTED_V1_GRANTS else 3)
+        print(unadopted_v1_note(row["name"], row["dir"]))
+        if args.alert:
+            note_refusal(row["name"], "unadopted", row["dir"])
+        sys.exit(3)
+    elif args.cmd == "refusal":
+        if args.clear:
+            clear_refusal(args.plugin, args.kind)
+        else:
+            print(refusal_note(args.plugin, args.kind))
+            note_refusal(args.plugin, args.kind)
     elif args.cmd == "schedule-config":
         try:
             raw = json.load(sys.stdin)
