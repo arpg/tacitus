@@ -303,6 +303,27 @@ def test_the_header_search_finds_a_thread_by_a_word_of_a_message_between_its_fir
     assert not errors, errors
 
 
+def test_the_header_search_reads_only_the_place_it_filters(app):
+    """#973: the filter asks the index for the place on show. A word that is
+    only in a middle message of a thread in another channel finds no row
+    here, and the stub's search keeps to the `channel` it is given."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    sched = next(m for m in stub.messages if m["channel"] == W.SCHED)
+    stub.add(W.SCHED, "The quokka window is Friday.", thread_key=sched["thread_key"])
+    stub.add(W.SCHED, "Nothing else to add.", thread_key=sched["thread_key"])
+    assert [m["channel"] for m in stub.search("quokka")] == [W.SCHED]
+    assert stub.search("quokka", channel=W.MAIN) == []
+    assert [m["channel"] for m in stub.search("quokka", channel=W.SCHED)] == [W.SCHED]
+    talk_open(page)
+    page.click("#talk-find")
+    page.fill("#talk-q", "quokka")
+    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
+    expect(page.locator("#messages .trow")).to_have_count(0)
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("width", [382, 1280])
 def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     """The conversation is a channel of threads, as Slack's: each thread
