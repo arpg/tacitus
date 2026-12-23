@@ -70,6 +70,12 @@ for a in "$@"; do
 done
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/tacitus-probe.XXXXXX") || exit 1
+# The three paths go into the command file inside double quotes.
+case "$py$driver$dir" in
+    *[\"\$\`\\]*)
+        echo "--via-terminal cannot run from a folder whose name has a quote, \$, \` or \\ in it." >&2
+        rmdir "$dir"; exit 2 ;;
+esac
 cat > "$dir/run.command" <<EOF
 #!/bin/sh
 echo "The Tacitus Mac accounts probe (reads only). macOS may ask twice; the report goes back to your SSH session."
