@@ -854,6 +854,53 @@ def _handle_unmatched_signin(channel: str, thread_ts: str, msg_ts: str, user_msg
     return True
 
 
+def _end_pair_codes(user_msg: str) -> int:
+    """End the code of each pairing link in the message, where this bot
+    serves the web chat's store (the web chat as the shadow of another
+    front end); how many ended. The bot is an owner process, so the store
+    is its own to write. No code is logged."""
+    from preprocessor import signin_addresses as _addresses
+    codes = _addresses.pair_codes(user_msg)[:8]
+    ended = 0
+    for fe in (FRONTEND, getattr(FRONTEND, "shadow", None)):
+        burn = getattr(getattr(fe, "store", None), "burn_pair_codes", None)
+        if not callable(burn):
+            continue
+        for code in codes:
+            try:
+                ended += int(burn(code) or 0)
+            except Exception as e:
+                log.warning(f"pairing link: a code was not ended ({type(e).__name__})")
+    return ended
+
+
+def _handle_pair_link(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
+    """A message that holds a pairing link of the web chat
+    (signin_addresses.py): the bot's own to answer on every front end, with
+    no model call. Its code is ended where the bot can, the answer says how
+    to make a new one, and the message gives way to its text with the link
+    left out where the front end allows. True when the message held one.
+    The web chat refuses such a message itself, so this is every other
+    front end's rule."""
+    from preprocessor import signin_addresses as _addresses
+    if not _addresses.has_pair_link(user_msg):
+        return False
+    try:
+        ended = _end_pair_codes(user_msg)
+        FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                      text=_addresses.pair_link_text(bool(ended)))
+        log.info("pairing link: pasted in the chat; warned, no model turn"
+                 + (", its code ended" if ended else ""))
+        FRONTEND.react(channel, msg_ts, "x")
+        _leave_out_signin_address(channel, thread_ts, msg_ts, user_msg)
+    except Exception as e:
+        log.error(f"pairing link: the answer failed ({type(e).__name__}); no model turn")
+    finally:
+        with _active_lock:
+            _active_threads.discard(msg_ts)
+    return True
+
+
 def _leave_out_signin_address(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> None:
     """Once the bot answered a pasted sign-in address, the message itself
     gives way to its text with the address left out, where the front end

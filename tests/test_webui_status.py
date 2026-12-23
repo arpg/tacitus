@@ -34,11 +34,17 @@ SLOW = {"id": "mail-service", "level": "warn", "title": "Outlook is not answerin
 NOTICE = {"id": "notice:4", "level": "warn", "title": "A setting changed",
           "line": "Tacitus's helper changed one of the files that guide its later work.",
           "todo": "Read the change in the details. Tap Got it when you have read it.",
+          "todo_away": "Read the change in the details. To clear this, open Tacitus on your own network.",
           "since": NOW - 3600, "read": True}
 DRIVE = {"id": "drive", "level": "warn", "title": "Google Drive is not connected",
          "line": "Tacitus cannot open the Google Drive files your mail links to.",
          "todo": "Tap Connect, and Tacitus sends you a link to sign in.", "since": NOW - 86400,
          "read": False, "action": {"label": "Connect", "say": "connect Google Drive"}}
+LOCAL = {"id": "local", "level": "warn", "title": "Your own AI model is not answering",
+         "line": "Your own AI model is not answering, so the work it does for you waits.",
+         "todo": "If it lasts, that server needs a look. To keep that work going, tap Open Models.",
+         "todo_away": "If it lasts, that server needs a look. To change this, open Tacitus on your own network.",
+         "since": NOW - 900, "read": False, "action": {"label": "Open Models", "settings": "routing"}}
 HISTORY = [
     {"key": f"sentinel:mail_sign_in@{int(NOW - 3 * 3600)}", "id": "sentinel:mail_sign_in", "level": "problem",
      "title": "Mail sign-in needs you", "line": SIGN_IN["line"], "since": NOW - 3 * 3600, "until": None, "how": "",
@@ -161,6 +167,8 @@ def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through
     stub.set_status(summary(SIGN_IN, NOTICE, DRIVE, SLOW, cleared=CLEARED))
     expect(conds).to_have_count(4)
     expect(sheet.locator('.cond[data-id="sentinel:mail_sign_in"] details')).to_have_attribute("open", "")
+    # where Got it is drawn, the card's words name it
+    expect(sheet.locator('.cond[data-id="notice:4"] .cond-todo')).to_have_text(NOTICE["todo"])
     sheet.locator('.cond[data-id="notice:4"]').get_by_role("button", name="Got it").click()
     wait_for(lambda: stub.status_reads == ["notice:4"])
     expect(sheet.locator('.cond[data-id="notice:4"]')).to_have_count(0)
@@ -270,10 +278,35 @@ def test_a_device_away_from_home_reads_the_plain_words_without_details(app):
     expect(sheet.locator(".cond")).to_have_count(2)
     expect(sheet.locator(".cond details")).to_have_count(0)
     expect(sheet.get_by_role("button", name="Got it")).to_have_count(0)
+    # no card names a button that is not on the screen: the notice says where it clears
+    expect(sheet.locator('.cond[data-id="notice:4"] .cond-todo')).to_have_text(NOTICE["todo_away"])
+    expect(sheet.locator("#status-list")).not_to_contain_text("Got it")
+    expect(sheet.locator('.cond[data-id="sentinel:mail_sign_in"] .cond-todo')).to_have_text(SIGN_IN["todo"])
     expect(page.locator("#status-off")).to_have_text("Details show only in Tacitus on your own network.")
     stub.set_status(summary(SIGN_IN, NOTICE, cleared=HISTORY))
     expect(sheet.locator("#status-history-list > li")).to_have_count(3)
     expect(sheet.locator("#status-history details")).to_have_count(0)
+    assert not errors, errors
+
+
+def test_away_from_home_a_card_with_a_settings_button_names_no_button(app):
+    """A condition whose button opens a settings page: on the owner's own
+    network the card draws the button and its words name it; away from
+    home, where no setting changes, it draws none and takes the words for
+    that place."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(status=summary(LOCAL), settings=True, **PHONE)
+    page.wait_for_selector("#light-nav:not([hidden])", state="attached")
+    page.click("#light-nav")
+    sheet = page.locator("#status")
+    card = sheet.locator('.cond[data-id="local"]')
+    expect(card.get_by_role("button", name="Open Models")).to_have_count(1)
+    expect(card.locator(".cond-todo")).to_have_text(LOCAL["todo"])
+    stub.status_details_ok = False  # as the bot answers a device away from home
+    page.evaluate("loadLight()")
+    expect(card.locator(".cond-todo")).to_have_text(LOCAL["todo_away"])
+    expect(card.get_by_role("button")).to_have_count(0)
+    expect(sheet.locator("#status-list")).not_to_contain_text("Open Models")
     assert not errors, errors
 
 

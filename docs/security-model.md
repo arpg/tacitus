@@ -2228,7 +2228,8 @@ rules, and where each is enforced:
   `policy_switches.py pause` writes a pause into
   `~/.ea-private/policy.json`, which the bot and the scheduled runs read
   whatever the resident's file says; `policy_switches.py resume` lifts
-  both.
+  both. The line a chat message gets while paused names the pause that
+  holds: under the owner's own it names `resume` and not ea-config.json.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row
@@ -2472,7 +2473,8 @@ protection that did not hold also posts in any mode (docs/webchat.md, Debug mode
 the web chat, in either mode, the status light carries these items instead of a post
 (docs/webchat.md, Status light). The sentinel's, the audit's and a plugin's state come
 from their own owner-private records. The alerts the owner must read are kept as
-notices in the owner's store until he marks each one seen (Got it). These are: the
+notices in the owner's store until he marks each one seen (Got it), in his own web
+chat only: a relayed session can read a notice's plain words and cannot mark it seen. These are: the
 sealed-mail tripwire and an outbound review where a protection did not hold (red, with
 a push), and an outbound review with requests to look at, the persistence watch and
 the preference-rule digest (yellow). Each also stays in the light's two-week history.
