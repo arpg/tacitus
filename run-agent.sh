@@ -108,6 +108,18 @@ chmod 700 "$HOME/.ea-private/logs" 2>/dev/null || true
 "$SCRIPT_DIR/scripts/owner-io.sh" mkdir "$STATE_DIR"
 "$SCRIPT_DIR/scripts/owner-io.sh" mkdir "$EA_DIR/logs"
 
+# The owner's own copy of the policy switches (preprocessor/policy_switches.py):
+# a switch that copy does not name yet (a first run, or a switch a newer
+# release adds) is copied from ea-config.json, once, in the owner-private
+# directory. A read of a switch never writes: the mail mediator and its
+# tools read the file where they cannot write it. This comes before every
+# way a run ends early (either pause below, a lane's hour gate), so no
+# value in a file the assistant writes puts the copy off. It writes
+# nothing when the copy names every switch, and a failure never stops the
+# run.
+EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/policy_switches.py" adopt --quiet \
+    >>"$LOG_DIR/policy-switches.log" 2>&1 || true
+
 # Check master EA switch (ea-config.json). Missing file = enabled.
 # Paths under EA_DIR reach inline Python as arguments, never inside its
 # source text.
@@ -334,15 +346,6 @@ EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/role_vocabulary.py" adopt 
 # too, so a value written into the resident's file changes nothing. It
 # writes nothing when the copy exists, and a failure never stops the run.
 EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/owner_identity.py" adopt --quiet \
-    >>"$LOG_FILE" 2>&1 || true
-
-# The owner's own copy of the policy switches (preprocessor/policy_switches.py):
-# a switch that copy does not name yet (a first run, or a switch a newer
-# release adds) is copied from ea-config.json, once, in the owner-private
-# directory. A read of a switch never writes: the mail mediator and its
-# tools read the file where they cannot write it. It writes nothing when
-# the copy names every switch, and a failure never stops the run.
-EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/policy_switches.py" adopt --quiet \
     >>"$LOG_FILE" 2>&1 || true
 
 # -------------------------------------------------------------------

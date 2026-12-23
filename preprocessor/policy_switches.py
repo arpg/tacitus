@@ -28,13 +28,18 @@ process used until then) and writes policy.json, under its lock. Every
 scheduled run does that as it starts (run-agent.sh), in an owner process
 that may write the file, so an install gets its copy, and a switch a newer
 release adds, with no step of the owner's. From then on an edit of the
-resident's copy can only turn a switch off.
+resident's copy can only turn a switch off. The run adopts before it
+looks at either pause or a lane's hour gate, so nothing the resident
+writes keeps a run from adopting.
 
 A read never writes. policy.json is read-only to the mail mediator and to
 the tools it runs (deploy/mediator-sandbox.sh), which are owner processes
-too, so a read that wrote would fail there. Until `adopt` has run, a
-switch the owner's copy does not name reads as the resident's copy says
-it, which is the value `adopt` would write. A policy.json that fails the
+too, so a read that wrote would fail there. With no owner's copy at all
+(an install before its first scheduled run) every switch reads as the
+resident's copy says it, which is the value `adopt` would write. Once the
+copy exists, a switch it does not name (one a newer release adds) reads
+as off until `adopt` names it: the resident's file never decides a switch
+beside a copy of the owner's. A policy.json that fails the
 owner checks or is not a JSON object of switches reads as off for every
 switch, and says so once on stderr; a switch whose value is not true or
 false reads as off.
@@ -211,13 +216,17 @@ def unadopted() -> list[str]:
 
 def owner_copy() -> dict[str, bool]:
     """Every switch as the owner's copy says it. A read: it writes
-    nothing, in any process. A switch the copy does not name yet reads as
-    the resident's copy says it, the value adopt would write. Owner
-    processes only. Raises Refused when the copy cannot be used."""
-    sw = _read().get("switches") or {}
-    missing = [s for s in SWITCHES if s not in sw]
-    res = resident_values() if missing else {}
-    return {s: bool(res[s]) if s in missing else sw.get(s) is True for s in SWITCHES}
+    nothing, in any process. With no copy at all, every switch reads as
+    the resident's copy says it, the value adopt would write. A copy
+    that does not name a switch (a newer release added it) reads that
+    one as off until adopt names it, so the resident's file decides
+    nothing once the owner has a copy. Owner processes only. Raises
+    Refused when the copy cannot be used."""
+    doc = _read()
+    if not doc:
+        return {s: bool(v) for s, v in resident_values().items()}
+    sw = doc.get("switches") or {}
+    return {s: sw.get(s) is True for s in SWITCHES}
 
 
 def adopt() -> dict:
@@ -429,9 +438,13 @@ def render(rep: dict) -> str:
                      f"({mine}assistant's {on(r['resident'])} in {WHERE[s]}). "
                      f"On means {SAYS[s]}.")
     if rep.get("unadopted"):
-        lines.append(f"Not in your copy yet: {', '.join(rep['unadopted'])}. Until the next scheduled run "
-                     "copies them (or `policy_switches.py adopt`, run as yourself), the assistant's copy "
-                     "decides them.")
+        if len(rep["unadopted"]) == len(SWITCHES):
+            lines.append("You have no copy yet. Until the next scheduled run makes it (or "
+                         "`policy_switches.py adopt`, run as yourself), the assistant's copy decides.")
+        else:
+            lines.append(f"Not in your copy yet: {', '.join(rep['unadopted'])}. They count as off until the "
+                         "next scheduled run copies them from the assistant's copy (or "
+                         "`policy_switches.py adopt`, run as yourself).")
     p = rep.get("paused") or {}
     if p.get("owner"):
         lines.append("Paused by you (policy_switches.py pause). Only `policy_switches.py resume`, "

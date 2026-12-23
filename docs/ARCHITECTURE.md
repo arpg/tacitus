@@ -450,12 +450,14 @@ file can turn a switch off, never on past the owner's copy. A resident
 process reads its own file, as before.
 
 The owner's copy starts as the resident's: every scheduled run, as it
-starts (`run-agent.sh`: `policy_switches.py adopt`), writes each switch the
-copy does not name from the resident's file, the value every process used
-until then. A read never writes, because the mail mediator and the tools
-it runs are owner processes that read `policy.json` where they cannot
-write it; until `adopt` has run, a switch the copy does not name reads as
-the resident's file says it. Setup
+starts and before it looks at either pause (`run-agent.sh`:
+`policy_switches.py adopt`), writes each switch the copy does not name
+from the resident's file, the value every process used until then. A read
+never writes, because the mail mediator and the tools it runs are owner
+processes that read `policy.json` where they cannot write it. With no
+owner's copy yet, a switch reads as the resident's file says it; once the
+copy exists, a switch it does not name (one a newer release adds) reads as
+off until `adopt` names it. Setup
 records a switch it turns on in the owner's copy too (when it runs as the
 owner), and `policy_switches.py set <switch> on|off` changes one as the
 owner; `on` also turns the resident's copy on. A copy that fails the owner

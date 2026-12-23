@@ -138,6 +138,52 @@ def test_a_stop_reaches_the_service_and_its_exit_code_comes_back(tmp_path):
     assert time.time() - began < 10
 
 
+# argv: the preprocessor folder, a result file. The fork is stood in for:
+# it records what handles a stop at that moment, and a stop arrives while
+# it is under way.
+EARLY = r'''
+import json, os, signal, sys, time
+sys.path.insert(0, sys.argv[1])
+import first_process
+fork, seen = os.fork, {}
+was = [signal.getsignal(s) for s in first_process.PASSED_ON]
+def slow_fork():
+    seen["at fork"] = [callable(signal.getsignal(s)) and signal.getsignal(s) is not w
+                       for s, w in zip(first_process.PASSED_ON, was)]
+    os.kill(os.getpid(), signal.SIGTERM)
+    return fork()
+os.fork = slow_fork
+first_process.split(force=True)
+seen["in the service"] = [signal.getsignal(s) is w for s, w in zip(first_process.PASSED_ON, was)]
+with open(sys.argv[2], "w") as f:
+    json.dump(seen, f)
+time.sleep(60)
+os._exit(3)
+'''
+
+
+def test_a_stop_while_the_fork_is_under_way_is_not_lost(tmp_path):
+    """Process 1 gets only the signals it handles, so the handlers are in
+    place before the fork: a stop that comes during it reaches the
+    service once there is one, and the service has its own handlers back
+    (here the defaults, so the stop ends it)."""
+    out = tmp_path / "early.json"
+    p = subprocess.Popen([sys.executable, "-c", EARLY, str(ROOT / "preprocessor"), str(out)])
+    assert p.wait(timeout=20) == 128 + signal.SIGTERM
+    if out.exists():   # written only when the stop reached the service after its first lines
+        seen = json.loads(out.read_text())
+        assert all(seen["at fork"]) and all(seen["in the service"]), seen
+
+
+def test_the_handlers_are_in_place_before_the_fork_and_the_service_gets_its_own_back(tmp_path):
+    out = tmp_path / "order.json"
+    code = EARLY.replace("    os.kill(os.getpid(), signal.SIGTERM)\n", "").replace("time.sleep(60)", "os._exit(0)")
+    p = subprocess.run([sys.executable, "-c", code, str(ROOT / "preprocessor"), str(out)], timeout=30)
+    assert p.returncode == 0
+    seen = json.loads(out.read_text())
+    assert seen == {"at fork": [True] * 4, "in the service": [True] * 4}, seen
+
+
 def test_a_service_with_no_handler_ends_at_the_stop(tmp_path):
     """The service is not process 1, so a signal it does not handle ends
     it as it ends any process; the first process says which signal."""

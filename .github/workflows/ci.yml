@@ -318,6 +318,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest]
+        # What the root step must find of the profile's rule on sockets
+        # with an abstract address under each runner's kernel: "abstract"
+        # where the kernel holds it. The tests hold the step to this, so a
+        # step that stops writing the rule fails here.
+        include:
+          - os: ubuntu-latest
+            abstract: abstract
+          - os: ubuntu-24.04
+            abstract: abstract
+          - os: ubuntu-22.04
+            abstract: abstract
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -338,6 +349,8 @@ jobs:
           sudo --version | head -1
 
       - name: The mediator's sandbox, run for real
+        env:
+          MEDIATOR_ABSTRACT_EXPECTED: ${{ matrix.abstract }}
         run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
 
   wall-shifted:

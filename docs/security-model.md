@@ -1297,9 +1297,12 @@ display's, which on many desktops asks a local user for no cookie). The
 profile carries one rule that refuses a connect and a datagram to every
 such address, where the host's kernel holds it: each kernel line mediates
 those its own way, so the root step asks, under the profile, whether a
-process is refused such a connect and keeps the sockets its work needs,
-and writes the rule only then. The step's output, the profile on disk and
-the audit's verdict say which form the host has. A third way is a group: systemd gives the unit every
+process is refused such a connect and such a datagram and keeps the
+sockets its work needs, and writes the rule only then. The step's output,
+the profile on disk and the audit's verdict say which form the host has.
+A step that got no answer from the kernel says that, not that the kernel
+lacks the rule, and the audit warns until a run of the step has an
+answer. A third way is a group: systemd gives the unit every
 group your account has, and a group can open a daemon that acts as root for
 whoever connects (a container or virtual machine manager's control
 socket). The mediator needs none of them, so the unit hides those sockets

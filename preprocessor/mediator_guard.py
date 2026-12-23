@@ -35,8 +35,12 @@ daemon a group of the owner's opens, under a name no list has, stays
 reachable; so does a socket with an abstract address unless the profile
 on disk carries its rule on those, which the root step writes only where
 this host's kernel holds it. A profile without the rule says in a line
-of its own whether the step asked the kernel; one that says neither is
-from before the rule, which is a warning with the root step as its fix.
+of its own which answer the step got. One that says the step got no
+answer, and one that says nothing (from before the rule), are a warning
+with the root step as the fix. The verdict also says what it rests on:
+the profile is read from the file the root step wrote, not from the
+kernel, and a mediator that shares the owner's process list can still
+signal the owner's other processes.
 
 This reads the running mediator and changes nothing:
 
@@ -116,11 +120,15 @@ def daemon_paths(text: str | None = None) -> list[str]:
 
 # What a profile says of sockets with an abstract address, and the name
 # in deploy/mediator-sandbox.sh of the line that says it: the rule itself;
-# the root step asked and this kernel does not hold it; the step had
-# nothing to ask with. A profile with none of the three is from before
-# the rule ("").
+# the root step asked and this kernel does not hold it; the rule cannot be
+# used on this host; the step asked and got no answer; the step had
+# nothing to ask with. A profile with none of these is from before the
+# rule ("").
 ABSTRACT_LINES = {"abstract": "MEDIATOR_AA_ABSTRACT_RULE", "unheld": "MEDIATOR_AA_ABSTRACT_UNHELD",
+                  "unusable": "MEDIATOR_AA_ABSTRACT_UNUSABLE", "unanswered": "MEDIATOR_AA_ABSTRACT_UNANSWERED",
                   "unasked": "MEDIATOR_AA_ABSTRACT_UNASKED"}
+# What the root step has no answer for yet: the next run of it asks.
+ABSTRACT_ASK_AGAIN = ("", "unanswered")
 
 
 def abstract_line(state: str = "abstract", text: str | None = None) -> str:
@@ -324,8 +332,10 @@ def _abstract(text: str) -> str:
 def profile_abstract(path: Path = PROFILE_FILE) -> str:
     """What the profile on disk says of sockets with an abstract address:
     "abstract" (it carries the rule), "unheld" (the root step asked and
-    this kernel does not hold the rule), "unasked" (the step had nothing
-    to ask with), or '' (a profile from before the rule, or no file)."""
+    this kernel does not hold the rule), "unusable" (the rule cannot be
+    used on this host), "unanswered" (the step asked and got no answer),
+    "unasked" (the step had nothing to ask with), or '' (a profile from
+    before the rule, or no file)."""
     try:
         return _abstract(path.read_text())
     except OSError:
@@ -391,23 +401,36 @@ UNLISTED = ("a file or socket of yours in /tmp or your home, or a daemon's socke
 ABSTRACT_OPEN = "a socket with an abstract address, such as a display that asks a local user for no cookie"
 ABSTRACT_WHY = {
     "unheld": "the root step asked, and under this host's kernel the profile's rule on those refuses nothing",
+    "unusable": "the root step asked, and this host's AppArmor does not take the profile's rule on those, or "
+                "with it refuses a socket the mediator needs",
+    "unanswered": "the root step asked this host's kernel and got no answer",
     "unasked": "the root step had no aa-exec to ask this host's kernel with; install it (the apparmor-utils "
                "package) and run the step again",
     "": "the profile is from before its rule on those",
 }
 
 
+SIGNALS = "a signal to another process of yours (it shares your process list)"
+FOLDERS_SHOWN = ("the unit does not hide your session's folder or a daemon's socket; the profile alone refuses "
+                 "those by path")
+FILE_NOT_KERNEL = ("The profile is read as the file the root step wrote, not as the kernel holds it: one loaded "
+                   "another way under the same name is not seen.")
+
+
 def still_open(r: dict, abstract: str = "") -> list[str]:
     """What the level `r` shows leaves reachable to the mediator on any
-    host, in words. `abstract`: what the profile on disk says of abstract
-    addresses (profile_abstract). Empty with no sandbox (everything is
-    open then, and the verdict says that)."""
+    host, in words. `abstract`: what the
+    profile on disk says of abstract addresses (profile_abstract). Empty
+    with no sandbox (everything is open then, and the verdict says that)."""
+    signals = [SIGNALS] if r.get("own_pids") is False else []
     if enforced(r["label"]):
         out = [] if abstract == "abstract" else [f"{ABSTRACT_OPEN} ({ABSTRACT_WHY.get(abstract, ABSTRACT_WHY[''])})"]
-        return out + [UNLISTED]
+        shown = [FOLDERS_SHOWN] if r.get("session_open") or r.get("daemons_open") else []
+        return out + signals + shown + [UNLISTED]
     if not r["sandboxed"]:
         return []
-    return ["every socket with an abstract address", "a socket of yours made in /tmp after it started", UNLISTED]
+    return (["every socket with an abstract address", "a socket of yours made in /tmp after it started"]
+            + signals + [UNLISTED])
 
 
 def _open_words(r: dict, abstract: str) -> str:
@@ -430,8 +453,9 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: str =
     cannot run the profile, with a unit that has every line it can). The
     detail ends with what the level leaves open (still_open). `abstract`
     is what the profile on disk says of abstract addresses
-    (profile_abstract): a profile from before that rule is a warning, since
-    the root step has not asked this kernel yet."""
+    (profile_abstract): a profile from before that rule, and one whose
+    step got no answer, are a warning, since the root step has no answer
+    from this kernel yet."""
     lapsed = r["writable"]
     if enforced(r["label"]):
         if matches is False:
@@ -442,21 +466,25 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: str =
             return ("WARN", f"the mediator runs under {PROFILE}, but {PROFILE_FILE} could not be compared "
                             "with the profile this code writes (no file there, or the text could not be "
                             "made), so what it refuses is not known", FIX)
-        if not abstract:
+        if abstract in ABSTRACT_ASK_AGAIN:
+            why = ("is from before the profile's rule on sockets with an abstract address" if not abstract else
+                   "says the root step got no answer when it asked this host's kernel about the profile's "
+                   "rule on sockets with an abstract address")
             return ("WARN", f"the mediator runs under {PROFILE}, and a write at any guarded name is refused "
-                            f"by its path, but {PROFILE_FILE} is from before the profile's rule on sockets "
-                            f"with an abstract address: {ABSTRACT_OPEN} answers the mediator. The root step "
-                            "asks this host's kernel whether it holds the rule and writes it where it does",
+                            f"by its path, but {PROFILE_FILE} {why}: {ABSTRACT_OPEN} answers the mediator. "
+                            "The root step asks this host's kernel whether it holds the rule and writes it "
+                            "where it does",
                     FIX)
         detail = (f"AppArmor profile {PROFILE} in enforce mode{' (its form for AppArmor 3)' if abi == '3.0' else ''}: "
                   "a write at any guarded name is refused by its path, and so are a look into another "
                   "process and a connect to the sockets it lists by path (your session's, and the "
                   "container and virtual machine daemons' a group of yours opens)"
-                  + (" and to every socket with an abstract address" if abstract == "abstract" else ""))
+                  + (" and a connect or a datagram to every socket with an abstract address"
+                     if abstract == "abstract" else ""))
         if lapsed:
             detail += (f" ({len(lapsed)} of their read-only mounts went with a rewrite: "
                        f"{_names(lapsed)}; the profile covers them)")
-        return "PASS", detail + "." + _open_words(r, abstract), ""
+        return "PASS", f"{detail}.{_open_words(r, abstract)} {FILE_NOT_KERNEL}", ""
     if not r["sandboxed"]:
         return "WARN", "the mediator runs with no sandbox (its home is writable to it)", FIX
     if not r["seen"]:

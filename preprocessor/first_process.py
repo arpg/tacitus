@@ -17,6 +17,11 @@ unit's process list with it.
 
     first_process.split()     # returns in the service; never in process 1
 
+The kernel hands process 1 only the signals it has a handler for, so the
+handlers that pass a stop on are in place before the fork: a stop that
+comes while the fork is under way is kept and passed on once the service
+exists. The service gets back the handlers it had.
+
 Outside such a unit (any other process id) `split()` returns at once and
 changes nothing.
 """
@@ -63,15 +68,26 @@ def split(*, force: bool = False) -> None:
         return
     sys.stdout.flush()
     sys.stderr.flush()
-    service = os.fork()
-    if service == 0:
-        return
+    service, early = 0, []
 
     def pass_on(signum, _frame):
+        if not service:
+            early.append(signum)
+            return
         try:
             os.kill(service, signum)
         except ProcessLookupError:
             pass
-    for s in PASSED_ON:
-        signal.signal(s, pass_on)
+    before = {s: signal.signal(s, pass_on) for s in PASSED_ON}
+    service = os.fork()
+    if service == 0:
+        # The service: its own handlers back, and a stop that came before
+        # the fork is its to take as it takes any.
+        for s, handler in before.items():
+            signal.signal(s, handler)
+        for s in early:
+            os.kill(os.getpid(), s)
+        return
+    while early:
+        pass_on(early.pop(0), None)
     os._exit(wait_for(service))

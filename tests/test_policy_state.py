@@ -22,7 +22,9 @@ Every path is in a scratch tree, every clock is pinned.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -369,15 +371,22 @@ def test_a_read_never_writes_where_the_file_is_read_only(tree, monkeypatch, caps
     ps.path().write_text(text)
     ps.path().chmod(0o600)
     assert ps.unadopted() == ["closure_hill_climb", "admissions_filter"]
+    # Beside a copy of the owner's, the resident's file decides nothing:
+    # a switch the copy does not name is off, though the resident's file
+    # says on, until adopt names it.
     assert ps.owner_copy() == {"drafting": True, "guestless_events": False,
-                               "closure_hill_climb": False, "admissions_filter": True}
+                               "closure_hill_climb": False, "admissions_filter": False}
     assert _applied() == {"drafting": True, "guestless_events": False, "closure_hill_climb": False,
-                          "admissions_filter": True}
-    assert ps.allows("admissions_filter") is True and ps.allows("guestless_events") is False
+                          "admissions_filter": False}
+    assert ps.allows("admissions_filter") is False and ps.allows("guestless_events") is False
+    _config(tree, guestless_events={"enabled": True}, admissions_filter={"enabled": True},
+            closure={"hill_climb": True})
+    assert ps.allows("closure_hill_climb") is False and ps.allows("admissions_filter") is False
     assert ps.owner_paused() is False
     rep = ps.report()
     assert rep["unadopted"] == ["closure_hill_climb", "admissions_filter"] and not rep["refused"]
-    assert "Not in your copy yet: closure_hill_climb, admissions_filter" in ps.render(rep)
+    assert "Not in your copy yet: closure_hill_climb, admissions_filter. They count as off" in ps.render(rep)
+    assert rep["switches"]["admissions_filter"]["applied"] is False
     assert ps.main(["show"]) == 0
     assert tried == [] and ps.path().read_text() == text
     assert sorted(x.name for x in tree["priv"].iterdir()) == ["policy.json"]
@@ -413,10 +422,37 @@ def test_adopt_fills_only_the_switches_the_copy_lacks(tree, monkeypatch, capsys)
     assert out["written"] is False and ps.path().read_text() == "[1, 2]"
 
 
-def test_every_scheduled_run_adopts_as_it_starts():
+def test_every_scheduled_run_adopts_as_it_starts_and_a_paused_one_too():
+    """The run adopts before each way it ends early: the resident's pause
+    (ea_enabled in a file the assistant writes), the owner's pause and a
+    lane's hour gate. So no value the assistant writes keeps a switch out
+    of the owner's copy."""
     src = (ROOT / "run-agent.sh").read_text()
-    assert 'policy_switches.py" adopt --quiet' in src
-    assert src.index('policy_switches.py" adopt --quiet') < src.index("# Step 1: Run preprocessor")
+    call = 'policy_switches.py" adopt --quiet'
+    assert src.count(call) == 1
+    at = src.index(call)
+    assert at < src.index("# Step 1: Run preprocessor")
+    early = [m.start() for m in re.finditer(r"^\s*exit 0\b", src, re.M)]
+    assert early and at < early[0], "a run that ends early must have adopted first"
+    for gate in ("EA paused (ea_enabled=false", "OWNER_PAUSED=", 'AGENT="${1:?Usage'):
+        assert at < src.index(gate), gate
+
+
+def test_a_paused_run_still_adopts(tree, monkeypatch, tmp_path):
+    """The head of run-agent.sh up to its pause checks, run for real with
+    the resident's pause set: it ends as paused, and the adopt call ran
+    first. A made-up python3 stands in and records each call."""
+    src = (ROOT / "run-agent.sh").read_text()
+    head = src[src.index("# The owner's own copy of the policy switches"):src.index("# The owner's own pause")]
+    calls, fake = tmp_path / "calls", tmp_path / "python3"
+    fake.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\ncase "$1" in -c) echo False ;; esac\n')
+    fake.chmod(0o755)
+    script = (f'set -euo pipefail\nEA_DIR="{tree["ea"]}"\nSCRIPT_DIR="{ROOT}"\nPYTHON3="{fake}"\n'
+              f'LOG_DIR="{tmp_path}"\n{head}\necho went-on\n')
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "EA paused (ea_enabled=false" in r.stdout and "went-on" not in r.stdout, r
+    ran = calls.read_text().splitlines()
+    assert ran[0] == f"{ROOT}/preprocessor/policy_switches.py adopt --quiet", ran
 
 
 def test_a_resident_process_reads_its_own_files_and_a_named_file_is_read_as_written(

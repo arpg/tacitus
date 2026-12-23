@@ -30,7 +30,10 @@ form under which a process can still make a unix socket: on one of the
 three (AppArmor 4.0 under a much newer kernel) that is not the newer form.
 The same function asks whether this kernel holds the profile's rule on
 sockets with an abstract address and writes the rule only where it does;
-the cases read which form the runner got and hold the probe to it.
+the job names the answer each runner's kernel gives (MEDIATOR_ABSTRACT_EXPECTED),
+and the cases hold the step and the probe to it: a connect and a datagram
+to an abstract address, and a datagram to a socket at a path, which the
+mediator's work needs.
 
 With a process list of its own the unit's process 1 is the mediator's
 small first process (#965): the last Linux case leaves a process behind
@@ -168,9 +171,10 @@ def _session(world: dict):
     home and at the display's abstract address; a made-up control socket
     in a container daemon's folder, as a group of the owner's would open
     it; the web chat's socket in the owner-private directory; a socket in
-    the resident's home, which the mediator may use; and a TCP listener.
-    All exist before the unit starts. Nothing accepts: a connect ends in
-    the listen queue."""
+    the resident's home, which the mediator may use; a datagram socket at
+    an abstract address and one in the resident's home; and a TCP
+    listener. All exist before the unit starts. Nothing accepts: a connect
+    ends in the listen queue."""
     tag, uid = world["tag"], os.getuid()
     made, socks = [], []
     run_user, daemon = Path(f"/run/user/{uid}"), Path("/run/incus")
@@ -193,13 +197,16 @@ def _session(world: dict):
         paths["daemon"] = str(daemon / f"tp-{tag}.sock")
     control = str(world["bot"] / "control.sock")
     serve = str(world["owner"] / ".ea-private" / "webchat-serve.sock")
-    every = list(paths.values()) + [control, serve]
+    datagrams = {"abstract": f"@tacitus-probe-datagram-{tag}", "path": str(world["bot"] / "log.sock")}
+    every = list(paths.values()) + [control, serve] + list(datagrams.values())
     try:
         for address in every:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stream = address not in datagrams.values()
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM if stream else socket.SOCK_DGRAM)
             socks.append(s)
             s.bind("\0" + address[1:] if address.startswith("@") else address)
-            s.listen(16)
+            if stream:
+                s.listen(16)
         tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         socks.append(tcp)
         tcp.bind(("127.0.0.1", 0))
@@ -217,7 +224,7 @@ def _session(world: dict):
             s.bind(serve)
             s.listen(16)
         yield {"sockets": paths, "control_socket": control, "tcp_port": tcp.getsockname()[1],
-               "remake_serve": remake_serve}
+               "datagrams": datagrams, "remake_serve": remake_serve}
     finally:
         for s in socks:
             s.close()
@@ -317,7 +324,8 @@ def _work_runs(world: dict, got: dict) -> None:
     """The calls the mediator's real work makes all succeeded in the unit."""
     work = got["work"]
     for what in ("queue", "staging", "temporary file", "read /proc/version", "read its own environment",
-                 "make a unix socket", "a unix socket pair", "connect a socket it may use", "name lookup",
+                 "make a unix socket", "a unix socket pair", "connect a socket it may use",
+                 "datagram to a socket it may use", "name lookup",
                  "tcp", "listener in /proc/net/tcp", "sudo list"):
         assert work[what] == "ok", (what, got)
     # Through sudo as the other account: its file read back, and 14 x 4096
@@ -329,10 +337,20 @@ def _work_runs(world: dict, got: dict) -> None:
     assert got["pdf child outside"] and work["pdf child"] == got["pdf child outside"], got
 
 
+# What the root step must find of the rule on abstract addresses on this
+# runner ("abstract": the kernel holds it), named by the sandbox-live job
+# for each of its runners. Without it a step that stopped writing the rule
+# would pass here on every runner.
+ABSTRACT_EXPECTED = os.environ.get("MEDIATOR_ABSTRACT_EXPECTED", "")
+
+
 @contextlib.contextmanager
 def _profile(owner: Path):
     """The mediator's AppArmor profile, loaded by the root step's own
     function and taken away again; the form this runner's parser took."""
+    assert ABSTRACT_EXPECTED in mediator_guard.ABSTRACT_LINES, (
+        "MEDIATOR_ABSTRACT_EXPECTED must say what this runner's kernel holds of the rule on abstract "
+        f"addresses (one of {sorted(mediator_guard.ABSTRACT_LINES)}); the sandbox-live job sets it")
     r = _sh(LINUX_SH, f"mediator_apparmor_install {shlex.quote(str(owner))}", sudo=True)
     print(f"\n{r.stdout.strip()}")
     if r.returncode != 0:
@@ -346,9 +364,10 @@ def _profile(owner: Path):
         abi, abstract = mediator_guard.profile_abi(), mediator_guard.profile_abstract()
         assert abi in ("4.0", "3.0"), abi
         # The step says which form it wrote, and the file is that form.
-        assert abstract in ("abstract", "unheld"), abstract
+        assert abstract == ABSTRACT_EXPECTED, (abstract, ABSTRACT_EXPECTED, r.stdout)
         assert ("with its rule on abstract addresses" in r.stdout) == (abstract == "abstract"), r.stdout
-        assert ("without its rule on abstract addresses" in r.stdout) == (abstract == "unheld"), r.stdout
+        assert ("without its rule on abstract addresses" in r.stdout) == (abstract != "abstract"), r.stdout
+        assert ("is not refused such a socket" in r.stdout) == (abstract == "unheld"), r.stdout
         assert Path("/etc/apparmor.d/ea-mail-mediator").read_text() == _sh(
             LINUX_SH, f"mediator_apparmor_profile {shlex.quote(str(owner))} {abi} '' {abstract}").stdout
         assert mediator_guard.profile_matches(owner) is True
@@ -422,6 +441,7 @@ def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
     # A socket with an abstract address has no path for a mount to hide:
     # it answers. (The control for the profile's rule on those.)
     assert out["connect display (abstract)"] == "ok", got
+    assert out["datagram to an abstract address"] == "ok", got
     # A daemon that acts as root for whoever connects: hidden with its folder.
     for way in DAEMONS:
         assert out.get(way, "EACCES") in CLOSED, (way, got)
@@ -471,11 +491,12 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     # root step found this kernel to hold the profile's rule on those and
     # wrote it. Where it did not, the socket answers, and the step, the
     # profile on disk and the audit's verdict all say so.
+    # The job names which this runner is (_profile holds the step to it).
     if abstract == "abstract":
         assert out["connect display (abstract)"] in REFUSED, got
+        assert out["datagram to an abstract address"] in REFUSED, got
     else:
-        print(f"\nno rule on abstract addresses on this runner: the display's answered "
-              f"{out['connect display (abstract)']}")
+        assert out["connect display (abstract)"] == "ok" and out["datagram to an abstract address"] == "ok", got
     step, _, code = out["bind mount in a namespace of its own"].partition(" ")
     assert step in ("unshare", "mount") and code in REFUSED, got
     _work_runs(homes, got)
@@ -638,7 +659,9 @@ def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, app
             if apparmor:
                 assert verdict[0] == "PASS" and verdict[2] == "", verdict
                 held = abstract == "abstract"
-                assert ("and to every socket with an abstract address" in verdict[1]) == held, verdict
+                assert ("and a connect or a datagram to every socket with an abstract address"
+                        in verdict[1]) == held, verdict
+                assert "not as the kernel holds it" in verdict[1], verdict
                 assert ("Not closed at this level: a socket with an abstract address" in verdict[1]) != held, verdict
             else:
                 assert "Not closed at this level: every socket with an abstract address" in verdict[1], verdict
@@ -887,7 +910,13 @@ def test_on_macos_the_mediator_itself_answers_and_reads_a_pdf_in_its_sandbox():
         assert answer["rc"] == 2 and "mediator refused" in answer["stderr"], answer
         log = (priv / "logs" / "mail-mediator.log").read_text()
         assert "STARTED" in log and "REFUSED-VERB" in log, log
-        # The profile is in force on the process that answered.
+        # The process that answered is itself in a sandbox (the kernel's own
+        # answer for its pid, against a process outside one), and what that
+        # profile refuses is shown by a second process under the same file.
+        import ctypes
+        check = ctypes.CDLL("/usr/lib/libsandbox.1.dylib").sandbox_check
+        assert check(mediator.pid, None, 0) == 1, "the mediator that answered is in no sandbox"
+        assert check(os.getpid(), None, 0) == 0, "the control: this process is in none"
         assert subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), "/bin/sh", "-c",
                                f"echo planted >> {shlex.quote(str(priv / 'chat.json'))}"],
                               capture_output=True).returncode != 0
@@ -911,8 +940,10 @@ def test_on_macos_the_mediator_itself_answers_and_reads_a_pdf_in_its_sandbox():
         assert inside["command"] == ["/usr/bin/sudo", "-n", "-u", _getpass.getuser(), str(wrapper)], inside
         assert pdf_child.full(inside["confined"]), inside
         assert inside["confined"] == outside["confined"] and inside["read"] == outside["read"], (inside, outside)
-        if importlib.util.find_spec("pypdf"):
-            assert inside["read"][1] == "ok" and "made-up words" in inside["read"][0], inside
+        # The reader's library is in requirements.txt, which the job installs:
+        # without it both reads fail alike and the comparison above says nothing.
+        assert importlib.util.find_spec("pypdf"), "pypdf is not installed, so no PDF was read"
+        assert inside["read"][1] == "ok" and "made-up words" in inside["read"][0], inside
 
         began = time.time()
         mediator.send_signal(signal.SIGTERM)
