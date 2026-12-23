@@ -551,6 +551,9 @@ def test_a_folder_name_no_command_can_carry_reaches_no_notice(registry, tmp_path
              R.unadopted_notice([folder, "loose-notes"]), R.unadopted_notice([folder, folder + "2"]),
              json.dumps(R.refusals(private))]
     for text in texts:
+        # the plugins folder's own path is this test's, with random letters
+        # that can spell a short folder name; it is not the name refused
+        text = text.replace(str(R.PLUGINS_DIR), "<the plugins folder>")
         assert folder not in text and "PWNED" not in text and "\x1b" not in text, text
     assert "ea-plugin.py adopt" not in posts[0] and "rename or remove the folder" in posts[0]
     assert "adopt loose-notes (" in R.unadopted_notice([folder, "loose-notes"])
