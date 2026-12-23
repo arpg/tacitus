@@ -9,8 +9,9 @@ _turn_cancel.is_cancel('What is on my calendar this week?') -> False
 _handle_bot_command('C-MAIN', '1700000000.000100', '1700000000.000100', 'What is on my calendar this week?') -> False
 _tiers.split_tag('What is on my calendar this week?') -> ('', 'What is on my calendar this week?')
 ea_config.is_ea_enabled() -> False
+_owner_paused() -> False
 _brand.assistant() -> 'Tacitus'
-FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text 4145b9e645>) -> 'ref-1'
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text 38f7862854>) -> 'ref-1'
 _swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'double_vertical_bar') -> None
 _active_threads.discard('1700000000.000100') -> None
 returned None

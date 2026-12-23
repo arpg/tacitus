@@ -34,8 +34,10 @@ A pairing link of the web chat (`<chat address>/#tp=<code>`,
 docs/webchat.md, Pairing) is left out in the same places: its code signs a
 browser in as the owner, once, for ten minutes. The web chat refuses the
 owner's words that hold one before it stores them or hands them on, and
-ends the code (web_frontend.PAIR_LINK_RE); `redact` is the second lock,
-for every other front end and every reader above.
+ends the code (web_frontend.PAIR_LINK_RE). On every other front end the
+bot answers such a message itself, with no model call, and ends the code
+where it serves the web chat's store (chatbot/rooms.py _handle_pair_link);
+`redact` is the second lock, for every reader above.
 
 An address is found with or without its scheme (a copy from a phone's
 address bar may drop it), on either loopback name and any port, and is a
@@ -119,6 +121,25 @@ def has_pair_link(text: str) -> bool:
         return False
     plain = _normal(text)
     return _has_pair_mark(plain.lower()) and PAIR_LINK_RE.search(plain) is not None
+
+
+def pair_codes(text: str) -> list[str]:
+    """The code of each pairing link in `text`, in order, for the caller
+    that ends them. Never logged, stored or handed on."""
+    if not has_pair_link(text):
+        return []
+    return [m.group(0).partition("=")[2] for m in PAIR_LINK_RE.finditer(_normal(text))]
+
+
+def pair_link_text(ended: bool) -> str:
+    """The answer to a message that holds a pairing link: what happened to
+    it and how to make a new code. `ended` says the bot ended the code."""
+    code = ("Its code no longer works." if ended else
+            "Its code stops working ten minutes after it was made, and a new code ends it at once.")
+    return (f":warning: That message holds a pairing link, so I did not read it or pass it on. A "
+            f"pairing link opens only in the browser you want to pair, never in the chat. {code} "
+            f"For a new one, open Settings, then Pair a browser, in {_brand.product()} on the "
+            f"computer, or run `python3 scripts/webchat-pair.py` there.")
 
 
 def _pair_links(plain: str) -> str:
