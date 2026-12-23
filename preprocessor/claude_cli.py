@@ -346,11 +346,50 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
     return gone
 
 
-def resident_install_command(venv, requirements) -> str:
-    """The one command that gives ea-bot's venv every package of
-    `requirements`: the owner runs it, as ea-bot. Named in the doctor and the
-    status light; no process here runs it."""
-    return f"sudo -u ea-bot {Path(venv) / 'bin' / 'python3'} -m pip install -r {requirements}"
+def resident_venv_holder(venv) -> str:
+    """The account that holds ea-bot's venv folder when it is not ea-bot
+    (its name, else `#<number>`, the form sudo takes); "" when ea-bot holds
+    it or it cannot be told. pip writes there only as that account."""
+    import pwd
+    try:
+        uid, want = os.lstat(venv).st_uid, pwd.getpwnam("ea-bot").pw_uid
+    except (OSError, KeyError):
+        return ""
+    if uid == want:
+        return ""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"#{uid}"
+
+
+def resident_install_command(venv, holder: str | None = None) -> str:
+    """The one command that gives ea-bot's venv every package of its
+    requirements, for the layout found. pip runs as the account that holds
+    the venv folder (`holder`; read from the folder when not given): with
+    no `sudo` when that is the account of this process, as ea-bot when
+    ea-bot holds it. The list is the copy of requirements.txt beside the
+    venv, which each of those accounts reads; a list in the owner's home
+    is never named, since another account cannot read it. Named in the
+    doctor and the status light; no process here runs it."""
+    import pwd
+    import shlex
+    venv = Path(venv)
+    if holder is None:
+        holder = resident_venv_holder(venv)
+    try:
+        me = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        me = f"#{os.geteuid()}"
+    if not holder:
+        who = "sudo -u ea-bot "
+    elif holder == me:
+        who = ""
+    elif holder == "root":
+        who = "sudo "
+    else:
+        who = f"sudo -u {shlex.quote(holder)} "
+    return f"{who}{venv / 'bin' / 'python3'} -m pip install -r {venv.parent / 'requirements.txt'}"
 
 
 def resident_path_dirs(venv, local_bin, requirements) -> list[str]:

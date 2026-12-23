@@ -562,28 +562,94 @@ def _bot_venv(tmp_path, present):
     return home, venv, req
 
 
-def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_path, monkeypatch):
+def _ea_bot_is(monkeypatch, uid):
+    """The account ea-bot has this number, whatever this machine's accounts are."""
+    import pwd
+    import types
+    real = pwd.getpwnam
+    monkeypatch.setattr(pwd, "getpwnam",
+                        lambda n: types.SimpleNamespace(pw_uid=uid) if n == "ea-bot" else real(n))
+
+
+def _packages_doctor(tmp_path, monkeypatch, present):
     import importlib.util
     spec = importlib.util.spec_from_file_location("ea_doctor_pk", DOCTOR)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    home, venv, req = _bot_venv(tmp_path, ["alpha", "beta"])
+    home, venv, req = _bot_venv(tmp_path, present)
+    (home / "ea-system" / "requirements.txt").write_text(req.read_text())
     monkeypatch.setattr(mod, "_resident_home", lambda: home)
     monkeypatch.setattr(mod, "REPO", tmp_path)
-    mod.RESULTS.clear()
-    mod.check_resident_packages()
-    assert [(r["name"], r["status"]) for r in mod.RESULTS] == [("ea-bot: packages", "PASS")]
+
+    def rows():
+        mod.RESULTS.clear()
+        mod.check_resident_packages()
+        return list(mod.RESULTS)
+    return mod, home, venv, req, rows
+
+
+def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_path, monkeypatch):
+    mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, ["alpha", "beta"])
+    _ea_bot_is(monkeypatch, os.geteuid())
+    assert [(r["name"], r["status"]) for r in rows()] == [("ea-bot: packages", "PASS")]
     (venv / "lib" / "python3.12" / "site-packages" / "beta-1.0.dist-info").rmdir()
-    mod.RESULTS.clear()
-    mod.check_resident_packages()
-    [r] = mod.RESULTS
+    [r] = rows()
     assert r["status"] == "WARN" and "beta" in r["detail"] and "alpha" not in r["detail"]
-    assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r {req}"
+    assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r " \
+                       f"{home / 'ea-system' / 'requirements.txt'}"
     # no venv: no row
     monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path / "nowhere")
-    mod.RESULTS.clear()
-    mod.check_resident_packages()
-    assert mod.RESULTS == []
+    assert rows() == []
+
+
+def test_the_packages_fix_runs_pip_as_the_account_that_holds_the_environment(tmp_path, monkeypatch):
+    """Two layouts. The command's account can write the environment, and
+    the list it names is the copy beside the environment, never the file
+    in the release (the owner's home on a checkout install)."""
+    import pwd
+    import shlex
+    me = pwd.getpwuid(os.geteuid()).pw_name
+    mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, ["alpha"])
+    copy = home / "ea-system" / "requirements.txt"
+
+    # this account holds the folder, ea-bot is another account: no sudo
+    _ea_bot_is(monkeypatch, os.geteuid() + 4242)
+    [r] = rows()
+    assert r["status"] == "WARN"
+    assert f"the account {me} holds that environment's folder, not ea-bot" in r["detail"]
+    assert "cannot write" not in r["detail"]
+    words = shlex.split(r["fix"].removeprefix("run: "))
+    assert words == [f"{venv}/bin/python3", "-m", "pip", "install", "-r", str(copy)]
+    assert os.access(venv, os.W_OK) and os.access(copy, os.R_OK)
+
+    # ea-bot holds the folder: as ea-bot, with the copy in its own home
+    _ea_bot_is(monkeypatch, os.geteuid())
+    [r] = rows()
+    assert "holds that environment's folder" not in r["detail"]
+    words = shlex.split(r["fix"].removeprefix("run: "))
+    assert words == ["sudo", "-u", "ea-bot", f"{venv}/bin/python3", "-m", "pip", "install", "-r", str(copy)]
+    assert str(req) not in r["fix"]
+    assert os.stat(venv).st_uid == os.stat(copy).st_uid == pwd.getpwnam("ea-bot").pw_uid
+
+    # a copy that is not the release's list: the row says what the command installs
+    assert "not the release's list" not in r["detail"]
+    copy.write_text("alpha>=1\n")
+    [r] = rows()
+    assert "its copy of requirements.txt is not the release's list" in r["detail"]
+    copy.unlink()
+    [r] = rows()
+    assert "its copy of requirements.txt is not the release's list" in r["detail"]
+
+
+def test_the_install_command_names_another_holder_for_sudo(tmp_path):
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import claude_cli
+    venv = tmp_path / "bothome" / "ea-system" / ".venv"
+    tail = f"{venv}/bin/python3 -m pip install -r {venv.parent / 'requirements.txt'}"
+    assert claude_cli.resident_install_command(venv, "") == "sudo -u ea-bot " + tail
+    assert claude_cli.resident_install_command(venv, "root") == "sudo " + tail
+    assert claude_cli.resident_install_command(venv, "made-up-admin") == "sudo -u made-up-admin " + tail
+    assert claude_cli.resident_install_command(venv, "#4242") == "sudo -u '#4242' " + tail
 
 
 def _pdf_level(monkeypatch, choice):

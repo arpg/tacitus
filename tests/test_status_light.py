@@ -317,7 +317,10 @@ def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, t
     ctx.resident_home = home
     [c] = L.src_resident_packages(ctx)
     assert (c.level, c.title) == ("warn", "The assistant needs a package")
-    assert "alpha" in c.detail and f"sudo -u ea-bot {venv}/bin/python3 -m pip install -r" in c.detail
+    assert "alpha" in c.detail
+    # pip as the account that holds the environment, with the list beside it
+    assert f"{venv}/bin/python3 -m pip install -r {home / 'ea-system' / 'requirements.txt'}" in c.detail
+    assert str(ctx.live / "requirements.txt") not in c.detail
     (site / "alpha-1.0.dist-info").mkdir()
     assert L.src_resident_packages(ctx) == []
 

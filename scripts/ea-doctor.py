@@ -201,23 +201,6 @@ def _resident_home() -> Path:
     return owner_trust.resident_home("ea-bot")
 
 
-def _venv_holder(venv: Path) -> str:
-    """The account that holds ea-bot's venv folder when it is not ea-bot
-    (its name, else its number); "" when ea-bot holds it or it cannot be
-    told. pip run as ea-bot cannot write into a folder another account
-    holds."""
-    try:
-        uid, want = os.lstat(venv).st_uid, pwd.getpwnam("ea-bot").pw_uid
-    except (OSError, KeyError):
-        return ""
-    if uid == want:
-        return ""
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return str(uid)
-
-
 def _as_ea_bot(*cmd: str) -> subprocess.CompletedProcess | None:
     """Run a read-only probe as ea-bot (sudo -n; the owner may run commands
     as ea-bot). ea-bot's ~/.claude is 0700, so the owner cannot look inside
@@ -2761,14 +2744,18 @@ def check_resident_packages() -> None:
     on it when it holds every line). Reads the names of the venv's
     dist-info folders and nothing else, as the lanes do; never runs that
     interpreter or pip. WARN names the missing packages and the one command
-    to run as ea-bot. No row when there is no venv or no account.
+    that installs them for the layout found
+    (claude_cli.resident_install_command). No row when there is no venv or
+    no account.
 
     A package the installed release holds for that venv in its own folder
     (`.packages.resident`, from the release's pinned list) counts as held
     and is named. A package below its `>=` floor counts as lacking, so an
     environment older than requirements.txt gives a WARN. When another
-    account than ea-bot holds the venv folder, the row says that the
-    command as ea-bot cannot write there. When
+    account than ea-bot holds the venv folder, the row says so and the
+    command runs pip as that account. The command names ea-bot's copy of
+    requirements.txt; when that copy is not the release's list, the row
+    says so. When
     the update that installed this release could not fill that folder,
     the row says why (the updater's status); when ea-bot's copy of the
     code is at another commit than the release, its processes do not take
@@ -2827,14 +2814,31 @@ def check_resident_packages() -> None:
     said = [f"its Python environment lacks {', '.join(lacks)}"] if lacks else []
     if gone:
         said.append("its lanes run on the system python3 until then")
-    holder = _venv_holder(venv) if lacks else ""
+    holder = claude_cli.resident_venv_holder(venv) if lacks else ""
     if holder:
-        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so the command "
-                     "below cannot write there as ea-bot: run its pip as the account that holds it, or "
-                     "give the folder to ea-bot first")
+        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so its pip "
+                     "runs as that account")
+    if lacks and not _same_list(lanes / "requirements.txt", req):
+        notes.append("its copy of requirements.txt is not the release's list, so the command installs "
+                     "what that copy names; the next update or deploy brings the copy to the release")
     warn("ea-bot: packages", "; ".join(said + notes),
-         (f"run: {claude_cli.resident_install_command(venv, req)}" if lacks
+         (f"run: {claude_cli.resident_install_command(venv, holder)}" if lacks
           else "python3 scripts/update.py status") + ask)
+
+
+def _same_list(copy: Path, release: Path) -> bool:
+    """Whether ea-bot's copy of requirements.txt has the release's bytes.
+    The copy is read as data, bounded, with no link followed; a copy that
+    is missing or does not read is not the same."""
+    try:
+        want = release.read_bytes()
+        fd = os.open(str(copy), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            return os.read(fd, len(want) + 1) == want
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
 
 
 def check_packages_here() -> None:

@@ -614,8 +614,10 @@ def test_the_doctor_says_which_packages_the_environment_lacks_and_why_the_update
     assert "its lanes run on the system python3 until then" in r["detail"]
     assert "the update to v0.1.3 did not install them: its requirements-pinned.txt does not cover " \
            "made-up-client (not in the pinned list), made-up-old (not in the pinned list)" in r["detail"]
-    assert r["fix"] == f"run: sudo -u ea-bot {home / 'ea-system' / '.venv'}/bin/python3 -m pip install -r " \
-                       f"{Path(os.path.realpath(pkg['live'])) / 'requirements.txt'}"
+    # the list is the copy beside the environment, never the release's own file
+    assert r["fix"].endswith(f"{home / 'ea-system' / '.venv'}/bin/python3 -m pip install -r "
+                             f"{home / 'ea-system' / 'requirements.txt'}")
+    assert str(Path(os.path.realpath(pkg["live"])) / "requirements.txt") not in r["fix"]
     assert venv.exists()
 
 
@@ -726,7 +728,8 @@ def test_record_files_that_name_too_many_things_read_as_no_environment(tmp_path,
 
 def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, monkeypatch):
     """pip run as the assistant's account cannot write into a venv folder
-    another account holds: the row says who holds it."""
+    another account holds: the row says who holds it, and the command
+    runs pip as that account."""
     import pwd
     fake_venv(pkg["lanes"], {"made-up-old": "1.0"})
     _release(pkg, "v0.1.3", "made-up-old>=2.0\n", entry("made-up-other", "1.0", H))
@@ -740,10 +743,12 @@ def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, m
     monkeypatch.setattr(pwd, "getpwnam", account(ME))
     [r] = rows()
     assert r["status"] == "WARN" and "holds that environment's folder" not in r["detail"]
+    assert r["fix"].startswith("run: sudo -u ea-bot ")
     monkeypatch.setattr(pwd, "getpwnam", account(ASSISTANT))
     [r] = rows()
     assert r["status"] == "WARN" and "made-up-old>=2.0 (installed 1.0)" in r["detail"]
     assert f"the account {pwd.getpwuid(ME).pw_name} holds that environment's folder, not ea-bot" in r["detail"]
+    assert r["fix"].startswith(f"run: {home / 'ea-system' / '.venv'}/bin/python3 -m pip install -r ")
 
 
 # ── another try, once the release is installed ───────────────────────
