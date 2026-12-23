@@ -18,11 +18,13 @@ Plugins use this module instead of calling ledger.py directly so that:
   run-plugin.sh passes it in EA_PLUGIN_LEDGER, from the owner's lock for a
   locked plugin (plugin_registry.ledger_scope). A write needs `write=own`;
   a read needs `read=own` or `read=all`; `include_main_ea` needs
-  `read=all`. In the model run a call outside it is refused; in the
-  collector (EA_PLUGIN_LEDGER_MODE=warn) it is allowed with a warning on
-  stderr, and the next release refuses it there too. With no
-  EA_PLUGIN_LEDGER (a card executor, an owner verb, a shell) nothing is
-  checked here.
+  `read=all`. A call outside it is refused, in the collector as in the
+  model run: PermissionError, with one line on stderr that starts with
+  REFUSED_MARK. run-plugin.sh looks for that line in the collector's
+  output and tells the owner once, with the command that grants the
+  access, so a collector that catches the error is not silently short of
+  rows. With no EA_PLUGIN_LEDGER (a card executor, an owner verb, a
+  shell) nothing is checked here.
 
 Two interfaces, same underlying CLI:
 
@@ -79,10 +81,10 @@ def _id_prefix() -> str:
     return f"{_plugin_name()}-"
 
 
-# The ledger access run-plugin.sh grants the run (plugin_registry.ledger_scope),
-# and whether a call outside it is refused or only warned about.
+# The ledger access run-plugin.sh grants the run (plugin_registry.ledger_scope).
 SCOPE_ENV = "EA_PLUGIN_LEDGER"
-MODE_ENV = "EA_PLUGIN_LEDGER_MODE"
+# How a refused call starts its line on stderr (run-plugin.sh reads it).
+REFUSED_MARK = "REFUSED: ea_plugins.ledger:"
 
 
 def _scope() -> tuple[str, str] | None:
@@ -101,13 +103,13 @@ def _scope() -> tuple[str, str] | None:
 def _allowed(what: str, ok: bool) -> None:
     if ok:
         return
+    name = os.environ.get("EA_PLUGIN_NAME", "").strip() or "<name>"
     why = (f"{what} is outside the ledger access this plugin's accepted manifest grants "
-           f"({SCOPE_ENV}={os.environ.get(SCOPE_ENV, '')}; context.ledger_read and "
-           f"context.ledger_write in plugin.json)")
-    if os.environ.get(MODE_ENV) == "warn":
-        print(f"WARNING: ea_plugins.ledger: {why}; allowed in the collector for this release, "
-              "refused from the next", file=sys.stderr)
-        return
+           f"({SCOPE_ENV}={os.environ.get(SCOPE_ENV, '')}). To grant it, declare "
+           f"context.ledger_read (\"own\" or \"all\") and context.ledger_write (\"own\") in "
+           f"plugin.json; the owner then accepts the change: ea-plugin.py adopt {name} "
+           f"--accept-capabilities (a plugin installed from git: ea-plugin.py update {name})")
+    print(f"{REFUSED_MARK} {why}", file=sys.stderr, flush=True)
     raise PermissionError(why)
 
 

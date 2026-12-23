@@ -188,6 +188,9 @@ class Ctx:
     relay: Any = None
     # {plugin: [problem]} for the installed plugins that fail their check.
     plugins_checked: Callable[[], dict] | None = None
+    # [{"name", "kind", "note"}] for the plugins refused something now
+    # (plugin_registry.refused_plugins); None reads nothing.
+    plugins_refused: Callable[[], list] | None = None
     # ea-bot's home, for the check of its Python environment; None skips it.
     resident_home: Path | None = None
 
@@ -204,7 +207,7 @@ class Ctx:
                    ea=owner_trust.ea_dir(),
                    live=Path(os.environ.get("EA_LIVE_DIR") or "/opt/ea-system"),
                    store=store, relay=relay, plugins_checked=_plugins_checked,
-                   resident_home=owner_trust.resident_home())
+                   plugins_refused=_plugins_refused, resident_home=owner_trust.resident_home())
 
 
 # ── reading ──────────────────────────────────────────────────────────
@@ -512,8 +515,45 @@ def _plugins_checked() -> dict:
     return plugin_registry.integrity_failures()
 
 
+def _plugins_refused() -> list:
+    """The plugins an owner process refuses something now: an old-style
+    plugin that is switched on and was never adopted, and a recorded ledger
+    call outside the accepted access (plugin_registry.refused_plugins)."""
+    try:
+        import plugin_registry
+    except ModuleNotFoundError:
+        from preprocessor import plugin_registry
+    return plugin_registry.refused_plugins()
+
+
+def _src_plugins_refused(ctx: Ctx) -> list[Condition]:
+    try:
+        rows = list(ctx.plugins_refused()) if ctx.plugins_refused is not None else []
+    except Exception:
+        rows = []
+    out = []
+    for r in rows:
+        name, kind = str(r.get("name") or ""), str(r.get("kind") or "")
+        if not _PLUGIN_RE.match(name):
+            continue
+        if kind == "unadopted":
+            out.append(Condition(
+                f"plugin-off:{name}", "warn", "An add-on is off until you approve it",
+                f"An older add-on was never approved, so {_brand.product()} keeps it off.",
+                f"To use it, approve it on {_brand.product()}'s computer. " + ASK, "",
+                str(r.get("note") or "")))
+        elif kind == "ledger":
+            out.append(Condition(
+                f"plugin-refused:{name}", "warn", "An add-on asked for more than you approved",
+                f"An add-on tried to read or change your list of open items, and {_brand.product()} said no.",
+                f"If you want it to, approve that on {_brand.product()}'s computer. " + ASK, "",
+                str(r.get("note") or "")))
+    return out
+
+
 def src_plugins(ctx: Ctx) -> list[Condition]:
-    """The plugins switched off for a change in their files. The record a
+    """The plugins switched off for a change in their files, and the ones
+    refused a grant they have no right to (_src_plugins_refused). The record a
     post leaves (plugin-integrity-alerts.json) forgets a plugin only when
     the process that checks it finds it passing, so it can outlive the
     problem; the bot's own check of every installed plugin is the answer
@@ -538,7 +578,7 @@ def src_plugins(ctx: Ctx) -> list[Condition]:
             f"skill, tool grant or scheduled run until they do.\n"
             f"Check it: python3 scripts/ea-plugin.py verify {name}\n"
             f"Restore it, or accept the change: python3 scripts/ea-plugin.py update {name}"))
-    return out
+    return out + _src_plugins_refused(ctx)
 
 
 # ── notices: the alerts the owner must read ──────────────────────────
@@ -565,6 +605,15 @@ NOTICE_WORDS = {
                      f"Someone at {_brand.product()}'s computer needs to do one of two short steps before "
                      f"the day this names. If someone set {_brand.product()} up for you, show them this. "
                      "Tap Got it once you have.", True),
+    "browser-paired": ("warn", "A browser was paired",
+                       f"A browser was signed in to {_brand.product()} with a one-time code.",
+                       "If that was you, tap Got it. If not, open Settings, then Paired browsers, "
+                       "and tap Remove beside it.", True),
+    "pairing-attempts": ("warn", "Wrong pairing codes",
+                         f"Someone tried several times to sign a browser in to {_brand.product()} with "
+                         "a code that does not work. No browser was signed in.",
+                         f"Nothing to do if that was you. If not, and someone set {_brand.product()} up "
+                         "for you, show them this. Tap Got it once you have.", True),
     "preferences": ("warn", "Your rules changed",
                     f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
                     f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "

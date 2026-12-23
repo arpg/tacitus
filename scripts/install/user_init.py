@@ -1472,8 +1472,10 @@ def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
         web = block["web"]
         print(f"  The web chat: {web.get('public_url') or 'no address yet (add web.public_url)'}"
               f", served on 127.0.0.1:{web['port']}{web['base_path']}.")
-        print("  Publish it on your tailnet, in a terminal of your own:")
+        print("  The one root step publishes it on your tailnet. By hand, in a terminal of your own,")
+        print("  once the bot runs:")
         print(f"    {WEB_SERVE_LINE}")
+        print(f"  {owner_steps.WEB_SERVE_WHY[owner_steps.platform_name(sys.platform)]}")
         print("  The hardening step copies these settings into the owner-private chat.json")
         print("  once you type each one back (docs/SETUP.md 'Web chat').")
     else:

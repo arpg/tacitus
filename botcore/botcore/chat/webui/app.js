@@ -989,13 +989,13 @@ const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on 
 
 // The lock marks a card whose press passes the bot's confirmation gate (its token or its stale-card check: a send, a
 // meeting, a publish, a plugin's or the browser's write); any other card keeps its own leading emoji.
-const GATED = new Set(['send', 'bulk', 'schedule', 'event', 'event_update', 'event_delete', 'plugin', 'publish', 'browser', 'signin']);
+// The bot says which: it sends `locked` on the card (action_requests.lock), and the app keeps no list of kinds.
 function renderCard(msg) {
   const c = msg.card || {};
   const box = h('div', { class: 'card', 'data-kind': c.kind || '' });
   const title = String(c.title || '').replace(/^\s*:(?:lock|locked):\s*/, '');
   const head = cardText(title || 'Confirm', 'card-title');
-  if (GATED.has(c.kind)) head.prepend(emojiNode('lock'), ' ');
+  if (c.locked === true) head.prepend(emojiNode('lock'), ' ');
   box.append(head);
   if ((c.fields || []).length) {
     const dl = h('dl', { class: 'card-fields' });
@@ -3236,6 +3236,8 @@ async function submit(build, text, files, to = null) {
 // A message tagged with a project goes to that project's conversation (its room's newest topic), where its turn has
 // the project's context, and that conversation is on show after.
 async function send() {
+  // A pairing link signs a browser in: it opens there and is never sent (the bot refuses it as well, and ends its code).
+  if (/(?:#|%23)tp=[\w-]{16,}/i.test($('text').value)) { note('Not sent: this holds a pairing link. Open the link in the browser to pair. Never send it in the chat.'); return; }
   if (S.editing) return saveEdit();
   const text = $('text').value, files = [...S.pending];
   if (!text.trim() && !files.length) return;
@@ -5039,6 +5041,9 @@ function settingsMenu() {
   });
   $('pair-phone').addEventListener('click', () => { $('settings').close(); addDevice(); });
   $('pair-once-open').addEventListener('click', () => { $('settings').close(); pairOnce(); });
+  // The link leaves the page with the dialog: no copy of a live code stays in a field.
+  $('pair-once').addEventListener('close', () => { $('once-link').value = ''; $('once-qr').width = 0; $('once-note').textContent = ''; });
+  $('paired-open').addEventListener('click', () => { $('settings').close(); pairedList(); });
   $('tour-again').addEventListener('click', () => { $('settings').close(); welcome(0); });
   $('passkey-row').addEventListener('click', passkeyMake);
   $('settings-save').addEventListener('click', saveSettings);
@@ -5911,6 +5916,29 @@ async function pairOnce() {
   }
 }
 
+// Settings, Paired browsers: each browser paired with a one-time code, with Remove. The browsers paired with the
+// long-lived token are one row: the bot cannot tell them apart, and a new token in the file signs every browser out.
+async function pairedList() {
+  const box = $('paired-list');
+  if (!$('paired').open) $('paired').showModal();
+  try {
+    const out = await call('GET', '/pair/devices');
+    box.replaceChildren(...out.devices.map((d) => h('li', { 'data-device': d.id },
+      h('span', {}, `${d.label}${d.this ? ' (this browser)' : ''}, paired ${when(d.created, true)} from ${d.via}, last seen ${when(d.seen, true)}`),
+      (S.me.code_paired && !d.this) ? null : h('button', { type: 'button', class: 'btn small plain', onclick: () => pairedRemove(d) }, 'Remove'))));
+    if (!out.devices.length) box.append(h('li', { class: 'empty' }, 'No browser is paired with a one-time code.'));
+    if (out.token) box.append(h('li', { class: 'empty' }, `Browsers that signed in with the sign-in code from the file show as one: ${B.product} cannot tell them apart. To sign all of them out, and every browser above, put a new code in that file on ${B.product}'s computer (${out.token_file}).`));
+  } catch (e) {
+    box.replaceChildren(h('li', { class: 'error' }, e.message));
+  }
+}
+
+async function pairedRemove(d) {
+  if (!confirm(`Remove ${d.label}? It is signed out of ${B.product} at once.`)) return;
+  try { await call('POST', '/pair/devices/remove', { device: d.id }); } catch (e) { toast(e.message); }
+  if (d.this) location.reload(); else pairedList();
+}
+
 async function pair(e) {
   e.preventDefault();
   const token = $('pair-token').value.trim();
@@ -6017,6 +6045,7 @@ async function boot() {
   const routes = ownerRoutes(), shown = settingsShown();
   $('pair-phone').hidden = !(routes === 'handoff' ? Boolean(S.me.handoff) : routes === 'all' && Boolean(S.me.relay));
   $('pair-once-open').hidden = T.relay || routes !== 'all' || !S.me.pair_codes; // the owner's own copy only
+  $('paired-open').hidden = $('pair-once-open').hidden && !S.me.code_paired; // a browser paired with a code sees the list, to remove itself
   $('go-notify').hidden = !S.me.push;
   $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
   $('go-routing').hidden = T.relay || !shown.routing;

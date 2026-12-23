@@ -1,0 +1,19 @@
+{
+  "TCP": {
+    "8444": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "host.tail0000.ts.net:8444": {
+      "Handlers": {
+        "/chat": {
+          "Proxy": "unix:@SOCKET@"
+        }
+      }
+    }
+  },
+  "AllowFunnel": {
+    "host.tail0000.ts.net:8444": true
+  }
+}

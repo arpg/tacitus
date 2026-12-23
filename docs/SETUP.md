@@ -730,11 +730,13 @@ is the sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    `scripts/install/user_init.py --chat web --web-host <name> --web-login <login>`
    does the same. [Hardening](#hardening) copies it into
    `~/.ea-private/chat.json` (mode 600, in the 0700 directory) once you
-   type back the frontend, `public_url`, `port`, `tailscale_login` and
-   `pair_token_file` (`owner_trust.py seed --chat`; the
-   `--chat-public-url`, `--chat-port`, `--chat-tailscale-login` and
-   `--chat-pair-token-file` flags give them instead). It refuses a store
-   or token file in ea-bot's tree. By hand, as yourself, write the block
+   type back the frontend, `public_url`, `port`, `tailscale_login` and,
+   when the block sets them, `pair_token_file`, `store_path` and
+   `unix_socket` (`owner_trust.py seed --chat`; the
+   `--chat-public-url`, `--chat-port`, `--chat-tailscale-login`,
+   `--chat-pair-token-file`, `--chat-store-path` and `--chat-unix-socket`
+   flags give them instead). It refuses a store or token file in ea-bot's
+   tree, and a store or socket in a folder another account can open. By hand, as yourself, write the block
    to `chat.json` directly:
 
    ```json
@@ -808,7 +810,9 @@ is the sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    one-time code: `python3 scripts/webchat-pair.py` in a terminal on the
    bot's computer prints a QR code and a link that pair one browser, once,
    for ten minutes; a browser already paired makes one too (Settings, then
-   Pair a browser). Or the long-lived token: the bot
+   Pair a browser). The chat tells you each time a browser pairs, and
+   Settings, then Paired browsers, lists them with Remove for each. Or the
+   long-lived token: the bot
    writes a token to `<private dir>/webchat-pair.token` (the
    `pair_token_file` key moves it; mode 0600, at least 16 characters). You
    enter the token once in the app. Replacing the token signs every paired
@@ -1593,12 +1597,16 @@ Each member's name starts with its last change, in UTC.
 install, run from your checkout, it first takes the install's own root steps. It runs
 each step in order, and only when its check finds it missing. The steps are: the service
 account (`scripts/install/setup-ea-user.sh`), the install overlay, ea-bot's year-long
-Claude login (`scripts/install/ea-bot-token.sh`), the web chat's `tailscale serve` line,
-the hardening below, the private settings for a value new since the hardening, and the
+Claude login (`scripts/install/ea-bot-token.sh`), the hardening below,
+the private settings for a value new since the hardening, the web chat's
+`tailscale serve` line (on Linux its private socket, which the bot opens once the
+hardening has started it; a route to the chat that is there already is left as it is, and
+any other route on the chat's address fails the step without a change:
+docs/security-owner-steps.md, step 3), and the
 cron lines (`scripts/install/setup.sh --install-cron`). Before the first change, it shows
 every value it will use on one screen. You run this confirmation yourself
-(`owner_trust.py confirm`). The Slack owner id, the web chat's address, port, login and
-pairing token file, and the EA-Managed calendar id are typed back. A wrong value would
+(`owner_trust.py confirm`). The Slack owner id, the web chat's address, port, login,
+pairing token file, store path and socket path, and the EA-Managed calendar id are typed back. A wrong value would
 hand ea-bot your Send button or a credential. The platform, the calendar's account and
 your poll name take one yes. The hardening seed then takes those values (`--confirmed`)
 and asks nothing. Each step says what it does and why before it runs. Each script also

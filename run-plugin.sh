@@ -95,6 +95,10 @@ def schedule_of(line):
 
 import plugin_registry
 locked = plugin_registry.locked_names()
+# Old-style plugins the owner never adopted: an owner process runs none of
+# them (empty when this process cannot read the lock).
+refused = {r["dir"]: r["name"] for r in plugin_registry.unadopted_v1_plugins(plugins_dir)
+           if r["enabled"]}
 
 problems = []
 rows = []
@@ -103,6 +107,18 @@ for mp in manifests:
         m = json.loads(mp.read_text())
     except Exception as e:
         problems.append(f"{mp}: unreadable manifest ({e})")
+        continue
+    if mp.parent.name in refused:
+        # The folder decides, and the row carries the registry's own words:
+        # the manifest of such a plugin is the resident's file.
+        name = refused[mp.parent.name]
+        hit = re.compile(r"run-plugin\.sh\s+" + re.escape(mp.parent.name) + r"(?:\s|$)")
+        found = [ln for ln in cron.splitlines()
+                 if hit.search(ln) and not ln.lstrip().startswith("#")]
+        rows.append((name, "refused", "-", 0, len(found)))
+        problems.append(
+            (f"{len(found)} cron line(s) run nothing: " if found else "")
+            + plugin_registry.unadopted_v1_note(mp.parent.name))
         continue
     name = m.get("name") or mp.parent.name
     wanted = []
@@ -315,8 +331,8 @@ CHANNEL_KEY=$(read_manifest_field "output.channel_key")
 ANCHORS_JSON=$(read_manifest_field "output.format_anchors")
 # The ledger access the manifest this run acts on grants (the owner's lock
 # for a locked plugin): "read=<all|own|none>,write=<own|none>". The plugin
-# ledger helper (ea_plugins/ledger.py) refuses a read or a write outside it
-# in the model run, and warns in the collector (plugin_registry.ledger_scope).
+# ledger helper (ea_plugins/ledger.py) refuses a read or a write outside it,
+# in the collector and in the model run (plugin_registry.ledger_scope).
 LEDGER_SCOPE=$(printf '%s' "$MANIFEST_JSON" | "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" \
     ledger-scope 2>/dev/null) || LEDGER_SCOPE="read=none,write=none"
 [[ -n "$LEDGER_SCOPE" ]] || LEDGER_SCOPE="read=none,write=none"
@@ -335,19 +351,26 @@ log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$LOG_FILE"; }
 log "Starting plugin run: $PLUGIN_NAME (model=$MODEL, channel=$CHANNEL_KEY, run=$PLUGIN_RUN_ID)"
 
 # A v1 plugin the owner never adopted under the lock has no integrity check
-# and no accepted capabilities. It runs this release, with a warning; the
-# release after gives it no scheduled run (plugin_registry.UNADOPTED_V1_GRANTS,
-# exit 3 below). Any other answer runs it as before.
+# and no accepted capabilities: its own plugin.json is the resident's file.
+# It gets no scheduled run (plugin_registry.py unadopted-v1, exit 3). The
+# refusal names the command that shows what it may do, here in the log and,
+# once, on the health channel or the status light (--alert). A plugin the
+# lock does not name runs on one answer alone: exit 4, a process that cannot
+# read the owner's lock and so cannot tell. Every other answer refuses the
+# run, an error of the check among them.
 if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]]; then
     set +e
     V1_NOTE=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" unadopted-v1 \
-        --plugin "$PLUGIN_NAME" 2>/dev/null)
+        --plugin "$PLUGIN_NAME" --alert 2>/dev/null)
     V1_RC=$?
     set -e
-    [[ -z "$V1_NOTE" ]] || log "WARNING: $V1_NOTE"
     if [[ "$V1_RC" == "3" ]]; then
-        log "Skipping: a v1 plugin runs only once the owner adopts it."
+        log "REFUSED: ${V1_NOTE:-this plugin was never adopted by the owner}"
+        log "Skipping: an old-style plugin runs only once the owner adopts it."
         exit 0
+    elif [[ "$V1_RC" != "4" ]]; then
+        log "REFUSED: the check of the owner's plugin lock gave no answer (exit $V1_RC), so this plugin does not run."
+        exit 1
     fi
 fi
 
@@ -468,10 +491,32 @@ fi
 if (( ${#COLLECT_EXTRA_ARGS[@]} )); then
     log "collect.py extra args: ${COLLECT_EXTRA_ARGS[*]}"
 fi
-# The JSON goes to ea-bot's state dir, written as ea-bot. collect.py is the
-# plugin's own code, run as the resident, so the ledger helper only warns
-# there when a call goes outside the accepted ledger access; the release
-# after refuses it there too.
+# The JSON goes to ea-bot's state dir, written as ea-bot. The ledger helper
+# refuses a call outside the accepted ledger access (EA_PLUGIN_LEDGER) and
+# says so on a line of its own. collect.py is the plugin's own code and may
+# catch that error and carry on with rows missing, so the owner is told
+# from here, once, with the command that grants the access. Only the fact
+# that the line is in this run's output is taken from the collector: every
+# word of the notice is plugin_registry.py's. A run with no such line
+# forgets the plugin's earlier refusals.
+REFUSALS_FILE="${EA_PRIVATE_DIR:-$HOME/.ea-private}/plugin-refusals.json"
+LOG_BYTES=$({ wc -c < "$LOG_FILE"; } 2>/dev/null || echo 0)
+LOG_BYTES="${LOG_BYTES//[!0-9]/}"
+ledger_refusal_check() {
+    local found
+    found=$(tail -c "+$(( ${LOG_BYTES:-0} + 1 ))" "$LOG_FILE" 2>/dev/null \
+        | grep -cF "REFUSED: ea_plugins.ledger:" || true)
+    if [[ "${found:-0}" != "0" ]]; then
+        log "REFUSED: $(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" \
+            refusal --plugin "$PLUGIN_NAME" --kind ledger 2>/dev/null \
+            || echo "plugin $PLUGIN_NAME asked the ledger for more than its accepted manifest grants")"
+    elif [[ "${1:-}" == "ok" ]] && grep -qF "\"$PLUGIN_NAME\"" "$REFUSALS_FILE" 2>/dev/null; then
+        for _kind in ledger unadopted; do
+            EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" \
+                refusal --plugin "$PLUGIN_NAME" --kind "$_kind" --clear >/dev/null 2>&1 || true
+        done
+    fi
+}
 if ! sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
@@ -479,7 +524,6 @@ if ! sudo -u ea-bot env \
     EA_PLUGIN_NAME="$PLUGIN_NAME" \
     EA_PLUGIN_DIR="$EA_BOT_PLUGIN_DIR" \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
-    EA_PLUGIN_LEDGER_MODE=warn \
     EA_GRAPH_LANE=background \
     PYTHONPATH="$EA_BOT_SCRIPT_DIR/preprocessor:$EA_BOT_SCRIPT_DIR" \
     PATH="/usr/local/bin:/usr/bin:/bin" \
@@ -488,6 +532,7 @@ if ! sudo -u ea-bot env \
     < "$ENV_FILE_STDIN" 2>>"$LOG_FILE" \
     | "$OWNER_IO" write "$EA_BOT_COLLECT_OUT" 2>>"$LOG_FILE"; then
     log "collect.py FAILED. See log for details. Aborting (no digest posted)."
+    ledger_refusal_check
     # A failed collect posts no digest, so say that it failed, at most once
     # a day per plugin; a success clears the mark. The text goes through the
     # environment so quotes in an error cannot break the Python literal.
@@ -506,6 +551,7 @@ alerts.post_to_chat(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'], notice=os
     exit 3
 fi
 "$OWNER_IO" rm "$EA_BOT_PLUGIN_STATE/.collect-failed-alerted" 2>/dev/null || true
+ledger_refusal_check ok
 
 COLLECT_SIZE=$(stat -c%s "$EA_BOT_COLLECT_OUT" 2>/dev/null || stat -f%z "$EA_BOT_COLLECT_OUT" 2>/dev/null || echo 0)
 log "collect.py produced ${COLLECT_SIZE} bytes of JSON."

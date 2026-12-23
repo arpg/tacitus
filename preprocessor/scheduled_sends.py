@@ -51,6 +51,20 @@ SENDS_FILE = EA_DIR / "state" / "scheduled-sends.json"
 # content, so `check` drops such an entry with an alert and sends nothing; the
 # owner schedules it again on a new card.
 #
+# The rows a send closes are part of what the owner confirmed. At the
+# Schedule click the owner's process takes the rows its own record of the
+# draft names then (graph_actions.cmd_schedule_send) and signs that list
+# with the same key, bound to the entry's credential (rows_signature). The
+# entry stores the list and its signature. When the send goes out, only a
+# list whose signature verifies is closed (signed_rows); a row the draft
+# came to name after the click, a row only the queue entry names, and every
+# row of an entry with no signed list get a proposal the owner confirms.
+# The credential is the same for the same draft, time and content, so a
+# list signed at an earlier click on that draft would verify again. The
+# owner's process therefore keeps, in its own directory, which list the
+# newest click on each draft signed (note_press), and signed_rows takes no
+# other.
+#
 # The key sits in ~/.ea/auth, under a directory ea-bot owns, so ea-bot can
 # rename the auth directory away and put its own in its place. An owner
 # process therefore reads the key only through owner_trust: the directory and
@@ -171,6 +185,101 @@ def verify_send_token(token: str, draft_id: str,
     expected = hmac.new(key, _payload(draft_id, signed_after, fingerprint),
                         hashlib.sha256).hexdigest()
     return hmac.compare_digest(mac, expected)
+
+
+MAX_SIGNED_ROWS = 50
+
+
+def _clean_rows(rows) -> list[str]:
+    """Row ids as a signed list holds them: plain ledger ids, no repeats,
+    in order."""
+    try:
+        import draft_events
+        return list(draft_events.parse_ledger_ids(rows or ()))[:MAX_SIGNED_ROWS]
+    except Exception:
+        return []
+
+
+def _rows_payload(token: str, rows: list[str]) -> bytes:
+    return "\x00".join(("ea-scheduled-send-rows", "v1", token, *rows)).encode()
+
+
+def rows_signature(token: str, rows) -> str:
+    """Sign the rows a scheduled send closes, bound to its credential
+    `token` (so to its draft, time and content). Owner side, at the click.
+    Raises ApprovalKeyError when the key is missing."""
+    return hmac.new(_load_key(), _rows_payload(token, _clean_rows(rows)),
+                    hashlib.sha256).hexdigest()
+
+
+# The owner's record of the list the newest Schedule click signed for each
+# draft: {"<draft id>": {"sig": "<rows_sig>", "at": "<when>"}}, in the
+# owner-private directory.
+PRESS_FILE = "scheduled-send-rows.json"
+PRESS_MAX = 500
+
+
+def _press_path() -> Path:
+    return _owner_trust.private_dir() / PRESS_FILE
+
+
+def note_press(draft_id: str, rows_sig: str) -> bool:
+    """Record that the newest Schedule click on `draft_id` signed the list
+    with the signature `rows_sig`. Owner side, at the click, once the send
+    is in the queue. Never raises; False when nothing was written (the
+    send then proposes its rows)."""
+    try:
+        if not draft_id or not isinstance(rows_sig, str) or not rows_sig:
+            return False
+        _owner_trust.check_owner_dir(_owner_trust.private_dir())
+
+        def step(old: str):
+            try:
+                data = json.loads(old or "{}")
+            except ValueError:
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            data.pop(draft_id, None)
+            data[draft_id] = {"sig": rows_sig, "at": datetime.now().isoformat()}
+            kept = dict(list(data.items())[-PRESS_MAX:])
+            return json.dumps(kept, sort_keys=False) + "\n"
+
+        return bool(_owner_trust.update_owner_file(_press_path(), step))
+    except Exception:
+        return False
+
+
+def _pressed(draft_id: str) -> str:
+    """The signature the newest click on `draft_id` gave its list, by the
+    owner's record; "" for none or a record that fails the owner checks."""
+    try:
+        data = json.loads(_owner_trust.read_owner_file(_press_path()).decode("utf-8") or "{}")
+        ent = data.get(draft_id) if isinstance(data, dict) else None
+        return str(ent.get("sig") or "") if isinstance(ent, dict) else ""
+    except Exception:
+        return ""
+
+
+def signed_rows(entry: dict) -> list[str] | None:
+    """The rows the owner's click bound to this queue entry, or None when
+    the entry carries no list this system signed for its credential (an
+    entry from before lists were signed, or one edited since), or a list
+    that is not the one the newest click on its draft signed (_pressed).
+    Never raises: every field comes from a file the resident can write."""
+    try:
+        token, sig, rows = entry.get("confirm_token"), entry.get("rows_sig"), entry.get("rows")
+        if not token_shape_ok(token) or not isinstance(sig, str) or not isinstance(rows, list):
+            return None
+        clean = _clean_rows(rows)
+        if clean != rows:
+            return None
+        expected = hmac.new(_load_key(), _rows_payload(token, clean), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        newest = _pressed(str(entry.get("draft_id") or ""))
+        return clean if newest and hmac.compare_digest(sig, newest) else None
+    except Exception:
+        return None
 
 
 def _load_sends() -> list:
@@ -304,20 +413,22 @@ def _owner_rows(draft_id: str) -> list[str]:
         return []
 
 
-# The proposal line for a row only the queue entry names.
+# The proposal line for a row the owner's click did not bind to the send.
 STAGED_ROW_WHY = "a scheduled draft said to be written for it was sent"
 
 
-def _update_ledger(ledger_id: str, description: str, draft_id: str = ""):
+def _update_ledger(ledger_id: str, description: str, draft_id: str = "", entry: dict | None = None):
     """Settle the rows of a scheduled send, now that it went out. The rows
-    the owner's record of the draft names close, as a card send's do; the
-    closure policy decides (a row waiting on someone else stays open). The
-    queue entry's own `ledger_id` came from the file the resident staged
-    and sits in a file the resident can write, so a row only it names is
-    proposed, and the owner confirms it on the card."""
-    owner = _owner_rows(draft_id)
-    staged = [ledger_id] if ledger_id and ledger_id not in owner else []
-    rows = [(lid, True) for lid in owner] + [(lid, False) for lid in staged]
+    the owner's click bound to the entry close (signed_rows: the rows his
+    record of the draft named at the click), as a card send's do; the
+    closure policy decides (a row waiting on someone else stays open). A
+    row the draft came to name after the click, and the queue entry's own
+    `ledger_id` (from the file the resident staged, in a file the resident
+    can write), are proposed, and the owner confirms on the card. An entry
+    with no signed list closes none: each of its rows is proposed."""
+    bound = signed_rows(entry or {}) or []
+    later = [lid for lid in [*_owner_rows(draft_id), ledger_id] if lid and lid not in bound]
+    rows = [(lid, True) for lid in bound] + [(lid, False) for lid in dict.fromkeys(later)]
     rows = [(lid, named) for lid, named in rows if ledger_mod.entry_exists(lid)]
     if not rows:
         return
@@ -358,7 +469,7 @@ def cmd_add(args):
         for s in sends:
             if s["draft_id"] == args.draft_id:
                 return {"error": f"Draft {args.draft_id} already scheduled"}
-        sends.append({
+        entry = {
             "draft_id": args.draft_id,
             "send_after": args.send_after,
             "description": args.description,
@@ -366,7 +477,13 @@ def cmd_add(args):
             "confirm_token": getattr(args, "confirm_token", "") or "",
             "fingerprint": fingerprint,
             "created": datetime.now().isoformat(),
-        })
+        }
+        if getattr(args, "rows_sig", ""):
+            # The rows the click bound to the send, with their signature
+            # (signed_rows verifies it when the send goes out).
+            entry["rows"] = _clean_rows(getattr(args, "closes", None))
+            entry["rows_sig"] = args.rows_sig
+        sends.append(entry)
         _save_sends(sends)
         return {"status": "scheduled", "send_after": args.send_after,
                 "description": args.description}
@@ -493,7 +610,7 @@ def _check_pass() -> dict:
                     continue
                 sent_count += 1
                 # Update ledger
-                _update_ledger(entry.get("ledger_id", ""), description, draft_id)
+                _update_ledger(entry.get("ledger_id", ""), description, draft_id, entry)
                 # Silent - next morning briefing will report it
             except Exception as e:
                 attempts = int(entry.get("attempts") or 0) + 1
@@ -567,6 +684,10 @@ if __name__ == "__main__":
     p.add_argument("--confirm-token", default=None, help="Approval token from user confirmation")
     p.add_argument("--fingerprint", default="",
                    help="Content fingerprint of the reviewed draft (signed in the token)")
+    p.add_argument("--closes", action="append", default=[],
+                   help="A row the send closes, as the owner's click bound it (repeat)")
+    p.add_argument("--rows-sig", default="",
+                   help="Signature over the --closes rows and the token (rows_signature)")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("check", allow_abbrev=False)

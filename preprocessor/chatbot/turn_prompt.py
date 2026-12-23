@@ -884,6 +884,11 @@ def _plugin_tool_grants() -> str:
             # A changed plugin gets no grant; the health channel hears once.
             threading.Thread(target=plugin_registry.alert_integrity_failures,
                              daemon=True, name="plugin-integrity-alert").start()
+        if plugin_registry.unadopted_pending():
+            # An old-style chat plugin the owner never adopted gets no skill
+            # and no grant; he hears once, with the command that adopts it.
+            threading.Thread(target=plugin_registry.alert_unadopted,
+                             daemon=True, name="plugin-unadopted-alert").start()
         return ("," + ",".join(grants)) if grants else ""
     except Exception as e:
         log.warning(f"plugin tool grants unavailable: {e}")

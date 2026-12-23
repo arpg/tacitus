@@ -3,7 +3,7 @@
 Tacitus is the engine. A product built on it can give the thing a person
 meets a name of its own, and say "Powered by Tacitus". The brand is where
 that name lives. With the engine's default brand nothing changes: every
-surface says "Tacitus", as before.
+surface says "Tacitus".
 
 ## The contract
 

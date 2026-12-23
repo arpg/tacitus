@@ -2457,12 +2457,14 @@ def check_decks(ea_dir: Path):
 
 
 def check_plugins(ea_dir: Path):
-    """v1 plugins the owner never adopted under the lock (docs/plugins.md):
-    nothing checks their files, and their own plugin.json decides what they
-    do. One WARN for each that is switched on: this release it keeps its
-    chat trigger and its schedule, the next release gives it neither until
-    it is adopted (plugin_registry.UNADOPTED_V1_GRANTS). Only the owner can
-    read the lock, so another user's run says nothing here."""
+    """Plugins refused a grant they have no right to (docs/plugins.md). One
+    WARN for each v1 plugin that is switched on and that the owner never
+    adopted under the lock: nothing checks its files, so it is off (no chat
+    trigger, no tool grant, no scheduled run) until he adopts it. One WARN
+    for each plugin whose run asked the ledger for more than its accepted
+    manifest grants (plugin_registry.refusals), until a run of it passes
+    clean. Each row carries the command that puts it right. Only the owner
+    can read the lock, so another user's run says nothing here."""
     sys.path.insert(0, str(REPO / "preprocessor"))
     try:
         import plugin_registry
@@ -2474,15 +2476,24 @@ def check_plugins(ea_dir: Path):
     rows = [r for r in plugin_registry.unadopted_v1_plugins(ea_dir / "plugins") if r["enabled"]]
     if not rows:
         ok("plugins: none left unadopted")
-        return
     for r in rows:
         uses = " and ".join(w for w, on in (("a chat trigger", r["chat"]), ("a schedule", r["schedule"]))
                             if on) or "nothing yet"
-        then = ("the next release turns it off until you adopt it" if plugin_registry.UNADOPTED_V1_GRANTS
-                else "it is off until you adopt it")
+        # The folder's name is the resident's to choose: the row carries it
+        # only as the registry gives it (a name a command can take, quoted).
+        cmd = plugin_registry.adopt_command(r["dir"])
         warn(f"plugin {r['name']}: not adopted",
-             f"an old-style plugin with {uses}; nothing checks its files, and {then}",
-             f"as the owner: python3 {REPO}/scripts/ea-plugin.py adopt {r['dir']} --accept-capabilities")
+             f"an old-style plugin with {uses}; nothing checks its files, so it is off until you adopt it",
+             f"as the owner: {cmd} ({plugin_registry.ACCEPT_HINT})" if cmd else
+             f"its folder name is not a plugin name: rename or remove it under {ea_dir / 'plugins'}")
+    for name, kinds in sorted(plugin_registry.refusals().items()):
+        if "ledger" in kinds:
+            warn(f"plugin {name}: ledger access refused",
+                 f"its run on {kinds['ledger'][:10]} asked the ledger for more than its accepted manifest "
+                 "grants, so the call was refused and the run may have stopped or missed rows",
+                 f"declare context.ledger_read / context.ledger_write in its plugin.json, then as the "
+                 f"owner: {plugin_registry.adopt_command(name)} ({plugin_registry.ACCEPT_HINT}; "
+                 f"a plugin installed from git: ea-plugin.py update {name})")
 
 
 SECRETS_OFF_ARGV_MARK = ".secrets-off-argv"
@@ -2808,7 +2819,9 @@ def check_resident_packages() -> None:
             import update_status
             st = update_status.load_status(_private_dir()).get("resident_packages") or {}
             if st.get("why") and st.get("version") == update_status.installed(REPO).get("version"):
-                notes.append(f"the update to {st['version']} did not install them: {str(st['why'])[:300]}")
+                notes.append(f"the update to {st['version']} did not install them: {str(st['why'])[:300]}"
+                             + (f"; the updater tries again after {st['retry_after']}"
+                                if st.get("retry_after") and st.get("final") is False else ""))
         except Exception:
             pass
     said = [f"its Python environment lacks {', '.join(lacks)}"] if lacks else []

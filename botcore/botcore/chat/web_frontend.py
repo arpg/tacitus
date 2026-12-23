@@ -234,6 +234,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import hashlib
+import collections
 import hmac
 import http.cookies
 import http.server
@@ -324,6 +325,44 @@ PAIR_CODE_TTL_S = 600
 PAIR_CODE_FRAGMENT = "tp"
 PAIR_CODE_AGAIN = ("open Settings, then Pair a browser, in the chat on the computer, or run "
                    "python3 scripts/webchat-pair.py there, for a new code")
+# One code is live at a time (a new one ends the one before), and at most
+# this many are made per window.
+PAIR_MINT_MAX = 6
+PAIR_MINT_WINDOW_S = 600
+# A code made more than this far in the wall clock's future is one the
+# clock stepped back under: it is refused.
+PAIR_CLOCK_SLACK_S = 5.0
+# Wrong codes: at this many in the window the pairing log gets a line with
+# the count, once per window, and the owner hears of it: one unread notice
+# at a time, and at most one per PAIR_FAIL_NOTICE_EVERY_S. A wrong code
+# closes nothing: a code is too long to guess, and the pause and the one
+# attempt at a time bound the rate.
+PAIR_FAIL_NOTICE = 5
+PAIR_FAIL_WINDOW_S = 600
+PAIR_FAIL_NOTICE_EVERY_S = 86400.0
+# The pairing log gets at most one line per this long for pairing links
+# refused in the owner's words.
+PAIR_LINK_LINE_EVERY_S = 60.0
+# What a browser paired with a one-time code is told when it asks for what
+# only the sign-in on the owner's network or the pairing token may do.
+CODE_PAIRED_REFUSED = ("This browser was paired with a one-time code, so it cannot {what}. Do that "
+                       "in a browser signed in on your own network or with the pairing token.")
+PAIR_OFF = "pairing is off here; the reason is in the bot's log"
+# The cookie of a browser paired with a one-time code: `dv1.<id>.<secret>`,
+# its secret kept as a hash in the store's pair_devices.
+DEVICE_COOKIE_RE = re.compile(r"dv1\.([0-9a-f]{16})\.([A-Za-z0-9_-]{43})")
+# A pairing link in text (the `#` may arrive percent-encoded): the owner's
+# words that hold one are refused, and the code in it is ended.
+PAIR_LINK_RE = re.compile(r"(?:#|%23)" + PAIR_CODE_FRAGMENT + r"=([A-Za-z0-9_-]{16,128})", re.I)
+PAIR_LINK_REFUSED = ("That text holds a pairing link, so it was not sent and its code no longer "
+                     "works. A pairing link opens only in the browser to pair, never in the chat.")
+# The record of each code made, each browser paired and each one removed,
+# beside the store in the owner-private directory. Never a code.
+PAIR_LOG_FILE = "webchat-pairing.log"
+PAIR_LOG_MAX_BYTES = 256 << 10
+# The must-read notices of a pairing and of repeated wrong codes (status_light).
+PAIRED_NOTICE = "browser-paired"
+PAIR_FAILS_NOTICE = "pairing-attempts"
 # The Unix socket tailscale serve may reach the chat on (Linux), beside the
 # store in the owner-private directory (docs/security-model.md, Web chat).
 UNIX_SOCKET_FILE = "webchat-serve.sock"
@@ -389,6 +428,8 @@ MAX_UPLOAD_BYTES = 50 << 20
 MAX_UPLOAD_FILES = 10
 MAX_TEXT_CHARS = 20000
 COOKIE_MAX_AGE = 365 * 86400
+# A paired browser's "last seen" is written at most this often.
+DEVICE_SEEN_EVERY_S = 300.0
 # The pairing route reads at most this many bytes.
 MAX_PAIR_BYTES = 1024
 # An error answer reads at most this much of an unread body first.
@@ -664,6 +705,9 @@ CREATE TABLE IF NOT EXISTS nudges(
 CREATE TABLE IF NOT EXISTS light_notices(
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, text TEXT, at REAL, read_at REAL);
 CREATE TABLE IF NOT EXISTS pair_codes(hash TEXT PRIMARY KEY, expires REAL, used REAL);
+CREATE TABLE IF NOT EXISTS pair_devices(
+    id TEXT PRIMARY KEY, hash TEXT, created REAL, seen REAL, label TEXT, via TEXT,
+    parent TEXT, token TEXT);
 """
 
 
@@ -891,6 +935,53 @@ def _disk_name(name: str) -> str:
 def _code_hash(code: str) -> str:
     """The kept form of a one-time pairing code."""
     return hashlib.sha256(("pair-code:" + str(code)).encode("utf-8")).hexdigest()
+
+
+def _clock(at: float) -> str:
+    """A time of day on this computer's clock, with the day, for a notice."""
+    return time.strftime("%H:%M on %d %B", time.localtime(at)).replace(" 0", " ")
+
+
+def _device_hash(secret: str) -> str:
+    """The kept form of a paired browser's cookie secret."""
+    return hashlib.sha256(("pair-device:" + str(secret)).encode("utf-8")).hexdigest()
+
+
+class PairLimit(Exception):
+    """Too many pairing codes were made; `wait_s` until the next may be."""
+
+    def __init__(self, wait_s: float) -> None:
+        super().__init__(f"too many pairing codes were made; make the next one in "
+                         f"{max(1, round(wait_s / 60))} minute(s)")
+        self.wait_s = float(wait_s)
+
+
+# (a word in a User-Agent, the family's name); the first match wins.
+_UA_BROWSERS = (("Edg", "Edge"), ("OPR", "Opera"), ("Firefox", "Firefox"), ("FxiOS", "Firefox"),
+                ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Safari", "Safari"))
+_UA_SYSTEMS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+               ("Macintosh", "Mac"), ("Windows", "Windows"), ("CrOS", "Chromebook"),
+               ("Linux", "Linux"))
+
+
+def ua_label(user_agent: str) -> str:
+    """A paired browser's label: the browser family and the system family
+    its User-Agent names ("Safari on iPhone"), never the header itself."""
+    ua = str(user_agent or "")[:512]
+    browser = next((name for word, name in _UA_BROWSERS if word in ua), "A browser")
+    system = next((name for word, name in _UA_SYSTEMS if word in ua), "")
+    return f"{browser} on {system}" if system else browser
+
+
+def _add_column(conn: sqlite3.Connection, table: str, column: str) -> None:
+    """Add `column` (its name, then its type) to `table`. Another process
+    that opened the store in the same moment may have added it since this
+    one looked: that is the column wanted, not an error."""
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e).lower():
+            raise
 
 
 def _write_private(path: Path, data: bytes) -> None:
@@ -1362,39 +1453,48 @@ class WebStore:
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(messages)")}
             if "history" not in cols:
                 # A store from before the history copy: its rows are live ones.
-                self._conn.execute("ALTER TABLE messages ADD COLUMN history INT DEFAULT 0")
+                _add_column(self._conn, "messages", "history INT DEFAULT 0")
             for col, typ in (("edits", "TEXT"), ("deleted_at", "REAL"), ("owner_reactions", "TEXT")):
                 if col not in cols:
                     # A store from before the owner's edits, removals and reactions.
-                    self._conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {typ}")
+                    _add_column(self._conn, "messages", f"{col} {typ}")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(channels)")}
             if "muted" not in cols:
                 # A store from before the mute: the digests start muted, as a
                 # new digest channel does (upsert_channel).
-                self._conn.execute("ALTER TABLE channels ADD COLUMN muted INT DEFAULT 0")
+                _add_column(self._conn, "channels", "muted INT DEFAULT 0")
                 self._conn.execute("UPDATE channels SET muted=1 WHERE kind='digest'")
             if "color" not in cols:
                 # A store from before room colors: each room gets one at start (color_rooms).
-                self._conn.execute("ALTER TABLE channels ADD COLUMN color TEXT")
+                _add_column(self._conn, "channels", "color TEXT")
             if "pinned" not in cols:
                 # A store from before pins: no room is pinned to the top bar.
-                self._conn.execute("ALTER TABLE channels ADD COLUMN pinned INT DEFAULT 0")
+                _add_column(self._conn, "channels", "pinned INT DEFAULT 0")
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(pair_codes)")}
+            for col, typ in (("minted", "REAL"), ("mono_from", "REAL"), ("mono_until", "REAL"),
+                             ("via", "TEXT"), ("by", "TEXT")):
+                if col not in cols:
+                    # A store from before these: a code without them is refused.
+                    _add_column(self._conn, "pair_codes", f"{col} {typ}")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(push_subscriptions)")}
+            if "pair_device" not in cols:
+                # A store from before: no subscription names a paired browser.
+                _add_column(self._conn, "push_subscriptions", "pair_device TEXT")
             if "last_seen" not in cols:
                 # A store from before: a subscription counts as posted when made.
-                self._conn.execute("ALTER TABLE push_subscriptions ADD COLUMN last_seen REAL")
+                _add_column(self._conn, "push_subscriptions", "last_seen REAL")
             if "device" not in cols:
                 # A store from before: no subscription names a relay device.
-                self._conn.execute("ALTER TABLE push_subscriptions ADD COLUMN device TEXT")
+                _add_column(self._conn, "push_subscriptions", "device TEXT")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(push_queue)")}
             if "seq" not in cols:
                 # A store from before: no queued push names a message.
-                self._conn.execute("ALTER TABLE push_queue ADD COLUMN channel TEXT")
-                self._conn.execute("ALTER TABLE push_queue ADD COLUMN seq INTEGER")
+                _add_column(self._conn, "push_queue", "channel TEXT")
+                _add_column(self._conn, "push_queue", "seq INTEGER")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(thread_state)")}
             if "stale" not in cols:
                 # A store from before the stale shelf: the next tick marks them.
-                self._conn.execute("ALTER TABLE thread_state ADD COLUMN stale INT DEFAULT 0")
+                _add_column(self._conn, "thread_state", "stale INT DEFAULT 0")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(push_shown)")}
             if "done_at" not in cols:
                 # A store from before the record of each push: one row per
@@ -1705,7 +1805,7 @@ class WebStore:
             reply_count = int(t["n"]) - 1 if t and t["first"] == row["seq"] else 0
         return {"seq": row["seq"], "channel": row["channel"], "id": row["id"],
                 "thread_key": row["thread_key"], "author": row["author"], "kind": row["kind"],
-                "text": row["text"] or "", "card": _loads(row["card"]),
+                "text": row["text"] or "", "card": _requests.lock(_loads(row["card"])),
                 "file": _loads(row["file"]), "reactions": _loads(row["reactions"]) or [],
                 "owner_reactions": _loads(row["owner_reactions"]) or [],
                 "deleted": row["deleted_at"] is not None,
@@ -2589,28 +2689,196 @@ class WebStore:
     # one-time pairing codes (docs/webchat.md, Pairing): only each code's
     # hash is kept, never the code
 
-    def add_pair_code(self, code: str, ttl_s: float = PAIR_CODE_TTL_S) -> float:
-        """Keep the hash of a new one-time code; when it expires."""
-        now = time.time()
+    def add_pair_code(self, code: str, ttl_s: float = PAIR_CODE_TTL_S, *, via: str = "",
+                      by: str = "") -> float:
+        """Keep the hash of a new one-time code; when it expires. It is the
+        one live code: every earlier unspent one ends here. `via` is the
+        surface that made it, `by` the paired browser it was made in ("" for
+        any other sign-in). PairLimit past PAIR_MINT_MAX codes in
+        PAIR_MINT_WINDOW_S.
+
+        The deadline is kept twice, on the wall clock and on the monotonic
+        clock (one for every process of this boot), with the mint's own
+        reading of each: spend_pair_code needs all four to agree, so a wall
+        clock stepped back extends nothing."""
+        now, mono = time.time(), time.monotonic()
         expires = now + ttl_s
         with self._lock:
             with self._conn:
-                self._conn.execute("DELETE FROM pair_codes WHERE expires < ?", (now - 86400,))
-                self._conn.execute("INSERT INTO pair_codes(hash, expires, used) VALUES (?, ?, NULL)",
-                                   (_code_hash(code), expires))
+                row = self._conn.execute("SELECT value FROM meta WHERE key='pair_mints'").fetchone()
+                try:
+                    mints = [float(t) for t in json.loads(row["value"])] if row else []
+                except (TypeError, ValueError):
+                    mints = []
+                # A time ahead of the clock still counts (the clock stepped
+                # back), up to one window ahead.
+                mints = [t for t in mints if now - PAIR_MINT_WINDOW_S < t <= now + PAIR_MINT_WINDOW_S]
+                if len(mints) >= PAIR_MINT_MAX:
+                    raise PairLimit(max(1.0, min(PAIR_MINT_WINDOW_S,
+                                                 min(mints) + PAIR_MINT_WINDOW_S - now)))
+                self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('pair_mints', ?)",
+                                   (json.dumps(mints + [now]),))
+                self._conn.execute("DELETE FROM pair_codes WHERE used IS NULL OR expires < ?",
+                                   (now - 86400,))
+                self._conn.execute(
+                    "INSERT INTO pair_codes(hash, expires, used, minted, mono_from, mono_until, via, by) "
+                    "VALUES (?, ?, NULL, ?, ?, ?, ?, ?)",
+                    (_code_hash(code), expires, now, mono, mono + ttl_s, str(via)[:40], str(by)[:40]))
         return expires
 
-    def spend_pair_code(self, code: str) -> bool:
-        """True once for a code that is kept, unused and unexpired, which
-        this marks used in the same step; False after that, or for any
-        other code."""
-        now = time.time()
+    def spend_pair_code(self, code: str) -> dict | None:
+        """`{"via", "by"}` once for a code that is kept, unused and
+        unexpired, which this marks used in the same step; None after that,
+        or for any other code. Unexpired means: before the deadline on the
+        wall clock and on the monotonic clock, and not before the mint on
+        either (a wall clock stepped back, or a restart of the computer,
+        ends the code)."""
         with self._lock:
             with self._conn:
-                cur = self._conn.execute(
-                    "UPDATE pair_codes SET used=? WHERE hash=? AND used IS NULL AND expires>?",
-                    (now, _code_hash(code), now))
-                return cur.rowcount == 1
+                return self._spend_pair_code(code)
+
+    def _spend_pair_code(self, code: str) -> dict | None:
+        """spend_pair_code's step, inside the caller's transaction."""
+        now, mono = time.time(), time.monotonic()
+        h = _code_hash(code)
+        cur = self._conn.execute(
+            "UPDATE pair_codes SET used=? WHERE hash=? AND used IS NULL AND expires>? "
+            "AND minted<=? AND mono_from<=? AND mono_until>?",
+            (now, h, now, now + PAIR_CLOCK_SLACK_S, mono, mono))
+        if cur.rowcount != 1:
+            return None
+        row = self._conn.execute("SELECT via, by FROM pair_codes WHERE hash=?", (h,)).fetchone()
+        return {"via": row["via"] or "", "by": row["by"] or ""}
+
+    def pair_with_code(self, code: str, label: str, token: str) -> dict | None:
+        """Spend a one-time code and keep the browser it pairs, in one
+        transaction: `{"id", "secret", "via"}`, or None for a code that is
+        not good. None too, with nothing changed, when `token` (the hash of
+        the pairing token now) is empty; and when the paired browser the
+        code was made in is gone, which ends the code."""
+        if not token:
+            return None
+        with self._lock:
+            with self._conn:
+                spent = self._spend_pair_code(code)
+                if spent is None:
+                    return None
+                made = self._add_pair_device(label, spent["via"], spent["by"], token)
+                if made is None:
+                    return None
+                return {"id": made[0], "secret": made[1], "via": spent["via"]}
+
+    def burn_pair_codes(self, code: str | None = None) -> int:
+        """End every unspent code, or with `code` that one; how many ended."""
+        with self._lock:
+            with self._conn:
+                if code is None:
+                    cur = self._conn.execute("DELETE FROM pair_codes WHERE used IS NULL")
+                else:
+                    cur = self._conn.execute("DELETE FROM pair_codes WHERE used IS NULL AND hash=?",
+                                             (_code_hash(code),))
+                return cur.rowcount
+
+    # browsers paired with a one-time code: each has a cookie of its own,
+    # whose secret is kept as a hash, so one can be removed alone
+
+    def add_pair_device(self, label: str, via: str, *, parent: str = "",
+                        token: str = "") -> tuple[str, str] | None:
+        """A new paired browser; (its id, its cookie's secret). `parent` is
+        the paired browser whose code it used, `token` the hash of the
+        pairing token now: a replaced token ends every paired browser.
+        None when `parent` names a browser that is gone; ValueError for an
+        empty `token`, under which no browser could sign in."""
+        if not token:
+            raise ValueError("a paired browser needs the hash of the pairing token")
+        with self._lock:
+            with self._conn:
+                return self._add_pair_device(label, via, parent, token)
+
+    def _add_pair_device(self, label: str, via: str, parent: str, token: str) -> tuple[str, str] | None:
+        """add_pair_device's step, inside the caller's transaction. Rows
+        past the cookie's lifetime or of another token go first, and with
+        them each row whose parent went."""
+        did, secret, now = secrets.token_hex(8), secrets.token_urlsafe(32), time.time()
+        self._conn.execute("DELETE FROM pair_devices WHERE created < ? OR token != ?",
+                           (now - COOKIE_MAX_AGE, token))
+        while self._conn.execute(
+                "DELETE FROM pair_devices WHERE COALESCE(parent, '') != '' AND parent NOT IN "
+                "(SELECT id FROM pair_devices)").rowcount:
+            pass
+        if parent and self._conn.execute("SELECT 1 FROM pair_devices WHERE id=?",
+                                         (parent,)).fetchone() is None:
+            return None
+        self._conn.execute(
+            "INSERT INTO pair_devices(id, hash, created, seen, label, via, parent, token) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (did, _device_hash(secret), now, now, str(label)[:60], str(via)[:40], parent, token))
+        return did, secret
+
+    def pair_device(self, did: str, secret: str, token: str) -> dict | None:
+        """The paired browser `did` when `secret` is its cookie's, it was
+        paired under the pairing token whose hash is `token`, and it is not
+        older than the cookie's lifetime; None otherwise. Its `seen` moves
+        at most once per DEVICE_SEEN_EVERY_S."""
+        now = time.time()
+        row = self._one("SELECT * FROM pair_devices WHERE id=?", (did,))
+        if row is None or not hmac.compare_digest(str(row["hash"]), _device_hash(secret)) \
+                or not token or not hmac.compare_digest(str(row["token"] or ""), token) \
+                or not row["created"] <= now + PAIR_CLOCK_SLACK_S < row["created"] + COOKIE_MAX_AGE:
+            return None
+        if now - (row["seen"] or 0) > DEVICE_SEEN_EVERY_S:
+            with self._lock:
+                with self._conn:
+                    self._conn.execute("UPDATE pair_devices SET seen=? WHERE id=?", (now, did))
+        return dict(row)
+
+    def pair_device_live(self, did: str, token: str) -> bool:
+        """Whether the paired browser `did` may still read: its row is
+        there, under the pairing token whose hash is `token`, within the
+        cookie's lifetime. An open stream asks this; a request shows its
+        secret too (pair_device)."""
+        row = self._one("SELECT created, token FROM pair_devices WHERE id=?", (did,))
+        return row is not None and bool(token) \
+            and hmac.compare_digest(str(row["token"] or ""), token) \
+            and time.time() < (row["created"] or 0) + COOKIE_MAX_AGE
+
+    def pair_device_family(self, did: str) -> set[str]:
+        """`did` and each browser paired, at any remove, with a code made
+        in it: what remove_pair_device(did) removes. Empty for an unknown id."""
+        rows = self._all(
+            "WITH RECURSIVE gone(id) AS (SELECT id FROM pair_devices WHERE id=? UNION "
+            "SELECT d.id FROM pair_devices d JOIN gone g ON d.parent=g.id) SELECT id FROM gone", (did,))
+        return {r["id"] for r in rows}
+
+    def light_notice_last(self, kind: str) -> dict | None:
+        """The newest kept notice of `kind`, read or not; None without one."""
+        row = self._one("SELECT id, kind, at, read_at FROM light_notices WHERE kind=? "
+                        "ORDER BY id DESC LIMIT 1", (str(kind),))
+        return dict(row) if row else None
+
+    def pair_devices(self, token: str) -> list[dict]:
+        """The paired browsers under the pairing token whose hash is
+        `token`, the newest first; never a secret or its hash."""
+        rows = self._all("SELECT id, created, seen, label, via, parent FROM pair_devices "
+                         "WHERE token=? AND created>? ORDER BY created DESC, id",
+                         (token, time.time() - COOKIE_MAX_AGE))
+        return [dict(r) for r in rows]
+
+    def remove_pair_device(self, did: str) -> list[dict]:
+        """Remove a paired browser, and with it each browser paired with a
+        code made in it, the unspent codes made in them and their push
+        subscriptions; the rows removed ([] for an unknown id)."""
+        with self._lock:
+            with self._conn:
+                rows = [dict(r) for r in self._conn.execute(
+                    "WITH RECURSIVE gone(id) AS (SELECT id FROM pair_devices WHERE id=? UNION "
+                    "SELECT d.id FROM pair_devices d JOIN gone g ON d.parent=g.id) "
+                    "SELECT id, label FROM pair_devices WHERE id IN (SELECT id FROM gone)", (did,))]
+                for r in rows:
+                    self._conn.execute("DELETE FROM pair_devices WHERE id=?", (r["id"],))
+                    self._conn.execute("DELETE FROM pair_codes WHERE used IS NULL AND by=?", (r["id"],))
+                    self._conn.execute("DELETE FROM push_subscriptions WHERE pair_device=?", (r["id"],))
+                return rows
 
     def _meta_get(self, key: str) -> str | None:
         row = self._one("SELECT value FROM meta WHERE key=?", (key,))
@@ -3182,21 +3450,25 @@ class WebStore:
     # web push: the browsers' subscriptions and the pushes queued for later
 
     def push_subscribe(self, endpoint: str, keys: dict,
-                       keep: int = web_push.MAX_SUBSCRIPTIONS, device: str | None = None) -> None:
+                       keep: int = web_push.MAX_SUBSCRIPTIONS, device: str | None = None,
+                       pair_device: str | None = None) -> None:
         """Keep a subscription (a renewed one starts with no failures, and
         `last_seen` is now); past `keep`, the ones that have gone longest
         without a delivery go. `device` is the relay device it belongs to
-        (removing that device drops it); a renewal without one keeps the
-        one recorded."""
+        (removing that device drops it), `pair_device` the browser paired
+        with a one-time code (the same); a renewal without one keeps the one
+        recorded."""
         now = time.time()
         with self._lock:
             with self._conn:
                 self._conn.execute(
                     "INSERT INTO push_subscriptions(endpoint, keys, created_at, last_ok, failures, "
-                    "last_seen, device) VALUES (?,?,?,NULL,0,?,?) ON CONFLICT(endpoint) DO UPDATE "
+                    "last_seen, device, pair_device) VALUES (?,?,?,NULL,0,?,?,?) "
+                    "ON CONFLICT(endpoint) DO UPDATE "
                     "SET keys=excluded.keys, failures=0, last_seen=excluded.last_seen, "
-                    "device=COALESCE(excluded.device, push_subscriptions.device)",
-                    (endpoint, json.dumps(keys), now, now, device))
+                    "device=COALESCE(excluded.device, push_subscriptions.device), "
+                    "pair_device=COALESCE(excluded.pair_device, push_subscriptions.pair_device)",
+                    (endpoint, json.dumps(keys), now, now, device, pair_device))
                 self._conn.execute(
                     "DELETE FROM push_subscriptions WHERE endpoint NOT IN (SELECT endpoint FROM "
                     "push_subscriptions ORDER BY MAX(COALESCE(last_ok, 0), created_at) DESC "
@@ -3765,6 +4037,15 @@ class WebFrontend(ChatFrontend):
         # One pairing attempt at a time, so the pause after a wrong token
         # bounds the rate of guesses.
         self._pair_lock = threading.Lock()
+        # When the last wrong one-time codes came (monotonic), how many came
+        # since this start, and when the pairing log last counted them.
+        self._pair_fails: collections.deque = collections.deque(maxlen=PAIR_FAIL_NOTICE)
+        self._pair_fail_total = 0
+        self._pair_fails_logged: float | None = None
+        # One writer of the pairing log at a time, its rotation included; and
+        # when it last took a line for a pairing link in the owner's words.
+        self._pair_log_lock = threading.Lock()
+        self._pair_link_logged: float | None = None
         self._short_token_logged = ""
         self._owner_ids_lock = threading.Lock()
         self._owner_ids: tuple[tuple, frozenset] | None = None
@@ -4197,6 +4478,10 @@ class WebFrontend(ChatFrontend):
                     raise ChatError(f"web chat: not serving: {why}")
                 return
             self.refused = None
+            # A code made before this start ends here: nothing says how long
+            # the server was down, or what the clocks did meanwhile.
+            if store.burn_pair_codes():
+                self._pair_audit("the web chat started: the unspent pairing code was ended")
             store.prune_events()
             if self.cancel_turn is not None:
                 store.clear_turn_controls()
@@ -4970,19 +5255,173 @@ class WebFrontend(ChatFrontend):
             return ""
         return token
 
-    def new_pair_code(self) -> tuple[str, str, float]:
+    def pair_refusal(self) -> str | None:
+        """Why no pairing code may be made or spent now, in the words
+        start() refuses to serve with; None when one may. A writer-only
+        copy (the owner's command) opens the store without start()'s
+        checks, so a code is checked here: never one from a chat block that
+        is not the owner's, or a store or token another user could reach."""
+        why = self._config_refusal() or self._place_refusal() or self._store_refusal() \
+            or self._token_refusal()
+        if not why and not self.pair_token():
+            why = (f"there is no pairing token in {self.pair_token_file} (or it is shorter than "
+                   f"{MIN_PAIR_TOKEN} characters), so pairing is off")
+        return why
+
+    def new_pair_code(self, via: str = "Settings", by: str = "") -> tuple[str, str, float]:
         """(code, link, expiry) for a one-time pairing: a random code whose
         hash the store keeps for PAIR_CODE_TTL_S, and the link that opens
         the app with it (the code in the fragment, so no server or proxy
         log holds it). For the owner alone: the owner's own web chat
-        (`POST /api/pair/code`) and the owner's command
-        (scripts/webchat-pair.py) call it; the store is owner-private, so
-        the assistant's account can neither make nor read one. Never
-        logged."""
+        (`POST /api/pair/code`, `via` "Settings") and the owner's command
+        (scripts/webchat-pair.py, `via` "the command") call it; the store is
+        owner-private, so the assistant's account can neither make nor read
+        one. `by` is the paired browser it was made in. The pairing log
+        gets one line, without the code. ChatError when pair_refusal()
+        says why not; PairLimit past the limit (WebStore.add_pair_code)."""
+        why = self.pair_refusal()
+        if why:
+            raise ChatError(f"no pairing code was made: {why}")
         code = secrets.token_urlsafe(24)
-        expires = self.store.add_pair_code(code)
+        expires = self.store.add_pair_code(code, via=via, by=by)
+        self._pair_audit(f"a pairing code was made in {via}"
+                         + (f" (in the paired browser {by})" if by else "")
+                         + f"; it works once, until {_clock(expires)}")
         base = self.public_url or self.url
         return code, f"{base.rstrip('/')}/#{PAIR_CODE_FRAGMENT}={code}", expires
+
+    def pair_browser(self, code: str, user_agent: str = "", *,
+                     later: list[Callable[[], None]] | None = None) -> str | None:
+        """Spend a one-time code for the browser that sent it: the value
+        of that browser's own cookie (a new row in the store's pair_devices,
+        the secret kept as a hash, made in the transaction that spends the
+        code), or None for a code that is not good.
+        A pairing writes one line to the pairing log and tells the owner
+        once, in the chat and on the status light, with the step to undo it:
+        now, or with `later` as a call the caller makes once it holds no lock.
+        ChatError when pair_refusal() says pairing is off."""
+        why = self.pair_refusal()
+        if why:
+            raise ChatError(f"pairing is off: {why}")
+        label = ua_label(user_agent)
+        made = self.store.pair_with_code(code, label, self.pair_hash()) if 0 < len(code) <= 128 else None
+        if made is None:
+            return None
+        self._pair_audit(f"a browser was paired ({label}, id {made['id']}) with a code made in "
+                         f"{made['via'] or 'an unnamed place'}")
+        tell = functools.partial(
+            self._pair_tell, PAIRED_NOTICE,
+            f"A browser ({label}) was paired with {_names.product()} at "
+            f"{_clock(time.time())}. If that was not you, open Settings, then Paired "
+            f"browsers, and tap Remove beside it: it is signed out at once.")
+        if later is None:
+            tell()
+        else:
+            later.append(tell)
+        return f"dv1.{made['id']}.{made['secret']}"
+
+    def pair_failed(self, *, later: list[Callable[[], None]] | None = None) -> None:
+        """Count one wrong one-time code. At PAIR_FAIL_NOTICE in
+        PAIR_FAIL_WINDOW_S the pairing log gets one line per window, with
+        the count since this start, and the owner hears of it: never while
+        a notice of it waits unread, and at most once per
+        PAIR_FAIL_NOTICE_EVERY_S (the store's own record, so a restart
+        starts no new count). `later` as in pair_browser."""
+        now = time.monotonic()
+        self._pair_fails.append(now)
+        self._pair_fail_total += 1
+        recent = [t for t in self._pair_fails if now - t < PAIR_FAIL_WINDOW_S]
+        logged = self._pair_fails_logged
+        if len(recent) < PAIR_FAIL_NOTICE or (logged is not None and now - logged < PAIR_FAIL_WINDOW_S):
+            return
+        self._pair_fails_logged = now
+        self._pair_audit(f"pairing codes that are not valid were tried: {self._pair_fail_total} since "
+                         f"the web chat started, {len(recent)} of them in the last "
+                         f"{PAIR_FAIL_WINDOW_S // 60} minutes")
+        try:
+            last = self.store.light_notice_last(PAIR_FAILS_NOTICE)
+        except Exception as e:
+            log.warning("web chat: the last notice of wrong pairing codes could not be read: %s", e)
+            return
+        if last is not None and (last["read_at"] is None
+                                 or abs(time.time() - (last["at"] or 0)) < PAIR_FAIL_NOTICE_EVERY_S):
+            return
+        tell = functools.partial(
+            self._pair_tell, PAIR_FAILS_NOTICE,
+            f"Someone tried pairing codes that are not valid, the last at {_clock(time.time())}. "
+            f"No browser was paired. If that was not you, look at who can reach "
+            f"{_names.product()} on your network. The count is in {PAIR_LOG_FILE} beside the "
+            f"chat's store.")
+        if later is None:
+            tell()
+        else:
+            later.append(tell)
+
+    def paired_browsers(self, this: str = "") -> dict:
+        """What Settings lists under Paired browsers: each browser paired
+        with a one-time code, and `token`, whether browsers may also be
+        paired with the long-lived token (one row there, for all of them:
+        the server cannot tell them apart)."""
+        rows = [{**r, "this": r["id"] == this} for r in self.store.pair_devices(self.pair_hash())]
+        return {"devices": rows, "token": bool(self.pair_token()),
+                "token_file": str(self.pair_token_file)}
+
+    def remove_paired_browser(self, did: str) -> list[str]:
+        """Remove one paired browser (and each paired from a code made in
+        it): its cookie is refused from its next request on, and its open
+        streams end. The ids removed."""
+        rows = self.store.remove_pair_device(did)
+        for r in rows:
+            self._pair_audit(f"a paired browser was removed ({r['label']}, id {r['id']})")
+        return [r["id"] for r in rows]
+
+    def _pair_tell(self, kind: str, text: str) -> None:
+        """A must-read notice of a pairing event: on the status light, and
+        in the chat. A notice that fails is logged; the pairing stands."""
+        try:
+            self.store.light_notice_add(kind, text)
+        except Exception as e:
+            log.warning("web chat: the status light did not take a pairing notice: %s", e)
+        try:
+            self._relay_notice(text)
+        except Exception as e:
+            log.warning("web chat: a pairing notice was not posted in the chat: %s", e)
+
+    def _pair_audit(self, line: str) -> None:
+        """One line in the bot's log and in the pairing log (PAIR_LOG_FILE,
+        beside the store, mode 0600 whatever it was). Never a code, a hash
+        or a cookie. One thread rotates and writes at a time."""
+        log.info("web chat pairing: %s", line)
+        path = self.store_path.parent / PAIR_LOG_FILE
+        try:
+            with self._pair_log_lock:
+                try:
+                    if path.stat().st_size > PAIR_LOG_MAX_BYTES:
+                        os.replace(path, path.with_name(path.name + ".1"))
+                except FileNotFoundError:
+                    pass
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
+                             0o600)
+                with os.fdopen(fd, "a", encoding="utf-8") as f:
+                    os.fchmod(f.fileno(), 0o600)
+                    f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {line}\n")
+        except OSError as e:
+            log.warning("web chat: the pairing log at %s was not written: %s", path, e)
+
+    def pair_link_refused(self, ended: bool) -> None:
+        """Note a pairing link refused in the owner's words: one line in
+        the pairing log per PAIR_LINK_LINE_EVERY_S, so no run of them
+        pushes the record of a pairing out of the log; the bot's log gets
+        each."""
+        now = time.monotonic()
+        line = ("a pairing link was typed into the chat: the text was refused"
+                + (" and its code was ended" if ended else ""))
+        last = self._pair_link_logged
+        if last is not None and now - last < PAIR_LINK_LINE_EVERY_S:
+            log.info("web chat pairing: %s", line)
+            return
+        self._pair_link_logged = now
+        self._pair_audit(line)
 
     def pair_hash(self) -> str:
         """A hash of the pairing token now; "" when there is none. Push
@@ -6795,6 +7234,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if method == "POST" and segs == ["pair", "code"]:
             self._pair_code()
             return None
+        if method == "GET" and segs == ["pair", "devices"]:
+            self._json(200, self.fe.paired_browsers(self._pair_device),
+                       (("Cache-Control", "no-store"),))
+            return None
+        if method == "POST" and segs == ["pair", "devices", "remove"]:
+            did = self._read_json(MAX_PAIR_BYTES).get("device")
+            if self._pair_device and isinstance(did, str) \
+                    and did not in self.fe.store.pair_device_family(self._pair_device):
+                # A browser paired with a code signs itself out, and what was
+                # paired from it; never another browser.
+                self._refuse_code_paired("remove another browser")
+            gone = self.fe.remove_paired_browser(did) if isinstance(did, str) and did else []
+            if not gone:
+                raise _HttpError(404, "no such paired browser")
+            self._json(200, {"removed": gone})
+            return None
         fe, store = self.fe, self.fe.store
         n = len(segs)
         if n >= 2 and segs[0] in ("channels", "cards", "threads", "messages"):
@@ -6920,9 +7375,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 raise _HttpError(400, "text is required")
             if len(text) > MAX_TEXT_CHARS:
                 raise _HttpError(400, "text is too long")
+            self._refuse_pair_link(text)
             self._json(200, fe.web_edit(segs[1], segs[2], text))
             return None
         if segs and segs[0] == "relay":
+            if method != "GET":
+                # A device added here would outlast this browser's removal.
+                self._refuse_code_paired("add, approve or remove a device")
             self._relay_api(method, segs[1:])
             return None
         if segs and segs[0] == "status":
@@ -6959,6 +7418,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     raise _HttpError(400, "text is required")
                 if len(text) > MAX_TEXT_CHARS:
                     raise _HttpError(400, "text is too long")
+                self._refuse_pair_link(text)
                 nonce = body.get("nonce")
                 if nonce is not None and (not isinstance(nonce, str) or len(nonce) > NONCE_MAX_CHARS):
                     raise _HttpError(400, "nonce is a short string")
@@ -7101,6 +7561,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 if not isinstance(action_id, str) or not action_id:
                     raise _HttpError(400, "action_id is required")
                 selected, text = body.get("selected"), body.get("text")
+                self._refuse_pair_link(text)
                 trigger = fe.new_modal_trigger()
                 grant: dict = {}
                 after = fe.web_action(segs[1], segs[2], action_id,
@@ -7223,6 +7684,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 raise _HttpError(400, "choice is one of the item's choices")
             if not isinstance(arg, str) or len(arg) > MAX_TEXT_CHARS:
                 raise _HttpError(400, "arg is a short text")
+            self._refuse_pair_link(arg)
             if not isinstance(seen, str) or len(seen) > 64:
                 raise _HttpError(400, "version is the item's version")
             try:
@@ -7305,6 +7767,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.headers.get("X-Tacitus-Relay") is not None:
             raise _HttpError(403, "settings change only in the owner's own web chat")
+        self._refuse_code_paired("change a setting")
         body = self._read_json()
         # Who made the change, for a page that logs it: the credential that
         # signed this request in, and the device a relayed request names.
@@ -7384,15 +7847,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         (RELAYED_OWNER_ROUTES), "none" from any other device; `handoff`,
         whether "A computer" works from here now; `pair_codes`, whether
         Settings may offer Pair a browser (one-time codes, made in the
-        owner's own web chat only)."""
+        owner's own web chat only); `code_paired`, whether this browser
+        signed in with a one-time code: such a browser manages no device,
+        makes no code and saves no setting (_refuse_code_paired), and may
+        remove only itself."""
         rec = self._relayed_device()
-        if rec is None:
+        paired = bool(getattr(self, "_pair_device", ""))
+        if paired:
+            routes = "none"
+        elif rec is None:
             routes = "all"
         elif rec.get("origin") == "own" and not rec.get("pending"):
             routes = "handoff"
         else:
             routes = "none"
-        return {"owner_routes": routes, "pair_codes": routes == "all",
+        return {"owner_routes": routes, "pair_codes": routes == "all", "code_paired": paired,
                 "handoff": routes != "none" and self._handoff_refusal(self.fe.relay) == ""}
 
     def _handoff_refusal(self, relay: Any) -> str:
@@ -7644,6 +8113,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         says why."""
         fe = self.fe
         self._credential = ""
+        self._pair_device = ""
         self._denied_hint = ""
         verdict = login_refusal(
             self.connection, self.client_address, self.headers,
@@ -7663,6 +8133,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             cookie = self._cookie(COOKIE)
             if cookie and hmac.compare_digest(cookie.encode("utf-8"), token.encode("utf-8")):
                 self._credential = "cookie"
+                return True
+            # A browser paired with a one-time code: its own cookie, checked
+            # against the store on every request, so Remove ends it at once.
+            m = DEVICE_COOKIE_RE.fullmatch(cookie)
+            if m and fe.store.pair_device(m[1], m[2], fe.pair_hash()) is not None:
+                self._credential, self._pair_device = "device", m[1]
                 return True
         return False
 
@@ -7717,6 +8193,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         (a device paired through the relay's origin below "all")."""
         if (self.headers.get("X-Tacitus-Relay-Cards") or "").strip().lower() == "deny":
             raise _HttpError(403, f"a device paired on the relay's origin may not {what}")
+
+    def _refuse_code_paired(self, what: str) -> None:
+        """403 for a browser that signed in with a one-time code: what
+        makes, widens or removes access is for the sign-in on the owner's
+        network and the pairing token, so removing a browser paired by
+        mistake undoes all it could set up."""
+        if getattr(self, "_credential", "") == "device":
+            raise _HttpError(403, CODE_PAIRED_REFUSED.format(what=what))
 
     def _need_channel(self, cid: str) -> dict:
         row = self.fe.store.channel(cid)
@@ -7815,6 +8299,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _HttpError(400, "the body must be a JSON object")
         return body
 
+    def _refuse_pair_link(self, *texts: Any) -> None:
+        """400 for words that hold a pairing link (PAIR_LINK_RE), before
+        any of them is stored, dispatched or handed to a model; the code in
+        the link is ended, since it left the screen it was made for. The
+        owner's own words pass here: a message, an edit, an upload's text,
+        the line typed on a card and on a Home item. A value the app or
+        the assistant made (a button's value, a settings page) does not. It
+        is a guard against a mistake, not a lock: a code without the
+        link's `#tp=` before it is not seen."""
+        codes = [c for t in texts if isinstance(t, str) for c in PAIR_LINK_RE.findall(t)]
+        if not codes:
+            return
+        ended = sum(self.fe.store.burn_pair_codes(c) for c in codes[:8])
+        self.fe.pair_link_refused(bool(ended))
+        raise _HttpError(400, PAIR_LINK_REFUSED)
+
     # routes with bodies of their own
 
     def _pusher(self) -> web_push.Pusher:
@@ -7852,25 +8352,39 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if device is None and isinstance(body.get("device"), str):
             device = body["device"]
         pusher.store.push_subscribe(endpoint, {"p256dh": keys["p256dh"], "auth": keys["auth"]},
-                                    device=device if device and _DEVICE_RE.match(device) else None)
+                                    device=device if device and _DEVICE_RE.match(device) else None,
+                                    pair_device=getattr(self, "_pair_device", "") or None)
 
     def _pair_code(self) -> None:
         """`POST /api/pair/code`, `{}`, the owner's own web chat only (a
         relayed request never reaches it): a one-time pairing code for
         another browser, as a link and the same link for a QR code
         (WebFrontend.new_pair_code). No store write but the code's hash; no
-        log line names the code."""
+        log line names the code. 429 past the limit on new codes, 409 when
+        pairing is off."""
         self._read_json(MAX_PAIR_BYTES)
-        _code, link, expires = self.fe.new_pair_code()
+        self._refuse_code_paired("make a pairing code")
+        try:
+            _code, link, expires = self.fe.new_pair_code("Settings")
+        except PairLimit as e:
+            raise _HttpError(429, str(e)) from None
+        except ChatError as e:
+            raise _HttpError(409, str(e)) from None
         self._json(200, {"link": link, "qr": link, "expires": expires},
                    (("Cache-Control", "no-store"),))
 
     def _pair(self) -> None:
-        """Set the cookie for the right token, or for a one-time code. The body is read only up to
-        MAX_PAIR_BYTES, and one attempt runs at a time, with a pause after a
-        wrong token, so guesses come at most one per pause."""
+        """Set the cookie: the token itself for the right token, or for a
+        one-time code a cookie of this browser's own (WebFrontend.pair_browser).
+        The body is read only up to MAX_PAIR_BYTES, and one attempt runs at
+        a time, with a pause after a wrong token or code, so guesses come at
+        most one per pause. Wrong codes close nothing: anyone who reaches
+        this route could hold such a lock shut. The owner's notices go out
+        once the lock is free. A caller who is not signed in learns that
+        pairing is off, never why: the reason names paths."""
         body = self._read_json(MAX_PAIR_BYTES)
         fe = self.fe
+        later: list[Callable[[], None]] = []
         if not fe._pair_lock.acquire(timeout=PAIR_WAIT_S):
             raise _HttpError(429, "too many pairing attempts; try again later")
         try:
@@ -7878,7 +8392,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             got, code = body.get("token"), body.get("code")
             if isinstance(code, str) and code.strip():
                 # A one-time code: good once, for ten minutes, then burnt.
-                if not token or len(code) > 128 or not fe.store.spend_pair_code(code.strip()):
+                try:
+                    value = fe.pair_browser(code.strip(), self.headers.get("User-Agent") or "",
+                                            later=later)
+                except ChatError as e:
+                    log.warning("web chat: a pairing code was not looked at: %s", e)
+                    time.sleep(fe.pair_delay_s)
+                    raise _HttpError(409, PAIR_OFF) from None
+                if value is None:
+                    fe.pair_failed(later=later)
                     time.sleep(fe.pair_delay_s)
                     raise _HttpError(401, "this pairing code was used or has expired",
                                      PAIR_CODE_AGAIN)
@@ -7886,13 +8408,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     got.strip().encode("utf-8"), token.encode("utf-8")):
                 time.sleep(fe.pair_delay_s)
                 raise _HttpError(401, "not the owner")
+            else:
+                value = token
         finally:
             fe._pair_lock.release()
-        attrs = [f"{COOKIE}={token}", f"Path={self.fe.base_path or '/'}", "HttpOnly",
+            for tell in later:
+                tell()
+        # The same attributes for both cookies: this app's path only, never
+        # read by a script, never sent from another site, over HTTPS only
+        # where the chat has an HTTPS address. A paired browser's row ends
+        # with the cookie (WebStore.pair_device).
+        attrs = [f"{COOKIE}={value}", f"Path={self.fe.base_path or '/'}", "HttpOnly",
                  "SameSite=Strict", f"Max-Age={COOKIE_MAX_AGE}"]
         if self.fe.public_url.startswith("https:"):
             attrs.append("Secure")
-        self._json(200, {"ok": True}, (("Set-Cookie", "; ".join(attrs)),))
+        self._json(200, {"ok": True}, (("Set-Cookie", "; ".join(attrs)), ("Cache-Control", "no-store")))
 
     def _upload(self, channel: str | None) -> Callable[[], None] | None:
         """One `file` part or several (MAX_UPLOAD_FILES), with an optional
@@ -7917,6 +8447,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         text = text_of("text")
         if len(text) > MAX_TEXT_CHARS:
             raise _HttpError(400, "text is too long")
+        self._refuse_pair_link(text)
         nonce = text_of("nonce") or None
         if nonce is not None and len(nonce) > NONCE_MAX_CHARS:
             raise _HttpError(400, "nonce is a short string")
@@ -7997,6 +8528,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 raise _HttpError(400, "since must be a number") from None
         fe, store = self.fe, self.fe.store
+        paired = getattr(self, "_pair_device", "")
+        next_live = time.monotonic() + GONE_CHECK_S
         sub = store.subscribe()
         if since is not None:
             # A seq beyond the log is from another store (a reset one): the
@@ -8025,6 +8558,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
             next_ping = time.monotonic() + fe.ping_s
             while not fe._stop.is_set() and not sub.dropped:
+                if paired and time.monotonic() >= next_live:
+                    # On the clock, not only when no event waits: a busy
+                    # chat does not keep a removed browser reading.
+                    if not store.pair_device_live(paired, fe.pair_hash()):
+                        break  # the owner removed this browser, or replaced the token
+                    next_live = time.monotonic() + GONE_CHECK_S
                 try:
                     item = sub.q.get(timeout=max(0.01, min(GONE_CHECK_S,
                                                            next_ping - time.monotonic())))

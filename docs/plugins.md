@@ -70,17 +70,45 @@ plugin file, locked or not.
 
 ### A v1 plugin the owner never adopted
 
-This plugin has no integrity check and no accepted capabilities. Its
-grants cover whatever files are on disk. While
-`plugin_registry.UNADOPTED_V1_GRANTS` is true, as it is now, the plugin
-keeps its chat trigger, its tool grants, and its schedule, with a
-warning: on stderr when the bot loads the plugin, in each scheduled
-run's log, and in the doctor. The doctor shows one WARN per such plugin
-that is switched on, with the `adopt` command. When that switch is
-false, the plugin gets no chat trigger, no tool grant, and no scheduled
-run until it is adopted: `run-plugin.sh` asks `plugin_registry.py
-unadopted-v1`, and its exit code 3 skips the run. Adopt such a plugin
-now ([security-owner-steps.md](security-owner-steps.md), step 6).
+This plugin has no integrity check and no accepted capabilities, and its
+own `plugin.json` is a file the resident can write. An owner process
+gives it nothing: no chat trigger, no tool grant, and no scheduled run
+until the owner adopts it. Its mail triggers, owner verbs, cards, owner
+cron jobs and mail rules are read from the lock alone, so it has none of
+those either.
+
+The folder decides. A plugin is adopted only when the lock holds the
+name of its folder; the `name` in its manifest decides nothing, so a
+manifest that claims the name of a locked plugin is refused like any
+other. `run-plugin.sh` asks `plugin_registry.py unadopted-v1` about the
+folder and runs a plugin the lock does not name on one answer alone:
+exit code 4, a process that cannot read the owner's lock and so cannot
+tell. Exit code 3 skips the run with the refusal in its log. Any other
+answer, an error of the check among them, refuses the run.
+
+The refusal names the command that shows what the plugin may do
+(`ea-plugin.py adopt <folder>`, which records nothing) and says that
+the same command with `--accept-capabilities` accepts it after the
+owner has read that. It is in each of these places: on stderr when the
+bot loads its plugins, in the scheduled run's log (`REFUSED: ...`),
+once on the health channel, on the status light of the web chat for as
+long as the plugin is switched on and not adopted, in the doctor (one
+WARN per such plugin), and in `run-plugin.sh --check-schedules`. To
+switch the plugin on, adopt it
+([security-owner-steps.md](security-owner-steps.md), step 6).
+
+`plugin-refusals.json` in the owner-private directory records each
+refusal the owner was told of, so he hears of it once. It holds a
+plugin's name, the kind of refusal (`unadopted`, or `ledger` for a
+ledger call outside the accepted access, under Shared ledger below) and
+a time. The sentences of a notice are the registry's own; nothing of a
+run's output or of a manifest is copied into it. The one thing in a
+notice that the resident chooses is a plugin folder's name, and a notice
+carries it only when it is a plain plugin name (letters, digits, dots,
+dashes and underscores, no leading dash), quoted for the shell. A folder
+with any other name is refused the same way and its notice gives no
+name and no command. The folders one scan refuses make one notice, with
+the count, and quiet hours hold it like any other post.
 
 ## The lock file
 
@@ -553,14 +581,11 @@ v2 keeps `scopes` and `output` at the top level, with the same meaning.
 flowchart TB
     cron["cron, as the owner: run-plugin.sh name"] --> lock{"In your plugin lock?"}
     lock -->|"yes: the lock's manifest decides"| match{"Files match the lock's hashes?"}
-    lock -->|"no: an old-style plugin never adopted"| v1{"UNADOPTED_V1_GRANTS on?"}
-    v1 -->|no| skip["Skipped until you adopt it"]
-    v1 -->|yes| warn["Runs from its own plugin.json, with a warning"]
+    lock -->|"no: an old-style plugin never adopted"| skip["Refused until you adopt it:<br/>the log, the status light and the doctor<br/>name the adopt command"]
     match -->|no| refused["Refused, reported to the health channel"]
     match -->|yes| enabled{"Enabled in the lock?"}
     enabled -->|no| quiet["Skipped"]
-    enabled -->|yes| helper
-    warn --> helper["plugin_env.py, as ea-bot:<br/>reads .env.secrets as data, sets the declared names<br/>(an old plugin that declares none: each allowed name),<br/>never a refused one"]
+    enabled -->|yes| helper["plugin_env.py, as ea-bot:<br/>reads .env.secrets as data, sets the declared names<br/>(an old plugin that declares none: each allowed name),<br/>never a refused one"]
     helper --> collect["collect.py, as ea-bot"]
     collect --> post["The post: the plugin's own model, or Claude<br/>with the granted tools, as ea-bot"]
     post --> out["Checked, then posted to its channel"]
@@ -634,18 +659,26 @@ as the plugin's (`plugin_closed`), never as the owner's word.
 In a scheduled run, the helper limits each call to the ledger access that
 the run's manifest grants. `run-plugin.sh` passes this as
 `EA_PLUGIN_LEDGER=read=<all|own|none>,write=<own|none>`
-(`plugin_registry.ledger_scope`). The scope comes from the owner's lock
-for a locked plugin, or from the live `plugin.json` for a v1 plugin that
-was never adopted. An `add`, `update` or `close` needs `write=own`. A
+(`plugin_registry.ledger_scope`). The scope comes from the manifest in
+the owner's lock. An `add`, `update` or `close` needs `write=own`. A
 `get`, `list`, `search` or `stats` needs a read. `include_main_ea`
-(`--include-main-ea`) needs `read=all`. The model run is refused anything
-else. It gets the helper's Bash grant only when the manifest grants a read
-or a write. In `collect.py`, which is the plugin's own code run as the
-resident, a call outside the granted scope is allowed with a warning in
-the run's log, since `run-plugin.sh` starts the collector with
-`EA_PLUGIN_LEDGER_MODE=warn`; a later release refuses it there too
-(`ea_plugins/ledger.py`). A caller with no `EA_PLUGIN_LEDGER` (a card
-executor, an owner verb, a shell) is not checked by the helper.
+(`--include-main-ea`) needs `read=all`. Any other call is refused
+(`PermissionError`), in `collect.py` and in the model run alike. The
+model run gets the helper's Bash grant only when the manifest grants a
+read or a write. A caller with no `EA_PLUGIN_LEDGER` (a card executor, an
+owner verb, a shell) is not checked by the helper.
+
+A refused call writes one line that starts `REFUSED: ea_plugins.ledger:`
+and names the fix. `collect.py` is the plugin's own code, so it can catch
+the error and carry on with rows missing. `run-plugin.sh` therefore looks
+for that line in the collector's output of this run and tells the owner
+once: in the run's log, on the health channel or the status light, and in
+the doctor (`plugin <name>: ledger access refused`) until a run of the
+plugin makes no refused call. To grant the access, declare it in the
+plugin's `plugin.json` and accept the change
+([security-owner-steps.md](security-owner-steps.md), step 6). The helper
+is a contract for a plugin that uses it, not a wall: `collect.py` runs as
+the resident, with the resident's own access to the ledger.
 
 A plugin row keeps any type. A v2 plugin may also declare its types under
 `capabilities.ledger_types`, in the same shape as `ledger_types` in

@@ -228,8 +228,10 @@ def test_the_lock_marks_only_a_card_whose_press_passes_the_confirmation_gate(app
     from playwright.sync_api import expect
     page, stub, errors = started(app, context=CLOCK)
     act = [{"id": "go", "label": "Go", "value": "v", "style": "primary", "word": "go", "ask": "", "date": {}}]
-    gated = {k: card(stub, f":lock: *A {k} card*", kind=k, actions=act) for k in
-             ("send", "bulk", "schedule", "event", "event_update", "event_delete", "plugin", "publish", "browser")}
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "botcore"))
+    from botcore.chat.action_requests import GATED
+    assert {"send", "event", "publish", "plugin", "browser", "signin"} <= GATED
+    gated = {k: card(stub, f":lock: *A {k} card*", kind=k, actions=act) for k in sorted(GATED)}
     own = {"letter_ask": decision(stub), "replies": card(stub, ":inbox_tray: *Replies*", kind="replies", actions=act),
            "close": card(stub, ":lock: *Close these?*", kind="close", actions=act)}
     for kind, m in {**gated, **own}.items():

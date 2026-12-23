@@ -88,6 +88,11 @@ except ImportError:  # run from preprocessor/
     import ledger as _led
     import owner_trust as _ot
 
+_BOTCORE = str(Path(__file__).resolve().parents[1] / "botcore")
+if _BOTCORE not in sys.path:
+    sys.path.insert(0, _BOTCORE)
+from botcore.chat.action_requests import GATED as _BOT_GATED  # noqa: E402
+
 STATES = ("done", "looks_done", "held", "later", "waiting", "confirm", "working", "needs_you")
 STEPS = ("confirm", "answer", "reply", "do", "check_done", "wait", "resume", "none")
 CODES = ("two_places", "held_card_left", "ref_differs", "state_differs", "unresolved", "orphan_draft",
@@ -99,10 +104,9 @@ PLACE = {"done": "done", "looks_done": "left", "held": "held", "later": "none", 
          "confirm": "left", "working": "left", "needs_you": "left"}
 # The order a row leads its item by: what decides the item first.
 ROW_RANK = {"looks_done": 0, "held": 1, "needs_you": 2, "later": 3, "waiting": 4}
-# The card kinds whose press needs the owner's one-time token
-# (botcore's action_requests.GATED, read from there when it loads).
-GATED = frozenset({"send", "bulk", "schedule", "event", "event_update", "event_delete",
-                   "plugin", "publish", "browser"})
+# The card kinds whose press passes the bot's confirmation gate: botcore's
+# action_requests.GATED itself, the one list.
+GATED = _BOT_GATED
 # A card that sends a draft.
 DRAFT_KINDS = frozenset({"send", "bulk", "schedule"})
 CLOSED_STATUSES = ("completed", "closed")
@@ -115,18 +119,9 @@ LOG_TAIL_BYTES = 256 * 1024
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 
 
-_GATED_MEMO: list = []
-
-
 def _gated() -> frozenset:
-    """botcore's GATED where it loads, else the copy above; looked up once."""
-    if not _GATED_MEMO:
-        try:
-            from botcore.chat.action_requests import GATED as got  # type: ignore
-            _GATED_MEMO.append(frozenset(got))
-        except Exception:
-            _GATED_MEMO.append(GATED)
-    return _GATED_MEMO[0]
+    """The gated card kinds (GATED)."""
+    return GATED
 
 
 # ── the snapshot one build reads ─────────────────────────────────────

@@ -39,7 +39,7 @@ the same commands with the checkout's path.
 | [3. The web chat on its private socket](#3-the-web-chat-on-its-private-socket) | Linux web chat, when the doctor's `web chat: Tailscale sign-in` row warns | the `tailscale serve ... unix:...` line the row prints |
 | [4. The Graph gate's code](#4-the-graph-gates-code) | an install with the Graph gate, when the audit says its list differs | `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update` |
 | [5. A plugin's secrets](#5-a-plugins-secrets) | when the doctor shows `plugin <name>: rotate its secrets` | new values in the plugin's `.env.secrets` |
-| [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
+| [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` or `plugin <name>: ledger access refused` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
 
 Steps 1, 2 and 4 are root commands. Step 1 runs steps 2 and 4 itself
 when its audit finds them due, so on most days step 1 is the only
@@ -59,8 +59,12 @@ A new install runs it from the checkout instead:
 
 **What it does.** It first takes the install's own root steps that are
 missing: the assistant's account, the install overlay, its Claude
-login, the web chat on your tailnet, the hardened services, your
-confirmed settings and your cron lines. Then it runs the boundary
+login, the hardened services, your confirmed settings, the web chat on
+your tailnet (step 3: on Linux its private socket; a route to the chat
+that is there already stays as it is) and your cron lines. The values it
+gives to `tailscale serve` come from your private `chat.json`, which the
+hardening writes from the screen you confirmed, never from the
+assistant's copy of the config. Then it runs the boundary
 audit as you, runs each root script that fixes a finding, in a fixed
 order, and runs the audit again. A script whose check passes does not
 run. On Linux the scripts are, in order:
@@ -94,7 +98,31 @@ doctor's rows and `python3 /opt/ea-system/scripts/boundary-audit.py`
 show the same. The mediator's guard has its own audit line, `mediator
 guard: owner files stay read-only to the mediator`.
 
-**How to undo.** Each script has its own undo:
+**Run it from the right folder.** On an install with an update
+channel, or one the deploy hook keeps, `/opt/ea-system` is the copy to
+run it from, as above. On an install with updates off whose
+`/opt/ea-system` is a plain folder with no git data, the hardening run
+from there has no newer code to copy: it says so, names the commit of
+the code that is there, leaves it as it is and does the rest. It first
+checks that the folder is yours alone. When a file in it belongs to
+another account, or group or others can write one, it names the file
+and stops, since the services would run that code. To put new code
+there, run the command from your checkout:
+`sudo bash <your checkout>/deploy/apply-host.sh`.
+
+**How to undo.** The hardening writes two unit drop-ins,
+`/etc/systemd/system/ea-chat-bot.service.d/harden.conf` and
+`/etc/systemd/system/ea-mail-mediator.service.d/harden.conf`. When a
+run changes one, the one it replaces stays beside it as
+`harden.conf.before-<date>-<time>` (systemd does not read that name),
+and the run ends with the commands that put it back, of the form
+`sudo cp -p <the copy> <the drop-in> && sudo systemctl daemon-reload &&
+sudo systemctl restart <the unit>`. A run that stops part-way prints
+them too. The newest three copies of each drop-in stay. A copy named
+`...-unfinished` is the drop-in from before a run that stopped between
+its copy and its write. The copy of the mediator's drop-in does not put
+its AppArmor profile back; that is the separate step below. Each other
+script has its own undo:
 `enable-mail-mediation.sh --rollback`, `pin-auth-dir.sh --rollback`,
 `enable-resident-netpolicy.sh --rollback`, `ssh-deny-resident.sh
 --rollback`, `stage-proc-hidepid.sh --rollback` and
@@ -155,9 +183,30 @@ The doctor's `web chat: Tailscale sign-in` row prints this line with
 your install's own port, path and socket. Use the row's line.
 
 **When.** On a Linux install with the web chat, when that row warns
-that the sign-in runs over loopback TCP. A new install can take it at
-setup (docs/SETUP.md, "Web chat", step 2) once the bot has run and made
-the socket. macOS has no socket (the standalone app's extension cannot
+that the sign-in runs over loopback TCP. A new install gets it from the
+one root step: `deploy/apply-host.sh` points `tailscale serve` at the
+socket after it starts the services, which make the socket. On an
+install that already has a route to the chat, the root step leaves it
+as it is: it never moves a route from the socket back to TCP, and it
+never moves one from TCP to the socket for you. It reads the route from
+`tailscale serve status --json`, as the handler on exactly the chat's
+HTTPS port and path:
+
+| The handler's target | The root step |
+|---|---|
+| the chat's own socket | done |
+| another socket that is yours, in a folder only you or root can write | done, with a line on every run that names it and prints the line above |
+| the chat's loopback TCP port and path | done, with that line on every run (on a Mac, TCP is the only form) |
+| a socket in the assistant's home or tree, one that is not yours or is not there, a target that is not the chat, or any target with Funnel on | fails: it names the target and prints the line above, and changes nothing |
+| no handler | publishes the route |
+
+When the status cannot be read, the step fails and publishes nothing.
+When a Tailscale too old to take a socket target refuses one, and only
+then, the step publishes over loopback TCP and its result says "done
+over loopback TCP, the weaker way". Any other error from `tailscale
+serve` stops the step with nothing published.
+`sudo bash /opt/ea-system/deploy/apply-host.sh --plan` says which route
+it found. macOS has no socket (the standalone app's extension cannot
 reach one): there the login counts only on a Tailscale release the chat
 lists as safe, and until then every browser pairs once with a one-time
 code (`python3 scripts/webchat-pair.py`).
@@ -197,7 +246,10 @@ passes, and `tailscale serve status` shows the `unix:` target.
 
 **How to undo.** Point the route back at TCP, with your port and path:
 `sudo tailscale serve --bg --https=8444 --set-path /chat
-http://127.0.0.1:8470/chat`. The doctor then warns again.
+http://127.0.0.1:8470/chat`. The doctor then warns again. The TCP form
+is the right one only where the socket is not there: on a Mac, on a
+Tailscale too old to take a `unix:` target, or when the chat block sets
+`web.unix_socket` to `""`.
 
 `sudo` is not needed when `tailscale set --operator=<you>` has made you
 this computer's Tailscale operator.
@@ -264,14 +316,30 @@ python3 /opt/ea-system/scripts/ea-plugin.py adopt <name>                        
 python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities    # after you read them
 ```
 
-The doctor's row prints the `adopt` line with the plugin's folder.
+The doctor's row prints the first line with the plugin's folder. Read
+what it shows before you run the second: the plugin's files are in the
+assistant's space, and the refusal notice exists whether or not you put
+the plugin there.
 
 **When.** The doctor shows `plugin <name>: not adopted`. That is an
 old-style (v1) plugin with no entry in your plugin lock: nothing checks
-its files, and its own `plugin.json` decides what it does. Adopt it
+its files, so it is switched off. It gets no chat trigger, no tool
+grant and no scheduled run until you adopt it. The same refusal, with
+the first command, is in the plugin's run log, on the status light of
+the web chat, and once on the health channel. Adopt it
 again after you add a `"secrets": [...]` list to its `plugin.json`, so
 that its runs load only the secret names you accepted
 ([plugins.md](plugins.md), "secrets").
+
+The doctor shows `plugin <name>: ledger access refused` when a run of
+the plugin asked the ledger for more than the manifest you accepted
+grants. The call was refused, so the run stopped or missed rows. If you
+want the plugin to have that access, add it to the plugin's
+`plugin.json` (`"context": {"ledger_read": "own", "ledger_write":
+"own"}`; `"ledger_read": "all"` lets it read your rows too) and adopt
+it again. For a plugin installed from git, update it with `ea-plugin.py
+update <name>` once its release declares the access. The row goes after
+the plugin's next run that makes no refused call.
 
 **What it does.** It records the plugin in your lock with the hash of
 each file and the manifest you read. From then on your lock decides

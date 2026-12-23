@@ -46,10 +46,25 @@ ACTIONS = {
     "transcript": "Meeting transcript",
 }
 # The card kinds whose press passes the bot's confirmation gate (a token,
-# `_reject_if_stale_confirmation` or `request-confirm`): the lock in the app
-# (GATED in app.js).
+# `_reject_if_stale_confirmation` or `request-confirm`). This is the one list:
+# Home and the item registry import it, and the app reads `locked` on each
+# card it is handed (lock) and keeps no list of kinds.
 GATED = frozenset({"send", "bulk", "schedule", "event", "event_update", "event_delete",
                    "plugin", "publish", "browser", "signin"})
+
+
+def lock(card: Any) -> Any:
+    """The card as a page is handed it: `locked` is True when the press of
+    its kind passes the confirmation gate (GATED) and absent otherwise,
+    whatever the stored card says. The app draws the lock from it."""
+    if isinstance(card, dict):
+        if str(card.get("kind") or "") in GATED:
+            card["locked"] = True
+        else:
+            card.pop("locked", None)
+    return card
+
+
 # The card kinds Home holds with one list (the web block's `home.one_list`):
 # a reply that waits, a close proposal, a close note and a work case's
 # cards. None needs the token; Home lists each as an item with the card's
