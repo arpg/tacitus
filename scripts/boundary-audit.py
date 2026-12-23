@@ -356,7 +356,7 @@ class Ctx:
             eabot_home = None
         return cls(ea_dir=ea_dir, private=owner_trust.private_dir(), owner_home=home,
                    # log_paths.owner_log_dir(), named without creating it
-                   owner_logs=Path.home() / ".ea-private" / "logs",
+                   owner_logs=owner_trust.private_dir() / "logs",
                    live_tree=LIVE_TREE,
                    lanes_tree=Path(eabot_home) / "ea-system" if eabot_home else None,
                    eabot_home=eabot_home, resident=Who.resident(), repo=_owner_repo())

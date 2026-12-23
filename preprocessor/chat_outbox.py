@@ -99,10 +99,14 @@ class OutboxReadError(Exception):
 
 
 def _private_dir() -> Path:
-    """The owner-private directory the resident cannot reach (matches
-    chat.private_dir, without importing the chat package)."""
-    import pwd
-    return Path(os.environ.get("EA_PRIVATE_DIR") or str(Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".ea-private"))
+    """The owner-private directory the resident cannot reach
+    (owner_trust.private_dir, as chat.private_dir gives it, without
+    importing the chat package)."""
+    try:
+        import owner_trust
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import owner_trust
+    return owner_trust.private_dir()
 
 
 def _read_staged_file(path_str: str, newer_than: float = 0.0,

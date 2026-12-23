@@ -286,6 +286,8 @@ def inspect(home: Path, pid: int, *, proc: Path = Path("/proc"), names: list[str
     counts as writable when the mediator's mount table has no mount on it."""
     names = guarded_names() if names is None else names
     hidden = hidden_names() if hidden is None else hidden
+    # Under the home handed in, as deploy/mediator-sandbox.sh names it for
+    # the unit ($OWNER_HOME/.ea-private): the mediator's, not this process's.
     priv = home / ".ea-private"
     seen = _writable_in(proc, pid, priv)
     sandboxed = not _writable_in(proc, pid, home)

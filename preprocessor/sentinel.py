@@ -94,6 +94,7 @@ POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
 from log_paths import owner_log, owner_log_dir, bot_log_path  # noqa: E402
+import owner_trust  # noqa: E402
 # ledger-sync.log and sentinel.log are written only by owner processes (the
 # cron redirect and sentinel itself), so they live in the owner-private log
 # dir, out of ea-bot's reach. LOG_DIR still scans the shared dir, where
@@ -564,8 +565,7 @@ DEPLOY_DIR = Path("/home/ea-bot/ea-system")
 BOT_INSTANCE_FILE = Path("/home/ea-bot/.ea/state/bot-instance.json")
 # The deploy hook's stamp while it waits for in-flight dispatches before
 # the restart; the instance is behind the deployed tree on purpose then.
-DEPLOY_PENDING_FILE = Path(os.environ.get("EA_PRIVATE_DIR")
-                           or Path.home() / ".ea-private") / "deploy-pending.json"
+DEPLOY_PENDING_FILE = owner_trust.private_dir() / "deploy-pending.json"
 DEPLOY_PENDING_MAX_S = 25 * 60   # the hook waits up to 20 minutes
 
 

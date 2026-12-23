@@ -2188,6 +2188,9 @@ def layout(live: Path, owner: str, seed: Path | None = None, releases: Path | No
     releases = releases or us.releases_dir(live)
     pw = pwd.getpwnam(owner)
     if private is None:
+        # Spelled here, not asked of owner_trust: this is the directory of
+        # `owner`, another account than the one that runs this step (root),
+        # and the updater imports nothing of a tree it has not checked.
         env_priv = os.environ.get("EA_PRIVATE_DIR")
         private = Path(env_priv) if env_priv else Path(pw.pw_dir) / ".ea-private"
     gid = _ea_gid()

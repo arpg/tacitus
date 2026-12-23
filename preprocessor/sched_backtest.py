@@ -39,8 +39,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 KINDS = ("request", "proposes-times", "reschedule", "confirmation")
+import owner_trust  # noqa: E402
+
 EA_DIR = Path(os.environ.get("EA_DIR", "/home/ea-bot/.ea"))
-PRIVATE = Path(os.environ.get("EA_PRIVATE_DIR", str(Path.home() / ".ea-private")))
+PRIVATE = owner_trust.private_dir()
 
 
 # ── the joins, as pure functions over loaded data ─────────────────────

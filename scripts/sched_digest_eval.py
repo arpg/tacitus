@@ -427,8 +427,8 @@ def ab_run(max_cases: int, *, model: str = "", stamp: str = "", call=None, today
                         "cost_usd": round(sum(a["cost_usd"] or 0 for a in arms), 4)}
     out = {"stamp": stamp or time.strftime("%Y%m%d-%H%M%S"), "model": model, "today": today.isoformat(),
            "digest_stamp": rsp.digest_stamp(digest_text), "summary": summary, "results": results}
-    store = run_release._private_dir(Path(os.environ.get("EA_PRIVATE_DIR") or "~/.ea-private").expanduser()
-                                     / "sched-digest-ab" / out["stamp"])
+    import owner_trust
+    store = run_release._private_dir(owner_trust.private_dir() / "sched-digest-ab" / out["stamp"])
     (store / "results.json").write_text(json.dumps(out, indent=1, default=str))
     (store / "report.md").write_text(ab_report(out))
     out["store"] = str(store)
