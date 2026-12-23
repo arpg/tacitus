@@ -1,4 +1,4 @@
-"""The Graph gate's own sign-in (docs/SECURITY.md, The Graph gate, "A
+"""The Graph gate's own sign-in (docs/security-model.md, The Graph gate, "A
 sign-in from the chat"): the link, the code trade and the account check,
 inside the gate, for a sign-in the owner begins with a tap in the chat.
 

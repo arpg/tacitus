@@ -1,5 +1,5 @@
 """The proof of the owner's tap that the Graph gate checks before a send
-(docs/SECURITY.md, The Graph gate, "The owner's passkey").
+(docs/security-model.md, The Graph gate, "The owner's passkey").
 
 A passkey is a key pair the owner's phone or computer makes for the web
 chat's address. The private half stays in the device and signs only after
