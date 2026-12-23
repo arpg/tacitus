@@ -10,8 +10,8 @@ The EA system has a three-layer eval strategy:
 | Layer | What it tests | Speed | Tokens | When |
 |-------|--------------|-------|--------|------|
 | **Unit tests** (`test_prompt_logic.py`, `test_context_export.py`) | Deterministic Python: skill detection, routing, complexity, MCP decisions, HTML parsing, packaging | ~1s, 689 assertions | 0 | Every prompt-affecting commit (post-commit hook) |
-| **Integration evals — prompt-only** (`run_evals.py`) | Data integrity: does the preprocessor assemble correct briefing data for Claude? | ~5s total, 19 fixtures | 0 | Every prompt-affecting commit (post-commit hook) |
-| **Integration evals — full mode** (`run_evals.py --mode full`) | End-to-end LLM output: does Claude produce the right answer given the briefing? | ~2-3 min per fixture | ~2K per fixture | Nightly cron, only if prompt-affecting files changed |
+| **Integration evals: prompt-only** (`run_evals.py`) | Data integrity: does the preprocessor assemble correct briefing data for Claude? | ~5s total, 20 fixtures | 0 | Every prompt-affecting commit (post-commit hook) |
+| **Integration evals: full mode** (`run_evals.py --mode full`) | End-to-end LLM output: does Claude produce the right answer given the briefing? | ~2-3 min per fixture | ~2K per fixture | Nightly cron, only if prompt-affecting files changed |
 
 The first two layers are deterministic and use zero tokens. They run in
 the post-commit hook on every commit that touches prompt-affecting files
@@ -33,7 +33,7 @@ nightly cron handle it:
 | Trigger | What runs | Tokens |
 |---------|-----------|--------|
 | `git commit` (prompt-affecting files) | Unit tests (689) + prompt-only evals (16) | 0 |
-| Nightly cron (2 AM, if files changed) | Full-mode evals (19 fixtures, one Sonnet agent pass each over the full prompt) | substantial (19 agent runs; budget accordingly) |
+| Nightly cron (2 AM, if files changed) | Full-mode evals (20 fixtures, one Sonnet agent pass each over the full prompt) | substantial (20 agent runs; budget accordingly) |
 
 The nightly cron is `tests/evals/run_full_if_changed.sh`. It tracks
 the last-tested commit in the owner-private
@@ -103,10 +103,10 @@ from the resident's space:
 ### Manual runs
 
 ```bash
-# Fast: prompt-only, all 19 fixtures (~5s, 0 tokens)
+# Fast: prompt-only, all 20 fixtures (~5s, 0 tokens)
 python3 tests/evals/run_evals.py
 
-# Full: invoke Claude for each fixture (~30-70 min, 19 Sonnet agent runs)
+# Full: invoke Claude for each fixture (~30-70 min, 20 Sonnet agent runs)
 python3 tests/evals/run_evals.py --mode full
 
 # Force nightly script to run regardless of changes
@@ -162,7 +162,7 @@ the commit that fixed it.
 | regression-008 | `reopened-thread.json` | New replies on closed threads not surfacing |
 | regression-009 | `slack-format-valid.json` | Slack mrkdwn formatting regressions |
 
-### Hard successes (7 fixtures)
+### Hard successes (11 fixtures)
 
 Non-obvious correct behaviors we want to preserve. If a prompt change
 accidentally breaks one of these, we know we regressed.
@@ -176,6 +176,10 @@ accidentally breaks one of these, we know we regressed.
 | hard-success-005 | `zoom-not-teams.json` | Meeting creation uses Zoom, never Teams |
 | hard-success-006 | `poll-reply-sender-only.json` | Poll replies use --sender-only |
 | hard-success-007 | `draft-revision-no-new.json` | Draft revisions use update-draft, not create new |
+| hard-success-letter-one-decision | `letter-request-one-decision.json` | A letter request gets one decision, never a reply draft |
+| hard-success-scheduling-canonical-rules | `scheduling-canonical-rules.json` | `skills/scheduling-rules.md` keeps its canonical-commands sections |
+| hard-success-scheduling-defaults | `scheduling-defaults.json` | A meeting with no stated length is 30 minutes, and an invite sends no extra email |
+| hard-success-no-dead-scheduling-tools | `scheduling-no-dead-tools.json` | The scheduling prompt names only `propose-meeting` as the scheduling command |
 
 ## Commit hooks
 
@@ -465,7 +469,7 @@ no mail or calendar token, no remote model, no resident user.
   the engine does not forward to the mail mediator: a fixture needs no
   token. The scheduling lane still needs the remote model (the
   `scheduling` switch at `shadow` or `enforce`); with the switch off the
-  lane is skipped, as before.
+  lane is skipped.
 - *The harness.* `--harness codex` runs the briefing lane through the
   Codex harness (`run_evals.run_eval(..., harness="codex")`); the default
   is `claude`. The harness is recorded in every result, in the summary
