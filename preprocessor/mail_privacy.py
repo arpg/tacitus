@@ -1596,6 +1596,183 @@ def as_graph_read(tool: str, verb: str, argv: list) -> tuple[str, str]:
     return tool, verb
 
 
+# ── Gmail reads: the same rule ────────────────────────────────────────
+# A Gmail read through the mediator (gmail_client.py, or mail_actions.py
+# --provider gmail) is the twin of a graph_actions read and passes the
+# same checks: its rows are put in the read shape those checks know
+# (gmail_rows), the one rule decides each row's keep level (row_decision),
+# and a row kept below full comes back as the keep view an Outlook row
+# gets. A row at full comes back as the Gmail verb printed it.
+#
+# The local model keeps no record of Gmail mail, so every decision is made
+# in code from the row itself (its headers and the text it carries), and a
+# kept row's view holds no summary (`remote_unread`). For the same reason
+# `sealed` seals no ordinary Gmail mail: Gmail takes the keep views alone,
+# in every gate mode.
+GMAIL_READS = {"search": "search-mail", "get-message": "get-message",
+               "get-thread": "get-conversation", "get-draft": "get-message",
+               "list-attachments": "get-attachments", "download-attachment": "download-attachment"}
+UNIFIED_GMAIL_READS = {"search": "search-mail", "get-message": "get-message",
+                       "get-draft": "get-message", "describe-attachment": "download-attachment"}
+# The fields of a Gmail row that carry message text, or something made
+# from it, beyond the ones every view drops (_TEXT_KEYS).
+GMAIL_TEXT_KEYS = ("html", "text_parts", "redirects", "remote_resources", "images_hint", "quote_cut")
+GMAIL_CHECK_TIMEOUT_S = 45
+GMAIL_FILES_REFUSAL = ("The files on this message stay on the user's machine (keep_from_frontier): "
+                       "no lane downloads, reads or describes them. The user opens them in Gmail.")
+
+
+def gmail_read(tool: str, verb: str, argv: list) -> str:
+    """The graph_actions read a mediated Gmail read is the twin of, or ''
+    for anything else."""
+    if tool == "gmail_client":
+        return GMAIL_READS.get(verb, "")
+    if tool == "mail_actions" and _flag_value(argv, "--provider") == "gmail":
+        return UNIFIED_GMAIL_READS.get(verb, "")
+    return ""
+
+
+def gated_read(tool: str, verb: str, argv: list) -> bool:
+    """True for a read the mail gate checks, on either provider."""
+    if gmail_read(tool, verb, argv):
+        return True
+    tool, verb = as_graph_read(tool, verb, argv)
+    return tool == "graph_actions" and verb in RELEASE_VERBS
+
+
+def _gmail_row(m: dict) -> dict:
+    """One Gmail row (as gmail_client prints it, or mail_actions) in the
+    shape the keep checks read: `from` as an address and a name, `to` and
+    `cc` as address lists, `id`, `conversation_id` and `received`, and no
+    text field outside _TEXT_KEYS."""
+    from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+    out = {k: v for k, v in m.items() if k not in GMAIL_TEXT_KEYS}
+    frm = m.get("from")
+    if isinstance(frm, str):
+        name, addr = parseaddr(frm)
+        out["from"] = {"address": (addr or frm).strip().lower(),
+                       "name": str(m.get("from_name") or name or "")}
+    for k in ("to", "cc", "bcc"):
+        if isinstance(m.get(k), str):
+            out[k] = [a.strip().lower() for _n, a in getaddresses([m[k]]) if a]
+    if out.get("bcc"):
+        # a draft's hidden recipients count as people on the message
+        out["participants"] = list(out["bcc"])
+    out["id"] = str(m.get("id") or m.get("message_id") or "")
+    out["conversation_id"] = str(m.get("conversation_id") or m.get("thread_id") or "")
+    if not out.get("received"):
+        try:
+            when = parsedate_to_datetime(str(m.get("date") or ""))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            out["received"] = when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (TypeError, ValueError):
+            out["received"] = ""
+    return out
+
+
+def gmail_rows(verb: str, data):
+    """A Gmail read's JSON in the read shape of its graph_actions twin
+    (`verb`): one message, a thread ({"conversation_id", "messages"}) or a
+    list of rows. A row with no id (a note, an error) stays as it is."""
+    def row(m):
+        return _gmail_row(m) if isinstance(m, dict) and (m.get("id") or m.get("message_id")) else m
+    if isinstance(data, list):
+        return [row(m) for m in data]
+    if not isinstance(data, dict) or data.get("error"):
+        return data
+    if verb == "get-conversation":
+        return {**data, "conversation_id": str(data.get("conversation_id") or data.get("thread_id") or ""),
+                "messages": [row(m) for m in data.get("messages") or []]}
+    return row(data)
+
+
+def _gmail_restore(verb: str, original, shaped, served):
+    """`served` (the gate's answer for `shaped`) with every row the gate
+    left alone put back as the Gmail verb printed it (`original`)."""
+    def pairs(a, b):
+        if verb == "get-conversation" and isinstance(a, dict) and isinstance(b, dict):
+            return list(zip(a.get("messages") or [], b.get("messages") or []))
+        if isinstance(a, list) and isinstance(b, list):
+            return list(zip(a, b))
+        return [(a, b)]
+    same = {}
+    for o, s in pairs(original, shaped):
+        if isinstance(s, dict) and s.get("id"):
+            same[s["id"]] = (json.dumps(s, sort_keys=True, default=str), o)
+
+    marks = ("_note", "sealed")
+
+    def words(r, keys=("_note", "body", "text", "preview")):
+        # The gate's own lines name the mailbox the user opens.
+        if not isinstance(r, dict):
+            return r
+        return {k: (v.replace("in Outlook", "in Gmail") if k in keys and isinstance(v, str) else v)
+                for k, v in r.items()}
+
+    def back(r):
+        hit = same.get(r.get("id")) if isinstance(r, dict) else None
+        if not hit:
+            return words(r)
+        plain = {k: v for k, v in r.items() if k not in marks}
+        if json.dumps(plain, sort_keys=True, default=str) != hit[0]:
+            return words(r)   # a keep view: none of its text is the sender's
+        # the row passed as it was; a note the gate added stays with it
+        if not isinstance(hit[1], dict):
+            return hit[1]
+        return {**hit[1], **words({k: r[k] for k in marks if k in r})}
+    if verb == "get-conversation" and isinstance(served, dict):
+        return {**words(served, ("_note",)), "messages": [back(m) for m in served.get("messages") or []]}
+    if isinstance(served, list):
+        return [back(m) for m in served]
+    return back(served)
+
+
+def _gmail_message(message_id: str, account: str = "") -> dict:
+    """One Gmail message as mail_actions.py prints it, read by this owner
+    process itself (never through the lane): the row the gate decides a
+    file read from, since a file verb's own output names no sender."""
+    cmd = [sys.executable, str(Path(__file__).resolve().parent / "mail_actions.py"), "get-message",
+           "--provider", "gmail", "--message-id", message_id]
+    if account:
+        cmd += ["--account", account]
+    env = {k: v for k, v in os.environ.items() if k not in ("EA_FORCE_MEDIATE", "EA_MEDIATED_VERB")}
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=GMAIL_CHECK_TIMEOUT_S, env=env)
+    data = json.loads(p.stdout or "null")
+    if p.returncode or not isinstance(data, dict) or data.get("error") or not data.get("id"):
+        raise RuntimeError("the message could not be read")
+    return data
+
+
+def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
+    """'' or the refusal for a Gmail read of a message's files, decided
+    before it runs, as release_precheck decides the Outlook twin: no lane
+    downloads a file of a message kept below full, and a cron lane reads
+    nothing of a message kept on the machine, its list of files included.
+    A message or thread read is decided after it ran, from its own rows
+    (release_filter)."""
+    if verb not in ("get-attachments", "download-attachment") or not remote_llm.enforcing("mail"):
+        return ""
+    cron = _cron_lane(run_id)
+    if not cron and reads_full(run_turn(run_id)):
+        return ""
+    try:
+        mid = _flag_value(argv, "--message-id")
+        if not mid:
+            return ""  # the verb's own parser refuses it
+        account = _flag_value(argv, "--email" if tool == "gmail_client" else "--account")
+        cfg = remote_llm.config()
+        _rec, dec = row_decision(_gmail_row(_gmail_message(mid, account)), load_index(), cfg,
+                                 keep_context(cfg))
+    except Exception as e:
+        return f"The mail gate could not check this read ({str(e)[:120]}); refused."
+    if cron and dec["level"] == "local":
+        return KEPT_REFUSAL
+    if verb in FILE_VERBS and (dec["level"] != "full" or dec.get("files_kept")):
+        return GMAIL_FILES_REFUSAL
+    return ""
+
+
 def _walk_ids(obj, conv: str = "", out=None) -> list[tuple[str, str]]:
     """(message id, conversation id) pairs anywhere in a verb's JSON."""
     out = [] if out is None else out
@@ -1900,7 +2077,8 @@ def row_decision(row: dict, index: dict, cfg: dict, ctx: dict | None = None,
         # No row is more open than its thread: the user's own reply in an
         # applicant's thread, or a message no record covers yet, takes the
         # thread's strictest level.
-        thread = conversation_level(conv, index, ctx)
+        thread = privacy_rules.stricter(conversation_level(conv, index, ctx),
+                                        ((ctx or {}).get("thread_levels") or {}).get(conv, "full"))
         if privacy_rules.rank(thread) < privacy_rules.rank(dec["level"]):
             dec = {**dec, "level": thread, "reason": dec.get("reason") or "kept thread", "files_kept": True}
     return rec, dec
@@ -1936,7 +2114,12 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
     """'' or the refusal, decided before the read runs: a cron lane's read
     of one message or thread kept on the machine; and any lane's read of
     the files of a kept message (FILE_VERBS). A question about mail
-    (mail_actions ask) is a read of its message or thread here."""
+    (mail_actions ask) is a read of its message or thread here. A Gmail
+    read of a message's files is decided by the same rule from the message
+    itself (_gmail_precheck)."""
+    gmail = gmail_read(tool, verb, argv)
+    if gmail:
+        return _gmail_precheck(gmail, tool, argv, run_id)
     if (tool, verb) == ASK_VERB:
         tool, verb = "graph_actions", ("get-conversation" if _flag_value(argv, "--conversation-id")
                                        else "get-message")
@@ -2064,13 +2247,73 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     started with `chat_reads` at `full` gets the read as it ran, marked
     FULL_NOTE when the rule lifted a seal or a keep view; a lane on its own
     that is not a cron lane gets a message kept on the machine as a fixed
-    line (fixed_view)."""
+    line (fixed_view).
+
+    A Gmail read (gmail_read) passes the same rule in the shape of its
+    twin: a row kept below full comes back as the keep view an Outlook row
+    gets, a cron lane loses or is refused what is kept on the machine, and
+    every other row comes back as the Gmail verb printed it."""
+    gmail = gmail_read(tool, verb, argv)
+    if gmail:
+        return _release_gmail(gmail, argv, run_id, stdout)
     tool, verb = as_graph_read(tool, verb, argv)
     if tool != "graph_actions" or verb not in RELEASE_VERBS:
         return stdout, ""
+    return _release(verb, argv, run_id, stdout)
+
+
+def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str, str]:
+    """release_filter for a Gmail read whose graph_actions twin is `verb`.
+    A file verb's output names no message text and was decided before it
+    ran (_gmail_precheck)."""
+    if verb not in SEAL_VERBS or not remote_llm.enforcing("mail") or not (stdout or "").strip():
+        return stdout, ""
+    try:
+        original = json.loads(stdout)
+    except ValueError:
+        return _release(verb, argv, run_id, stdout, records=False)
+    try:
+        shaped = gmail_rows(verb, original)
+        sent = json.dumps(shaped, indent=2, default=str)
+    except Exception as e:
+        return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
+    out, refusal = _release(verb, argv, run_id, sent, records=False)
+    if refusal:
+        return "", refusal
+    if out == sent:
+        return stdout, ""
+    try:
+        served = _gmail_restore(verb, original, shaped, json.loads(out))
+        return json.dumps(served, indent=2, default=str), ""
+    except Exception as e:
+        return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
+
+
+def _read_thread_levels(verb: str, data, index: dict, cfg: dict, ctx: dict) -> dict:
+    """{conversation id: the strictest keep level among this read's own
+    rows of that thread}. Where no record holds a thread's level
+    (conversation_level), row_decision reads it here, so a reply that
+    quotes a kept message is no more open than the message."""
+    conv = str(data.get("conversation_id") or "") if isinstance(data, dict) else ""
+    out: dict = {}
+    for m in _row_ids(verb, data):
+        c = conv or str(m.get("conversation_id") or "")
+        if c and m.get("id"):
+            out[c] = privacy_rules.stricter(out.get(c, "full"),
+                                            row_decision(m, index, cfg, ctx, conv=c)[1]["level"])
+    return out
+
+
+def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool = True) -> tuple[str, str]:
+    """release_filter's rule for one read in graph_actions' shape. With
+    `records` False (a provider the local model keeps no record of) the
+    keep views are all it applies, in every gate mode: nothing is sealed
+    that is not kept, nothing is extracted, and no ghost record is made."""
     m = remote_llm.mode("mail")
     if m not in ("enforce", "ghost", "sealed"):
         return stdout, ""
+    if not records:
+        m = "enforce"
     cron = _cron_lane(run_id)
     turn = None if cron else run_turn(run_id)
     try:
@@ -2090,6 +2333,8 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
             return stdout, ""
         index, cfg = load_index(), remote_llm.config()
         ctx = keep_context(cfg)
+        if not records:
+            ctx = {**ctx, "thread_levels": _read_thread_levels(verb, data, index, cfg, ctx)}
         if reads_full(turn):
             if verb not in SEAL_VERBS or not (m == "sealed" or kept_rows(verb, data, index=index, cfg=cfg,
                                                                            ctx=ctx)):
@@ -2124,7 +2369,7 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
         kept = kept_rows(verb, data, index=index, cfg=cfg, ctx=ctx)
         if kept:
             out = json.dumps(seal_output(verb, json.loads(out), index=index, cfg=cfg, ctx=ctx, only=kept,
-                                         fixed_local=fixed),
+                                         fixed_local=fixed, inline=records),
                              indent=2, default=str)
         if m == "ghost":
             _ghost(verb, argv, run_id, out)

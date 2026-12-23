@@ -875,6 +875,20 @@ thread when a lane acts on it or the user asks in a room or thread.
   thread, the DM, on Claude or Codex), gets a kept message as its level's
   view and is refused the files of a kept message. An error while
   checking a cron lane's read refuses it.
+- **Gmail reads.** A Gmail read through the mediator (`gmail_client.py`
+  `search`, `get-message`, `get-thread`, `get-draft`, `list-attachments`
+  and `download-attachment`, and `mail_actions.py --provider gmail`) passes
+  the same rule as its Outlook twin (`mail_privacy.gmail_read`). The local
+  model keeps no record of Gmail mail, so each row's level is decided in
+  code from the row itself: its sender, its recipients and the text it
+  carries. A kept row comes back as the keep view an Outlook row gets,
+  with no summary in it (`remote_unread`). A cron lane loses a row kept
+  on the machine and is refused such a message or a thread that holds
+  one. No row of a thread is more open than the strictest row of the same
+  read. The files of a kept Gmail message are refused before the read
+  runs: the mediator reads the message itself first to decide. A row at
+  `full` comes back as the Gmail verb printed it, in every mode. This is
+  the rule for every Gmail read the mail mediator runs.
 - **The tagger** (`mail_tagger.py`) calls the remote model instead of
   Claude Haiku. Under `off` or `shadow`, with a local model set up, the
   hosted tagger still never gets kept mail: those messages go to the
@@ -943,7 +957,9 @@ the sealed inputs for a true A/B.
 ## Not built
 
 The calendar shim live, pseudonymization, Teams DMs through the gate,
-Gmail and attachments (`scan-attachments` and `download-attachment` still
+the local model's records for Gmail mail (so `sealed` seals no ordinary
+Gmail mail, and a kept Gmail message's view holds no summary),
+attachments (`scan-attachments` and `download-attachment` still
 return text and files in every mode), and the live agent for scheduling
 turns inside the EA channel, the DM and the project rooms, which stay on
 Claude because those sessions hold the rest of the conversation.

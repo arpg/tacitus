@@ -977,12 +977,15 @@ def _gate_filter(tool, verb, argv, run_id, out):
 
 
 def _gate_error(tool, verb, run_id, e, argv=()) -> str:
+    gmail = False
     try:
         import mail_privacy
+        # A Gmail read is gated as its Outlook twin is (mail_privacy.gmail_read).
+        gmail = bool(mail_privacy.gmail_read(tool, verb, list(argv)))
         tool, verb = mail_privacy.as_graph_read(tool, verb, list(argv))
     except Exception:
         pass
-    if not str(run_id or "").startswith("cron-") or tool != "graph_actions":
+    if not str(run_id or "").startswith("cron-") or not (gmail or tool == "graph_actions"):
         return ""
     try:
         import remote_llm
