@@ -671,6 +671,7 @@ def test_a_row_the_assistant_opened_again_is_written_down_by_the_owners_next_ste
     assert closure.note_seen_open(conn) == []
     conn.close()
     assert [(x["k"], x.get("seen")) for x in lines(led)] == [("close", None), ("reopen", "1")]
+    assert dr.vetoes("task-y") == {"*": LATER}     # his word closed it: no signal to refuse
     forge_close("task-y", at=NOW)
     assert dr.close_stands("task-y", NOW) is False
     assert H._closed_by(raw("task-y")) == "tacitus" and H._unasked(raw("task-y")) is True
@@ -684,6 +685,7 @@ def test_a_close_still_being_written_is_not_read_as_opened(led):
     led["clock"]["now"] = LATER
     assert closure.note_seen_open(conn) == ["task-z"]   # it never did: the line is ended
     conn.close()
+    assert lines(led)[-1]["k"] == "renew" and dr.vetoes("task-z") == {}   # and nothing is refused
 
 
 def test_a_merge_written_the_other_way_round_is_undone_too(led):

@@ -1725,8 +1725,9 @@ def note_seen_open(conn: sqlite3.Connection) -> list[str]:
     opened it (the assistant on his word in chat, which writes no line), or
     the close was rolled back. From then on that close does not stand, so
     the same close written back onto the row is not the owner's. The line
-    is a `reopen` (a refusal of the closing signal, as his Not done is),
-    or a `renew` when the row says a new message opened it. An owner
+    is a `reopen` (a refusal of the closing signal, as his Not done is)
+    when the row says it was opened again after that close, else a `renew`
+    (the close is ended and nothing is refused). An owner
     process only (the step after a chat turn or a scheduled run:
     ledger.py check-claims); returns the rows it wrote a line for."""
     rec = _record()
@@ -1756,12 +1757,14 @@ def note_seen_open(conn: sqlite3.Connection) -> list[str]:
                 meta = {}
             meta = meta if isinstance(meta, dict) else {}
             renewed, reopened = str(meta.get("renewed_at") or ""), str(meta.get("reopened_at") or "")
-            if renewed >= str(line.get("at")) and renewed > reopened:
-                _note("renew", rid, at=now, seen="1")
-            else:
+            if reopened >= str(line.get("at")) and reopened >= renewed:
                 sig = str(line.get("signal") or "")
                 _note("reopen", rid, at=now, seen="1",
                       signal=sig if sig not in USER_SIGNALS else "")
+            else:
+                # new mail opened it, or the close never landed: the close
+                # is ended and no signal is refused
+                _note("renew", rid, at=now, seen="1")
             out.append(rid)
     return out
 
@@ -1815,18 +1818,21 @@ def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
             for rec in closes.values():
                 if rec["id"] == eid and rec["now"] == "closed":
                     rec["now"] = "new mail" if is_renewal(kind, e["actor"]) else "reopened"
-    status = {}
+    status, closed_at = {}, {}
     ids = sorted({r["id"] for r in closes.values()})
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
-        status.update({r["id"]: r["status"] for r in conn.execute(
-            f"SELECT id, status FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
+        for r in conn.execute("SELECT id, status, closed_at FROM ledger WHERE id IN "
+                              f"({','.join('?' * len(chunk))})", chunk):
+            status[r["id"]] = r["status"]
+            closed_at[r["id"]] = str(r["closed_at"] or "")
     out = []
     for rec in closes.values():
         if rec["now"] == "closed" and status.get(rec["id"]) not in (None, "completed", "closed"):
             rec["now"] = "open"
-        if rec.pop("dated_before", False) and rec["now"] != "closed":
-            continue    # history from before the record: nothing to undo
+        if rec.pop("dated_before", False) and (rec["now"] != "closed"
+                                                or closed_at.get(rec["id"]) != str(rec["at"])):
+            continue    # history from before the record, not the row's close now
         out.append(rec)
     out.sort(key=lambda r: (r["at"], r["id"]), reverse=True)
     return out
