@@ -2724,7 +2724,21 @@ machine never counts as the owner's login.*
    (HttpOnly, SameSite=Strict, Secure on https). A token file shorter than
    16 characters is refused with a log line. Pairing attempts run one at a
    time under one lock, with a pause after a wrong token, and the pairing
-   route reads at most 1 KiB.
+   route reads at most 1 KiB. A browser paired with a one-time code gets
+   a cookie of its own in place of the token, with the same attributes:
+   a random id and secret, the secret kept as a hash in the owner-private
+   store and checked on every request. The owner removes one browser
+   alone (Settings, then Paired browsers), hears of each pairing in the
+   chat and on the status light, and finds each code made and each
+   pairing in `webchat-pairing.log` beside the store. A request through
+   the relay reaches none of the routes that make a code or list or
+   remove a browser. A browser paired with a code has less than the
+   owner's own sign-in: it makes no code, removes no browser but itself,
+   changes no relay device and saves no setting, so removing it leaves
+   nothing it set up. A wrong code waits the pause and closes nothing;
+   the owner hears of repeated ones at most once a day. A caller who is
+   not signed in is never told why pairing is off. Replacing the token
+   still signs every browser out (docs/webchat.md, Pairing).
 
 **The loopback rule.** The server binds loopback, and loopback is not
 trust: every local user reaches the port, and a page can rebind a name
