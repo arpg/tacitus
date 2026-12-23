@@ -397,7 +397,7 @@ def _lookup(key: tuple) -> Sock | None:
             if s is None:
                 _none(why)
             return s
-        if s is not None and s.ident and s == before:
+        if s is not None and s == before:
             return s
         before = s
         if tries >= 3 and time.monotonic() >= deadline:

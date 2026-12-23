@@ -251,9 +251,16 @@ def test_changed_reads_never_lift_the_rule_of_one_established_kernel_socket(read
         seen = reads(changed(*socks))
         assert mp.client_socket(PEER, LOCAL) is None, socks
         assert len(seen) >= 3 and mp.last_reason().startswith("the socket list changed under each of")
-    # a socket seen once and then gone, or seen only in every other read
+    # a socket seen once and then gone
     reads(changed(sock()), changed())
     assert mp.client_socket(PEER, LOCAL) is None
+    # the same socket seen only in every other read is never "in a row":
+    # the read between shows no socket, two of them, or a flow beside it
+    for gap in (changed(), changed(sock(), sock(gen=8)), changed(sock(), sock(kernel=False)),
+                changed(sock(state=TIME_WAIT))):
+        seen = reads(changed(sock()), gap, cycle=True)
+        assert mp.client_socket(PEER, LOCAL) is None, gap
+        assert len(seen) >= 3 and mp.last_reason().startswith("the socket list changed under each of")
     # a list that cannot be read, or in another layout, after a changed read
     reads(changed(sock()), None)
     assert mp.client_socket(PEER, LOCAL) is None
