@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -63,61 +64,22 @@ DAYS = 30
 MAX_CLOSES = 300
 # The kinds of evidence one answer holds, the named ones first.
 MAX_KINDS = 40
-# The most of an unnamed signal's own name the page repeats.
-NAME_CHARS = 40
 AUTO = "auto"
+# How long one read of the decisions of the lookback is kept between
+# requests; a save drops it.
+KEEP_S = 30.0
+_DECISIONS: dict = {"at": -1e18, "path": "", "ds": []}
+# The words for each kind of evidence live in closure_policy, which the
+# chat's own notices read too.
+NAMES = _cp.NAMES
+name = _cp.name
 HANDS = (_cp.HAND_ASK, _cp.QUIET, AUTO)
 
-# Each kind of evidence in a person's words. A signal with no name here
-# has the shape of a signal's name or reads "Other evidence" alone; with
-# the shape it reads as the start of its own name, the marks taken out
-# (name()). The ledger's events give the page its signals, and the
-# assistant's account can write those, so no text of theirs reaches the
-# page whole.
-NAMES = {
-    "llm:reconcile-elsewhere": "You answered it in another conversation",
-    "llm:reconcile-no-ask": "The new mail asks nothing of you",
-    "llm:whose-move": "The next step is someone else's",
-    "quiet_week": "Nothing new came for a week",
-    "llm:reconcile": "The nightly check of your list found it finished",
-    "llm:reconcile-lapsed": "The nightly check found its date had passed",
-    "llm:reconcile-duplicate": "It repeats another item",
-    "llm:housekeeping": "An old item nothing has touched",
-    "llm:open-claims-audit": "A check of what you said you would do found it finished",
-    "llm:mail-tick": "New mail shows it is finished",
-    "user_replied_outlook": "You replied from Outlook",
-    "user_replied_gmail": "You replied from Gmail",
-    "replied_to_new_ask": "You answered the new message",
-    "user_archived": "You moved its mail out of your inbox",
-    "replied_and_archived": "You replied and moved its mail out of your inbox",
-    "replied_with_document": "You replied with a file",
-    "reply_in_thread": "You wrote in its conversation",
-    "user_wrote_in_thread": "You wrote to the people in its conversation",
-    "handled_in_thread": "Your message in its conversation covers it",
-    "inbound_ack:submission-ack": "A confirmation of your submission arrived",
-    "meeting_response_sent": "You answered the invitation",
-    "lapsed": "Its date passed",
-    "calendar_event_match": "A matching meeting is on your calendar",
-    "confirmation_email": "A confirmation arrived",
-}
 # What became of a close (closure.unasked_closes' `now`), in words.
 STANDS = {"closed": "Still closed", "reopened": "You opened it again",
           "new mail": "New mail opened it again", "open": "Open again"}
 NOT_OWNER = "Not saved: only the part of {product} that runs as you changes this."
 CHANGED = "It changed since you opened this page. Nothing was done."
-
-
-def name(signal: str) -> str:
-    """A signal (or policy key) in the owner's words."""
-    base = _cp.base_signal(signal)
-    known = NAMES.get(base)
-    if known:
-        return known
-    if not _cp._SIGNAL_RE.fullmatch(base):
-        return "Other evidence"
-    words = " ".join(base.replace("llm:", "").replace(":", " ").replace("_", " ").replace("-", " ").split())
-    words = words[:NAME_CHARS].strip()
-    return f"Other evidence ({words})" if words else "Other evidence"
 
 
 def listed(base: str, data: dict) -> bool:
@@ -238,11 +200,31 @@ def _stands(lid: str) -> bool:
         conn.close()
 
 
+def _drop_decisions() -> None:
+    _DECISIONS.update(at=-1e18, path="", ds=[])
+
+
+def _decisions(conn, path, now) -> list:
+    """The decisions of the lookback, read again only when the kept read is
+    older than KEEP_S or is of another ledger. A read for a given `now`
+    is never kept."""
+    key = str(path)
+    mono = time.monotonic()
+    if now is None and _DECISIONS["path"] == key and mono - _DECISIONS["at"] < KEEP_S:
+        return _DECISIONS["ds"]
+    at = now or _cp._now_dt()
+    ds = _cp.decisions(conn, since=_cp._iso(at - timedelta(days=_cp.LOOKBACK_DAYS)), now=at)
+    if now is None:
+        _DECISIONS.update(at=mono, path=key, ds=ds)
+    return ds
+
+
 def _read(now=None) -> tuple[list[dict], dict, list]:
     """(the closes made without a card in the last DAYS days in the page's
     order, {id: row} for the MAX_CLOSES the page shows, the decisions of
     the lookback) from the ledger. Only the rows shown are read and put
     through the keep check."""
+    explicit = now
     now = now or _cp._now_dt()
     path = _cp.ledger_path()
     if not path.exists():
@@ -257,7 +239,7 @@ def _read(now=None) -> tuple[list[dict], dict, list]:
             chunk = ids[i:i + 500]
             for r in conn.execute(f"SELECT * FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk):
                 rows[str(r["id"])] = dict(r)
-        ds = _cp.decisions(conn, since=_cp._iso(now - timedelta(days=_cp.LOOKBACK_DAYS)), now=now)
+        ds = _decisions(conn, path, explicit)
     finally:
         conn.close()
     _mark_keep(list(rows.values()))
@@ -289,6 +271,7 @@ def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
     if data:
         bases |= set(_cp.SEEDED) | set(_cp.SEEDED_RENEWED)
     out = []
+    fresh = (bool(_cp.enabled()), bool(_cp._buttons()))
     shown = sorted((b for b in bases if listed(b, data)), key=lambda b: (b not in NAMES, b))[:MAX_KINDS]
     for base in shown:
         p = _cp.progress(base, ds, now=now, data=data)
@@ -299,7 +282,7 @@ def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
             # its reopened items start out closing without asking, before any answer
             keys.append({"key": again, "decisions": 0, "confirmed": 0, "kept_open": 0,
                          "needs": _cp.needed([]), "per_week": 0, "weeks": None})
-        does = {k["key"]: _cp.recorded(k["key"]) for k in keys}
+        does = {k["key"]: _cp.recorded(k["key"], data, fresh) for k in keys}
         quiet = [k for k in keys if does[k["key"]] in _cp.AT_ONCE]
         now_words = ("Closes without asking" if len(quiet) == len(keys)
                      else "Closes some without asking" if quiet else "Asks you first")
@@ -324,8 +307,9 @@ class WebSettings:
             # The hands are the owner's file's alone: a process that is not
             # his shows the list and no control.
             return out
-        _cp.forget()  # the file as it is now, not a cached read
         out["on"] = bool(_cp.enabled())
+        # The owner's file as it is now, read for this page alone: the
+        # shared cache the bot's closures use stays as it is.
         out["signals"] = signals(found, ds, _cp.load())
         return out
 
@@ -351,6 +335,7 @@ class WebSettings:
             if not _stands(lid):
                 raise ValueError(CHANGED)
             said = self._reopen(lid)
+            _drop_decisions()
             log.info("web chat: a close made without a card was undone (%s): %s", by, lid)
             return {**self.get(), "saved": True, "said": said}
         if (isinstance(body, dict) and set(body) == {"signal", "hand"}
@@ -359,6 +344,7 @@ class WebSettings:
             if base != body["signal"] or not listed(base, _cp.load()):
                 raise ValueError(f"{_brand.assistant()} knows no such kind of evidence to set.")
             got = _cp.set_hand(base, body["hand"])
+            _drop_decisions()
             if got.get("refused"):
                 log.warning("web chat: the hand on %s was not saved: %s", base, got["refused"])
                 raise ValueError(f"{_brand.product()} could not write its settings file.")

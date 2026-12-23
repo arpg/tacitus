@@ -1484,7 +1484,8 @@ def _row_written(entry_id: str, *, created: bool) -> None:
 # other change `update`, with:
 #   changed  {field: [old, new]} for short values (a status, a date, a
 #            type, a flag, a short metadata value as `meta.<key>`) and for
-#            the thread ids, whole (THREAD_FIELDS);
+#            the thread ids and the source message's id, whole
+#            (JOIN_FIELDS);
 #   text     {field: {"len": [old, new], "sha": [old, new]}} for long text
 #            and structured values (a description, notes, a last action,
 #            a sender, a thread brief): the fact of the change, never the
@@ -1507,7 +1508,12 @@ UNRECORDED = frozenset({"updated_at", "metadata", "id"})
 # The thread ids, kept whole in an event whatever their length: a row moved
 # to another thread is read back from its history. A part's item too.
 THREAD_FIELDS = frozenset({"conversation_id", "gmail_thread_id"})
-WHOLE_FIELDS = THREAD_FIELDS | {"parent_id"}
+# Every key that joins a row to mail of the owner's: its thread on either
+# provider and its source message (his archive of that message reaches
+# the row). Evidence that arrives by a key a model lane set proposes and
+# never closes (_thread_set_by_lane).
+JOIN_FIELDS = THREAD_FIELDS | {"source_message_id"}
+WHOLE_FIELDS = JOIN_FIELDS | {"parent_id"}
 # A value this short (and not text) is kept as it is; longer, a hash.
 SHORT_CHARS = 80
 
@@ -3131,10 +3137,15 @@ def cmd_update(args) -> int:
 #                  own record says the rule is his (active_rule), else it
 #                  stays a proposal; in a lane no owner step follows (a
 #                  plugin's run, a shell), and for any other id, a proposal;
-#   --duplicate-of closes at once when the two rows share a conversation
-#                  or a work case, the row it repeats is open and that
-#                  row was on the list first (_stands_before); any other
-#                  repeat is a proposal, which a confirm folds.
+#   --duplicate-of closes at once when the two rows share a conversation,
+#                  the row it repeats is open and that row was on the list
+#                  first (_stands_before). Two rows of one work case are a
+#                  claim (closure.CASE_FOLD) the owner's process settles
+#                  when the run ends: a lane can put a row into a case
+#                  itself, so the fold closes only when the owner's record
+#                  holds both rows in that case (owner_joined), else it
+#                  stays a proposal. Any other repeat is a proposal, which
+#                  a confirm folds.
 # Everything else a model lane closes is a proposal (llm:<lane>).
 
 
@@ -3219,48 +3230,147 @@ def find_rule(rule_id: str) -> dict | None:
     return None
 
 
+# An actor that names a model's own judgment even in an owner process:
+# the nightly reconcile puts a thread on a row by a model's match.
+LANE_ACTOR_PREFIX = "lane:"
+
+
 def _thread_set_by_lane(db, entry_id: str) -> bool:
-    """Whether a write that was not the owner's gave the row the thread it
-    is on now: an `update` event that set its conversation id from a
-    process that was not his (record_change keeps the ids whole and says
-    whose process wrote, `via.owner`). The thread a row was added with, or
-    one an owner process set, is its own. A history that cannot be read
-    counts as set by a lane."""
+    """Whether a write that was not the owner's gave the row the mail it
+    is joined to now: an `update` event that set its conversation id, its
+    Gmail thread id or its source message id (JOIN_FIELDS) from a process
+    that was not his (record_change keeps the ids whole and says whose
+    process wrote, `via.owner`), or under a model's own actor
+    (LANE_ACTOR_PREFIX). The keys a row was added with, or ones an owner
+    process set, are its own. A history that cannot be read counts as set
+    by a lane."""
     try:
-        now = str((_read_row(db, entry_id) or {"conversation_id": ""})["conversation_id"] or "").strip()
+        cur = db.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,))
+        got = cur.fetchone()
+        row = dict(zip((d[0] for d in cur.description), got)) if got is not None else None
         events = db.execute(
-            "SELECT evidence FROM ledger_events WHERE entry_id = ? AND kind = 'update' "
-            "AND evidence LIKE '%conversation_id%' ORDER BY seq DESC", (entry_id,)).fetchall()
+            "SELECT actor, evidence FROM ledger_events WHERE entry_id = ? AND kind = 'update' "
+            "AND (" + " OR ".join(f"evidence LIKE '%{f}%'" for f in sorted(JOIN_FIELDS)) + ") "
+            "ORDER BY seq DESC", (entry_id,)).fetchall()
     except sqlite3.Error as e:
         # No event was ever written: the row is as it was added.
         return "no such table" not in str(e)
-    for (raw,) in events:
+    if row is None:
+        return False
+    parsed = []
+    for actor, raw in events:
         try:
             ev = json.loads(raw or "{}")
         except ValueError:
             return True
-        change = (ev.get("changed") or {}).get("conversation_id") if isinstance(ev, dict) else None
-        if not isinstance(change, list) or len(change) != 2:
+        if isinstance(ev, dict):
+            parsed.append((str(actor or ""), ev))
+    for field in sorted(JOIN_FIELDS):
+        now = str(row.get(field) or "")
+        if not now.strip():
             continue
-        if str(change[1] or "").strip() != now:
-            continue            # an older move, since replaced
-        return not (isinstance(ev.get("via"), dict) and ev["via"].get("owner") is True)
+        for actor, ev in parsed:
+            if not _event_set(ev, field, now):
+                continue        # another field, or an older move since replaced
+            owners = isinstance(ev.get("via"), dict) and ev["via"].get("owner") is True
+            if not owners or actor.startswith(LANE_ACTOR_PREFIX):
+                return True
+            break
     return False
 
 
-def _same_item(db, row, other) -> bool:
-    """Whether two rows share a mail conversation or a work case: the
-    repeats a model lane may fold at once."""
-    conv = str(row["conversation_id"] or "").strip()
-    if conv and conv == str(other["conversation_id"] or "").strip() \
-            and not _thread_set_by_lane(db, row["id"]) and not _thread_set_by_lane(db, other["id"]):
-        return True
+def _event_set(ev: dict, field: str, now: str) -> bool:
+    """Whether the update event `ev` set `field` to the value `now`: by
+    its whole value (`changed`), or by its hash where the event kept only
+    that (`text`)."""
+    change = (ev.get("changed") or {}).get(field)
+    if isinstance(change, list) and len(change) == 2:
+        return str(change[1] or "").strip() == now.strip()
+    text = (ev.get("text") or {}).get(field)
+    sha = text.get("sha") if isinstance(text, dict) else None
+    if isinstance(sha, list) and len(sha) == 2:
+        return str(sha[1] or "") == _digest(now)[1]
+    return False
+
+
+def _shared_case(db, row, other) -> str:
+    """The id of the work case both rows are in now, or ""."""
     try:
         mine = _cases.case_for_row(db, row["id"])
         theirs = _cases.case_for_row(db, other["id"])
     except Exception:
+        return ""
+    same = mine and theirs and mine.get("id") and mine.get("id") == theirs.get("id")
+    return str(mine["id"]) if same else ""
+
+
+def _same_item(db, row, other) -> str:
+    """How two rows are one item for a model lane's fold: "thread" (they
+    share a mail conversation that is each row's own: it folds at once),
+    "case" (they share a work case: a claim the owner's process settles,
+    owner_joined), or "" (a proposal)."""
+    conv = str(row["conversation_id"] or "").strip()
+    if conv and conv == str(other["conversation_id"] or "").strip() \
+            and not _thread_set_by_lane(db, row["id"]) and not _thread_set_by_lane(db, other["id"]):
+        return "thread"
+    return "case" if _shared_case(db, row, other) else ""
+
+
+def _case_links():
+    try:
+        import case_links
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import case_links
+    return case_links
+
+
+def _case_place(row) -> dict:
+    """Where the ledger says a row sits in its work case now: {"case",
+    "part", "role"} (the part's id is "" for a row of the case itself)."""
+    link = _cases.case_link(dict(row))
+    if not link:
+        return {}
+    role = "case" if link.get("role") == "case" else "part"
+    return {"case": str(link.get("case") or ""),
+            "part": "" if role == "case" else str(link.get("part") or ""), "role": role}
+
+
+def owner_joined(db, row, other) -> bool:
+    """Whether a fold of `row` into `other` through their shared work case
+    stands (closure.check_claims' link_check): `other` was on the list
+    first, and the owner's own record holds both rows in the same place of
+    the case they share now (case_links.place_of: intake or the owner put
+    them there, not a case verb a lane ran). The same place is one part of
+    the case, or the case itself (its request row and a later request of
+    the same person). Rows of two parts are two pieces of work, whoever
+    joined them, so they never fold on the record. False in any process
+    but the owner's."""
+    if not _is_owner():
         return False
-    return bool(mine and theirs and mine.get("id") and mine.get("id") == theirs.get("id"))
+    case_id = _shared_case(db, row, other)
+    if not case_id or not _stands_before(db, row, other):
+        return False
+    mine, theirs = _case_place(row), _case_place(other)
+    if not mine or mine != theirs or mine["case"] != case_id:
+        return False
+    if mine["role"] == "part" and not mine["part"]:
+        return False
+    links = _case_links()
+    return links.place_of(row["id"]) == mine and links.place_of(other["id"]) == theirs
+
+
+def owner_linked(db, row, case_id: str) -> bool:
+    """Whether a lane's mark that `row` is delivered in the work case
+    `case_id` stands (closure.check_claims' done_check): the ledger has
+    the row in that case now, and the owner's own record holds it there in
+    the same place (intake or the owner linked it, not a case verb a lane
+    ran). False in any process but the owner's."""
+    if not _is_owner():
+        return False
+    mine = _case_place(row)
+    if not case_id or not mine or mine["case"] != str(case_id):
+        return False
+    return _case_links().place_of(row["id"]) == mine
 
 
 def _when(value) -> datetime | None:
@@ -3306,6 +3416,7 @@ class CloseRequest(NamedTuple):
     then_claim: str = ""
     why: str = ""
     rule: str = ""
+    fold: str = ""
 
 
 def _close_signal(args, row) -> tuple[str, dict, str]:
@@ -3353,15 +3464,21 @@ def _close_request(db, args, row) -> CloseRequest:
         evidence["duplicate_of"] = dup
         if resident:
             other = _read_row(db, dup) if db is not None else None
-            same = other is not None and other["status"] in OPEN_STATUSES \
-                and _same_item(db, row, other) and _stands_before(db, row, other)
-            if same:
-                # A repeat on the same thread or case, folded into the row
-                # that was there first, loses no obligation: it closes
-                # now; his words, if given, are a claim on the row it
-                # folds into.
+            same = _same_item(db, row, other) if (
+                other is not None and other["status"] in OPEN_STATUSES
+                and _stands_before(db, row, other)) else ""
+            if same == "thread":
+                # A repeat on the same thread, folded into the row that
+                # was there first, loses no obligation: it closes now; his
+                # words, if given, are a claim on the row it folds into.
                 return CloseRequest("settle", "duplicate_of", evidence,
                                     then_claim=dup if quote else "", quote=quote)
+            if same == "case":
+                # Two rows of one work case: the owner's process folds
+                # them when the run ends, on its own record of who put
+                # them in the case (owner_joined), or on his words.
+                return CloseRequest("claim", target=args.id, quote=quote, duplicate_of=dup,
+                                    evidence=evidence, fold="case")
             if quote:
                 return CloseRequest("claim", target=args.id, quote=quote, duplicate_of=dup,
                                     evidence=evidence)
@@ -3563,9 +3680,10 @@ def cmd_close(args) -> int:
                                 note=note, skip_archive=bool(args.skip_archive), sweep=sweep,
                                 rule=req.rule, rule_text=str((find_rule(req.rule) or {}).get("text") or ""))
         elif req.how == "claim":
-            res = closure.claim(db, req.target, quote=req.quote, run=_claim_run(), lane=_lane(),
+            res = closure.claim(db, req.target, quote=req.quote,
+                                run=_rule_run() if req.fold else _claim_run(), lane=_lane(),
                                 actor=actor, note=note, duplicate_of=req.duplicate_of,
-                                skip_archive=bool(args.skip_archive), sweep=sweep)
+                                skip_archive=bool(args.skip_archive), sweep=sweep, fold=req.fold)
         else:
             res = closure.propose(db, args.id, signal=signal, actor=actor,
                                   note=f"{req.why}: {note}" if req.why else note, evidence=evidence)
@@ -3705,12 +3823,22 @@ def _claim_message(action: str, req: CloseRequest) -> str:
                 "says he set that rule; a rule the assistant wrote leaves it open for his OK. Say "
                 "it is closed only for a rule `preferences.py list` shows without \"written by the "
                 "assistant\".")
+    if action == "claimed" and req.fold:
+        return ("Recorded as a repeat inside one work case. It closes when this run ends if the "
+                "user's own record says both rows were put in the case by his mail or by him"
+                + (", or once his words are found in his own messages" if req.quote else "")
+                + "; a row the assistant put in the case stays open for his OK. Do not report "
+                "it as closed.")
     if action == "claimed":
         return ("Recorded with the user's words. It closes when this turn ends, once those "
                 "words are found in the user's own messages in this conversation; report it "
                 "as closed. Words that are not the user's leave it open for him to confirm.")
     if action != "proposed":
         return "Nothing was recorded."
+    if req.how == "claim" and req.fold and not req.quote:
+        return ("Recorded as a proposal: no step of the user's follows this run to check who put "
+                "the rows in the case. The row stays open until the user confirms it on a card; "
+                "do not report it as closed.")
     if req.how == "claim":
         return ("Recorded as a proposal: this run has no message from the user to check the "
                 "words against. The row stays open until the user confirms it on a card; do "
@@ -3931,7 +4059,10 @@ def cmd_check_claims(args) -> int:
     against his own messages in its conversation, read from --said-file
     (JSON {"said": ["...", ...]}, `-` for stdin; a scheduled run has none),
     those by a rule against his own record of the rules he set
-    (active_rule). A close found closes the row and archives its mail as
+    (active_rule), a repeat inside one work case against his own record of
+    who put the rows in the case (owner_joined), a delivery a lane marked
+    on a case's row against the same record (owner_linked). A close found
+    closes the row and archives its mail as
     `close` does; any other leaves the row open on its proposal
     (closure.check_claims)."""
     import closure
@@ -3947,7 +4078,8 @@ def cmd_check_claims(args) -> int:
         return 1
     db = _get_db()
     before = {c["id"]: _read_row(db, c["id"]) for c in closure.claims(db, args.run)}
-    res = closure.check_claims(db, args.run, said, rule_check=active_rule)
+    res = closure.check_claims(db, args.run, said, rule_check=active_rule,
+                               link_check=owner_joined, done_check=owner_linked)
     db.commit()
     for c in res["closed"]:
         row = before.get(c["id"])
@@ -6502,7 +6634,9 @@ def main():
     p_close.add_argument("--duplicate-of",
                          help="Fold this row into another row that tracks the same "
                               "obligation (closes; from a model lane only when the two "
-                              "share a thread or a work case, else a proposal)")
+                              "share a thread; two rows of one work case fold when "
+                              "the run ends, on the owner's record of who joined them; "
+                              "else a proposal)")
     p_close.add_argument("--user-rule",
                          help="The id of the active preferences rule that says this is "
                               "no work (closes; `preferences.py list` shows the ids; "

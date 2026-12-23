@@ -215,7 +215,7 @@ def place(conversation_id: str, body: str, recipients, *, draft_id: str = "", wh
     if days <= 0 or (draft_id and no_hold(draft_id)):
         return []
     import institution
-    own = str(institution.profile().get("email") or "").strip().lower()
+    own = institution.own_address()
     people = [a for a in (str(x or "").strip().strip("<>").lower() for x in recipients or ())
               if a and a != own]
     if not people:
@@ -273,7 +273,7 @@ def sent_offer(conversation_id: str, since: float, messages=None) -> dict:
         except Exception:
             return {}
     import institution
-    own = str(institution.profile().get("email") or "").strip().lower()
+    own = institution.own_address()
     mine = []
     for m in messages or []:
         if m.get("isDraft") or st._addr(m) != own:

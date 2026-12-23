@@ -1,0 +1,19 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "host.tail0000.ts.net:443": {
+      "Handlers": {
+        "/chat": {
+          "Proxy": "unix:@SOCKET@"
+        },
+        "/other": {
+          "Proxy": "unix:@SOCKET@"
+        }
+      }
+    }
+  }
+}

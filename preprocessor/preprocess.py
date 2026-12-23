@@ -94,7 +94,7 @@ def _load_user_email() -> str:
     path = CONFIG_DIR / "user-profile.json"
     if path.exists():
         try:
-            return json.loads(path.read_text()).get("email", "").lower()
+            return _institution.own_address(json.loads(path.read_text()))
         except (json.JSONDecodeError, OSError):
             pass
     return ""

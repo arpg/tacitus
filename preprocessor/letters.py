@@ -563,6 +563,14 @@ MIGRATION_REOPEN_SKIPS = {
 
 
 def apply_migration(conn, plan: dict, *, reopen: bool = False, actor: str = "migration") -> dict:
+    """_apply_migration with the owner's record of case links left as it
+    is: these links repeat what the ledger already says, which proves
+    nothing about who made them (cases.links_unrecorded)."""
+    with _cases.links_unrecorded():
+        return _apply_migration(conn, plan, reopen=reopen, actor=actor)
+
+
+def _apply_migration(conn, plan: dict, *, reopen: bool = False, actor: str = "migration") -> dict:
     """Write the plan: a case per person, its rows linked (the person's own
     open row as the case row, each destination row as a destination); a
     destination row closed by a reply or a tap reopens only with

@@ -1014,7 +1014,15 @@ a different draft, or re-points at other content fails verification and
 is dropped with an alarm. A bare `pre-approved:` marker fails too. A
 version 1 entry (`pre-approved:v1:`) binds no content, so the cron
 drops it with an alarm that says to schedule it again, even when its
-MAC is valid. Both checks that can fail
+MAC is valid. The rows the send closes are bound at the same click:
+`schedule-send` takes the rows the owner's record of the draft names
+then, no wider than the rows the card held when it went up, and signs
+that list with the same key, bound to the entry's credential
+(`scheduled_sends.rows_signature`). When the send goes out, only a list
+whose signature verifies is closed. A row the draft came to name after
+the click, a row only the queue entry names, and every row of an entry
+with no signed list get a close proposal for the owner to confirm; the
+mail itself still goes out as approved. Both checks that can fail
 without user involvement (ISO parse, key readable) run BEFORE the
 one-time token is consumed, so an operational fault never burns an
 approval.
@@ -2223,11 +2231,40 @@ rules, and where each is enforced:
   both.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
-  (`closure.claim_heard`). A row a lane moved to another thread
-  does not fold at once into a row of that thread, and a repeat folds at
-  once only into the row that was on the list first. A scheduled send
-  closes the rows the owner's record of the draft names and proposes a
-  row only the staged file names.
+  (`closure.claim_heard`). A repeat folds at once only into the row
+  that was on the list first.
+- **Mail reaches a row only by the keys the row came with.** A row is
+  joined to the owner's mail by its thread on either provider and by
+  its source message. When a write that was not the owner's set one of
+  those keys (`ledger._thread_set_by_lane`; a model's match counts as
+  not his, in any process), evidence that arrives through the row's
+  mail proposes on it and never closes it (`closure.thread_is_lanes`):
+  his reply or archive, a service's acknowledgement, his answer to an
+  invite. Such a row does not fold at once into a row of that thread,
+  and the sweep that closes a thread's earlier rows with the row his
+  reply answered leaves it open with a proposal.
+- **A scheduled send closes the rows the owner's click bound to it.**
+  The click signs the list, no wider than the rows the card held when it
+  went up, and the owner's side records which list the newest click on
+  a draft signed (`scheduled_sends.note_press`). Any other row is
+  proposed.
+- **A work case closes a row only on the owner's record.** The owner's
+  side keeps its own record of the rows it put into a work case, and
+  where (`~/.ea-private/case-links.json`, `case_links.py`: intake, the
+  owner's tap, his shell; never a model lane's verb, and never a step
+  that links rows by the ledger as it stands). What a lane says about
+  a case's row is a claim the owner's step checks after the run
+  (`ledger.py check-claims`), and otherwise a proposal the owner
+  confirms:
+  - a repeat folds when the record holds both rows in the same place
+    of the case they share now (`ledger.owner_joined`): one part, or
+    the case's own request. Rows of two parts are two pieces of work;
+  - a delivery closes the part's row when the record holds that row in
+    that case (`ledger.owner_linked`);
+  - a decline closes on the owner's words, found in his own messages.
+
+  A fold a case verb itself makes (a second row on a part, a merge of
+  two cases) is a proposal when a lane ran the verb.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the
@@ -2253,13 +2290,29 @@ rules, and where each is enforced:
   calendars.json from ea-bot's files once: it shows every value and writes
   the file only after the operator types back each trusted one (the
   frontend; on Slack the owner id; on the web chat, alone or as the
-  shadow, `web.public_url`, `web.port`, `web.tailscale_login` and
-  `web.pair_token_file`; the EA-Managed calendar id) or passes it with
+  shadow, `web.public_url`, `web.port`, `web.tailscale_login`,
+  `web.pair_token_file`, `web.store_path` and `web.unix_socket`; the
+  EA-Managed calendar id) or passes it with
   its flag (`--chat-frontend`, `--chat-owner-id`, `--chat-public-url`,
   `--chat-port`, `--chat-tailscale-login`, `--chat-pair-token-file`,
-  `--calendar-id`, ...).
+  `--chat-store-path`, `--chat-unix-socket`, `--calendar-id`, ...).
   It refuses a web `store_path` or `pair_token_file` that is relative or
-  lies in ea-bot's tree, the rule the bot itself serves by. profile.json (the one name the EA may put on an
+  lies in ea-bot's tree, the rule the bot itself serves by.
+  Root gives the chat's socket path to `tailscale serve`
+  (`deploy/apply-host.sh`), so the seed and the root step's plan also
+  refuse a `web.unix_socket`, or a `web.store_path` the socket lies
+  beside, whose folder another account could open or fill
+  (`owner_trust.socket_dir_problem`): a folder in ea-bot's home or tree;
+  one that is not the owner's, or that has any permission for group or
+  others; or one under a folder that another account, or a group with
+  another member, can write. A sticky folder above counts only for an
+  entry that exists and is the owner's. The plan then carries no socket
+  path at all. The root step's screen keeps the chat block it showed, and
+  the seed it starts (`--confirmed`) writes chat.json from that block,
+  not from a second read of ea-bot's copy. The root step stops when the
+  serve values on the screen are not the ones it read before the screen,
+  and it takes the values for `tailscale serve` from chat.json alone,
+  read again after the hardening wrote it. profile.json (the one name the EA may put on an
   outside poll) is written the same way (`--profile-name`).
   Slack webhooks are read from `~/.ea-private/slack_webhooks.json` only.
 - **The names come from the owner.** Owner processes take the product's
@@ -2448,6 +2501,21 @@ accepts. The script's docstring says what it treats as resident space and
 what it leaves out (code on the resident side of an owner check,
 resident-only tools, and the install and diagnostic steps run at a
 terminal).
+
+`scripts/owner_facts_lint.py` checks the second half of the rule: each
+fact that decides a security question has one reader. Its table (`FACTS`)
+names each fact, the copy in resident space, the owner-private source and
+the one function that applies that source in an owner process: the
+owner's addresses and the institution's domains (`identity.json`,
+`institution.owner_addresses`, `own_address`, `own_draft_gmail`, `domains`), the pause and
+the gate switches (`policy.json`, `ea_config.is_ea_enabled`,
+`owner_allows`), the routing (`routing.json`), the chat owner
+(`chat.json`), the autonomy tiers, the closure policy and the plugin
+lock. Any other read of the copy from code that can run in an owner
+process fails `tests/test_owner_facts_lint.py`. An accepted read is a
+line in `EXCEPTIONS` with its reason; a listed line that no longer
+matches fails too. To read one of these facts, call its reader; pass it
+the profile you already parsed when you have one.
 
 **What it CAN do (by design):**
 - Create a draft: drafts sit in Outlook Drafts harmlessly until the
@@ -2747,7 +2815,21 @@ machine never counts as the owner's login.*
    (HttpOnly, SameSite=Strict, Secure on https). A token file shorter than
    16 characters is refused with a log line. Pairing attempts run one at a
    time under one lock, with a pause after a wrong token, and the pairing
-   route reads at most 1 KiB.
+   route reads at most 1 KiB. A browser paired with a one-time code gets
+   a cookie of its own in place of the token, with the same attributes:
+   a random id and secret, the secret kept as a hash in the owner-private
+   store and checked on every request. The owner removes one browser
+   alone (Settings, then Paired browsers), hears of each pairing in the
+   chat and on the status light, and finds each code made and each
+   pairing in `webchat-pairing.log` beside the store. A request through
+   the relay reaches none of the routes that make a code or list or
+   remove a browser. A browser paired with a code has less than the
+   owner's own sign-in: it makes no code, removes no browser but itself,
+   changes no relay device and saves no setting, so removing it leaves
+   nothing it set up. A wrong code waits the pause and closes nothing;
+   the owner hears of repeated ones at most once a day. A caller who is
+   not signed in is never told why pairing is off. Replacing the token
+   still signs every browser out (docs/webchat.md, Pairing).
 
 **The loopback rule.** The server binds loopback, and loopback is not
 trust: every local user reaches the port, and a page can rebind a name
@@ -2775,7 +2857,8 @@ the same host and port for one, could call the API with the owner's
 cookie, and `tailscale serve` adds the owner's login to every request on
 that host and port. So the chat has an HTTPS port of its own
 (`tailscale serve --bg --https=8444 --set-path /chat
-http://127.0.0.1:8470/chat`, docs/SETUP.md), and `deck_serve.py` refuses
+unix:<private dir>/webchat-serve.sock` on Linux, and the same line with
+`http://127.0.0.1:8470/chat` on a Mac, docs/SETUP.md), and `deck_serve.py` refuses
 a deck route on the chat's port (the port in `public_url`, or a route on
 443 to the chat's loopback port). In code, before auth, every `/api/`
 request:

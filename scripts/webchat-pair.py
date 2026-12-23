@@ -14,6 +14,13 @@ neither make nor read one, and nothing logs it. It prints only to a
 terminal: a run whose output goes to a file or a pipe (a model's tool
 call among them) stops before it makes a code. Never send the link
 through chat or mail. The long-lived pairing token file stays as it is.
+
+One code is live at a time: a new one ends the one before, and a few may
+be made in ten minutes. The pairing log beside the chat's store gets one
+line for each code made here (never the code), and the chat tells you
+when a browser pairs, with the step to remove it (Settings, then Paired
+browsers). No code is made when the chat's store or token is somewhere
+another user could reach: the command says which.
 """
 from __future__ import annotations
 
@@ -29,6 +36,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
 import chat  # noqa: E402
 from botcore.chat import relay_qr  # noqa: E402
+from botcore.chat.web_frontend import PairLimit  # noqa: E402
 from chat import ChatError  # noqa: E402
 
 
@@ -47,7 +55,10 @@ def main(argv: list[str] | None = None, out=None) -> int:
         print(f"webchat-pair: {e}", file=sys.stderr)
         return 2
     try:
-        _code, link, expires = fe.new_pair_code()
+        _code, link, expires = fe.new_pair_code("the command")
+    except (ChatError, PairLimit) as e:
+        print(f"webchat-pair: {e}", file=sys.stderr)
+        return 2
     finally:
         fe.stop()
     if not args.link:

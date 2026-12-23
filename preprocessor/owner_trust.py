@@ -881,6 +881,12 @@ CONFIRM_HELP = {
     "web.pair_token_file": ("the file that holds the web chat's pairing token",
                             "whoever reads it can pair a browser as you, so it must stay in "
                             "your private directory"),
+    "web.store_path": ("the file the web chat keeps its messages in",
+                       "the chat's private socket lies beside it, and root points "
+                       "`tailscale serve` there, so it must be in a folder only you can open"),
+    "web.unix_socket": ("the private socket `tailscale serve` reaches the web chat on",
+                        "root points your tailnet address at this path, so a wrong one "
+                        "hands your browser's requests to whatever program opens it"),
     "ea_managed_calendar_id": ("the EA-Managed calendar: the one calendar {assistant} may write "
                                "without asking you",
                                "your own cron copies your schedule there every 30 minutes, so a "
@@ -1041,13 +1047,16 @@ CHAT_TRUSTED = (("frontend", ("frontend",), "--chat-frontend"),
 
 # The web chat keys (docs/webchat.md, Config): (key in the confirm step,
 # key in the `web` block, flag). They decide which address the bot answers
-# to, who signs in and where the pairing token lives, so each one set in
-# ea-bot's copy or passed with its flag is confirmed like the frontend; the
-# store and the token file must lie outside the resident's tree.
+# to, who signs in, where the pairing token lives and which socket root
+# gives to `tailscale serve`, so each one set in ea-bot's copy or passed
+# with its flag is confirmed like the frontend; the store, the socket and
+# the token file must lie outside the resident's tree.
 CHAT_WEB = (("web.public_url", "public_url", "--chat-public-url"),
             ("web.port", "port", "--chat-port"),
             ("web.tailscale_login", "tailscale_login", "--chat-tailscale-login"),
-            ("web.pair_token_file", "pair_token_file", "--chat-pair-token-file"))
+            ("web.pair_token_file", "pair_token_file", "--chat-pair-token-file"),
+            ("web.store_path", "store_path", "--chat-store-path"),
+            ("web.unix_socket", "unix_socket", "--chat-unix-socket"))
 WEB_DEFAULT_PORT = 8470
 
 
@@ -1068,11 +1077,78 @@ def _web_must(web: dict, given: dict) -> list[tuple[str, str, str]]:
     return must
 
 
+def socket_dir_problem(directory, tree=None, *, private: bool = True) -> str | None:
+    """Why root may not point `tailscale serve` at a socket in `directory`,
+    or None. The test the web chat applies before it opens its socket
+    (web_frontend._start_unix), and the way to the folder: it lies outside
+    every tree the resident controls and outside the resident's home; when
+    it exists it is a real directory of this euid's, with no permission for
+    group or others (`private`; otherwise only no write for them); and each
+    folder above it belongs to root or this euid and takes no write from
+    others or from a group with another member, so no other account can
+    put a folder of its own at this path. A sticky folder above (/tmp)
+    counts only when the entry in it exists and is root's or this euid's."""
+    d = str(directory)
+    if not os.path.isabs(d):
+        return f"{d!r} is not an absolute path"
+    roots = list(resident_roots(*((tree,) if tree else ())))
+    try:
+        roots.append(Path(os.path.realpath(resident_home())))
+    except (OSError, ValueError):
+        pass
+    root = inside_roots(d, [r for r in roots if str(r) not in ("/", "")])
+    if root is not None:
+        return f"{d} is inside {root}, which the resident controls"
+    euid = os.geteuid()
+    try:
+        st = os.lstat(d)
+    except FileNotFoundError:
+        st = None
+    except OSError as e:
+        return f"{d}: {e.strerror or e}"
+    if st is not None:
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return f"{d} is not a real directory"
+        if st.st_uid != euid:
+            return f"{d} is owned by uid {st.st_uid}, not by you (uid {euid})"
+        if st.st_mode & (0o077 if private else 0o022):
+            return (f"{d} has mode {oct(st.st_mode & 0o777)}; it must be "
+                    f"{'0700' if private else 'writable by you alone'}")
+    try:
+        child = Path(os.path.realpath(d))
+    except (OSError, ValueError) as e:
+        return f"{d}: {e}"
+    for above in child.parents:
+        try:
+            a = os.stat(above)
+        except FileNotFoundError:
+            child = above
+            continue
+        except OSError as e:
+            return f"{above}, above {d}: {e.strerror or e}"
+        if a.st_uid not in (0, euid):
+            return f"{above}, above {d}, is owned by uid {a.st_uid}, not by you or root"
+        shared = a.st_mode & stat.S_IWOTH or (
+            a.st_mode & stat.S_IWGRP and _group_has_others(a.st_gid, euid))
+        if shared:
+            try:
+                held = bool(a.st_mode & stat.S_ISVTX) and os.lstat(child).st_uid in (0, euid)
+            except OSError:
+                held = False
+            if not held:
+                return (f"{above}, above {d}, is writable by group or others "
+                        f"(mode {oct(a.st_mode & 0o7777)})")
+        child = above
+    return None
+
+
 def web_block_refusal(web: dict, tree=None) -> str | None:
     """Why the owner side may not take this `web` block, or None: a port
-    that is not one, or a store or pairing token file that is relative or
-    lies in the resident's tree (`resident_roots`), where the bot refuses
-    to serve the web chat."""
+    that is not one; a store or pairing token file that is relative or lies
+    in the resident's tree (`resident_roots`), where the bot refuses to
+    serve the web chat; or a socket, or a store the socket lies beside, in
+    a folder that fails `socket_dir_problem`, where root would point
+    `tailscale serve` at a path another account can open."""
     port = web.get("port")
     if port not in (None, "") and not (str(port).isdigit() and 0 < int(port) < 65536):
         return f"web.port {port!r} is not a port number"
@@ -1088,6 +1164,24 @@ def web_block_refusal(web: dict, tree=None) -> str | None:
             return (f"web.{wkey} {val} is inside {root}, which the resident controls; the "
                     f"bot does not serve the web chat from there. Leave it empty (the "
                     f"owner-private directory) or name a path outside that tree")
+    sock = web.get("unix_socket")
+    named = str(sock or "").strip()
+    if sock is not None and named:
+        if not _SOCKET_PATH.fullmatch(named):
+            return f"web.unix_socket {named!r} is not a plain absolute path"
+        why = socket_dir_problem(os.path.dirname(named), tree)
+        if why:
+            return (f"web.unix_socket {named}: {why}. Root gives this path to `tailscale "
+                    f"serve`, so leave it out (the owner-private directory) or name a "
+                    f"socket in a folder only you can open")
+    store = str(web.get("store_path") or "").strip()
+    if store:
+        why = socket_dir_problem(os.path.dirname(store), tree)
+        if why:
+            return (f"web.store_path {store}: {why}. The chat's private socket lies beside "
+                    f"the store, and root gives that path to `tailscale serve`, so leave "
+                    f"it out (the owner-private directory) or name a file in a folder "
+                    f"only you can open")
     return None
 
 
@@ -1137,15 +1231,22 @@ def _no_chat(profile: str) -> bool:
     return not ea_config.PROFILE_FEATURES.get(profile, {}).get("chat", True)
 
 
-def _chat_plan(tree: Path, given: dict) -> tuple[dict, list[tuple[str, str, str]], str | None]:
+def _chat_plan(tree: Path, given: dict,
+               shown: dict | None = None) -> tuple[dict, list[tuple[str, str, str]], str | None]:
     """For a new chat.json: the block it starts from (ea-bot's copy, any
     section for another platform dropped), the values to confirm (key,
-    value, flag), and why the seed refuses it (None when it takes it)."""
+    value, flag), and why the seed refuses it (None when it takes it).
+    `shown` is the block the root step's one screen showed: the seed then
+    starts from it and does not read ea-bot's copy again, so a value changed
+    after the screen is not taken."""
     conf = tree / "config" / "ea-config.json"
-    try:
-        doc = _read_tree_json(conf)
-    except (OSError, ValueError) as e:
-        return {}, [], f"cannot read the chat block from {conf}: {e}"
+    if shown is not None:
+        doc = {"chat": shown}
+    else:
+        try:
+            doc = _read_tree_json(conf)
+        except (OSError, ValueError) as e:
+            return {}, [], f"cannot read the chat block from {conf}: {e}"
     block = doc.get("chat") if isinstance(doc, dict) else None
     if not isinstance(block, dict):
         block = {}
@@ -1175,7 +1276,8 @@ def _chat_plan(tree: Path, given: dict) -> tuple[dict, list[tuple[str, str, str]
     return block, must, None
 
 
-def _seed_chat(priv: Path, tree: Path, given: dict | None = None) -> int:
+def _seed_chat(priv: Path, tree: Path, given: dict | None = None,
+               shown: dict | None = None) -> int:
     target = priv / CHAT_FILE
     slack_owner = read_env_values(tree / ".env", ("EA_SLACK_OWNER_ID",)).get(
         "EA_SLACK_OWNER_ID", "")
@@ -1198,7 +1300,7 @@ def _seed_chat(priv: Path, tree: Path, given: dict | None = None) -> int:
         if _no_chat(profile) and not any(v is not None for v in given.values()):
             print(f"  chat: the {profile} mode has no chat; {target} not written")
             return 0
-        block, must, why = _chat_plan(tree, given)
+        block, must, why = _chat_plan(tree, given, shown)
         if why:
             print(f"  chat: {why}", file=sys.stderr)
             return 1
@@ -1237,6 +1339,10 @@ def _seed_chat(priv: Path, tree: Path, given: dict | None = None) -> int:
         print(f"    web.tailscale_login = {w.get('tailscale_login', '')}")
         print(f"    web.pair_token_file = "
               f"{w.get('pair_token_file') or '(the default, beside the store)'}")
+        print(f"    web.store_path = "
+              f"{w.get('store_path') or '(the default, in your private directory)'}")
+        if w.get("unix_socket") is not None:
+            print(f"    web.unix_socket = {w.get('unix_socket') or '(off)'}")
         why = web_block_refusal(w, tree)
         if why:
             print(f"  WARNING: {why}")
@@ -1294,7 +1400,8 @@ def _seed_profile(priv: Path, tree: Path, given_name: str | None = None, *,
 # for ea-bot: the operator types each of them back. The others take one yes.
 # The seed run on its own still has every value it trusts typed back.
 TYPE_BACK = frozenset({"owner_user_id", "web.public_url", "web.port", "web.tailscale_login",
-                       "web.pair_token_file", "ea_managed_calendar_id"})
+                       "web.pair_token_file", "web.store_path", "web.unix_socket",
+                       "ea_managed_calendar_id"})
 # The seed's flag for each value a confirmed file may carry.
 CONFIRMED_FLAGS = {**{key: f"chat_{key}" for key, _, _ in CHAT_TRUSTED},
                    **{key: f"chat_web_{wkey}" for key, wkey, _ in CHAT_WEB},
@@ -1303,9 +1410,21 @@ CONFIRMED_FLAGS = {**{key: f"chat_{key}" for key, _, _ in CHAT_TRUSTED},
 _SERVE_PATH = re.compile(r"/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*")
 
 
-def serve_values(block: dict) -> dict | None:
+# The Unix socket the web chat opens for tailscale serve on Linux, beside
+# its store (web_frontend.UNIX_SOCKET_FILE).
+WEB_UNIX_SOCKET = "webchat-serve.sock"
+_SOCKET_PATH = re.compile(r"/[A-Za-z0-9._/+@-]+")
+
+
+def serve_values(block: dict, priv: Path | None = None, tree=None) -> dict | None:
     """The `tailscale serve` values of a chat block that runs the web chat:
-    the HTTPS port and the path of its public_url, and its loopback port.
+    the HTTPS port and the path of its public_url, its loopback port, and
+    `unix`, the socket the chat opens for tailscale serve on Linux (the
+    block's `web.unix_socket`, else beside the store, which is in the
+    owner-private directory `priv` unless the block moves it); "" when the
+    block turns the socket off, its path is not a plain one, or its folder
+    fails `socket_dir_problem`, and then `unix_why` says why: root never
+    gets a socket path another account can open.
     None without a web chat, or with a public_url or port that is not one."""
     if not isinstance(block, dict) or not runs_web(block):
         return None
@@ -1320,43 +1439,81 @@ def serve_values(block: dict) -> dict | None:
     if parts.scheme != "https" or not parts.hostname or not _SERVE_PATH.fullmatch(path) \
             or not port.isdigit() or not 0 < int(port) < 65536:
         return None
-    return {"https_port": https, "path": path, "port": int(port)}
+    sock = web.get("unix_socket")
+    own = False
+    if sock is None:
+        store = str(web.get("store_path") or "").strip()
+        own = not store
+        sock = str((Path(store).parent if store else Path(priv or private_dir())) / WEB_UNIX_SOCKET)
+    sock = str(sock or "").strip()
+    out = {"https_port": https, "path": path, "port": int(port), "unix": ""}
+    if not sock:
+        return out
+    if not _SOCKET_PATH.fullmatch(sock):
+        return {**out, "unix_why": f"the socket path {sock!r} is not a plain absolute path"}
+    # The owner-private directory itself is made 0700 by the hardening
+    # before the services start; a folder the block names must be so now.
+    why = socket_dir_problem(os.path.dirname(sock), tree, private=not own)
+    if why:
+        return {**out, "unix_why": f"the chat's socket {sock}: {why}"}
+    return {**out, "unix": sock}
 
 
-def serve_args(serve: dict) -> str:
-    """The arguments of `tailscale serve` for serve_values()."""
-    return (f"--bg --https={serve['https_port']} --set-path {serve['path']} "
-            f"http://127.0.0.1:{serve['port']}{serve['path']}")
+def serve_args(serve: dict, unix: bool | None = None) -> str:
+    """The arguments of `tailscale serve` for serve_values(). With `unix`
+    (by default on Linux, where the chat opens the socket) the target is
+    the chat's Unix socket, where the kernel names the process that
+    connected; otherwise, and when the block has no socket, loopback TCP."""
+    if unix is None:
+        unix = sys.platform.startswith("linux")
+    target = (f"unix:{serve['unix']}" if unix and serve.get("unix")
+              else f"http://127.0.0.1:{serve['port']}{serve['path']}")
+    return f"--bg --https={serve['https_port']} --set-path {serve['path']} {target}"
 
 
 def seed_plan(priv: Path, tree: Path) -> dict:
     """What the bare seed would have the operator confirm, and the web
     chat's serve values: {"profile", "web" (the chat runs the web chat),
     "groups": [[title, [[key, value]]]], "must": [[key, value, flag]],
-    "serve": {...} or None, "refusals": [why]}.
+    "serve": {...} or None, "refusals": [why], "notes": [text],
+    "seeded" (the owner's own chat.json gave the serve values), "chat" (the
+    block of ea-bot's copy the screen shows, which the seed then starts
+    from)}.
     A file already in the private dir is kept by the seed and adds nothing to
     confirm; chat.json then gives the serve values."""
     groups: list = []
     must: list = []
     refusals: list = []
+    notes: list = []
     serve = None
     web = False
+    seeded = False
+    shown = None
     profile = _profile(tree)
     chat = priv / CHAT_FILE
     if chat.exists():
         try:
             block = json.loads(read_owner_file(chat))
             web = isinstance(block, dict) and runs_web(block)
-            serve = serve_values(block)
+            serve = serve_values(block, priv, tree)
+            seeded = True
+            if serve and serve.get("unix_why"):
+                # The owner's own file: the chat opens no socket there, so
+                # the route is the loopback one, and the screen says why.
+                notes.append(f"{serve['unix_why']}; the chat opens no private socket there")
         except (OSError, ValueError, OwnerTrustError) as e:
             refusals.append(f"chat: {chat}: {e}")
     elif not _no_chat(profile):
         block, chat_must, why = _chat_plan(tree, {})
+        if not why:
+            serve = serve_values(block, priv, tree)
+            if serve and serve.get("unix_why"):
+                why, serve = f"NOT written: {serve['unix_why']}", None
         if why:
             refusals.append(f"chat: {why}")
         else:
             web = runs_web(block)
-            serve = serve_values(block)
+            shown = block
             rows = _flat(block) or [("frontend", "slack")]
             if serve:
                 rows.append(("tailscale serve", serve_args(serve)))
@@ -1386,7 +1543,8 @@ def seed_plan(priv: Path, tree: Path) -> dict:
             must.append(("name", name.strip(), "--profile-name"))
     return {"profile": profile, "web": web,
             "groups": [[t, [list(r) for r in rows]] for t, rows in groups],
-            "must": [list(m) for m in must], "serve": serve, "refusals": refusals}
+            "must": [list(m) for m in must], "serve": serve, "refusals": refusals,
+            "notes": notes, "seeded": seeded, "chat": shown}
 
 
 def confirm_screen(plan: dict, machine: list[tuple[str, str]], ask: bool = False) -> dict | None:
@@ -1467,6 +1625,14 @@ def _confirmed_values(path: str, priv: Path) -> dict:
     if not isinstance(given, dict):
         raise ValueError(f"{path} has no confirmed values")
     return {k: str(v) for k, v in given.items() if k in CONFIRMED_FLAGS and v is not None}
+
+
+def _confirmed_chat(path: str, priv: Path) -> dict | None:
+    """The chat block the confirm run's screen showed, from the same file
+    (read as _confirmed_values reads it); None when it showed none."""
+    doc = json.loads(read_owner_file(priv / Path(path).name))
+    block = doc.get("chat") if isinstance(doc, dict) else None
+    return block if isinstance(block, dict) else None
 
 
 def main(argv=None) -> int:
@@ -1558,12 +1724,15 @@ def main(argv=None) -> int:
         if out.parent.resolve() != priv.resolve():
             print(f"  --out must name a file in {priv}", file=sys.stderr)
             return 1
-        write_owner_file(out, json.dumps({"given": given, "serve": plan["serve"]}, indent=1)
+        write_owner_file(out, json.dumps({"given": given, "serve": plan["serve"],
+                                          "chat": plan.get("chat")}, indent=1)
                          + "\n", mode=0o600)
         return 0
+    shown_chat = None
     if a.confirmed:
         try:
             confirmed = _confirmed_values(a.confirmed, priv)
+            shown_chat = _confirmed_chat(a.confirmed, priv)
         except (OSError, ValueError, OwnerTrustError) as e:
             print(f"  --confirmed {a.confirmed}: {e}", file=sys.stderr)
             return 1
@@ -1578,7 +1747,7 @@ def main(argv=None) -> int:
         if a.chat or every:
             given = {key: getattr(a, f"chat_{key}") for key, _, _ in CHAT_TRUSTED}
             given.update({key: getattr(a, f"chat_web_{wkey}") for key, wkey, _ in CHAT_WEB})
-            rc |= _seed_chat(priv, tree, given)
+            rc |= _seed_chat(priv, tree, given, shown_chat)
         if a.calendar or every:
             # The root step runs the bare seed before step 4d may be done;
             # a missing id is then a note, not a failure.

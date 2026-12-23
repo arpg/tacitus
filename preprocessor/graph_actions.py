@@ -2790,6 +2790,13 @@ def cmd_schedule_send(args):
     one-time token expires in 30 minutes while the send may fire days later.
     The signature is what the owner cron verifies: the queue file itself is
     writable by ea-bot and proves nothing.
+
+    The rows the send closes are bound here too: the rows the owner's
+    record of the draft names at this click (draft_events.owner_ledger_ids),
+    no wider than the rows the card held when it went up (--card-rows, from
+    the bot's registry), signed with the same key and stored in the entry.
+    A row the draft comes to name later is not in the list, and the send
+    proposes it.
     """
     token = getattr(args, "confirm_token", None)
     if not token:
@@ -2842,6 +2849,14 @@ def cmd_schedule_send(args):
                           "error": f"cannot sign the scheduled send: {e}"}))
         return
 
+    rows = _schedule_rows(args.draft_id, getattr(args, "card_rows", None))
+    try:
+        rows_sig = _sched.rows_signature(approval, rows)
+    except _sched.ApprovalKeyError as e:
+        print(json.dumps({"status": "blocked",
+                          "error": f"cannot sign the scheduled send: {e}"}))
+        return
+
     import subprocess
     cmd = [
         sys.executable,
@@ -2852,13 +2867,48 @@ def cmd_schedule_send(args):
         "--description", args.description,
         f"--fingerprint={fingerprint}",
         f"--confirm-token={approval}",
+        f"--rows-sig={rows_sig}",
     ]
+    for lid in rows:
+        cmd.append(f"--closes={lid}")
     if args.ledger_id:
         cmd.extend(["--ledger-id", args.ledger_id])
     result = subprocess.run(cmd, capture_output=True, text=True)
+    if _queued(result.stdout):
+        # This click's list is the one the send closes: a list signed at
+        # an earlier click on the same draft no longer counts.
+        _sched.note_press(args.draft_id, rows_sig)
     print(result.stdout)
     if result.stderr:
         print(result.stderr, file=sys.stderr)
+
+
+def _queued(stdout: str) -> bool:
+    """Whether `scheduled_sends.py add` said the send is in the queue."""
+    text = stdout or ""
+    try:
+        got = json.loads(text[text.find("{"):]) if "{" in text else {}
+    except ValueError:
+        return False
+    return isinstance(got, dict) and got.get("status") == "scheduled"
+
+
+def _schedule_rows(draft_id: str, card_rows) -> list[str]:
+    """The rows a scheduled send closes, taken at the owner's click: the
+    rows the owner's record of the draft names now, and with `card_rows`
+    (a JSON list: the rows the Schedule card held when it went up) only
+    those of them the card held. A list that cannot be read counts as an
+    empty card. The bot always gives the card's list (an empty one for a
+    card with none on record); only a caller with no card passes None."""
+    named = _draft_events.owner_ledger_ids(draft_id)
+    if card_rows is None:
+        return named
+    try:
+        held = json.loads(card_rows)
+        held = _draft_events.parse_ledger_ids(held) if isinstance(held, list) else []
+    except ValueError:
+        held = []
+    return [lid for lid in named if lid in held]
 
 
 def _resolve_body(args):
@@ -3342,6 +3392,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--description", required=True)
     p.add_argument("--ledger-id", default=None)
     p.add_argument("--confirm-token", default=None, help="Confirmation token (required)")
+    p.add_argument("--card-rows", default=None,
+                   help="JSON list of the rows the Schedule card held when it went up")
     p.set_defaults(func=cmd_schedule_send)
 
     # attach-file

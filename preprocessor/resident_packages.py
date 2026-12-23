@@ -71,6 +71,7 @@ class Venv(NamedTuple):
     python: str                     # the cache tag its lib folder names (cpython-312)
     versions: dict                  # {normalized name: version}
     owners: dict                    # {top-level name: [distribution names]}
+    base: str = ""                  # the folder of the interpreter its pyvenv.cfg names ("" when none)
 
     def version(self, name: str) -> str:
         """importlib.metadata.version's answer for this environment."""
@@ -150,6 +151,36 @@ def _names(fd: int, limit: int = MAX_NAMES) -> list[str] | None:
     return out
 
 
+MAX_CFG = 8192
+
+
+def _cfg_home(top: int) -> str:
+    """The `home` line of the venv's `pyvenv.cfg`: the folder of the
+    interpreter the environment was made from. "" when the file is not a
+    regular file, is too long or has no such line. Read as data, no link
+    followed."""
+    try:
+        fd = os.open("pyvenv.cfg", _FILE, dir_fd=top)
+    except OSError:
+        return ""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_CFG:
+            return ""
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            text = fh.read(MAX_CFG + 1).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "home":
+            home = value.strip()
+            return home if home.startswith("/") and len(home) <= 1024 and "\n" not in home else ""
+    return ""
+
+
 def read_venv(venv) -> Venv | None:
     """The assistant's environment at `venv`, read as data (the module's
     docstring); None when there is none to read: no folder, no
@@ -207,7 +238,7 @@ def read_venv(venv) -> Venv | None:
             if t and t not in claimed and not n.endswith((".dist-info", ".data", ".egg-info", ".pth")) \
                     and t != "__pycache__":
                 owners.setdefault(t, []).append("an-unrecorded-package")
-        return Venv(prefix, f"cpython-{m.group(1)}{m.group(2)}", versions, owners)
+        return Venv(prefix, f"cpython-{m.group(1)}{m.group(2)}", versions, owners, _cfg_home(top))
     finally:
         for fd in reversed(fds):
             try:
