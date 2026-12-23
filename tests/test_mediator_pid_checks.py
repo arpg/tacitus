@@ -9,6 +9,13 @@ the unit for a dead one and breaks its lock. A lock there is an `flock`.
 The test reads every module the mediator can run (its tool tables and what
 they import from `preprocessor/`) and fails on a pid-based check that is not
 on the short list below, each with the reason it is safe.
+
+The scan is by shape and is not complete: it knows the shapes listed in
+`pid_checks` and cannot follow a pid through a variable (`os.kill(pid, sig)`
+with a name for the signal), a `/proc` path held in a default parameter, an
+importlib load, a program a tool starts by path, relative imports, or the
+files of `botcore/`. A new shape of the same class gets a line in
+`pid_checks` and one in the self-test.
 """
 from __future__ import annotations
 
@@ -22,7 +29,16 @@ PRE = REPO / "preprocessor"
 sys.path.insert(0, str(PRE))
 
 # (module, source of the check) -> why a process list of its own does not matter.
-SAFE: dict[tuple[str, str], str] = {}
+SAFE: dict[tuple[str, str], str] = {
+    ("codex_harness", "['pgrep', '-f', f'run-job {path}']"):
+        "run_queued, its only caller, runs from the bot and cron, never in the mediator's unit",
+    ("pdf_child", "['/bin/ps', '-o', 'rss=', '-p', str(int(pid))]"):
+        "reads the memory of a process group the program started itself, on macOS; it holds no lock",
+}
+
+LIVENESS_PROGRAMS = {"pgrep", "pidof", "ps"}
+PID_EXISTS_NAMES = {"pid_exists", "getpgid", "pidfd_open"}
+PATH_BUILDERS = {"join", "Path", "PurePath", "PosixPath", "PurePosixPath"}
 
 PID_PATH = re.compile(r"/proc/(\{\}|\d|%)")
 
@@ -36,15 +52,48 @@ def _template(node: ast.AST) -> str | None:
     return None
 
 
+def _callee(call: ast.Call) -> str | None:
+    """The name a call goes by: `kill` for `kill(...)` and `os.kill(...)`."""
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    return None
+
+
+def _is_liveness_argv(elts: list[ast.expr]) -> bool:
+    """An argv list that asks the process table: `pgrep ...`, `pidof ...`,
+    `ps ...` or `kill -0 ...`."""
+    head = elts[0]
+    if not (isinstance(head, ast.Constant) and isinstance(head.value, str)):
+        return False
+    prog = head.value.rsplit("/", 1)[-1]
+    if prog in LIVENESS_PROGRAMS:
+        return True
+    return prog == "kill" and any(isinstance(e, ast.Constant) and e.value == "-0" for e in elts[1:])
+
+
 def pid_checks(source: str) -> list[tuple[int, str]]:
     """(line, source text) of each liveness test by pid in `source`: a
     signal 0 sent to a pid, a `/proc/<pid>` path built from a variable."""
     tree = ast.parse(source)
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "kill" and len(node.args) == 2
-                and isinstance(node.args[1], ast.Constant) and node.args[1].value == 0):
+        if isinstance(node, ast.Call):
+            fname = _callee(node)
+            if (fname == "kill" and len(node.args) == 2
+                    and isinstance(node.args[1], ast.Constant) and node.args[1].value == 0):
+                found.append((node.lineno, ast.unparse(node)))
+                continue
+            if fname in PID_EXISTS_NAMES:
+                found.append((node.lineno, ast.unparse(node)))
+                continue
+            if (fname in PATH_BUILDERS and len(node.args) >= 2
+                    and _template(node.args[0]) == "/proc"
+                    and not all(isinstance(a, ast.Constant) for a in node.args[1:])):
+                found.append((node.lineno, ast.unparse(node)))
+                continue
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and _is_liveness_argv(node.elts):
             found.append((node.lineno, ast.unparse(node)))
             continue
         text = _template(node)
@@ -60,11 +109,31 @@ def pid_checks(source: str) -> list[tuple[int, str]]:
     return found
 
 
+def table_modules() -> set[str]:
+    """The modules named by the mediator's three tool tables."""
+    import mail_mediator as MM
+    return ({Path(p).stem for table in (MM.TOOLS, MM.RESIDENT_NET_TOOLS) for p in table.values()}
+            | set(MM.RESIDENT_BROWSER_TOOLS))
+
+
+def imported_modules(source: str) -> set[str]:
+    """The top-level module names `source` imports, with the names of a
+    `from preprocessor import a, b` line as modules."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module.split(".")[0])
+            if node.module == "preprocessor":
+                found.update(a.name for a in node.names)
+    return found
+
+
 def mediator_modules() -> set[str]:
     """The `preprocessor/` modules the mediator can run: itself, each tool
     of its tables and each module they import, followed to the end."""
-    import mail_mediator as MM
-    todo = {Path(p).stem for table in (MM.TOOLS, MM.RESIDENT_NET_TOOLS) for p in table.values()}
+    todo = set(table_modules())
     todo.add("mail_mediator")
     seen: set[str] = set()
     while todo:
@@ -73,11 +142,7 @@ def mediator_modules() -> set[str]:
         if name in seen or not path.exists():
             continue
         seen.add(name)
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Import):
-                todo.update(a.name.split(".")[0] for a in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                todo.add(node.module.split(".")[0])
+        todo.update(imported_modules(path.read_text()))
     return seen
 
 
@@ -88,15 +153,35 @@ def test_the_scanner_finds_each_form_of_a_pid_test():
     assert pid_checks("x = '/proc/%d/status' % pid\n")
     assert pid_checks("from pathlib import Path\nx = Path('/proc') / str(pid)\n")
     assert pid_checks("x = '/proc/' + str(pid)\n")
+    assert pid_checks("import subprocess\nsubprocess.run(['pgrep', '-f', name])\n")
+    assert pid_checks("import subprocess\nsubprocess.run(['/usr/bin/pidof', name])\n")
+    assert pid_checks("import subprocess\nsubprocess.run(['ps', '-p', str(pid)])\n")
+    assert pid_checks("import subprocess\nsubprocess.run(['kill', '-0', str(pid)])\n")
+    assert pid_checks("import os\nx = os.path.join('/proc', str(pid))\n")
+    assert pid_checks("from pathlib import Path\nx = Path('/proc', str(pid))\n")
+    assert pid_checks("from os import kill\nkill(pid, 0)\n")
+    assert pid_checks("import psutil\npsutil.pid_exists(pid)\n")
+    assert pid_checks("import os\nos.getpgid(pid)\n")
+    assert pid_checks("import os\nos.pidfd_open(pid)\n")
     # a signal that ends a process, and a read of the process's own entries, are not tests
     assert not pid_checks("import os, signal\nos.kill(pid, signal.SIGTERM)\n")
     assert not pid_checks("x = open('/proc/self/status')\ny = open('/proc/net/tcp')\n")
+    assert not pid_checks("import os\nx = os.path.join('/proc', 'net', 'tcp')\n")
+    assert not pid_checks("import subprocess\nsubprocess.run(['ls', '-l'])\n")
+    assert not pid_checks("import subprocess\nsubprocess.run(['kill', str(pid)])\n")
 
 
 def test_the_walk_reaches_the_modules_the_mediator_runs():
     mods = mediator_modules()
     assert {"mail_mediator", "graph_actions", "draft_lock", "mail_mediation"} <= mods
     assert len(mods) > 50, "the walk follows imports, not only the tables"
+    assert table_modules() <= mods, "every module a tool table names is in the walk"
+    assert {"web_browser", "poll_filler"} <= table_modules(), "the resident browser tools are read as a table"
+
+
+def test_the_walk_follows_a_package_import():
+    assert imported_modules("from preprocessor import alpha, beta\nimport gamma.sub\nfrom delta import x\n") == {
+        "preprocessor", "alpha", "beta", "gamma", "delta"}
 
 
 def test_no_program_the_mediator_runs_tests_a_lock_by_a_pid():

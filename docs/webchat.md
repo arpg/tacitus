@@ -2829,8 +2829,8 @@ The magnifier in the header opens a field that narrows the rows by their
 words (Escape puts the name back). A word counts at once when it is in a
 row's title, first message or newest reply; a word found in none of those
 is looked up through `GET /api/search`, which reads every message of every
-thread, cards included, for the place on show, so a word in the middle of a
-thread finds its row. Find or ask searches everything. A
+thread, cards included, for the place on show (up to 200 hits), so a word in
+the middle of a thread finds its row. Find or ask searches everything. A
 reply in an old thread moves no row: the row stays at its first
 message's time, and its line and count change. A row whole on screen (a
 thread with no replies) is read once seen; a thread with replies is read

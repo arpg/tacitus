@@ -317,10 +317,26 @@ def test_the_header_search_reads_only_the_place_it_filters(app):
     assert stub.search("quokka", channel=W.MAIN) == []
     assert [m["channel"] for m in stub.search("quokka", channel=W.SCHED)] == [W.SCHED]
     talk_open(page)
+    stub.owner_actions.clear()
     page.click("#talk-find")
     page.fill("#talk-q", "quokka")
     expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
     expect(page.locator("#messages .trow")).to_have_count(0)
+
+    def asked():
+        return [a for a in stub.owner_actions if a["verb"] == "search" and a["q"] == "quokka"]
+    wait_for(lambda: asked())
+    # Everything asks the index about every place: no `channel` on the request
+    assert [a["channel"] for a in asked()] == [None], asked()
+    # a channel on show asks for that channel alone
+    page.press("#talk-q", "Escape")
+    stub.owner_actions.clear()
+    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    page.click("#talk-find")
+    page.fill("#talk-q", "quokka")
+    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
+    wait_for(lambda: asked())
+    assert [a["channel"] for a in asked()] == [W.ROOM], asked()
     assert not errors, errors
 
 

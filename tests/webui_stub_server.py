@@ -1732,7 +1732,7 @@ class Stub:
         `channel`, only that place's messages, as the server's `channel`
         parameter does."""
         words = q.lower().split()
-        self.owner_actions.append({"verb": "search", "q": q})
+        self.owner_actions.append({"verb": "search", "q": q, "channel": channel})
         out = []
         for m in sorted(self.messages, key=lambda m: -m["posted_at"]):
             text = m["text"] or ""
