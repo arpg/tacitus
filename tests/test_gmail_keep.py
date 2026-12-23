@@ -63,11 +63,27 @@ def env(tmp_path, monkeypatch):
 
     def no_model(*a, **k):
         # An Outlook read of a message with no record asks the local model
-        # for one; here that call does nothing. A Gmail read never asks.
+        # for one and stores it; here that call does nothing. A Gmail read
+        # never stores a record.
         if not OUTLOOK_READ["on"]:
-            raise AssertionError("a Gmail read asked the local model for a record")
+            raise AssertionError("a Gmail read asked for a stored record")
     monkeypatch.setitem(OUTLOOK_READ, "on", False)
     monkeypatch.setattr(mp, "_inline_records", no_model)
+    # The local model itself is this stub, never the server: it is down
+    # unless a test gives MODEL["answer"], and MODEL["calls"] holds each
+    # request (the configured model's name and the text it was shown).
+    MODEL.update(answer=None, calls=[])
+
+    def chat_json(messages, *, purpose, schema, **kw):
+        MODEL["calls"].append({"purpose": purpose, "model": (kw.get("cfg") or {}).get("model"),
+                               "text": messages[-1]["content"]})
+        if MODEL["answer"] is None:
+            raise rl.RemoteLLMError("the local model is not answering")
+        return dict(MODEL["answer"]), {"latency_ms": 5}
+    monkeypatch.setattr(rl, "chat_json", chat_json)
+    monkeypatch.setattr(rl, "chat", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("a test reached for the model server")))
+    monkeypatch.setattr(mp, "_frozen_setup", lambda: None)
     monkeypatch.setattr(mp, "_ghost", no_model)
     monkeypatch.setattr(mp, "_ghost_record", no_model)
     # The gate reads a row's thread owner-side; here that read is this
@@ -116,6 +132,7 @@ def outlook(mid="g1", conv="t1", frm=KEPT, name="Lee Rowan", body=RAW) -> dict:
 
 
 OUTLOOK_READ = {"on": False}
+MODEL: dict = {"answer": None, "calls": []}   # the stub of the local model (the env fixture)
 THREADS: dict = {}     # thread id -> the messages the owner-side thread read returns
 ASKED: list = []       # (thread id, account) of each owner-side thread read
 DOWN: set = set()      # thread ids whose owner-side read fails
@@ -576,6 +593,223 @@ def test_a_gmail_backed_mailbox_is_read_in_graphs_shape_and_was_always_gated(env
     _rec, dec = mp.row_decision(msg, mp.load_index(), cfg, mp.keep_context(cfg))
     assert dec["level"] == "local" and dec["reason"]
     assert mp.gated_read("graph_actions", "get-message", []) and mp.gated_read("graph_actions", "list-mail", [])
+
+
+# ── a kept Gmail row's summary: the local model's record, for one read ─
+
+SUMMARY = "sam@partner.example.org"           # a rule of the owner's: summaries only
+ANSWER = {"sensitivity": "normal", "confidential_kind": "none", "needs_reply": True,
+          "response_mode": "email", "ask": "Confirm the visit date.", "deadline": "2026-11-10",
+          "deadline_text": "by next Tuesday", "scheduling": "none", "offered_times": [],
+          "people": [], "summary": "Sam asks to confirm the date of the site visit.",
+          "state": "needs_reply", "tone": "neutral", "domain": "work"}
+
+
+@pytest.fixture
+def summary_rule(env):
+    data = {"version": 1, "rules": [], "calibration": []}
+    prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="Facts only for Pat.", quote="x",
+                   source="chat", match=f"person:{FACTS}", level="facts", date_str="2026-11-01")
+    prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="Summaries only for Sam.", quote="x",
+                   source="chat", match=f"person:{SUMMARY}", level="summary", date_str="2026-11-01")
+    pr.change(lambda s: s.update(rules=data["rules"]))
+    pr.reset()
+    return env
+
+
+def _store() -> list:
+    return rl.read(mp.EXTRACTIONS)
+
+
+def test_a_gmail_row_kept_at_summary_carries_the_local_models_summary_and_no_text(summary_rule):
+    MODEL["answer"] = ANSWER
+    for tool, verb, argv, row in ((*GET, gmail(frm=SUMMARY, name="Sam Lund")),
+                                  (*UNIFIED_GET, unified(frm=SUMMARY, name="Sam Lund"))):
+        MODEL["calls"].clear()
+        out, refusal = served(tool, verb, argv, CHAT, row)
+        assert refusal == "" and out["kept_level"] == "Summary"
+        assert "remote_unread" not in out
+        assert out["body"].startswith("Sam asks to confirm the date of the site visit.")
+        assert "Ask: Confirm the visit date." in out["body"] and "Due: 2026-11-10" in out["body"]
+        assert out["remote_record"]["ask"] == "Confirm the visit date."
+        assert "quotes" not in out["remote_record"]
+        assert "RAW" not in json.dumps(out) and not set(out) & set(mp.GMAIL_TEXT_KEYS)
+        # One request, to the configured model, with the message's own text.
+        (call,) = MODEL["calls"]
+        assert (call["purpose"], call["model"]) == ("mail-extract", "m-1")
+        assert RAW in call["text"] and SUMMARY in call["text"]
+    # Nothing of it is in the store after the reads.
+    assert _store() == []
+    assert mp.load_index()["by_id"] == {}
+
+
+def test_the_record_is_made_for_one_read_and_asked_for_again_at_the_next(summary_rule):
+    MODEL["answer"] = ANSWER
+    served(*GET, CHAT, gmail(frm=SUMMARY))
+    served(*GET, CHAT, gmail(frm=SUMMARY))
+    assert len(MODEL["calls"]) == 2 and _store() == []
+
+
+def test_with_the_local_model_down_a_kept_gmail_row_has_no_summary_and_no_text(summary_rule):
+    out, refusal = served(*GET, CHAT, gmail(frm=SUMMARY))
+    assert len(MODEL["calls"]) == 1
+    assert refusal == "" and out["kept_level"] == "Summary" and out["remote_unread"] is True
+    assert out["body"] == "" and "RAW" not in json.dumps(out)
+
+
+def test_a_model_answer_outside_the_schema_reaches_the_lane_as_its_checked_fields_alone(summary_rule):
+    MODEL["answer"] = {**ANSWER, "ask": 7, "deadline": "soon", "extra": RAW, "sensitivity": "odd"}
+    out, _ = served(*GET, CHAT, gmail(frm=SUMMARY))
+    assert out["remote_record"]["ask"] == "" and out["remote_record"]["deadline"] == ""
+    assert "RAW" not in json.dumps(out)
+
+
+def test_ordinary_gmail_mail_and_a_fixed_line_ask_the_local_model_nothing(summary_rule):
+    MODEL["answer"] = ANSWER
+    raw = json.dumps(gmail(frm=PLAIN), indent=2)
+    assert mp.release_filter(*GET, CHAT, raw) == (raw, "")
+    # A lane on its own gets a message kept on the machine as its fixed line.
+    out, _ = served(*GET, CHAT, gmail())
+    assert "Open it in Gmail." in out["body"]
+    # A cron lane is refused it before any view is made.
+    assert served(*GET, CRON, gmail()) == (None, mp.KEPT_REFUSAL)
+    # A search row carries no text to read.
+    rows = [{"id": "g1", "thread_id": "t1", "subject": "The site visit", "from": f"Sam <{SUMMARY}>",
+             "to": ME, "date": DATE, "snippet": RAW, "label_ids": ["INBOX"]}]
+    out, _ = served("gmail_client", "search", ["search", "--email", OWN_ACCOUNT, "--query", "x"], CHAT, rows)
+    assert out[0]["kept_level"] == "Summary" and "RAW" not in json.dumps(out)
+    assert MODEL["calls"] == []
+
+
+def test_a_turn_that_reads_in_full_asks_the_local_model_nothing(summary_rule, monkeypatch):
+    MODEL["answer"] = ANSWER
+    monkeypatch.setattr(mp, "run_turn", lambda run_id: object() if run_id == CHAT else None)
+    monkeypatch.setattr(mp, "_read", lambda level, turn: "full" if turn is not None else level)
+    row = gmail(frm=SUMMARY)
+    out, refusal = served(*GET, CHAT, row)
+    assert refusal == "" and out == {**row, "_note": mp.FULL_NOTE}
+    assert MODEL["calls"] == []
+
+
+def test_the_owners_turn_with_chat_reads_off_gets_the_record_of_mail_kept_on_the_machine(env, monkeypatch):
+    """His own typed turn, `chat_reads` off: a message kept on the machine
+    reads as its record, as it does on Outlook."""
+    MODEL["answer"] = ANSWER
+    monkeypatch.setattr(mp, "run_turn", lambda run_id: object() if run_id == CHAT else None)
+    monkeypatch.setattr(mp, "_read", lambda level, turn: "summary" if turn is not None and level == "local"
+                        else level)
+    out, refusal = served(*GET, CHAT, gmail())
+    assert refusal == "" and out["kept_level"] == "Kept on your machine"
+    assert out["body"].startswith("Sam asks to confirm") and "RAW" not in json.dumps(out)
+    assert len(MODEL["calls"]) == 1 and _store() == []
+
+
+def test_a_row_kept_at_facts_gets_the_records_facts_and_none_of_its_words(env):
+    MODEL["answer"] = ANSWER
+    out, refusal = served(*GET, CHAT, gmail(frm=FACTS, name="Pat Doe"))
+    assert refusal == "" and out["kept_level"] == "Facts only"
+    assert set(out) <= mp.FACT_FIELDS | {"_note"}
+    assert out["remote_record"]["deadline"] == "2026-11-10"
+    assert "Confirm the visit date" not in json.dumps(out) and "Sam asks" not in json.dumps(out)
+    assert "RAW" not in json.dumps(out) and _store() == []
+
+
+def test_each_row_of_a_kept_thread_gets_its_own_record_and_a_draft_gets_none(summary_rule):
+    MODEL["answer"] = ANSWER
+    thread = {"thread_id": "t7", "messages": [gmail("g1", "t7", frm=SUMMARY, name="Sam Lund"),
+                                              gmail("g2", "t7", frm=ME, name="Owner", to=SUMMARY,
+                                                    body="I will confirm. " + RAW)]}
+    out, refusal = served("gmail_client", "get-thread", ["get-thread", "--email", OWN_ACCOUNT,
+                                                         "--thread-id", "t7"], CHAT, thread)
+    assert refusal == "" and [m["kept_level"] for m in out["messages"]] == ["Summary"] * 2
+    assert all(m["text"].startswith("Sam asks") for m in out["messages"])
+    assert out["messages"][1]["own"] is True and "RAW" not in json.dumps(out)
+    assert len(MODEL["calls"]) == 2
+    # his own message is read with the note that says so
+    assert sum(1 for c in MODEL["calls"] if "sent by the user himself" in c["text"]) == 1
+    MODEL["calls"].clear()
+    THREADS["t7"] = thread["messages"]
+    draft = {"from": ME, "to": SUMMARY, "cc": "", "bcc": "", "subject": "Re: The site visit",
+             "body": "Draft words. " + RAW, "conversation_id": "t7", "message_id": "g9",
+             "attachments": [], "reply_to": "", "redirects": [], "remote_resources": [], "text_parts": []}
+    out, refusal = served("gmail_client", "get-draft", ["get-draft", "--email", OWN_ACCOUNT,
+                                                         "--draft-id", "d1"], CHAT, draft)
+    assert refusal == "" and out["kept_level"] == "Summary" and out["remote_unread"] is True
+    assert MODEL["calls"] == [] and "RAW" not in json.dumps(out)
+    assert _store() == []
+
+
+def test_a_transient_record_reads_no_more_mail(summary_rule, monkeypatch):
+    """The row's own text is all the model is shown: no thread read, no
+    file read, whatever the row says it carries."""
+    MODEL["answer"] = ANSWER
+    monkeypatch.setattr(mp, "_default_graph", lambda: (_ for _ in ()).throw(
+        AssertionError("a transient record took a mail client")))
+    out, refusal = served(*GET, CHAT, gmail(frm=SUMMARY, attachments=[{"filename": "plan.pdf"}]))
+    assert refusal == "" and out["body"].startswith("Sam asks")
+    with pytest.raises(AttributeError):
+        mp._NoMailClient().get_attachments("g1")
+
+
+# ── the release log counts Gmail reads ───────────────────────────────
+
+def _log(tool, verb, argv, run, data, model="hosted-model-1"):
+    out, refusal = mp.release_filter(tool, verb, argv, run, json.dumps(data, indent=2))
+    assert refusal == ""
+    mp.note_release(tool, verb, list(argv), run, out, model=model)
+    return rl.read(mp.RELEASES)
+
+
+def test_the_release_log_holds_one_row_for_a_gmail_read_of_a_kept_message_with_its_level(summary_rule):
+    MODEL["answer"] = ANSWER
+    rows = _log(*GET, CHAT, gmail(frm=SUMMARY))
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row["provider"], row["verb"], row["messages"], row["threads"]) == ("gmail", "get-message", 1, 1)
+    assert row["levels"] == {"summary": 1} and row["read"] == {"summary": 1}
+    assert row["flagged_threads"] == ["t1"] and row["sealed"] is False and row["owner_turn"] is False
+    assert "RAW" not in json.dumps(row) and SUMMARY not in json.dumps(row)
+    # Ordinary mail and a message kept on the machine are counted too.
+    rows = _log(*GET, CHAT, gmail("g2", "t2", frm=PLAIN))
+    assert rows[-1]["levels"] == {"full": 1} and rows[-1]["flagged_threads"] == []
+    rows = _log(*GET, CHAT, gmail("g3", "t3"))
+    assert rows[-1]["levels"] == {"local": 1} and rows[-1]["read"] == {"fixed line": 1}
+    assert rows[-1]["classes"] == {"kept": 1} and len(rows) == 3
+
+
+def test_a_gmail_thread_and_a_search_are_one_row_each(summary_rule):
+    thread = {"thread_id": "t7", "messages": [gmail("g1", "t7", frm=SUMMARY), gmail("g2", "t7", frm=PLAIN)]}
+    rows = _log("gmail_client", "get-thread", ["get-thread", "--email", OWN_ACCOUNT, "--thread-id", "t7"],
+                CHAT, thread)
+    assert (rows[-1]["verb"], rows[-1]["messages"], rows[-1]["threads"]) == ("get-conversation", 2, 1)
+    assert rows[-1]["levels"] == {"summary": 1}
+    found = [{"id": "g1", "thread_id": "t1", "subject": "A", "from": f"Sam <{SUMMARY}>", "to": ME,
+              "date": DATE, "snippet": RAW, "label_ids": []},
+             {"id": "g2", "thread_id": "t2", "subject": "B", "from": f"Kim <{PLAIN}>", "to": ME,
+              "date": DATE, "snippet": "Noon?", "label_ids": []}]
+    rows = _log("mail_actions", "search", ["search", "--provider", "gmail", "--query", "x"], CHAT, found)
+    assert (rows[-1]["verb"], rows[-1]["messages"], rows[-1]["threads"]) == ("search-mail", 2, 2)
+    assert rows[-1]["levels"] == {"full": 1, "summary": 1} and len(rows) == 2
+
+
+def test_with_the_gate_only_watching_a_gmail_read_is_counted_from_its_rows(summary_rule):
+    _write_cfg(summary_rule, mail="shadow")
+    rows = _log(*GET, CHAT, gmail(frm=SUMMARY))
+    assert (rows[-1]["provider"], rows[-1]["levels"], rows[-1]["read"]) == ("gmail", {"summary": 1}, {"full": 1})
+    assert ASKED == [] and MODEL["calls"] == []
+    _write_cfg(summary_rule, mail="off")
+    assert len(_log(*GET, CHAT, gmail(frm=SUMMARY))) == 1
+
+
+def test_an_outlook_release_row_names_its_provider(env):
+    OUTLOOK_READ["on"] = True
+    try:
+        mid = "A" * 60
+        rows = _log("graph_actions", "get-message", ["--message-id", mid], CHAT,
+                    dict(outlook(mid=mid, conv="c" * 50, frm=PLAIN)))
+    finally:
+        OUTLOOK_READ["on"] = False
+    assert rows[-1]["provider"] == "outlook" and rows[-1]["messages"] == 1
 
 
 if __name__ == "__main__":

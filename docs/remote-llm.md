@@ -882,9 +882,18 @@ thread when a lane acts on it or the user asks in a room or thread.
   twin (`mail_privacy.gmail_read`). The local model keeps no record of
   Gmail mail, so each row's level is decided in code from the row itself:
   its sender, its recipients and the text it carries. A kept row comes
-  back as the keep view an Outlook row gets, with no summary in it
-  (`remote_unread`). A cron lane loses a row kept on the machine and is
-  refused such a message or a thread that holds one.
+  back as the keep view an Outlook row gets. For a message or a thread
+  read, the local model reads each kept row's own text for that one read
+  (`mail_privacy._transient_records`, through `process`, the function
+  that reads Outlook mail) and the view is made from its record: the
+  summary, the ask and the dates at `summary`, the record's facts at
+  `facts`. The record is stored nowhere, so each read of a kept Gmail
+  message is one call to the local model. No thread and no file is read
+  for it. A row the model does not answer for in time, a draft and a
+  search row come back with no summary (`remote_unread`). A cron lane
+  loses a row kept on the machine and is refused such a message or a
+  thread that holds one. The release log counts a Gmail read as it does
+  an Outlook one, with `provider` on each row.
 
   No row is more open than its thread. With no record to give a thread's
   level, the mediator reads the thread itself, owner-side, before it
@@ -972,8 +981,8 @@ the sealed inputs for a true A/B.
 ## Not built
 
 The calendar shim live, pseudonymization, Teams DMs through the gate,
-the local model's records for Gmail mail (so `sealed` seals no ordinary
-Gmail mail, and a kept Gmail message's view holds no summary),
+the local model's stored records for Gmail mail (so `sealed` seals no
+ordinary Gmail mail, and a Gmail thread has no thread brief),
 the keep rules on the hosted Gmail connector (a chat turn and a cron
 agent are granted its `search_threads` and `get_thread`, which do not
 pass the mail mediator, so a hosted lane reads a kept Gmail message in

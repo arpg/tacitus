@@ -1605,10 +1605,14 @@ def as_graph_read(tool: str, verb: str, argv: list) -> tuple[str, str]:
 # gets. A row at full comes back as the Gmail verb printed it.
 #
 # The local model keeps no record of Gmail mail, so every decision is made
-# in code from the row itself (its headers and the text it carries), and a
-# kept row's view holds no summary (`remote_unread`). For the same reason
-# `sealed` seals no ordinary Gmail mail: Gmail takes the keep views alone,
-# in every gate mode.
+# in code from the row itself (its headers and the text it carries). A
+# kept row's view needs a record (its summary, its ask, its dates), so the
+# local model reads that row for this one read (_transient_records, through
+# process, the function that reads Outlook mail): the record is used for the
+# view and stored nowhere, and a row the model could not read in time
+# comes back as `remote_unread`. With no stored record `sealed` seals no
+# ordinary Gmail mail: Gmail takes the keep views alone, in every gate
+# mode.
 #
 # A thread's level has no record to come from either, so the gate reads
 # the thread itself, owner-side, before it serves one row of it
@@ -1970,15 +1974,93 @@ def _walk_ids(obj, conv: str = "", out=None) -> list[tuple[str, str]]:
     return out
 
 
+# What the last Gmail read of this process decided (_release): the run,
+# the verb, the count of its rows and each thread's keep level. The
+# mediator answers one read and then calls note_release in the same
+# process, which takes it from here, so the log holds the levels the read
+# was served at and no thread is read a second time.
+_GMAIL_RELEASE: dict = {}
+
+
+def _gmail_thread_keys(verb: str, data, index: dict, cfg: dict, ctx: dict) -> dict:
+    """{thread id: the strictest keep level among this read's rows of it};
+    a row with no thread id counts under its own id."""
+    conv = str(data.get("conversation_id") or "") if isinstance(data, dict) else ""
+    out: dict = {}
+    for m in _row_ids(verb, data):
+        key = conv or str(m.get("conversation_id") or "") or str(m.get("id") or "")
+        if key:
+            out[key] = privacy_rules.stricter(
+                out.get(key, "full"), row_decision(m, index, cfg, ctx, conv=conv)[1]["level"])
+    return out
+
+
+def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str) -> None:
+    """note_release for a Gmail read whose graph_actions twin is `verb`:
+    one row in the release log with `provider` "gmail", the threads by keep
+    level and what the lane read of each. The levels are the ones the read
+    itself decided (_GMAIL_RELEASE); with the gate not enforcing, the ones
+    the rows give in code, with no thread read."""
+    held = dict(_GMAIL_RELEASE)
+    _GMAIL_RELEASE.clear()
+    if verb not in SEAL_VERBS or not remote_llm.reading("mail"):
+        return
+    if held.get("run_id") == run_id and held.get("verb") == verb:
+        by_thread, messages = dict(held.get("levels") or {}), int(held.get("messages") or 0)
+    else:
+        try:
+            data = gmail_rows(verb, json.loads(stdout or ""))
+        except ValueError:
+            return
+        cfg = remote_llm.config()
+        by_thread = _gmail_thread_keys(verb, data, load_index(), cfg, keep_context(cfg))
+        messages = len(_row_ids(verb, data))
+    enforced = remote_llm.enforcing("mail")
+    mode = "enforce" if enforced else remote_llm.mode("mail")
+    cron = _cron_lane(run_id)
+    turn = None if cron else run_turn(run_id)
+    classes: dict[str, int] = {}
+    levels: dict[str, int] = {}
+    read: dict[str, int] = {}
+    items = []
+    for c in sorted(by_thread):
+        lvl = by_thread[c]
+        cls = "kept" if lvl == "local" else "unknown"
+        classes[cls] = classes.get(cls, 0) + 1
+        levels[lvl] = levels.get(lvl, 0) + 1
+        got = served(lvl, mode=mode, cron=cron, turn=turn) if enforced else "full"
+        read[got] = read.get(got, 0) + 1
+        items.append((c, lvl, got))
+    rid = str(run_id or "")[:64]
+    import model_routing
+    name = str(model or "").strip()[:40]
+    owner = turn is not None
+    remote_llm.append(RELEASES, {
+        "ts": _iso(_now()), "verb": verb, "provider": "gmail", "run_id": rid,
+        "shadow": rid.startswith("shadow-"), "sealed": False,
+        "messages": messages, "threads": len(by_thread),
+        "classes": classes, "levels": levels,
+        "flagged_threads": [c for c, lvl, _got in items if lvl != "full"][:20],
+        "model": name or "unknown", "hosted": model_routing.is_hosted(name),
+        "owner_turn": owner, "read": read,
+    })
+    note_read(verb, rid, items, owner_turn=owner, chat_reads=turn.reads if owner else "off",
+              mode=mode, model=name)
+
+
 def note_release(tool: str, verb: str, argv: list, run_id: str, stdout: str,
                  model: str = "") -> None:
     """Record which threads a mediated mail read handed to a lane, their
     shadow class and keep level, and the model of the turn that read
     them (`model`, the name the turn's request carries, kept as data:
-    counted by name, classed by model_routing.is_hosted). Called by the
-    mediator after it has answered; never raises and never changes what
-    the caller received."""
+    counted by name, classed by model_routing.is_hosted). A row names its
+    `provider`. Called by the mediator after it has answered; never raises
+    and never changes what the caller received."""
     try:
+        gmail = gmail_read(tool, verb, argv)
+        if gmail:
+            _note_gmail_release(gmail, run_id, stdout, model)
+            return
         tool, verb = as_graph_read(tool, verb, argv)
         if tool != "graph_actions" or verb not in RELEASE_VERBS:
             return
@@ -2031,7 +2113,7 @@ def note_release(tool: str, verb: str, argv: list, run_id: str, stdout: str,
         name = str(model or "").strip()[:40]
         owner = turn is not None   # run_turn gives a proof or None
         remote_llm.append(RELEASES, {
-            "ts": _iso(_now()), "verb": verb, "run_id": rid,
+            "ts": _iso(_now()), "verb": verb, "provider": "outlook", "run_id": rid,
             "shadow": rid.startswith("shadow-"),
             "sealed": mode == "sealed",
             "messages": len(pairs), "threads": len(convs),
@@ -2458,6 +2540,8 @@ def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str
         raw = (original.get("messages") or [] if verb == "get-conversation" and isinstance(original, dict)
                else original if isinstance(original, list) else [original])
         gmail = {"account": _flag_value(argv, "--email") or _flag_value(argv, "--account") or "",
+                 # a draft is the owner's own unsent text: no record is made of it
+                 "draft": bool(_flag_value(argv, "--draft-id")),
                  "quoted": {str(m.get("id") or m.get("message_id") or ""): _gmail_quoted(m)
                             for m in raw if isinstance(m, dict)}}
     except Exception as e:
@@ -2494,10 +2578,11 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
     """release_filter's rule for one read in graph_actions' shape. With
     `records` False (a provider the local model keeps no record of) the
     keep views are all it applies, in every gate mode: nothing is sealed
-    that is not kept, nothing is extracted, and no ghost record is made.
+    that is not kept, no record is stored, and no ghost record is made.
     `gmail` ({"account", "quoted"}) is a Gmail read: each row's thread is
     read owner-side for its level (_gmail_checked_levels), except for a
-    turn that reads in full."""
+    turn that reads in full, and a kept row's view is made from a record
+    the local model writes for this read alone (_transient_records)."""
     m = remote_llm.mode("mail")
     if m not in ("enforce", "ghost", "sealed"):
         return stdout, ""
@@ -2527,6 +2612,12 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
             if gmail is not None and not reads_full(turn):
                 levels = _gmail_checked_levels(verb, data, levels, gmail, index, cfg, ctx)
             ctx = {**ctx, "thread_levels": levels}
+            if gmail is not None:
+                # What this read decided, for the release log (note_release),
+                # before a cron lane's rows are pruned.
+                _GMAIL_RELEASE.clear()
+                _GMAIL_RELEASE.update(run_id=run_id, verb=verb, messages=len(_row_ids(verb, data)),
+                                      levels=_gmail_thread_keys(verb, data, index, cfg, ctx))
         if reads_full(turn):
             if verb not in SEAL_VERBS or not (m == "sealed" or kept_rows(verb, data, index=index, cfg=cfg,
                                                                            ctx=ctx)):
@@ -2561,7 +2652,8 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
         kept = kept_rows(verb, data, index=index, cfg=cfg, ctx=ctx)
         if kept:
             out = json.dumps(seal_output(verb, json.loads(out), index=index, cfg=cfg, ctx=ctx, only=kept,
-                                         fixed_local=fixed, inline=records),
+                                         fixed_local=fixed, inline=records,
+                                         transient=gmail is not None and not gmail.get("draft")),
                              indent=2, default=str)
         if m == "ghost":
             _ghost(verb, argv, run_id, out)
@@ -2704,16 +2796,83 @@ def _graph_message(m: dict) -> dict:
             "body": {"contentType": "text", "content": str(text)}}
 
 
+class _NoMailClient:
+    """The mail client process() gets for a message it already holds in
+    full and may read nothing more of: any call on it fails."""
+
+    def __getattr__(self, name):
+        raise AttributeError(f"a transient record reads no more mail ({name})")
+
+
+def _transient_records(verb: str, decided: list, *, cfg: dict, chat=None,
+                       budget_s: float = SEAL_BUDGET_S, fixed_local: bool = False,
+                       user: set[str] | None = None) -> dict:
+    """{row id: record} for the rows of one read that need a record and
+    have none: a message or a thread's rows kept below full that carry
+    their text (`decided` is seal_output's (row, record, decision) list).
+    Each is read by the local model through process(), as an Outlook
+    message is, from the text the row carries: no mail is fetched, and
+    the record is returned and stored nowhere. A draft is left out, as
+    for Outlook, and so is a row that will show its fixed line. Within
+    budget_s and INLINE_MSG_CAP rows; a row the model did not finish, or
+    could not read, has no entry, so its view says `remote_unread`."""
+    import threading
+    if verb not in ("get-message", "get-conversation"):
+        return {}
+    todo = [m for m, rec, dec in decided
+            if rec is None and m.get("id") and dec.get("level", "full") != "full"
+            and not (fixed_local and dec.get("level") == "local")
+            and not m.get("is_draft") and not m.get("draft_id") and _row_text(m).strip()]
+    todo = todo[:INLINE_MSG_CAP]
+    if not todo:
+        return {}
+    user = user if user is not None else _user_addresses()
+    out: dict = {}
+    lock = threading.Lock()
+    left = [len(todo)]
+    done = threading.Event()
+    gate = threading.Semaphore(max(1, min(remote_llm.max_parallel(cfg), len(todo))))
+
+    def work(m: dict) -> None:
+        try:
+            with gate:
+                # No thread id and no attachment flag: process() then makes
+                # no read of its own for the thread or the files.
+                msg = {**_graph_message(m), "conversationId": "", "hasAttachments": False}
+                rec = process(msg, graph=_NoMailClient(), cfg=cfg, chat=chat, full=msg,
+                              own=_addr(msg.get("from")) in user)
+            if rec.get("status") == "ok":
+                with lock:
+                    out[m["id"]] = rec
+        except Exception as e:
+            print(f"mail_privacy: transient read failed: {type(e).__name__}", file=sys.stderr)
+        finally:
+            with lock:
+                left[0] -= 1
+                if left[0] == 0:
+                    done.set()
+
+    for m in todo:
+        threading.Thread(target=work, args=(m,), daemon=True).start()
+    done.wait(timeout=budget_s)
+    with lock:
+        return dict(out)
+
+
 def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None = None,
                 graph=None, chat=None, budget_s: float = SEAL_BUDGET_S, ctx: dict | None = None,
-                only: set[str] | None = None, fixed_local: bool = False, inline: bool = True):
+                only: set[str] | None = None, fixed_local: bool = False, inline: bool = True,
+                transient: bool = False):
     """The read verb's JSON with every message text replaced by the remote
     model's record at the message's keep level (_sealed_fields; a facts
     row keeps FACT_FIELDS alone). Messages the model has not read are
     extracted here first, within the budget (not with `inline` False).
     `only` seals those row ids and leaves the rest as they are (a kept
     message in an enforce read). `fixed_local`: a message kept on the
-    machine is its fixed line alone (fixed_view), for a lane on its own."""
+    machine is its fixed line alone (fixed_view), for a lane on its own.
+    `transient`: a row with no stored record is read by the local model
+    for this view alone (_transient_records); each row's keep level stays
+    the one decided without that record."""
     index = index if index is not None else load_index()
     cfg = cfg if cfg is not None else remote_llm.config()
     ctx = ctx if ctx is not None else keep_context(cfg)
@@ -2743,6 +2902,10 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
         index = load_index()
 
     decided = [(m, *row_decision(m, index, cfg, ctx, conv=conv)) for m in rows]
+    if transient:
+        made = _transient_records(verb, decided, cfg=cfg, chat=chat, budget_s=budget_s,
+                                  fixed_local=fixed_local)
+        decided = [(m, rec if rec is not None else made.get(m.get("id")), dec) for m, rec, dec in decided]
     fixed = 0
     for m, rec, dec in decided:
         if fixed_local and dec.get("level") == "local":
