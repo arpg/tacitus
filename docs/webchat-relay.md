@@ -1030,6 +1030,24 @@ nothing.
   the stream with a ticket. At start, and on each reconnect, a browser that holds a pairing asks
   `GET <base>/api/me` (four seconds at most). A 200 keeps the direct transport. Anything else takes
   the relay. Without a pairing nothing changes.
+- On the bot's own origin the relay is never the last word. While the bot's own copy of the app
+  runs on the relay, it asks `GET <base>/api/me` again (ten seconds at most): when the chat has
+  started, after 2, 5 and 15 seconds, then every minute, and at once when the page comes back to
+  the screen or the network changes. A hidden page asks nothing. The first 200 moves the app to
+  the direct transport. The app takes that `/api/me` as what the bot allows now, shows the owner's
+  rows again, and opens the event stream on the direct transport from the last event it saw. An
+  event that arrives twice is dropped by its number, so the move loses none and repeats none. The
+  move changes only the way this browser asks. The API signs each direct call in as before. The
+  bot allows a relayed call exactly what it allowed before. A copy on the relay's origin, and the
+  hosted app, never ask: no bot answers there.
+- On the relay on the bot's own origin, the app says which path it uses. A note says "On the
+  away-from-home connection. Some buttons need your own network." with "Try my own network". The
+  note goes after eight seconds or on a tap. It comes back when the bot refuses a relayed call
+  with a 403. Settings has the same button under its connection line. A try that fails says "Your
+  own network does not answer from here."
+- A 401 from `GET <base>/api/me` means the bot is there and this browser is not signed in to it.
+  The chat still runs on the relay. The note says so and offers "Sign in", and Settings offers
+  "Sign in on my own network". The sign-in form then has "Not now", which returns to the chat.
 - WebCrypto has every primitive the app needs: `deriveBits` with `X25519` and with `HKDF`, and
   `AES-GCM` with a 128-bit tag. The byte layouts above, and `relay_crypto.py`, are the reference.
   The app reproduces `tests/fixtures/relay_vectors.json` byte for byte in headless Chromium (and in

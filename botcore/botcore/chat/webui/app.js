@@ -238,22 +238,28 @@ async function call(method, path, body) {
 // One request on the transport in use. A direct call that fails on the
 // network (the phone left the owner's network while the app was open)
 // picks the transport again; when that is the relay now, the call goes
-// again through it and the event stream moves over.
+// again through it and the event stream moves over. An answer is read as that
+// of the transport that carried it (`t`), also when the app moved meanwhile.
 async function request(method, path, body) {
-  let res;
+  let res, t = T;
   try {
-    res = await T.api(method, path, body);
+    res = await t.api(method, path, body);
   } catch (e) {
-    if (T.relay || !(e instanceof TypeError) || body instanceof FormData) throw e;
+    if (t.relay || !(e instanceof TypeError) || body instanceof FormData) throw e;
     await pickTransport();
     if (!T.relay) throw e;
-    if (S.es) connect();
-    res = await T.api(method, path, body);
+    t = T;
+    followPath().catch(() => {}).then(() => { if (S.es && T === t) connect(); });
+    res = await t.api(method, path, body);
   }
   let data = null;
   try { data = await res.json(); } catch { /* an empty or non-JSON body */ }
-  if (res.status === 401 && !T.relay) { showPair(); throw new Error('This browser is not signed in.'); }
-  if (T.relay) relayNote(res.status === 403 && data && data.pending ? pendingNote(T.rec) : '');
+  if (res.status === 401 && !t.relay) { showPair(); throw new Error('This browser is not signed in.'); }
+  if (t.relay && t === T) {
+    if (res.status === 403 && data && data.pending) relayNote(pendingNote(t.rec));
+    else if (res.status === 403 && !relayCopy()) pathNote(); // a refused button: the note says why, with the way back
+    else relayNote('');
+  }
   if (!res.ok) throw Object.assign(new Error((data && (data.error || data.said)) || `HTTP ${res.status}`), { status: res.status, proof: data && data.proof, passEnded: Boolean(data && data.pass_ended) });
   return data;
 }
@@ -2818,9 +2824,11 @@ async function reconnect(handle) {
       setTimeout(() => reconnect(handle), 30000);
       return;
     }
+    // The other path than before: what the bot allows on it (this `me`) is in place before the stream draws.
+    const moved = await followPath(me);
     connect();
     // A restart for a deploy drops the stream: the bot may sign another release now.
-    if (!relayCopy()) lookAgain(me).catch(() => {});
+    if (!moved && !relayCopy()) lookAgain(me).catch(() => {});
   } catch {
     if ($('pair').hidden) setTimeout(() => reconnect(handle), Math.min(30000, 1000 * 2 ** S.retry++));
   }
@@ -4357,9 +4365,24 @@ class RelayError extends Error {
   }
 }
 
+// The note at the top of the screen. A plain note goes when the next relayed call works, or on a tap. A note with an
+// action (holdNote: the path in use, with the way to the other one) is held: it stays through working calls, and goes
+// on a tap, when its time is up (`ms`) or when another note takes its place.
 function relayNote(text) {
+  if (!text && relayNote.held) return;
+  clearTimeout(relayNote.timer);
+  relayNote.held = false;
   $('relay-note').textContent = text || '';
   $('relay-note').hidden = !text;
+}
+function holdNote(text, label, run, ms = 0) {
+  if (!text && !relayNote.held) return;
+  relayNote.held = false;
+  relayNote(text);
+  if (!text) return;
+  $('relay-note').append(' ', h('button', { type: 'button', class: 'btn small', onclick: run }, label));
+  relayNote.held = true;
+  if (ms) relayNote.timer = setTimeout(() => holdNote(''), ms);
 }
 
 function relayTransport(rec) {
@@ -4471,24 +4494,29 @@ function relayTransport(rec) {
   return self;
 }
 
-// The relay carries the chat when this origin's API does not answer (off
-// the tailnet, or on the relay's own copy of the app) and this browser
-// holds a pairing. Without a pairing nothing changes: the API, and the
-// token form on a 401.
+// The relay carries the chat when this origin's API does not answer (off the tailnet, or on the relay's own copy of the
+// app) and this browser holds a pairing. Without a pairing nothing changes: the API, and the token form on a 401. The
+// order: no pairing, the API; the API answers GET /me with 200, the API; anything else, the relay. PATH.status keeps what
+// the API said (0: no answer), so a 401 (the bot is there, and this browser is not signed in to it) is told apart from a
+// bot out of reach. On the bot's own origin the relay is never the last word: tryDirect asks the API again and moves back.
+const PATH = { status: 0, ui: null, tries: 0, timer: null, trying: null, asked: false, told: false };
 async function pickTransport() {
   const rec = await loadPairing();
-  if (!rec) { T = DIRECT; return; }
+  if (!rec) { T = DIRECT; watchDirect(); return; }
   const res = await directGet('/me');
-  if (res && res.status === 200) { T = DIRECT; return; }
+  PATH.status = res ? res.status : 0;
+  if (PATH.status === 200) { T = DIRECT; watchDirect(); return; }
   if (!RELAY || b64e(RELAY.rec.pub) !== b64e(rec.pub)) RELAY = relayTransport(rec);
+  if (T !== RELAY) PATH.tries = 0;
   T = RELAY;
+  watchDirect();
 }
 
-// A GET on this origin's API, given up after four seconds (a host off the
-// tailnet may not answer at all); null without an answer.
-async function directGet(path) {
+// A GET on this origin's API, given up after `ms` (four seconds: a host off
+// the tailnet may not answer at all); null without an answer.
+async function directGet(path, ms = 4000) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 4000);
+  const timer = setTimeout(() => ctl.abort(), ms);
   try {
     return await fetch(apiUrl(path), { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
   } catch {
@@ -4496,6 +4524,111 @@ async function directGet(path) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// The bot's own copy of the app on the relay (the phone was away, its VPN was still waking, or one answer was slow) asks
+// the bot's own API again: at once and a few times in the first seconds (tryDirect.steps), then on a slow timer, and
+// whenever the page comes back to the screen or the network changes. A hidden page asks nothing. The first 200 moves the
+// app back, the event stream with it: the new stream opens from the last event seen (S.lastSeq), and onEvent drops an
+// event it has seen, so none is lost and none comes twice. The move changes only which way this browser asks: the API
+// signs each direct call in as it always does, and what the bot allows a relayed call stays as it is.
+function watchDirect() {
+  clearTimeout(PATH.timer);
+  PATH.timer = null;
+  if (!T.relay || relayCopy() || S.halted) return;
+  const steps = tryDirect.steps;
+  PATH.timer = setTimeout(() => {
+    PATH.timer = null;
+    if (document.hidden) return; // back on the screen asks again (pathEvents)
+    tryDirect().finally(() => { if (!PATH.timer) watchDirect(); });
+  }, steps[Math.min(PATH.tries++, steps.length - 1)]);
+}
+
+// One try of the bot's own API from the relay; `asked`: the owner tapped for it, so the answer is said either way.
+function tryDirect(asked = false) {
+  PATH.asked ||= asked;
+  PATH.trying ||= (async () => {
+    const off = () => !T.relay || relayCopy() || S.halted || !S.ready || !$('pair').hidden;
+    if (off()) return;
+    const res = await directGet('/me', tryDirect.ms);
+    const me = res && res.status === 200 ? await res.json().catch(() => null) : null;
+    if (off()) return; // the app moved or stopped meanwhile
+    PATH.status = !res || (res.status === 200 && !me) ? 0 : res.status;
+    if (!me) {
+      if (PATH.asked || (PATH.status === 401 && !PATH.told)) pathNote(true);
+      return;
+    }
+    T = DIRECT;
+    watchDirect();
+    await followPath(me).catch(() => {});
+    if (S.es && !T.relay) connect();
+  })().finally(() => { PATH.trying = null; PATH.asked = false; });
+  return PATH.trying;
+}
+tryDirect.steps = [0, 2000, 5000, 15000, 60000]; // ms before each try; the last one repeats
+tryDirect.ms = 10000; // how long one try waits for the answer
+
+// The page is back on the screen, or the network changed: ask at once, and start the quick tries again. A stream that
+// slept while the page was hidden opens through reconnect, which picks the transport itself.
+function pathEvents() {
+  const again = () => {
+    if (document.hidden || !T.relay || relayCopy() || (S.es && S.es.asleep)) return;
+    PATH.tries = 1;
+    tryDirect().finally(watchDirect);
+  };
+  document.addEventListener('visibilitychange', again);
+  window.addEventListener('online', again);
+  if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', again);
+}
+
+// The app runs on another path than the one its screen was set up for (PATH.ui): what the bot says of this path (`me`:
+// the owner routes, the card buttons) takes the place of what it said of the other, and the rows and the note follow.
+// True when it changed something.
+async function followPath(me) {
+  const relay = Boolean(T.relay);
+  if (!S.ready || S.halted || PATH.ui === relay) return false;
+  PATH.ui = relay;
+  try {
+    const now = me || await call('GET', '/me');
+    if (relay && !relayCopy()) await lookAgain(now).catch(() => {}); // a release signed meanwhile comes through the relay
+    S.me = now;
+  } catch (e) { PATH.ui = null; throw e; }
+  if (Boolean(T.relay) !== relay) return followPath(); // moved again meanwhile
+  if (S.light) S.light = { ...S.light, details: !relay }; // as the bot answers /status on each path
+  ownerRows();
+  pathNote();
+  drawLight();
+  if ($('settings').open) connLine();
+  if (!relay) {
+    toast('Back on your own network.');
+    checkBundle().then((v) => v && homeScreenLink(true)).catch(() => {}); // as at a start on this path
+  }
+  return true;
+}
+
+// The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
+// the owner's network just failed.
+function pathNote(failed = false) {
+  if (!T.relay || relayCopy()) return holdNote('');
+  if (PATH.status === 401) {
+    PATH.told = true;
+    return holdNote(`Your own network answers, but this ${phoneHere() ? 'phone' : 'browser'} is not signed in there, so it uses `
+      + 'the away-from-home connection. Some buttons need your own network.', 'Sign in', signInDirect);
+  }
+  return holdNote(failed ? 'Your own network does not answer from here. Still on the away-from-home connection.'
+    : 'On the away-from-home connection. Some buttons need your own network.', 'Try my own network', () => tryDirect(true), pathNote.ms);
+}
+pathNote.ms = 8000;
+
+// The sign-in form over a chat the relay carries: "Not now" goes back to it.
+function signInDirect() {
+  showPair();
+  $('pair-later').hidden = false;
+}
+function signInLater() {
+  $('pair').hidden = true;
+  $('pair-later').hidden = true;
+  if (S.ready) connect(); else boot();
 }
 
 // A pairing link (`<app>#tr2=<payload>`, or `#tr1=` from before, made by
@@ -5015,7 +5148,12 @@ function connWords() {
   return dot.contains('off') ? `Not connected since ${since}. Trying again ${how}.`
     : dot.contains('wait') ? `${S.downAt ? 'Reconnecting' : 'Connecting'} ${how}...` : `Connected ${how}.`;
 }
-function connLine() { $('settings-conn').textContent = connWords(); }
+function connLine() {
+  $('settings-conn').textContent = connWords();
+  const own = Boolean(T.relay && !relayCopy()); // the relay on the bot's own origin: the way to the other path
+  $('settings-direct').hidden = !own;
+  $('settings-direct').textContent = own && PATH.status === 401 ? 'Sign in on my own network' : 'Try my own network';
+}
 
 function settingsMenu() {
   $('open-settings').addEventListener('click', () => openSettings());
@@ -5876,6 +6014,7 @@ function showPair() {
   if (!$('pair').hidden) return;
   if (S.es) { S.es.close(); S.es = null; }
   $('pair').hidden = false;
+  $('pair-later').hidden = true;
   if (S.pairOnceError) { $('pair-error').textContent = S.pairOnceError; S.pairOnceError = ''; }
   $('pair-token').focus();
 }
@@ -5989,6 +6128,28 @@ async function unreachableNote(e) {
 // the browser reports such a call only as a failed load.
 document.addEventListener('securitypolicyviolation', (e) => { S.cspBlocked = e.blockedURI || e.violatedDirective; });
 
+// What the menu offers on the path in use: set at start, and again when the app moves to the other path (followPath).
+function ownerRows() {
+  // Adding a device happens where the API answers (the tailnet or this machine), and a computer from
+  // the owner's own phone through the relay too, when the bot lets it (owner_routes, handoff).
+  const routes = ownerRoutes(), shown = settingsShown();
+  $('pair-phone').hidden = !(routes === 'handoff' ? Boolean(S.me.handoff) : routes === 'all' && Boolean(S.me.relay));
+  $('pair-once-open').hidden = T.relay || routes !== 'all' || !S.me.pair_codes; // the owner's own copy only
+  $('paired-open').hidden = $('pair-once-open').hidden && !S.me.code_paired; // a browser paired with a code sees the list, to remove itself
+  $('go-notify').hidden = !S.me.push;
+  $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
+  $('go-routing').hidden = T.relay || !shown.routing;
+  $('go-home').hidden = T.relay || !shown.home; // saved only from the owner's own copy
+  $('go-transcripts').hidden = T.relay || !((S.me && S.me.settings) || []).includes('transcripts'); // the owner's own copy
+  $('go-week').hidden = !((S.me && S.me.settings) || []).includes('week'); // only reads: any copy may show it
+  $('go-closed').hidden = !((S.me && S.me.settings) || []).includes('closed'); // any copy reads it; only the owner's own changes it
+  $('passkey-row').hidden = true;
+  if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
+  $('open-settings').hidden = false;
+  $('debug-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('debug'); // saved only from the owner's own copy
+  for (const k of ['details', 'quick']) $(`${k}-row`).hidden = T.relay || !((S.me && S.me.settings) || []).includes(k); // the owner's own copy
+}
+
 async function boot() {
   if (S.halted) return;
   try {
@@ -6040,24 +6201,11 @@ async function boot() {
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden);
   if (dg && homeOn()) loadThreads(dg.id); // To read
   if (S.push === undefined) { S.push = null; initPush().catch(() => {}); }
-  // Adding a device happens where the API answers (the tailnet or this machine), and a computer from
-  // the owner's own phone through the relay too, when the bot lets it (owner_routes, handoff).
-  const routes = ownerRoutes(), shown = settingsShown();
-  $('pair-phone').hidden = !(routes === 'handoff' ? Boolean(S.me.handoff) : routes === 'all' && Boolean(S.me.relay));
-  $('pair-once-open').hidden = T.relay || routes !== 'all' || !S.me.pair_codes; // the owner's own copy only
-  $('paired-open').hidden = $('pair-once-open').hidden && !S.me.code_paired; // a browser paired with a code sees the list, to remove itself
-  $('go-notify').hidden = !S.me.push;
-  $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
-  $('go-routing').hidden = T.relay || !shown.routing;
-  $('go-home').hidden = T.relay || !shown.home; // saved only from the owner's own copy
-  $('go-transcripts').hidden = T.relay || !((S.me && S.me.settings) || []).includes('transcripts'); // the owner's own copy
-  $('go-week').hidden = !((S.me && S.me.settings) || []).includes('week'); // only reads: any copy may show it
-  $('go-closed').hidden = !((S.me && S.me.settings) || []).includes('closed'); // any copy reads it; only the owner's own changes it
-  $('passkey-row').hidden = true;
-  if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
-  $('open-settings').hidden = false;
-  $('debug-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('debug'); // saved only from the owner's own copy
-  for (const k of ['details', 'quick']) $(`${k}-row`).hidden = T.relay || !((S.me && S.me.settings) || []).includes(k); // the owner's own copy
+  ownerRows();
+  PATH.ui = Boolean(T.relay);
+  pathNote();
+  PATH.tries = 0; // on the relay: the first try of the owner's network goes now that the chat runs
+  watchDirect();
   welcomeOnce();
   if (!T.relay) checkBundle().then((v) => v && homeScreenLink(true)).catch(() => {}); // the bot's own copy: checked meanwhile
   else if (!relayCopy()) { // the bot's own copy off the tailnet: a new release comes through the relay
@@ -6176,7 +6324,10 @@ async function init() {
   teaching();
   roomMenus();
   ownerActions();
-  $('relay-note').addEventListener('click', () => relayNote(''));
+  $('relay-note').addEventListener('click', () => { relayNote.held = false; relayNote(''); });
+  $('settings-direct').addEventListener('click', () => { $('settings').close(); if (PATH.status === 401) signInDirect(); else tryDirect(true); });
+  $('pair-later').addEventListener('click', signInLater);
+  pathEvents();
   $('app-update-go').addEventListener('click', () => location.reload());
   document.addEventListener('visibilitychange', closeWhenHidden);
   // A phone back on the screen looks for a release made while it was away.

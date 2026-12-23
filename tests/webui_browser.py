@@ -581,6 +581,11 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached", timeout=15000)  # the app drew its first screen
     expect(page.locator("#live.on")).to_be_attached(timeout=10000)
+    # The app says which path it is on, with the way back; a tap puts the note away.
+    expect(page.locator("#relay-note")).to_contain_text("On the away-from-home connection. Some buttons need your own network.")
+    expect(page.locator("#relay-note button")).to_have_text("Try my own network")
+    page.locator("#relay-note").click(position={"x": 6, "y": 6})
+    expect(page.locator("#relay-note")).to_be_hidden()
     return tail, page, errors, asked
 
 
