@@ -711,7 +711,8 @@ def build_report(run=run_tool, samples: bool = False, only: str | None = None,
                   "below, for your own screen. DO NOT PASTE THIS REPORT.")
     else:
         second = ("Counts, yes/no answers, timings and macOS's error texts; one row per message and "
-                  "per event of today; addresses as x@<domain type>; no name, subject, title or "
+                  "per event of today, with its times to the minute; addresses as x@<domain type>; "
+                  "no name, subject, title or "
                   "message text" + (". Samples on: titles and subjects cut to 3 characters."
                                     if samples else "."))
     lines = [f"Tacitus Mac accounts probe v{PROBE_VERSION}, {when} (reads only)", second]
@@ -747,6 +748,17 @@ def build_report(run=run_tool, samples: bool = False, only: str | None = None,
         lines += dictionary_lines(run)
     lines += prompt_summary_lines(session, req, mail_read, mail_before, only)
     return "\n".join(lines) + "\n"
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write the report for its owner only (mode 600), and never through a
+    symbolic link at the name: a report can hold personal content."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def ask_to_open_mail() -> bool:
@@ -794,7 +806,11 @@ def main(argv=None) -> int:
     sys.stdout.write(report)
     if a.out:
         path = Path(a.out).expanduser()
-        path.write_text(report)
+        try:
+            write_private(path, report)
+        except OSError as e:
+            print(f"\n--out: the report was not written to {path}: {e.strerror or e}", file=sys.stderr)
+            return 1
         print(f"\n(written to {path})", file=sys.stderr)
     return 0
 

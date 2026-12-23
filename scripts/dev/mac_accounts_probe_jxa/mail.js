@@ -394,9 +394,18 @@ function readStep(opts) {
     return out;
   }
   out['automation_before'] = automationState();
-  if (opts.ask === false && out['automation_before'].code === -1744) {
-    out['skipped'] = 'the Automation permission for Mail was never answered, and this run ' +
-                     'raises no prompt: run it in Terminal on the Mac, or with --allow-prompts';
+  // With no prompt allowed, an Apple event goes to Mail only when macOS
+  // says outright that it is allowed (0). Never answered (-1744), any other
+  // code and a check that could not run all stop here: each could prompt.
+  if (opts.ask === false && out['automation_before'].code !== 0) {
+    const before = out['automation_before'];
+    const why = before.code === -1744 ? 'the Automation permission for Mail was never answered'
+      : typeof before.code === 'number' && before.code === before.code
+        ? 'the Automation permission for Mail is not "allowed" (' + before.state + ', ' + before.code + ')'
+        : 'the Automation permission for Mail could not be checked' +
+          (before.error ? ' (' + String(before.error.text || before.error) + ')' : '');
+    out['skipped'] = why + ', and this run raises no prompt: run it in Terminal on the Mac, ' +
+                     'or with --allow-prompts';
     return out;
   }
   const t0 = Date.now();

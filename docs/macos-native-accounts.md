@@ -1,8 +1,8 @@
 # macOS native accounts
 
 - **Status:** a prototype tested on Linux against a fake helper, and a
-  read-only probe that has run on a test Mac with no accounts. No real
-  account has been read on a Mac, and nothing is wired into
+  read-only probe tested against a made-up Mac. The prototype is in no
+  install, no real account is read on a Mac, and nothing is wired into
   `graph_actions.py` or the accounts seam. "Design for the native
   backend" below is the plan for the product; "First tests on a Mac" is
   the order to try the helper in.
@@ -483,10 +483,11 @@ more layer on top, never a replacement.
 **One limit on that promise.** "No registration" helps only where the
 institution lets the Mac's own Mail sign in at all. A tenant that refuses
 an app registration can also refuse Mail (a conditional-access rule that
-allows only its own mail app or a managed device), and Microsoft has
-announced the end of Exchange Web Services for Exchange Online, which
-Mail's Exchange account type has used. The first line to read in a
-contributor's probe report is M5: the account type Mail reports for the
+allows only its own mail app or a managed device). To verify before
+slice 4: whether Mail's Exchange account type still depends on Exchange
+Web Services, and what Microsoft's retirement plan for that service
+means for it. The first line to read in a contributor's probe report is
+M5: the account type Mail reports for the
 work account, and whether its inbox reads.
 
 ### The row key
@@ -548,6 +549,53 @@ its cache, and the join sites do not change.**
    also match on `rfc_root_id`. A row with a `conversation_id` joins as
    today.
 
+**The sender writes both ids, so neither proves anything alone.** A
+Message-ID and a References header are text in the mail, set by whoever
+sent it. A mail can carry a Message-ID that another mail already has,
+and a mail can name any thread's root in its References. Four rules keep
+the RFC ids from being taken as proof of which message or which
+conversation a row means. They are part of slice 1 and slice 6, not a
+later hardening.
+
+- *A handle resolves to one message or to none.* A row keeps, beside
+  `rfc_message_id`, what was read when it was lodged: the account, the
+  sender's address and the date. The resolver answers a match only when
+  exactly one message in that account has the Message-ID and its sender
+  and date agree with the row. Two or more candidates are `ambiguous`:
+  the resolver picks none, the row keeps its RFC ids, gets no
+  `conversation_id`, and is listed for the person (the doctor counts
+  them, and the switch's result names them). On `macos` the `nm_` handle
+  resolves the same way, with Mail's own id for the message as the
+  binding where Mail still has it.
+- *"One message in two mailboxes" is decided by content, not by id.* Two
+  copies count as one message (Gmail's Inbox and All Mail) only when
+  their sender, date and size agree as well as their Message-ID.
+  Otherwise they are two messages with one id, which is the ambiguous
+  case above; no rule picks the inbox copy.
+- *On a join by the root, only the owner's own Sent mail closes.* The
+  root join (the `nt_` key on `macos`, and the empty-cache fallback on
+  every backend) says only that a message names the same root. Evidence
+  that closes a row there is a message in the Sent mailbox of one of the
+  owner's accounts, from one of the owner's addresses. A received
+  message on that join counts as the awaited reply only when its sender
+  was on the thread before it: a sender or a recipient of the message
+  the row was lodged from, or a recipient of the owner's own mail in the
+  thread. Any other received message on the root proposes at most, and
+  never closes.
+- *A reply goes to the message the row was lodged from.* When a stale
+  message id is healed through the thread, the new target is never a
+  message whose sender was not on the thread already (the same test as
+  above), and the recipients of the reply come from the row's own
+  message. With no such message the reply fails with `not-found` and the
+  row is reported; it never falls to the newest message under the root.
+
+The tests name both cases with made-up mail: a second message with the
+row's Message-ID from another sender (the resolver answers `ambiguous`
+on the fake Graph, the fake Gmail and the fake helper; no draft and no
+re-key lands on it), and a stranger's message whose References names the
+row's root (it closes nothing, it is not a reply target, and it does not
+change the reply's recipients).
+
 **Proving it changes nothing on Outlook, before a Mac user depends on
 it.**
 
@@ -594,14 +642,60 @@ deadline is the plain error `timeout` ("Mail on this Mac did not answer
 in 30 seconds").
 
 **A send needs more than a request file.** In the prototype the Python
-client refuses a gated verb without an approval, but the helper runs
-whatever the queue holds, so any owner process that writes the queue can
-send. The product's helper checks the gate itself: a `send-message`,
-`create-event`, `update-event` or `delete-event` request carries the
-one-time confirmation token, and the helper verifies it against the
-owner-private confirmation store before it acts. The mediator's sandbox
-cannot write that store (`PRIVATE_READONLY`). A subverted mediator then
-cannot send or change a meeting on this backend.
+client refuses a gated verb without an approval and the helper runs what
+the queue holds; the prototype is installed nowhere, and issue #992 is
+the helper that checks for itself. The product's helper checks the gate
+itself: a `send-message`, `create-event`, `update-event` or
+`delete-event` request carries the one-time confirmation token, and the
+helper verifies it against the owner-private confirmation store before
+it acts. The mediator's sandbox cannot write that store
+(`PRIVATE_READONLY`). A subverted mediator then cannot send or change a
+meeting on this backend. Four rules make that true, and slice 2 does not
+start without them:
+
+1. **A token works once, and the helper keeps that record.** Before it
+   acts, the helper writes the token's id into its own folder
+   (`~/.ea-private/native-helper/used/`, the owner's, mode 0700) with an
+   exclusive create. A token whose record exists is refused with
+   `permission-denied`. The mediator's sandbox cannot write that folder,
+   so the same approved request placed in the queue a second time does
+   nothing. The record is written before the act: a send that fails
+   after it needs a new click, never a second try.
+2. **The approval is for a content, and the helper reads that content
+   from Mail.** The confirmation store holds, with the token, the
+   fingerprint the person saw on the Send card: the sending account, the
+   recipients (To, Cc, Bcc), the subject, the text and each attachment's
+   name and size. The helper reads the same fields from the draft in
+   Mail, computes the fingerprint itself and sends only when the two are
+   equal. It takes no fingerprint, recipient or text from the request:
+   the request names the token and nothing the helper trusts. A draft
+   that differs (a re-created draft, a change made in Mail, a request
+   that points at another message) is refused with `changed`, and the
+   person gets a new Send card. For the three event verbs the
+   fingerprint is the calendar, the title, the start and the end, and
+   for a move or a delete also the event's own identifier and the start
+   EventKit reports for it now.
+3. **A scheduled send is a record the helper holds.** The Schedule
+   button mints an approval like a send's. The helper takes it at once:
+   it checks the token and the draft as in rules 1 and 2, marks the
+   token used, and writes its own record (the fingerprint, the time) in
+   `~/.ea-private/native-helper/scheduled/`. At the time it reads the
+   draft from Mail again and sends only when the fingerprint still
+   equals its record. Nothing in the queue at that hour can change the
+   time, the recipients or the text; a request can only cancel a held
+   send.
+4. **The queue is written by a weaker process, and the helper reads it
+   that way.** At start the helper checks that the queue folder and its
+   own folder belong to the owner with mode 0700. It opens a request
+   without following a symbolic link, and takes only a regular file
+   that the owner owns, with one name (link count 1), no write bit for
+   group or others, and a size under the protocol's limit. It writes an
+   answer and a claimed request with an exclusive create that follows
+   no link, under a name it chose, and then renames it. A path inside a
+   request (an attachment to add, a file to save) must lie under
+   `native-queue/files/` after it is resolved, and is opened the same
+   way. Anything else is refused and logged, and the doctor shows the
+   count.
 
 **The helper's own sandbox.** The helper applies a profile to itself at
 start, so the launch agent's program stays the helper and the permission
@@ -614,6 +708,7 @@ names it. The profile, in the style of the mediator's:
 (deny file-write* (subpath "/"))
 (allow file-write*
     (subpath "<owner>/.ea-private/native-queue")
+    (subpath "<owner>/.ea-private/native-helper")   ; used tokens, held sends
     (literal "<owner>/.ea-private/logs/tacitus-native.log")
     (subpath "/dev"))
 (deny file-read* file-write*            ; the mediator's HIDDEN list, and
@@ -627,8 +722,10 @@ names it. The profile, in the style of the mediator's:
 (deny user-preference-write)
 ```
 
-An attachment to read or to save goes through `native-queue/files/`, the
-only place it writes. To verify on a Mac: EventKit, Contacts and
+An attachment to read or to save goes through `native-queue/files/`. The
+helper's own folder, `native-helper/`, holds the used tokens and the
+scheduled sends; the mediator's profile gives the mediator no write
+there. To verify on a Mac: EventKit, Contacts and
 `osascript` all work under this profile, and a profile applied after
 launch keeps the permission prompts attached to the helper.
 
@@ -672,9 +769,9 @@ plain sentence. Nothing is skipped silently.
 | Sent-mail signals | Read from each account's Sent mailbox after Mail syncs it. A reply sent from the phone counts when this Mac's Mail has seen it. A meeting answer given in Calendar never reaches Sent; it is read from the event's own status. | The briefing's first line, when the last good read is more than two hours old: "Mail on this Mac was last read at 7:12." |
 | Drafts with attachments | Mail's scripting can add an attachment to a new message; whether it survives a save to Drafts is not verified (First tests, item 13). Until it is, `attach-file` answers `unsupported`. | "On this Mac I cannot attach a file to a draft yet. The draft is in Mail's Drafts; add the file there: <path>." |
 | Reply threading | A script cannot set In-Reply-To or References on a new message. Only Mail's own `reply` command threads, and its text and recipients must then be replaced (items 13 and 14). When that fails the draft is a new message with the same subject. | On the Send card: "Not threaded: Mail would not make this a reply." The person decides. |
-| Editing a draft | Mail keeps no editable draft for a script. An edit saves a new draft and deletes the old one. A change the person makes in Mail is seen at send time. | A new Send card: "You changed this draft in Mail. This is what will go." |
-| Send behind the Send button | The helper verifies the token, then tells Mail to send. Mail answers before the message leaves; a failure in Mail's outbox (offline, a password prompt) reaches no script. So the helper looks for the Message-ID in Sent for up to a minute. | "Sent." only when it is in Sent. Else: "Handed to Mail. It is not in Sent yet; I will check again." and a health line if it never arrives. |
-| Scheduled send | Sent by the helper at the time, so this Mac must be awake then. | Before the person confirms: "This Mac must be awake at 8:00. If it sleeps, the mail goes when it wakes." |
+| Editing a draft | Mail keeps no editable draft for a script. An edit saves a new draft and deletes the old one, and the earlier approval no longer fits it. A change the person makes in Mail is seen at send time, when the helper reads the draft from Mail and compares it with what was approved. | A new Send card: "You changed this draft in Mail. This is what will go." |
+| Send behind the Send button | The helper verifies the token, marks it used, checks the draft in Mail against the approved content, then tells Mail to send. Mail answers before the message leaves; a failure in Mail's outbox (offline, a password prompt) reaches no script. So the helper looks for the Message-ID in Sent for up to a minute. | "Sent." only when it is in Sent. Else: "Handed to Mail. It is not in Sent yet; I will check again." and a health line if it never arrives. |
+| Scheduled send | The helper holds its own record from the moment of the Schedule click and sends at the time, so this Mac must be awake then. A draft that changed since the click is not sent; the person gets a new card. | Before the person confirms: "This Mac must be awake at 8:00. If it sleeps, the mail goes when it wakes." |
 | Invitations | EventKit cannot add attendees or send an invitation. An event with guests answers `unsupported`; the event is made on the owner's calendar without them. | "Calendar on this Mac cannot invite for me. The event is on your calendar; add the guests in Calendar." |
 | Other people's free/busy | None without a provider ("Other people's free/busy"). | "I could not see their calendars. I offered times; they pick." |
 | Search | A scan in Mail, over the scope's mailboxes and `search_days`. | "I searched the last 90 days of Inbox, Sent and Archive." |
@@ -711,9 +808,12 @@ and the build order below puts it last for that reason.
 - **Mail must be open.** The product's helper opens Mail in the background
   when a request finds it closed (the person chose this backend at setup;
   the probe, which is a guest, never does without a yes).
-- **Identity.** The Message-ID is the only stable id. A message without
-  one has no handle and is skipped; the doctor counts them. The same
-  message in two mailboxes (Gmail's Inbox and All Mail) is one message.
+- **Identity.** The Message-ID is the only stable id, and the sender
+  wrote it. A message without one has no handle and is skipped; the
+  doctor counts them. The same message in two mailboxes (Gmail's Inbox
+  and All Mail) is one message when sender, date and size agree too; two
+  different messages with one Message-ID resolve to neither ("The row
+  key").
 
 EventKit is the strong half: a real framework, quick, and reliable. Its
 two holes are invitations and other people's free/busy.
@@ -741,7 +841,9 @@ two holes are invitations and other people's free/busy.
      store beside them.
    - For every row that is open, or was closed in the last 30 days, the
      resolver turns its Message-ID into Graph's message id and
-     conversation id, and both are written; the RFC columns stay. The same
+     conversation id, and both are written; the RFC columns stay. A
+     Message-ID that more than one message answers to is not re-keyed:
+     the row is treated as the next point says, and listed. The same
      map re-keys `case_parts`, `project_messages`, the chat's thread map,
      the kept-mail records and the snooze list. The sent index is a cache
      and is rebuilt.
@@ -775,15 +877,15 @@ Mac" is what only a person at a Mac with real accounts can prove.
 
 | # | Slice | On Linux and in CI | On a real Mac |
 |---|---|---|---|
-| 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
-| 1 | RFC ids on rows, the resolver, `thread_keys.py check` and `shadow` | lodge fills the columns on Graph and Gmail fixtures; the grep test that no join reads them | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
-| 2 | The helper as a product part: its own sandbox, the token check for gated verbs, deadlines | CI's macOS job compiles it, runs `version` and `status`, and checks the profile refuses a write outside the queue and any network | the prompts name `tacitus-native`; a rebuild asks again or not (First tests, items 1 to 4) |
+| 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; the hand-over to Terminal with stand-ins; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
+| 1 | RFC ids on rows, the resolver, `thread_keys.py check` and `shadow` | lodge fills the columns on Graph and Gmail fixtures; the grep test that no join reads them; a duplicate Message-ID resolves to `ambiguous`, and a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
+| 2 | The helper as a product part: its own sandbox, the token check for gated verbs, deadlines | CI's macOS job compiles it, runs `version` and `status`, and checks the profile refuses a write outside the queue and its own folder, and any network; a gated request with no token, with a used token, through a symbolic link or from a file with a second name is refused | the prompts name `tacitus-native`; a rebuild asks again or not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam: `macos` in `accounts.WIRED` for calendars | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
-| 6 | Closure on this backend: sent and archive joins on the thread root, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client | a week in shadow on a contributor's Mac, verdicts compared by hand |
-| 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
-| 8 | Send behind the button, the look in Sent, scheduled send | the token check end to end; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
+| 6 | Closure on this backend: sent and archive joins on the thread root, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing | a week in shadow on a contributor's Mac, verdicts compared by hand |
+| 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
+| 8 | Send behind the button, the look in Sent, scheduled send | the token check end to end; a replayed request sends nothing; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
 | 9 | Inbox state: archive, mark read, snooze, local labels | the moves recorded for `ledger_sync`; the wake list | Archive per account kind, Gmail's All Mail (item 17) |
 | 10 | Events: create without guests, move, delete, holds | the gate and the hold carve-out against the fake | each calendar kind; whether attendees are told of a move (items 7 and 21) |
 | 11 | The switch: the check, the card, `backend_switch.py` with dry run and undo | a fixture ledger re-keyed against a fake Graph, and back | one real switch. It needs an account that is in Mail and has a Graph sign-in: a throwaway Microsoft 365 test tenant, since nothing of the owner's goes on a test Mac |
@@ -819,14 +921,14 @@ lookup by it (item 10), and which threading headers each message carries
 and whether Mail gives a conversation id (item 12). The probe only reads,
 so items 7 and 13 to 17 are not covered by it.
 
-On the test Mac (macOS 26, Command Line Tools without Xcode, no account,
-reached over SSH) it shows: the whole run takes about half a second when
-nothing is allowed; one `osascript` call that loads EventKit or
-CoreServices answers in about 0.05 seconds; the Calendars request over
-SSH with nobody at the screen waits its full two minutes and comes back
-with no answer, the state still "not determined"; with Mail closed the
-Automation check answers -600 and no Apple event is sent; `open` cannot
-start Mail with nobody logged in; `sdef` needs Xcode.
+What holds on a Mac with no account, reached over SSH (macOS 26, Command
+Line Tools without Xcode): a run with nothing allowed takes about half a
+second; one `osascript` call that loads EventKit or CoreServices answers
+in about 0.05 seconds; a Calendars request over SSH with nobody at the
+screen waits its full two minutes and comes back with no answer, the
+state still "not determined"; with Mail closed the Automation check
+answers -600 and no Apple event is sent; `open` cannot start Mail with
+nobody logged in; `sdef` needs Xcode.
 
 The steps are listed in order. Each later step assumes the earlier ones
 are complete.

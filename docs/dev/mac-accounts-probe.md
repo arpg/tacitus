@@ -9,9 +9,9 @@ assumptions in [macos-native-accounts.md](../macos-native-accounts.md)
 ("Design for the native backend" there lists the questions that wait for
 it).
 
-**It has run on a test Mac with no account in Mail or Calendar, over
-SSH.** It has not read a real account yet. A line that reads wrong, or a
-run that stops, is a useful finding: paste it.
+**Its checks are against a made-up Mac; no report from a real account is
+on the issue yet.** A line that reads wrong, or a run that stops, is a
+useful finding: paste it.
 
 ## What it does and does not do
 
@@ -26,12 +26,20 @@ run that stops, is a useful finding: paste it.
   Mail closed and reads no mail. Mail, once open, checks for new mail as it
   always does; the probe leaves it open.
 - It writes no file except its report, and only when you give `--out`.
+  That file is readable by you alone, and the probe does not write through
+  a symbolic link at that name.
 - The report holds counts, yes/no answers, timings, the error texts macOS
   gives, one row per message and one row per event of today. An address
   shows as `x@<kind of domain>` (for example `x@edu`), a subject as its
   length, a calendar as its number. It holds no address, name, subject,
-  message text, calendar name or event title. In an error text an id shows
-  as `<id>` and your home folder as `/Users/<user>`.
+  message text, calendar name or event title.
+- **The report holds times.** Each message row has the minute the mail
+  arrived, and each row for an event of today has its start and its end.
+  Together that is your day; take those rows (M15, C5) out before you
+  paste if you do not want it public.
+- In an error text from macOS an address shows as `x@<kind of domain>`, an
+  id as `<id>` and your home folder as `/Users/<user>`. Nothing else in an
+  error text is masked, so read those lines for a name before you paste.
 
 ## Before you run it
 
@@ -104,11 +112,14 @@ tccutil reset AppleEvents com.apple.Terminal
 ## Over SSH
 
 A prompt cannot be answered through SSH: it shows on the Mac's screen,
-names the SSH server's helper (`sshd-keygen-wrapper`), and waits. On the
-test Mac, with nobody logged in at the screen, the Calendars request
-waited its full two minutes and came back with no answer. So in an SSH
-session the probe raises no prompt and reads only what was allowed
-before; with nothing allowed it finishes in under a second and says so.
+names the SSH server's helper (`sshd-keygen-wrapper`), and waits. With
+nobody logged in at the screen a request waits its full time (two minutes
+for Calendars) and comes back with no answer. So in an SSH session the
+probe raises no prompt and reads only what was allowed before. It sends
+Mail nothing unless macOS says outright that the permission is allowed: a
+permission never answered, any other answer, and a check that fails all
+mean no mail is read, and line M3 says which. With nothing allowed it
+finishes in under a second.
 
 When you are logged in at the Mac's screen as the same user (at the Mac,
 or over Screen Sharing), one command does the whole run from SSH:
@@ -119,8 +130,10 @@ scripts/dev/mac_accounts_probe --via-terminal
 
 It asks Terminal on the Mac's screen to run the probe, so the prompts
 name Terminal and you answer them there; the report comes back to the SSH
-session. It takes the options above except `--out`. With nobody logged in
-at the screen it stops and says so.
+session. The report passes through a private temporary folder, which the
+command removes when it ends. It takes the options above except `--out`.
+With nobody logged in at the screen it stops and says so, and when the
+run in Terminal leaves no report it ends with an error.
 
 ## What the report contains
 
@@ -139,7 +152,7 @@ Each line starts with a key, so a reply can name it.
 | M1 to M4 | Mail running (and whether the probe opened it), and the Automation permission: before (asked with no prompt), the first request (how long it took), after |
 | M5 | the accounts in Mail, counted by kind; one `account N` line each with its kind and its own addresses, masked |
 | M6 to M10, per account | the number of mailboxes and which standard ones exist (Sent, Drafts, Archive, Trash); the inbox's size; for the ten newest messages, which fields are there; whether a message has a conversation or thread id; which mail headers are there (by name only); whether a message can be found again by its Message-ID, and how long that took |
-| M15, per message | date, masked sender, the subject's length, whether it has a Message-ID, References, In-Reply-To and Thread-Index, its read state, its mailbox |
+| M15, per message | date and time to the minute, masked sender, the subject's length, whether it has a Message-ID, References, In-Reply-To and Thread-Index, its read state, its mailbox |
 | M16 | the read state of those messages after the probe's reads: unchanged on how many |
 | M12 to M14 | the commands in Mail's scripting dictionary (none run), the fields of a message in it; draft creation, not tried. The dictionary needs Xcode; with only the Command Line Tools, M12 says so |
 | P4, P5 | which prompts this run raised, the app that holds the permissions, how to take them back |
@@ -150,8 +163,9 @@ showed a prompt.
 
 ## Pasting it into issue #520
 
-1. Read the report first. Nothing in it should be personal; if a line
-   looks personal, take it out and say that you did. Never paste a report
+1. Read the report first. Apart from the times in the M15 and C5 rows,
+   nothing in it should be personal; if a line looks personal, take it
+   out and say that you did. Never paste a report
    made with `--show-personal`.
 2. Open [issue #520](https://github.com/arpg/tacitus/issues/520) and add
    a comment.
@@ -181,9 +195,9 @@ the only part that starts a program: `osascript`, `sdef`, `sw_vers`, and
 calls are two JavaScript for Automation scripts in
 `scripts/dev/mac_accounts_probe_jxa/`, run by `osascript`, which every Mac
 has: Mail through its scripting dictionary, EventKit through the
-Objective-C bridge. On the test Mac (Command Line Tools, no Xcode) the
-bridge loads EventKit and CoreServices and answers in about 0.05 seconds,
-so the probe needs no compiled helper. Python holds the report because the
+Objective-C bridge. The bridge loads EventKit and CoreServices with only
+the Command Line Tools installed (no Xcode), so the probe needs no
+compiled helper. Python holds the report because the
 masking and the report are then tested on every machine
 (`tests/test_mac_accounts_probe.py`, against a made-up Mac).
 

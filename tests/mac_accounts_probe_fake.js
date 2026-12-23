@@ -224,6 +224,7 @@ $.NSRunLoop = {currentRunLoop: {runUntilDate: () => {}}};
 $.NSAppleEventDescriptor = {descriptorWithBundleIdentifier: () => ({aeDesc: {}})};
 $.AEDeterminePermissionToAutomateTarget = () => {
   const m = state.mail;
+  if (m.ae === 'throw') throw new Error('Ref has incompatible type');
   if (!m.running) return -600;
   return m.ae === undefined ? -1744 : m.ae;
 };

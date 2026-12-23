@@ -14,8 +14,8 @@
 # macOS would give the permission to the SSH server's helper. So this writes
 # a one-line command file in a new private temporary folder, asks Terminal on
 # the Mac's screen to run it (the prompts then name Terminal), waits for the
-# report and prints it here. It runs open once, for that command file, and
-# nothing else on the Mac's screen.
+# report, prints it here and removes the temporary folder. It runs open
+# once, for that command file, and nothing else on the Mac's screen.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -70,11 +70,15 @@ for a in "$@"; do
 done
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/tacitus-probe.XXXXXX") || exit 1
+[ -d "$dir" ] || exit 1
+# The folder holds the report, so it goes when this ends, however it ends.
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' INT TERM HUP
 # The three paths go into the command file inside double quotes.
 case "$py$driver$dir" in
     *[\"\$\`\\]*)
         echo "--via-terminal cannot run from a folder whose name has a quote, \$, \` or \\ in it." >&2
-        rmdir "$dir"; exit 2 ;;
+        exit 2 ;;
 esac
 cat > "$dir/run.command" <<EOF
 #!/bin/sh
@@ -95,9 +99,16 @@ while [ ! -f "$dir/done" ] && [ "$waited" -lt "$WAIT_SECONDS" ]; do
     waited=$((waited + 2))
 done
 if [ ! -f "$dir/done" ]; then
-    echo "No report after $WAIT_SECONDS seconds; look at the Terminal window on the Mac. Folder: $dir" >&2
+    echo "No report after $WAIT_SECONDS seconds; close the Terminal window on the Mac and run this again." >&2
     exit 5
 fi
+if [ ! -f "$dir/report.txt" ]; then
+    echo "The probe in Terminal wrote no report; the Terminal window on the Mac says why." >&2
+    exit 6
+fi
 cat "$dir/report.txt"
-echo "(the report is also in $dir/report.txt)" >&2
-exit "$(cat "$dir/done")"
+status=$(cat "$dir/done")
+case "$status" in
+    ""|*[!0-9]*) status=6 ;;
+esac
+exit "$status"

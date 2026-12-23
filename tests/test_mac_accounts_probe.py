@@ -440,6 +440,28 @@ def test_with_no_prompts_allowed_nothing_is_asked(tmp_path):
 
 
 @needs_node
+@pytest.mark.parametrize("ae, why", [
+    (-9999, 'is not "allowed" (unknown, -9999)'),
+    (-1743, 'is not "allowed" (refused, -1743)'),
+    ("not a number", "could not be checked"),
+    ("throw", "could not be checked (Ref has incompatible type)"),
+])
+def test_with_no_prompts_allowed_mail_is_asked_only_when_macos_says_allowed(tmp_path, ae, why):
+    """No prompt allowed: an Apple event goes to Mail only on the answer
+    "allowed". Any other code, and a check that fails, read no mail."""
+    text, _calls, state = _report(tmp_path, state_path=_with_events(_mac(tmp_path, ae=ae), _events()),
+                                  ask=False)
+    assert "accounts" not in state["calls"]
+    assert f"[M3] Mail not read: the Automation permission for Mail {why}, and this run raises no prompt" in text
+    assert "Automation of Mail: not asked (no Apple event went to Mail)" in text
+    assert "[M5]" not in text
+    # The same Mac with prompts allowed still makes the request.
+    text, _calls, state = _report(tmp_path, state_path=_with_events(_mac(tmp_path, ae=ae), _events()),
+                                  ask=True)
+    assert "accounts" in state["calls"]
+
+
+@needs_node
 def test_with_no_prompts_allowed_what_was_allowed_before_is_read(tmp_path):
     path = _with_events(_mac(tmp_path, ae=0), _events(), status=3)
     text, _calls, state = _report(tmp_path, state_path=path, ask=False)
@@ -557,12 +579,94 @@ def test_the_entry_runs_the_driver_with_its_arguments(tmp_path):
     assert r.returncode == 2 and "macOS only" in r.stderr and r.stdout == ""
 
 
-def test_the_entry_hands_over_to_terminal_only_with_its_owner_at_the_screen(tmp_path):
-    """Here nobody is at a Mac's screen (the console read fails), so the
-    hand-over stops before it writes or opens anything."""
-    r = _entry(tmp_path, "--via-terminal")
+def _handover(tmp_path, *args, console="tester", python_dir="py", report=True, status=0, open_ok=True):
+    """Run the entry's hand-over with stand-ins for everything it asks the
+    Mac: uname, id, stat (who owns the console), open (runs the command file
+    at once, as Terminal would) and Python (writes a report to --out). The
+    entry names stat and open by their /usr/bin paths, so the run uses a copy
+    with those two paths pointed at the stand-ins; nothing of this machine's
+    screen, on Linux or on a Mac, is asked or opened."""
+    bin_dir, tmp, home = tmp_path / "bin", tmp_path / "tmp", tmp_path / "entry"
+    for d in (bin_dir, tmp, home, tmp_path / python_dir):
+        d.mkdir(exist_ok=True)
+    py = tmp_path / python_dir / "python3"
+    scripts = {
+        bin_dir / "uname": "echo Darwin\n",
+        bin_dir / "id": "echo tester\n",
+        bin_dir / "stat": (f"echo {console}\n" if console else "exit 1\n"),
+        bin_dir / "open": (f'echo "$*" >> "{tmp_path}/open.log"\n'
+                           + (f'cp "$3" "{tmp_path}/seen.command"\nsh "$3" > /dev/null\n' if open_ok
+                              else "exit 1\n")),
+        py: (f'echo "$*" >> "{tmp_path}/python.log"\n'
+             + ('while [ $# -gt 0 ]; do if [ "$1" = "--out" ]; then echo "the report" > "$2"; fi; shift; done\n'
+                if report else "")
+             + f"exit {status}\n"),
+    }
+    for path, body in scripts.items():
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+    src = ENTRY.read_text()
+    assert src.count("/usr/bin/stat ") == 1 and src.count("/usr/bin/open ") == 1
+    entry = home / "mac_accounts_probe"
+    entry.write_text(src.replace("/usr/bin/stat ", f"{bin_dir}/stat ")
+                     .replace("/usr/bin/open ", f"{bin_dir}/open "))
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "PROBE_PYTHON": str(py), "TMPDIR": str(tmp)}
+    r = subprocess.run(["sh", str(entry), "--via-terminal", *args], capture_output=True, text=True,
+                       timeout=60, env=env)
+    opened = (tmp_path / "open.log").read_text().splitlines() if (tmp_path / "open.log").exists() else []
+    return r, opened, sorted(q.name for q in tmp.iterdir()), py, home / "mac_accounts_probe.py"
+
+
+@pytest.mark.parametrize("console", ["root", "someone-else", ""])
+def test_the_entry_hands_over_to_terminal_only_with_its_owner_at_the_screen(tmp_path, console):
+    """With the login window, another person or nobody known at the screen,
+    the hand-over stops before it writes or opens anything."""
+    r, opened, left, _py, _driver = _handover(tmp_path, console=console)
     assert r.returncode == 4 and "logged in at this Mac's screen" in r.stderr
-    assert not list(tmp_path.glob("tacitus-probe.*"))
+    assert opened == [] and left == [] and r.stdout == ""
+    assert not (tmp_path / "python.log").exists()
+
+
+def test_the_hand_over_runs_one_command_file_and_removes_its_folder(tmp_path):
+    r, opened, left, py, driver = _handover(tmp_path, "--only", "calendar", "--account=2")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "the report\n"
+    assert len(opened) == 1
+    m = re.fullmatch(r"-a Terminal (\S+/tmp/tacitus-probe\.\w+)/run\.command", opened[0])
+    assert m, opened
+    folder = m.group(1)
+    command = (tmp_path / "seen.command").read_text().splitlines()
+    assert command[0] == "#!/bin/sh"
+    assert command[2] == f'"{py}" "{driver}" --out "{folder}/report.txt" --only calendar --account=2'
+    assert command[3] == f'echo $? > "{folder}/done"'
+    assert len(command) == 5 and all(ln.startswith("echo ") for ln in (command[1], command[4]))
+    # The report was in that folder; nothing of it stays.
+    assert left == [] and folder not in r.stdout + r.stderr
+
+
+def test_the_hand_over_refuses_a_path_or_an_option_that_would_break_its_quotes(tmp_path):
+    """The command file holds the Python, the driver and the folder inside
+    double quotes, and the options as plain words."""
+    r, opened, left, _py, _driver = _handover(tmp_path, python_dir="a$(touch x)b")
+    assert r.returncode == 2 and "cannot run from a folder whose name has a quote" in r.stderr
+    assert opened == [] and left == [] and not (tmp_path / "python.log").exists()
+    for bad in ("x;touch y", "$(id)", "a b", "--out", "--out=/tmp/x", ""):
+        r, opened, left, _py, _driver = _handover(tmp_path, bad)
+        assert r.returncode == 2, bad
+        assert opened == [] and left == []
+
+
+def test_the_hand_over_fails_when_no_report_came_back(tmp_path):
+    r, opened, left, _py, _driver = _handover(tmp_path, report=False)
+    assert r.returncode == 6 and "wrote no report" in r.stderr and r.stdout == ""
+    assert len(opened) == 1 and left == []
+
+
+def test_the_hand_over_ends_with_the_probes_own_status_and_cleans_up_when_terminal_fails(tmp_path):
+    r, _opened, left, _py, _driver = _handover(tmp_path, status=3)
+    assert r.returncode == 3 and r.stdout == "the report\n" and left == []
+    r, _opened, left, _py, _driver = _handover(tmp_path, open_ok=False)
+    assert r.returncode == 4 and "Terminal could not be started" in r.stderr and left == []
 
 
 def test_the_entry_opens_only_its_own_command_file():
@@ -570,8 +674,12 @@ def test_the_entry_opens_only_its_own_command_file():
     assert subprocess.run(["sh", "-n", str(ENTRY)], capture_output=True).returncode == 0
     code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
     assert re.findall(r"/usr/bin/open[^\n]*", code) == ['/usr/bin/open -a Terminal "$dir/run.command"; then']
-    for word in ("osascript", "sudo", "curl", "rm ", "defaults", "tccutil", "launchctl", "eval"):
+    for word in ("osascript", "sudo", "curl", "defaults", "tccutil", "launchctl", "eval"):
         assert word not in code, word
+    # One removal: its own temporary folder, made by mktemp and checked.
+    assert re.findall(r"\brm\b[^\n]*", code) == ["rm -rf \"$dir\"' EXIT"]
+    made = code.index('dir=$(mktemp -d "${TMPDIR:-/tmp}/tacitus-probe.XXXXXX") || exit 1')
+    assert made < code.index('[ -d "$dir" ] || exit 1') < code.index("trap 'rm -rf")
     # Only plain option words reach the command file.
     assert '*[!A-Za-z0-9=_.-]*|"")' in code
     assert chr(0x2014) not in src
@@ -673,6 +781,38 @@ def test_out_writes_the_report_and_nothing_else(tmp_path, monkeypatch, capsys):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["probe.txt"]
 
 
+def test_out_is_for_its_owner_only_and_never_through_a_link(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(probe.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(probe, "build_report", lambda **kw: "the report\n")
+    old = os.umask(0o022)
+    try:
+        out = tmp_path / "probe.txt"
+        assert probe.main(["--out", str(out)]) == 0
+        assert out.stat().st_mode & 0o777 == 0o600
+        # A file that was there and open to others is closed to them.
+        out.chmod(0o644)
+        assert probe.main(["--out", str(out)]) == 0
+        assert out.stat().st_mode & 0o777 == 0o600 and out.read_text() == "the report\n"
+        # A link at the name: nothing is written through it.
+        target, link = tmp_path / "elsewhere.txt", tmp_path / "link.txt"
+        target.write_text("kept\n")
+        link.symlink_to(target)
+        capsys.readouterr()
+        assert probe.main(["--out", str(link)]) == 1
+        assert target.read_text() == "kept\n" and link.is_symlink()
+        assert "the report was not written" in capsys.readouterr().err
+    finally:
+        os.umask(old)
+
+
+@needs_node
+def test_the_report_and_the_doc_say_that_times_are_in_it(tmp_path):
+    text, _calls, _state = _report(tmp_path)
+    assert "per event of today, with its times to the minute" in text.splitlines()[1]
+    doc = (ROOT / "docs" / "dev" / "mac-accounts-probe.md").read_text()
+    assert "**The report holds times.**" in doc
+
+
 # ── the source, statically ────────────────────────────────────────────
 
 def _js(name: str) -> str:
@@ -692,6 +832,77 @@ DOLLAR_NAMES = {"mail.js": {"NSAppleEventDescriptor", "AEDeterminePermissionToAu
                 "calendar.js": {"EKEventStore", "NSRunLoop", "NSDate"}}
 
 
+# The scripts' own result objects: the only things a bracket may assign to.
+# The check confirms how each is declared; a function's parameter of one of
+# these names is given one of them by its callers.
+OWN_OBJECTS = {"mail.js": {"r", "out", "f", "headers", "roles", "row", "report", "t"},
+               "calendar.js": {"out", "f", "row", "answer", "counts", "calendarAt", "sourceAt", "t", "src",
+                               "sources"}}
+# Bracket calls: mail.js reads each of its four thread property names.
+BRACKET_CALLS = {"mail.js": ["m[name]("], "calendar.js": []}
+_ASSIGN = r"(?:[-+*/%&|^]|\*\*|<<|>>>?|&&|\|\||\?\?)?=(?![=>])"
+
+
+def _bracket_faults(src: str, name: str) -> list:
+    """Every bracket form in `src` that could set a property of, or call a
+    command on, an object the script did not make itself."""
+    faults = []
+    own_functions = set(re.findall(r"^function\s+([A-Za-z_$][\w$]*)", src, re.M))
+    for m in re.finditer(r"\]\s*" + _ASSIGN, src):
+        head = src[:m.start() + 1]
+        base = re.search(r"(?<![\w$.\])])([A-Za-z_$][\w$]*)\[[^\[\]\n]*\]$", head)
+        line = head[head.rfind("\n") + 1:] + src[m.start() + 1:m.end()]
+        if not base or base.group(1) not in OWN_OBJECTS[name]:
+            faults.append("assigns through a bracket: " + line.strip())
+            continue
+        # Each declaration of that name: an object literal, a value the
+        # script's own function returns, a string, a number of
+        # milliseconds, or an entry of another of its own objects.
+        made = re.findall(r"\b(?:const|let|var)\s+" + re.escape(base.group(1))
+                          + r"\s*=\s*(\{|\[\]|new Date\(|[A-Za-z_$][\w$]*[(\[])?", src)
+        own = OWN_OBJECTS[name]
+        if not all(x in ("{", "[]", "new Date(") or (x[-1:] == "(" and x[:-1] in own_functions | {"String"})
+                   or (x[-1:] == "[" and x[:-1] in own) for x in made):
+            faults.append("assigns to an object the script did not make: " + line.strip())
+    for m in re.finditer(r"([A-Za-z_$][\w$.]*\[[^\[\]\n]*\])\s*\(", src):
+        if m.group(1) + "(" not in BRACKET_CALLS[name]:
+            faults.append("calls through a bracket: " + m.group(0))
+    for m in re.finditer(r"[\])]\s*\[[^\[\]\n]*\]\s*\(", src):
+        faults.append("calls through a bracket: " + m.group(0))
+    for key in re.findall(r"\[\s*['\"]([^'\"]+)['\"]\s*\]", src):
+        if key in MAIL_WRITES or re.match(r"(save|remove)[A-Z]|commit$|reset$", key):
+            faults.append("names a command that changes something: " + key)
+    if re.search(r"(\+\+|--)\s*[\w$.]+\s*\[|\]\s*(\+\+|--)", src):
+        faults.append("counts through a bracket")
+    return faults
+
+
+@needs_node
+def test_the_one_bracket_call_reads_thread_properties_only():
+    js = ("const fs = require('fs'), vm = require('vm'); const c = vm.createContext({});"
+          f"vm.runInContext(fs.readFileSync({json.dumps(str(JXA / 'mail.js'))}, 'utf8') + "
+          "'; var __t = THREAD_PROPERTIES;', c);"
+          "process.stdout.write(JSON.stringify(c.__t));")
+    r = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    names = json.loads(r.stdout)
+    assert names == ["conversationId", "conversation", "threadId", "thread"]
+    assert not set(names) & set(MAIL_WRITES)
+    src = _js("mail.js")
+    assert src.count("m[name](") == 1 and "THREAD_PROPERTIES.forEach(name =>" in src
+
+
+def test_the_bracket_check_catches_a_write():
+    clean = "const out = {};\nout['a'] = 1;\nconst t = attempt(x);\nt['error'] = 2;\nif (a[0] === b[1]) {}\n"
+    src = "function attempt(f) {}\n" + clean
+    assert _bracket_faults(src, "calendar.js") == []
+    for bad in ("m['readStatus'] = true;", "box.messages[0]['flaggedStatus'] = false;",
+                "m['delete']();", "m[cmd]();", "box.messages[i]['move'](x);", "f()['x'] = 1;",
+                "out['a'].b['c'] = 1;", "msgs[0][key] += 1;", "m[k]++;", "x = out['send'];",
+                "function g() { const out = Application('Mail'); out['x'] = 1; }"):
+        assert _bracket_faults(src + bad + "\n", "calendar.js"), bad
+
+
 @pytest.mark.parametrize("name", ["mail.js", "calendar.js"])
 def test_the_scripts_can_change_nothing(name):
     src = _js(name)
@@ -702,6 +913,7 @@ def test_the_scripts_can_change_nothing(name):
     assert not re.search(r"(\+\+|--)\s*[\w$]+\s*\.|\.\s*[A-Za-z_$][\w$]*\s*(\+\+|--)", src)
     calls = set(re.findall(r"\.\s*([A-Za-z_$][\w$]*)\s*\(", src))
     assert not calls & set(MAIL_WRITES), calls & set(MAIL_WRITES)
+    assert _bracket_faults(src, name) == []
     assert not [c for c in calls if re.match(r"(save|remove)[A-Z]|commit$|reset$|refreshSources", c)]
     for forbidden in ("doShellScript", "includeStandardAdditions", "eval(", "Object.assign",
                       "Reflect.", "defineProperty", "registerSubclass", "NSFileManager",
@@ -742,9 +954,15 @@ def test_the_driver_runs_only_osascript_sdef_and_sw_vers_and_writes_only_out():
     assert len(runs) == 1, "one subprocess call, in run_tool"
     writes = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute)
               and n.attr in ("write_text", "write_bytes", "unlink", "rename", "replace", "mkdir",
-                             "rmdir", "chmod", "touch")]
-    assert [w.attr for w in writes] == ["write_text"], "only --out is written"
-    assert not re.search(r"\bopen\(", src)
+                             "rmdir", "chmod", "touch", "open", "fdopen", "write", "fchmod", "remove",
+                             "symlink", "link", "truncate", "makedirs")
+              and not (isinstance(n.value, ast.Attribute) and n.value.attr in ("stdout", "stderr"))]
+    assert sorted(w.attr for w in writes) == ["fchmod", "open", "write"], "only --out is written"
+    assert all(isinstance(w.value, ast.Name) and w.value.id == "os" for w in writes)
+    body = src[src.index("def write_private("):src.index("def ask_to_open_mail(")]
+    assert all(f"os.{w.attr}(" in body for w in writes), "and only in write_private"
+    assert "os.O_NOFOLLOW" in body and body.count("0o600") == 2
+    assert not re.search(r"(?<![\w.])open\(", src)
     imports = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
                for a in (n.names if isinstance(n, ast.Import) else [ast.alias(n.module or "")])}
     assert imports <= {"__future__", "argparse", "json", "os", "platform", "re", "subprocess", "sys", "time",
