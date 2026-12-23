@@ -362,12 +362,15 @@ def _plugin_model_block() -> str:
 
 
 def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT, manifest: dict | None = None,
-                  locked: str = "1", leak: bool = False) -> dict:
+                  locked: str = "1", leak: bool = False, check: int | None = None) -> dict:
     """run-plugin.sh's collect step and its model run, through bash, with
     made-up secrets in the plugin's .env.secrets and `manifest` as the one
     the run acts on. `leak` puts a made-up value on the collector's sudo
     line, as the runner did before, to show the snapshot would see it.
-    Returns what each part recorded."""
+    With `check`, the runner's own refusal of a plugin the lock does not
+    hold runs first, and the check of the owner's lock answers with that
+    exit code. Returns what each part recorded; for a run the refusal
+    ended, its exit code, its log and whether any step ran."""
     import shlex
     import host_tools
     out = tmp_path / "out"
@@ -410,18 +413,35 @@ def _run_a_plugin(tmp_path: Path, *, resident_tree: Path = ROOT, manifest: dict 
         'PROMPT="Begin now."\nTIMEOUT=60\nMODEL=sonnet\nALLOWED_TOOLS=Read\n'
         "DISALLOWED_TOOLS=WebFetch\nCLAUDE_FLAGS=()\nMCP_ENV=(ENABLE_CLAUDEAI_MCP_SERVERS=false)\n"
         "MCP_FLAGS=(--strict-mcp-config)\n")
+    refusal = ""
+    if check is not None:
+        answer = tools / "lock-check"
+        answer.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {q(str(out / 'check-argv'))}\n"
+                          f"echo 'a made-up note from the check'\nexit {int(check)}\n")
+        answer.chmod(0o755)
+        refusal = (
+            'read_manifest_field() { "$EA_BOT_PYTHON3" -c \'import json, sys\n'
+            'print(json.loads(sys.argv[1]).get(sys.argv[2], ""))\' "$MANIFEST_JSON" "$1"; }\n'
+            f"OWNER_PYTHON3=$PYTHON3\nPYTHON3={q(str(answer))}\n"
+            + _plugin_block("# A v1 plugin the owner never adopted under the lock", "# ------")
+            + "PYTHON3=$OWNER_PYTHON3\n")
+        assert 'unadopted-v1' in refusal and "exit 0" in refusal
     collect = _plugin_block('log "Running collect.py..."', "COLLECT_SIZE=")
     if leak:
         collect = collect.replace('    "${ENV_FILE_EXEC[@]}" \\\n',
                                   f'    PROBE_LEAK={LEAK} \\\n    "${{ENV_FILE_EXEC[@]}}" \\\n', 1)
         assert LEAK in collect
-    script = (prelude + collect + model_prelude + _plugin_model_block()
+    script = (prelude + refusal + collect + model_prelude + _plugin_model_block()
               + 'printf "OUT<%s>" "$CLAUDE_OUTPUT"\n')
     env = {"PATH": host_tools.stub_path(tools), "HOME": str(tmp_path),
            "SUDO_ARGV": str(out / "sudo-argv"), "SUDO_ENV": str(out / "sudo-env"),
            "SUDO_CWD": str(out / "sudo-cwd"), "OWNER_LOGGER_ENV": str(out / "logger-env")}
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=180,
                        cwd=str(tmp_path))
+    if check is not None and "OUT<" not in r.stdout:
+        return {"returncode": r.returncode, "log": log_file.read_text() if log_file.exists() else "",
+                "asked": (out / "check-argv").read_text() if (out / "check-argv").exists() else "",
+                "ran": sorted(f.name for f in out.iterdir() if f.name != "check-argv")}
     assert r.returncode == 0 and "OUT<:sparkles: the digest>" in r.stdout, (
         r.stdout[-600:], r.stderr[-800:], log_file.read_text()[-800:] if log_file.exists() else "")
     calls = [c.split("\0")[:-1] for c in (out / "sudo-argv").read_text().split("\x1e") if c]
@@ -537,6 +557,47 @@ def test_an_adopted_v1_plugin_that_declares_none_loads_what_passes_the_deny_list
     assert "loaded with no declaration" in got["log"] and UNDECLARED_NAME in got["log"]
     for cmd in _plugin_runs(got["calls"]):
         assert "--undeclared" in cmd and "--names" not in cmd
+
+
+V1_UNLOCKED = {"name": "demo", "enabled": True, "secrets": [PLUGIN_SECRET_NAME]}
+
+
+def test_a_run_that_cannot_read_the_owners_lock_loads_what_passes_the_deny_list(tmp_path):
+    """LOCKED=0 and the check answers "cannot tell" (exit 4): the one way
+    a plugin the lock does not name runs. No owner-held declaration can
+    exist, so every name that passes the checks loads, never a denied
+    one, and the log names them."""
+    got = _run_a_plugin(tmp_path, locked="0", manifest=V1_UNLOCKED, check=4)
+    assert "ran" not in got, got
+    for env in (got["collect_env"], got["claude_env"]):
+        assert env[PLUGIN_SECRET_NAME] == PLUGIN_SECRET and env[UNDECLARED_NAME] == UNDECLARED
+    _no_denied_name_from_the_file(got["collect_env"], {"EA_GRAPH_LANE": "background"})
+    assert "loaded with no declaration" in got["log"] and UNDECLARED_NAME in got["log"]
+    assert "REFUSED" not in got["log"]
+    for cmd in _plugin_runs(got["calls"]):
+        assert "--undeclared" in cmd and "--names" not in cmd
+
+
+@pytest.mark.parametrize("answer, code, said", [
+    (3, 0, "REFUSED: a made-up note from the check"),
+    (0, 1, "REFUSED: the check of the owner's plugin lock gave no answer (exit 0)"),
+    (1, 1, "REFUSED: the check of the owner's plugin lock gave no answer (exit 1)"),
+    (127, 1, "REFUSED: the check of the owner's plugin lock gave no answer (exit 127)"),
+])
+def test_a_plugin_the_lock_does_not_hold_runs_no_step_on_any_other_answer(tmp_path, answer, code, said):
+    """The check says the owner never adopted it (exit 3), or gives no
+    answer: the run ends there. No collector, no model run, and no secret
+    of the plugin's file is read."""
+    got = _run_a_plugin(tmp_path, locked="0", manifest=V1_UNLOCKED, check=answer)
+    assert got["returncode"] == code and said in got["log"], got
+    assert got["ran"] == [], got
+    assert "unadopted-v1 --plugin demo --alert" in got["asked"]
+    assert "Running collect.py" not in got["log"]
+
+
+def test_a_locked_plugin_is_not_asked_about(tmp_path):
+    got = _run_a_plugin(tmp_path, check=3)
+    assert "ran" not in got and "REFUSED" not in got["log"]
 
 
 def test_which_names_a_run_may_load_by_format_and_lock():

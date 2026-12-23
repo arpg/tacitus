@@ -5,8 +5,9 @@ and answers a path that cannot exist for a test file run by hand with no
 tree named, so such a run reaches none of the owner's files. A module
 that builds `.ea-private` itself does not get that answer, and a later
 change to the default would miss it. So no Python file under
-preprocessor/ or scripts/ may hold the directory's name as a path piece,
-but the ones in ALLOWED, each with its reason.
+preprocessor/, scripts/ or deploy/ may hold the directory's name as a
+path piece, but the ones in ALLOWED, each with its reason. Shell files
+(run-plugin.sh, the deploy scripts) and tests/ are outside this check.
 """
 import ast
 import sys
@@ -33,6 +34,8 @@ ALLOWED = {
     "scripts/install/user_init.py": (1, "setup runs before the install exists and stands alone"),
     "scripts/install/setup_questions.py": (1, "a word shown to the person in a setup text when no "
                                               "directory is known yet, never opened"),
+    "deploy/docker/crontab.py": (1, "the container's scheduler, at its start, with the image's own search "
+                                    "path; its move to the one reader is issue #1033"),
     "scripts/boundary_lint.py": (1, "matches the name in the code it reads; builds no path"),
     "scripts/owner_facts_lint.py": (1, "matches the name in the code it reads; builds no path"),
 }
@@ -55,7 +58,7 @@ def spelled(source: str) -> list[int]:
 def _scan() -> dict:
     found = {}
     for rel in bl.repo_files(REPO):
-        if not rel.endswith(".py") or not rel.startswith(("preprocessor/", "scripts/")):
+        if not rel.endswith(".py") or not rel.startswith(("preprocessor/", "scripts/", "deploy/")):
             continue
         text = (REPO / rel).read_text(encoding="utf-8", errors="replace")
         if ".ea-private" not in text:
