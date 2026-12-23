@@ -1014,7 +1014,15 @@ a different draft, or re-points at other content fails verification and
 is dropped with an alarm. A bare `pre-approved:` marker fails too. A
 version 1 entry (`pre-approved:v1:`) binds no content, so the cron
 drops it with an alarm that says to schedule it again, even when its
-MAC is valid. Both checks that can fail
+MAC is valid. The rows the send closes are bound at the same click:
+`schedule-send` takes the rows the owner's record of the draft names
+then, no wider than the rows the card held when it went up, and signs
+that list with the same key, bound to the entry's credential
+(`scheduled_sends.rows_signature`). When the send goes out, only a list
+whose signature verifies is closed. A row the draft came to name after
+the click, a row only the queue entry names, and every row of an entry
+with no signed list get a close proposal for the owner to confirm; the
+mail itself still goes out as approved. Both checks that can fail
 without user involvement (ISO parse, key readable) run BEFORE the
 one-time token is consumed, so an operational fault never burns an
 approval.
@@ -2200,11 +2208,40 @@ rules, and where each is enforced:
   both.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
-  (`closure.claim_heard`). A row a lane moved to another thread
-  does not fold at once into a row of that thread, and a repeat folds at
-  once only into the row that was on the list first. A scheduled send
-  closes the rows the owner's record of the draft names and proposes a
-  row only the staged file names.
+  (`closure.claim_heard`). A repeat folds at once only into the row
+  that was on the list first.
+- **Mail reaches a row only by the keys the row came with.** A row is
+  joined to the owner's mail by its thread on either provider and by
+  its source message. When a write that was not the owner's set one of
+  those keys (`ledger._thread_set_by_lane`; a model's match counts as
+  not his, in any process), evidence that arrives through the row's
+  mail proposes on it and never closes it (`closure.thread_is_lanes`):
+  his reply or archive, a service's acknowledgement, his answer to an
+  invite. Such a row does not fold at once into a row of that thread,
+  and the sweep that closes a thread's earlier rows with the row his
+  reply answered leaves it open with a proposal.
+- **A scheduled send closes the rows the owner's click bound to it.**
+  The click signs the list, no wider than the rows the card held when it
+  went up, and the owner's side records which list the newest click on
+  a draft signed (`scheduled_sends.note_press`). Any other row is
+  proposed.
+- **A work case closes a row only on the owner's record.** The owner's
+  side keeps its own record of the rows it put into a work case, and
+  where (`~/.ea-private/case-links.json`, `case_links.py`: intake, the
+  owner's tap, his shell; never a model lane's verb, and never a step
+  that links rows by the ledger as it stands). What a lane says about
+  a case's row is a claim the owner's step checks after the run
+  (`ledger.py check-claims`), and otherwise a proposal the owner
+  confirms:
+  - a repeat folds when the record holds both rows in the same place
+    of the case they share now (`ledger.owner_joined`): one part, or
+    the case's own request. Rows of two parts are two pieces of work;
+  - a delivery closes the part's row when the record holds that row in
+    that case (`ledger.owner_linked`);
+  - a decline closes on the owner's words, found in his own messages.
+
+  A fold a case verb itself makes (a second row on a part, a merge of
+  two cases) is a proposal when a lane ran the verb.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the

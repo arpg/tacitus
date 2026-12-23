@@ -298,7 +298,7 @@ def test_a_thank_you_in_the_persons_thread_is_no_submission(conn):
     assert letters.detect(rec, plugin_senders=NO_PLUGINS) is None
 
 
-def test_record_submitted_from_the_cli_path_closes_the_row(conn):
+def test_record_submitted_from_the_cli_path_waits_for_the_owners_step(conn):
     _add(conn, "task-n", conv="conv-n")
     cid = letters.ensure_case(conn, "Sam Ortiz")
     did = letters.add_destination(conn, cid, "Northfield University", ledger_id="task-n")
@@ -306,6 +306,12 @@ def test_record_submitted_from_the_cli_path_closes_the_row(conn):
     assert letters.destination(conn, did)["state"] == "drafted"
     letters.set_state(conn, did, "ready", actor="owner")
     out = letters.set_state(conn, did, "submitted", "upload tool said OK", actor="cli:chat")
+    # A lane's mark closes nothing by itself: the row waits for the owner's
+    # step after the run (test_ledger_policy_checks.py), or his own word.
+    assert out["closed"] == [] and out["pending"] == ["task-n"]
+    assert _row(conn, "task-n")["status"] == "open"
+    assert letters.destination(conn, did)["state"] == "submitted"
+    out = letters.set_state(conn, did, "submitted", "the owner said so", actor="owner")
     assert out["closed"] == ["task-n"] and _row(conn, "task-n")["status"] == "completed"
 
 
