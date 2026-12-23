@@ -366,6 +366,14 @@ def resident_venv_holder(venv) -> str:
         return f"#{uid}"
 
 
+def _update_status():
+    try:
+        import update_status
+    except ModuleNotFoundError:
+        from preprocessor import update_status
+    return update_status
+
+
 def _resident_updater_try(live, private, ea) -> dict | None:
     """The updater's status entry for a fill of the installed release that
     its own run tries again, or None when no run of the updater installs
@@ -376,10 +384,7 @@ def _resident_updater_try(live, private, ea) -> dict | None:
     tree, a channel that is off, and a package the pinned list does not
     cover (an entry with no `final`) have no such try."""
     try:
-        try:
-            import update_status as us
-        except ModuleNotFoundError:
-            from preprocessor import update_status as us
+        us = _update_status()
         live = Path(live)
         if us.tree_kind(live) != "layout" or us.effective_channel(live, Path(private), Path(ea))[0] == "off":
             return None
@@ -418,7 +423,8 @@ def resident_fix(venv, live=None, private=None, ea=None, holder: str | None = No
     can lead to a file of ea-bot's choosing by the time a command runs;
     this code names the owner or root no command on such a path. The text
     names the install step that fills that venv and says that the choice
-    to run it is the owner's."""
+    to run it is the owner's. In a container the code and its packages
+    are the image's, so the text names the image's own step."""
     venv = Path(venv)
     if holder is None:
         holder = resident_venv_holder(venv)
@@ -439,6 +445,13 @@ def resident_fix(venv, live=None, private=None, ea=None, holder: str | None = No
         after = str(entry.get("retry_after") or "")
         when = after if re.fullmatch(r"[0-9T:Z-]{1,25}", after) else "its next try is due"
         return "updater", f"the updater tries again by itself; by hand, after {when}, run: {cmd}"
+    try:
+        in_image = bool(_update_status().in_container())
+    except Exception:
+        in_image = False
+    if in_image:
+        return "owner", ("no command: the code and its packages are in the image, so the updater installs "
+                         "nothing here; docs/docker.md, \"Upgrade\", builds the image again")
     return "owner", ("no command: the updater has no fill for that environment on this install, and the "
                      "install step that fills it (docs/SETUP.md, \"Python packages in three places\", step 2) "
                      "runs a file in the assistant's home, so whether to run it is your decision")

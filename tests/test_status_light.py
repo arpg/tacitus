@@ -342,7 +342,10 @@ def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, t
     assert fix.startswith("no command: ") and "update.py" not in fix and "run:" not in fix
     assert str(home) not in c.detail and "sudo" not in c.detail
     assert "one command" not in c.todo and "decide" in c.todo
-    # a release layout with a fill the updater tries again: its run
+    # a release layout with a fill the updater tries again: its run (a
+    # host's layout, also when the tests run in a container)
+    cli = sys.modules.get("claude_cli") or sys.modules["preprocessor.claude_cli"]
+    monkeypatch.setattr(cli._update_status(), "in_container", lambda: False)
     release = tmp_path / "releases" / "v9.9.1"
     release.mkdir(parents=True)
     (release / "requirements.txt").write_text("alpha>=1\n")

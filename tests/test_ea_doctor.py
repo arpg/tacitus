@@ -623,7 +623,7 @@ def test_the_packages_fix_gives_the_owner_no_command_on_a_path_in_the_assistants
     assert "the updater fills" not in r["detail"]
     assert r["fix"].startswith("no command: ") and "run:" not in r["fix"]
     assert "update.py" not in r["fix"] and "sudo" not in r["fix"]
-    assert "docs/SETUP.md" in r["fix"] and "your decision" in r["fix"]
+    assert ("docs/SETUP.md" in r["fix"] and "your decision" in r["fix"]) or "docs/docker.md" in r["fix"]
     assert str(home) not in r["fix"] and str(tmp_path) not in r["fix"]
     # the copy of the list is not part of that fix, so the row says nothing of it
     copy.write_text("alpha>=1\n")
@@ -670,7 +670,7 @@ def _updater_layout(tmp_path, entry, installed="v9.9.1", channel=None):
     return live, private, ea
 
 
-def test_the_packages_fix_is_the_updaters_run_only_where_that_run_makes_a_try(tmp_path):
+def test_the_packages_fix_is_the_updaters_run_only_where_that_run_makes_a_try(tmp_path, monkeypatch):
     """Another account holds the environment. The updater's run is the fix
     only where the run can install something: a release layout, a channel
     that is on, and a fill of the installed release that it tries again.
@@ -680,6 +680,8 @@ def test_the_packages_fix_is_the_updaters_run_only_where_that_run_makes_a_try(tm
     import shlex
     sys.path.insert(0, str(REPO / "preprocessor"))
     import claude_cli
+    # these layouts are a host's, also when the tests run in a container
+    monkeypatch.setattr(claude_cli._update_status(), "in_container", lambda: False)
     venv = tmp_path / "bothome" / "ea-system" / ".venv"
     venv.mkdir(parents=True)
     again = {"version": "v9.9.1", "why": "the pinned install failed [index]", "final": False,
@@ -725,6 +727,12 @@ def test_the_packages_fix_is_the_updaters_run_only_where_that_run_makes_a_try(tm
     # with no status to read, no updater path is assumed
     no_updater((live, claude_cli.resident_fix(venv, live, holder="made-up-admin")))
     no_updater((None, claude_cli.resident_fix(venv, holder="made-up-admin")))
+    # in a container the code is the image's: the same entry names no run,
+    # and the text names the image's own step
+    monkeypatch.setattr(claude_cli._update_status(), "in_container", lambda: True)
+    live, got = fix(again)
+    no_updater((live, got))
+    assert "docs/docker.md" in got[1] and "SETUP.md" not in got[1]
 
 
 def test_only_ea_bot_runs_a_command_that_names_a_path_in_its_home(tmp_path, monkeypatch):
@@ -735,6 +743,7 @@ def test_only_ea_bot_runs_a_command_that_names_a_path_in_its_home(tmp_path, monk
     import shlex
     sys.path.insert(0, str(REPO / "preprocessor"))
     import claude_cli
+    monkeypatch.setattr(claude_cli._update_status(), "in_container", lambda: False)
     home = tmp_path / "bot home"
     venv = home / "ea-system" / ".venv"
     venv.mkdir(parents=True)
