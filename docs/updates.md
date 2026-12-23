@@ -588,8 +588,11 @@ a second folder of the same release:
   interpreter, from the same list with the same checks of each file and
   of the folder, with the assistant's environment in place of the
   interpreter's (what it holds, what would be hidden). So it runs only
-  when that environment has the updater's Python version; another
-  version gets no folder. There is no import check: that would run the
+  when that environment has the updater's Python version and its
+  `pyvenv.cfg` names the interpreter the updater's own Python was made
+  from; another version, or a build the two cannot be shown to share,
+  gets no folder and the pip command the doctor names installs the
+  package. There is no import check: that would run the
   assistant's interpreter.
 - **It never holds a release.** What the assistant's space says cannot
   stop an update: a list that does not cover a package, another Python
@@ -598,14 +601,19 @@ a second folder of the same release:
   (`resident_packages`). A false listing changes only what verified
   files of the list go into the assistant's own folder. With no list, or
   an empty one, nothing is said at all.
-- **A failed fill is not tried again for that release.** The owner's
-  side holds the release and retries with a backoff; the assistant's
-  side does not hold it, and once the release is installed no later run
-  fills the folder. After a failure that another try could pass (the
-  index was unreachable, the time budget ran out), the assistant's
-  environment stays without the package until the next release or the
-  command below; the status entry keeps `"final": false` for such a
-  failure and the doctor's row says why.
+- **A failed fill is tried again.** The assistant's side never holds the
+  release, so a failed fill leaves the release installed without the
+  folder. After a failure that another try could pass (the index was
+  unreachable, the time budget ran out), the status entry keeps
+  `"final": false`, `attempts` and `retry_at` (the owner's own backoff,
+  1, 2, 4, 8, 16, then 24 hours). A later run of the updater with the
+  release already installed builds the folder and its record in
+  `.staging-resident-<tag>` beside the release, which the owner holds,
+  with the same plan and checks, and moves them into the installed
+  release only when whole: the folder first, the record last. A try that
+  fails leaves the release as it was and sets the next `retry_at`. A
+  failure the same release always gives (`"final": true`) is not tried
+  again. The doctor's row and `update.py status` say when the next try is.
 - **Who takes it.** The hook takes `.packages.resident` only in a
   process whose copy of the code another account (the owner) holds and
   that process's account cannot write: the installed release, every

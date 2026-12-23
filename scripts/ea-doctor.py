@@ -2784,7 +2784,9 @@ def check_resident_packages() -> None:
             import update_status
             st = update_status.load_status(_private_dir()).get("resident_packages") or {}
             if st.get("why") and st.get("version") == update_status.installed(REPO).get("version"):
-                notes.append(f"the update to {st['version']} did not install them: {str(st['why'])[:300]}")
+                notes.append(f"the update to {st['version']} did not install them: {str(st['why'])[:300]}"
+                             + (f"; the updater tries again after {st['retry_after']}"
+                                if st.get("retry_after") and st.get("final") is False else ""))
         except Exception:
             pass
     said = [f"its Python environment lacks {', '.join(lacks)}"] if lacks else []

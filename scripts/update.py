@@ -988,6 +988,13 @@ def _resident_packages():
     return resident_packages
 
 
+def _updater_base() -> str:
+    """The folder of the interpreter this run's Python was made from: what
+    a venv made from it names as `home` in its pyvenv.cfg."""
+    exe = getattr(sys, "_base_executable", "") or sys.executable
+    return os.path.dirname(os.path.realpath(exe))
+
+
 def resident_plan(paths: "Paths", commit: str) -> dict | None:
     """What the release at `commit` (verified) needs that the assistant
     account's own Python environment, `<its copy>/.venv`, lacks, and the
@@ -1030,7 +1037,14 @@ def resident_plan(paths: "Paths", commit: str) -> dict | None:
     mine = sys.implementation.cache_tag
     if venv.python != mine:
         out["why"] = (f"the assistant's environment is {venv.python} and the updater runs on {mine}; "
-                      "it installs files for its own Python version only")
+                      "it installs files for its own Python version only, so the pip command "
+                      "below installs them")
+        return out
+    ours = _updater_base()
+    if not venv.base or os.path.realpath(venv.base) != ours:
+        out["why"] = ("the assistant's environment is not shown to be made from the updater's own "
+                      f"Python build (its pyvenv.cfg {'names another interpreter' if venv.base else 'names none'}); "
+                      "files built for one build can fail in another, so the pip command below installs them")
         return out
     todo, uncovered = pp.plan(entries, gone, venv.version)
     if uncovered:
@@ -1117,13 +1131,119 @@ def resident_step(paths: "Paths", staged: Path, commit: str, tag: str) -> dict |
             "the release installs without them")
         entry["why"] = f"the pinned install failed [{code}]: {_plain(e, 200)}"
         # False: the same release may fill the folder on another try (the
-        # index, the time budget). No run tries again; the entry keeps
-        # which kind it was.
+        # index, the time budget); retry_resident makes it once the entry's
+        # retry_at has passed.
         entry["final"] = bool(getattr(e, "final", False))
+        if not entry["final"]:
+            _resident_backoff(entry, 1)
         return entry
     say(f"the assistant's packages: installed {', '.join(_labels(rows))}")
     entry.update(installed=rows, why="")
     return entry
+
+
+def _resident_backoff(entry: dict, attempts: int, now: float | None = None) -> None:
+    """Say in `entry` that the fill was tried `attempts` times and when the
+    next try is: the owner's own backoff (PIN_BACKOFF_H)."""
+    at = (now if now is not None else time.time()) + PIN_BACKOFF_H[min(attempts, len(PIN_BACKOFF_H)) - 1] * 3600
+    entry.update(attempts=attempts, retry_at=at,
+                 retry_after=datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def _resident_retry_due(paths: "Paths", st: dict, now: float) -> dict | None:
+    """The status entry `resident_packages` when its fill of the installed
+    release failed in a way another try could pass and the next try is due;
+    else None."""
+    entry = st.get("resident_packages")
+    if not isinstance(entry, dict) or entry.get("final") is not False or not entry.get("why"):
+        return None
+    tag = str(entry.get("version") or "")
+    if not tag or tag != st.get("installed") or link_target(paths.releases, "current") != tag:
+        return None
+    if now < float(entry.get("retry_at") or 0):
+        return None
+    release = paths.releases / tag
+    rpk = _resident_packages()
+    if release.is_symlink() or not release.is_dir() or (release / rpk.TARGET).exists() \
+            or (release / rpk.MANIFEST).exists():
+        return None
+    return entry
+
+
+def retry_resident(paths: "Paths", st: dict, now: float | None = None) -> bool:
+    """Another try at the assistant's packages of the installed release,
+    after a fill that failed in a way another try could pass (a status
+    entry with `"final": false`, `retry_at` passed). The folder and its
+    record are built in a sibling of the release that the owner holds
+    (`.staging-resident-<tag>`) with the same plan and checks as
+    install_resident, then moved into the release whole: the folder first,
+    the record last, so a process of the assistant never reads a record
+    without its folder. A try that fails leaves the release as it was and
+    sets the next `retry_at`. True when `st` changed. Never holds an update:
+    every error ends in the entry."""
+    now = time.time() if now is None else now
+    entry = _resident_retry_due(paths, st, now)
+    if entry is None:
+        return False
+    tag = entry["version"]
+    attempts = int(entry.get("attempts") or 1) + 1
+    rpk = _resident_packages()
+    release = paths.releases / tag
+    sibling = paths.releases / f".staging-resident-{tag}"
+
+    def failed(why: str, final: bool = False) -> bool:
+        entry.update(at=now_iso(), why=_plain(why, 300), final=final)
+        if final:
+            for k in ("retry_at", "retry_after"):
+                entry.pop(k, None)
+            entry["attempts"] = attempts
+        else:
+            _resident_backoff(entry, attempts, now)
+        say(f"the assistant's packages: {tag}: {entry['why']}")
+        return True
+
+    shutil.rmtree(sibling, ignore_errors=True)
+    try:
+        trust = trust_root(paths)
+        commit = verify_release(paths.cache, tag, paths.signers, keys=set(release_keys(trust)))
+        if commit[:7] != st.get("installed_commit"):
+            return False
+        plan = resident_plan(paths, commit)
+        if plan is None:
+            # nothing is lacking any more (the owner ran the command, or the
+            # release lists nothing the environment lacks)
+            st.pop("resident_packages", None)
+            say(f"the assistant's packages: {tag}: its environment lacks nothing now")
+            return True
+        entry["lacks"] = plan["lacks"][:20]
+        if plan["todo"] is None:
+            return failed(plan["why"] or "the pinned list offers nothing for them")
+        say(f"the assistant's packages: trying again for {tag}: "
+            f"{', '.join(e.label for e in plan['todo'])}")
+        sibling.mkdir(mode=0o700)
+        rows = install_resident(paths, sibling, plan, commit, tag)
+        # The release must be as it was when the try began.
+        if link_target(paths.releases, "current") != tag or (release / rpk.TARGET).exists() \
+                or (release / rpk.MANIFEST).exists():
+            return failed("the installed release changed during the try")
+        os.rename(sibling / rpk.TARGET, release / rpk.TARGET)
+        try:
+            os.rename(sibling / rpk.MANIFEST, release / rpk.MANIFEST)
+        except OSError:
+            shutil.rmtree(release / rpk.TARGET, ignore_errors=True)
+            raise
+    except Exception as e:
+        code = getattr(e, "code", "error")
+        return failed(f"the pinned install failed [{code}]: {_plain(e, 200)}",
+                      final=bool(getattr(e, "final", False)))
+    finally:
+        shutil.rmtree(sibling, ignore_errors=True)
+    say(f"the assistant's packages: installed {', '.join(_labels(rows))} into {tag}/{rpk.TARGET}")
+    entry.update(at=now_iso(), installed=rows, why="")
+    for k in ("final", "retry_at", "retry_after"):
+        entry.pop(k, None)
+    entry["attempts"] = attempts
+    return True
 
 
 # A pinned install's work folder older than this is a run that was killed.
@@ -1694,6 +1814,11 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             raise
         st.pop("last_error", None)
         if target is None:
+            if not dry_run:
+                try:
+                    retry_resident(paths, st)
+                except Exception as e:      # a retry never fails a run
+                    say(f"the assistant's packages: the retry did not run ({type(e).__name__}: {str(e)[:200]})")
             save_status(paths, st)
             if not quiet:
                 say(f"up to date: {st.get('installed') or st.get('installed_commit') or '?'} "
@@ -2231,6 +2356,11 @@ def _print_status(st: dict, as_json: bool) -> None:
     if pk.get("version") and pk["version"] == st.get("installed"):
         print(f"packages:   {', '.join(_labels(pk.get('installed') or []))} (installed with "
               f"{pk['version']} from its pinned list)")
+    rp = st.get("resident_packages") or {}
+    if rp.get("why") and rp.get("version") == st.get("installed"):
+        print(f"assistant's packages: not installed ({rp['why']})"
+              + (f"; the next try is after {rp['retry_after']}" if rp.get("retry_after") and rp.get("final") is False
+                 else "; not tried again for this release" if rp.get("final") else ""))
     held = st.get("held_back") or {}
     if held:
         print(f"held back:  {held.get('version')} ({held.get('reason')})")

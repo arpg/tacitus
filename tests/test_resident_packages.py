@@ -58,11 +58,16 @@ def _no_group_write(top: Path) -> None:
     os.chmod(top, os.stat(top).st_mode & ~0o022)
 
 
-def fake_venv(lanes: Path, have: dict | None = None, lib: str = TAG, records: dict | None = None) -> Path:
+def fake_venv(lanes: Path, have: dict | None = None, lib: str = TAG, records: dict | None = None,
+              home: str | None = None) -> Path:
     """An environment as the owner reads it: `bin/python3`, one lib folder,
-    a dist-info folder per held package (`records`: its RECORD text)."""
+    a dist-info folder per held package (`records`: its RECORD text), and a
+    pyvenv.cfg naming the interpreter it was made from (the updater's own
+    unless `home` says another; "" writes none)."""
     venv = lanes / ".venv"
     (venv / "bin").mkdir(parents=True)
+    if home != "":
+        (venv / "pyvenv.cfg").write_text(f"home = {home or update._updater_base()}\ninclude-system-site-packages = false\n")
     (venv / "bin" / "python3").write_text("")
     site = venv / "lib" / lib / "site-packages"
     site.mkdir(parents=True)
@@ -739,3 +744,156 @@ def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, m
     [r] = rows()
     assert r["status"] == "WARN" and "made-up-old>=2.0 (installed 1.0)" in r["detail"]
     assert f"the account {pwd.getpwuid(ME).pw_name} holds that environment's folder, not ea-bot" in r["detail"]
+
+
+# ── another try, once the release is installed ───────────────────────
+
+def _make_due(pkg, **entry_kw) -> None:
+    """The status entry as a later run finds it, its next try now (or
+    with the keys of `entry_kw` set)."""
+    st = us.load_status(pkg["paths"].private)
+    st["resident_packages"].update(dict(retry_at=0, **entry_kw))
+    update.save_status(pkg["paths"], st)
+
+
+def _failed_first_fill(pkg):
+    fake_venv(pkg["lanes"])
+    _set_update(pkg, package_index=(pkg["tmp"] / "index-that-is-away").as_uri())
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    assert _apply(pkg) == 0
+    st = _resident_status(pkg)
+    assert st["final"] is False and st["attempts"] == 1 and st["retry_at"] > 0 and st["retry_after"]
+    assert not (pkg["live"] / ".packages.resident").exists()
+
+
+@needs_pip
+def test_a_later_run_fills_the_installed_release_when_the_index_is_back(pkg, capsys):
+    _failed_first_fill(pkg)
+    _set_update(pkg, package_index=pkg["url"])
+    _make_due(pkg)
+    assert _apply(pkg) == 0
+    out = capsys.readouterr().out
+    assert "trying again for v0.1.3" in out and "installed made-up-client==1.2.3" in out
+    release = pkg["live"]
+    assert (release / ".packages.resident" / "made_up_client" / "__init__.py").exists()
+    doc = json.loads((release / ".packages.resident.json").read_text())
+    assert doc["release"] == "v0.1.3" and doc["commit"] == git(pkg["origin"], "rev-parse", "v0.1.3^{commit}")
+    st = _resident_status(pkg)
+    assert st["why"] == "" and len(st["installed"]) == 1
+    assert not {"final", "retry_at", "retry_after"} & set(st)
+    assert not list((pkg["opt"] / "ea-system.releases").glob(".staging-resident-*"))
+    assert not list(pkg["paths"].dir.glob(".pinned-*"))
+    for p in [release / ".packages.resident", *(release / ".packages.resident").rglob("*")]:
+        assert not p.stat().st_mode & 0o022 and p.stat().st_mode & 0o004
+
+
+@needs_pip
+def test_a_run_before_the_next_try_runs_no_pip(pkg, monkeypatch):
+    _failed_first_fill(pkg)
+    _set_update(pkg, package_index=pkg["url"])
+    calls = _spy_runs(monkeypatch)
+    assert _apply(pkg) == 0
+    assert calls == [] and not (pkg["live"] / ".packages.resident").exists()
+
+
+@needs_pip
+def test_a_final_failure_is_not_tried_again(pkg, monkeypatch):
+    _failed_first_fill(pkg)
+    _set_update(pkg, package_index=pkg["url"])
+    _make_due(pkg, final=True)
+    calls = _spy_runs(monkeypatch)
+    assert _apply(pkg) == 0
+    assert calls == [] and not (pkg["live"] / ".packages.resident").exists()
+
+
+@needs_pip
+def test_a_try_that_fails_again_backs_off_and_leaves_the_release_as_it_was(pkg, monkeypatch):
+    _failed_first_fill(pkg)
+    _make_due(pkg)                                       # the index is still away
+    before = sorted(p.name for p in pkg["live"].iterdir())
+    assert _apply(pkg) == 0
+    st = _resident_status(pkg)
+    assert st["attempts"] == 2 and st["final"] is False and st["retry_at"] > 0
+    assert sorted(p.name for p in pkg["live"].iterdir()) == before
+    assert not list((pkg["opt"] / "ea-system.releases").glob(".staging-resident-*"))
+
+
+@needs_pip
+def test_a_try_that_fails_midway_leaves_no_folder_and_no_record(pkg, monkeypatch):
+    _failed_first_fill(pkg)
+    _set_update(pkg, package_index=pkg["url"])
+    _make_due(pkg)
+    real = os.rename
+
+    def rename(src, dst, *a, **kw):
+        if str(dst).endswith(".packages.resident.json"):
+            raise OSError("no space left")
+        return real(src, dst, *a, **kw)
+    monkeypatch.setattr(os, "rename", rename)
+    assert _apply(pkg) == 0
+    live = pkg["live"]
+    assert not (live / ".packages.resident").exists() and not (live / ".packages.resident.json").exists()
+    st = _resident_status(pkg)
+    assert "the pinned install failed" in st["why"] and st["attempts"] == 2
+
+
+@needs_pip
+def test_a_retry_for_a_release_that_is_no_longer_installed_does_nothing(pkg, monkeypatch):
+    _failed_first_fill(pkg)
+    _make_due(pkg, version="v0.0.9")
+    calls = _spy_runs(monkeypatch)
+    assert _apply(pkg) == 0 and calls == []
+
+
+@needs_pip
+def test_an_environment_that_lacks_nothing_now_drops_the_entry(pkg):
+    _failed_first_fill(pkg)
+    (pkg["lanes"] / ".venv" / "lib" / TAG / "site-packages" / "made_up_client-1.3.0.dist-info").mkdir()
+    _make_due(pkg)
+    assert _apply(pkg) == 0
+    assert "resident_packages" not in us.load_status(pkg["paths"].private)
+
+
+@needs_pip
+def test_the_doctor_and_status_say_when_the_next_try_is(pkg, home, monkeypatch, capsys):
+    _failed_first_fill(pkg)
+    st = _resident_status(pkg)
+    [r] = _doctor(monkeypatch, pkg, home)()
+    assert f"the updater tries again after {st['retry_after']}" in r["detail"]
+    capsys.readouterr()
+    update._print_status(us.load_status(pkg["paths"].private), False)
+    assert f"the next try is after {st['retry_after']}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("home", ["/opt/another-build/bin", ""])
+def test_an_environment_not_shown_to_be_of_the_updaters_build_gets_no_folder(pkg, monkeypatch, capsys, home):
+    fake_venv(pkg["lanes"], home=home)
+    calls = _spy_runs(monkeypatch)
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    assert _apply(pkg) == 0 and calls == []
+    assert us.installed(pkg["live"])["version"] == "v0.1.3"
+    assert not (pkg["live"] / ".packages.resident").exists()
+    st = _resident_status(pkg)
+    assert "not shown to be made from the updater" in st["why"]
+    assert ("names none" in st["why"]) == (home == "")
+    assert "the pip command below installs them" in st["why"] and "final" not in st
+
+
+def test_another_python_version_says_the_pip_command_installs_them(pkg):
+    fake_venv(pkg["lanes"], lib="python3.9")
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", H))
+    assert _apply(pkg) == 0
+    assert "cpython-39" in _resident_status(pkg)["why"]
+    assert "the pip command below installs them" in _resident_status(pkg)["why"]
+
+
+def test_the_environment_reads_the_interpreter_its_config_names(tmp_path):
+    venv = fake_venv(tmp_path, home="/usr/lib/made-up/bin")
+    assert rpk.read_venv(venv).base == "/usr/lib/made-up/bin"
+    (venv / "pyvenv.cfg").write_text("home = relative/bin\n")
+    assert rpk.read_venv(venv).base == ""
+    (venv / "pyvenv.cfg").write_text("home = /x\n" + "y" * 9000)
+    assert rpk.read_venv(venv).base == ""
+    (venv / "pyvenv.cfg").unlink()
+    (venv / "pyvenv.cfg").symlink_to("/etc/hostname")
+    assert rpk.read_venv(venv).base == ""
