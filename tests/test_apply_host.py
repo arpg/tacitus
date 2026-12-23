@@ -548,6 +548,29 @@ def test_a_route_to_the_chats_socket_is_done_and_is_never_moved_back_to_tcp(tmp_
     assert re.search(DONE, section, re.M) and "the socket is not there now" in section
 
 
+def test_the_status_of_a_real_tailscale_reads_as_the_hand_written_one_does(tmp_path):
+    """The files named `captured-<version>-*` are the output of `tailscale
+    serve status --json` from a real client (host name and socket path made
+    up, every other byte kept). The root step reads them as it reads the
+    hand-written configs; the socket capture is the same bytes as the
+    hand-written one."""
+    script, env, log, state, owner = _host(tmp_path)
+    sock = socket_at(_chat_socket(owner))
+    captured = sorted(p.name for p in SERVE_FIXTURES.glob("captured-*.json"))
+    assert {n.split("-", 2)[2] for n in captured} == {"socket.json", "tcp.json"}, captured
+    for name in captured:
+        kind = name.split("-", 2)[2]
+        if kind == "socket.json":
+            assert serve_fixture(name, sock) == serve_fixture(kind, sock), name
+        (state / "serve.json").write_text(serve_fixture(name, sock))
+        section = _serve_section(script, env)
+        assert re.search(DONE, section, re.M), (name, section)
+        if kind == "socket.json":
+            assert "on a private Unix socket, the strong way" in section, name
+        else:
+            assert "over loopback TCP, the weaker way" in section, name
+
+
 def test_only_the_handler_on_the_chats_own_port_and_path_counts(tmp_path):
     """The check read the status as text and took any line with `unix:` on
     the chat's path, or the chat's TCP target anywhere, for the chat's
