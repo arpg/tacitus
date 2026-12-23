@@ -3,7 +3,7 @@ message parked while the bot drains for a restart, the ack reaction,
 `stop`, `usage`, the bot's own commands, the tier tag, the EA switch and
 the quick answers, before any model turn.
 
-Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
+Moved from ea-chat-bot.py (docs/dev/bot-split.md).
 """
 import logging
 import time
@@ -17,6 +17,7 @@ from preprocessor.chatbot.claude_run import _cancel_thread_runs, _turn_cancel
 from preprocessor.chatbot.turn_prompt import _purge_stale_bodies
 from preprocessor.chatbot.quick import _quick_answer, _quick_record
 from preprocessor.chatbot.room_sessions import _handle_bot_command
+from preprocessor.chatbot.rooms import _handle_pair_link
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -29,15 +30,48 @@ _thread_busy = None
 _usage_refresh_run = None
 
 
+# A path from the checkout, so each line says which folder to run it in.
+RESUME_COMMAND = "python3 preprocessor/policy_switches.py resume"
+
+
+def _paused_text(owner_paused: bool) -> str:
+    """The line a message gets while the assistant is paused, for the pause
+    that holds: the owner's own (policy_switches.py pause, which only his
+    `resume` lifts) or the one in ea-config.json (which `resume` lifts too)."""
+    name = _brand.assistant()
+    if owner_paused:
+        return (f":double_vertical_bar: {name} is paused by you. Background maintenance continues. "
+                f"To resume, run `{RESUME_COMMAND}` as yourself in {name}'s folder on the "
+                f"computer {name} runs on.")
+    return (f":double_vertical_bar: {name} is paused (`ea_enabled: false` in ea-config.json). "
+            f"Background maintenance continues. Set `ea_enabled: true` to resume, or run "
+            f"`{RESUME_COMMAND}` as yourself in {name}'s folder.")
+
+
+def _owner_paused() -> bool:
+    """Whether the owner's own pause holds. A read that fails says no: the
+    line then names the file's pause, and `resume` lifts either."""
+    try:
+        from preprocessor import policy_switches as _policy
+        return bool(_policy.owner_paused())
+    except Exception:
+        return False
+
+
 def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply, session_key,
                draining):
-    """1. The gate, before any model turn (handle_message_async): the
-    hand-off's side session, the message parked while the bot drains for a
-    restart, the ack reaction, `stop`, `usage`, the bot's own commands, the
-    tier tag, the EA switch and the quick answers. None when one of them
-    answered the message; else what the rest of the turn runs on. `draining`
-    is the bot's _DRAINING as the message reached the turn: the SIGTERM
-    handler sets it again, so the gate takes it from the bot."""
+    """1. The gate, before any model turn (handle_message_async): a pasted
+    pairing link, the hand-off's side session, the message parked while the
+    bot drains for a restart, the ack reaction, `stop`, `usage`, the bot's
+    own commands, the tier tag, the EA switch and the quick answers. None
+    when one of them answered the message; else what the rest of the turn
+    runs on. `draining` is the bot's _DRAINING as the message reached the
+    turn: the SIGTERM handler sets it again, so the gate takes it from the
+    bot."""
+    # A pairing link of the web chat is the bot's own to answer on every
+    # front end, before the message is parked, kept or handed to a model.
+    if _handle_pair_link(channel, thread_ts, msg_ts, user_msg):
+        return
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
     if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
         from preprocessor import session_registry as _hs
@@ -123,9 +157,7 @@ def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply
         if not _is_ea_enabled():
             FRONTEND.post(
                 channel=channel, thread_ts=thread_ts,
-                text=f":double_vertical_bar: {_brand.assistant()} is paused (`ea_enabled: false` "
-                     "in ea-config.json). Background maintenance continues. "
-                     "Set `ea_enabled: true` to resume.",
+                text=_paused_text(_owner_paused()),
             )
             _swap_reaction(channel, msg_ts, "eyes", "double_vertical_bar")
             with _active_lock:

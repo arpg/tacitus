@@ -266,6 +266,7 @@ def defaults(h: "Harness") -> dict:
         "report_usage": {"session": 12},
         "format_usage_report": "Usage: 12% of the session.",
         "_handle_bot_command": False,
+        "_owner_paused": False,
         "_quick_answer": None,
         "_quick_record": None,
         # the session and the lane
