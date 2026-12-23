@@ -361,6 +361,14 @@ def test_the_profile_can_carry_one_rule_on_abstract_addresses(tmp_path):
         # the trial name and the rule together, as the step loads it to ask
         trial = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi} ea-mail-mediator-check abstract")
         assert "profile ea-mail-mediator-check flags=(attach_disconnected) {" in trial and rule in trial
+        # Without the rule the profile says, in a comment in its place,
+        # whether the step asked this kernel; no rule changes with it.
+        for state, said in (("unheld", "the root step asked, and under this kernel"),
+                            ("unasked", "the root step had no aa-exec to ask this kernel with")):
+            noted = _sandbox_call(f'mediator_apparmor_profile /home/owner {abi} "" {state}').splitlines()
+            (line,) = [ln for ln in noted if ln not in plain]
+            assert line.startswith("  # No rule on sockets with an abstract address: ") and said in line
+            assert [ln for ln in noted if ln != line] == plain
 
     def report(on_disk: str) -> str:
         f = tmp_path / "ea-mail-mediator"
@@ -439,6 +447,8 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout, (r.stdout, r.stderr)
     assert rule not in target.read_text() and "abi <abi/4.0>," in target.read_text()
     assert "without its rule on abstract addresses" in r.stdout and "stays reachable" in r.stdout
+    asked = "  # No rule on sockets with an abstract address: the root step asked, and under this kernel"
+    assert asked in target.read_text()
     # A form with the rule under which a process loses its own sockets is
     # not taken either: the plain form stays.
     r = run('#!/bin/bash\nexit 0\n', serves='[ -n "${@: -1}" ] && exit 1; exit 0')
@@ -446,7 +456,7 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     # A parser that does not take the rule: the plain form, and no error.
     r = run('#!/bin/bash\nfor a in "$@"; do f="$a"; done\n! grep -q "audit deny unix" "$f"\n')
     assert r.returncode == 0 and rule not in target.read_text(), (r.stdout, r.stderr)
-    assert "without its rule on abstract addresses" in r.stdout
+    assert "without its rule on abstract addresses" in r.stdout and asked in target.read_text()
     r = run('#!/bin/bash\n[ "$1" = --version ] && { echo "made-up parser 2"; exit 0; }\nexit 1\n')
     assert r.returncode == 1 and "it needs 3.0 or later" in r.stdout and "made-up parser 2" in r.stdout
     assert not target.exists()
@@ -493,7 +503,9 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     r = run(both, serves="exit 1", define="mediator_apparmor_asks() { return 1; }; ")
     assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout, (r.stdout, r.stderr)
     assert "(not tested: this host has no aa-exec or no /usr/bin/python3" in r.stdout
-    assert "audit deny unix" not in target.read_text() and "rule on abstract addresses" not in r.stdout
+    assert "audit deny unix" not in target.read_text()
+    assert "the root step had no aa-exec to ask this kernel with" in target.read_text()
+    assert "nothing to ask this kernel with" in r.stdout and "apparmor-utils" in r.stdout
     assert "not tested" not in run(both).stdout
     # What it asks, under the profile: a socket pair, a connect to a socket
     # at a path of its own, which it removes again, and a look at process 1.

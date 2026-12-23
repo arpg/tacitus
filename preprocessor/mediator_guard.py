@@ -34,7 +34,9 @@ resident, so a file or socket of the owner's there, in the home or at a
 daemon a group of the owner's opens, under a name no list has, stays
 reachable; so does a socket with an abstract address unless the profile
 on disk carries its rule on those, which the root step writes only where
-this host's kernel holds it.
+this host's kernel holds it. A profile without the rule says in a line
+of its own whether the step asked the kernel; one that says neither is
+from before the rule, which is a warning with the root step as its fix.
 
 This reads the running mediator and changes nothing:
 
@@ -112,11 +114,20 @@ def daemon_paths(text: str | None = None) -> list[str]:
     return _list("DAEMON_HIDDEN", text)
 
 
-def abstract_rule(text: str | None = None) -> str:
-    """The profile's rule on sockets with an abstract address
-    (MEDIATOR_AA_ABSTRACT_RULE of deploy/mediator-sandbox.sh)."""
+# What a profile says of sockets with an abstract address, and the name
+# in deploy/mediator-sandbox.sh of the line that says it: the rule itself;
+# the root step asked and this kernel does not hold it; the step had
+# nothing to ask with. A profile with none of the three is from before
+# the rule ("").
+ABSTRACT_LINES = {"abstract": "MEDIATOR_AA_ABSTRACT_RULE", "unheld": "MEDIATOR_AA_ABSTRACT_UNHELD",
+                  "unasked": "MEDIATOR_AA_ABSTRACT_UNASKED"}
+
+
+def abstract_line(state: str = "abstract", text: str | None = None) -> str:
+    """The profile line for `state` (ABSTRACT_LINES), as
+    deploy/mediator-sandbox.sh has it; '' when it has none."""
     text = SANDBOX_SH.read_text() if text is None else text
-    m = re.search(r"^MEDIATOR_AA_ABSTRACT_RULE='([^']*)'", text, re.M)
+    m = re.search(rf"^{ABSTRACT_LINES[state]}='([^']*)'", text, re.M)
     return m.group(1) if m else ""
 
 
@@ -301,25 +312,31 @@ def profile_abi(path: Path = PROFILE_FILE) -> str:
         return ""
 
 
-def _abstract(text: str) -> bool:
-    rule = abstract_rule()
-    return bool(rule) and rule in (ln.strip() for ln in text.splitlines())
+def _abstract(text: str) -> str:
+    lines = {ln.strip() for ln in text.splitlines()}
+    for state in ABSTRACT_LINES:
+        line = abstract_line(state)
+        if line and line in lines:
+            return state
+    return ""
 
 
-def profile_abstract(path: Path = PROFILE_FILE) -> bool:
-    """Whether the profile on disk carries the rule on sockets with an
-    abstract address; False with no file."""
+def profile_abstract(path: Path = PROFILE_FILE) -> str:
+    """What the profile on disk says of sockets with an abstract address:
+    "abstract" (it carries the rule), "unheld" (the root step asked and
+    this kernel does not hold the rule), "unasked" (the step had nothing
+    to ask with), or '' (a profile from before the rule, or no file)."""
     try:
         return _abstract(path.read_text())
     except OSError:
-        return False
+        return ""
 
 
 def profile_matches(home: Path, path: Path = PROFILE_FILE) -> bool | None:
     """The profile file on disk is the one the code writes for `home` now,
-    in the form the file is in (its AppArmor version, with or without the
-    rule on abstract addresses); None when there is no file or the text
-    cannot be made."""
+    in the form the file is in (its AppArmor version, and what it says of
+    abstract addresses); None when there is no file or the text cannot be
+    made."""
     try:
         on_disk = path.read_text()
     except OSError:
@@ -329,7 +346,7 @@ def profile_matches(home: Path, path: Path = PROFILE_FILE) -> bool | None:
         return False
     try:
         r = subprocess.run(["bash", "-c", '. "$0"; mediator_apparmor_profile "$1" "$2" "" "$3"', str(SANDBOX_SH),
-                            str(home), abi, "abstract" if _abstract(on_disk) else ""],
+                            str(home), abi, _abstract(on_disk)],
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -371,22 +388,29 @@ UNLISTED = ("a file or socket of yours in /tmp or your home, or a daemon's socke
             "under a name its lists do not have (/tmp is shared with the assistant's account)")
 
 
-def still_open(r: dict, abstract: bool = False) -> list[str]:
+ABSTRACT_OPEN = "a socket with an abstract address, such as a display that asks a local user for no cookie"
+ABSTRACT_WHY = {
+    "unheld": "the root step asked, and under this host's kernel the profile's rule on those refuses nothing",
+    "unasked": "the root step had no aa-exec to ask this host's kernel with; install it (the apparmor-utils "
+               "package) and run the step again",
+    "": "the profile is from before its rule on those",
+}
+
+
+def still_open(r: dict, abstract: str = "") -> list[str]:
     """What the level `r` shows leaves reachable to the mediator on any
-    host, in words. `abstract`: the profile on disk carries the rule on
-    abstract addresses. Empty with no sandbox (everything is open then,
-    and the verdict says that)."""
+    host, in words. `abstract`: what the profile on disk says of abstract
+    addresses (profile_abstract). Empty with no sandbox (everything is
+    open then, and the verdict says that)."""
     if enforced(r["label"]):
-        out = [] if abstract else ["a socket with an abstract address, such as a display that asks a local "
-                                   "user for no cookie (the profile on this host has no rule on those: "
-                                   "its kernel holds none, or the root step ran before the rule)"]
+        out = [] if abstract == "abstract" else [f"{ABSTRACT_OPEN} ({ABSTRACT_WHY.get(abstract, ABSTRACT_WHY[''])})"]
         return out + [UNLISTED]
     if not r["sandboxed"]:
         return []
     return ["every socket with an abstract address", "a socket of yours made in /tmp after it started", UNLISTED]
 
 
-def _open_words(r: dict, abstract: bool) -> str:
+def _open_words(r: dict, abstract: str) -> str:
     items = still_open(r, abstract)
     return f" Not closed at this level: {'; '.join(items)}." if items else ""
 
@@ -399,13 +423,15 @@ def level(r: dict) -> str:
     return "mounts" if r["sandboxed"] else "none"
 
 
-def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: bool = False) -> tuple[str, str, str]:
+def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: str = "unheld") -> tuple[str, str, str]:
     """(status, detail, fix) for what inspect() read: PASS when the profile
     holds, WARN when the guard rests on mounts alone or is gone. The fix
     is empty when no run of the root step changes the level (a host that
     cannot run the profile, with a unit that has every line it can). The
-    detail ends with what the level leaves open (still_open); `abstract`
-    says the profile on disk carries the rule on abstract addresses."""
+    detail ends with what the level leaves open (still_open). `abstract`
+    is what the profile on disk says of abstract addresses
+    (profile_abstract): a profile from before that rule is a warning, since
+    the root step has not asked this kernel yet."""
     lapsed = r["writable"]
     if enforced(r["label"]):
         if matches is False:
@@ -416,11 +442,17 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: bool 
             return ("WARN", f"the mediator runs under {PROFILE}, but {PROFILE_FILE} could not be compared "
                             "with the profile this code writes (no file there, or the text could not be "
                             "made), so what it refuses is not known", FIX)
+        if not abstract:
+            return ("WARN", f"the mediator runs under {PROFILE}, and a write at any guarded name is refused "
+                            f"by its path, but {PROFILE_FILE} is from before the profile's rule on sockets "
+                            f"with an abstract address: {ABSTRACT_OPEN} answers the mediator. The root step "
+                            "asks this host's kernel whether it holds the rule and writes it where it does",
+                    FIX)
         detail = (f"AppArmor profile {PROFILE} in enforce mode{' (its form for AppArmor 3)' if abi == '3.0' else ''}: "
                   "a write at any guarded name is refused by its path, and so are a look into another "
                   "process and a connect to the sockets it lists by path (your session's, and the "
                   "container and virtual machine daemons' a group of yours opens)"
-                  + (" and to every socket with an abstract address" if abstract else ""))
+                  + (" and to every socket with an abstract address" if abstract == "abstract" else ""))
         if lapsed:
             detail += (f" ({len(lapsed)} of their read-only mounts went with a rewrite: "
                        f"{_names(lapsed)}; the profile covers them)")
@@ -434,7 +466,7 @@ def verdict(r: dict, matches: bool | None = None, abi: str = "", abstract: bool 
     exposed = (f" Credential stores it can read: {_names(readable)}." if readable else "")
     cannot = (r.get("host") or {}).get("no_apparmor") or ""
     ways, fixable = _ways_out(r)
-    ways = (f" {ways}" if ways else "") + _open_words(r, False)
+    ways = (f" {ways}" if ways else "") + _open_words(r, "")
     if cannot:
         why = (f" This host cannot run the AppArmor profile that holds them by path ({cannot}), "
                "so the mounts are the level it has.")
@@ -473,7 +505,7 @@ def check(home: Path | None = None, pid: int | None = None, *, proc: Path = Path
     r = inspect(home, pid, proc=proc)
     on = enforced(r["label"])
     return verdict(r, profile_matches(home) if on else None, profile_abi() if on else "",
-                   profile_abstract() if on else False)
+                   profile_abstract() if on else "")
 
 
 def main(argv=None) -> int:
@@ -487,7 +519,7 @@ def main(argv=None) -> int:
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     r = inspect(home, pid)
     on = enforced(r["label"])
-    abstract = profile_abstract() if on else False
+    abstract = profile_abstract() if on else ""
     status, detail, fix = verdict(r, profile_matches(home) if on else None, profile_abi() if on else "", abstract)
     if a.json:
         print(json.dumps(dict(r, level=level(r), abstract_rule=abstract, open=still_open(r, abstract),

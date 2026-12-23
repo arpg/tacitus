@@ -13,10 +13,11 @@
 #                                                    # which line stops it
 #     mediator_sandbox_report [apparmor]             # print what this host's unit
 #                                                    # holds and what it does not
-#     mediator_apparmor_profile <owner home> [abi] [name] [abstract]
+#     mediator_apparmor_profile <owner home> [abi] [name] [abstract|unheld|unasked]
 #                                                    # print the AppArmor profile
 #                                                    # (abi 4.0, or 3.0; with the
-#                                                    # rule on abstract addresses)
+#                                                    # rule on abstract addresses,
+#                                                    # or the line that says why not)
 #
 # The mediator runs as the owner and holds the mail tokens, so a fault in it,
 # or in a tool it runs, reaches whatever the owner may write. The sandbox
@@ -307,6 +308,12 @@ MEDIATOR_AA_ABIS="4.0 3.0"
 # The rule on sockets with an abstract address, which either form carries
 # where the root step found this host's kernel to hold it.
 MEDIATOR_AA_ABSTRACT_RULE='audit deny unix (connect, send) peer=(addr="@**"),'
+# The line a profile without that rule carries in its place, so the file
+# says whether the root step asked this kernel: a profile with neither the
+# rule nor one of these lines is from before the rule, and the next run of
+# the step asks.
+MEDIATOR_AA_ABSTRACT_UNHELD='# No rule on sockets with an abstract address: the root step asked, and under this kernel a process in the profile is not refused one.'
+MEDIATOR_AA_ABSTRACT_UNASKED='# No rule on sockets with an abstract address: the root step had no aa-exec to ask this kernel with.'
 
 # 0 when the profile file on disk carries that rule.
 mediator_apparmor_abstract() { grep -qxF "  $MEDIATOR_AA_ABSTRACT_RULE" "$MEDIATOR_AA_FILE" 2>/dev/null; }
@@ -347,13 +354,17 @@ _aa_lines() {
 # runs as root, changes no mount.
 mediator_apparmor_profile() {
     local priv="$1/.ea-private" abi="${2:-4.0}" name="${3:-$MEDIATOR_AA_NAME}" base userns abstract=""
-    if [ -n "${4:-}" ]; then
-        abstract="
+    case "${4:-}" in
+        abstract) abstract="
   # A socket with an abstract address has no path (the display's, an older
   # session bus): no connect and no datagram to one. The mediator and its
   # tools use none. The kernel log names each refusal.
-  $MEDIATOR_AA_ABSTRACT_RULE"
-    fi
+  $MEDIATOR_AA_ABSTRACT_RULE" ;;
+        unheld) abstract="
+  $MEDIATOR_AA_ABSTRACT_UNHELD" ;;
+        unasked) abstract="
+  $MEDIATOR_AA_ABSTRACT_UNASKED" ;;
+    esac
     if [ "$abi" = 3.0 ]; then
         base='  # What an unconfined process may do, class by class (this AppArmor has
   # no one rule for it); being looked into, never looking,
@@ -522,7 +533,7 @@ if len(sys.argv) > 1 and sys.argv[1]:
 # unit names it.
 # Needs AppArmor 3 or later and a home whose path a profile carries plainly.
 mediator_apparmor_install() {
-    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" untested="" rc=0 abstract=""
+    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" untested="" rc=0 abstract=unheld
     if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
         why="AppArmor is not enabled on this host"
     elif ! command -v apparmor_parser >/dev/null 2>&1; then
@@ -564,6 +575,8 @@ mediator_apparmor_install() {
                 mediator_apparmor_profile "$home" "$abi" "" "$abstract" > "$tmp"
             else
                 untested=1
+                abstract=unasked
+                mediator_apparmor_profile "$home" "$abi" "" "$abstract" > "$tmp"
             fi
             if ! install -m 644 -o root -g root "$tmp" "$MEDIATOR_AA_FILE" \
                     || ! apparmor_parser --replace --write-cache --quiet "$MEDIATOR_AA_FILE" >/dev/null 2>&1; then
@@ -595,10 +608,12 @@ mediator_apparmor_install() {
         return 1
     fi
     echo "  the mediator's AppArmor profile: $MEDIATOR_AA_FILE, loaded in its form for AppArmor $took (its owner files stay read-only by path)"
-    if [ -n "$abstract" ]; then
+    if [ "$abstract" = abstract ]; then
         echo "  with its rule on abstract addresses: a socket with no path (a display that asks a local user for no cookie) is refused"
     elif [ -z "$untested" ]; then
         echo "  without its rule on abstract addresses: under this kernel a process in the profile is not refused such a socket, so one stays reachable"
+    else
+        echo "  without its rule on abstract addresses: nothing to ask this kernel with, so a socket with no path stays reachable (install aa-exec, the apparmor-utils package, and run this step again)"
     fi
     [ -z "$refused" ] || echo "  (under this kernel the form for$refused refuses a process a unix socket of its own, so it is not used)"
     [ -z "$open" ] || echo "  (under this kernel the form for$open does not refuse a look into another process, so it is not used)"
