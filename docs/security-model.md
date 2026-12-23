@@ -2479,6 +2479,21 @@ what it leaves out (code on the resident side of an owner check,
 resident-only tools, and the install and diagnostic steps run at a
 terminal).
 
+`scripts/owner_facts_lint.py` checks the second half of the rule: each
+fact that decides a security question has one reader. Its table (`FACTS`)
+names each fact, the copy in resident space, the owner-private source and
+the one function that applies that source in an owner process: the
+owner's addresses and the institution's domains (`identity.json`,
+`institution.owner_addresses`, `own_address`, `own_draft_gmail`, `domains`), the pause and
+the gate switches (`policy.json`, `ea_config.is_ea_enabled`,
+`owner_allows`), the routing (`routing.json`), the chat owner
+(`chat.json`), the autonomy tiers, the closure policy and the plugin
+lock. Any other read of the copy from code that can run in an owner
+process fails `tests/test_owner_facts_lint.py`. An accepted read is a
+line in `EXCEPTIONS` with its reason; a listed line that no longer
+matches fails too. To read one of these facts, call its reader; pass it
+the profile you already parsed when you have one.
+
 **What it CAN do (by design):**
 - Create a draft: drafts sit in Outlook Drafts harmlessly until the
   user clicks Send
