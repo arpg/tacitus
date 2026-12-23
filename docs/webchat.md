@@ -289,8 +289,14 @@ link's `#tp=` before it is not seen. The pairing log takes one line a
 minute for such refusals. `signin_addresses.redact` leaves a
 pairing link out wherever it leaves a sign-in address out (the store's
 `owner_text` filter, the bot's log, the thread history, the briefing's
-chat read, exports, titles and the conversation index), which covers
-the other front ends, in time in proportion to the text's length. The
+chat read, exports, titles and the conversation index), in time in
+proportion to the text's length. On any other front end (Slack, or the
+primary beside the web chat in shadow mode) the server cannot refuse the
+message, so the bot answers it itself as the first step of the turn's
+gate (`chatbot/rooms.py`, `_handle_pair_link`): a warning that says how
+to make a new code, no model turn, the code ended where the bot serves
+the web chat's store, and the message replaced by its text with the link
+left out where the front end lets the bot change it. The
 Pair a browser dialog clears its link and QR code when it closes.
 
 *The command's store.* `scripts/webchat-pair.py` opens the store
@@ -485,7 +491,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"briefing", "answers"}`, `answers` `"thread"` or `"home"`; for `week` (This week, only read; Home, This week): `{"lines": [...], "patterns": [...]}`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
 | GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "sky", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
-| GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
+| GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "todo_away"?, "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked, by a condition's id or a history entry's `key` (a report's or a notice's own text, or a past condition's words, times and log lines) (Status light); 404 for neither; 403 "Details show only in Tacitus on your own network." for a relayed request |
 | POST | `/api/status/{id}/read` | `{}` → the summary as `GET /api/status` gives it: the owner read a notice, which ends in the history as read; 404 for an id that is no notice on the light; 403 for a relayed request, as above |
 | POST | `/api/status/seen` | `{}` → the summary with `news` 0: the owner opened the sheet, so the light's quiet mark goes on every device (History); any device that reads |
@@ -994,6 +1000,27 @@ trust): `tripwire`, `outbound`, `outbound-check`, `persistence` and
 `preferences` (`chat_notify.LIGHT_NOTICE_KINDS`). Each stays on the light,
 on top of its level, until the owner taps Got it, and ends in the history
 as read; the tripwire and a protection that did not hold are red and push.
+
+**A notice with a check behind it.** A notice that asks for a step is
+done with when the check behind that step passes: the light marks it
+read at its next look, and it ends in the history as cleared, not as
+read. `status_light.NOTICE_CHECKS` is the one table of those kinds. It
+holds `signin-grace`, which clears once the sign-in's posture
+(`tailnet_source.current_posture`) is no longer the grace; the `signin`
+condition goes on showing the posture as it stands. A check that cannot
+answer leaves the notice. Every other kind has no check behind it, since
+reading it is the point, and waits for Got it. The boundary audit's
+condition is no notice: it follows the audit's state file, so it clears
+at the audit's next clean run, daily or at once after
+`python3 scripts/boundary-audit.py` on the computer (its Details say so).
+
+**Away from home.** A relayed session may not mark a notice read (the
+drill-down's rule, below), so the app draws no Got it there. A condition
+whose words name the button carries a second form, `todo_away`, in which
+each sentence that names it gives way to "To clear this, open Tacitus on
+your own network." (`status_light.away_todo`), and the app shows that
+form wherever it draws no Got it. A card never names a button that is not
+on the screen.
 A report (`chat_notify.LIGHT_EVENT_KINDS`) asks nothing: it is an entry in
 the history. In debug mode the health room also gets each one as written,
 the log. A diagnostic report posts only in debug mode, and goes to the
