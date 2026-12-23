@@ -475,7 +475,10 @@ mediator_apparmor_asks() { command -v aa-exec >/dev/null 2>&1 && [ -x /usr/bin/p
 # when it got no answer (the listener did not start, aa-exec did not
 # start the try, a socket the work needs failed for a reason other than a
 # refusal, or the try ended some other way), which says nothing of the
-# kernel. The listener makes its own name from 128 random
+# kernel. When a socket the work needs failed that way, the errno is left
+# in MEDIATOR_AA_NOANSWER ("errno <n>", else empty) for the caller: the
+# same errno on a second run is a fact about this host
+# (mediator_apparmor_install). The listener makes its own name from 128 random
 # bits and hands it over in a file only root reads: abstract names are
 # one space for every account on the host, so a name another account
 # could guess is one it could take first. A parser and a kernel of
@@ -484,7 +487,8 @@ mediator_apparmor_asks() { command -v aa-exec >/dev/null 2>&1 && [ -x /usr/bin/p
 # the form with the one rule for all refuses every unix socket, and the
 # form that lists the classes does not. So the step asks, form by form.
 mediator_apparmor_serves() {
-    local addr="" ready="" listener="" rc=0 i
+    local addr="" ready="" listener="" rc=0 i out=""
+    MEDIATOR_AA_NOANSWER=""
     if [ -n "${2:-}" ]; then
         ready="$(mktemp)" || return 5
         /usr/bin/python3 -I -c '
@@ -515,7 +519,7 @@ time.sleep(180)
             return 5
         fi
     fi
-    aa-exec -p "${1:-$MEDIATOR_AA_NAME}" -- /usr/bin/python3 -I -c '
+    out="$(set -o pipefail; aa-exec -p "${1:-$MEDIATOR_AA_NAME}" -- /usr/bin/python3 -I -c '
 import os, shutil, socket, sys, tempfile
 try:
     a, b = socket.socketpair()
@@ -537,7 +541,8 @@ try:
         shutil.rmtree(d, ignore_errors=True)
 except PermissionError:
     sys.exit(1)
-except OSError:
+except OSError as e:
+    print("errno", int(e.errno or 0))
     sys.exit(5)
 if os.getpid() != 1 and os.geteuid() == 0:
     try:
@@ -560,7 +565,10 @@ if len(sys.argv) > 1 and sys.argv[1]:
         except OSError:
             sys.exit(5)
         sys.exit(4)
-' "$addr" >/dev/null 2>&1 || rc=$?
+' "$addr" 2>/dev/null | head -c 64)" || rc=$?
+    if [ "$rc" = 5 ] && [[ "$out" =~ ^errno\ [1-9][0-9]{0,3}$ ]]; then
+        MEDIATOR_AA_NOANSWER="$out"
+    fi
     if [ -n "$listener" ]; then
         kill "$listener" 2>/dev/null || true; wait "$listener" 2>/dev/null || true
         rm -f "$ready"
@@ -571,24 +579,74 @@ if len(sys.argv) > 1 and sys.argv[1]:
     return "$rc"
 }
 
-# _aa_declined <reason>: keep the reason this host's AppArmor does not hold
-# the profile in $MEDIATOR_AA_DECLINED, with the kernel and the parser that
-# were asked; with no reason, take the file away. One line each, each cut
-# by bytes so the whole stays within what the guard check reads, written
+# mediator_apparmor_asked <owner home>: one word for what this code's step
+# asks of a host: the forms in their order, the profile text of each form
+# with each line on abstract addresses, and the code that asks and decides.
+# The step keeps it beside a reason it leaves, and the guard check makes it
+# again from the code it runs (preprocessor/mediator_guard.py): a reason
+# kept by a step that asked something else is no reason for this code, so
+# the step is the fix again after an update that changes the profile or
+# adds a form. Empty when it cannot be made.
+mediator_apparmor_asked() {
+    local abi kind
+    command -v sha256sum >/dev/null 2>&1 || return 0
+    {
+        printf '%s\n' "$MEDIATOR_AA_ABIS"
+        for abi in $MEDIATOR_AA_ABIS; do
+            for kind in "" abstract unheld unusable unanswered unasked; do
+                mediator_apparmor_profile "$1" "$abi" "" "$kind"
+            done
+        done
+        declare -f mediator_apparmor_asks mediator_apparmor_serves mediator_apparmor_install
+    } 2>/dev/null | sha256sum | cut -c 1-64
+}
+
+# _aa_asked_lines <owner home>: what a kept reason is tied to, one line
+# each: the kernel, the parser, and what this code asks.
+_aa_asked_lines() {
+    printf 'kernel=%s\nparser=%s\nasked=%s\n' "$(uname -r | head -c 100)" \
+        "$(apparmor_parser --version 2>/dev/null | head -n 1 | head -c 200)" "$(mediator_apparmor_asked "$1")"
+}
+
+# _aa_declined <reason> <owner home> [no answer]: keep the reason this
+# host's AppArmor does not hold the profile in $MEDIATOR_AA_DECLINED, with
+# the kernel and the parser that were asked and what was asked of them
+# (_aa_asked_lines). With a third argument and no reason, keep only what
+# the questions with no answer ended in (`noanswer=`, under an empty first
+# line, which the guard check reads as no reason), for the next run to
+# compare. With neither, take the file away. One line each, each cut by
+# bytes so the whole stays within what the guard check reads, written
 # whole by rename. A folder or file that cannot be written costs the step
 # nothing: the guard check then names the step as before.
 _aa_declined() {
     local dir
-    if [ -z "$1" ]; then
+    if [ -z "$1" ] && [ -z "${3:-}" ]; then
         rm -f "$MEDIATOR_AA_DECLINED" 2>/dev/null || true
         return 0
     fi
     dir="$(dirname "$MEDIATOR_AA_DECLINED")"
     [ -d "$dir" ] || mkdir -m 755 "$dir" 2>/dev/null || return 0
-    ( umask 022; printf '%s\nkernel=%s\nparser=%s\n' "$(printf '%s' "$1" | tr -d '\n' | head -c 400)" \
-        "$(uname -r | head -c 100)" "$(apparmor_parser --version 2>/dev/null | head -n 1 | head -c 200)" \
-        > "$MEDIATOR_AA_DECLINED.new" ) 2>/dev/null \
+    ( umask 022
+      { printf '%s\n' "$(printf '%s' "$1" | tr -d '\n' | head -c 400)"
+        _aa_asked_lines "${2:-}"
+        [ -z "${3:-}" ] || printf 'noanswer=%s\n' "$(printf '%s' "$3" | tr -cd 'A-Za-z0-9.:; ' | head -c 150)"
+      } > "$MEDIATOR_AA_DECLINED.new" ) 2>/dev/null \
         && mv -f "$MEDIATOR_AA_DECLINED.new" "$MEDIATOR_AA_DECLINED" 2>/dev/null || true
+    return 0
+}
+
+# _aa_same_noanswer <owner home> <no answer>: the run before this one
+# ended in the same questions with no answer, for the same errno each,
+# under this kernel, this parser and this code. Only root's own regular
+# file counts.
+_aa_same_noanswer() {
+    local line want
+    [ -f "$MEDIATOR_AA_DECLINED" ] && [ ! -L "$MEDIATOR_AA_DECLINED" ] || return 1
+    want="$(_aa_asked_lines "$1"; printf 'noanswer=%s\n' "$(printf '%s' "$2" | tr -cd 'A-Za-z0-9.:; ' | head -c 150)")"
+    case "$want" in *"asked="$'\n'*) return 1 ;; esac
+    while IFS= read -r line; do
+        grep -Fxq -- "$line" "$MEDIATOR_AA_DECLINED" 2>/dev/null || return 1
+    done <<< "$want"
     return 0
 }
 
@@ -609,10 +667,13 @@ _aa_declined() {
 # none serves, the home's path) is kept in $MEDIATOR_AA_DECLINED for the
 # guard check; any other outcome takes that file away. A form whose
 # question got no answer (mediator_apparmor_serves, 5) is not such a
-# reason: the next run asks again.
+# reason: the next run asks again. One case of no answer does stay: a
+# socket the work needs that fails for the same errno, in the same forms,
+# on two runs under one kernel, one parser and one code. The first of the
+# two keeps what it saw and no reason; the second keeps the reason.
 # Needs AppArmor 3 or later and a home whose path a profile carries plainly.
 mediator_apparmor_install() {
-    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" silent="" untested="" rc=0 abstract=unusable stays=""
+    local home="$1" tmp="" why="" abi="" took="" parsed="" refused="" open="" silent="" untested="" rc=0 abstract=unusable stays="" errs="" seen=""
     if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
         why="AppArmor is not enabled on this host"
     elif ! command -v apparmor_parser >/dev/null 2>&1; then
@@ -643,7 +704,7 @@ mediator_apparmor_install() {
                     0) ;;
                     3) open="$open $abi"; continue ;;
                     1) refused="$refused $abi"; continue ;;
-                    *) silent="$silent $abi"; continue ;;
+                    *) silent="$silent $abi"; errs="$errs $abi:${MEDIATOR_AA_NOANSWER:-none}"; continue ;;
                 esac
                 # The same form with the rule on abstract addresses, when
                 # this parser takes it and this kernel holds it.
@@ -678,9 +739,20 @@ mediator_apparmor_install() {
                 stays=1
                 why="this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1)) does not take the profile; it needs 3.0 or later"
             elif [ -n "$silent" ]; then
-                # No answer is no reason that lasts: nothing is kept, and
-                # the guard check goes on naming this step.
-                why="the step got no answer to whether a process in the profile keeps a unix socket of its own, in the form for$silent (the try did not start or ended some way of its own); run this step again"
+                # No answer is no reason that lasts: no reason is kept, and
+                # the guard check goes on naming this step. Where each try
+                # ended in an errno, the run keeps what it saw, and the
+                # same on the next run is this host's reason.
+                seen="${errs# };refused${refused};open${open}"
+                case "$errs" in
+                    *:none*) seen="" ;;
+                esac
+                if [ -n "$seen" ] && _aa_same_noanswer "$home" "$seen"; then
+                    stays=1
+                    why="under this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1), kernel $(uname -r)) a socket the mediator's work needs fails in a process in the profile for a cause that is no refusal, the same on two runs of this step (${errs# })"
+                else
+                    why="the step got no answer to whether a process in the profile keeps a unix socket of its own, in the form for$silent (${errs# }: the try did not start or ended some way of its own); run this step again"
+                fi
             else
                 stays=1
                 why="under this host's AppArmor ($(apparmor_parser --version 2>/dev/null | head -1), kernel $(uname -r)) a process in the profile"
@@ -696,13 +768,13 @@ mediator_apparmor_install() {
             apparmor_parser --remove "$MEDIATOR_AA_FILE" >/dev/null 2>&1 || true
             rm -f "$MEDIATOR_AA_FILE"
         fi
-        _aa_declined "${stays:+$why}"
+        _aa_declined "${stays:+$why}" "$home" "$seen"
         echo "  the mediator's AppArmor profile: not used ($why)."
         echo "  Its owner files stay read-only by mount alone, which an owner process's rewrite of a file lifts until the mediator restarts."
         [ -z "$stays" ] || echo "  Another run of this step on this host changes nothing; run it again after an AppArmor or kernel update."
         return 1
     fi
-    _aa_declined ""
+    _aa_declined "" "$home"
     echo "  the mediator's AppArmor profile: $MEDIATOR_AA_FILE, loaded in its form for AppArmor $took (its owner files stay read-only by path)"
     if [ "$abstract" = abstract ]; then
         echo "  with its rule on abstract addresses: a socket with no path (a display that asks a local user for no cookie) is refused"

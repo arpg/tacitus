@@ -565,9 +565,11 @@ def _doctor(monkeypatch, pkg, home: Path):
     monkeypatch.setattr(mod, "REPO", Path(os.path.realpath(pkg["live"])))
     monkeypatch.setattr(mod, "_private_dir", lambda: pkg["priv"])
 
+    monkeypatch.setenv("EA_LIVE_DIR", str(pkg["live"]))
+
     def rows():
         mod.RESULTS.clear()
-        mod.check_resident_packages()
+        mod.check_resident_packages(pkg["paths"].ea)
         mod.check_packages_here()
         return list(mod.RESULTS)
     return rows
@@ -732,8 +734,9 @@ def test_record_files_that_name_too_many_things_read_as_no_environment(tmp_path,
 
 def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, monkeypatch):
     """pip run as the assistant's account cannot write into a venv folder
-    another account holds: the row says who holds it, and the fix is the
-    updater's run, with no path in the assistant's home."""
+    another account holds: the row says who holds it. Here the release's
+    pinned list does not cover the package, so the updater promises no
+    other try and its run is not the fix: the row names no command."""
     import pwd
     fake_venv(pkg["lanes"], {"made-up-old": "1.0"})
     _release(pkg, "v0.1.3", "made-up-old>=2.0\n", entry("made-up-other", "1.0", H))
@@ -752,8 +755,42 @@ def test_the_doctor_says_when_another_account_holds_the_environment(pkg, home, m
     [r] = rows()
     assert r["status"] == "WARN" and "made-up-old>=2.0 (installed 1.0)" in r["detail"]
     assert f"the account {pwd.getpwuid(ME).pw_name} holds that environment's folder, not ea-bot" in r["detail"]
-    assert r["fix"].startswith("run: python3 ") and "/scripts/update.py run" in r["fix"]
-    assert str(home) not in r["fix"].split(";")[0] and "pip" not in r["fix"]
+    st = _resident_status(pkg)
+    assert "not in the pinned list" in st["why"] and "final" not in st
+    assert "not in the pinned list" in r["detail"]
+    fix = r["fix"].split("; what its own Python takes")[0]
+    assert fix.startswith("no command: ") and "update.py" not in fix and "run:" not in fix
+    assert str(home) not in fix and "sudo" not in fix
+
+
+@needs_pip
+def test_the_doctor_names_the_updaters_run_for_a_fill_it_tries_again(pkg, home, monkeypatch, capsys):
+    """Another account holds the environment and the first fill failed in
+    a way another try can pass. Before the try is due the fix says after
+    when; once due it is the updater's run, and that run fills the folder
+    so the row passes."""
+    import pwd
+    import shlex
+    _failed_first_fill(pkg)
+    rows = _doctor(monkeypatch, pkg, home)
+    real = pwd.getpwnam
+    monkeypatch.setattr(pwd, "getpwnam",
+                        lambda n: type("P", (), {"pw_uid": ASSISTANT})() if n == "ea-bot" else real(n))
+    cmd = ["python3", str(pkg["live"] / "scripts" / "update.py"), "run"]
+    [r] = rows()
+    fix = r["fix"].split("; what its own Python takes")[0]
+    after = _resident_status(pkg)["retry_after"]
+    assert r["status"] == "WARN" and "the updater fills the release's own folder" in r["detail"]
+    assert f"by hand, after {after}, run: " in fix and shlex.split(fix.split("run: ")[1]) == cmd
+    _make_due(pkg)
+    [r] = rows()
+    fix = r["fix"].split("; what its own Python takes")[0]
+    assert shlex.split(fix.removeprefix("run: ")) == cmd and str(home) not in fix
+    # the run the row names makes the try
+    _set_update(pkg, package_index=pkg["url"])
+    assert _apply(pkg) == 0
+    assert "trying again for v0.1.3" in capsys.readouterr().out
+    assert [x["status"] for x in rows() if x["name"] == "ea-bot: packages"] == ["PASS"]
 
 
 # ── another try, once the release is installed ───────────────────────

@@ -948,12 +948,15 @@ def src_resident_packages(ctx: Ctx) -> list[Condition]:
     gone = claude_cli.resident_venv_missing(venv, req)
     if not gone:
         return []
-    cmd = claude_cli.resident_install_command(venv, updater=ctx.live / "scripts" / "update.py")
+    kind, fix = claude_cli.resident_fix(venv, ctx.live, ctx.private, ctx.ea, now=ctx.now)
+    todo = ("It is for whoever set this computer up to decide how to install it. " + ASK
+            if kind == "owner" else
+            f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK)
     return [Condition("resident-packages", "warn", "The assistant needs a package",
                       f"{_brand.product()}'s own Python environment lacks a package, so some of its work can fail.",
-                      f"Someone needs to install it on {_brand.product()}'s computer with one command. " + ASK,
+                      todo,
                       "resident-packages", f"Missing in the assistant's environment: {', '.join(gone)}.\n"
-                      f"Fix: run {cmd}")]
+                      f"Fix: {fix}")]
 
 
 # ── Google Drive (user-profile.json is resident space: a count only) ─

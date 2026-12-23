@@ -313,7 +313,8 @@ def test_a_host_whose_step_declined_the_profile_gets_the_reason_and_no_fix_that_
     r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home),
                    facts=dict(left, declined_now=False))
     status, detail, fix = mg.verdict(r)
-    assert "declined it under an earlier kernel or AppArmor" in detail and WHY in detail and fix == mg.FIX
+    assert "declined it under another kernel or AppArmor, or before an update changed what it asks" in detail
+    assert WHY in detail and fix == mg.FIX
     # what the unit can still get is a fix all the same
     _pid_ns_other = tmp_path / "c"
     home3, proc3 = _world(_pid_ns_other)
@@ -327,13 +328,17 @@ def test_a_host_whose_step_declined_the_profile_gets_the_reason_and_no_fix_that_
     assert mg.verdict(r)[2] == "sudo systemctl restart ea-mail-mediator"
 
 
-def test_the_steps_reason_counts_only_from_a_file_no_one_but_its_holder_writes(tmp_path):
+ASKED = "0a" * 32
+
+
+def test_the_steps_reason_counts_only_from_a_file_no_one_but_its_holder_writes(tmp_path, monkeypatch):
     """The mediator runs as the owner. A reason it could write would take
     the fix out of the verdict, so the file counts only as a regular file
     that root holds and no one else can write."""
     me = os.geteuid()
+    monkeypatch.setattr(mg, "asked_now", lambda home=None: ASKED)
     f = tmp_path / "declined"
-    f.write_text(f"{WHY}\nkernel=6.0-made-up\n")
+    f.write_text(f"{WHY}\nkernel=6.0-made-up\nasked={ASKED}\n")
     os.chmod(f, 0o644)
     assert mg.declined(f, holder=me, kernel="6.0-made-up") == (WHY, True)
     assert mg.declined(f, holder=me, kernel="6.1-made-up") == (WHY, False)
@@ -357,7 +362,7 @@ def test_the_steps_reason_counts_only_from_a_file_no_one_but_its_holder_writes(t
     f.write_text("\nkernel=6.0-made-up\n")
     assert mg.declined(f, holder=me) == ("", False)
     # what does not print is dropped, and no kernel line counts as this kernel
-    f.write_text("made-up \x1b[31mreason\x07\n")
+    f.write_text(f"made-up \x1b[31mreason\x07\nasked={ASKED}\n")
     assert mg.declined(f, holder=me, kernel="any") == ("made-up [31mreason", True)
 
 
@@ -366,8 +371,9 @@ def test_the_steps_reason_is_for_the_kernel_and_the_parser_it_asked(tmp_path, mo
     another answer, so it is the fix again. A host whose parser gives no
     version now, and a file with no parser line, count as the same."""
     me = os.geteuid()
+    monkeypatch.setattr(mg, "asked_now", lambda home=None: ASKED)
     f = tmp_path / "declined"
-    f.write_text(f"{WHY}\nkernel=6.0-made-up\nparser=made-up parser 4.0\n")
+    f.write_text(f"{WHY}\nkernel=6.0-made-up\nparser=made-up parser 4.0\nasked={ASKED}\n")
     os.chmod(f, 0o644)
     same = dict(holder=me, kernel="6.0-made-up")
     assert mg.declined(f, parser="made-up parser 4.0", **same) == (WHY, True)
@@ -379,9 +385,71 @@ def test_the_steps_reason_is_for_the_kernel_and_the_parser_it_asked(tmp_path, mo
     assert mg.declined(f, **same) == (WHY, False)
     monkeypatch.setattr(mg, "parser_version", lambda: "made-up parser 4.0")
     assert mg.declined(f, **same) == (WHY, True)
-    f.write_text(f"{WHY}\nkernel=6.0-made-up\n")
+    f.write_text(f"{WHY}\nkernel=6.0-made-up\nasked={ASKED}\n")
     monkeypatch.setattr(mg, "parser_version", lambda: 1 / 0)      # no parser line: not asked
     assert mg.declined(f, **same) == (WHY, True)
+
+
+@root_only
+def test_a_reason_from_a_step_that_asked_something_else_leaves_the_step_as_the_fix(tmp_path, monkeypatch):
+    """The reason is tied to what the step asked: its forms and its profile
+    text. After an update of the code that changes either, the kernel and
+    the parser are the same and the step could still get another answer,
+    so a reason kept by the older step does not take the fix away."""
+    me = os.geteuid()
+    same = dict(holder=me, kernel="6.0-made-up", parser="made-up parser 4.0")
+    f = tmp_path / "declined"
+
+    def kept(asked_line: str) -> None:
+        f.write_text(f"{WHY}\nkernel=6.0-made-up\nparser=made-up parser 4.0\n{asked_line}")
+        os.chmod(f, 0o644)
+    kept(f"asked={ASKED}\n")
+    assert mg.declined(f, asked=ASKED, **same) == (WHY, True)
+    assert mg.declined(f, asked="0b" * 32, **same) == (WHY, False)
+    # the code's value cannot be made: not the same
+    assert mg.declined(f, asked="", **same) == (WHY, False)
+    # a reason with no such line, or an empty one, is tied to nothing
+    kept("")
+    assert mg.declined(f, asked=ASKED, **same) == (WHY, False)
+    assert mg.declined(f, asked="", **same) == (WHY, False)
+    kept("asked=\n")
+    assert mg.declined(f, asked="", **same) == (WHY, False)
+    # the verdict: the step is the fix again
+    kept(f"asked={ASKED}\n")
+    home, proc = _world(tmp_path / "w")
+    _pid_ns(proc, own=True)
+    for asked, fix in ((ASKED, ""), ("0b" * 32, mg.FIX)):
+        why, now = mg.declined(f, asked=asked, **same)
+        r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home),
+                       facts=dict(NEW, declined=why, declined_now=now))
+        assert mg.verdict(r)[2] == fix, asked
+
+    # The value comes from the code that runs: the same for the same home,
+    # another one for another home, another list of forms or another
+    # profile text, and the value the step itself writes.
+    here = mg.asked_now(Path("/home/owner-made-up"))
+    assert len(here) == 64 and here == mg.asked_now(Path("/home/owner-made-up"))
+    assert mg.asked_now(Path("/home/other-made-up")) not in ("", here)
+    r = subprocess.run(["bash", "-c", f'. "{mg.SANDBOX_SH}"; _aa_asked_lines "$0"', "/home/owner-made-up"],
+                       capture_output=True, text=True)
+    assert f"asked={here}\n" in r.stdout
+    text = mg.SANDBOX_SH.read_text()
+    changed = tmp_path / "mediator-sandbox.sh"
+    for old, new in (('MEDIATOR_AA_ABIS="4.0 3.0"', 'MEDIATOR_AA_ABIS="5.0 4.0 3.0"'),
+                     ("  deny userns,", "  deny userns,\n  deny made_up_rule,")):
+        assert text.count(old) == 1
+        changed.write_text(text.replace(old, new))
+        monkeypatch.setattr(mg, "SANDBOX_SH", changed)
+        other = mg.asked_now(Path("/home/owner-made-up"))
+        assert len(other) == 64 and other != here, old
+        kept(f"asked={here}\n")
+        assert mg.declined(f, home=Path("/home/owner-made-up"), **same) == (WHY, False)
+        monkeypatch.undo()
+    assert mg.declined(f, home=Path("/home/owner-made-up"), **same) == (WHY, True)
+    # a script that does not load gives no value
+    changed.write_text("exit 3\n")
+    monkeypatch.setattr(mg, "SANDBOX_SH", changed)
+    assert mg.asked_now(Path("/home/owner-made-up")) == ""
 
 
 def test_the_parser_version_is_its_first_line_or_nothing(tmp_path, monkeypatch):
@@ -398,7 +466,7 @@ def test_the_parser_version_is_its_first_line_or_nothing(tmp_path, monkeypatch):
 
 def test_the_reason_is_read_only_where_apparmor_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(mg, "systemd_version", lambda: 259)
-    monkeypatch.setattr(mg, "declined", lambda: (WHY, True))
+    monkeypatch.setattr(mg, "declined", lambda home=None: (WHY, True))
     monkeypatch.setattr(mg, "no_apparmor", lambda: "AppArmor is not enabled on this host")
     assert mg.host() == {"systemd": 259, "no_apparmor": "AppArmor is not enabled on this host",
                          "declined": "", "declined_now": False}

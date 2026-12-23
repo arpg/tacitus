@@ -2739,24 +2739,28 @@ def check_logs(ea_dir: Path) -> None:
          "move the old part aside by hand and check its readers, or keep it")
 
 
-def check_resident_packages() -> None:
+def check_resident_packages(ea_dir: Path | None = None) -> None:
     """ea-bot's own venv against requirements.txt (the assistant's lanes run
     on it when it holds every line). Reads the names of the venv's
     dist-info folders and nothing else, as the lanes do; never runs that
-    interpreter or pip. WARN names the missing packages and the one command
-    that installs them for the layout found
-    (claude_cli.resident_install_command). No row when there is no venv or
-    no account.
+    interpreter or pip. WARN names the missing packages and the fix that
+    can work for the layout found (claude_cli.resident_fix). No row when
+    there is no venv or no account.
 
     A package the installed release holds for that venv in its own folder
     (`.packages.resident`, from the release's pinned list) counts as held
     and is named. A package below its `>=` floor counts as lacking, so an
     environment older than requirements.txt gives a WARN. When another
-    account than ea-bot holds the venv folder, the row says so and the
-    fix is the updater's run, which stays in the owner's space: no fix has
-    the owner or root run a file by a path in ea-bot's home. The command
-    as ea-bot names ea-bot's copy of requirements.txt; when that copy is
-    not the release's list, the row says so. When
+    account than ea-bot holds the venv folder, the row says so. The fix
+    is then the updater's run where the updater has a try to make (a
+    release layout, a channel that is on, a fill it tries again), with
+    the time of that try when it is not due. Where it has none (a plain
+    tree, a package its pinned list does not cover), the row names no
+    command: it names the install step for that environment and says the
+    choice is the owner's, since the row never gives the owner or root a
+    command on a path in ea-bot's home. The command as ea-bot names
+    ea-bot's copy of requirements.txt; when that copy is not the release's
+    list, the row says so. When
     the update that installed this release could not fill that folder,
     the row says why (the updater's status); when ea-bot's copy of the
     code is at another commit than the release, its processes do not take
@@ -2816,16 +2820,34 @@ def check_resident_packages() -> None:
     if gone:
         said.append("its lanes run on the system python3 until then")
     holder = claude_cli.resident_venv_holder(venv) if lacks else ""
+    kind, fix = (claude_cli.resident_fix(venv, _live_tree(), _private_dir(),
+                                         ea_dir or _owner_trust().ea_dir(), holder=holder)
+                 if lacks else ("", ""))
     if holder:
-        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so no command "
-                     "here installs into it: the updater fills the release's own folder for the assistant "
-                     "from its pinned list")
+        notes.append(f"the account {holder} holds that environment's folder, not ea-bot, so pip as ea-bot "
+                     "cannot write there"
+                     + ("; the updater fills the release's own folder for the assistant from its pinned list"
+                        if kind == "updater" else ""))
     if lacks and not holder and not _same_list(lanes / "requirements.txt", req):
         notes.append("its copy of requirements.txt is not the release's list, so the command installs "
                      "what that copy names; the next update or deploy brings the copy to the release")
     warn("ea-bot: packages", "; ".join(said + notes),
-         (f"run: {claude_cli.resident_install_command(venv, holder, REPO / 'scripts' / 'update.py')}" if lacks
-          else "python3 scripts/update.py status") + ask)
+         (fix if lacks else "python3 scripts/update.py status") + ask)
+
+
+def _live_tree() -> Path:
+    """The code tree as the updater names it, when this doctor is that
+    tree's own (REPO is resolved, so on a release layout it is the release
+    the link leads to, never the link); else REPO, a checkout the updater
+    does not manage."""
+    try:
+        import update_status
+        live = update_status.live_dir()
+        if os.path.realpath(live) == os.path.realpath(REPO):
+            return live
+    except Exception:
+        pass
+    return REPO
 
 
 def _same_list(copy: Path, release: Path) -> bool:
@@ -3160,7 +3182,7 @@ def main() -> int:
         check_persistence_digest()
         check_logs(ea_dir)
         check_updates(ea_dir)
-        check_resident_packages()
+        check_resident_packages(ea_dir)
         check_packages_here()
         if a.probe_claude:
             check_claude_probe()
