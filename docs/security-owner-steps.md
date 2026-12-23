@@ -59,9 +59,12 @@ A new install runs it from the checkout instead:
 
 **What it does.** It first takes the install's own root steps that are
 missing: the assistant's account, the install overlay, its Claude
-login, the hardened services, the web chat on your tailnet (step 3:
-on Linux its private socket; a route that is there already stays as it
-is), your confirmed settings and your cron lines. Then it runs the boundary
+login, the hardened services, your confirmed settings, the web chat on
+your tailnet (step 3: on Linux its private socket; a route to the chat
+that is there already stays as it is) and your cron lines. The values it
+gives to `tailscale serve` come from your private `chat.json`, which the
+hardening writes from the screen you confirmed, never from the
+assistant's copy of the config. Then it runs the boundary
 audit as you, runs each root script that fixes a finding, in a fixed
 order, and runs the audit again. A script whose check passes does not
 run. On Linux the scripts are, in order:
@@ -99,9 +102,13 @@ guard: owner files stay read-only to the mediator`.
 channel, or one the deploy hook keeps, `/opt/ea-system` is the copy to
 run it from, as above. On an install with updates off whose
 `/opt/ea-system` is a plain folder with no git data, the hardening run
-from there has no newer code to copy: it says so, leaves the code as it
-is and does the rest. To put new code there, run the command from your
-checkout: `sudo bash <your checkout>/deploy/apply-host.sh`.
+from there has no newer code to copy: it says so, names the commit of
+the code that is there, leaves it as it is and does the rest. It first
+checks that the folder is yours alone. When a file in it belongs to
+another account, or group or others can write one, it names the file
+and stops, since the services would run that code. To put new code
+there, run the command from your checkout:
+`sudo bash <your checkout>/deploy/apply-host.sh`.
 
 **How to undo.** The hardening writes two unit drop-ins,
 `/etc/systemd/system/ea-chat-bot.service.d/harden.conf` and
@@ -110,7 +117,12 @@ run changes one, the one it replaces stays beside it as
 `harden.conf.before-<date>-<time>` (systemd does not read that name),
 and the run ends with the commands that put it back, of the form
 `sudo cp -p <the copy> <the drop-in> && sudo systemctl daemon-reload &&
-sudo systemctl restart <the unit>`. Each other script has its own undo:
+sudo systemctl restart <the unit>`. A run that stops part-way prints
+them too. The newest three copies of each drop-in stay. A copy named
+`...-unfinished` is the drop-in from before a run that stopped between
+its copy and its write. The copy of the mediator's drop-in does not put
+its AppArmor profile back; that is the separate step below. Each other
+script has its own undo:
 `enable-mail-mediation.sh --rollback`, `pin-auth-dir.sh --rollback`,
 `enable-resident-netpolicy.sh --rollback`, `ssh-deny-resident.sh
 --rollback`, `stage-proc-hidepid.sh --rollback` and
@@ -174,11 +186,27 @@ your install's own port, path and socket. Use the row's line.
 that the sign-in runs over loopback TCP. A new install gets it from the
 one root step: `deploy/apply-host.sh` points `tailscale serve` at the
 socket after it starts the services, which make the socket. On an
-install that already has a route, the root step leaves it as it is,
-whichever kind it is: it never moves a route from the socket back to
-TCP, and it never moves one from TCP to the socket for you.
-`sudo bash /opt/ea-system/deploy/apply-host.sh --plan` says which kind
-it found, and prints this line when the route is over TCP. macOS has no socket (the standalone app's extension cannot
+install that already has a route to the chat, the root step leaves it
+as it is: it never moves a route from the socket back to TCP, and it
+never moves one from TCP to the socket for you. It reads the route from
+`tailscale serve status --json`, as the handler on exactly the chat's
+HTTPS port and path:
+
+| The handler's target | The root step |
+|---|---|
+| the chat's own socket | done |
+| another socket that is yours, in a folder only you or root can write | done, with a line on every run that names it and prints the line above |
+| the chat's loopback TCP port and path | done, with that line on every run (on a Mac, TCP is the only form) |
+| a socket in the assistant's home or tree, one that is not yours or is not there, a target that is not the chat, or any target with Funnel on | fails: it names the target and prints the line above, and changes nothing |
+| no handler | publishes the route |
+
+When the status cannot be read, the step fails and publishes nothing.
+When a Tailscale too old to take a socket target refuses one, and only
+then, the step publishes over loopback TCP and its result says "done
+over loopback TCP, the weaker way". Any other error from `tailscale
+serve` stops the step with nothing published.
+`sudo bash /opt/ea-system/deploy/apply-host.sh --plan` says which route
+it found. macOS has no socket (the standalone app's extension cannot
 reach one): there the login counts only on a Tailscale release the chat
 lists as safe, and until then every browser pairs once with a one-time
 code (`python3 scripts/webchat-pair.py`).

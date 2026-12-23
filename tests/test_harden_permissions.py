@@ -482,6 +482,13 @@ def test_harden_checks_the_mediator_answers_and_keeps_the_way_back():
     assert "BOT_DROPIN=/etc/systemd/system/ea-chat-bot.service.d/harden.conf" in HARDEN
     tail = HARDEN[HARDEN.index('if [ "$ok" = 1 ]; then'):]
     assert tail.count("dropin_undo_print") == 2 and "dropin_undo_print >&2\n    exit 1" in tail
+    # and when it stops anywhere before those lines
+    assert (HARDEN.index('. "$REPO_DIR/deploy/harden-steps.sh"') < HARDEN.index("trap 'dropin_undo_print >&2' EXIT")
+            < HARDEN.index('echo "[harden] 1/7'))
+    # the settle step's own rewrite of the drop-in is kept too, when step 6 kept none
+    settle = HARDEN[HARDEN.index('[ -n "${MEDIATOR_WAS:-}" ] || dropin_keep "$MEDIATOR_DROPIN"'):]
+    assert settle.index('mediator_settle "$state" "$MEDIATOR_AA" || ok=0') \
+        < settle.index('[ -n "${MEDIATOR_WAS:-}" ] || dropin_kept "$MEDIATOR_DROPIN" ea-mail-mediator')
 
 
 STEPS_SH = REPO / "deploy" / "harden-steps.sh"
@@ -538,6 +545,77 @@ def test_a_drop_in_that_changes_is_kept_under_a_name_systemd_skips_with_its_undo
     assert not list(tmp_path.rglob("*.this-run"))
 
 
+def test_the_way_back_prints_once_even_when_the_run_stops_and_old_copies_are_pruned(tmp_path):
+    """The undo lines printed only at the script's two last exits, a run
+    that died between the copy and the write lost the copy on the next
+    run, the copies were never removed, and the mediator's undo line did
+    not say its AppArmor profile is apart."""
+    import re
+    med = tmp_path / "ea-mail-mediator.service.d" / "harden.conf"
+    med.parent.mkdir()
+    med.write_text("[Service]\nB=1\n")
+    one = 'one(){ dropin_keep "$1"; printf "%s\\n" "$3" > "$1"; dropin_kept "$1" "$2" "${4:-}"; }; '
+    # a run that changes the drop-in and then stops: the EXIT trap prints the way back, once
+    r = _steps(f"trap 'dropin_undo_print >&2' EXIT; {one}"
+               f"one \"{med}\" ea-mail-mediator '[Service]\nB=2' 'the profile is separate'; "
+               "dropin_undo_print >&2; false", tmp_path)
+    assert r.returncode == 1
+    undo = [ln for ln in r.stderr.splitlines() if "sudo cp -p" in ln]
+    assert len(undo) == 1 and undo[0].endswith("restart ea-mail-mediator"), r.stderr
+    assert r.stderr.count("to put a drop-in back as it was before this run:") == 1
+    assert "[harden]     (the profile is separate)" in r.stderr
+    r = _steps(f"trap 'dropin_undo_print >&2' EXIT; {one}"
+               f"one \"{med}\" ea-mail-mediator '[Service]\nB=3'; false", tmp_path)
+    assert r.returncode == 1 and r.stderr.count("sudo cp -p") == 1, r.stderr
+    # a run that died between the copy and the write: the next run keeps that copy
+    for old in med.parent.glob("harden.conf.before-*"):
+        old.unlink()
+    (med.parent / "harden.conf.this-run").write_text("[Service]\nB=0\n")
+    r = _steps(f"{one}one \"{med}\" ea-mail-mediator '[Service]\nB=3'", tmp_path)
+    assert r.returncode == 0, r.stderr
+    (left,) = med.parent.glob("harden.conf.before-*")
+    assert re.fullmatch(r"harden\.conf\.before-\d{8}-\d{6}-unfinished", left.name), left.name
+    assert left.read_text() == "[Service]\nB=0\n" and f"is kept as {left}" in r.stdout
+    assert not list(med.parent.glob("*.this-run"))
+    # the newest three copies stay
+    left.unlink()
+    for stamp in ("20200101-000001", "20200102-000001", "20200103-000001", "20200104-000001"):
+        (med.parent / f"harden.conf.before-{stamp}").write_text(stamp)
+    r = _steps(f"{one}one \"{med}\" ea-mail-mediator '[Service]\nB=4'", tmp_path)
+    assert r.returncode == 0, r.stderr
+    names = sorted(p.name for p in med.parent.glob("harden.conf.before-*"))
+    assert len(names) == 3 and names[:2] == ["harden.conf.before-20200103-000001",
+                                             "harden.conf.before-20200104-000001"], names
+    assert all(not n.endswith(".conf") for n in names)
+
+
+def test_a_deployed_folder_that_is_not_the_owners_alone_is_named(tmp_path):
+    """Started from the deployed folder the hardening copies no code over
+    it, so it asks whether another account could have changed that code."""
+    import getpass
+    me = getpass.getuser()
+    live = tmp_path / "live"
+    (live / "preprocessor").mkdir(parents=True)
+    (live / "preprocessor" / "tool.py").write_text("x = 1\n")
+    for path in (live, live / "preprocessor"):
+        path.chmod(0o755)
+    (live / "preprocessor" / "tool.py").chmod(0o644)
+    (live / "link").symlink_to("preprocessor")
+    r = _steps(f'live_tree_problem "{live}" {me}', tmp_path)
+    assert (r.returncode, r.stdout) == (0, ""), r.stderr
+    (live / "preprocessor" / "tool.py").chmod(0o664)
+    r = _steps(f'live_tree_problem "{live}" {me}', tmp_path)
+    assert r.stdout.strip() == str(live / "preprocessor" / "tool.py")
+    (live / "preprocessor" / "tool.py").chmod(0o644)
+    (live / "preprocessor").chmod(0o757)
+    r = _steps(f'live_tree_problem "{live}" {me}', tmp_path)
+    assert r.stdout.strip() == str(live / "preprocessor")
+    (live / "preprocessor").chmod(0o755)
+    # a tree another account owns (here: any account but this one and root)
+    r = _steps(f'live_tree_problem "{live}" nobody', tmp_path)
+    assert r.stdout.strip() == str(live)
+
+
 def _fake_git(tmp_path, has_git: bool) -> str:
     """A PATH whose runuser runs the command and whose git knows a HEAD or
     does not, so the test reads no repository of the machine's."""
@@ -588,7 +666,11 @@ def test_harden_copies_code_only_from_a_checkout_and_says_where_to_run_it():
     assert 'no_git_message "$REPO_DIR" "$LIVE" >&2; exit 1' in plain
     kept = plain[plain.index('if [ "$CODE_FROM" = self ]; then'):plain.index("    else\n")]
     assert "its code stays as it is" in kept and "run it from your checkout" in kept
-    assert "rsync" not in kept and "chown" not in kept and "exit" not in kept
+    assert "rsync" not in kept and "chown" not in kept
+    # the code that stays must be the owner's alone, and the run names its commit
+    refuse = kept[kept.index('NOT_YOURS="$(live_tree_problem "$LIVE" "$OWNER")"'):kept.index("its code stays as it is")]
+    assert 'if [ -n "$NOT_YOURS" ]; then' in refuse and "exit 1" in refuse
+    assert '$LIVE/.deployed-commit' in kept
 
 
 def _settle(breaks: str, tmp_path, state: str = "active", aa: str = "apparmor", systemd: str = "259"):

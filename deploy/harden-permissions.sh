@@ -121,6 +121,9 @@ OWNER_CHAT="$PRIV/chat.json"
 . "$REPO_DIR/deploy/mediator-sandbox.sh"
 # Where the code comes from, and the copy kept of a drop-in that changes.
 . "$REPO_DIR/deploy/harden-steps.sh"
+# A run that stops part-way still prints the way back to each drop-in it
+# changed (the last lines of a whole run print it first, and only once).
+trap 'dropin_undo_print >&2' EXIT
 
 # Which units exist. The mediator unit comes from
 # deploy/enable-mail-mediation.sh. The code tree, the owner-private files
@@ -246,8 +249,16 @@ else
     CODE_FROM="$(live_code_source "$REPO_DIR" "$LIVE" "$OWNER")" \
         || { no_git_message "$REPO_DIR" "$LIVE" >&2; exit 1; }
     if [ "$CODE_FROM" = self ]; then
-        # Started from the deployed copy: nothing newer to copy onto it.
-        echo "  this script runs from $LIVE itself, a plain folder with no git data: its code stays as it is"
+        # Started from the deployed copy: nothing newer to copy onto it, so
+        # the services run the code that is there. It must be yours alone.
+        NOT_YOURS="$(live_tree_problem "$LIVE" "$OWNER")"
+        if [ -n "$NOT_YOURS" ]; then
+            echo "$LIVE is not yours alone: $NOT_YOURS belongs to another account, or group or others can write it." >&2
+            echo "This run copies no code over it, so the services would run what is there. Nothing was changed." >&2
+            echo "Run it from your checkout, which copies your committed code over $LIVE:  sudo bash <your checkout>/deploy/apply-host.sh" >&2
+            exit 1
+        fi
+        echo "  this script runs from $LIVE itself, a plain folder with no git data: its code stays as it is (commit $(cat "$LIVE/.deployed-commit" 2>/dev/null || echo "not recorded"))"
         echo "  for new code there, run it from your checkout:  sudo bash <your checkout>/deploy/apply-host.sh"
     else
         install -d -o "$OWNER" -g ea -m 750 "$LIVE"
@@ -395,9 +406,14 @@ EOF
 # When this run changes the drop-in, the one it replaces stays beside it
 # under a name of its own (systemd reads only names that end in .conf), so
 # the way back is one copy (deploy/harden-steps.sh).
+# That copy does not hold the AppArmor profile, which this step may have
+# loaded or replaced in the same run.
+MEDIATOR_UNDO_NOTE=""
+[ -z "$MEDIATOR_AA" ] || MEDIATOR_UNDO_NOTE="the mediator's AppArmor profile, $MEDIATOR_AA_FILE, is separate: this copy does not put it back"
 dropin_keep "$MEDIATOR_DROPIN"
 write_mediator_dropin "$MEDIATOR_AA"
-dropin_kept "$MEDIATOR_DROPIN" ea-mail-mediator
+dropin_kept "$MEDIATOR_DROPIN" ea-mail-mediator "$MEDIATOR_UNDO_NOTE"
+MEDIATOR_WAS="$DROPIN_WAS"
 else
 echo "[harden] 6/7  ea-mail-mediator drop-in: skipped (no unit)"
 fi
@@ -534,7 +550,11 @@ for svc in $UNITS; do
         sandbox="$(systemctl show -p ProtectSystem --value "$svc" 2>/dev/null || true)"
         echo "  $svc sandbox: ProtectSystem=${sandbox:-?}"
         [ "$sandbox" = strict ] || { ok=0; echo "  $svc runs without its sandbox" >&2; }
+        # The settle step may write the drop-in again with a line left out.
+        # When step 6 kept no copy (its write changed nothing), keep one here.
+        [ -n "${MEDIATOR_WAS:-}" ] || dropin_keep "$MEDIATOR_DROPIN"
         mediator_settle "$state" "$MEDIATOR_AA" || ok=0
+        [ -n "${MEDIATOR_WAS:-}" ] || dropin_kept "$MEDIATOR_DROPIN" ea-mail-mediator "${MEDIATOR_UNDO_NOTE:-}"
     fi
     case " $envs " in *" $EABOT_HOME/"*) ok=0; echo "  $svc still loads an environment file in ea-bot space" >&2 ;; esac
 done
