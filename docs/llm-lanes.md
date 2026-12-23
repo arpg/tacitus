@@ -66,9 +66,11 @@ switched.
 
 ![The switches: one owner-only file](figures/llm-lanes/switches.svg)
 
-*Figure 2. Five switches in one file. The filled value is the one set now.*
+*Figure 2. Five switches in one file. The filled value is the one set in the example install.*
 
-| Switch | Values | Now | What the value set now does |
+A switch the file does not set reads its default; `mail` defaults to `shadow`. The `Example install` column shows one install's values.
+
+| Switch | Values | Example install | What that value does |
 |---|---|---|---|
 | `mail` | `off` `shadow` `enforce` `ghost` `sealed` | `enforce` | The remote model reads every message. The mail gate gives the Claude lanes only actionable mail, as the remote summary. FYI and kept mail go to `mail-digest`. The tagger runs on the remote model. Cron lanes cannot read kept threads. `sealed` adds: every mail read in every lane returns the remote record, never the text, and the tick writes a thread brief onto each open ledger row (section 2.10). `ghost` is `enforce` plus a dated week in which each read is also sealed on the side and recorded for grading (section 2.13); past its window it reads `enforce`. |
 | `drafting` | `off` `ab` `remote` | `remote` | `email_writer.py` writes every email body. The `email-author` subagent writes only on a fallback and for letters. Edits at Send are recorded. |
@@ -1822,8 +1824,7 @@ anyway and the arm's long turns were loops; the redo gets the lane's
 full timeout. The per-turn record is the arm's live accuracy: accepted,
 or withheld and redone.
 
-**The first live turn** ("finish the draft I wrote to the visiting
-speaker and suggest times; they are in the UK"). The arm made a second draft beside
+**The first live turn** (a request to finish a draft the user began and suggest times for a colleague in another time zone). The arm made a second draft beside
 the user's own, guessed afternoon times the solver never returned and
 called 9 PM London "early evening"; the backstop withheld it and Claude's
 redo was sent. Four causes, four changes: (1) the request reaching the
