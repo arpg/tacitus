@@ -47,8 +47,32 @@ PLATFORMS = ("linux", "macos")
 HARNESSES = ("claude", "codex")
 MAIL_SOURCES = ("outlook", "gmail")
 FLAGS = ("password", "browser", "device", "it_wait")
-WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
-                  f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
+# The line that publishes the web chat on the tailnet (the one root step
+# runs it; setup prints it). On Linux the target is the chat's Unix socket
+# in your private folder: the kernel names the process that connected, so
+# your Tailscale login counts only when the Tailscale daemon itself sent the
+# request. A Mac has no such socket (the Tailscale app cannot reach one),
+# so there the target is the chat's loopback port
+# (docs/security-owner-steps.md, step 3).
+WEB_SERVE_SOCKET = "$HOME/.ea-private/webchat-serve.sock"
+WEB_SERVE_WHY = {
+    "linux": "It points Tailscale at the chat's private socket, where only the Tailscale "
+             "program itself can connect.",
+    "macos": "On a Mac it points Tailscale at the chat's own port on this computer: a Mac "
+             "has no private socket for it.",
+}
+
+
+def web_serve_line(platform: str = sys.platform) -> str:
+    """The `tailscale serve` line for this platform (sys.platform's form or
+    "linux"/"macos"): the Unix socket on Linux, loopback TCP on a Mac."""
+    target = (f"http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}"
+              if platform in ("darwin", "macos", "mac") else f"unix:{WEB_SERVE_SOCKET}")
+    return (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
+            f"{Q.WEB_BASE_PATH} {target}")
+
+
+WEB_SERVE_LINE = web_serve_line()
 
 HERE_PROMPT = "Claude Code, with a `!` in front"
 SECOND = "the second terminal"

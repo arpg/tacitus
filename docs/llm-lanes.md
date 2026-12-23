@@ -1,8 +1,7 @@
 # LLM lanes: the remote model as the mail front desk
 
-- **Status:** in place since 2026-10-09; the briefings join it from
-  Monday 2026-10-12. Not an experiment: the mail, drafting, digest and
-  briefing switches have no end date. Section 0 is the state of play.
+- **Status:** in place. Not an experiment: the mail, drafting, digest and
+  briefing switches have no end date. Section 0 lists what each part does.
 - **Switch file:** `<private dir>/remote-llm.json` (default `~/.ea-private/`;
   owner only, 0600). Command: `remote_llm.py set <switch> <value>` (section 1).
 - **Remote model:** an OpenAI-compatible endpoint named in that file (the
@@ -13,10 +12,10 @@
   step, built and switchable (section 2.10): no mail text reaches Claude at
   all; every read returns the remote model's record, and the ledger row
   carries the thread's brief.
-- **History:** the shadow run, the tuning harness and the A/B test that led
-  here are in `docs/remote-llm.md`.
+- **Related:** the shadow run, the tuning harness and the A/B test of the
+  remote model are in `docs/remote-llm.md`.
 
-The EA has two kinds of model work. The remote model now does the
+The EA has two kinds of model work. The remote model does the
 mail-heavy kind: it reads every message, decides what each one is, writes
 the email bodies, writes the digests and writes the two daily briefings.
 Claude keeps the Sunday audit, the scheduling channel, the conversations
@@ -30,24 +29,26 @@ the Claude lanes the remote model's summary of actionable mail only. FYI and
 kept mail go to a private digest channel. A room or thread still pulls one
 thread when it needs to.*
 
-## 0. State of play (2026-10-09, evening)
+## 0. What runs
 
-| Part | State | Since | What happens |
-|---|---|---|---|
-| Mail gate (`mail`) | live, `enforce` | 2026-10-09 | The remote model reads every message; Claude lanes get actionable mail as its summary; FYI and kept mail go to `mail-digest`. First live check: 39 messages, 17 needs-response items became 9 summaries, 3 FYI and 5 kept left out, nothing held. |
-| Remote digest | live | 2026-10-09 | Three posts a weekday, one at weekends, to `mail-digest`. The first carried 34 messages. FYI mail with a date this week stays listed under "Coming up" until its day. |
-| Email writer (`drafting`) | live, `remote` | 2026-10-09 | Every lane gets bodies from `email_writer.py`; the subagent only on a fallback and for letters. 3.5 seconds end to end with the model loaded. |
-| List and admissions digests (`digests`) | live, `remote` | 2026-10-09 | Judged by the remote model, posted to `mail-digest`. A dry run on live mail read 19 admissions senders and shortlisted 2. |
-| Tagger | live (with `mail = enforce`) | 2026-10-09 | Outlook categories from the remote model, not Claude Haiku. |
-| Briefings (`briefings`) | live, `remote` | first run Mon 2026-10-12 04:00 | The morning briefing and the afternoon update are written by the remote model; it drafts the easy replies and hands hard items to Claude, one thread each. A dry run on Friday's data: 45 candidates; 4 items for today, 4 flexes, 5 replies to draft (one became a decision under the rails), 7 decisions, 3 hand-offs (one had no thread; such an item now becomes a decision); the remote call took 15 seconds. |
-| Sunday audit (`audits`) | on Claude; `remote` built | | Reads the gated feed: summaries of actionable mail, never text. With `audits` at `remote`, remote_audit.py writes it from the ledger and the briefing JSON and hands flagged items to Claude; any failure runs the Claude lane. |
-| Scheduling (`scheduling`) | shadow, until 2026-10-17; A-then-B arm on the scheduling channel until 2026-10-26 | 2026-10-08 | The shadow recorded no turns until 2026-10-09: it fired only when the user's message named a scheduling word. It now also fires when a turn runs a scheduling tool or stages an event, and not behind a remote-arm turn Claude redid (section 2.15). The live value `enforce` is built (section 2.11); the arm's accepted and withheld counts are the live measure. |
-| Sealed mail (`mail = sealed`) | built, not set | 2026-10-11 | Every lane's mail read returns the remote model's record; the thread brief rides on the ledger row (sections 2.10 and 2.12). Set it with `remote_llm.py set mail sealed`. |
-| Ghost week (`mail = ghost`, `scheduling = shadow --days 7`) | built 2026-10-11 | | A dated week in which every lane's mail read is sealed on the side and recorded, every scheduling turn is shadowed, and a judge grades both against what the turn did; it ends in GO, NO-GO or NOT ENOUGH DATA per part, and `set mail sealed` and `set scheduling enforce` refuse without a GO (section 2.13). `ghost_backtest.py` runs the same judge on past exchanges from the transcripts. With `sealed` off the plan, the daily mail line leads with the record's error rate by field (the measure of what every lane reads); the sealed verdict stays in `ghost_week.py report` and `final`. The window is not renewed after it ends. |
-| Tiers (`tiers` in ea-config) | live | 2026-10-12 | Every chat topic runs on `opus` unless the user says otherwise: `@fable` for a message, `use fable` / `use local` for a topic, `[fable]` in a topic's name, or a lane default; the footer names the tier that wrote each reply (section 2.16). |
-| Drafting A/B and its review page | ended | 2026-10-09 | The A/B gave way to the writer after the user's 12 blind votes (section 7). The tailnet review page is taken down; the votes stay in the private store and in the backtest report. |
+The values below are those of an example install with the remote model fully
+on. `remote_llm.py switches` prints this install's values (section 1).
 
-**The design, as of 2026-10-12.** The on-prem model reads the mail
+| Part | Example value | What happens |
+|---|---|---|
+| Mail gate (`mail`) | `enforce` | The remote model reads every message; Claude lanes get actionable mail as its summary; FYI and kept mail go to `mail-digest`. |
+| Remote digest | on with the gate | Three posts a weekday and one at weekends, to `mail-digest`. FYI mail with a date this week stays listed under "Coming up" until its day. |
+| Email writer (`drafting`) | `remote` | Every lane gets bodies from `email_writer.py`; the `email-author` subagent writes only on a fallback and for letters. |
+| List and admissions digests (`digests`) | `remote` | Judged by the remote model and posted to `mail-digest`. |
+| Tagger | on with `mail = enforce` | Outlook categories come from the remote model, not from Claude. |
+| Briefings (`briefings`) | `remote` | The morning briefing and the afternoon update are written by the remote model; it drafts the easy replies and hands hard items to Claude, one thread each. An item with no thread becomes a decision. |
+| Scheduling (`scheduling`) | `shadow` (default), `enforce` | In `shadow` the remote agent records and answers nothing. It fires when the user's message names a scheduling word, when a turn runs a scheduling tool or stages an event, and not behind a remote-arm turn Claude redid (section 2.15). `enforce` makes it answer (section 2.11); the arm's accepted and withheld counts are the live measure. |
+| Sealed mail (`mail = sealed`) | settable | Every lane's mail read returns the remote model's record; the thread brief rides on the ledger row (sections 2.10 and 2.12). Set it with `remote_llm.py set mail sealed`. |
+| Ghost week (`mail = ghost`, `scheduling = shadow --days 7`) | settable | A dated week in which every lane's mail read is sealed on the side and recorded, every scheduling turn is shadowed, and a judge grades both against what the turn did; it ends in GO, NO-GO or NOT ENOUGH DATA per part, and `set mail sealed` and `set scheduling enforce` refuse without a GO (section 2.13). `ghost_backtest.py` runs the same judge on past exchanges from the transcripts. With `sealed` off the plan, the daily mail line leads with the record's error rate by field (the measure of what every lane reads); the sealed verdict stays in `ghost_week.py report` and `final`. The window is not renewed after it ends. |
+| Tiers (`tiers` in ea-config) | on | Every chat topic runs on `opus` unless the user says otherwise: `@fable` for a message, `use fable` / `use local` for a topic, `[fable]` in a topic's name, or a lane default; the footer names the tier that wrote each reply (section 2.16). |
+| Drafting A/B (`drafting = ab`) | settable, within `shadow_until` | Claude or the remote model writes each such body, chosen at random and blind; the edits at Send are the score, kept in `draft-ab*.jsonl` in the private store (`draft_ab.py`, section 7). |
+
+**The design.** The on-prem model reads the mail
 and keeps the records: the gate's classes and summaries, the thread
 briefs on ledger rows, the briefings, the digests, the tagger, the
 first drafts. Claude answers what the user asks, on Opus by default and
@@ -73,20 +74,20 @@ switched.
 | `drafting` | `off` `ab` `remote` | `remote` | `email_writer.py` writes every email body. The `email-author` subagent writes only on a fallback and for letters. Edits at Send are recorded. |
 | `digests` | `off` `remote` | `remote` | The list digest and the admissions digest are judged by the remote model and post to `mail-digest`. |
 | `briefings` | `off` `remote` | `remote` | The morning briefing (04:00) and the afternoon update (15:00) are written by the remote model, with drafts and hand-offs to Claude. |
-| `briefing_review` | `true` `false` | `true` | The briefings' pre-send review (section 2.9, "The pre-send review"): before the post, the room slices and the reply drafts go out, the hosted model the routing table names for `review` checks every item against the ledger and the thread records, and code applies what it may change. `false` leaves the still-open audit alone, as before. |
+| `briefing_review` | `true` `false` | `true` | The briefings' pre-send review (section 2.9, "The pre-send review"): before the post, the room slices and the reply drafts go out, the hosted model the routing table names for `review` checks every item against the ledger and the thread records, and code applies what it may change. `false` leaves the still-open audit alone. |
 | `briefing_audit` | `claude` `remote` | `claude` | The still-open audit, the pre-send review's fallback: Claude decides whether each item the post shows is still open, from evidence with kept mail removed. The remote model answers when the Claude run fails. `remote` puts the verdict back on the remote model. |
 | `briefing_rooms` | `true` `false` | unset: off on the web chat, on Slack | `true`: each briefing item that belongs to a project with a room (`#ea-<project>`) is also posted there, one message per room in a new topic, each thread once, with the project's other open rows; the EA post names those rooms in one line. Unset, the web chat posts no slice (Home lists every item, and a room keeps its conversations) and Slack posts them. `false`: no slice on any chat frontend. |
 | `audits` | `off` `remote` | `off` | `remote`: the Sunday audit is written by the remote model (remote_audit.py), with flagged items handed to one Claude session. `off`: the Claude lane on skills/weekly-audit.md. |
 | `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row that changed since it was last judged (or a week ago) is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
 | `housekeeping` | `off` `nightly` | `off` | `nightly`: after the night's reconcile, a few old ledger rows whose notes went out of date are read by the hosted model (the one the install runs on), which rewrites the notes, proposes a close or asks you one question (row_housekeeping.py, section 2.19). It needs no remote model. |
-| `project_link` | `intake` `off` | unset: `intake` | `intake`: a new ledger row gets its project soon after it is made, closed rows too: today's placement, else the mail tagger's call when it is also the top project by word similarity, else none (project_intake.py, section 2.19). The link only shows the project; it closes, merges, ranks, drafts and hides nothing. Code alone, no model call, so it needs no remote model. `off`: rows get a project only from the nightly reconcile, a room or you, as before. |
+| `project_link` | `intake` `off` | unset: `intake` | `intake`: a new ledger row gets its project soon after it is made, closed rows too: today's placement, else the mail tagger's call when it is also the top project by word similarity, else none (project_intake.py, section 2.19). The link only shows the project; it closes, merges, ranks, drafts and hides nothing. Code alone, no model call, so it needs no remote model. `off`: rows get a project only from the nightly reconcile, a room or you. |
 | `merge_offer` | `on` `off` | unset: `on` | `on`: a new mail row that may be a new chain of an open row's matter (the same sender within a week, or the same project and a person both share) shows that row on Home with Same matter and Not the same (same_matter.py, section 2.19). It closes, merges and ranks nothing until you answer. Code alone, no model call. `off`: no offers. |
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
 | `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
 | `handoff_reads` | `off` `full` | `off` | `full`: a file for the Claude app (the Claude button, or an ask for one) may hold any of your mail, mail kept on your machine too, and a letter's materials as text; its first line says so. `off` keeps each kept message at its keep level, as a lane on its own reads it, and the file's first lines name what it left out; an item you type to include goes in (docs/remote-llm.md, "Files for the Claude app"). The file leaves this machine for the Claude app. |
 | `people` | `off` `shadow` | `off` | `shadow`: once a day, the morning or afternoon briefing run reads every place a person's address is kept and works out which addresses belong to one person. It keeps only counts and scrambled ids on this machine (docs/ARCHITECTURE.md, People: the shadow). Nothing you see changes. |
-| `scheduling` | `off` `shadow` `enforce` | `shadow` | The remote scheduling agent runs beside Claude and only records. It stops after `shadow_until` (2026-11-02). `enforce` makes it answer the scheduling channel and the proactive scheduler itself, with Claude as the fallback (section 2.11). |
+| `scheduling` | `off` `shadow` `enforce` | `shadow` | The remote scheduling agent runs beside Claude and only records. It stops after `shadow_until`. `enforce` makes it answer the scheduling channel and the proactive scheduler itself, with Claude as the fallback (section 2.11). |
 | `keep_from_frontier` (old name `keep_from_anthropic`, still read) | domains, addresses, `admissions` | `mil` and the domains the owner lists, plus the domains enabled plugins add; admissions on | Mail kept from every hosted model, Claude and Codex alike. How far is its keep level (local, facts, summary or full) from the user's rules (docs/remote-llm.md, "Keep from frontier models"). It never limits the remote model. |
 
 `shadow` changes nothing Claude sees or does, and it stops by itself at
@@ -150,7 +151,7 @@ backend, is in [model-routing.md](model-routing.md).
 |---|---|
 | `local` | The local model (the endpoint in `remote-llm.json`) does the task. With no endpoint set up the task reads `hosted`, as `@local` does in chat. |
 | `hosted` | A hosted model does the task, whatever the switch says: Claude, or Codex where the task has a Codex route (the hosted model, below). |
-| `auto` | The switch and the tiers block decide, as before the table. Every task but `review` and `thread_state` defaults to it, so an install with no table runs as it did. |
+| `auto` | The switch and the tiers block decide. Every task but `review` and `thread_state` defaults to it, so an install with no table runs on the switch and the tiers block alone. |
 
 | Task | What it does | Decision point | `local` | `hosted` | Floor |
 |---|---|---|---|---|---|
@@ -533,7 +534,7 @@ A cron lane's search that hits a kept message:
 
 *Figure 4. One body for a Claude session: the session writes the brief and
 the remote model writes the body. The draft, the Send card and the Send
-button work as before. The morning briefing uses the same writer with a
+button work as they do for any draft. The morning briefing uses the same writer with a
 brief built by code, and no Claude session takes part (section 2.9).*
 
 CLAUDE.md tells every lane to get email bodies from `email_writer.py`. The
@@ -691,7 +692,7 @@ A/B test's numbers kept apart.
 `remote_digests.py` runs both lanes owner-side. It uses the same inputs
 (`list_digest.collect()`, `admissions_filter.collect()`) and the same rules
 from `preferences.json`. The remote model makes the judgment the skill
-used to ask of Claude. Code writes the post in the skill's shape. The model
+asks of Claude when the switch is off. Code writes the post in the skill's shape. The model
 picks links by number and code copies them, so the model never types a URL
 into a post. List mail is archived only after the post succeeds. With the
 switch off, the same cron line runs the old Claude lane.
@@ -729,17 +730,16 @@ In `enforce`, `mail_tagger.py` (every 2 minutes) asks the remote model for
 the Outlook categories instead of Claude Haiku. The prompt and the parser
 do not change.
 
-### 2.8 Scheduling (still `shadow`)
+### 2.8 Scheduling (`scheduling = shadow`)
 
-The scheduling channel and the scheduling lanes stay on Claude. They
-receive scheduling requests through the gate, as the remote summary with
-the offered times. The remote scheduling agent runs beside them in shadow
-until 2026-11-02, and its grading decides whether `scheduling` gets a live
-value. Until 2026-10-09 the shadow recorded no turns: the bot handed it a
-turn only when the user's message named a scheduling word, and a
-follow-up such as "what about the retreat dates?" names none. The bot now
-also hands it every turn that runs `scheduling_engine`, `booking_link` or
-`poll_filler`, or stages an event.
+With `scheduling = shadow` the scheduling channel and the scheduling lanes
+run on Claude. They receive scheduling requests through the gate, as the
+remote summary with the offered times. The remote scheduling agent runs
+beside them in shadow until `shadow_until`, and its grading decides whether
+`scheduling` gets a live value. The bot hands the shadow a turn when the
+user's message names a scheduling word, and also every turn that runs
+`scheduling_engine`, `booking_link` or `poll_filler`, or stages an event,
+so a follow-up such as "what about the retreat dates?" is recorded too.
 
 ### 2.9 The briefings (`briefings = remote`)
 
@@ -748,9 +748,9 @@ also hands it every turn that runs `scheduling_engine`, `booking_link` or
 *Figure 5. Code decides every fact. The remote model picks refs and writes
 the short lines. No Claude run happens.*
 
-`run-agent.sh` runs `remote_briefing.py` where it used to start Claude, for
+`run-agent.sh` runs `remote_briefing.py` in place of a Claude run, for
 the morning briefing and the afternoon update. Exit 3 means the switch is
-off, and the Claude lane runs as before. Any other failure posts a status
+off, and the Claude lane runs. Any other failure posts a status
 line; it never falls back to a Claude run.
 
 - **Candidates.** Code gives each item a ref: today's ranked queue, new mail
@@ -799,7 +799,7 @@ line; it never falls back to a Claude run.
 - **The pre-send review** (`preprocessor/briefing_review.py`) checks the
   whole post before it, its room slices or its reply drafts go out; the
   subsection below has the detail. When it cannot run, **the still-open
-  audit** runs as before: it asks about every ledger row the post shows,
+  audit** runs: it asks about every ledger row the post shows,
   by ref, plus rows its words name that have evidence (the row's own
   thread, archived mail from the person a waiting row waits on, rows
   closed since with the same thread or correspondent, with their notes).
@@ -1168,7 +1168,7 @@ beside the body so the summary covers it). An offered time stays only
 when the text names its day; a time the model inferred from "most
 days" or "next week" is dropped. The user's own messages carry no ask,
 deadline or needs-reply: what he offered or promised stays in
-`offered_times` and the summary. The backtest of 2026-10-11 named
+`offered_times` and the summary. The backtest named
 each of these (section 2.13).
 
 A room's `get-conversation` on the slides thread, sealed, after the user
@@ -1255,9 +1255,9 @@ user's reply inline, and the lane receives this:
 
 The scheduling agent of section 2.8 answers the scheduling channel and
 the proactive scheduler itself. The bot calls `sched_agent.run_live` for
-such a turn before it would start Claude. The agent reads as before
+such a turn before it would start Claude. The agent reads
 (through the resident and the mediator, so a sealed read is what it
-gets too) and now writes for real, as the resident and under the turn's
+gets too) and writes for real, as the resident and under the turn's
 own run id: `create-reply`, `create-draft` and `update-draft` run
 `graph_actions`, so the draft journal names this turn and the Send card
 follows; `stage-event`, `stage-event-update` and `stage-event-delete`
@@ -1293,7 +1293,7 @@ which the tick otherwise skips; at most twelve threads per tick.
 morning briefing's hand-off prompt quotes it, so a Claude session can
 act from the row alone. `mail_privacy.py brief --conversation-id <id>`
 prints one; `sync-briefs` runs the pass by hand. Rows with no
-conversation id (144 of 159 open rows on 2026-10-11, most not from
+conversation id (most are not from
 email) get no brief; `ledger.py add --source-message-id` is what gives a
 new row one.
 
@@ -1748,7 +1748,7 @@ by stamp), `report --stamp S` prints the report; output under
 an empty answer, the gateway's loop guard, a timeout) are counted
 apart: in the live A/B each is a fallback to Claude.
 
-**What the replay changed** (2026-10-12). Twenty-nine past scheduling
+**What the replay changed.** Twenty-nine past scheduling
 turns on the arm as first wired: send 1, edit 5, wrong 23, with 17
 ending in a loop, a timeout or an error. The mechanical causes went
 into the gateway (§2.14: decoding, the guards, the parser, the breaker,
@@ -1807,12 +1807,12 @@ re-dispatches the same message into the same session, which holds the
 work done so far. The deploy hook waits up to the room timeout for an
 idle bot before it restarts.
 
-**A then B** (2026-10-12, the chosen design). With Claude known-good,
+**A then B** (the design). With Claude known-good,
 a random split buys nothing: every turn Claude takes is a lost data
 point about the on-prem arm, and every turn the arm takes unchecked is
 a risk. The scheduling channel therefore runs the arm on every new
 topic (`enable --share 1.0 --lanes sched-channel`) and Claude checks
-every one of its scheduling turns: the writes as before, and a turn
+every one of its scheduling turns: the writes, and a turn
 that wrote nothing on its reply alone (every time it names must be
 free in the solver or calendar output it saw; the question asked must
 be answered; a reply asking the user for what the arm had in its own
@@ -1822,8 +1822,8 @@ anyway and the arm's long turns were loops; the redo gets the lane's
 full timeout. The per-turn record is the arm's live accuracy: accepted,
 or withheld and redone.
 
-**The first live turn** (2026-10-12, "finish the draft I wrote to Simon
-and suggest times; he is in the UK"). The arm made a second draft beside
+**The first live turn** ("finish the draft I wrote to the visiting
+speaker and suggest times; they are in the UK"). The arm made a second draft beside
 the user's own, guessed afternoon times the solver never returned and
 called 9 PM London "early evening"; the backstop withheld it and Claude's
 redo was sent. Four causes, four changes: (1) the request reaching the
@@ -1927,7 +1927,7 @@ The on-prem arm (§2.15) was withheld on every live scheduling turn, and
 the reasons repeated: a time not among the solver's options, an Eastern
 clock off by an hour, a claim resting on a calendar row the reviewer
 could not see. A replay of one such turn on five local models under four
-task designs (2026-10-14) put the cause in the task, not the model: asked
+task designs put the cause in the task, not the model: asked
 to write the reply from a 20,000-token tool dump, every model from 7B to
 20B failed the code checks; asked to pick solver options by id with the
 times already rendered, a 7B passed. Arithmetic and copying numbers out
@@ -2005,18 +2005,18 @@ reschedule, a poll, anything not a proposal) or a failed write is
 Claude's turn too. The scorecard gets the pipeline's own row either way
 (`arm pipeline`, its result, seconds, steps, the backstop's verdict,
 the check problems in `error`). Topics drawn for the old `remote` arm
-keep it until pinned (`use claude`); the on-prem harness arm was closed
-on 2026-10-14 after being withheld on every turn.
+keep it until pinned (`use claude`); the on-prem harness arm is closed:
+it was withheld on every turn.
 
-**Order of rollout** (the user, 2026-10-14): the solver labels, the
+**Order of rollout** (the user's): the solver labels, the
 pipeline, offline evolution on the endpoint, then the winner as a shadow
 with several variants per turn and Claude's turn as the reference, and
 only then an A-then-B. The local 4090 is not used for this.
-The same day, with the offline numbers in (intent agreement 0.85, the
-reference turn clean end to end), the pipeline went live as the arm behind
+With the offline numbers in (intent agreement 0.85, the
+reference turn clean end to end), the pipeline runs live as the arm behind
 the backstop while the shadow keeps running on Claude's turns.
 
-### 2.18 The pipeline's shapes, from the shadow's hand-offs (2026-10-17)
+### 2.18 The pipeline's shapes, from the shadow's hand-offs
 
 Three days of shadow turns (62 records, 17 about scheduling) sorted into
 five shapes: four turns were not scheduling at all and were rightly handed
@@ -2034,7 +2034,7 @@ pipeline, where code owns the numbers:
   carry `counter`.
 - **Retries that say what they did.** A window with no option is retried
   without the CC'd attendees (`dropped`), then widened a week past a
-  single day (`widened_from`). The intent prompt no longer takes a CC'd
+  single day (`widened_from`). The intent prompt does not take a CC'd
   colleague for an attendee (a turn that did searched for a slot free
   for four people).
 - **Availability listings.** "Post times I'm available", "full
@@ -2116,9 +2116,9 @@ The pass, at 01:30 (owner cron):
    `lapsed` and `no_ask` turn on). A row judged seven days ago is read
    again all the same. The last reconcile of each row and each project
    is `<private>/remote-llm/reconcile-state.json`; a skipped group is
-   counted in the run record's `unchanged`. Between 2026-10-24 and
-   2026-12-05 the pass read about 92 rows a night, 1,034 hosted calls
-   for 53 proposals and 7 closes.
+   counted in the run record's `unchanged`. On one install the pass read about
+   92 rows a night, with 1,034 hosted calls for 53 proposals and 7 closes
+   over six weeks.
 4. **One tool-less Claude call per group** (the `reconcile` model in
    `ea-config.json`, default Opus) sees each row's title, type, dates,
    last action and notes, and its thread as a list of gists and asks,
@@ -2160,7 +2160,7 @@ The health line each morning:
 :broom: Reconcile: 113 rows in 28 groups; 3 look done (on the morning card); 27 notes; 5 rows given their thread; 43 rows placed in projects; $2.24.
 ```
 
-That is the first real pass on the live ledger (2026-10-23): 218
+That is one real pass on a live ledger: 218
 seconds, one row skipped by the user's veto, no group failed. Plugin
 rows are not read; a plugin's rows are its own. The run record
 (`<private>/remote-llm/reconcile.jsonl`) holds counts and the touched
@@ -2241,7 +2241,7 @@ the row (`belongs`) and `same_matter.py report` counts them, so your
 taps are the next measurement's truth. Why an offer and not a merge: on
 the reconcile's own record its "duplicate" reading was right on 12 of 19
 decisions, and the structural rules on 0.14 to 0.59 of theirs; in the
-week after the link at intake (2026-12-14 to 12-20, one mailbox) the
+week after the link at intake (one mailbox) the
 four pairs of rows known to be one matter all shared the sender and none
 shared a project. Replayed on that week the rule makes 6 offers on 52
 new mail rows (one a known pair); on the six weeks before, 60 on 469.
@@ -2425,7 +2425,7 @@ work it records: it is counted and its place noted in `failures.jsonl`.
 
 ## 3. What Claude sees now
 
-| Path | Before 2026-10-09 | Now |
+| Path | Without the remote model | With it |
 |---|---|---|
 | The morning briefing and the afternoon update | Claude (Opus) read every new message: subject, sender, about 500 characters of text | No Claude run. The remote model writes both |
 | The Sunday audit, the scheduling channel, and what the code-only checks write for them (ledger rows, priority alerts, the scheduling queue) | Every new message: subject, sender, about 500 characters of text | Actionable mail only (about 40%): subject, sender, the remote summary |
@@ -2435,7 +2435,7 @@ work it records: it is counted and its place noted in `failures.jsonl`.
 | Admissions digest, weekly | Claude read a week of applicant mail | The remote model; the post goes to `mail-digest` |
 | Kept mail | Every lane | By its keep level: `local` reaches no bulk lane and a room or thread gets the remote record; `summary` reaches every lane as the record; `facts` as sender, subject, dates and times. Its files reach no lane |
 | Email bodies | The `email-author` subagent (Claude) | The remote model. In the morning briefing, code writes the brief from the remote model's pick, and no Claude session takes part. In a Claude session you start, a hand-off, the scheduling channel or the Sunday audit, the session writes the brief |
-| A lane that acts on an item | Reads the thread | The briefings no longer act through Claude. The Sunday audit and the scheduling channel still read a thread when they act on it |
+| A lane that acts on an item | Reads the thread | The briefings do not act through Claude. The Sunday audit and the scheduling channel still read a thread when they act on it |
 | Rooms, threads, the DM | Pull a thread on request | Unchanged with `enforce`; with `sealed`, the remote record of each message, never the text |
 
 Not covered yet: Teams DMs in the briefing, ledger notes written before
@@ -2524,13 +2524,13 @@ Each row is independent. Turning back needs no code change and no restart.
 
 | Evidence | Result |
 |---|---|
-| Extraction setup c004, frozen 2026-10-09, on Oct 1 to 5 mail | It flagged 95% of the messages the user replied to directly; Claude's reference labels flagged 77% of the same messages. Where they disagreed, the user's action sided with the remote model 16 times to 4. |
+| Extraction setup c004, frozen, on five days of mail | It flagged 95% of the messages the user replied to directly; Claude's reference labels flagged 77% of the same messages. Where they disagreed, the user's action sided with the remote model 16 times to 4. |
 | Drafting backtest: 68 subagent drafts in three weeks, 44 judged | A blind Sonnet judge, both orders: remote 19, Claude 11, split 14 (63% of decided, 95% interval 46 to 78%). Measures anchored on what the user sent favour Claude, because the user edited Claude's body. |
 | The user's blind votes, 12 pairs | Remote 7, Claude 2, the same 3. The user marked all 12 remote bodies "send as is", and 10 of 12 Claude bodies. |
-| Live gate check, 2026-10-09 | 39 messages fetched; 17 needs-response items became 9 summaries; 3 FYI and 5 kept items were left out; none held; no raw text in the output. The first digest carried 34 messages. |
+| Live gate check | 39 messages fetched; 17 needs-response items became 9 summaries; 3 FYI and 5 kept items were left out; none held; no raw text in the output. The first digest carried 34 messages. |
 | Writer through the mediator | 3.5 seconds end to end with the model loaded. |
-| Briefing dry run on live data, 2026-10-09 | 45 candidates; the remote call took 15 seconds and returned a full plan; the rails turned one draft into a decision; the audit found 4 items with contrary evidence (verdicts are not asked in a dry run). |
-| FYI share of the mail, Oct 5 to 9 | 261 of 439 messages (59%). |
+| Briefing dry run on live data | 45 candidates; the remote call took 15 seconds and returned a full plan; the rails turned one draft into a decision; the audit found 4 items with contrary evidence (verdicts are not asked in a dry run). |
+| FYI share of the mail, five days | 261 of 439 messages (59%). |
 
 ## 8. Code map
 
@@ -2582,7 +2582,7 @@ Each row is independent. Turning back needs no code change and no restart.
    (15:00). Check the drafts it staged and the hand-offs it opened in `#ea`.
 6. FYI items with a date stay in the digest under "Coming up" until their
    day; tell the EA if one belongs on the deadline list.
-7. After a week of graded scheduling turns, or by 2026-11-02, decide the
+7. After a week of graded scheduling turns, or by `shadow_until`, decide the
    `scheduling` switch (`set scheduling enforce` puts the scheduling
    channel on the agent); then whether to extend the gate to Teams DMs
    and the plugins.

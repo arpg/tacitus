@@ -275,7 +275,7 @@ shell and the mediator's own child run the tool in place. What holds:
 
 - The gated verbs stay gated. `site_tools.py publish` and
   `overleaf_tools.py push` are not in the table and take the owner's
-  one-time token as before. A forwarded `site_tools.py commit` or `revert`
+  one-time token. A forwarded `site_tools.py commit` or `revert`
   stages `pending-publish.json` itself and answers `publish_staged`, since
   the turn cannot stage a card for a commit made outside it.
 - A plugin script runs only when a Claude turn may run the same command

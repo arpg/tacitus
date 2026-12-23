@@ -2230,13 +2230,29 @@ rules, and where each is enforced:
   calendars.json from ea-bot's files once: it shows every value and writes
   the file only after the operator types back each trusted one (the
   frontend; on Slack the owner id; on the web chat, alone or as the
-  shadow, `web.public_url`, `web.port`, `web.tailscale_login` and
-  `web.pair_token_file`; the EA-Managed calendar id) or passes it with
+  shadow, `web.public_url`, `web.port`, `web.tailscale_login`,
+  `web.pair_token_file`, `web.store_path` and `web.unix_socket`; the
+  EA-Managed calendar id) or passes it with
   its flag (`--chat-frontend`, `--chat-owner-id`, `--chat-public-url`,
   `--chat-port`, `--chat-tailscale-login`, `--chat-pair-token-file`,
-  `--calendar-id`, ...).
+  `--chat-store-path`, `--chat-unix-socket`, `--calendar-id`, ...).
   It refuses a web `store_path` or `pair_token_file` that is relative or
-  lies in ea-bot's tree, the rule the bot itself serves by. profile.json (the one name the EA may put on an
+  lies in ea-bot's tree, the rule the bot itself serves by.
+  Root gives the chat's socket path to `tailscale serve`
+  (`deploy/apply-host.sh`), so the seed and the root step's plan also
+  refuse a `web.unix_socket`, or a `web.store_path` the socket lies
+  beside, whose folder another account could open or fill
+  (`owner_trust.socket_dir_problem`): a folder in ea-bot's home or tree;
+  one that is not the owner's, or that has any permission for group or
+  others; or one under a folder that another account, or a group with
+  another member, can write. A sticky folder above counts only for an
+  entry that exists and is the owner's. The plan then carries no socket
+  path at all. The root step's screen keeps the chat block it showed, and
+  the seed it starts (`--confirmed`) writes chat.json from that block,
+  not from a second read of ea-bot's copy. The root step stops when the
+  serve values on the screen are not the ones it read before the screen,
+  and it takes the values for `tailscale serve` from chat.json alone,
+  read again after the hardening wrote it. profile.json (the one name the EA may put on an
   outside poll) is written the same way (`--profile-name`).
   Slack webhooks are read from `~/.ea-private/slack_webhooks.json` only.
 - **The names come from the owner.** Owner processes take the product's
@@ -2766,7 +2782,8 @@ the same host and port for one, could call the API with the owner's
 cookie, and `tailscale serve` adds the owner's login to every request on
 that host and port. So the chat has an HTTPS port of its own
 (`tailscale serve --bg --https=8444 --set-path /chat
-http://127.0.0.1:8470/chat`, docs/SETUP.md), and `deck_serve.py` refuses
+unix:<private dir>/webchat-serve.sock` on Linux, and the same line with
+`http://127.0.0.1:8470/chat` on a Mac, docs/SETUP.md), and `deck_serve.py` refuses
 a deck route on the chat's port (the port in `public_url`, or a route on
 443 to the chat's loopback port). In code, before auth, every `/api/`
 request:

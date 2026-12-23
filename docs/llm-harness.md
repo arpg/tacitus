@@ -123,10 +123,10 @@ Key properties:
   §6 and [docs/security-model.md](security-model.md) Layer 1.
 - **Model: `claude-opus-5-5[1m]`** by default (override with
   `EA_RESIDENT_MODEL`). Interactive conversations run on Opus. The
-  scheduled agents pick their own default in `run-agent.sh` — Opus 5.5,
+  scheduled agents pick their own default in `run-agent.sh`: Opus 5.5,
   pinned by name, for the three synthesis agents (morning-briefing,
-  afternoon-catchup, weekly-audit), sonnet for everything else — and the installed cron
-  lines override the daily two back to `--model sonnet`.
+  afternoon-catchup, weekly-audit), and sonnet for everything else. The
+  installed cron lines override the daily two back to `--model sonnet`.
 - **`--disallowed-tools`** is built from `scripts/disallowed-tools.txt` (see
   §6). It denies the send / calendar-mutate verbs.
 - **`--dangerously-skip-permissions`** is deliberate. The `ea-bot` Unix user
@@ -316,7 +316,7 @@ around:
    `scheduled_sends.py add`, the `python3 -c *<module>*` import routes
    around the CLI, every Gmail MCP send/delete verb, every Google Calendar
    MCP write verb, and the Slack MCP posting verbs. Applies even under
-   `--dangerously-skip-permissions` — on this lane it is the ONLY thing
+   `--dangerously-skip-permissions`: on this lane it is the ONLY thing
    that applies, so anything missing from that file is reachable here.
 3. **Code-level confirm tokens.** Even if a verb were somehow invoked, the
    send / calendar-mutate paths in `graph_actions.py` require a one-time

@@ -1117,9 +1117,26 @@ def test_a_confirmed_file_must_be_the_owners_and_in_the_private_dir(owner, monke
 def test_the_serve_values_come_from_the_confirmed_address_only():
     good = {"frontend": "web", "web": {"public_url": "https://h.tail0000.ts.net:8444/chat",
                                        "port": 8470}}
-    assert ot.serve_values(good) == {"https_port": 8444, "path": "/chat", "port": 8470}
-    assert ot.serve_args(ot.serve_values(good)) == \
+    priv = Path("/home/made-up/.ea-private")
+    sock = "/home/made-up/.ea-private/webchat-serve.sock"
+    assert ot.serve_values(good, priv) == {"https_port": 8444, "path": "/chat", "port": 8470, "unix": sock}
+    # Linux: the chat's private socket. A Mac, which has none: loopback TCP.
+    assert ot.serve_args(ot.serve_values(good, priv), unix=True) == \
+        f"--bg --https=8444 --set-path /chat unix:{sock}"
+    assert ot.serve_args(ot.serve_values(good, priv), unix=False) == \
         "--bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat"
+    assert ot.serve_args(ot.serve_values(good, priv)).endswith(
+        f"unix:{sock}" if sys.platform.startswith("linux") else "http://127.0.0.1:8470/chat")
+    # the socket follows the store when the block moves it, and the block may name or turn it off
+    web = dict(good["web"])
+    moved = ot.serve_values({"frontend": "web", "web": {**web, "store_path": "/srv/made-up/webchat.sqlite"}}, priv)
+    assert moved["unix"] == "/srv/made-up/webchat-serve.sock"
+    named = ot.serve_values({"frontend": "web", "web": {**web, "unix_socket": "/run/made-up/c.sock"}}, priv)
+    assert named["unix"] == "/run/made-up/c.sock"
+    for off in ("", "relative.sock", "/has space/c.sock", "/a;b.sock"):
+        got = ot.serve_values({"frontend": "web", "web": {**web, "unix_socket": off}}, priv)
+        assert got["unix"] == "", off
+        assert ot.serve_args(got, unix=True).endswith("http://127.0.0.1:8470/chat")
     for web in ({"public_url": "http://h.tail0000.ts.net:8444/chat"},
                 {"public_url": "https://h.tail0000.ts.net:8444/chat x"},
                 {"public_url": "https://h.tail0000.ts.net:8444/a;b"},
@@ -1127,6 +1144,102 @@ def test_the_serve_values_come_from_the_confirmed_address_only():
                 {"public_url": ""}):
         assert ot.serve_values({"frontend": "web", "web": web}) is None, web
     assert ot.serve_values({"frontend": "slack"}) is None
+
+
+_WEB = {"public_url": "https://h.tail0000.ts.net:8444/chat", "port": 8470}
+
+
+def _serve_tree(owner, **extra):
+    _write(owner.tree / "config" / "ea-config.json", json.dumps(
+        {"profile": "assistant", "chat": {"frontend": "web", "web": {**_WEB, **extra}}}), 0o644)
+
+
+def test_root_never_gets_a_socket_path_another_account_can_open(owner, monkeypatch, capsys):
+    """The socket root gives to `tailscale serve` comes from ea-bot's copy
+    until chat.json exists. A socket, or a store the socket lies beside, in
+    the resident's home or tree, in a folder others can write or open, or
+    under a folder where another account can make the path, is refused: no
+    serve values, and the seed writes nothing. A folder of the owner's own,
+    mode 0700, is taken and typed back."""
+    bot = owner.tmp / "bot"
+    bot.mkdir()
+    monkeypatch.setenv("EA_BOT_HOME", str(bot))
+    made = {}
+    for name, mode in (("open", 0o777), ("shared", 0o755), ("mine", 0o700)):
+        made[name] = owner.tmp / name
+        made[name].mkdir()
+        made[name].chmod(mode)
+    _serve_tree(owner)
+    good = ot.seed_plan(owner.priv, owner.tree)
+    assert good["refusals"] == [] and good["serve"]["unix"] == str(owner.priv / "webchat-serve.sock")
+    for extra, word in (({"unix_socket": str(bot / "c.sock")}, "which the resident controls"),
+                        ({"unix_socket": str(owner.tree / "run" / "c.sock")}, "which the resident controls"),
+                        ({"store_path": str(bot / "webchat.sqlite")}, "which the resident controls"),
+                        ({"store_path": str(made["open"] / "webchat.sqlite")}, "mode 0o777"),
+                        ({"unix_socket": str(made["open"] / "c.sock")}, "mode 0o777"),
+                        ({"unix_socket": str(made["shared"] / "c.sock")}, "mode 0o755"),
+                        ({"unix_socket": str(made["open"] / "new" / "c.sock")}, "is writable by group or others")):
+        _serve_tree(owner, **extra)
+        plan = ot.seed_plan(owner.priv, owner.tree)
+        assert plan["serve"] is None and plan["chat"] is None, extra
+        assert len(plan["refusals"]) == 1 and word in plan["refusals"][0], (extra, plan["refusals"])
+        flags = [a for k, v in extra.items() for a in (f"--chat-{k.replace('_', '-')}", v)]
+        assert _seed(owner, "--chat", "--chat-frontend", "web", "--chat-public-url", _WEB["public_url"],
+                     "--chat-port", "8470", *flags) == 1
+        assert word in capsys.readouterr().err and not (owner.priv / "chat.json").exists()
+    # a folder only the owner can open: taken, and the path is typed back
+    sock = str(made["mine"] / "c.sock")
+    _serve_tree(owner, unix_socket=sock)
+    plan = ot.seed_plan(owner.priv, owner.tree)
+    assert plan["refusals"] == [] and plan["serve"]["unix"] == sock
+    assert "web.unix_socket" in [m[0] for m in plan["must"]]
+    assert {"web.unix_socket", "web.store_path"} <= ot.TYPE_BACK
+    # the owner's own chat.json with such a folder: no socket for root, and the plan says why
+    _write(owner.priv / "chat.json", json.dumps(
+        {"frontend": "web", "web": {**_WEB, "unix_socket": str(made["open"] / "c.sock")}}))
+    plan = ot.seed_plan(owner.priv, owner.tree)
+    assert plan["seeded"] and plan["serve"]["unix"] == "" and plan["refusals"] == []
+    assert "mode 0o777" in plan["notes"][0]
+
+
+def test_the_folder_above_a_socket_must_be_one_no_other_account_can_fill(owner, tmp_path):
+    """A 0700 folder of the owner's under a folder another account can write
+    could be swapped for that account's own."""
+    mine = tmp_path / "wide" / "mine"
+    mine.mkdir(parents=True, mode=0o700)
+    mine.chmod(0o700)
+    (tmp_path / "wide").chmod(0o757)
+    assert "is writable by group or others" in ot.socket_dir_problem(mine, owner.tree)
+    (tmp_path / "wide").chmod(0o755)
+    assert ot.socket_dir_problem(mine, owner.tree) is None
+    # a sticky folder (/tmp) holds an entry of the owner's, and nothing that is not there yet
+    (tmp_path / "wide").chmod(0o1777)
+    assert ot.socket_dir_problem(mine, owner.tree) is None
+    assert "is writable by group or others" in ot.socket_dir_problem(tmp_path / "wide" / "later", owner.tree)
+    link = tmp_path / "link"
+    link.symlink_to(mine)
+    assert "not a real directory" in ot.socket_dir_problem(link, owner.tree)
+    assert "not an absolute path" in ot.socket_dir_problem("relative", owner.tree)
+
+
+def test_the_seed_starts_from_the_block_the_screen_showed(owner, monkeypatch):
+    """The seed read ea-bot's copy again after the screen, so a key the
+    screen does not type back could change in between. With the confirm
+    file it starts from the block that was shown."""
+    _serve_tree(owner, tailscale_login="owner@example.test")
+    answers = iter([_WEB["public_url"], "8470", "owner@example.test", "yes"])
+    monkeypatch.setattr(ot, "_interactive", lambda: True)
+    monkeypatch.setattr(ot, "_prompt", lambda q: next(answers))
+    conf = owner.priv / "c.json"
+    assert ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(conf)]) == 0
+    assert json.loads(conf.read_text())["chat"]["web"]["tailscale_login"] == "owner@example.test"
+    _serve_tree(owner, tailscale_login="owner@example.test", tailscale_header_tcp="on", unix_socket="",
+              base_path="/elsewhere")
+    monkeypatch.setattr(ot, "_prompt", lambda q: pytest.fail(f"prompted: {q}"))
+    assert _seed(owner, "--chat", "--confirmed", str(conf)) == 0
+    web = json.loads((owner.priv / "chat.json").read_text())["web"]
+    assert web == {**_WEB, "tailscale_login": "owner@example.test"}
+    assert ot.seed_plan(owner.priv, owner.tree)["seeded"]
 
 
 def test_a_mode_without_a_chat_seeds_no_chat_json(owner, monkeypatch, capsys):
