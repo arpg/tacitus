@@ -941,7 +941,7 @@ def run_steps(runner, opts) -> Run:
             row.result, row.note = "fail", f"timed out after {step.timeout} s"
         if row.result in ("fail", "person"):
             row.tail = _tail(r.out if r is not None else "")
-            early = _head(run.data.pop("root_tail", "")) if row.id == "root" else ""
+            early = _head(run.data.pop("root_tail", "")) if row.id in ("root", "root-again") else ""
             if early:
                 row.tail = early + "\n--- the end of the run ---\n" + row.tail
         print(f"  {row.result:6} {row.id:20} {row.seconds:7.1f}s  {row.note}", flush=True)
