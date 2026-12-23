@@ -5,13 +5,24 @@
 // property of any object (the file holds no assignment to a dotted name;
 // tests/test_mac_accounts_probe.py checks both). It never launches Mail.
 //
-// What it prints is JSON with counts, yes/no answers, timings and the
-// exact text of each error, never an address, a name, a subject or a body.
-// With "samples" on it adds up to three samples per account, each subject
-// cut to three characters and each sender written as x@<domain type>.
+// What it prints is JSON with counts, yes/no answers, timings, the exact
+// text of each error, and one row per message read: its date, its sender as
+// x@<domain type>, the length of its subject, which threading headers it
+// carries, its read state and its mailbox's role. Each account's own
+// addresses are written as x@<domain type> too. No address, name, subject or
+// body leaves this script, with two exceptions the person asks for:
+// "samples" adds up to three samples per account, each subject cut to three
+// characters, and "personal" adds the real account names, addresses,
+// senders, subjects and mailbox names, for the person's own screen.
 //
 //     osascript -l JavaScript mail.js '{"step": "status"}'
 //     osascript -l JavaScript mail.js '{"step": "read", "samples": false}'
+//
+// More keys of "read": "account" (a number from 1) reads the mailboxes and
+// messages of that account alone and only lists the others; "ask": false
+// sends Mail no Apple event while the Automation permission was never
+// answered, so no prompt shows; "bodies": true also reads each message's
+// text and raw source (slow on a large message; off unless asked).
 //
 // "status" sends Mail no Apple event: it asks macOS whether this process
 // may automate Mail (AEDeterminePermissionToAutomateTarget, no prompt).
@@ -35,6 +46,9 @@ const ROLE_NAMES = {
 };
 const HEADER_NAMES = ['message-id', 'references', 'in-reply-to', 'thread-index', 'thread-topic',
                       'list-id', 'list-unsubscribe'];
+// Names a conversation or thread id could have on a message. Mail's
+// dictionary lists none; each is asked once, on one message, to be sure.
+const THREAD_PROPERTIES = ['conversationId', 'conversation', 'threadId', 'thread'];
 const WEBMAIL = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
                  'icloud.com', 'me.com', 'mac.com', 'yahoo.com', 'aol.com', 'proton.me',
                  'protonmail.com', 'fastmail.com'];
@@ -191,6 +205,21 @@ function headerFlags(all) {
   return out;
 }
 
+// Which of THREAD_PROPERTIES a message answers with a value.
+function threadProperties(m) {
+  const out = {};
+  THREAD_PROPERTIES.forEach(name => {
+    const r = attempt(() => m[name]());
+    out[name] = r.ok && filled(r.value);
+  });
+  return out;
+}
+
+function minute(date) {
+  const t = new Date(date).getTime();
+  return isNaN(t) ? null : new Date(t).toISOString().slice(0, 16) + 'Z';
+}
+
 function messagesReport(box, opts) {
   const r = {};
   const total = attempt(() => box.messages.length);
@@ -229,18 +258,23 @@ function messagesReport(box, opts) {
     headers[h] = 0;
   });
   const samples = [];
+  const rows = [];
+  const readBefore = [];
   let firstId = null;
   let angle = null;
   const t0 = Date.now();
   let bodySeconds = 0;
   picks.forEach((i, n) => {
     const m = box.messages[i];
+    const before = attempt(() => m.readStatus());
+    readBefore.push(before.ok ? before.value : null);
+    if (n === 0) r['thread_properties'] = threadProperties(m);
     const id = count(f['message_id'], () => m.messageId());
     if (filled(id) && firstId === null) {
       firstId = id;
       angle = /^<.*>$/.test(String(id).trim());
     }
-    count(f['date_received'], () => m.dateReceived());
+    const received = count(f['date_received'], () => m.dateReceived());
     count(f['date_sent'], () => m.dateSent());
     const sender = count(f['sender'], () => m.sender());
     count(f['to'], () => m.toRecipients.address());
@@ -248,24 +282,45 @@ function messagesReport(box, opts) {
     count(f['read_flag'], () => typeof m.readStatus() === 'boolean');
     count(f['flagged'], () => typeof m.flaggedStatus() === 'boolean');
     count(f['attachments'], () => m.mailAttachments.length > 0);
-    const b0 = Date.now();
-    count(f['body'], () => m.content());
-    bodySeconds += (Date.now() - b0) / 1000;
+    if (opts.bodies) {
+      const b0 = Date.now();
+      count(f['body'], () => m.content());
+      bodySeconds += (Date.now() - b0) / 1000;
+    }
     const all = count(f['all_headers'], () => m.allHeaders());
     const flags = headerFlags(all);
     HEADER_NAMES.forEach(h => {
       if (flags[h]) headers[h] += 1;
     });
-    count(f['source'], () => m.source());
-    count(f['mailbox'], () => m.mailbox().name());
+    if (opts.bodies) count(f['source'], () => m.source());
+    const boxName = count(f['mailbox'], () => m.mailbox().name());
     count(f['size'], () => m.messageSize());
     count(f['mail_id'], () => m.id());
+    const subject = attempt(() => m.subject());
+    const row = {received: minute(received), from: maskAddress(sender),
+                 subject_chars: subject.ok ? String(subject.value || '').length : null,
+                 message_id: filled(id), references: flags['references'],
+                 in_reply_to: flags['in-reply-to'], thread_index: flags['thread-index'],
+                 read: before.ok ? Boolean(before.value) : null, mailbox_role: 'inbox'};
+    if (opts.personal) {
+      row['personal'] = {from: String(sender || ''), subject: subject.ok ? String(subject.value || '') : '',
+                         mailbox: String(boxName || ''), message_id: String(id || '')};
+    }
+    rows.push(row);
     if (opts.samples && n < SAMPLES) {
-      const subject = attempt(() => m.subject());
       samples.push({subject: subject.ok ? cut3(subject.value) : '',
                     from: maskAddress(sender)});
     }
   });
+  // The read state again, after every read above: a read must not change it.
+  let unchanged = 0;
+  picks.forEach((i, n) => {
+    const after = attempt(() => box.messages[i].readStatus());
+    if (after.ok && after.value === readBefore[n]) unchanged += 1;
+  });
+  r['read_state_unchanged'] = unchanged;
+  r['bodies_read'] = Boolean(opts.bodies);
+  r['rows'] = rows;
   r['newest_seconds'] = seconds(t0);
   r['body_seconds'] = Math.round(bodySeconds * 100) / 100;
   r['read'] = picks.length;
@@ -282,14 +337,25 @@ function messagesReport(box, opts) {
   return r;
 }
 
-function accountReport(acct, opts) {
+function accountReport(acct, opts, listedOnly) {
   const r = {};
+  const own = attempt(() => acct.emailAddresses());
+  const ownList = own.ok && Array.isArray(own.value) ? own.value : [];
+  r['addresses'] = ownList.map(maskAddress);
+  if (opts.personal) {
+    const name = attempt(() => acct.name());
+    r['personal'] = {name: name.ok ? String(name.value) : '', addresses: ownList.map(String)};
+  }
   const type = attempt(() => String(acct.accountType()));
   const server = attempt(() => acct.serverName());
   r['type'] = type.ok ? type.value : null;
   r['kind'] = accountKind(type.ok ? type.value : '', server.ok ? server.value : '');
   const enabled = attempt(() => acct.enabled());
   r['enabled'] = enabled.ok ? enabled.value : null;
+  if (listedOnly) {
+    r['listed_only'] = true;
+    return r;
+  }
   const paths = [];
   const t0 = Date.now();
   const listError = mailboxPaths(acct, '', MAILBOX_DEPTH, paths);
@@ -328,6 +394,11 @@ function readStep(opts) {
     return out;
   }
   out['automation_before'] = automationState();
+  if (opts.ask === false && out['automation_before'].code === -1744) {
+    out['skipped'] = 'the Automation permission for Mail was never answered, and this run ' +
+                     'raises no prompt: run it in Terminal on the Mac, or with --allow-prompts';
+    return out;
+  }
   const t0 = Date.now();
   const accounts = attempt(() => Mail.accounts());
   out['first_event'] = accounts.ok ? {allowed: true, seconds: seconds(t0)}
@@ -336,7 +407,9 @@ function readStep(opts) {
   if (!accounts.ok) return out;
   const version = attempt(() => Mail.version());
   out['mail_version'] = version.ok ? String(version.value) : null;
-  out['accounts'] = accounts.value.map(a => accountReport(a, opts));
+  const only = Number(opts.account) > 0 ? Number(opts.account) : null;
+  out['account_chosen'] = only;
+  out['accounts'] = accounts.value.map((a, i) => accountReport(a, opts, only !== null && only !== i + 1));
   return out;
 }
 

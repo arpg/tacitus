@@ -14,13 +14,16 @@ what can be checked on Linux:
     --show-samples), and that they only read the objects they touch;
   * the scripts' source, statically: no command that changes Mail or a
     calendar, no assignment to any property, only the Objective-C names
-    they need, valid JavaScript.
+    they need, valid JavaScript;
+  * the masking, value by value, and the shell entry
+    (scripts/dev/mac_accounts_probe) with a stand-in uname and Python.
 """
 from __future__ import annotations
 
 import ast
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -32,7 +35,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "scripts" / "dev" / "mac_accounts_probe.py"
 JXA = ROOT / "scripts" / "dev" / "mac_accounts_probe_jxa"
+ENTRY = ROOT / "scripts" / "dev" / "mac_accounts_probe"
 FAKE = ROOT / "tests" / "mac_accounts_probe_fake.js"
+# A run started in Terminal on the Mac, with its owner at the screen.
+TERMINAL = {"ssh": False, "bundle": "com.apple.Terminal", "app": "Terminal", "multiplexer": False,
+            "console": "this user"}
+SSH = {"ssh": True, "bundle": "", "app": "", "multiplexer": False, "console": "nobody"}
 NODE = shutil.which("node")
 
 _spec = importlib.util.spec_from_file_location("mac_accounts_probe", DRIVER)
@@ -150,6 +158,11 @@ def _fake_runner(state_path: Path, calls: list, sdef: str = SDEF, osascript=None
             return probe.Ran(0, SW_VERS, "", 0.01)
         if name == "sdef":
             return probe.Ran(0, sdef, "", 0.2)
+        if name == "open":
+            state = json.loads(state_path.read_text())
+            state["mail"]["running"] = True
+            state_path.write_text(json.dumps(state))
+            return probe.Ran(0, "", "", 0.3)
         assert name == "osascript" and args[:2] == ["-l", "JavaScript"], args
         if osascript is not None:
             return osascript(args)
@@ -162,8 +175,11 @@ def _fake_runner(state_path: Path, calls: list, sdef: str = SDEF, osascript=None
 def _report(tmp_path, state_path=None, samples=False, **kw):
     calls = []
     state_path = state_path or _with_events(_mac(tmp_path), _events())
+    build = {k: kw.pop(k) for k in ("show", "account", "bodies", "ask", "session", "may_open_mail")
+             if k in kw}
+    build.setdefault("session", TERMINAL)
     text = probe.build_report(run=_fake_runner(state_path, calls, **kw), samples=samples,
-                              today="2099-01-01")
+                              today="2099-01-01", **build)
     return text, calls, json.loads(state_path.read_text())
 
 
@@ -211,7 +227,7 @@ def test_the_report_answers_each_question_on_a_made_up_mac(tmp_path):
     assert "[M4] Automation permission for Mail, after: allowed (0)" in text
     assert re.search(r"\[M5\] accounts: 3 \(Exchange 1, Google 1, iCloud 1\); Mail's account types: "
                      r"(ews 1|iCloud 1|imap 1)", text)
-    assert "account 1 (Exchange)" in text and "account 2 (Google)" in text
+    assert "account 1 (Exchange; x@edu)" in text and "account 2 (Google; no address)" in text
     assert "[M6 a1] mailboxes: 7" in text
     assert 'inbox ("INBOX"), sent ("Sent Items"), drafts ("Drafts"), archive ("Archive"), ' \
            'trash ("Deleted Items"); not found: none' in text
@@ -223,11 +239,13 @@ def test_the_report_answers_each_question_on_a_made_up_mac(tmp_path):
     assert "the 10 newest (picked by date received)" in m8
     for part in ("message id header yes (10 of 10) (without angle brackets)", "sender yes (10 of 10)",
                  "to yes (10 of 10)", "read flag readable yes (10 of 10)",
-                 "flag readable yes (10 of 10)", "body readable yes (10 of 10)"):
+                 "flag readable yes (10 of 10)", "body and raw source not read (--read-bodies reads them)"):
         assert part in m8, part
     assert "cc partly" in m8 and "has attachments partly (1 of 10)" in m8
     m9 = next(ln for ln in text.splitlines() if "[M9 a1]" in ln)
-    assert "no such property in Mail" in m9 and "list-id 1 of 10" in m9 and "thread-index 10 of 10" in m9
+    assert "none exposed (asked for: conversationId, conversation, threadId, thread)" in m9
+    assert "raw source readable not read" in m9
+    assert "list-id 1 of 10" in m9 and "thread-index 10 of 10" in m9
     assert "[M10 a1] look up again by message id (a whose clause on the inbox): found" in text
     assert "[M7 a3] inbox readable: yes, 0 messages" in text
     assert "[M7 a2] inbox readable: yes, 3 messages" in text
@@ -250,7 +268,10 @@ def test_nothing_personal_reaches_the_report(tmp_path):
     text, _calls, _state = _report(tmp_path)
     for canary in CANARIES:
         assert canary.lower() not in text.lower(), canary
-    assert "x@" not in text, "no address, not even masked, without --show-samples"
+    text = "\n".join(text.splitlines()[2:])        # the second line names the form itself
+    kinds = set(re.findall(r"x@([A-Za-z<>?]+)", text))
+    assert kinds and kinds <= {"edu", "org", "webmail", "com", "net", "gov", "other", "none"}, kinds
+    assert "@" not in re.sub(r"x@(edu|org|webmail|com|net|gov|other|none)\b", "", text)
 
 
 @needs_node
@@ -277,25 +298,28 @@ def test_the_scripts_only_read_what_they_touch(tmp_path):
     assert not [t for t in touched if t.startswith("SET ")]
     reads = {
         "Mail": {"running", "accounts", "version"},
-        "account": {"accountType", "serverName", "enabled", "mailboxes"},
+        "account": {"accountType", "serverName", "enabled", "mailboxes", "emailAddresses"},
         "mailbox": {"name", "mailboxes", "messages"},
         "message": {"messageId", "dateReceived", "dateSent", "sender", "subject", "toRecipients",
                     "ccRecipients", "readStatus", "flaggedStatus", "mailAttachments", "content",
-                    "allHeaders", "source", "mailbox", "messageSize", "id"},
+                    "allHeaders", "mailbox", "messageSize", "id",
+                    "conversationId", "conversation", "threadId", "thread"},
         "store": {"respondsToSelector", "requestFullAccessToEventsWithCompletion",
                   "calendarsForEntityType", "predicateForEventsWithStartDateEndDateCalendars",
                   "eventsMatchingPredicate"},
-        "calendar": {"source", "allowsContentModifications", "type"},
+        "calendar": {"source", "allowsContentModifications", "type", "calendarIdentifier"},
         "source": {"sourceType", "title"},
         "event": {"attendees", "organizer", "URL", "availability", "hasRecurrenceRules",
                   "calendarItemExternalIdentifier", "eventIdentifier", "allDay", "isAllDay",
-                  "timeZone", "status", "detached", "isDetached", "notes", "location", "title"},
+                  "timeZone", "status", "detached", "isDetached", "notes", "location", "title",
+                  "startDate", "endDate", "calendar"},
         "participant": {"participantStatus", "currentUser", "isCurrentUser"},
     }
     allowed = {f"{k}.{p}" for k, props in reads.items() for p in props}
     assert touched <= allowed, sorted(touched - allowed)
-    # The account's name and addresses are never read.
-    assert "account.name" not in touched and "account.emailAddresses" not in touched
+    # The account's name, a message's text and its raw source are not read
+    # unless asked for.
+    assert not touched & {"account.name", "message.content", "message.source"}
 
 
 @needs_node
@@ -350,6 +374,209 @@ def test_an_answered_permission_is_not_asked_again(tmp_path):
     assert "no prompt: it was answered before" in text
 
 
+# ── the rows, the chosen account, prompts and personal content ────────
+
+@needs_node
+def test_each_message_and_each_event_of_today_has_a_masked_row(tmp_path):
+    text, _calls, _state = _report(tmp_path)
+    assert "account 1 (Exchange; x@edu)" in text and "account 2 (Google; no address)" in text
+    rows = [ln for ln in text.splitlines() if "[M15 a1 #" in ln]
+    assert len(rows) == 10
+    assert rows[0] == ("  [M15 a1 #1] 2026-11-28T10:00Z, from x@edu, subject 32 characters, "
+                       "Message-ID yes, References yes, In-Reply-To yes, Thread-Index yes, read yes, "
+                       "mailbox inbox")
+    assert sum("read no" in r for r in rows) > 0
+    assert "  [M16 a1] read state after the probe's reads: unchanged on 10 of 10" in text
+    assert "  [C4 s1] account: Exchange, x@edu, 1 calendar" in text
+    assert "  [C4 s2] account: CalDAV (Google), <name, 6 characters>, 1 calendar" in text
+    assert ("  [C5 #1] 2099-01-01T13:00Z to 2099-01-01T14:00Z, all-day no, attendees exposed: yes (2), "
+            "organizer exposed: yes, calendar 1 (Exchange)") in text
+    assert len([ln for ln in text.splitlines() if "[C5 #" in ln]) == 1
+
+
+@needs_node
+def test_account_reads_one_account_and_only_lists_the_others(tmp_path):
+    text, _calls, state = _report(tmp_path, account=2)
+    assert "account 1 (Exchange; x@edu): listed only (another account was chosen with --account)" in text
+    assert "[M6 a1]" not in text and "[M15 a1" not in text
+    assert "[M7 a2] inbox readable: yes, 3 messages" in text and "[M15 a2 #3]" in text
+    assert "account 3 (iCloud; no address): listed only" in text
+    text, _calls, _state = _report(tmp_path, account=9)
+    assert "[M5] --account 9: Mail has no account with that number" in text and "[M6" not in text
+
+
+@needs_node
+def test_bodies_are_read_only_when_asked(tmp_path):
+    text, _calls, state = _report(tmp_path, bodies=True)
+    m8 = next(ln for ln in text.splitlines() if "[M8 a1]" in ln)
+    assert "body readable yes (10 of 10)" in m8
+    assert {"message.content", "message.source"} <= set(state["touched"])
+    for canary in CANARIES:
+        assert canary.lower() not in text.lower(), canary
+
+
+@needs_node
+def test_show_personal_shows_real_content_and_says_not_to_paste(tmp_path):
+    text, _calls, _state = _report(tmp_path, show=True)
+    assert "DO NOT PASTE THIS REPORT" in text.splitlines()[1]
+    assert 'account 1 (Exchange; x@edu) "Jordan Work": "jordan.example@example.edu"' in text
+    assert 'subject "Quarterly budget for Riverside 0", mailbox "Inbox", id "m0@example.edu"' in text
+    assert '"jordan.example@example.edu": "Calendar"' in text
+    assert '"Budget review with Riverside" in "Calendar"' in text
+    plain, _calls, _state = _report(tmp_path)
+    assert "DO NOT PASTE" not in plain and "Jordan" not in plain
+
+
+@needs_node
+def test_with_no_prompts_allowed_nothing_is_asked(tmp_path):
+    text, _calls, state = _report(tmp_path, ask=False)
+    assert "[P3] this run may raise a prompt: no (it reads only what was allowed before)" in text
+    assert "[C2] request: not made (this run raises no prompt)" in text
+    assert "[C3] permission after: not determined (0)" in text
+    assert "[C4] calendars not read: no full access to calendars" in text
+    assert "[M3] Mail not read: the Automation permission for Mail was never answered" in text
+    assert "[P4] prompts in this run: Calendars: not asked; Automation of Mail: not asked" in text
+    assert not {"requestFullAccess", "requestAccess", "accounts"} & set(state["calls"])
+
+
+@needs_node
+def test_with_no_prompts_allowed_what_was_allowed_before_is_read(tmp_path):
+    path = _with_events(_mac(tmp_path, ae=0), _events(), status=3)
+    text, _calls, state = _report(tmp_path, state_path=path, ask=False)
+    assert "[C4] calendars: 4" in text and "[M5] accounts: 3" in text
+    assert "requestFullAccess" not in state["calls"]
+
+
+@needs_node
+def test_an_ssh_session_asks_nothing_unless_told(tmp_path):
+    text, _calls, state = _report(tmp_path, session=SSH)
+    assert ("[P1] started from: an SSH session. macOS takes the SSH server's helper "
+            "(sshd-keygen-wrapper) as the asker") in text
+    assert "[P2] logged in at this Mac's screen: nobody" in text
+    assert "an SSH session, and --allow-prompts changes that" in text
+    assert "Nobody is logged in at the screen" in text
+    assert not {"requestFullAccess", "accounts"} & set(state["calls"])
+    text, _calls, state = _report(tmp_path, session=SSH, ask=True)
+    assert "[P3] this run may raise a prompt: yes" in text and "requestFullAccess" in state["calls"]
+
+
+@needs_node
+def test_the_report_names_the_app_that_holds_the_permissions(tmp_path):
+    text, _calls, _state = _report(tmp_path)
+    assert "[P1] started from: Terminal (com.apple.Terminal). macOS gives each permission to that app" in text
+    assert "[P2] logged in at this Mac's screen: this user" in text
+    assert re.search(r"\[P4\] prompts in this run: Calendars: .*; Automation of Mail: .*\. "
+                     r"Asker: Terminal \(com\.apple\.Terminal\)\.", text)
+    assert "tccutil reset Calendar com.apple.Terminal and tccutil reset AppleEvents com.apple.Terminal" in text
+
+
+@needs_node
+def test_mail_is_opened_only_on_the_persons_word(tmp_path, monkeypatch):
+    monkeypatch.setattr(probe.time, "sleep", lambda s: None)
+    # No word: never opened.
+    text, calls, _state = _report(tmp_path, state_path=_mac(tmp_path, running=False))
+    assert "open" not in [c[0] for c in calls] and "[M3] Mail not read: Mail is not running" in text
+    # Asked, and the answer is no.
+    asked = []
+    text, calls, _state = _report(tmp_path, state_path=_mac(tmp_path, running=False),
+                                  may_open_mail=lambda: asked.append(1) or False)
+    assert asked == [1] and "open" not in [c[0] for c in calls]
+    assert "[M1] Mail running: no; you said no, so the probe did not open it" in text
+    # Yes: one open, with the fixed arguments, then Mail is read.
+    text, calls, _state = _report(tmp_path, state_path=_mac(tmp_path, running=False), may_open_mail=True)
+    assert [c[1] for c in calls if c[0] == "open"] == [["-g", "-a", "Mail"]]
+    assert re.search(r"\[M1\] Mail running: yes; opened by the probe on your word, running after "
+                     r"[\d.]+ s; it stays open", text)
+    assert "[M5] accounts: 3" in text
+    # Mail already runs: the question is never put.
+    text, calls, _state = _report(tmp_path, may_open_mail=lambda: pytest.fail("asked"))
+    assert "open" not in [c[0] for c in calls]
+
+
+def test_where_the_run_started_is_read_from_the_environment():
+    facts = probe.session_facts({"SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 22",
+                                 "__CFBundleIdentifier": "com.apple.Terminal"}, console="nobody")
+    assert facts["ssh"] and facts["app"] == "" and "sshd-keygen-wrapper" in probe.holder(facts)
+    facts = probe.session_facts({"__CFBundleIdentifier": "com.googlecode.iterm2", "TMUX": "/x"},
+                                console="this user")
+    assert not facts["ssh"] and facts["app"] == "iTerm" and facts["multiplexer"]
+    assert "inside tmux or screen" in "\n".join(probe.session_lines(facts, True))
+    facts = probe.session_facts({"__CFBundleIdentifier": "jordan@example.edu; rm"}, console="unknown")
+    assert facts["bundle"] == "" and "its name is not in the environment" in probe.holder(facts)
+    assert probe.session_facts({"TERM_PROGRAM": "Apple_Terminal"}, console="unknown")["app"] == "Terminal"
+    assert probe.console_owner("/nonexistent/console") == "unknown"
+
+
+def test_a_row_value_that_is_not_in_its_form_is_not_printed():
+    """The driver checks each row value again: a script that let an address,
+    a name or a date in another form through still prints none of it."""
+    box = {"readable": True, "count": 1, "read": 1, "fields": {}, "headers": {},
+           "rows": [{"received": "Tue 3 Nov, Jordan", "from": "Jordan <jordan@example.edu>",
+                     "subject_chars": "Quarterly", "message_id": "m1@example.edu", "references": True,
+                     "in_reply_to": None, "thread_index": False, "read": "yes",
+                     "mailbox_role": "jordan@example.edu"}]}
+    lines = probe.account_lines(1, {"kind": "Exchange", "addresses": ["jordan@example.edu"],
+                                    "roles": {}, "inbox": box}, samples=False)
+    text = "\n".join(lines)
+    assert "account 1 (Exchange; x@?)" in text
+    assert ("[M15 a1 #1] ?, from x@?, subject ? characters, Message-ID unreadable, References yes, "
+            "In-Reply-To unreadable, Thread-Index no, read unreadable, mailbox x@edu") in text
+    assert "jordan" not in text.lower() and "quarterly" not in text.lower()
+    day = probe.day_row_lines([{"start": "noon", "end": "2099-01-01T14:00Z", "all_day": False,
+                                "attendees": "Casey", "attendees_readable": True, "organizer": True,
+                                "calendar": "Home", "calendar_kind": "casey@example.org"}], False)
+    assert day == ["  [C5 #1] ? to 2099-01-01T14:00Z, all-day no, attendees exposed: yes (?), "
+                   "organizer exposed: yes, calendar ? (x@org)"]
+    assert probe.clean_name("x@edu") == "x@edu"
+    assert probe.clean_name("<name, 6 characters>") == "<name, 6 characters>"
+    assert probe.clean_name("Jordan's calendars") == "<name>"
+    assert probe.clean_minute("2099-01-01T13:00Z") == "2099-01-01T13:00Z"
+    assert probe.personal("a\n b" + "x" * 500) == '"a b' + "x" * (probe.PERSONAL_CHARS - 6) + '..."'
+
+
+# ── the shell entry ───────────────────────────────────────────────────
+
+def _entry(tmp_path, *args, system="Darwin"):
+    """Run the shell entry with a stand-in uname and a stand-in Python that
+    prints its arguments."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "uname").write_text(f"#!/bin/sh\necho {system}\n")
+    py = tmp_path / "python3"
+    py.write_text('#!/bin/sh\necho "python: $*"\n')
+    for f in (bin_dir / "uname", py):
+        f.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "PROBE_PYTHON": str(py), "TMPDIR": str(tmp_path)}
+    return subprocess.run(["sh", str(ENTRY), *args], capture_output=True, text=True, timeout=60, env=env)
+
+
+def test_the_entry_runs_the_driver_with_its_arguments(tmp_path):
+    r = _entry(tmp_path, "--only", "calendar")
+    assert r.returncode == 0 and r.stdout.strip() == f"python: {DRIVER} --only calendar"
+    r = _entry(tmp_path, system="Linux")
+    assert r.returncode == 2 and "macOS only" in r.stderr and r.stdout == ""
+
+
+def test_the_entry_hands_over_to_terminal_only_with_its_owner_at_the_screen(tmp_path):
+    """Here nobody is at a Mac's screen (the console read fails), so the
+    hand-over stops before it writes or opens anything."""
+    r = _entry(tmp_path, "--via-terminal")
+    assert r.returncode == 4 and "logged in at this Mac's screen" in r.stderr
+    assert not list(tmp_path.glob("tacitus-probe.*"))
+
+
+def test_the_entry_opens_only_its_own_command_file():
+    src = ENTRY.read_text()
+    assert subprocess.run(["sh", "-n", str(ENTRY)], capture_output=True).returncode == 0
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
+    assert re.findall(r"/usr/bin/open[^\n]*", code) == ['/usr/bin/open -a Terminal "$dir/run.command"; then']
+    for word in ("osascript", "sudo", "curl", "rm ", "defaults", "tccutil", "launchctl", "eval"):
+        assert word not in code, word
+    # Only plain option words reach the command file.
+    assert '*[!A-Za-z0-9=_.-]*|"")' in code
+    assert chr(0x2014) not in src
+
+
 # ── the driver alone, with canned answers ─────────────────────────────
 
 def test_each_failure_is_a_finding_with_macos_text_and_no_address(tmp_path):
@@ -384,7 +611,11 @@ def test_a_missing_sdef_tries_the_other_mail_path_and_says_why(tmp_path):
 def test_run_tool_runs_only_the_three_programs():
     with pytest.raises(ValueError):
         probe.run_tool("bash", ["-c", "true"], 1)
-    assert set(probe.TOOLS) == {"osascript", "sdef", "sw_vers"}
+    # open starts Mail in the background and nothing else.
+    for args in (["-a", "Calculator"], ["-a", "Mail"], ["-g", "-a", "Mail", "x.command"], []):
+        with pytest.raises(ValueError):
+            probe.run_tool("open", args, 1)
+    assert set(probe.TOOLS) == {"osascript", "sdef", "sw_vers", "open"}
     assert all(p.startswith("/usr/bin/") for p in probe.TOOLS.values())
     # A program that is not there comes back as a finding, never a traceback.
     r = probe.Ran(None, "", "", 0)
@@ -516,13 +747,14 @@ def test_the_driver_runs_only_osascript_sdef_and_sw_vers_and_writes_only_out():
     assert not re.search(r"\bopen\(", src)
     imports = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
                for a in (n.names if isinstance(n, ast.Import) else [ast.alias(n.module or "")])}
-    assert imports <= {"__future__", "argparse", "json", "platform", "re", "subprocess", "sys", "time",
+    assert imports <= {"__future__", "argparse", "json", "os", "platform", "re", "subprocess", "sys", "time",
                        "xml", "dataclasses", "datetime", "pathlib"}, imports
     assert chr(0x2014) not in src
 
 
 def test_no_em_dash_in_the_scripts_or_the_doc():
-    for path in (JXA / "mail.js", JXA / "calendar.js", FAKE, ROOT / "docs" / "dev" / "mac-accounts-probe.md"):
+    for path in (JXA / "mail.js", JXA / "calendar.js", FAKE, ENTRY,
+                 ROOT / "docs" / "dev" / "mac-accounts-probe.md"):
         assert chr(0x2014) not in path.read_text(), path
 
 

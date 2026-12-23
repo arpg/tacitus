@@ -6,25 +6,40 @@ in Mail or in Calendar, and it writes no file but its own report (stdout,
 and --out FILE when given). By construction:
 
   * Every call to macOS goes through run_tool, which runs only osascript,
-    sdef and sw_vers, by their full paths. osascript runs only the two
-    fixed scripts beside this file (mac_accounts_probe_jxa/mail.js and
-    calendar.js), with a JSON argument that holds no script text.
+    sdef, sw_vers and open, by their full paths. osascript runs only the
+    two fixed scripts beside this file (mac_accounts_probe_jxa/mail.js and
+    calendar.js), with a JSON argument that holds no script text. open
+    runs with one fixed argument list (open Mail, in the background), and
+    only after the person said yes: --open-mail, or a typed "y".
   * The two scripts call no command that changes Mail or a calendar and
     assign to no property of any object; tests/test_mac_accounts_probe.py
-    checks their source for both.
-  * The report holds counts, yes/no answers, timings and the exact error
-    texts from macOS (with any address in them written as x@<domain type>),
-    never an address, a name, a subject or a message's text. The scripts
-    reduce what they read to those before it leaves osascript.
+    checks their source for both. Message texts are read only with
+    --read-bodies, and each message's read state is read again after the
+    reads, so the report says that nothing changed it.
+  * The report holds counts, yes/no answers, timings, the exact error
+    texts from macOS, one row per message (date, sender as x@<domain
+    type>, the subject's length, which threading headers it has, read
+    state) and one row per event of today (start, end, attendees, organizer,
+    calendar by number). It holds no address, name, subject, title or
+    message text. The scripts reduce what they read to those before it
+    leaves osascript, and this file checks each value again.
+  * --show-personal adds the real names, addresses, subjects and titles,
+    for the person's own screen. The report then says so in its second
+    line, and it is not the one to paste.
 
+    scripts/dev/mac_accounts_probe                     # the shell entry: finds Python, then runs this file
     python3 scripts/dev/mac_accounts_probe.py --out ~/Desktop/mac-accounts-probe.txt
-    python3 scripts/dev/mac_accounts_probe.py --show-samples   # a few redacted samples, to check sanity
+    python3 scripts/dev/mac_accounts_probe.py --account 2      # mailboxes and messages of account 2 only
     python3 scripts/dev/mac_accounts_probe.py --only calendar  # or --only mail
+    python3 scripts/dev/mac_accounts_probe.py --show-personal  # real content, on this screen only
 
 It asks macOS for two permissions, each at most once: Calendars (full
 access) for EventKit, and Automation of Mail for Mail's scripting. The
 prompts name the app the probe runs in (Terminal, iTerm, ...), and the
-grant goes to that app. It does not ask for Contacts, Full Disk Access or
+grant goes to that app. In an SSH session it asks for neither (a prompt
+would show on the Mac's screen, name the SSH server's helper and wait for a
+click nobody sees): it reads only what was allowed before, unless
+--allow-prompts is given. It does not ask for Contacts, Full Disk Access or
 Automation of Calendar. docs/dev/mac-accounts-probe.md says what each line
 means and how to paste the report into the issue.
 
@@ -37,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import re
 import subprocess
@@ -47,17 +63,29 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-PROBE_VERSION = 1
+PROBE_VERSION = 2
 HERE = Path(__file__).resolve().parent
 JXA_DIR = HERE / "mac_accounts_probe_jxa"
 SCRIPTS = {"mail": JXA_DIR / "mail.js", "calendar": JXA_DIR / "calendar.js"}
 # The only programs the probe runs, by their full paths.
-TOOLS = {"osascript": "/usr/bin/osascript", "sdef": "/usr/bin/sdef", "sw_vers": "/usr/bin/sw_vers"}
+TOOLS = {"osascript": "/usr/bin/osascript", "sdef": "/usr/bin/sdef", "sw_vers": "/usr/bin/sw_vers",
+         "open": "/usr/bin/open"}
+# The one thing open may do: start Mail in the background, on the person's word.
+OPEN_MAIL_ARGS = ["-g", "-a", "Mail"]
+MAIL_START_WAIT = 30
 MAIL_APPS = ("/System/Applications/Mail.app", "/Applications/Mail.app")
 # Seconds each step may take: the Calendars request waits for a click, and
 # a large mailbox takes Mail a while to list.
 TIMEOUTS = {"calendar-request": 180, "calendar-read": 300, "mail-status": 60, "mail-read": 1200,
-            "sdef": 60, "sw_vers": 15}
+            "sdef": 60, "sw_vers": 15, "open": 30}
+PERSONAL_CHARS = 200
+# Apps a terminal session runs in, by the bundle id macOS puts in the
+# environment of what they start.
+KNOWN_APPS = {"com.apple.Terminal": "Terminal", "com.googlecode.iterm2": "iTerm",
+              "com.microsoft.VSCode": "Visual Studio Code", "dev.warp.Warp-Stable": "Warp",
+              "com.mitchellh.ghostty": "Ghostty", "net.kovidgoyal.kitty": "kitty",
+              "org.alacritty": "Alacritty", "com.github.wez.wezterm": "WezTerm"}
+SSH_HELPER = "sshd-keygen-wrapper"
 ERROR_CHARS = 400
 # Commands in Mail's dictionary that change something; the probe calls none.
 CHANGES_MAIL = {"send", "reply", "forward", "redirect", "bounce", "delete", "move", "duplicate",
@@ -85,6 +113,8 @@ def run_tool(name: str, args: list, timeout: float) -> Ran:
     None with its error text."""
     if name not in TOOLS:
         raise ValueError(f"the probe runs only {', '.join(sorted(TOOLS))}, not {name}")
+    if name == "open" and [str(a) for a in args] != OPEN_MAIL_ARGS:
+        raise ValueError("the probe runs open only to start Mail in the background")
     t0 = time.monotonic()
     try:
         p = subprocess.run([TOOLS[name], *[str(a) for a in args]], capture_output=True, text=True,
@@ -141,6 +171,120 @@ def clean_sender(text) -> str:
     becomes x@?."""
     t = str(text or "")
     return t if re.fullmatch(r"x@(webmail|edu|gov|com|org|net|other|none)", t) else "x@?"
+
+
+def clean_minute(text) -> str:
+    """A row's time as the scripts write it (2026-01-31T09:30Z), else ?."""
+    t = str(text or "")
+    return t if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ", t) else "?"
+
+
+def clean_name(text) -> str:
+    """A calendar account's name as calendar.js writes it: x@<type>, or
+    only its length; anything else becomes <name>."""
+    t = str(text or "")
+    if re.fullmatch(r"x@(webmail|edu|gov|com|org|net|other|none)|<name, \d+ characters>", t):
+        return t
+    return "<name>"
+
+
+def number(v) -> str:
+    return str(int(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
+
+
+def yes_no(v) -> str:
+    return "yes" if v is True else "no" if v is False else "unreadable"
+
+
+def personal(text) -> str:
+    """Real content for --show-personal: one line, cut to PERSONAL_CHARS."""
+    t = " ".join(str(text if text is not None else "").split())
+    return '"' + (t if len(t) <= PERSONAL_CHARS else t[:PERSONAL_CHARS - 3] + "...") + '"'
+
+
+# ── where the run started ─────────────────────────────────────────────
+
+def console_owner(path: str = "/dev/console") -> str:
+    """Who is logged in at the Mac's screen: "this user", "another user",
+    "nobody" (the login window) or "unknown". The console device belongs to
+    that person, and to root at the login window."""
+    try:
+        uid = os.stat(path).st_uid
+    except OSError:
+        return "unknown"
+    if uid == 0:
+        return "nobody"
+    return "this user" if uid == os.getuid() else "another user"
+
+
+def session_facts(env=None, console: str | None = None) -> dict:
+    """Where the probe was started, from the environment: an SSH session or
+    an app (the bundle id macOS gives what an app starts), and who is at the
+    screen. macOS gives a permission to that app, never to the probe."""
+    env = os.environ if env is None else env
+    ssh = any(env.get(k) for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+    bundle = "" if ssh else str(env.get("__CFBundleIdentifier") or "")
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,100}", bundle):
+        bundle = ""
+    app = KNOWN_APPS.get(bundle) or bundle
+    if not app and not ssh:
+        term = str(env.get("TERM_PROGRAM") or "")
+        app = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm"}.get(term, "")
+    return {"ssh": ssh, "bundle": bundle, "app": app,
+            "multiplexer": bool(env.get("TMUX") or env.get("STY")),
+            "console": console_owner() if console is None else console}
+
+
+def holder(session: dict) -> str:
+    if session.get("ssh"):
+        return f"the SSH server's helper ({SSH_HELPER})"
+    app, bundle = session.get("app") or "", session.get("bundle") or ""
+    if not app:
+        return "the app this was started in (its name is not in the environment)"
+    return app + (f" ({bundle})" if bundle and bundle != app else "")
+
+
+def session_lines(session: dict, ask: bool) -> list:
+    out = ["", "Where this run started, and who holds the permissions"]
+    if session.get("ssh"):
+        out.append(f"[P1] started from: an SSH session. macOS takes {holder(session)} as the asker; "
+                   "a prompt shows on the Mac's screen, not in the SSH session.")
+    else:
+        out.append(f"[P1] started from: {holder(session)}. macOS gives each permission to that app, "
+                   "not to the probe"
+                   + ("; inside tmux or screen it may name the app that started them."
+                      if session.get("multiplexer") else "."))
+    out.append(f"[P2] logged in at this Mac's screen: {session.get('console', 'unknown')}")
+    out.append("[P3] this run may raise a prompt: "
+               + ("yes" if ask else "no (it reads only what was allowed before)"
+                  + ("; an SSH session, and --allow-prompts changes that" if session.get("ssh") else "")))
+    return out
+
+
+def prompt_summary_lines(session: dict, req: dict | None, mail_read: dict | None, mail_before: str,
+                         only: str | None) -> list:
+    """Which prompts this run raised, as far as the timings tell."""
+    parts = []
+    if only in (None, "calendar"):
+        if not isinstance(req, dict) or "before" not in req:
+            parts.append("Calendars: not known")
+        elif req.get("asked") is False:
+            parts.append("Calendars: not asked")
+        else:
+            before = (req.get("before") or {}).get("state") or ""
+            parts.append("Calendars: " + prompt_note(float(req.get("seconds") or 0), before))
+    if only in (None, "mail"):
+        first = (mail_read or {}).get("first_event") if isinstance(mail_read, dict) else None
+        if not isinstance(first, dict):
+            parts.append("Automation of Mail: not asked (no Apple event went to Mail)")
+        else:
+            parts.append("Automation of Mail: " + prompt_note(float(first.get("seconds") or 0), mail_before))
+    bundle = session.get("bundle") or "<the app's bundle id>"
+    nobody = (" Nobody is logged in at the screen, so no prompt could be seen or answered."
+              if session.get("console") == "nobody" else "")
+    return ["", f"[P4] prompts in this run: {'; '.join(parts)}. Asker: {holder(session)}.{nobody}",
+            "[P5] to see or take back a permission: System Settings > Privacy & Security > Calendars, "
+            f"and > Automation; or tccutil reset Calendar {bundle} and tccutil reset AppleEvents {bundle}"]
 
 
 # ── running the scripts ───────────────────────────────────────────────
@@ -233,7 +377,8 @@ def system_lines(run=run_tool) -> list:
     return [line]
 
 
-def calendar_lines(req: dict | None, req_err: str, read: dict | None, read_err: str) -> list:
+def calendar_lines(req: dict | None, req_err: str, read: dict | None, read_err: str,
+                   show: bool = False) -> list:
     out = ["", "Calendars (EventKit)"]
     if req is None:
         out.append(f"[C1] permission request did not run: {req_err}")
@@ -245,6 +390,11 @@ def calendar_lines(req: dict | None, req_err: str, read: dict | None, read_err: 
         b_state = before.get("state") or ""
         out.append(f"[C1] permission before: {b_state or err(before.get('error'))} "
                    f"(authorizationStatusForEntityType: {before.get('code', '?')}; read without a prompt)")
+        if req.get("asked") is False:
+            out.append("[C2] request: not made (this run raises no prompt)")
+            out.append(f"[C3] permission after: {after.get('state') or err(after.get('error'))} "
+                       f"({after.get('code', '?')})")
+            req = {}
         cb = req.get("callback") or {}
         how = (f"answered {'granted' if cb.get('granted') else 'not granted'}"
                + (f" ({mask_text(cb['error'])})" if cb.get("error") else "")
@@ -253,9 +403,10 @@ def calendar_lines(req: dict | None, req_err: str, read: dict | None, read_err: 
                 f"{prompt_note(float(req.get('seconds') or 0), b_state)}")
         if req.get("error"):
             line += f"; {err(req['error'])}"
-        out.append(line)
-        out.append(f"[C3] permission after: {after.get('state') or err(after.get('error'))} "
-                   f"({after.get('code', '?')})")
+        if req:
+            out.append(line)
+            out.append(f"[C3] permission after: {after.get('state') or err(after.get('error'))} "
+                       f"({after.get('code', '?')})")
     if read is None:
         out.append(f"[C4] calendars could not be read: {read_err}")
         return out
@@ -268,12 +419,21 @@ def calendar_lines(req: dict | None, req_err: str, read: dict | None, read_err: 
     cals = read.get("calendars") or {}
     out.append(f"[C4] calendars: {cals.get('total', 0)}; by source: {counts(cals.get('by_source'))}; "
                f"read-only {cals.get('read_only', 0)}, subscriptions {cals.get('subscription', 0)}")
+    for i, src in enumerate([x for x in read.get("sources") or [] if isinstance(x, dict)], 1):
+        line = (f"  [C4 s{i}] account: {mask_text(src.get('kind', 'unknown'))}, {clean_name(src.get('name'))}, "
+                f"{plural(src.get('calendars'), 'calendar')}")
+        if show and isinstance(src.get("personal"), dict):
+            names = ", ".join(personal(c) for c in src["personal"].get("calendars") or [])
+            line += f"; {personal(src['personal'].get('name'))}: {names}"
+        out.append(line)
     for key, label, part in (("C5", "one day", read.get("day")), ("C6", "30 days", read.get("month"))):
         part = part or {}
         if part.get("error"):
             out.append(f"[{key}] {label}: could not be read in {secs(part.get('seconds'))}: {err(part['error'])}")
         else:
             out.append(f"[{key}] {label}: {plural(part.get('count', 0), 'event')} in {secs(part.get('seconds'))}")
+        if key == "C5":
+            out += day_row_lines(read.get("day_rows"), show)
     ev = read.get("events") or {}
     f = ev.get("fields") or {}
     n = ev.get("counted", 0)
@@ -297,6 +457,22 @@ def calendar_lines(req: dict | None, req_err: str, read: dict | None, read_err: 
     return out
 
 
+def day_row_lines(rows, show: bool) -> list:
+    out = []
+    for i, row in enumerate([x for x in rows or [] if isinstance(x, dict)], 1):
+        people = row.get("attendees")
+        seen = ("unreadable" if row.get("attendees_readable") is False
+                else "none on it" if people is None else f"yes ({number(people)})")
+        line = (f"  [C5 #{i}] {clean_minute(row.get('start'))} to {clean_minute(row.get('end'))}, "
+                f"all-day {yes_no(row.get('all_day'))}, attendees exposed: {seen}, organizer exposed: "
+                f"{yes_no(row.get('organizer'))}, calendar {number(row.get('calendar'))} "
+                f"({mask_text(row.get('calendar_kind', 'unknown'))})")
+        if show and isinstance(row.get("personal"), dict):
+            line += f"; {personal(row['personal'].get('title'))} in {personal(row['personal'].get('calendar'))}"
+        out.append(line)
+    return out
+
+
 def calendar_sample_lines(read: dict | None) -> list:
     rows = ((read or {}).get("events") or {}).get("samples") or []
     shown = "; ".join(f"\"{clean_sample_text(s.get('title'))}\" all-day {'yes' if s.get('all_day') else 'no'}, "
@@ -316,14 +492,15 @@ def calendar_static_lines() -> list:
 
 
 def mail_lines(status: dict | None, status_err: str, read: dict | None, read_err: str,
-               samples: bool) -> list:
+               samples: bool, show: bool = False, opened: str = "") -> list:
     out = ["", "Mail (Mail.app scripting)"]
     if status is None:
         out.append(f"[M1] status did not run: {status_err}")
     else:
         running = status.get("running") or {}
         out.append(f"[M1] Mail running: {'yes' if running.get('value') is True else 'no'}"
-                   + (f" ({err(running.get('error'))})" if running.get("ok") is False else ""))
+                   + (f" ({err(running.get('error'))})" if running.get("ok") is False else "")
+                   + (f"; {opened}" if opened else ""))
         auto = status.get("automation") or {}
         out.append("[M2] Automation permission for Mail, before (asked without a prompt): "
                    + (f"{auto.get('state')} ({auto.get('code')})" if "state" in auto
@@ -359,15 +536,26 @@ def mail_lines(status: dict | None, status_err: str, read: dict | None, read_err
         types[str(a.get("type"))] = types.get(str(a.get("type")), 0) + 1
     out.append(f"[M5] accounts: {len(accounts)} ({counts(kinds)}); Mail's account types: "
                f"{counts(types)}; Mail {mask_text(read.get('mail_version') or '?')}")
+    chosen = read.get("account_chosen")
+    if chosen and not 1 <= int(chosen) <= len(accounts):
+        out.append(f"[M5] --account {int(chosen)}: Mail has no account with that number, so no "
+                   "mailbox was read")
     for i, a in enumerate(accounts, 1):
-        out += account_lines(i, a, samples)
+        out += account_lines(i, a, samples, show)
     return out
 
 
-def account_lines(i: int, a: dict, samples: bool) -> list:
+def account_lines(i: int, a: dict, samples: bool, show: bool = False) -> list:
     tag = f"a{i}"
-    out = [f"account {i} ({mask_text(a.get('kind', 'other'))}"
-           + (", turned off in Mail" if a.get("enabled") is False else "") + ")"]
+    own = ", ".join(clean_sender(x) for x in a.get("addresses") or []) or "no address"
+    head = (f"account {i} ({mask_text(a.get('kind', 'other'))}; {own}"
+            + (", turned off in Mail" if a.get("enabled") is False else "") + ")")
+    if show and isinstance(a.get("personal"), dict):
+        head += (f" {personal(a['personal'].get('name'))}: "
+                 + ", ".join(personal(x) for x in a["personal"].get("addresses") or []))
+    if a.get("listed_only"):
+        return [head + ": listed only (another account was chosen with --account)"]
+    out = [head]
     roles = a.get("roles") or {}
     found = ", ".join(f"{role} (\"{mask_text(name)}\")" for role, name in roles.items() if name) or "none"
     missing = ", ".join(role for role, name in roles.items() if not name) or "none"
@@ -398,15 +586,22 @@ def account_lines(i: int, a: dict, samples: bool) -> list:
                + f"; date received {share(f.get('date_received'))}; date sent {share(f.get('date_sent'))}; "
                f"sender {share(f.get('sender'))}; to {share(f.get('to'))}; cc {share(f.get('cc'))}; "
                f"read flag readable {share(f.get('read_flag'))}; flag readable {share(f.get('flagged'))}; "
-               f"has attachments {share(f.get('attachments'))}; body readable {share(f.get('body'))} "
-               f"(bodies in {secs(box.get('body_seconds'))}); mailbox {share(f.get('mailbox'))}; "
+               f"has attachments {share(f.get('attachments'))}; "
+               + (f"body readable {share(f.get('body'))} (bodies in {secs(box.get('body_seconds'))})"
+                  if box.get("bodies_read") else "body and raw source not read (--read-bodies reads them)")
+               + f"; mailbox {share(f.get('mailbox'))}; "
                f"size {share(f.get('size'))}; Mail's own id {share(f.get('mail_id'))}")
     headers = box.get("headers") or {}
     n = box.get("read", 0)
     shown = ", ".join(f"{h} {int(c)} of {n}" for h, c in headers.items())
-    out.append(f"  [M9 {tag}] thread or conversation id: no such property in Mail; raw headers "
-               f"readable {share(f.get('all_headers'))}, raw source readable {share(f.get('source'))}; "
-               f"headers present: {shown or 'none'}")
+    props = box.get("thread_properties") if isinstance(box.get("thread_properties"), dict) else {}
+    exposed = [mask_text(k) for k, v in props.items() if v is True]
+    asked = ", ".join(mask_text(k) for k in props) or "none"
+    out.append(f"  [M9 {tag}] thread or conversation id on a message: "
+               + (f"exposed as {', '.join(exposed)}" if exposed
+                  else f"none exposed (asked for: {asked})")
+               + f"; raw headers readable {share(f.get('all_headers'))}, raw source readable "
+               f"{share(f.get('source'))}; headers present: {shown or 'none'}")
     look = box.get("lookup")
     if isinstance(look, dict):
         if "error" in look:
@@ -417,6 +612,21 @@ def account_lines(i: int, a: dict, samples: bool) -> list:
                        f"{'found' if look.get('found') else 'not found'}, in {secs(look.get('seconds'))}")
     else:
         out.append(f"  [M10 {tag}] look up again by message id: not tried (no message id was read)")
+    for k, row in enumerate([x for x in box.get("rows") or [] if isinstance(x, dict)], 1):
+        line = (f"  [M15 {tag} #{k}] {clean_minute(row.get('received'))}, from {clean_sender(row.get('from'))}, "
+                f"subject {plural(row.get('subject_chars'), 'character')}, Message-ID "
+                f"{yes_no(row.get('message_id'))}, References {yes_no(row.get('references'))}, "
+                f"In-Reply-To {yes_no(row.get('in_reply_to'))}, Thread-Index "
+                f"{yes_no(row.get('thread_index'))}, read {yes_no(row.get('read'))}, mailbox "
+                f"{mask_text(row.get('mailbox_role', '?'))}")
+        if show and isinstance(row.get("personal"), dict):
+            mine = row["personal"]
+            line += (f"; from {personal(mine.get('from'))}, subject {personal(mine.get('subject'))}, "
+                     f"mailbox {personal(mine.get('mailbox'))}, id {personal(mine.get('message_id'))}")
+        out.append(line)
+    if "read_state_unchanged" in box:
+        out.append(f"  [M16 {tag}] read state after the probe's reads: unchanged on "
+                   f"{number(box.get('read_state_unchanged'))} of {box.get('read', 0)}")
     if samples:
         rows = box.get("samples") or []
         shown = "; ".join(f"\"{clean_sample_text(s.get('subject'))}\" from {clean_sender(s.get('from'))}"
@@ -465,43 +675,122 @@ def parse_dictionary(xml_text: str) -> list:
     return out
 
 
+def open_mail(run=run_tool, wait: float = MAIL_START_WAIT, sleep=time.sleep) -> tuple[dict | None, str]:
+    """Start Mail in the background (the person said yes) and wait until it
+    runs: (the new status answer or None, what happened, for [M1])."""
+    t0 = time.monotonic()
+    r = run("open", OPEN_MAIL_ARGS, TIMEOUTS["open"])
+    if r.rc != 0:
+        return None, "the probe could not open it: " + mask_text(r.err or f"open exited {r.rc}")
+    waited = 0.0
+    while True:
+        status, _ = jxa("mail", {"step": "status"}, TIMEOUTS["mail-status"], run)
+        if status and (status.get("running") or {}).get("value") is True:
+            return status, (f"opened by the probe on your word, running after "
+                            f"{secs(time.monotonic() - t0)}; it stays open")
+        if waited >= wait:
+            return status, f"opened by the probe on your word, but not running after {wait:.0f} s"
+        sleep(1.0)
+        waited += 1.0
+
+
 def build_report(run=run_tool, samples: bool = False, only: str | None = None,
-                 today: str | None = None) -> str:
+                 today: str | None = None, show: bool = False, account: int | None = None,
+                 bodies: bool = False, ask: bool | None = None, session: dict | None = None,
+                 may_open_mail=None) -> str:
+    """The report. `ask` None means: prompts are allowed unless this is an
+    SSH session. `may_open_mail` is None (never open Mail), True, or a
+    function called only when Mail is not running, which returns the
+    person's answer."""
     when = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    lines = [f"Tacitus Mac accounts probe v{PROBE_VERSION}, {when} (reads only)",
-             "Counts, yes/no answers, timings and macOS's error texts; no address, name, subject "
-             "or message text" + (". Samples on: titles and subjects cut to 3 characters, "
-                                  "senders as x@<domain type>." if samples else ".")]
+    session = session_facts() if session is None else session
+    if ask is None:
+        ask = not session.get("ssh")
+    if show:
+        second = ("PERSONAL CONTENT ON (--show-personal): real names, addresses, subjects and titles "
+                  "below, for your own screen. DO NOT PASTE THIS REPORT.")
+    else:
+        second = ("Counts, yes/no answers, timings and macOS's error texts; one row per message and "
+                  "per event of today; addresses as x@<domain type>; no name, subject, title or "
+                  "message text" + (". Samples on: titles and subjects cut to 3 characters."
+                                    if samples else "."))
+    lines = [f"Tacitus Mac accounts probe v{PROBE_VERSION}, {when} (reads only)", second]
     lines += system_lines(run)
-    opts = {"step": "read", "samples": bool(samples)}
+    lines += session_lines(session, ask)
+    opts = {"step": "read", "samples": bool(samples), "personal": bool(show), "bodies": bool(bodies),
+            "ask": bool(ask)}
+    if account:
+        opts["account"] = int(account)
+    req = mail_read = None
+    mail_before = ""
     if only in (None, "calendar"):
-        req, req_err = jxa("calendar", {"step": "request"}, TIMEOUTS["calendar-request"], run)
+        req, req_err = jxa("calendar", {"step": "request", "ask": bool(ask)},
+                           TIMEOUTS["calendar-request"], run)
         read, read_err = jxa("calendar", opts, TIMEOUTS["calendar-read"], run)
-        lines += calendar_lines(req, req_err, read, read_err)
+        lines += calendar_lines(req, req_err, read, read_err, show)
         lines += calendar_static_lines()
         if samples:
             lines += calendar_sample_lines(read)
     if only in (None, "mail"):
         status, status_err = jxa("mail", {"step": "status"}, TIMEOUTS["mail-status"], run)
-        read, read_err = jxa("mail", opts, TIMEOUTS["mail-read"], run)
-        lines += mail_lines(status, status_err, read, read_err, samples)
+        opened = ""
+        if status and (status.get("running") or {}).get("value") is not True and may_open_mail:
+            if may_open_mail is True or may_open_mail():
+                again, opened = open_mail(run)
+                status = again or status
+            else:
+                opened = "you said no, so the probe did not open it"
+        mail_read, read_err = jxa("mail", opts, TIMEOUTS["mail-read"], run)
+        mail_before = (((mail_read or {}).get("automation_before") or {}).get("state")
+                       or ((status or {}).get("automation") or {}).get("state") or "")
+        lines += mail_lines(status, status_err, mail_read, read_err, samples, show, opened)
         lines += dictionary_lines(run)
+    lines += prompt_summary_lines(session, req, mail_read, mail_before, only)
     return "\n".join(lines) + "\n"
+
+
+def ask_to_open_mail() -> bool:
+    """The typed answer to "open Mail?"; no answer is no."""
+    sys.stderr.write("Mail is not running, so the probe can read no mail. Open Mail now? It will check "
+                     "for new mail as it always does. [y/N] ")
+    sys.stderr.flush()
+    try:
+        return input().strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Read-only probe of what this Mac's own mail and "
                                              "calendar accounts let Tacitus read (issue #520).")
     ap.add_argument("--out", help="also write the report to this file")
+    ap.add_argument("--only", choices=("mail", "calendar"), help="probe only mail or only calendars")
+    ap.add_argument("--account", type=int, metavar="N",
+                    help="read the mailboxes and messages of Mail's account N only (the numbers are "
+                         "in the report); the other accounts are only listed")
+    ap.add_argument("--read-bodies", action="store_true",
+                    help="also read the text and raw source of the ten messages (slow on large mail)")
+    ap.add_argument("--open-mail", action="store_true",
+                    help="open Mail when it is not running (without this the probe asks in a "
+                         "terminal, and never opens it otherwise)")
+    ap.add_argument("--allow-prompts", action="store_true",
+                    help="in an SSH session, let macOS raise its prompts (they show on the Mac's screen)")
+    ap.add_argument("--no-prompts", action="store_true",
+                    help="raise no prompt: read only what was allowed before")
     ap.add_argument("--show-samples", action="store_true",
                     help="add a few samples: subjects and titles cut to 3 characters, senders as x@<type>")
-    ap.add_argument("--only", choices=("mail", "calendar"), help="probe only mail or only calendars")
+    ap.add_argument("--show-personal", action="store_true",
+                    help="show the real names, addresses, subjects and titles, for your own screen; "
+                         "do not paste that report")
     a = ap.parse_args(argv)
     if platform.system() != "Darwin":
         print("The probe runs on macOS only: it asks Mail and EventKit on this machine.",
               file=sys.stderr)
         return 2
-    report = build_report(samples=a.show_samples, only=a.only)
+    ask = False if a.no_prompts else True if a.allow_prompts else None
+    may_open = True if a.open_mail else ask_to_open_mail if sys.stdin.isatty() else None
+    report = build_report(samples=a.show_samples, only=a.only, show=a.show_personal,
+                          account=a.account, bodies=a.read_bodies, ask=ask, may_open_mail=may_open)
     sys.stdout.write(report)
     if a.out:
         path = Path(a.out).expanduser()

@@ -4,16 +4,22 @@
 // refreshes, and it sets no property of any object (the file holds no
 // assignment to a dotted name; tests/test_mac_accounts_probe.py checks both).
 //
-// What it prints is JSON with counts, yes/no answers, timings and the exact
-// text of each error, never a calendar's name, an event's title, a place,
-// a note or an address. With "samples" on it adds up to three events, each
-// title cut to three characters.
+// What it prints is JSON with counts, yes/no answers, timings, the exact
+// text of each error, one row per calendar account (its kind, and its name
+// as x@<domain type> when the name is an address, else only its length) and
+// one row per event of today (start, end, how many attendees, whether an
+// organizer is there, which calendar by number). No calendar's name, event's
+// title, place, note or address leaves this script, with two exceptions the
+// person asks for: "samples" adds up to three events, each title cut to
+// three characters, and "personal" adds the real account names, calendar
+// names and titles, for the person's own screen.
 //
 //     osascript -l JavaScript calendar.js '{"step": "request"}'
 //     osascript -l JavaScript calendar.js '{"step": "read", "samples": false}'
 //
 // "request" asks for access to calendars: the one Calendars prompt, when it
-// was never answered. It uses requestFullAccessToEventsWithCompletion: where
+// was never answered. With "ask": false it asks nothing and only reads the
+// state, so no prompt shows. It uses requestFullAccessToEventsWithCompletion: where
 // macOS has it (macOS 14 and later), else the older
 // requestAccessToEntityType:completion:, and reads the state before and
 // after from authorizationStatusForEntityType:, which never prompts.
@@ -25,6 +31,10 @@ const EVENT = 0;                 // EKEntityTypeEvent
 const WAIT_MS = 120000;          // how long the request waits for a click
 const FIELD_CAP = 300;           // events whose fields are counted
 const SAMPLES = 3;
+const DAY_ROWS = 25;             // events of today listed one a row
+const WEBMAIL = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+                 'icloud.com', 'me.com', 'mac.com', 'yahoo.com', 'aol.com', 'proton.me',
+                 'protonmail.com', 'fastmail.com'];
 const STATUS = {0: 'not determined', 1: 'restricted', 2: 'denied',
                 3: 'full access (authorized, before macOS 14)', 4: 'write only'};
 const SOURCE = {0: 'On My Mac', 1: 'Exchange', 2: 'CalDAV', 3: 'MobileMe', 4: 'subscribed',
@@ -57,6 +67,29 @@ function attempt(read) {
 
 function cut3(text) {
   return String(text || '').slice(0, 3);
+}
+
+function domainType(domain) {
+  const d = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
+  if (d === '') return 'none';
+  if (WEBMAIL.indexOf(d) >= 0) return 'webmail';
+  if (/(^|\.)edu$/.test(d) || /\.edu\.[a-z]{2}$/.test(d) || /\.ac\.[a-z]{2}$/.test(d)) return 'edu';
+  if (/(^|\.)(gov|mil)$/.test(d) || /\.gov\.[a-z]{2}$/.test(d)) return 'gov';
+  const tld = d.split('.').pop();
+  if (['com', 'org', 'net'].indexOf(tld) >= 0) return tld;
+  return 'other';
+}
+
+// A calendar account's name, safe to print: x@<domain type> when it is an
+// address, else only how long it is.
+function maskName(text) {
+  const t = String(text || '');
+  const m = /[A-Za-z0-9._%+'-]+@([A-Za-z0-9.-]+)/.exec(t);
+  return m ? 'x@' + domainType(m[1]) : '<name, ' + t.length + ' characters>';
+}
+
+function minute(ms) {
+  return isNaN(ms) ? null : new Date(ms).toISOString().slice(0, 16) + 'Z';
 }
 
 function isNil(obj) {
@@ -115,10 +148,15 @@ function described(code) {
   return {code: code, state: STATUS[code] || 'unknown'};
 }
 
-function requestStep() {
+function requestStep(opts) {
   const out = {step: 'request'};
   const before = attempt(status);
   out['before'] = before.ok ? described(before.value) : {error: before.error};
+  if (opts.ask === false) {
+    out['asked'] = false;
+    out['after'] = out['before'];
+    return out;
+  }
   const store = attempt(() => $.EKEventStore.alloc.init);
   if (!store.ok) {
     out['error'] = store.error;
@@ -245,6 +283,29 @@ function eventFields(events, opts) {
   return out;
 }
 
+// One event of today: when, how many attendees, whether an organizer is
+// there, and its calendar by number.
+function dayRow(ev, calendarAt, opts) {
+  const start = attempt(() => Number(ev.startDate.timeIntervalSince1970) * 1000);
+  const end = attempt(() => Number(ev.endDate.timeIntervalSince1970) * 1000);
+  const people = attempt(() => (isNil(ev.attendees) ? null : list(ev.attendees).length));
+  const organizer = attempt(() => !isNil(ev.organizer));
+  const allDay = attempt(() => flag(ev, 'allDay', 'isAllDay'));
+  const calId = attempt(() => str(ev.calendar.calendarIdentifier));
+  const cal = (calId.ok && calendarAt[calId.value]) || {number: null, kind: 'unknown'};
+  const row = {start: start.ok ? minute(start.value) : null, end: end.ok ? minute(end.value) : null,
+               all_day: allDay.ok ? allDay.value : null,
+               attendees: people.ok ? people.value : null, attendees_readable: people.ok,
+               organizer: organizer.ok ? organizer.value : null,
+               calendar: cal.number, calendar_kind: cal.kind};
+  if (opts.personal) {
+    const title = attempt(() => str(ev.title));
+    const calTitle = attempt(() => str(ev.calendar.title));
+    row['personal'] = {title: title.ok ? title.value : '', calendar: calTitle.ok ? calTitle.value : ''};
+  }
+  return row;
+}
+
 function readStep(opts) {
   const out = {step: 'read'};
   const now = attempt(status);
@@ -267,10 +328,29 @@ function readStep(opts) {
   const kinds = {};
   let readOnly = 0;
   let subscribed = 0;
-  cals.value.forEach(cal => {
+  const sources = [];
+  const sourceAt = {};
+  const calendarAt = {};
+  cals.value.forEach((cal, n) => {
     const type = attempt(() => Number(cal.source.sourceType));
     const title = attempt(() => str(cal.source.title));
-    bump(kinds, sourceKind(type.ok ? type.value : -1, title.ok ? title.value : ''));
+    const kind = sourceKind(type.ok ? type.value : -1, title.ok ? title.value : '');
+    bump(kinds, kind);
+    const key = kind + '\u001f' + (title.ok ? title.value : '');
+    if (sourceAt[key] === undefined) {
+      sourceAt[key] = sources.length;
+      const row = {kind: kind, name: maskName(title.ok ? title.value : ''), calendars: 0};
+      if (opts.personal) row['personal'] = {name: title.ok ? title.value : '', calendars: []};
+      sources.push(row);
+    }
+    const src = sources[sourceAt[key]];
+    src['calendars'] += 1;
+    const calId = attempt(() => str(cal.calendarIdentifier));
+    if (calId.ok && calId.value) calendarAt[calId.value] = {number: n + 1, kind: kind};
+    if (opts.personal) {
+      const calTitle = attempt(() => str(cal.title));
+      src['personal'].calendars.push(calTitle.ok ? calTitle.value : '');
+    }
     const write = attempt(() => Boolean(cal.allowsContentModifications));
     if (write.ok && !write.value) readOnly += 1;
     const ctype = attempt(() => Number(cal.type));
@@ -278,6 +358,7 @@ function readStep(opts) {
   });
   out['calendars'] = {total: cals.value.length, by_source: kinds, read_only: readOnly,
                       subscription: subscribed};
+  out['sources'] = sources;
   const today = new Date();
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const day = eventsBetween(s, start, start + 86400000);
@@ -286,6 +367,7 @@ function readStep(opts) {
                 error: day.error || null};
   out['month'] = {count: month.count === undefined ? null : month.count, seconds: month.seconds,
                   error: month.error || null};
+  out['day_rows'] = day.events.slice(0, DAY_ROWS).map(ev => dayRow(ev, calendarAt, opts));
   out['events'] = eventFields(month.events, opts);
   return out;
 }
@@ -299,7 +381,7 @@ function run(argv) {
   }
   try {
     ObjC.import('EventKit');
-    return JSON.stringify(opts.step === 'request' ? requestStep() : readStep(opts));
+    return JSON.stringify(opts.step === 'request' ? requestStep(opts) : readStep(opts));
   } catch (e) {
     return JSON.stringify({step: opts.step || 'read', error: errorText(e)});
   }
