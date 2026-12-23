@@ -628,7 +628,7 @@ lives: one function in the bot, five in the bot, five in parts.
 
   | Phase | Function | From the turn | Takes | Gives | Ends the turn |
   |---|---|---|---|---|---|
-  | 1 | `_turn_gate` | the hand-off's side session, the parked message, the ack, `stop`, `usage`, the bot's commands, the tier tag, the EA switch, the quick answers | 8 | 8 | when one of them answered |
+  | 1 | `_turn_gate` | a pasted pairing link, the hand-off's side session, the parked message, the ack, `stop`, `usage`, the bot's commands, the tier tag, the EA switch, the quick answers | 8 | 8 | when one of them answered |
   | 2 | `_turn_session` | the correction record, the thread's context, the skills, the context export, the resident pane, the session lookup and lock, the notes, the token, the model and effort | 11 | 14 | a context export, the resident took it, the session stayed busy, the message was deleted |
   | 3 | `_turn_prompt` | the modules, the lanes, the tools text, the scan, the A/B draw and the tier, the four templates, the indexes, the size record | 22 | 25 | never |
   | 4 | `_turn_run` | the journal offset, the run id, the live agent, the pipeline and hosted arms, the heartbeat, the Claude run with the backstop and redo, the session's bookkeeping, the empty reply | 34 | 20 | a restart cut the run short |

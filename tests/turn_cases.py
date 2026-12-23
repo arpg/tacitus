@@ -84,9 +84,15 @@ CASES = {
     "bot_command": dict(
         about="One of the bot's own commands answers it, no model turn.",
         args={"user_msg": "conversations"}, script={"_handle_bot_command": True}),
+    "pair_link": dict(
+        about="A pasted pairing link is the bot's own to answer: nothing parks it and no model reads it.",
+        args={"user_msg": "open https://chat.example.test/#tp=" + "Mm" * 16}, consts={"_DRAINING": True}),
     "ea_paused": dict(
         about="The EA switch is off: the paused line.",
         script={"ea_config.is_ea_enabled": False}),
+    "ea_paused_by_owner": dict(
+        about="The owner's own pause holds: the line names his resume command, not ea-config.json.",
+        script={"ea_config.is_ea_enabled": False, "_owner_paused": True}),
     "ea_switch_unreadable": dict(
         about="The EA switch cannot be read: the turn runs (fail open).",
         script={"ea_config.is_ea_enabled": Raise(ValueError("bad config"))}),

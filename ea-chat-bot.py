@@ -1125,7 +1125,7 @@ from preprocessor.chatbot.event_presses import (  # noqa: E402,F401
 from preprocessor.chatbot import room_scope as _room_scope_part  # noqa: E402
 from preprocessor.chatbot.room_scope import (  # noqa: E402,F401
     _CHANNEL_SCOPE_CACHE, _BOT_COMMAND_RE, _google_signin_mod, _is_google_signin_text,
-    _is_outlook_signin_text, _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
+    _is_outlook_signin_text, _is_pair_link_text, _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
     _core_channel, _owned_room, _channel_scope, _adopt_registered_rooms, _record_owner_room,
 )
 
@@ -1386,7 +1386,7 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
     _google_signin_action, _handle_google_signin, _SIGNIN_SCRIPTS, OUTLOOK_SIGNIN_FAILED,
     OUTLOOK_SIGNED_IN, OUTLOOK_NOT_SIGNED_IN, _outlook_signin_mod, _run_outlook_signin,
     _mint_outlook_token, _post_outlook_signin_card, _handle_outlook_signin,
-    _handle_unmatched_signin, _leave_out_signin_address,
+    _handle_unmatched_signin, _end_pair_codes, _handle_pair_link, _leave_out_signin_address,
     on_outlook_signin_start, _begin_outlook_signin, _expire_outlook_link, _sweep_outlook_links,
     _LAST_LINK_SWEEP, LINK_SWEEP_S,
     on_outlook_signin_cancel, _open_channel_action, _rename_project,
@@ -1509,7 +1509,7 @@ _chatbot.bind(
     _usage_refresh_run=_usage_refresh_run,
 )
 from preprocessor.chatbot.turn_gate import (  # noqa: E402,F401
-    _turn_gate,
+    RESUME_COMMAND, _paused_text, _owner_paused, _turn_gate,
 )
 
 
