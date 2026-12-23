@@ -16,13 +16,6 @@
   On a chat other than the web chat, a message that holds a pairing link
   gets a warning that says how to make a new code. No model turn starts,
   and where the web chat runs beside that chat the code stops working.
-  Where the chat does not let the bot change your message, the warning
-  asks you to delete it.
-- **Mail cannot stop a turn the assistant starts itself.** A mail subject
-  that reads as a pairing link or as a sign-in address no longer gets the
-  warning in place of the hand-off or scheduling turn that quotes it. The
-  turn runs, and the model reads the text with that part left out. Only a
-  message you sent is answered as a pasted link or address.
 - **The paused line in chat names the pause that holds.** When you paused
   the assistant yourself (`policy_switches.py pause`), the line says so
   and names `python3 preprocessor/policy_switches.py resume`, run in
