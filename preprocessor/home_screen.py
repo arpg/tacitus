@@ -1323,16 +1323,34 @@ def _close_record(row: dict) -> dict:
 UNASKED_S = 86400
 
 
+def _says_owner(row: dict) -> bool:
+    cb = _close_record(row)
+    sig, actor = str(cb.get("signal") or ""), str(cb.get("actor") or "")
+    return sig in OWNER_SIGNALS or actor.startswith("user") or (sig == "" and "owner" in actor)
+
+
+def _not_his(row: dict) -> bool:
+    """True for a close the row says was the owner's that his own record
+    does not hold (closure.owner_close_stands): the row's fields are the
+    assistant account's to write, so the record decides. False where the
+    record does not decide (a close from before it, a process that is not
+    the owner's)."""
+    if not _says_owner(row):
+        return False
+    try:
+        import closure
+    except ModuleNotFoundError:  # imported as preprocessor.home_screen
+        from preprocessor import closure
+    return closure.owner_close_stands({"id": row.get("id"), "closed_at": row.get("closed_at"),
+                                       "closed_by": _close_record(row)}) is False
+
+
 def _unasked(row: dict) -> bool:
-    return _close_record(row).get("tier") in ("promoted", "quiet")
+    return _close_record(row).get("tier") in ("promoted", "quiet") or _not_his(row)
 
 
 def _closed_by(row: dict) -> str:
-    cb = _close_record(row)
-    sig, actor = str(cb.get("signal") or ""), str(cb.get("actor") or "")
-    if sig in OWNER_SIGNALS or actor.startswith("user") or (sig == "" and "owner" in actor):
-        return "you"
-    return "tacitus"
+    return "you" if _says_owner(row) and not _not_his(row) else "tacitus"
 
 
 def done(src: Sources, since: float | None = None) -> list[dict]:

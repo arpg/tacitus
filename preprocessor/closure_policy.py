@@ -280,11 +280,66 @@ def _evidence(raw) -> dict:
     return ev if isinstance(ev, dict) else {}
 
 
+def _recorded(entry_id: str, ts: str) -> bool:
+    """Whether a close or a confirm the events hold may be credited: False
+    only for one the owner's own record decides for and does not hold
+    (decision_record.has_close). The events are the assistant account's to
+    write, and a credit moves a signal toward closing without a card."""
+    try:
+        return _closure._record().has_close(entry_id, ts) is not False
+    except Exception:
+        return True
+
+
+def _credit_key(signal: str) -> str:
+    return signal[:-len(RENEWED_SUFFIX)] if signal.endswith(RENEWED_SUFFIX) else signal
+
+
+def _capped(conn, out: list[Decision], plugin_ids: set) -> list[Decision]:
+    """`out` less the credit from before the owner's record began that the
+    signal had not earned when it began. The record cannot check an older
+    event, so the first owner read counts each signal's right decisions
+    from before it and writes the counts down once
+    (decision_record.freeze); from then on no signal is credited with more
+    old decisions than that, whatever the events say."""
+    rec = _closure._record()
+    try:
+        start = rec.since()
+    except Exception:
+        start = ""
+    if not start:
+        return out
+    cap = rec.frozen_credit()
+    if cap is None:
+        began = _parse(start) or _now_dt()
+        every = decisions(conn, since=_iso(began - timedelta(days=LOOKBACK_DAYS + SETTLE_DAYS)),
+                          now=_now_dt() + timedelta(days=SETTLE_DAYS + 1), plugin_ids=plugin_ids,
+                          _cap=False)
+        cap = {}
+        for d in every:
+            if d.right and d.at < start:
+                cap[_credit_key(d.signal)] = cap.get(_credit_key(d.signal), 0) + 1
+        rec.freeze(cap)
+    used: dict[str, int] = {}
+    kept = []
+    for d in out:
+        if d.right and d.at < start:
+            key = _credit_key(d.signal)
+            used[key] = used.get(key, 0) + 1
+            if used[key] > int(cap.get(key, 0)):
+                continue
+        kept.append(d)
+    return kept
+
+
 def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None = None,
-              plugin_ids: set | None = None) -> list[Decision]:
+              plugin_ids: set | None = None, _cap: bool = True) -> list[Decision]:
     """Every decision the events since `since` hold, oldest first. A close
     made less than SETTLE_DAYS before `now` with no reopen has no verdict
-    yet and is left out. Rows of a plugin are left out."""
+    yet and is left out. Rows of a plugin are left out. In an owner
+    process a confirm or a close from after the owner's own record began
+    is credited only when that record holds it (_recorded), and credit
+    from before it is capped at what stood then (_capped)."""
     now = now or _now_dt()
     conn.row_factory = sqlite3.Row
     if plugin_ids is None:
@@ -319,6 +374,8 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
         elif kind in ("confirm", "reject"):
             right = kind == "confirm"
             held = proposals.pop(eid, {})
+            if right and not _recorded(eid, ts):
+                continue
             named = _evidence(e["evidence"]).get("signals") if not right else None
             also = {_closure.policy_key(x, eid, renewed=again) for x in (named or [raw])
                     if isinstance(x, str) and in_loop(x)}
@@ -332,6 +389,8 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
         elif kind == "close":
             renewed.discard(eid)
             held = proposals.pop(eid, {})
+            if not _recorded(eid, ts):
+                continue
             if sig in _closure.USER_SIGNALS:
                 # The owner closed the row in words while it looked done:
                 # the proposal was right.
@@ -359,7 +418,7 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
         if dt is not None and dt <= cutoff:
             out.append(Decision(s, track, True, at, _iso(dt + timedelta(days=SETTLE_DAYS)), at, eid))
     out.sort(key=lambda d: (d.at, d.entry))
-    return out
+    return _capped(conn, out, plugin_ids) if _cap else out
 
 
 # ── the moves ─────────────────────────────────────────────────────────

@@ -462,6 +462,9 @@ def _words(events: list[dict], rows: dict) -> list[Decision]:
                 standing.clear()
             continue
         if kind == "close" and e.get("signal") in WORD_SIGNALS and e.get("entry_id") in rows:
+            if _closure.unrecorded(str(e["entry_id"]), str(e.get("ts") or ""),
+                                   str(e.get("signal") or ""), str(e.get("actor") or "")):
+                continue    # the row says it was his word; his own record does not
             standing[e["entry_id"]] = _decision(e, rows[e["entry_id"]])
     return sorted(standing.values(), key=lambda d: (d["ts"], d["row"]), reverse=True)
 

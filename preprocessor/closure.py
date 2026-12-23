@@ -449,10 +449,48 @@ def _write_meta(conn, entry_id: str, meta: dict, row) -> None:
     _ledger.write_policy_meta(conn, entry_id, change)
 
 
+def _record():
+    """decision_record.py: the owner's own record of closes, keeps and
+    reopens, which an owner process asks beside the row."""
+    try:
+        import decision_record
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import decision_record
+    return decision_record
+
+
+def _note(kind: str, row_id: str, **fields) -> None:
+    """One line in the owner's record (an owner process only). Never raises."""
+    try:
+        _record().note(kind, row_id, **fields)
+    except Exception as e:
+        print(f"NOTE: the owner's record of the {kind} of {row_id} was not written: "
+              f"{type(e).__name__}: {str(e)[:160]}", file=sys.stderr)
+
+
+def vetoes_of(entry: dict) -> dict:
+    """The row's refusals ({signal: when}). The row's own `close_vetoes`
+    is a field the assistant account can write, so an owner process adds
+    the refusals its own record holds for the row (decision_record.vetoes):
+    one taken off the row still stands. Any other process reads the row
+    alone."""
+    own = entry.get("close_vetoes")
+    vetoes = dict(own) if isinstance(own, dict) else {}
+    rid = entry.get("id")
+    if rid:
+        try:
+            held = _record().vetoes(str(rid))
+        except Exception:
+            held = {}
+        for name, at in held.items():
+            if at > str(vetoes.get(name) or ""):
+                vetoes[name] = at
+    return vetoes
+
+
 def kept_open_at(entry: dict) -> str:
     """When the user last kept this row open ("Still open", a reopen), or ""."""
-    vetoes = entry.get("close_vetoes")
-    return str(vetoes.get(KEPT_OPEN) or "") if isinstance(vetoes, dict) else ""
+    return str(vetoes_of(entry).get(KEPT_OPEN) or "")
 
 
 def renewed_at(entry: dict) -> str:
@@ -473,8 +511,8 @@ def vetoed(entry: dict, signal: str, evidence_ts: str = "", now: datetime | None
     a reply does not finish by itself (ledger.closes_on_reply), a refused
     reply signal refuses every later one: only his word, a send that names
     the row or evidence of another kind is heard."""
-    vetoes = entry.get("close_vetoes") or {}
-    if not isinstance(vetoes, dict):
+    vetoes = vetoes_of(entry)
+    if not vetoes:
         return False
     family = signal.split(":", 1)[0]
     # the module's one clock, the one that stamped the refusal
@@ -516,6 +554,11 @@ def _veto(meta: dict, signal: str, at: str) -> None:
         vetoes["llm"] = at
     meta["close_vetoes"] = vetoes
 
+
+# A close under one of these says the owner himself acted: his word or
+# click, his own send, reply or archive. Only an owner process makes one.
+OWNER_ACT_SIGNALS = (USER_SIGNALS | LINKED_SIGNALS | REPLY_SIGNALS | ARCHIVE_SIGNALS
+                     | MAIL_DONE_SIGNALS)
 
 # Signals whose evidence answers the row's whole thread up to that moment,
 # so the detector rows of earlier mail on it close too: the user's word, a
@@ -1012,10 +1055,12 @@ def reject(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user",
     meta.pop(CLAIM_KEY, None)
     meta.pop(REJECT_CLAIM_KEY, None)
     now = _now()
-    for sig in prop.get("signals") or ([prop["signal"]] if prop.get("signal") else []):
+    refused = list(prop.get("signals") or ([prop["signal"]] if prop.get("signal") else []))
+    for sig in refused:
         _veto(meta, sig, now)
     _veto(meta, KEPT_OPEN, now)
     _write_meta(conn, row["id"], meta, row)
+    _note("keep", row["id"], at=now, signals=[s for s in refused if isinstance(s, str)], actor=actor)
     evidence = {"signals": prop.get("signals")}
     if quote:
         evidence["quote"] = quote
@@ -1380,6 +1425,8 @@ def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | 
         _veto(meta, signal, now)
     _veto(meta, KEPT_OPEN, now)
     meta["reopened_at"] = now
+    _note("reopen", row["id"], at=now, actor=actor,
+          signal=signal if signal and signal not in USER_SIGNALS else "")
     record_event(conn, row["id"], "reopen", signal=own_signal or signal, actor=actor,
                  evidence={"closed_by": closed_by}, note=(note or row["last_action"] or "")[:400],
                  ts=now)
@@ -1418,6 +1465,7 @@ def note_renew(conn: sqlite3.Connection, row, *, received: str = "", actor: str 
     vetoes[NEW_ASK] = (_parse(at) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta["close_vetoes"] = vetoes
     meta["renewed_at"] = now
+    _note("renew", row["id"], at=now)
     record_event(conn, row["id"], "renew", signal=signal, actor=actor,
                  evidence={"closed_by": closed_by, "received": received},
                  note=(row["last_action"] or "")[:400], ts=now)
@@ -1563,10 +1611,46 @@ def promoted_closes(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+def says_owner(signal: str, actor: str) -> bool:
+    """Whether a close says it rests on the owner's own act: his word or
+    click, his send, his reply, his archive, or an actor that is him."""
+    a = str(actor or "")
+    return signal in OWNER_ACT_SIGNALS or a.startswith(("user", "owner")) or a == "cli:owner"
+
+
+def unrecorded(entry_id: str, at: str, signal: str, actor: str) -> bool:
+    """True for a close that says it rests on the owner's own act
+    (says_owner), when the owner's record decides for its time and holds
+    no such close: the row or its event was written another way. False in
+    any process that is not the owner's, for a close from before the
+    record, and for any other close."""
+    if not says_owner(signal, actor):
+        return False
+    try:
+        return _record().has_close(entry_id, at) is False
+    except Exception:
+        return False
+
+
+def owner_close_stands(entry: dict) -> bool | None:
+    """Whether the close on a closed row is one the owner's record holds
+    (decision_record.close_stands, by the close's own time). None where the
+    record does not decide: any process but the owner's, a close from
+    before it began."""
+    by = entry.get("closed_by") if isinstance(entry.get("closed_by"), dict) else {}
+    at = str(by.get("at") or entry.get("closed_at") or "")
+    try:
+        return _record().close_stands(str(entry.get("id") or ""), at)
+    except Exception:
+        return None
+
+
 def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
     """Every close made without a card (a close event of tier PROMOTED or
     QUIET) since `since`, newest first, read from the events: {"id",
-    "signal", "tier", "at", "why", "now"}. `now` is "closed" while the
+    "signal", "tier", "at", "why", "now"}. In an owner process the list
+    also holds each close that says it rests on the owner's own act and
+    that his own record does not hold (`unrecorded`). `now` is "closed" while the
     close stands, "reopened" once the owner (or the assistant on his word)
     opened the row again, "new mail" when a new message on its thread did
     (a new ask: the close stood), "open" when the row is open for another
@@ -1587,6 +1671,11 @@ def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
                 closes[f"{eid}@{e['seq']}"] = {
                     "id": eid, "signal": str(e["signal"] or ""), "tier": e["tier"], "at": e["ts"],
                     "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed"}
+            elif unrecorded(eid, str(e["ts"]), str(e["signal"] or ""), str(e["actor"] or "")):
+                closes[f"{eid}@{e['seq']}"] = {
+                    "id": eid, "signal": str(e["signal"] or ""), "tier": e["tier"], "at": e["ts"],
+                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed",
+                    "unrecorded": True}
         elif kind in ("reopen", "renew"):
             for rec in closes.values():
                 if rec["id"] == eid and rec["now"] == "closed":

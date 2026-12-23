@@ -103,6 +103,8 @@ NAMES = {
 # What became of a close (closure.unasked_closes' `now`), in words.
 STANDS = {"closed": "Still closed", "reopened": "You opened it again",
           "new mail": "New mail opened it again", "open": "Open again"}
+# A close the item says was your doing that your own record does not hold.
+UNRECORDED = "Marked as done by you, with no record that you did"
 NOT_OWNER = "Not saved: only the part of {product} that runs as you changes this."
 CHANGED = "It changed since you opened this page. Nothing was done."
 
@@ -270,7 +272,8 @@ def closes(found: list[dict], rows: dict) -> list[dict]:
     Not done: nothing is left to open."""
     hs = _home()
     return [{"id": r["id"], "title": _title(rows.get(r["id"])), "at": hs._ts(r["at"]) or 0,
-             "why": name(r["signal"]), "state": STANDS.get(r["now"], "Open again"),
+             "why": UNRECORDED if r.get("unrecorded") else name(r["signal"]),
+             "state": STANDS.get(r["now"], "Open again"),
              "undo": r["now"] == "closed" and r["id"] in rows} for r in found[:MAX_CLOSES]]
 
 

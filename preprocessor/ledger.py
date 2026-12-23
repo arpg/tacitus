@@ -2682,6 +2682,9 @@ def _write_close_row(db, entry_id: str, *, meta, note: str, at: str, signal: str
         closure.record_event(db, entry_id, **lead)
     event = closure.record_event(db, entry_id, "close", tier=tier, signal=signal,
                                  actor=actor, evidence=evidence, note=note, ts=at)
+    # The owner's own record of the close (an owner process only): what
+    # says later that this close was his process's, whatever the row says.
+    closure._note("close", entry_id, at=at, signal=signal, tier=tier, actor=actor)
     # The close's own event first, then its item's roll-up.
     status_changed(db, entry_id, row["status"], DONE_STATUS)
     return {"found": True, "id": entry_id, "changed": True, "before": row, "after": after,
@@ -5578,6 +5581,9 @@ def _owner_decisions_on(conn, conversation_ids) -> dict[str, list[dict]]:
                     continue
                 if r["signal"] not in OWNER_SIGNALS:
                     continue
+                if closure.unrecorded(str(r["entry_id"]), str(r["ts"] or ""), str(r["signal"] or ""),
+                                      str(r["actor"] or "")):
+                    continue    # his own record holds no such close
                 try:
                     ev = json.loads(r["evidence"] or "{}")
                 except (json.JSONDecodeError, TypeError):

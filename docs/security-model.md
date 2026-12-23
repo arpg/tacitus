@@ -2205,6 +2205,26 @@ rules, and where each is enforced:
   once only into the row that was on the list first. A scheduled send
   closes the rows the owner's record of the draft names and proposes a
   row only the staged file names.
+- **The owner's decisions on his items are his own record.** The ledger
+  is a database the resident can write: a row's `closed_by`, its
+  `close_vetoes` and the event log say who closed it and what the owner
+  kept open, and all three are fields the resident could write. Each
+  close an owner process makes, each row the owner keeps open or opens
+  again, and his answer to a Same matter offer also go into
+  `~/.ea-private/owner-decisions.jsonl` (`preprocessor/decision_record.py`:
+  0600, appended, row ids and signal names only). An owner process asks
+  that record where it honours such a decision. A close the row says was
+  the owner's, with no line, is not his: Home shows it as the
+  assistant's, with Not done, the Closed without asking page lists it,
+  the hill climb credits nothing for it, and it is no word of his on the
+  thread. A refusal taken off the row still stands. A merge of a pair he
+  said is not the same matter is taken apart on the next run. The record
+  decides from one hour after it begins; rows closed or kept open before
+  that read from the ledger as before, and the hill climb's credit from
+  before it is capped at what stood then. The limit: the resident can
+  still write a close into the database. Such a close is never read as
+  the owner's, but one written with a date from before the record is
+  read as an old close.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the
