@@ -12,6 +12,9 @@
   5. compare prints counts only, and a Message-ID two messages share joins
      nothing.
   6. Nothing else reads the table, and no deploy step runs the backfill.
+  7. A line holds no sender from the read and, for a message kept on the
+     machine, no RFC id; a provider that cannot answer ends the run within
+     its time and counts against no line.
 """
 from __future__ import annotations
 
@@ -571,3 +574,277 @@ def test_no_deploy_step_cron_or_hook_runs_the_backfill():
                 if "thread_keys" in path.read_text(errors="replace"):
                     hits.append(str(path.relative_to(REPO)))
     assert hits == []
+
+
+# ── 7. what a line may hold, and a provider that cannot answer ────────
+
+STRANGER = "orla.fenn3@kept.example"
+
+
+def _bare_row(rid, mid, conv=""):
+    """A row that names a message and no sender: what any writer of the
+    ledger can lodge for a message id."""
+    out = ledger.lodge({"id": rid, "type": "task", "status": "open", "description": "Look",
+                        "source_message_id": mid, "conversation_id": conv},
+                       by="detector:test", verb="intake", skip=SKIPS)
+    assert out["added"], out
+
+
+def test_fill_never_writes_the_sender_the_provider_named(led):
+    _bare_row("task-ns", "msg-ns", "conv-ns")
+    client = Client({"msg-ns": _msg("msg-ns", "conv-ns", "n1@mail.example.org", frm=STRANGER)})
+    assert tk.fill(client, provider="graph", account="")["recorded"] == 1
+    (line,) = _lines(led)
+    assert line["from_email"] == ""
+    assert "from_email" not in tk.line_from_message("msg-ns", client.messages["msg-ns"])
+
+
+def test_a_message_kept_on_the_machine_gets_no_sender_and_no_rfc_id(led):
+    _bare_row("task-kept", "msg-kept")
+    msg = _msg("msg-kept", "conv-kept", "k9@mail.kept.example", refs="<k1@mail.kept.example>",
+               frm=STRANGER)
+    asked = []
+
+    def keep(entry_id, message):
+        asked.append((entry_id, message["id"]))
+        return "local"
+    got = tk.fill(Client({"msg-kept": msg}), provider="graph", account="", keep=keep)
+    assert (got["read"], got["kept"], got["recorded"]) == (1, 1, 0) and asked == [("task-kept", "msg-kept")]
+    (line,) = _lines(led)
+    assert line["state"] == "kept"
+    assert (line["from_email"], line["mailbox"], line["rfc_message_id"], line["rfc_root_id"],
+            line["rfc_references"]) == ("", "", "", "", "[]")
+    assert (line["thread_id"], line["message_date"]) == ("conv-kept", "2026-03-01T09:00:00Z")
+    assert "kept.example" not in json.dumps(line)
+    assert tk.usable(line) == "kept"
+    # A kept line is final: a later run reads nothing.
+    assert tk.fill(Client(), provider="graph", account="", keep=keep)["read"] == 0
+
+
+def test_the_keep_check_reads_the_owner_rules_over_the_message_itself(led, monkeypatch):
+    """The default check: a sender on the keep list makes the line kept,
+    with no record of the message anywhere."""
+    import keep_gate
+    import mail_privacy
+    import remote_llm
+    cfg = remote_llm._off()
+    cfg[remote_llm.KEEP_KEY] = {"domains": [], "addresses": [STRANGER], "admissions": True}
+    empty = {"by_id": {}, "by_conv": {}, "by_key": {}}
+    monkeypatch.setattr(keep_gate, "_records", lambda: (cfg, empty, mail_privacy.keep_context(cfg)))
+    _bare_row("task-kl", "msg-kl")
+    _bare_row("task-open", "msg-open")
+    client = Client({"msg-kl": _msg("msg-kl", "conv-kl", "k2@mail.kept.example", frm=STRANGER),
+                     "msg-open": _msg("msg-open", "conv-open", "p2@mail.example.org")})
+    got = tk.fill(client, provider="graph", account="")
+    assert (got["kept"], got["recorded"]) == (1, 1)
+    lines = {ln["entry_id"]: ln for ln in _lines(led)}
+    assert lines["task-kl"]["state"] == "kept" and lines["task-kl"]["rfc_message_id"] == ""
+    assert lines["task-open"]["rfc_message_id"] == "p2@mail.example.org"
+
+
+def test_a_keep_check_that_cannot_run_writes_nothing(led, monkeypatch):
+    def broken():
+        raise OSError("the rules cannot be read")
+    monkeypatch.setattr(tk, "keep_check", broken)
+    _bare_row("task-kc", "msg-kc", "conv-kc")
+    client = Client({"msg-kc": _msg("msg-kc", "conv-kc", "c1@mail.example.org")})
+    got = tk.fill(client, provider="graph", account="")
+    assert got["stopped"].startswith("keep check") and client.asked == []
+    assert (_lines(led)[0]["state"], _lines(led)[0]["tries"]) == ("pending", 0)
+
+    def one_fails(entry_id, message):
+        raise ValueError("no decision")
+    got = tk.fill(client, provider="graph", account="", keep=one_fails)
+    assert got["stopped"].startswith("keep check") and got["read"] == 0
+    assert (_lines(led)[0]["state"], _lines(led)[0]["rfc_message_id"]) == ("pending", "")
+
+
+class _Status(Exception):
+    def __init__(self, code):
+        super().__init__(f"HTTP {code}")
+        self.response = type("R", (), {"status_code": code})()
+
+
+def _provider_errors():
+    import requests
+    from retry_policy import CircuitOpen
+    return {"breaker": CircuitOpen("graph is paused", service="graph:background"),
+            "throttled": _Status(429), "bad gateway": _Status(502), "gateway timeout": _Status(504),
+            "timeout": requests.exceptions.ReadTimeout("no answer"),
+            "connection": requests.exceptions.ConnectionError("no route")}
+
+
+@pytest.mark.parametrize("kind", ["breaker", "throttled", "bad gateway", "gateway timeout", "timeout",
+                                  "connection"])
+def test_a_provider_that_cannot_answer_ends_the_run_and_counts_no_try(led, kind):
+    for i in range(3):
+        _lodge(f"task-d{i}", f"msg-d{i}", f"conv-d{i}")
+    client = Client(fail={f"msg-d{i}": _provider_errors()[kind] for i in range(3)})
+    for _ in range(4):
+        got = tk.fill(client, provider="graph", account="")
+        assert got["stopped"].startswith("provider: ") and (got["read"], got["failed"]) == (0, 0)
+    # One read a run, and no line is the worse for the outage.
+    assert len(client.asked) == 4
+    assert {(ln["state"], ln["tries"]) for ln in _lines(led)} == {("pending", 0)}
+
+
+def test_a_gmail_message_that_is_gone_ends_gone(led):
+    import gmail_backend as gb
+    from gmail_stub import FakeGmail
+    me = "rook.talbot@example.com"
+    _lodge("task-gg", "18aa00000000dead", "18aa000000000002")
+    got = tk.fill(gb.GmailBackend(me, service=FakeGmail({})), provider="gmail", account=me)
+    assert got["gone"] == 1 and _lines(led)[0]["state"] == "gone"
+
+    # The Google client's own error names its status on `.resp`.
+    class HttpError(Exception):
+        resp = type("R", (), {"status": 404})()
+    _lodge("task-gh", "18aa00000000dea2", "18aa000000000003")
+    got = tk.fill(Client(fail={"18aa00000000dea2": HttpError()}), provider="gmail", account=me)
+    assert got["gone"] == 1
+
+
+def test_an_id_the_provider_calls_malformed_costs_one_read(led):
+    _lodge("task-plug", "ticket-4471", "conv-plug")
+    client = Client(fail={"ticket-4471": _Status(400)})
+    assert tk.fill(client, provider="graph", account="")["gone"] == 1
+    assert tk.fill(client, provider="graph", account="")["read"] == 0
+    assert len(client.asked) == 1 and _lines(led)[0]["state"] == "gone"
+
+
+def test_each_read_gets_the_run_deadline(led, monkeypatch):
+    import time as _time
+    import graph_client
+    _lodge("task-dl", "AAMkAD-dl", "conv-dl")
+    seen = {}
+
+    def graph_get(endpoint, params=None, **kw):
+        seen.update(kw)
+        return _msg("AAMkAD-dl", "conv-dl", "d1@mail.example.net")
+    monkeypatch.setattr(graph_client, "graph_get", graph_get)
+    before = _time.monotonic()
+    assert tk.fill(graph_client, provider="graph", account="", seconds=7)["recorded"] == 1
+    assert before < seen["deadline"] <= _time.monotonic() + 7
+
+
+def test_a_graph_read_with_a_deadline_does_not_outlive_it(monkeypatch):
+    """A request's timeout is the time its deadline leaves, and no retry
+    wait starts past it."""
+    import time as _time
+    import requests
+    import graph_client as gc
+    timeouts, waits = [], []
+
+    def http(method, url, **kw):
+        timeouts.append(kw["timeout"])
+        raise requests.exceptions.ReadTimeout("no answer")
+    monkeypatch.setattr(gc, "_http", http)
+    monkeypatch.setattr(gc, "_headers", lambda: {})
+    monkeypatch.setattr(gc, "_api_base", lambda: "https://graph.invalid/v1.0")
+    monkeypatch.setattr(gc, "_breaker_for", lambda lane: None)
+    monkeypatch.setattr(gc.time, "sleep", waits.append)
+    with pytest.raises(requests.exceptions.Timeout):
+        gc.get_message_fields("AAMkAD-slow", ["id"], deadline=_time.monotonic() + 8)
+    assert timeouts and all(t <= 8 for t in timeouts) and sum(waits) <= 8
+    # With no deadline the request keeps its own timeout.
+    timeouts.clear()
+    with pytest.raises(requests.exceptions.Timeout):
+        gc.graph_get("/me/messages/AAMkAD-slow", lane="background", _retries=1)
+    assert timeouts == [60]
+
+
+def test_a_gmail_read_with_a_deadline_does_not_wait_past_it(monkeypatch):
+    import time as _time
+    import gmail_backend as gb
+    waits = []
+    monkeypatch.setattr(gb, "_sleep", waits.append)
+
+    class Busy(Exception):
+        status_code = 503
+    monkeypatch.setattr(gb, "_http_error_class", lambda: Busy)
+
+    class Request:
+        def execute(self):
+            raise Busy()
+    backend = gb.GmailBackend("rook.talbot@example.com", service=object())
+    with pytest.raises(Busy):
+        backend._execute(Request(), deadline=_time.monotonic() + 5)
+    assert waits == [2]
+    waits.clear()
+    with pytest.raises(Busy):
+        backend._execute(Request())
+    assert waits == list(gb.RETRY_WAITS)
+
+
+def test_backfill_reads_failed_lines_again_when_asked(led):
+    _lodge("task-rf", "msg-rf", "conv-rf")
+    bad = Client(fail={"msg-rf": RuntimeError("odd answer")})
+    for _ in range(3):
+        tk.fill(bad, provider="graph", account="")
+    assert _lines(led)[0]["state"] == "failed"
+    good = Client({"msg-rf": _msg("msg-rf", "conv-rf", "r1@mail.example.org")})
+    assert tk.backfill(good, provider="graph", account="")["read"] == 0
+    got = tk.backfill(good, provider="graph", account="", retry=True)
+    assert (got["retried"], got["recorded"], got["left"]) == (1, 1, 0)
+
+
+def test_lines_of_another_mailbox_are_counted_apart_and_left_reaches_zero(led):
+    ledger.lodge({"id": "task-g3", "type": "task", "status": "open", "description": "Reply",
+                  "source_message_id": "18c0ffee18c0ffee", "gmail_thread_id": "18c0ffee00000001"},
+                 by="detector:test", skip=SKIPS)
+    for i in range(3):
+        _lodge(f"task-o{i}", f"msg-o{i}", f"conv-o{i}")
+    client = Client({f"msg-o{i}": _msg(f"msg-o{i}", f"conv-o{i}", f"o{i}@x.example") for i in range(3)})
+    # The Gmail line is the newest and takes no place among the lines read.
+    got = tk.backfill(client, limit=3, provider="graph", account="")
+    assert (got["recorded"], got["left"], got["other_provider"]) == (3, 0, 1)
+    assert "skipped" not in got
+
+
+def test_a_state_this_module_never_wrote_is_printed_as_other(led, capsys):
+    _lodge("task-st", "msg-st", "conv-st")
+    conn = sqlite3.connect(str(led))
+    conn.execute("UPDATE thread_keys SET state = 'nell.harrow7 wrote this'")
+    conn.commit()
+    conn.close()
+    assert tk.status()["lines"] == {"other": 1}
+    assert tk.compare(db_path=led)["left_out"] == {"other": 1}
+    assert tk.main(["status"]) == 0 and tk.main(["compare", "--db", str(led)]) == 0
+    assert "harrow" not in capsys.readouterr().out
+
+
+def test_a_moved_message_is_one_message_and_a_copy_from_elsewhere_is_not(led):
+    """A message moved to another folder has a new provider id: the row
+    then holds two lines with one Message-ID and is not ambiguous. A second
+    message with that Message-ID in another conversation still is."""
+    _lodge("task-mv", "msg-mv-old", "conv-mv")
+    tk.fill(Client({"msg-mv-old": _msg("msg-mv-old", "conv-mv", "mv@x.example")}),
+            provider="graph", account="")
+    conn = sqlite3.connect(str(led))
+    conn.execute("UPDATE ledger SET source_message_id = 'msg-mv-new' WHERE id = 'task-mv'")
+    conn.commit()
+    conn.close()
+    assert tk.note("task-mv", via="renew")
+    tk.fill(Client({"msg-mv-new": _msg("msg-mv-new", "conv-mv", "mv@x.example", folder="filed")}),
+            provider="graph", account="")
+    assert len(_lines(led)) == 2 and tk._duplicates(_lines(led)) == frozenset()
+    out = tk.compare(db_path=led)
+    assert (out["rows_compared"], out["left_out"]) == (1, {})
+    _lodge("task-cp", "msg-cp", "conv-cp")
+    tk.fill(Client({"msg-cp": _msg("msg-cp", "conv-cp", "mv@x.example", frm=STRANGER)}),
+            provider="graph", account="")
+    assert tk.compare(db_path=led)["left_out"] == {"ambiguous": 2}
+
+
+def test_the_commands_say_which_account_and_which_folder_they_need(led, monkeypatch, capsys):
+    def unsafe(*a, **kw):
+        raise ledger.UnsafeDatabase("outside the install")
+    monkeypatch.setattr(tk, "compare", unsafe)
+    assert tk.main(["compare", "--db", "/elsewhere/ledger.db"]) == 1
+    assert "assistant's account" in capsys.readouterr().out
+
+    def missing(*a, **kw):
+        raise sqlite3.OperationalError("unable to open database file")
+    monkeypatch.setattr(tk, "status", missing)
+    assert tk.main(["status"]) == 1
+    assert "EA_DIR" in capsys.readouterr().out

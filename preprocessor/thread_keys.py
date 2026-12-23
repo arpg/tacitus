@@ -11,6 +11,12 @@ message it was lodged from:
                                 thread_id, message_date
     what the sender wrote       rfc_message_id, rfc_root_id, rfc_references
 
+A line holds no more than a hosted lane may read of the message. The
+sender on a line is the one the row was lodged with; fill never writes
+one. For a message kept on the machine (keep level `local`) fill records
+the provider's conversation id and date alone, in state `kept`: no RFC id
+and no folder.
+
 Nothing joins on it. No closure signal, no intake dedupe and no draft path
 reads this table; `compare` below measures what a join would do, and
 prints counts.
@@ -45,27 +51,30 @@ How a line is made
    through the mail client's get_message_fields (accounts.py, the reader
    contract), and writes what came back. Intake calls it after its rows
    are written (preprocess.update_ledger_from_analysis), a few lines a
-   run; it never raises, and a provider that fails leaves the line pending
-   for the next run, three times at most.
+   run, each read held to the run's time limit. It never raises. A
+   provider that is down, throttling or slow ends the run and counts
+   against no line; a read that fails for the line's own reason leaves it
+   pending for the next run, three times at most.
 3. `backfill` notes lines for rows lodged before the table existed and
    fills them, a bounded number a run. Only a person runs it: no deploy
-   step, cron or hook calls it.
+   step, cron or hook calls it. `--retry-failed` reads failed lines again.
 
 States: pending (noted, not read), recorded (the provider answered and the
-mail has a Message-ID), no-id (the mail has none), gone (the provider no
-longer has the id), unbound (the provider answered with another id), failed
-(three reads failed).
+mail has a Message-ID), no-id (the mail has none), kept (the message is
+kept on the machine), gone (the provider does not have the id), unbound
+(the provider answered with another id), failed (three reads failed).
 
 Commands (JSON on stdout, counts only: never an id, an address or a
 subject):
 
     thread_keys.py status
-    thread_keys.py backfill [--limit 50] [--days 30]
+    thread_keys.py backfill [--limit 50] [--days 30] [--retry-failed]
     thread_keys.py compare [--db PATH] [--days N]
 """
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import re
 import sqlite3
@@ -79,9 +88,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ledger  # noqa: E402
 
 # The fields one read asks for. `id`, `conversationId` and `parentFolderId`
-# are the provider's own; the rest is the mail's.
+# are the provider's own; the rest is the mail's. The sender, the
+# recipients, the subject and the text are read for the keep check alone
+# and never written.
 FIELDS = ("id", "conversationId", "parentFolderId", "from", "receivedDateTime",
-          "internetMessageId", "internetMessageHeaders")
+          "internetMessageId", "internetMessageHeaders",
+          "toRecipients", "ccRecipients", "subject", "body")
 # Lines intake fills in one run, and the seconds it may spend on them.
 FILL_PER_RUN = 8
 FILL_SECONDS = 20.0
@@ -92,7 +104,9 @@ BACKFILL_MAX = 500
 # A References chain is kept as its first id (the root) and its newest ids.
 MAX_REFERENCES = 40
 MAX_ID_CHARS = 512
-STATES = ("pending", "recorded", "no-id", "gone", "unbound", "failed")
+STATES = ("pending", "recorded", "no-id", "kept", "gone", "unbound", "failed")
+# What a line of a message kept on the machine may hold beside its state.
+KEPT_COLUMNS = ("thread_id", "message_date")
 _MSGID_RE = re.compile(r"<([^<>\s]+)>")
 
 
@@ -136,36 +150,107 @@ def rfc_ids(msg: dict) -> dict:
     return {"message_id": own, "root": refs[0] if refs else own, "references": refs}
 
 
-def _address(value) -> str:
-    if isinstance(value, dict):
-        value = (value.get("emailAddress") or {}).get("address")
-    return str(value or "").strip().lower()[:320]
-
-
-def line_from_message(asked_id: str, msg: dict) -> dict:
+def line_from_message(asked_id: str, msg: dict, *, level: str = "full") -> dict:
     """The columns one read fills (pure). The provider's `id` must be the id
-    asked for: an answer for another id binds nothing (`unbound`)."""
+    asked for: an answer for another id binds nothing (`unbound`). The
+    sender is never among them. At keep level `local` the line is `kept`
+    and holds KEPT_COLUMNS alone."""
     got = str((msg or {}).get("id") or "")
     if not isinstance(msg, dict) or got != asked_id:
         return {"state": "unbound"}
-    ids = rfc_ids(msg)
     out = {"thread_id": str(msg.get("conversationId") or ""),
-           "mailbox": str(msg.get("parentFolderId") or ""),
-           "message_date": str(msg.get("receivedDateTime") or "")[:32],
-           "rfc_message_id": ids["message_id"], "rfc_root_id": ids["root"] if ids["message_id"] else "",
-           "rfc_references": json.dumps(ids["references"] if ids["message_id"] else []),
-           "state": "recorded" if ids["message_id"] else "no-id"}
-    sender = _address(msg.get("from"))
-    if sender:
-        out["from_email"] = sender
+           "message_date": str(msg.get("receivedDateTime") or "")[:32]}
+    if level == "local":
+        return dict(out, state="kept")
+    ids = rfc_ids(msg)
+    out.update({"mailbox": str(msg.get("parentFolderId") or ""),
+                "rfc_message_id": ids["message_id"],
+                "rfc_root_id": ids["root"] if ids["message_id"] else "",
+                "rfc_references": json.dumps(ids["references"] if ids["message_id"] else []),
+                "state": "recorded" if ids["message_id"] else "no-id"})
     return out
 
 
 def _status_code(exc) -> int:
+    """The HTTP status an error carries: `.response.status_code` (requests,
+    the Gmail backend's NotFound) or `.resp.status` (the Google client)."""
+    for holder, name in (("response", "status_code"), ("resp", "status")):
+        try:
+            code = int(getattr(getattr(exc, holder, None), name, 0) or 0)
+        except (TypeError, ValueError):
+            code = 0
+        if code:
+            return code
+    return 0
+
+
+def _chain(exc):
+    seen = 0
+    while exc is not None and seen < 5:
+        yield exc
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+
+
+def provider_down(exc) -> str:
+    """Why an error says the provider cannot answer now, whatever the
+    message asked for: its breaker is open, it throttles, it timed out or
+    it failed on its own side. "" for an error of the one read."""
+    for e in _chain(exc):
+        name = type(e).__name__
+        if name == "CircuitOpen":
+            return "breaker open"
+        code = _status_code(e)
+        if code == 429 or name == "GraphThrottled":
+            return "throttled"
+        if code == 403 and "ratelimit" in str(e).replace(" ", "").lower():
+            return "throttled"
+        if code >= 500:
+            return "service error"
+        if isinstance(e, (TimeoutError, ConnectionError)) or name in (
+                "Timeout", "ConnectTimeout", "ReadTimeout", "ConnectionError", "ServerNotFoundError"):
+            return "no answer"
+    return ""
+
+
+# The statuses that say the provider has no message under this id: it is
+# gone, or the row names something that is not a mail id.
+NO_SUCH_MESSAGE = (400, 404)
+
+
+def _read(client, message_id: str, deadline: float) -> dict:
+    """One message through the client's get_message_fields, with the run's
+    deadline (a time.monotonic() value) when the client takes one."""
+    fn = client.get_message_fields
     try:
-        return int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
+        takes = "deadline" in inspect.signature(fn).parameters
     except (TypeError, ValueError):
-        return 0
+        takes = False
+    if takes:
+        return fn(message_id, list(FIELDS), deadline=deadline)
+    return fn(message_id, list(FIELDS))
+
+
+def keep_check():
+    """level(entry_id, message) for one run: the keep level of a message
+    just read, the strictest of the keep rules over the message itself
+    (mail_privacy.keep_decision) and its records (keep_gate). Read once
+    from the owner's store. Raises when the rules cannot be read; the
+    function it returns raises when one message cannot be decided."""
+    import admissions_filter
+    import keep_gate
+    import mail_privacy
+    import privacy_rules
+    cfg, index, ctx = keep_gate._records()
+
+    def level(entry_id: str, msg: dict) -> str:
+        _facts, dec = mail_privacy.keep_decision(msg, admissions_filter.body_text(msg), cfg, ctx=ctx)
+        item = {"id": entry_id, "message_id": str(msg.get("id") or ""),
+                "conversation_id": str(msg.get("conversationId") or "")}
+        found = keep_gate.levels([item], records=(cfg, index, ctx), strict=True)[entry_id]
+        return privacy_rules.stricter(dec["level"], found)
+
+    return level
 
 
 def _open(db_path=None, *, read_only: bool = False) -> sqlite3.Connection:
@@ -223,13 +308,18 @@ def note(entry_id: str, *, conn=None, db_path=None, via: str = "note") -> bool:
 
 def fill(client, *, limit: int = FILL_PER_RUN, seconds: float = FILL_SECONDS, via: str = "",
          provider: str | None = None, account: str | None = None, db_path=None,
-         clock=time.monotonic) -> dict:
+         clock=time.monotonic, keep=None) -> dict:
     """Read up to `limit` pending lines' messages through `client`
-    (get_message_fields) and write what the provider said. The newest
-    lines first. Stops after `seconds`, or at the first sign that this
-    process cannot read mail at all (a PermissionError, a client with no
-    get_message_fields). Never raises. Returns counts by outcome."""
-    out = {"read": 0, "recorded": 0, "no-id": 0, "gone": 0, "unbound": 0, "failed": 0,
+    (get_message_fields) and write what the provider said, as far as the
+    message's keep level allows (`keep`: level(entry_id, message), default
+    keep_check()). The newest lines first; only lines of this client's
+    provider (`skipped` counts the others). Stops after `seconds`, which
+    each read gets as its deadline; when the provider cannot answer now
+    (provider_down), with no try counted; when the keep check cannot run;
+    or at the first sign that this process cannot read mail at all (a
+    PermissionError, a client with no get_message_fields). Never raises.
+    Returns counts by outcome."""
+    out = {"read": 0, "recorded": 0, "no-id": 0, "kept": 0, "gone": 0, "unbound": 0, "failed": 0,
            "retry": 0, "skipped": 0, "stopped": ""}
     try:
         if provider is None:
@@ -244,35 +334,53 @@ def fill(client, *, limit: int = FILL_PER_RUN, seconds: float = FILL_SECONDS, vi
     try:
         if not limit or not _has_table(db):
             return out
+        # A row of a second Gmail mailbox beside Outlook has no reader
+        # here: the primary client would answer for another mailbox.
+        out["skipped"] = _pending(db, provider, other=True)
         lines = db.execute(
-            "SELECT entry_id, message_id, provider, tries FROM thread_keys WHERE state = 'pending' "
-            "ORDER BY noted_at DESC, entry_id LIMIT ?", (limit * 4,)).fetchall()
+            "SELECT entry_id, message_id, tries FROM thread_keys WHERE state = 'pending' "
+            "AND provider IN ('', ?) ORDER BY noted_at DESC, entry_id LIMIT ?",
+            (provider, limit)).fetchall()
         start = clock()
         for ln in lines:
-            if out["read"] >= limit:
-                break
-            if clock() - start > seconds:
+            spent = clock() - start
+            if spent > seconds:
                 out["stopped"] = "time"
                 break
-            # A row of a second Gmail mailbox beside Outlook has no reader
-            # here: the primary client would answer for another mailbox.
-            if (ln["provider"] or provider) != provider:
-                out["skipped"] += 1
-                continue
+            if keep is None:
+                try:
+                    keep = keep_check()
+                except Exception as e:
+                    out["stopped"] = f"keep check: {type(e).__name__}"
+                    break
             mid = ln["message_id"]
             out["read"] += 1
             try:
-                got = line_from_message(mid, client.get_message_fields(mid, list(FIELDS)))
+                msg = _read(client, mid, time.monotonic() + max(0.0, seconds - spent))
             except (PermissionError, AttributeError) as e:
                 out["read"] -= 1
                 out["stopped"] = f"no reader: {type(e).__name__}"
                 break
             except Exception as e:
-                if _status_code(e) == 404:
+                down = provider_down(e)
+                if down:
+                    out["read"] -= 1
+                    out["stopped"] = f"provider: {down}"
+                    break
+                if _status_code(e) in NO_SUCH_MESSAGE:
                     got = {"state": "gone"}
                 else:
                     tries = int(ln["tries"] or 0) + 1
                     got = {"state": "failed" if tries >= MAX_TRIES else "pending", "tries": tries}
+            else:
+                got = line_from_message(mid, msg)
+                if got["state"] != "unbound":
+                    try:
+                        got = line_from_message(mid, msg, level=keep(ln["entry_id"], msg))
+                    except Exception as e:
+                        out["read"] -= 1
+                        out["stopped"] = f"keep check: {type(e).__name__}"
+                        break
             state = got["state"]
             out["retry" if state == "pending" else state] += 1
             if state != "pending":
@@ -289,6 +397,27 @@ def fill(client, *, limit: int = FILL_PER_RUN, seconds: float = FILL_SECONDS, vi
     finally:
         db.close()
     return out
+
+
+def _pending(db, provider: str, *, other: bool = False) -> int:
+    """Pending lines this provider's client reads, or with `other` the
+    ones it does not."""
+    return db.execute("SELECT COUNT(*) FROM thread_keys WHERE state = 'pending' AND provider "
+                      + ("NOT IN" if other else "IN") + " ('', ?)", (provider,)).fetchone()[0]
+
+
+def retry_failed(*, provider: str | None = None, db_path=None) -> int:
+    """Failed lines of this provider set back to pending, with no try
+    counted. Returns how many."""
+    provider = provider or _primary()[0]
+    db = _open(db_path)
+    try:
+        n = db.execute("UPDATE thread_keys SET state = 'pending', tries = 0 WHERE state = 'failed' "
+                       "AND provider IN ('', ?)", (provider,)).rowcount
+        db.commit()
+        return n
+    finally:
+        db.close()
 
 
 def note_missing(*, days: int = 30, limit: int = BACKFILL_MAX, db_path=None,
@@ -314,14 +443,29 @@ def note_missing(*, days: int = 30, limit: int = BACKFILL_MAX, db_path=None,
         db.close()
 
 
-def backfill(client, *, limit: int = BACKFILL_DEFAULT, days: int = 30, db_path=None) -> dict:
+def backfill(client, *, limit: int = BACKFILL_DEFAULT, days: int = 30, db_path=None,
+             retry: bool = False, provider: str | None = None, account: str | None = None,
+             keep=None) -> dict:
     """Note lines for rows that have none, then fill up to `limit` pending
-    lines (BACKFILL_MAX at most a run). Run it again for the rest."""
+    lines (BACKFILL_MAX at most a run); with `retry`, failed lines are read
+    again. Run it again while `left` is above 0: `left` counts the pending
+    lines this install's mail client reads, `other_provider` the pending
+    lines of another mailbox, which no run here reads."""
     limit = max(1, min(int(limit), BACKFILL_MAX))
+    if provider is None:
+        provider, acct = _primary()
+        account = acct if account is None else account
+    again = retry_failed(provider=provider, db_path=db_path) if retry else 0
     noted = note_missing(days=days, limit=limit, db_path=db_path)
     got = fill(client, limit=limit, seconds=max(FILL_SECONDS, limit * 3.0), via="backfill",
-               db_path=db_path)
-    return {"noted": noted, **got, "left": status(db_path=db_path)["lines"].get("pending", 0)}
+               db_path=db_path, provider=provider, account=account, keep=keep)
+    other = got.pop("skipped", 0)
+    db = _open(db_path, read_only=True)
+    try:
+        left = _pending(db, provider)
+    finally:
+        db.close()
+    return {"noted": noted, "retried": again, **got, "left": left, "other_provider": other}
 
 
 def status(*, db_path=None) -> dict:
@@ -336,7 +480,9 @@ def status(*, db_path=None) -> dict:
             "SELECT COUNT(*) FROM ledger l WHERE COALESCE(l.source_message_id, '') != '' AND EXISTS "
             "(SELECT 1 FROM thread_keys k WHERE k.entry_id = l.id AND k.message_id = l.source_message_id)"
         ).fetchone()[0]
-        lines = {r[0]: r[1] for r in db.execute("SELECT state, COUNT(*) FROM thread_keys GROUP BY state")}
+        lines: dict[str, int] = {}
+        for state, n in db.execute("SELECT state, COUNT(*) FROM thread_keys GROUP BY state"):
+            lines[_state(state)] = lines.get(_state(state), 0) + n
         return {"table": True, "rows_from_mail": rows, "rows_with_line": with_line, "lines": lines}
     finally:
         db.close()
@@ -344,12 +490,19 @@ def status(*, db_path=None) -> dict:
 
 # ── compare: the provider's join against a join on the recorded chain ───
 
+def _state(value) -> str:
+    """A state this module writes, else "other": the table is the
+    assistant's to write, so a command prints no state it finds there."""
+    value = str(value or "pending")
+    return value if value in STATES else "other"
+
+
 def usable(line: dict, *, duplicates: frozenset = frozenset()) -> str:
     """"" when a line's RFC ids may be read as a hint for its row, else the
     reason they may not: the line is not recorded, the provider named no
     mailbox or no id for it, or another message of the same account is
     recorded with the same Message-ID."""
-    state = str(line.get("state") or "pending")
+    state = _state(line.get("state"))
     if state != "recorded":
         return state
     if not line.get("rfc_message_id"):
@@ -363,12 +516,17 @@ def usable(line: dict, *, duplicates: frozenset = frozenset()) -> str:
 
 def _duplicates(lines) -> frozenset:
     """The (provider, account, Message-ID) keys recorded for more than one
-    provider message."""
+    message. Two lines are one message when the provider gave both the same
+    conversation and the same date: a message moved to another folder has
+    a new provider id and is still itself, so a row that holds a line from
+    before the move and one from after is not ambiguous."""
     seen: dict[tuple, set] = {}
     for ln in lines:
         if ln.get("state") == "recorded" and ln.get("rfc_message_id"):
             key = (ln.get("provider") or "", ln.get("account") or "", ln["rfc_message_id"])
-            seen.setdefault(key, set()).add(ln.get("message_id") or "")
+            same = (ln.get("thread_id") or "", ln.get("message_date") or "")
+            # A line with no conversation or no date is only itself.
+            seen.setdefault(key, set()).add(same if all(same) else ("id", ln.get("message_id") or ""))
     return frozenset(k for k, v in seen.items() if len(v) > 1)
 
 
@@ -514,6 +672,8 @@ def main(argv=None) -> int:
                    help=f"lines to read this run (default {BACKFILL_DEFAULT}, at most {BACKFILL_MAX})")
     b.add_argument("--days", type=int, default=30,
                    help="closed rows as far back as this many days (default 30); open rows always")
+    b.add_argument("--retry-failed", action="store_true",
+                   help="read again the lines three failed reads left as failed")
     c = sub.add_parser("compare", help="read-only: the provider's join against a join on the "
                                        "recorded RFC ids")
     c.add_argument("--db", default=None, help="a ledger database to read (default: this install's)")
@@ -531,9 +691,15 @@ def main(argv=None) -> int:
                 print(json.dumps({"status": "error", "message": "backfill reads mail: run it as the "
                                   "owner, who holds the mail sign-in"}))
                 return 2
-            out = backfill(client, limit=args.limit, days=args.days)
+            out = backfill(client, limit=args.limit, days=args.days, retry=args.retry_failed)
+    except ledger.UnsafeDatabase:
+        print(json.dumps({"status": "error", "message": "an owner process opens only the install's "
+                          "own ledger: leave --db out, or run compare --db as the assistant's account"}))
+        return 1
     except (sqlite3.Error, OSError) as e:
-        print(json.dumps({"status": "error", "message": f"the ledger could not be read: {type(e).__name__}"}))
+        print(json.dumps({"status": "error", "message": f"the ledger could not be read "
+                          f"({type(e).__name__}): set EA_DIR to the install's data folder, as the "
+                          "owner's timer line for run-agent.sh does"}))
         return 1
     print(json.dumps({"status": "ok", **out}, indent=2))
     return 0

@@ -1457,6 +1457,8 @@ _GRAPH_RETRY_STATUSES = {429, 502, 503, 504}
 # Backoff in seconds, indexed by attempt number (1-based). The ~5 minute
 # cumulative wait outlasts Graph's peak-load spikes.
 _GRAPH_RETRY_BACKOFF = [5, 15, 45, 90, 180]
+# The shortest timeout a request with a deadline gets.
+_DEADLINE_MIN_TIMEOUT_S = 5
 
 # The most time an interactive call spends on its attempts and waits
 # before it stops retrying, counted from its first attempt. The person is
@@ -1781,7 +1783,9 @@ def graph_get(endpoint: str, params: Optional[dict] = None,
     retrying once its next wait would take it past _INTERACTIVE_BUDGET_S.
 
     `deadline` is a time.monotonic() value: a call does not wait to retry
-    past it, so a job with a time limit spends no more than its limit.
+    past it, and each request's timeout is the time left to it (never
+    under _DEADLINE_MIN_TIMEOUT_S), so a job with a time limit spends no
+    more than its limit.
     """
     global _throttled_calls, _retry_waits
     lane = graph_lane(lane)
@@ -1806,7 +1810,10 @@ def graph_get(endpoint: str, params: Optional[dict] = None,
 
     for attempt in range(1, _retries + 1):
         try:
-            resp = _http("GET", url, headers=_headers(), params=params, timeout=60)
+            timeout = 60
+            if deadline is not None:
+                timeout = max(_DEADLINE_MIN_TIMEOUT_S, min(60, deadline - time.monotonic()))
+            resp = _http("GET", url, headers=_headers(), params=params, timeout=timeout)
             resp.raise_for_status()
             result = _normalize(resp.json())
             if breaker is not None:
@@ -2097,10 +2104,11 @@ def get_folder(name: str) -> dict:
     return graph_get(f"/me/mailFolders/{name}", {"$select": "id"})
 
 
-def get_message_fields(message_id: str, fields) -> dict:
+def get_message_fields(message_id: str, fields, *, deadline: Optional[float] = None) -> dict:
     """The named fields of one message. A gone id raises the HTTPError
-    with status 404 that graph_get raises."""
-    return graph_get(f"/me/messages/{message_id}", {"$select": ",".join(fields)})
+    with status 404 that graph_get raises. `deadline` is graph_get's."""
+    kw = {} if deadline is None else {"deadline": deadline}
+    return graph_get(f"/me/messages/{message_id}", {"$select": ",".join(fields)}, **kw)
 
 
 def get_conversation_fields(conversation_id: str, fields, top: int = 25) -> list:
