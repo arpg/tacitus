@@ -465,7 +465,8 @@ mediator_apparmor_asks() { command -v aa-exec >/dev/null 2>&1 && [ -x /usr/bin/p
 # and one for a datagram, and the answer is 0 only when the process under
 # the profile is refused both. 4 when one of them went through: this
 # kernel does not hold the rule. 5 when the question got no answer (the
-# listener did not start, or the try ended some other way), which says
+# listener did not start, a socket the work needs failed for a reason
+# other than a refusal, or the try ended some other way), which says
 # nothing of the kernel. The listener makes its own name from 128 random
 # bits and hands it over in a file only root reads: abstract names are
 # one space for every account on the host, so a name another account
@@ -526,8 +527,10 @@ try:
         sender.close(); box.close()
     finally:
         shutil.rmtree(d, ignore_errors=True)
-except OSError:
+except PermissionError:
     sys.exit(1)
+except OSError:
+    sys.exit(5 if len(sys.argv) > 1 and sys.argv[1] else 1)
 if os.getpid() != 1 and os.geteuid() == 0:
     try:
         os.readlink("/proc/1/root")

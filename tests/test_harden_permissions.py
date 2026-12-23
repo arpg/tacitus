@@ -589,6 +589,12 @@ def test_the_question_about_abstract_addresses_uses_a_name_no_other_account_can_
     assert ask(both + "exit 1")[0] == 1 and ask(both + "exit 3")[0] == 3
     for other in ("exit 5", "exit 2", "exit 126", "kill -9 $$"):
         assert ask(other)[0] == 5, other
+    # A socket the work needs that fails for a reason other than a refusal
+    # (here: no descriptor left) is no answer about the rule. The step's own
+    # try runs, with a limit set ahead of it.
+    starved = ('exec /usr/bin/python3 -I -c "import os, resource, shutil, socket, sys, tempfile\n'
+               'resource.setrlimit(resource.RLIMIT_NOFILE, (3, 3))\n$7" "$8"')
+    assert ask(starved)[0] == 5
     # The listeners are gone once the question is answered.
     probe = subprocess.run(["/usr/bin/python3", "-I", "-c",
                             'import socket, sys\ns = socket.socket(socket.AF_UNIX)\n'
