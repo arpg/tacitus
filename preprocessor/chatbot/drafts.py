@@ -931,11 +931,6 @@ _DRAFT_OUTCOMES = {
 }
 
 
-# The outcomes the owner's press on a card makes (Send, "Done: I sent it",
-# "Done: handled"): their closes say so in the row's history. A send the
-# bot finds in the mail program is no press.
-_CARD_OUTCOMES = ("send", "sent_myself", "handled")
-
 # The proposal line for a row a send leaves open on its thread.
 _LEFT_OPEN_WHY = {
     "send": "you sent a reply in its thread",
@@ -980,7 +975,10 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
     """
     from preprocessor.ledger import is_waiting, send_finishes
     note, skip_archive, named_sig, reply_sig, left_sig = _DRAFT_OUTCOMES[how]
-    where = "card" if how in _CARD_OUTCOMES else ""
+    # The owner's press on a card (Send, "Done: I sent it", "Done: handled")
+    # says so in the row's history; a send the bot finds in the mail
+    # program is no press.
+    where = "card" if how in ("send", "sent_myself", "handled") else ""
     sent_at = sent_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         closed: list[str] = []
