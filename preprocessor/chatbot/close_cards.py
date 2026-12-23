@@ -493,8 +493,11 @@ def handle_close_all_proposed(ev: "_chat.ActionEvent"):
     _save_close_batches(batches)
 
 
-def _confirm_proposed(rid: str) -> bool:
-    return _ledger_cli("confirm", "--id", rid).get("action") == "closed"
+def _confirm_proposed(rid: str, surface: str = "card") -> bool:
+    """Done on a close proposal: the row closes on the owner's click. The
+    row's history says where he pressed it (`surface`: a card, or Home
+    through _home_close), as it does for Home's and the header's Done."""
+    return _ledger_cli("confirm", "--id", rid, "--surface", surface).get("action") == "closed"
 
 
 # What Not done says: the row is open, and held until the owner wants it
@@ -541,7 +544,7 @@ def _home_close(rid: str, keep: bool) -> dict:
     if keep:
         ok = _keep_open_proposed(rid)
         return {"ok": ok, "said": HOLD_SAID if ok else "Nothing was done. Try again in a minute."}
-    ok = _confirm_proposed(rid)
+    ok = _confirm_proposed(rid, "home")
     return {"ok": ok, "said": "Done. It is off your list." if ok
             else "It changed since you opened it. Nothing was done."}
 

@@ -164,8 +164,13 @@ function event(spec) {
     URL: nsString('mailto:' + p.address),
     name: nsString(p.name),
   }, 'participant')) : null;
+  const startMs = Date.parse(spec.start);
+  const cal = state.calendar.calendars[spec.calendar || 0] || {};
   return watch({
-    __start: Date.parse(spec.start),
+    __start: startMs,
+    startDate: {timeIntervalSince1970: startMs / 1000},
+    endDate: {timeIntervalSince1970: (startMs + (spec.minutes || 60) * 60000) / 1000},
+    calendar: {calendarIdentifier: nsString('cal-' + (spec.calendar || 0)), title: nsString(cal.title)},
     title: nsString(spec.title),
     attendees: nsArray(people),
     organizer: spec.organizer ? {isNil: () => false, name: nsString(spec.organizer)} : NIL,
@@ -193,7 +198,8 @@ function eventStore() {
     respondsToSelector: (sel) => Boolean(c.full) && sel === 'requestFullAccessToEventsWithCompletion:',
     requestFullAccessToEventsWithCompletion: (cb) => { log('requestFullAccess'); answer(cb); },
     requestAccessToEntityTypeCompletion: (type, cb) => { log('requestAccess'); answer(cb); },
-    calendarsForEntityType: () => nsArray(c.calendars.map(cal => watch({
+    calendarsForEntityType: () => nsArray(c.calendars.map((cal, n) => watch({
+      calendarIdentifier: nsString('cal-' + n),
       source: watch({sourceType: cal.sourceType, title: nsString(cal.sourceTitle)}, 'source'),
       title: nsString(cal.title),
       allowsContentModifications: cal.write !== false,
@@ -218,6 +224,7 @@ $.NSRunLoop = {currentRunLoop: {runUntilDate: () => {}}};
 $.NSAppleEventDescriptor = {descriptorWithBundleIdentifier: () => ({aeDesc: {}})};
 $.AEDeterminePermissionToAutomateTarget = () => {
   const m = state.mail;
+  if (m.ae === 'throw') throw new Error('Ref has incompatible type');
   if (!m.running) return -600;
   return m.ae === undefined ? -1744 : m.ae;
 };
