@@ -28,6 +28,14 @@ AppArmor 3, 4 and 5 and a systemd before and after PrivatePIDs=. The
 profile is loaded by the root step's own function, which takes the first
 form under which a process can still make a unix socket: on one of the
 three (AppArmor 4.0 under a much newer kernel) that is not the newer form.
+The same function asks whether this kernel holds the profile's rule on
+sockets with an abstract address and writes the rule only where it does;
+the cases read which form the runner got and hold the probe to it.
+
+With a process list of its own the unit's process 1 is the mediator's
+small first process (#965): the last Linux case leaves a process behind
+in that list and shows it is cleared. On macOS a case runs
+mail_mediator.py itself under the sandbox-exec profile (#970).
 
 They need root (systemd-run, apparmor_parser) or change machine state, so
 they run only on a disposable GitHub-hosted runner, never on a developer's
@@ -335,11 +343,16 @@ def _profile(owner: Path):
             pytest.skip(r.stdout.strip())
         pytest.fail(r.stdout + r.stderr)
     try:
-        abi = mediator_guard.profile_abi()
+        abi, abstract = mediator_guard.profile_abi(), mediator_guard.profile_abstract()
         assert abi in ("4.0", "3.0"), abi
+        # The step says which form it wrote, and the file is that form.
+        assert ("with its rule on abstract addresses" in r.stdout) == abstract, r.stdout
+        assert ("without its rule on abstract addresses" in r.stdout) != abstract, r.stdout
         assert Path("/etc/apparmor.d/ea-mail-mediator").read_text() == _sh(
-            LINUX_SH, f"mediator_apparmor_profile {shlex.quote(str(owner))} {abi}").stdout
+            LINUX_SH, f"mediator_apparmor_profile {shlex.quote(str(owner))} {abi} '' {'abstract' if abstract else ''}").stdout
         assert mediator_guard.profile_matches(owner) is True
+        print(f"the profile on this runner: its form for AppArmor {abi}, "
+              f"{'with' if abstract else 'WITHOUT'} the rule on abstract addresses")
         yield abi
     finally:
         _sh(LINUX_SH, 'apparmor_parser --remove "$MEDIATOR_AA_FILE"; rm -f "$MEDIATOR_AA_FILE"', sudo=True)
@@ -405,6 +418,9 @@ def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
     assert out["connect run-user"] in CLOSED and out["connect tmux"] in CLOSED, got
     assert out["connect input method"] in CLOSED, got
     assert out["connect agent"] == "ok" and out["connect coding agent"] == "ok", got
+    # A socket with an abstract address has no path for a mount to hide:
+    # it answers. (The control for the profile's rule on those.)
+    assert out["connect display (abstract)"] == "ok", got
     # A daemon that acts as root for whoever connects: hidden with its folder.
     for way in DAEMONS:
         assert out.get(way, "EACCES") in CLOSED, (way, got)
@@ -422,6 +438,7 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     work still runs."""
     owner = homes["owner"]
     with _profile(owner):
+        abstract = mediator_guard.profile_abstract()
         got = _run_probe(homes, apparmor=True)
     assert got["went"], got
     # The profile alone or stacked on unconfined, as systemd on a hosted
@@ -449,8 +466,15 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
         assert out[way] in CLOSED, (way, got)
     for way in DAEMONS:
         assert out.get(way, "EACCES") in CLOSED, (way, got)
-    # A socket with an abstract address is recorded, not judged: the
-    # profile has no rule on those (deploy/mediator-sandbox.sh says why).
+    # A socket with an abstract address (the display's): refused where the
+    # root step found this kernel to hold the profile's rule on those and
+    # wrote it. Where it did not, the socket answers, and the step, the
+    # profile on disk and the audit's verdict all say so.
+    if abstract:
+        assert out["connect display (abstract)"] in REFUSED, got
+    else:
+        print(f"\nno rule on abstract addresses on this runner: the display's answered "
+              f"{out['connect display (abstract)']}")
     step, _, code = out["bind mount in a namespace of its own"].partition(" ")
     assert step in ("unshare", "mount") and code in REFUSED, got
     _work_runs(homes, got)
@@ -592,7 +616,9 @@ def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, app
                 _a_process_left_behind_is_cleared(pid, queue, unit)
             read_only = next(ln for ln in lines if ln.startswith("ReadOnlyPaths=")).partition("=")[2]
             reading = mediator_guard.inspect(owner, pid, read_only=read_only)
-            verdict = mediator_guard.verdict(reading, mediator_guard.profile_matches(owner) if apparmor else None, abi)
+            abstract = mediator_guard.profile_abstract() if apparmor else False
+            verdict = mediator_guard.verdict(reading, mediator_guard.profile_matches(owner) if apparmor else None, abi,
+                                             abstract)
             print(f"\nthe audit's reading ({'apparmor ' + abi if apparmor else 'mounts alone'}): "
                   f"{json.dumps(reading, sort_keys=True)}\n{verdict}")
             assert reading["seen"] and reading["sandboxed"] and not reading["session_open"], reading
@@ -606,9 +632,14 @@ def test_the_mediator_itself_answers_and_stops_at_once_in_its_sandbox(homes, app
             assert "webchat-serve.sock" in remade["writable"] and not remade["unlisted"], remade
             assert mediator_guard.enforced(reading["label"]) == apparmor, reading
             assert mediator_guard.level(reading) == ("path" if apparmor else "mounts")
+            # What the level leaves open is in the verdict, as this runner has it.
+            assert "/tmp is shared with the assistant's account" in verdict[1], verdict
             if apparmor:
                 assert verdict[0] == "PASS" and verdict[2] == "", verdict
+                assert ("and to every socket with an abstract address" in verdict[1]) == abstract, verdict
+                assert ("Not closed at this level: a socket with an abstract address" in verdict[1]) != abstract, verdict
             else:
+                assert "Not closed at this level: every socket with an abstract address" in verdict[1], verdict
                 assert verdict[0] == "WARN" and "by mount alone" in verdict[1], verdict
                 assert ("a process list of its own" in verdict[1]) == _own_pids(lines), verdict
                 assert ("has no PrivatePIDs=" in verdict[1]) != _own_pids(lines), verdict
