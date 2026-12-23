@@ -239,7 +239,7 @@ def test_a_watched_signal_that_earns_quiet_is_told_in_the_ea_channel(ea, monkeyp
     assert out["told"] == 1
     (key, text, kw), = posts
     assert key == "ea-assistant" and not kw.get("diagnostic")
-    assert text.startswith(cp.WATCHED[SIG]) and "Not done" in text
+    assert text.startswith(cp.name(SIG)) and "Not done" in text
     assert "—" not in text
     cp.update(now=T0 + timedelta(days=5))
     assert len(posts) == 1                                       # told once
@@ -290,3 +290,15 @@ def test_the_ledger_verb_lists_them_with_the_undo(ea, capsys):
     assert (out["count"], out["standing"], out["undone"]) == (1, 1, 0)
     assert out["entries"][0]["id"] == "response-a" and out["entries"][0]["kind"] == SIG
     assert "--status open" in out["undo"]
+
+
+def test_the_owners_notice_of_a_watched_signal_uses_plain_words():
+    from plain_words import JARGON
+    assert cp.WATCHED
+    for sig in cp.WATCHED:
+        for c in ({"signal": sig, "from": "", "to": cp.QUIET, "why": "nine of ten were confirmed"},
+                  {"signal": sig, "from": cp.QUIET, "to": "", "why": ""}):
+            line = cp._tell_line(c)
+            assert line.startswith(cp.name(sig))
+            assert not JARGON.search(line), line
+            assert "llm:" not in line and "_" not in line, line

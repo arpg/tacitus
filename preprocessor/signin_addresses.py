@@ -30,6 +30,13 @@ chat), the bot also replaces it with the redacted text once it answered;
 Slack lets a bot change only its own posts, so there the readers above
 are the whole rule.
 
+A pairing link of the web chat (`<chat address>/#tp=<code>`,
+docs/webchat.md, Pairing) is left out in the same places: its code signs a
+browser in as the owner, once, for ten minutes. The web chat refuses the
+owner's words that hold one before it stores them or hands them on, and
+ends the code (web_frontend.PAIR_LINK_RE); `redact` is the second lock,
+for every other front end and every reader above.
+
 An address is found with or without its scheme (a copy from a phone's
 address bar may drop it), on either loopback name and any port, and is a
 sign-in address when its query names a `code` or a `state`.
@@ -52,6 +59,16 @@ ADDRESS_RE = re.compile(
     r"(?:https?://|(?<![\w./@-]))(?:localhost|127\.0\.0\.1)(?::\d{1,5})?"
     r"(?:/[^\s?<>|\"']*)?\?[^\s<>|\"']+", re.I)
 LEFT_OUT = "[a sign-in address, its code left out]"
+# A pairing link of the web chat: the address up to the fragment, then the
+# fragment `#tp=<code>` (the `#` may arrive percent-encoded). The fragment's
+# name is web_frontend.PAIR_CODE_FRAGMENT.
+# PAIR_LINK_RE finds the fragment alone; the address before it is the run
+# back to the nearest space, quote or bracket (_pair_links), found in one
+# pass, so a long run of text costs time in proportion to its length.
+PAIR_LINK_RE = re.compile(r"(?:#|%23)tp=[A-Za-z0-9_-]{16,}", re.I)
+_PAIR_MARKS = ("#tp=", "%23tp=")
+_RUN_END_RE = re.compile(r"[\s<>|\"']")
+PAIR_LEFT_OUT = "[a pairing link, its code left out]"
 _SCHEME_RE = re.compile(r"^https?://", re.I)
 
 
@@ -92,19 +109,51 @@ def has_address(text: str) -> bool:
     return bool(queries(text))
 
 
+def _has_pair_mark(low: str) -> bool:
+    return any(mark in low for mark in _PAIR_MARKS)
+
+
+def has_pair_link(text: str) -> bool:
+    """Whether `text` holds a pairing link of the web chat."""
+    if not text:
+        return False
+    plain = _normal(text)
+    return _has_pair_mark(plain.lower()) and PAIR_LINK_RE.search(plain) is not None
+
+
+def _pair_links(plain: str) -> str:
+    """`plain` with each pairing link in place of PAIR_LEFT_OUT: the
+    fragment and the address before it, back to the nearest space, quote or
+    bracket. Each character is read a fixed number of times."""
+    out, done = [], 0
+    for m in PAIR_LINK_RE.finditer(plain):
+        start = done
+        for sep in _RUN_END_RE.finditer(plain, done, m.start()):
+            start = sep.end()
+        out.append(plain[done:start])
+        if start > done or not done:
+            out.append(PAIR_LEFT_OUT)
+        # else: a second fragment in the run a placeholder already stands for
+        done = m.end()
+    out.append(plain[done:])
+    return "".join(out)
+
+
 def redact(text: str) -> str:
-    """`text` with each sign-in address in place of LEFT_OUT, read as
-    queries() reads it (_normal): an address written with HTML entities is
-    left out too. Text with no sign-in address comes back as it was; text
-    with one comes back with its entities decoded and LEFT_OUT in each
-    address's place."""
+    """`text` with each sign-in address in place of LEFT_OUT and each
+    pairing link in place of PAIR_LEFT_OUT, read as queries() reads it
+    (_normal): one written with HTML entities is left out too. Text with
+    neither comes back as it was; text with one comes back with its
+    entities decoded and the placeholder in its place."""
     if not text:
         return text
     plain = _normal(text)
     low = plain.lower()
-    if "localhost" not in low and "127.0.0.1" not in low:
-        return text
-    out = ADDRESS_RE.sub(lambda m: LEFT_OUT if _is_signin(_query(m.group(0))) else m.group(0), plain)
+    out = plain
+    if _has_pair_mark(low):
+        out = _pair_links(out)
+    if "localhost" in low or "127.0.0.1" in low:
+        out = ADDRESS_RE.sub(lambda m: LEFT_OUT if _is_signin(_query(m.group(0))) else m.group(0), out)
     return text if out == plain else out
 
 

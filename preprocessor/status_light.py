@@ -565,6 +565,15 @@ NOTICE_WORDS = {
                      f"Someone at {_brand.product()}'s computer needs to do one of two short steps before "
                      f"the day this names. If someone set {_brand.product()} up for you, show them this. "
                      "Tap Got it once you have.", True),
+    "browser-paired": ("warn", "A browser was paired",
+                       f"A browser was signed in to {_brand.product()} with a one-time code.",
+                       "If that was you, tap Got it. If not, open Settings, then Paired browsers, "
+                       "and tap Remove beside it.", True),
+    "pairing-attempts": ("warn", "Wrong pairing codes",
+                         f"Someone tried several times to sign a browser in to {_brand.product()} with "
+                         "a code that does not work. No browser was signed in.",
+                         f"Nothing to do if that was you. If not, and someone set {_brand.product()} up "
+                         "for you, show them this. Tap Got it once you have.", True),
     "preferences": ("warn", "Your rules changed",
                     f"A standing rule or a setting that guides {_brand.product()} changed since yesterday.",
                     f"Read the list. If you did not ask for a change, tell {_brand.product()} to undo it. "
