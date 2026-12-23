@@ -5,7 +5,9 @@ Some facts decide a security question: which addresses are the owner's,
 which mail domains are internal, whether the assistant is paused, which
 gates are open, a task's autonomy tier, which evidence closes an item at
 once, which model reads mail, whose chat actions count as the owner's,
-which plugins the owner installed. Each has an owner-private source
+which plugins the owner installed and from which sources, which calendar
+the assistant writes with no button, which mail stays on the owner's
+machine, which standing rules are the owner's own. Each has an owner-private source
 (a file in the owner-private directory) and a copy in the assistant's
 tree, which the assistant account can write. An owner process must take
 the fact from the owner's source. So each fact has ONE reader: the
@@ -14,10 +16,20 @@ read of the assistant-writable copy, from code that can run in an owner
 process, is a second answer to the same question, and this check reports
 it.
 
-Not in the table: the install mode, the calendars the assistant may read,
-the privacy rules, the owner's rules that close rows, the remote model's
-settings and the plugin policy. A second reader of one of those is not
-reported (issue #1008).
+Not in the table, each for its reason:
+
+  * the install mode (`profile` in ea-config.json) has no owner-private
+    source. That file is the one place the mode is written, so there is
+    no owner's answer a second reader could differ from. What a mode
+    turns on that an owner process guards has a fact of its own
+    (switch.gates, chat.owner, plugins.lock). The owner-private
+    profile.json is another thing: the one name the assistant may put on
+    an outside poll (owner_trust.owner_profile_name);
+  * the remote model's settings (remote-llm.json) have no copy in the
+    assistant's tree: remote_llm.config reads the owner-private file in
+    an owner process and answers "every switch off" in any other. The
+    one value of it that the assistant's tree also holds, which model
+    reads which mail, is the fact `routing`.
 
 FACTS is the table: the fact, the assistant-writable copy (file and, when
 the file holds other values too, the keys), the owner-private source, and
@@ -35,7 +47,10 @@ it, or the handle `with open(...) as f` binds), unless the call only builds
 a path or reads text (_PATH_ONLY), of a function in the same module that
 returns such a value, or when it is a name the fact lists as a hint
 (`profile`, `prof`). A value is followed through a plain, a tuple and a
-walrus assignment. For a whole-file fact (the file holds nothing else): any
+walrus assignment, and into the items of a list or the values of a dict:
+a subscript whose key is no constant, `.values()`, `.items()`, and the
+name a `for` or a comprehension binds stand for any one of them (ANY in
+a key path). For a whole-file fact (the file holds nothing else): any
 expression that builds the copy's path, which is the file's name not joined
 to the owner-private directory in that same path expression.
 
@@ -67,6 +82,11 @@ REPO = bl.REPO
 
 _PROFILE_ADDRESS_KEYS = ("email", "secondary_email", "work_email", "personal_email", "gmail",
                          "alt_emails", "aliases", "gmail_accounts")
+
+
+# In a key path: any one key or any one item of a list (`rules[i]`, the
+# name a `for` binds, `settings[key]`).
+ANY = "*"
 
 
 @dataclass(frozen=True)
@@ -167,6 +187,35 @@ FACTS = (
          owner_source="plugins.lock.json",
          reader="preprocessor/plugin_registry.py:read_lock",
          reader_files=("preprocessor/plugin_registry.py",)),
+    Fact(name="plugins.policy",
+         says="which plugin sources install without the owner's consent, and which never install",
+         copy="ea-config.json",
+         keys=(("plugins", "trusted_sources"), ("plugins", "blocked_sources")),
+         owner_source="plugins-policy.json",
+         reader="preprocessor/plugin_registry.py:install_policy",
+         reader_files=("preprocessor/plugin_registry.py",),
+         loaders=(("ea_config", "load", ()), ("ea_config", "stored_config", ()))),
+    Fact(name="calendar.ea_managed",
+         says="which calendar, in which Google account, the assistant may write with no button",
+         copy="scheduling-preferences.json",
+         keys=(("ea_managed_calendar", "calendar_id"), ("ea_managed_calendar", "email")),
+         owner_source="calendars.json",
+         reader="preprocessor/mail_mediation.py:ea_managed_calendar_id",
+         reader_files=("preprocessor/mail_mediation.py", "preprocessor/google_calendar_client.py")),
+    Fact(name="privacy.rules",
+         says="which mail stays on the owner's machine",
+         copy="privacy-rules-view.json",
+         owner_source="privacy-rules.json",
+         reader="preprocessor/privacy_rules.py:rules_data",
+         reader_files=("preprocessor/privacy_rules.py",)),
+    Fact(name="owner.rules",
+         says="which standing rules and settings are the owner's own, so a close may cite them",
+         copy="preferences.json",
+         keys=(("rules", ANY, "provenance"), ("settings", ANY, "provenance")),
+         owner_source="owner-rules.json",
+         reader="preprocessor/preferences.py:rule_provenance",
+         reader_files=("preprocessor/preferences.py", "preprocessor/owner_rules.py"),
+         loaders=(("preferences", "load", ()),)),
 )
 
 BY_NAME = {f.name: f for f in FACTS}
@@ -224,6 +273,12 @@ EXCEPTIONS: tuple = (
      "lines": None},
     {"file": "scripts/build_closure_corpus.py", "fact": "institution.domains", "reason": _CORPUS,
      "lines": None},
+    {"file": "preprocessor/sched_agent.py", "fact": "calendar.ea_managed",
+     "reason": "the account goes on a create request for the EA-Managed calendar; the mediator checks "
+               "the calendar id against the owner's file, and the account only picks which of the "
+               "owner's sign-ins makes the write",
+     "lines": ['return str((cfg.get("ea_managed_calendar") or {}).get("email") or "")']},
+    {"file": "scripts/ea-doctor.py", "fact": "calendar.ea_managed", "reason": _DOCTOR, "lines": None},
     {"file": "scripts/ea-doctor.py", "fact": "autonomy.tiers", "reason": _DOCTOR, "lines": None},
     {"file": "scripts/ea-doctor.py", "fact": "chat.owner", "reason": _DOCTOR, "lines": None},
     {"file": "scripts/install/install_plan.py", "fact": "chat.owner",
@@ -362,6 +417,9 @@ class _Scan:
         self.reads: list[Read] = []
         self._seen: set = set()
         self.leaves = {k[-1] for k in fact.keys}
+        # Only a fact whose keys sit in list items or under any key has its
+        # values followed into loops and subscripts with no constant key.
+        self.deep = any(ANY in k for k in fact.keys)
         self._file_nodes: dict[int, tuple] = {}
         # What this module's own calls hand to its functions: {(function,
         # parameter): key path}, filled as the calls are seen.
@@ -400,6 +458,8 @@ class _Scan:
             key = bl._const_str(node.slice)
             if base is not None and key is not None:
                 return base + (key,)
+            if base is not None and self.deep and not isinstance(node.slice, ast.Slice):
+                return base + (ANY,)
             return None
         if isinstance(node, ast.Call):
             callee = bl._callee(node.func)
@@ -409,6 +469,12 @@ class _Scan:
                     key = bl._const_str(node.args[0])
                     if base is not None and key is not None:
                         return base + (key,)
+                    if base is not None and self.deep:
+                        return base + (ANY,)
+                if callee == "values" and self.deep and not node.args:
+                    base = self.path(node.func.value, env)
+                    if base is not None:
+                        return base + (ANY,)
                 mod = _module_of(node.func.value, self.m.aliases)
                 for lmod, lfn, start in f.loaders:
                     if callee == lfn and mod == lmod:
@@ -468,6 +534,37 @@ class _Scan:
             return True
         return bool(env) and any(env.get(n) == _FILE for n in names)
 
+    def _bind_each(self, target, iterable, env: dict) -> None:
+        """`for target in iterable`: the target is any one item of a value
+        from the copy; `for k, v in x.items()` gives v."""
+        if not self.deep:
+            return
+        if (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Attribute)
+                and iterable.func.attr == "items" and not iterable.args):
+            base = self.path(iterable.func.value, env)
+            if base is not None and isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 2:
+                self._set(target.elts[1], base + (ANY,), env)
+            return
+        if (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Attribute)
+                and iterable.func.attr == "values" and not iterable.args):
+            each = self.path(iterable, env)      # path() gives `.values()` its ANY
+            if each is not None and isinstance(target, ast.Name):
+                self._set(target, each, env)
+            return
+        if (isinstance(iterable, ast.Call) and bl._callee(iterable.func) in ("enumerate", "sorted", "reversed", "list")
+                and iterable.args):
+            inner = self.path(iterable.args[0], env)
+            if inner is not None:
+                if bl._callee(iterable.func) == "enumerate":
+                    if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 2:
+                        self._set(target.elts[1], inner + (ANY,), env)
+                else:
+                    self._set(target, inner + (ANY,), env)
+            return
+        base = self.path(iterable, env)
+        if base is not None and isinstance(target, ast.Name):
+            self._set(target, base + (ANY,), env)
+
     def _report(self, node) -> None:
         line = getattr(node, "lineno", 0)
         code = bl._norm(self.lines[line - 1]) if 0 < line <= len(self.lines) else ""
@@ -505,6 +602,11 @@ class _Scan:
             for par in ast.walk(node):
                 for child in ast.iter_child_nodes(par):
                     parents[id(child)] = par
+        if self.deep:
+            # a comprehension binds its names before its element reads them
+            for n in ast.walk(node):
+                if isinstance(n, ast.comprehension):
+                    self._bind_each(n.target, n.iter, env)
         for n in ast.walk(node):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
                 continue
@@ -578,6 +680,8 @@ class _Scan:
                 for item in st.items:
                     if item.optional_vars is not None:
                         self._bind(item.optional_vars, item.context_expr, env)
+            elif isinstance(st, (ast.For, ast.AsyncFor)):
+                self._bind_each(st.target, st.iter, env)
             # a walrus anywhere in the statement binds before its uses
             for e in self._own_exprs(st):
                 for n in ast.walk(e):

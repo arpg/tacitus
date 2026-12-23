@@ -90,7 +90,99 @@ def test_the_table_is_well_formed():
 
 def test_the_table_names_the_facts_the_gates_rest_on():
     assert {"owner.addresses", "institution.domains", "switch.paused", "switch.gates", "routing",
-            "chat.owner", "autonomy.tiers", "closure.policy", "plugins.lock"} <= set(ofl.BY_NAME)
+            "chat.owner", "autonomy.tiers", "closure.policy", "plugins.lock", "plugins.policy",
+            "calendar.ea_managed", "privacy.rules", "owner.rules"} <= set(ofl.BY_NAME)
+    # the two with no copy in the assistant's tree, or no owner's source, are named with the reason
+    scope = ofl.__doc__[ofl.__doc__.index("Not in the table"):ofl.__doc__.index("FACTS is the table")]
+    assert "the install mode" in scope and "has no owner-private" in scope
+    assert "remote-llm.json" in scope and "no copy in the" in scope
+    assert "#1008" not in ofl.__doc__
+
+
+def test_a_second_read_of_the_plugin_policy_is_a_hit():
+    """An old ea-config.json can still hold `plugins.trusted_sources`; the
+    owner's plugins-policy.json is the one source."""
+    src = ("import ea_config\n"
+           "def trusted(url):\n"
+           "    pol = ea_config.load().get('plugins') or {}\n"
+           "    return url in (pol.get('trusted_sources') or [])\n")
+    assert _facts(src) == ["plugins.policy"]
+    assert _facts(src.replace("trusted_sources", "enabled")) == []
+    assert _facts(src, "preprocessor/plugin_registry.py") == []
+
+
+def test_a_second_read_of_the_ea_managed_calendar_is_a_hit():
+    src = ("def target():\n"
+           "    cfg = json.loads((EA_DIR / 'config' / 'scheduling-preferences.json').read_text())\n"
+           "    ea = cfg.get('ea_managed_calendar') or {}\n"
+           "    return ea.get('calendar_id'), ea['email']\n")
+    assert _facts(src) == ["calendar.ea_managed"]
+    assert len(_reads(src)) == 1                     # one line, reported once
+    assert _facts(src.replace("ea_managed_calendar", "working_hours")) == []
+    assert _facts(src, "preprocessor/mail_mediation.py") == []
+
+
+def test_a_second_read_of_the_privacy_rules_view_is_a_hit():
+    """The view in the assistant's tree is for display; the rules in force
+    are the owner-private file's."""
+    src = ("def kept():\n"
+           "    return json.loads((EA_DIR / 'state' / 'privacy-rules-view.json').read_text())\n")
+    assert _facts(src) == ["privacy.rules"]
+    private = ("import owner_trust\n"
+               "def kept():\n"
+               "    return json.loads((owner_trust.private_dir() / 'privacy-rules.json').read_text())\n")
+    assert _facts(private) == []
+    assert _facts(src, "preprocessor/privacy_rules.py") == []
+
+
+def test_a_second_read_of_the_owner_stamp_is_a_hit_in_a_loop_and_under_any_key():
+    """The stamp sits on each rule of a list and on each setting under its
+    key, so the value is followed into a loop, a comprehension, `.values()`,
+    `.items()` and a subscript whose key is no constant."""
+    loop = ("import preferences\n"
+            "def owners():\n"
+            "    out = []\n"
+            "    for rule in preferences.load()['rules']:\n"
+            "        if rule.get('provenance') == 'owner':\n"
+            "            out.append(rule['id'])\n"
+            "    return out\n")
+    assert _reads(loop) == [("owner.rules", "if rule.get('provenance') == 'owner':")]
+    comp = ("import preferences\n"
+            "def owners():\n"
+            "    data = preferences.load()\n"
+            "    return [r['id'] for r in data.get('rules') or [] if r['provenance'] == 'owner']\n")
+    assert _facts(comp) == ["owner.rules"]
+    keyed = ("import preferences\n"
+             "def who(key):\n"
+             "    return preferences.load()['settings'][key].get('provenance')\n")
+    assert _facts(keyed) == ["owner.rules"]
+    values = ("import preferences\n"
+              "def any_owner():\n"
+              "    s = preferences.load().get('settings') or {}\n"
+              "    a = any(rec['provenance'] == 'owner' for rec in s.values())\n"
+              "    b = [k for k, rec in s.items() if rec.get('provenance') == 'owner']\n"
+              "    c = [r for i, r in enumerate(preferences.load()['rules']) if r.get('provenance')]\n"
+              "    return a, b, c\n")
+    assert len(_reads(values)) == 3
+    by_path = ("def owners():\n"
+               "    data = json.loads((EA_DIR / 'config' / 'preferences.json').read_text())\n"
+               "    return [r for r in data['rules'] if r.get('provenance') == 'owner']\n")
+    assert _facts(by_path) == ["owner.rules"]
+    # another key of a rule, the stamp of another record, and the readers themselves
+    assert _facts(loop.replace("'provenance'", "'kind'")) == []
+    other = ("def said(decisions):\n"
+             "    return [d for d in decisions if d.get('provenance') == 'owner']\n")
+    assert _facts(other) == []
+    assert _facts(loop, "preprocessor/owner_rules.py") == []
+
+
+def test_a_fact_with_plain_keys_is_not_followed_into_a_loop():
+    """Following into loops is for a fact whose keys sit in list items; the
+    other facts read as before."""
+    src = ("def addresses():\n"
+           "    docs = json.loads((EA_DIR / 'config' / 'user-profile.json').read_text())\n"
+           "    return [d.get('email') for d in docs.get('people') or []]\n")
+    assert _facts(src) == []
 
 
 # ── what the check sees ───────────────────────────────────────────────

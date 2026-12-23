@@ -2543,8 +2543,17 @@ owner's addresses and the institution's domains (`identity.json`,
 `institution.owner_addresses`, `own_address`, `own_draft_gmail`, `domains`), the pause and
 the gate switches (`policy.json`, `ea_config.is_ea_enabled`,
 `owner_allows`), the routing (`routing.json`), the chat owner
-(`chat.json`), the autonomy tiers, the closure policy and the plugin
-lock. Any other read of the copy from code that can run in an owner
+(`chat.json`), the autonomy tiers, the closure policy, the plugin
+lock, the plugin install policy (`plugins-policy.json`), the EA-Managed
+calendar and its account (`calendars.json`,
+`mail_mediation.ea_managed_calendar_id`), the privacy rules
+(`privacy-rules.json`; the copy is the view for display) and which
+standing rules are the owner's own (`owner-rules.json`,
+`preferences.rule_provenance`; the copy is the stamp on each rule and
+setting of `preferences.json`). Two facts are not in the table, and the
+script's first lines say why: the install mode has no owner-private
+source, and the remote model's settings have no copy in resident space.
+Any other read of the copy from code that can run in an owner
 process fails `tests/test_owner_facts_lint.py`. An accepted read is a
 line in `EXCEPTIONS` with its reason; a listed line that no longer
 matches fails too. To read one of these facts, call its reader; pass it
