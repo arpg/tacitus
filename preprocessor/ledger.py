@@ -6579,6 +6579,7 @@ def main():
     p_check.add_argument("--run", required=True, help="The run id of the turn or the scheduled run")
     p_check.add_argument("--said-file", required=True,
                          help='JSON {"said": ["<his message>", ...]}; - for stdin')
+    p_check.add_argument("--surface", help=SURFACE_HELP)
 
     p_hold = sub.add_parser("hold", help="The owner's Not done: still open, not now (owner processes)",
                             allow_abbrev=False)

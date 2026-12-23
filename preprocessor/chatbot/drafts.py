@@ -540,17 +540,22 @@ _LEDGER_OPEN_STATUSES = ("open", "follow_up", "snoozed")
 
 def _close_ledger_row(channel: str, thread_ts: str, entry: dict, note: str,
                       *, skip_archive: bool, signal: str = "",
-                      sweep: bool = True, announced: list | None = None) -> None:
+                      sweep: bool = True, announced: list | None = None,
+                      surface: str = "") -> None:
     """Close one row on `signal` (closure.py) and announce it in the thread
     (do-and-tell, like every other ledger closure the bot performs).
     `sweep` False closes the row alone, not the detector rows of its
     thread. With `announced`, the row's description is appended there for
-    the caller's one status line instead of a post of its own."""
+    the caller's one status line instead of a post of its own. `surface`
+    is where the owner pressed the button that closes it (a card), for the
+    row's history; none for a close no press made."""
     import subprocess as sp
     cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "ledger.py"), "close",
            "--id", entry["id"], "--note", note]
     if signal:
         cmd += ["--signal", signal]
+    if surface:
+        cmd += ["--surface", surface]
     if skip_archive:
         cmd.append("--skip-archive")
     if not sweep:
@@ -694,7 +699,7 @@ def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
         return {}
     said = _owner_words(channel, thread_ts)
     r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "ledger.py"), "check-claims",
-                "--run", run_id, "--said-file", "-"],
+                "--run", run_id, "--said-file", "-", "--surface", "chat"],
                input=json.dumps({"said": said}), capture_output=True, text=True,
                timeout=180, cwd=str(SCRIPT_DIR))
     text = r.stdout or ""
@@ -740,9 +745,11 @@ def _close_ledger_for_conversation(channel: str, thread_ts: str,
                                    *, skip_archive: bool,
                                    skip_ids: tuple = (), signal: str = "send_reply_row",
                                    left_out: list | None = None,
-                                   announced: list | None = None) -> bool:
+                                   announced: list | None = None,
+                                   surface: str = "") -> bool:
     """Close the reply row for a conversation. True if one closed. The
-    open rows it leaves on the thread go to `left_out`.
+    open rows it leaves on the thread go to `left_out`. `surface` goes to
+    the row's history (_close_ledger_row).
 
     Looks the row up by the conversation_id COLUMN. `ledger.py search
     --query` matches only description/notes/from_name/from_email/last_action,
@@ -788,7 +795,7 @@ def _close_ledger_for_conversation(channel: str, thread_ts: str,
         signal = _new_ask_reply_signal(reply["id"]) or signal
     _close_ledger_row(channel, thread_ts, reply, note, skip_archive=skip_archive,
                       announced=announced,
-                      signal=signal)
+                      signal=signal, surface=surface)
     return True
 
 
@@ -924,6 +931,11 @@ _DRAFT_OUTCOMES = {
 }
 
 
+# The outcomes the owner's press on a card makes (Send, "Done: I sent it",
+# "Done: handled"): their closes say so in the row's history. A send the
+# bot finds in the mail program is no press.
+_CARD_OUTCOMES = ("send", "sent_myself", "handled")
+
 # The proposal line for a row a send leaves open on its thread.
 _LEFT_OPEN_WHY = {
     "send": "you sent a reply in its thread",
@@ -968,6 +980,7 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
     """
     from preprocessor.ledger import is_waiting, send_finishes
     note, skip_archive, named_sig, reply_sig, left_sig = _DRAFT_OUTCOMES[how]
+    where = "card" if how in _CARD_OUTCOMES else ""
     sent_at = sent_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         closed: list[str] = []
@@ -988,13 +1001,14 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
                 continue
             same_thread = bool(conversation_id) and entry.get("conversation_id") == conversation_id
             _close_ledger_row(channel, thread_ts, entry, note, skip_archive=skip_archive,
-                              signal=named_sig, sweep=same_thread, announced=announced)
+                              signal=named_sig, sweep=same_thread, announced=announced,
+                              surface=where)
             closed.append(entry["id"])
         left: list[dict] = []
         if _close_ledger_for_conversation(channel, thread_ts, conversation_id, note,
                                           skip_archive=skip_archive,
                                           skip_ids=tuple(closed + moved), signal=reply_sig,
-                                          left_out=left, announced=announced):
+                                          left_out=left, announced=announced, surface=where):
             closed.append(conversation_id)
         for entry in left:
             if not is_waiting(entry):
