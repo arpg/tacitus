@@ -4499,7 +4499,7 @@ function relayTransport(rec) {
 // order: no pairing, the API; the API answers GET /me with 200, the API; anything else, the relay. PATH.status keeps what
 // the API said (0: no answer), so a 401 (the bot is there, and this browser is not signed in to it) is told apart from a
 // bot out of reach. On the bot's own origin the relay is never the last word: tryDirect asks the API again and moves back.
-const PATH = { status: 0, ui: null, tries: 0, timer: null, trying: null, asked: false, told: false };
+const PATH = { status: 0, ui: null, tries: 0, timer: null, trying: null, moving: null, asked: false, told: false };
 // The bot's own copy of the app on the relay: the one place with a way back. A pairing with no address has none.
 const awayHere = () => { try { return Boolean(T.relay && !relayCopy()); } catch { return false; } };
 async function pickTransport() {
@@ -4509,7 +4509,7 @@ async function pickTransport() {
   PATH.status = res ? res.status : 0;
   if (PATH.status === 200) { T = DIRECT; watchDirect(); return; }
   if (!RELAY || b64e(RELAY.rec.pub) !== b64e(rec.pub)) RELAY = relayTransport(rec);
-  if (T !== RELAY) PATH.tries = 0;
+  if (T !== RELAY) PATH.tries = 1; // a call just failed there: the next try waits a moment (boot asks at once)
   T = RELAY;
   watchDirect();
 }
@@ -4530,20 +4530,21 @@ async function directGet(path, ms = 4000) {
 
 // The bot's own copy of the app on the relay (the phone was away, its VPN was still waking, or one answer was slow) asks
 // the bot's own API again: at once and a few times in the first seconds (tryDirect.steps), then on a slow timer, and
-// whenever the page comes back to the screen or the network changes. A hidden page asks nothing. The first 200 moves the
+// whenever the page comes back to the screen or the network changes. A hidden page asks nothing, and keeps looking
+// whether it is shown again (tryDirect.idle), since not every browser says so with an event. The first 200 moves the
 // app back, the event stream with it: the new stream opens from the last event seen (S.lastSeq), and onEvent drops an
 // event it has seen, so none is lost and none comes twice. The move changes only which way this browser asks: the API
 // signs each direct call in as it always does, and what the bot allows a relayed call stays as it is.
-function watchDirect() {
+function watchDirect(ms) {
   clearTimeout(PATH.timer);
   PATH.timer = null;
   if (!awayHere() || S.halted) return;
   const steps = tryDirect.steps;
   PATH.timer = setTimeout(() => {
     PATH.timer = null;
-    if (document.hidden) return; // back on the screen asks again (pathEvents)
+    if (document.hidden) return watchDirect(tryDirect.idle);
     tryDirect().finally(() => { if (!PATH.timer) watchDirect(); });
-  }, steps[Math.min(PATH.tries++, steps.length - 1)]);
+  }, ms ?? steps[Math.min(PATH.tries++, steps.length - 1)]);
 }
 
 // One try of the bot's own API from the relay; `asked`: the owner tapped for it, so the answer is said either way.
@@ -4569,6 +4570,7 @@ function tryDirect(asked = false) {
 }
 tryDirect.steps = [0, 2000, 5000, 15000, 60000]; // ms before each try; the last one repeats
 tryDirect.ms = 10000; // how long one try waits for the answer
+tryDirect.idle = 5000; // how often a hidden page looks whether it is shown again
 
 // The page is back on the screen, or the network changed: ask at once, and start the quick tries again. A stream that
 // slept while the page was hidden opens through reconnect, which picks the transport itself.
@@ -4585,27 +4587,34 @@ function pathEvents() {
 
 // The app runs on another path than the one its screen was set up for (PATH.ui): what the bot says of this path (`me`:
 // the owner routes, the card buttons) takes the place of what it said of the other, and the rows and the note follow.
-// True when it changed something.
-async function followPath(me) {
-  const relay = Boolean(T.relay);
-  if (!S.ready || S.halted || PATH.ui === relay) return false;
-  PATH.ui = relay;
-  try {
-    const now = me || await call('GET', '/me');
-    if (awayHere()) await lookAgain(now).catch(() => {}); // a release signed meanwhile comes through the relay
-    S.me = now;
-  } catch (e) { PATH.ui = null; throw e; }
-  if (Boolean(T.relay) !== relay) return followPath(); // moved again meanwhile
-  if (S.light) S.light = { ...S.light, details: !relay }; // as the bot answers /status on each path
-  ownerRows();
-  pathNote();
-  drawLight();
-  if ($('settings').open) connLine();
-  if (!relay) {
-    toast('Back on your own network.');
-    checkBundle().then((v) => v && homeScreenLink(true)).catch(() => {}); // as at a start on this path
-  }
-  return true;
+// One move runs at a time, and a second caller waits for it. The release this page checked (S.me.bundle) stays the one
+// named until the look at the new one ends well; that look runs beside the stream, never before it. True when it
+// changed something.
+function followPath(me) {
+  PATH.moving ||= (async () => {
+    let changed = false;
+    for (; S.ready && !S.halted && PATH.ui !== Boolean(T.relay); me = null) {
+      const relay = Boolean(T.relay);
+      const now = me || await call('GET', '/me');
+      if (Boolean(T.relay) !== relay) continue; // moved again meanwhile
+      S.me = { ...now, bundle: S.me.bundle };
+      PATH.ui = relay;
+      changed = true;
+      if (S.light) S.light = { ...S.light, details: !relay }; // as the bot answers /status on each path
+      ownerRows();
+      pathNote();
+      drawLight();
+      if ($('settings').open) connLine();
+      if (!relay) toast('Back on your own network.');
+      // A release signed meanwhile: through the relay, or checked as at a start on the bot's own address.
+      (relay ? lookAgain(now) : checkBundle().then((v) => {
+        S.me = { ...S.me, bundle: now.bundle };
+        if (v) homeScreenLink(true);
+      })).catch(() => {});
+    }
+    return changed;
+  })().finally(() => { PATH.moving = null; });
+  return PATH.moving;
 }
 
 // The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
@@ -4617,7 +4626,8 @@ function pathNote(failed = false) {
     return holdNote(`Your own network answers, but this ${phoneHere() ? 'phone' : 'browser'} is not signed in there, so it uses `
       + 'the away-from-home connection. Some buttons need your own network.', 'Sign in', signInDirect);
   }
-  return holdNote(failed ? 'Your own network does not answer from here. Still on the away-from-home connection.'
+  const why = PATH.status ? `Your own network answered with an error (${PATH.status}).` : 'Your own network does not answer from here.';
+  return holdNote(failed ? `${why} Still on the away-from-home connection.`
     : 'On the away-from-home connection. Some buttons need your own network.', 'Try my own network', () => tryDirect(true), pathNote.ms);
 }
 pathNote.ms = 8000;

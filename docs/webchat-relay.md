@@ -1033,7 +1033,10 @@ nothing.
 - On the bot's own origin the relay is never the last word. While the bot's own copy of the app
   runs on the relay, it asks `GET <base>/api/me` again (ten seconds at most): when the chat has
   started, after 2, 5 and 15 seconds, then every minute, and at once when the page comes back to
-  the screen or the network changes. A hidden page asks nothing. The first 200 moves the app to
+  the screen or the network changes. A hidden page asks nothing; it looks every five seconds
+  whether it is shown again, so the tries go on in a browser that sends no event for that. A pick
+  that leaves the direct transport after a failed call waits two seconds before the first try.
+  The first 200 moves the app to
   the direct transport. The app takes that `/api/me` as what the bot allows now, shows the owner's
   rows again, and opens the event stream on the direct transport from the last event it saw. An
   event that arrives twice is dropped by its number, so the move loses none and repeats none. The
@@ -1048,6 +1051,11 @@ nothing.
 - A 401 from `GET <base>/api/me` means the bot is there and this browser is not signed in to it.
   The chat still runs on the relay. The note says so and offers "Sign in", and Settings offers
   "Sign in on my own network". The sign-in form then has "Not now", which returns to the chat.
+  Any other answer that is no 200 is said with its status: "Your own network answered with an
+  error (503)."
+- A move to either transport takes that transport's `/api/me` first and opens the event stream
+  next. The check for a new release runs beside the stream. Until that check ends well the app
+  names the release it checked before, so a check that fails runs again at the next look.
 - WebCrypto has every primitive the app needs: `deriveBits` with `X25519` and with `HKDF`, and
   `AES-GCM` with a 128-bit tag. The byte layouts above, and `relay_crypto.py`, are the reference.
   The app reproduces `tests/fixtures/relay_vectors.json` byte for byte in headless Chromium (and in

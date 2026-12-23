@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
@@ -39,7 +41,7 @@ PICKS = """async () => {
       let asked = 0;
       directGet = async () => { asked++; return status === null ? null : { status }; };
       await pickTransport();
-      out.push([kept, status, T.relay ? 'relay' : 'direct', asked, PATH.status]);
+      out.push([kept, status, T.relay ? 'relay' : 'direct', asked, PATH.status, PATH.tries]);
       T = DIRECT; // nothing of the app goes to the made-up relay
     }
   } finally {
@@ -66,6 +68,9 @@ def test_the_pick_takes_the_relay_only_with_a_pairing_and_no_200(app):
         [True, 200, "direct", 1], [True, None, "relay", 1], [True, 401, "relay", 1], [True, 503, "relay", 1],
         [True, 200, "direct", 1]]
     assert [g[4] for g in got[2:]] == [200, 0, 401, 503, 200]
+    # A pick that leaves the API after a failed call waits the second step before it asks again
+    # (tries 1); the start of the app is what asks at once.
+    assert [g[5] for g in got[3:6]] == [1, 1, 1]
     assert not errors, errors
 
 
@@ -145,14 +150,15 @@ def test_the_app_moves_back_to_its_own_network_with_the_event_stream(browser, re
             c.close()
 
 
-def test_one_slow_answer_at_start_does_not_keep_the_app_on_the_relay(browser, relay_bot):
+@pytest.mark.parametrize("workers", [False, True], ids=["no-worker", "worker"])
+def test_one_slow_answer_at_start_does_not_keep_the_app_on_the_relay(browser, relay_bot, workers):
     """The first answer of the bot's own API comes too late (a VPN still
     waking), so the app starts on the relay; the API answers the next try,
     and the app is back on the owner's network within seconds, by itself."""
     from playwright.sync_api import expect
     contexts = []
     try:
-        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts, workers)
         ctx = page.context
         ctx.unroute(API)
         slow = []
@@ -220,6 +226,129 @@ def test_a_failed_direct_sign_in_is_said_and_offers_the_sign_in(browser, relay_b
         expect(page.locator("#live.on")).to_be_attached(timeout=15000)
         expect(note).to_be_hidden()
         wait_for(lambda: page.evaluate("ownerRoutes()"), equals="all")
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
+
+
+# The screen follows a move with a made-up answer of the bot: `ok` says whether the check of the release ends well.
+FOLLOW = """async ([ok]) => {
+  const real = checkBundle, was = S.me.bundle, steps = tryDirect.steps;
+  tryDirect.steps = [3600000];
+  let done;
+  const checked = new Promise((r) => { done = r; });
+  checkBundle = async () => { try { if (!ok) throw new Error('made up'); return null; } finally { setTimeout(done); } };
+  try {
+    PATH.ui = true; // the screen was set up for the relay; the app is on the bot's own API
+    const moved = await followPath({ ...S.me, bundle: 'f'.repeat(64) });
+    await checked;
+    await new Promise((r) => { setTimeout(r, 50); });
+    return [moved, PATH.ui, S.me.bundle === was, S.me.bundle === 'f'.repeat(64)];
+  } finally {
+    checkBundle = real;
+    tryDirect.steps = steps;
+    S.me = { ...S.me, bundle: was };
+  }
+}"""
+
+SEEN = """() => {
+  const real = apply, was = S.lastSeq, got = [];
+  apply = (type, data, seq) => { got.push(seq); };
+  try {
+    S.lastSeq = 7;
+    for (const id of ['6', '7', '8', '8', '9']) onEvent('message', id, '{}');
+    return got;
+  } finally { apply = real; S.lastSeq = was; }
+}"""
+
+
+def test_a_move_keeps_the_release_it_checked_until_the_next_check_ends_well(app):
+    """The answer that comes with a move names another release. When the
+    check of that release fails, the page still names the release it
+    checked, so the next look tries again; when the check ends well, the
+    page names the new one. An event the page has seen is dropped."""
+    page, stub, errors = app(context={"service_workers": "block"})
+    page.wait_for_selector("html[data-placed]", state="attached")
+    wait_for(lambda: page.evaluate("S.ready") is True)
+    wait_for(lambda: page.evaluate(FOLLOW, [False]), equals=[True, False, True, False])
+    wait_for(lambda: page.evaluate(FOLLOW, [True]), equals=[True, False, False, True])
+    wait_for(lambda: page.evaluate(SEEN), equals=[8, 9])
+    assert not errors, errors
+
+
+def _direct_asks(asked):
+    return sum(1 for url in asked if ME.match(url))
+
+
+def test_a_hidden_page_asks_nothing_and_moves_back_when_shown_with_no_event(browser, relay_bot):
+    """A hidden page on the relay asks the bot's own API nothing. Shown
+    again with no event from the browser, it asks by itself and moves back."""
+    from playwright.sync_api import expect
+    contexts = []
+    try:
+        _tail, page, errors, asked = _pair_and_approve(browser, relay_bot, contexts)
+        ctx = page.context
+        page.evaluate("""() => { window.__hidden = true;
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hidden });
+            tryDirect.steps = [100]; tryDirect.idle = 100; PATH.tries = 0; watchDirect(); }""")
+        time.sleep(0.5)  # a try in flight when the page was hidden ends
+        before = _direct_asks(asked)
+        ctx.unroute(API)  # back on the owner's network, with the page still hidden
+        time.sleep(1.5)
+        assert _direct_asks(asked) == before, "a hidden page asked the bot's own API"
+        wait_for(lambda: page.evaluate("T.relay") is True)  # still on the relay
+        page.evaluate("window.__hidden = false")  # no visibilitychange
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        expect(page.locator("#toast")).to_contain_text("Back on your own network.")
+        expect(page.locator("#live.on")).to_be_attached(timeout=15000)
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
+
+
+def test_a_move_to_the_relay_takes_what_the_bot_allows_there_and_does_not_wait_for_a_release(browser, relay_bot):
+    """Back on the screen with the bot's own API in reach, the app moves
+    back. When the API goes out of reach again, the next call moves the app
+    to the relay: the owner's rows hide, the note says the path, and the
+    stream opens while the look for a release is still running. An answer of
+    the API that is an error is said as that."""
+    from playwright.sync_api import expect
+    contexts = []
+    try:
+        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+        ctx = page.context
+        page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+        ctx.unroute(API)
+        time.sleep(0.5)
+        wait_for(lambda: page.evaluate("T.relay") is True)  # still on the relay
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait_for(lambda: page.evaluate("[T.relay, ownerRoutes(), S.me.owner_routes]"), 15, equals=[False, "all", "all"])
+        expect(page.locator("#live.on")).to_be_attached(timeout=15000)
+        page.click("#open-settings")
+        expect(page.locator("#pair-once-open")).to_be_visible()
+        page.click("#settings-close")
+
+        page.evaluate("() => { window.__looks = 0; lookAgain = () => { window.__looks++; return new Promise(() => {}); }; }")
+        ctx.route(API, lambda route: route.abort())
+        wait_for(lambda: page.evaluate("() => call('GET', '/channels').then((rows) => rows.length)") >= 1)
+        wait_for(lambda: page.evaluate("[T.relay, ownerRoutes(), S.me.owner_routes, PATH.ui]"), 15,
+                 equals=[True, "handoff", "handoff", True])
+        wait_for(lambda: page.evaluate("__looks") >= 1)
+        expect(page.locator("#relay-note")).to_contain_text(AWAY)
+        expect(page.locator("#live.on")).to_be_attached(timeout=15000)
+        page.click("#open-settings")
+        expect(page.locator("#pair-once-open")).to_be_hidden()
+        expect(page.locator("#settings-direct")).to_have_text("Try my own network")
+        page.click("#settings-close")
+
+        page.evaluate("directGet = () => new Promise((r) => { setTimeout(() => r({ status: 503 }), 100); })")
+        page.evaluate("pathNote()")
+        page.locator("#relay-note button", has_text="Try my own network").click()
+        expect(page.locator("#relay-note")).to_contain_text(
+            "Your own network answered with an error (503). Still on the away-from-home connection.")
+        wait_for(lambda: page.evaluate("[T.relay, PATH.status]"), equals=[True, 503])
         assert not errors, errors
     finally:
         for c in contexts:
