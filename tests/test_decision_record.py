@@ -15,10 +15,10 @@ and the code that honours such a decision asks that record. Pinned here:
      credits nothing; it is no word of his on the thread); a refusal taken
      off the row still stands; a merge of a pair he kept apart is undone.
   3. Migration: what was closed or kept open before the record began reads
-     from the row as before, and the hill climb's credit from before it is
+     from the row, and the hill climb's credit from before it is
      capped at what stood then.
   4. Any process that is not the owner's writes nothing and reads the rows
-     alone, as before.
+     alone.
   5. The file: owner-only, appended, ids and signal names only.
 
 Made-up rows, a scratch ledger, a pinned clock.
@@ -449,7 +449,7 @@ def test_the_record_begins_by_itself_and_waits_out_its_first_hour(led, monkeypat
     began, decides = dr._parse(first["at"]), dr._parse(first["from"])
     assert decides - began == dr.GRACE
     assert stat.S_IMODE(led["record"].stat().st_mode) == 0o600
-    # a close inside that hour is read from the row, as before
+    # a close inside that hour is read from the row
     assert dr.close_stands("task-x", first["at"]) is None
 
 

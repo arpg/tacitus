@@ -47,7 +47,7 @@ the code that makes the change: the ledger's close door
 (ledger.write_close), closure.reject, closure.note_reopen and note_renew,
 same_matter.answer. A process that is not the owner's writes nothing and
 reads nothing: every question below answers None there, which means "the
-row decides, as before".
+row decides".
 
 What it decides, for an owner process, from `from` on:
 
