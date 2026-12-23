@@ -595,6 +595,42 @@ def test_a_pause_in_the_residents_file_still_pauses(tree, monkeypatch, capsys):
     assert "Paused in the assistant's copy" in capsys.readouterr().out
 
 
+def test_the_paused_line_in_chat_names_the_pause_that_holds(tree, monkeypatch):
+    """A message that arrives while the assistant is paused gets one line.
+    Under the owner's own pause it names his `resume` command and does not
+    tell him to edit ea-config.json, which resumes nothing there; under the
+    file's pause it names the setting, and `resume`, which lifts it too."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import bot_source
+    from plain_words import JARGON
+    bot_source.bind_private_state()
+    from preprocessor.chatbot import turn_gate
+    mine, files = turn_gate._paused_text(True), turn_gate._paused_text(False)
+    assert "paused by you" in mine and "`python3 preprocessor/policy_switches.py resume`" in mine
+    assert "ea-config.json" not in mine and "ea_enabled" not in mine
+    assert "`ea_enabled: false` in ea-config.json" in files and "Set `ea_enabled: true` to resume" in files
+    assert "`python3 preprocessor/policy_switches.py resume`" in files
+    # the command's path starts at the checkout, so each line names the folder to run it in
+    assert "resume` as yourself in Tacitus's folder" in mine and "resume` as yourself in Tacitus's folder." in files
+    for text in (mine, files):
+        assert text.startswith(":double_vertical_bar: ") and "Background maintenance continues." in text
+        assert not JARGON.search(text) and "\u2014" not in text
+    # the read that picks the line is the owner's pause, and one that fails picks the file's line
+    gate = (ROOT / "preprocessor" / "chatbot" / "turn_gate.py").read_text()
+    assert "text=_paused_text(_owner_paused())" in gate
+    from preprocessor import policy_switches as live
+    monkeypatch.setattr(live, "owner_paused", lambda: True)
+    assert turn_gate._owner_paused() is True
+    monkeypatch.setattr(live, "owner_paused", lambda: 1 / 0)
+    assert turn_gate._owner_paused() is False
+    # the command the line names is the one that lifts either pause
+    _config(tree, ea_enabled=False)
+    _as_owner(monkeypatch, ps)
+    assert ps.main(["pause"]) == 0 and ps.owner_paused()
+    assert ps.main(turn_gate.RESUME_COMMAND.split()[2:]) == 0
+    assert not ps.owner_paused() and ea_config.is_ea_enabled()
+
+
 def test_the_launchers_ask_for_the_owners_pause():
     """run-agent.sh and run-plugin.sh skip a run the owner paused."""
     for name in ("run-agent.sh", "run-plugin.sh"):

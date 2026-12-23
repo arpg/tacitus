@@ -886,6 +886,105 @@ def test_an_address_with_no_state_gets_the_warning_and_no_model(bot):
     assert "did not come from a link I sent" in bot["posts"][-1][2] and bot["reactions"][-1] == "x"
 
 
+# a pairing link of the web chat, pasted on another front end
+
+PAIR_CODE = "Mm" * 16     # made up
+PAIR_LINK = "https://host.example.test/chat/#tp=" + PAIR_CODE
+
+
+class _Reacts(_Front):
+    def __init__(self):
+        super().__init__()
+        self.reacts: list[tuple] = []
+
+    def react(self, channel, msg_id, name):
+        self.reacts.append((channel, msg_id, name))
+        return True
+
+
+@pytest.mark.parametrize("channel", ["C-room", "D-owner"])
+@pytest.mark.parametrize("shape", ["{link}", "pair with {link} please",
+                                   "host.example.test/chat/%23tp={code}"])
+def test_a_pasted_pairing_link_gets_the_warning_and_no_model(bot, channel, shape):
+    """In a room and in the DM, a message that holds a pairing link is the
+    bot's own to answer: the warning, an x, the message with its link left
+    out where the front end allows, and no model turn (the gate ends there)."""
+    from preprocessor import signin_addresses as A
+    ns, front = bot["ns"], _Reacts()
+    ns["FRONTEND"] = front
+    text = shape.format(link=PAIR_LINK, code=PAIR_CODE)
+    ns["_active_threads"].add("m1")
+    assert ns["_handle_pair_link"](channel, "t1", "m1", text) is True
+    [(ch, ts, said)] = front.posts
+    assert (ch, ts) == (channel, "t1") and said == A.pair_link_text(False)
+    assert "pairing link" in said and "Pair a browser" in said and "scripts/webchat-pair.py" in said
+    assert PAIR_CODE not in said and "tp=" not in said
+    assert front.reacts == [(channel, "m1", "x")] and "m1" not in ns["_active_threads"]
+    [(ref, shown)] = front.updates
+    assert (ref.channel, ref.id) == (channel, "m1") and PAIR_CODE not in shown and A.PAIR_LEFT_OUT in shown
+
+
+def test_a_message_with_no_pairing_link_is_unchanged(bot):
+    ns, front = bot["ns"], _Reacts()
+    ns["FRONTEND"] = front
+    for text in ("what is on my calendar?", "see https://host.example.test/chat/#/status", "tp=abc",
+                 "connect Outlook", ""):
+        assert ns["_handle_pair_link"]("C-main", "t1", "m1", text) is False, text
+    assert front.posts == [] and front.reacts == [] and front.updates == []
+
+
+def test_a_pasted_pairing_link_ends_its_code_where_the_bot_serves_the_web_chat(bot, tmp_path):
+    """Beside another front end (the web chat as its shadow) the bot holds
+    the web chat's store: the code in a pasted link no longer works."""
+    from chat.web_frontend import WebStore
+    from preprocessor import signin_addresses as A
+    store = WebStore(tmp_path / "web" / "webchat.sqlite")
+    try:
+        store.add_pair_code(PAIR_CODE, via="Settings")
+        front = _Reacts()
+        front.shadow = type("Web", (), {"store": store})()
+        bot["ns"]["FRONTEND"] = front
+        assert bot["ns"]["_handle_pair_link"]("C-main", "t1", "m1", f"here {PAIR_LINK}")
+        assert front.posts[-1][2] == A.pair_link_text(True) and "no longer works" in front.posts[-1][2]
+        assert store.spend_pair_code(PAIR_CODE) is None           # ended
+        # a link whose code is not the live one ends nothing
+        store.add_pair_code("Nn" * 16, via="Settings")
+        assert bot["ns"]["_handle_pair_link"]("C-main", "t1", "m2", f"again {PAIR_LINK}")
+        assert front.posts[-1][2] == A.pair_link_text(False)
+        assert store.spend_pair_code("Nn" * 16) is not None
+    finally:
+        store.close()
+
+
+def test_a_pairing_link_answer_that_fails_still_starts_no_model(bot):
+    class _Down(_Reacts):
+        def post(self, **kw):
+            raise RuntimeError("chat is down")
+    bot["ns"]["FRONTEND"] = _Down()
+    assert bot["ns"]["_handle_pair_link"]("C-main", "t1", "m1", PAIR_LINK) is True
+
+
+def test_the_gate_answers_a_pairing_link_before_anything_else_reads_it():
+    """The turn's gate asks for a pairing link first: before the message is
+    parked for a restart, before the bot's commands and before any model.
+    Room and DM messages that hold one keep their own text (no prefix)."""
+    gate = bot_source.block("def _turn_gate", "    _purge_stale_bodies()")
+    assert gate.index("_handle_pair_link(channel, thread_ts, msg_ts, user_msg)") < gate.index("if draining:")
+    bot_source.bind_private_state()
+    from preprocessor.chatbot import room_scope
+    assert room_scope._is_bot_command(PAIR_LINK) and room_scope._is_bot_command(f"see {PAIR_LINK} now")
+    assert not room_scope._is_bot_command("see https://host.example.test/chat/ now")
+    from preprocessor import signin_addresses as A
+    assert A.pair_codes(f"a {PAIR_LINK} b host.example.test/%23tp={'Nn' * 16}") == [PAIR_CODE, "Nn" * 16]
+    assert A.pair_codes("no link here") == []
+    from plain_words import JARGON
+    for ended in (True, False):
+        assert not JARGON.search(A.pair_link_text(ended)) and "\u2014" not in A.pair_link_text(ended)
+    # neither the link nor its code is logged
+    handler = bot_source.block("def _end_pair_codes", "def _leave_out_signin_address")
+    assert "{code}" not in handler and "{user_msg}" not in handler and "{codes}" not in handler
+
+
 def test_a_pasted_address_leaves_its_code_out_of_the_web_chats_copy(bot, tmp_path):
     from chat.web_frontend import OWNER, WebFrontend
     web = WebFrontend.from_config({"port": 0, "tailscale_login": "owner@example.test",
