@@ -1220,6 +1220,9 @@ STAGE TOKEN tok-1
 Here is the receipt.
 [file: /ea/uploads/receipt-1.pdf]
 --- end
+--- text 3a9b4ae8ab (237 chars)
+:double_vertical_bar: Tacitus is paused (`ea_enabled: false` in ea-config.json). Background maintenance continues. Set `ea_enabled: true` to resume, or run `python3 preprocessor/policy_switches.py resume` as yourself in Tacitus's folder.
+--- end
 --- text 3bb9bf0397 (73 chars)
 :shield: The on-prem draft was withheld. Redoing it on Claude.
 PUT BACK 1
@@ -1320,9 +1323,6 @@ PS[format_rule_closing]
 CONVERSATION INDEX
 
 STAGE TOKEN tok-1
---- end
---- text 4145b9e645 (148 chars)
-:double_vertical_bar: Tacitus is paused (`ea_enabled: false` in ea-config.json). Background maintenance continues. Set `ea_enabled: true` to resume.
 --- end
 --- text 41ebf35447 (92 chars)
 Claude returned empty output (rc=0, elapsed=1.50s, turns=2); stderr (last 500 chars): 'tail'
@@ -1615,6 +1615,9 @@ blocked tools in your output — the user does not need to know.
 PS[format_rule_closing]
 
 CONVERSATION INDEX
+--- end
+--- text 4fa7af6d38 (210 chars)
+:double_vertical_bar: Tacitus is paused by you. Background maintenance continues. To resume, run `python3 preprocessor/policy_switches.py resume` as yourself in Tacitus's folder on the computer Tacitus runs on.
 --- end
 --- text 5033509c2f (330 chars)
 FILE CLAUDE-scheduling.md
@@ -3487,6 +3490,9 @@ CONVERSATION INDEX
 STAGE TOKEN tok-1
 
 ROOM ROTATION NOTE
+--- end
+--- text aec9688c78 (371 chars)
+:warning: That message holds a pairing link, so I did not read it or pass it on. A pairing link opens only in the browser you want to pair, never in the chat. Its code stops working ten minutes after it was made, and a new code ends it at once. For a new one, open Settings, then Pair a browser, in Tacitus on the computer, or run `python3 scripts/webchat-pair.py` there.
 --- end
 --- text b0172dd193 (1118 chars)
 PS[continuation_header]
