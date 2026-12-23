@@ -919,7 +919,11 @@ def test_an_interpreter_reached_through_a_link_from_another_folder_is_the_same_b
                           capture_output=True, text=True)
     assert made.returncode == 0, made.stderr
     venv = rpk.read_venv(tmp_path / "venv")
-    assert venv is not None and os.path.realpath(venv.base) == os.path.realpath(linkbin)
+    assert venv is not None
+    if os.path.realpath(venv.base) != os.path.realpath(linkbin):
+        # A framework build resolves the link itself, so its venv names the
+        # target's folder: this host cannot make the case.
+        pytest.skip("this interpreter names the folder of its own file, not the link's")
     assert os.path.realpath(linkbin) != os.path.dirname(real_exe)
     monkeypatch.setattr(sys, "_base_executable", str(link), raising=False)
     assert os.path.realpath(venv.base) in update._updater_builds()
