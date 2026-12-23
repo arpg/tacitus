@@ -28,6 +28,13 @@ NAME_RE = re.compile(r"(?<![A-Za-z0-9_])EA_[A-Z0-9]+(?:_[A-Z0-9]+)*(?![A-Za-z0-9
 # getenv("EA_X", d) (read with ast), and a shell ${EA_X:-d} or ${EA_X-d}.
 SHELL_DEFAULT = r"\$\{{{name}:?-((?:[^}}$\n]|\$\{{[^}}\n]*\}})*)\}}"
 MAX_FILES = 6
+# A default no one call shows, because one function gives it: the name,
+# the default in words, and the function (file:function) that holds it.
+# tests/test_env_table.py checks that the function exists and that no
+# call shows another default for the name.
+STATED = {
+    "EA_PRIVATE_DIR": ("~/.ea-private", "preprocessor/owner_trust.py:default_private_dir"),
+}
 
 
 def source_files() -> list[Path]:
@@ -77,6 +84,9 @@ def scan() -> dict[str, dict]:
             row["files"].append(rel)
             if not row["default"]:
                 row["default"] = default_in(p, text, name)
+    for name, (words, _) in STATED.items():
+        if name in found and not found[name]["default"]:
+            found[name]["default"] = words
     return found
 
 

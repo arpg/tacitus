@@ -294,8 +294,9 @@ else:
 # decides whether it is enabled, and the schedule that matches the extra
 # arguments gives the model, the timeout, the skill and which model writes
 # the post. A v1 manifest the lock does not hold gets past the refusal
-# below only where this process cannot read the lock, and decides all of
-# that itself.
+# below only where owner_trust does not read this process as the owner's
+# (no owner-private directory that it holds, or another EA tree), so the
+# lock cannot be told; it decides all of that itself.
 LLM_MODE="claude"
 SKILL_REL="skill.md"
 if [[ "$LOCKED" == "1" || "$(read_manifest_field "manifest_version")" == "2" ]]; then
@@ -458,9 +459,10 @@ log "Running collect.py..."
 # secret names of the manifest the owner accepted (--names), and the
 # helper skips and logs any other name; an adopted v1 plugin that declares
 # none (adopted before v1 manifests could declare them) passes --undeclared
-# (plugin_env.mode). A v1 plugin the owner never adopted was refused above;
-# LOCKED=0 here means this process cannot read the owner's lock, and such a
-# run passes --undeclared too. Either way the helper never sets a name
+# (plugin_env.mode). A v1 plugin the owner never adopted was refused above
+# where the lock can be told; LOCKED=0 here means owner_trust does not read
+# this process as the owner's, whichever account it is, and such a run
+# passes --undeclared too. Either way the helper never sets a name
 # on its deny list: the loader's, the shell's, the proxies' and
 # certificates', an interpreter's, the Claude CLI's, and every EA_* name.
 PLUGIN_SECRETS_FILE="$EA_BOT_PLUGIN_DIR/.env.secrets"

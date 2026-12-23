@@ -857,14 +857,18 @@ def rule_provenance(rule: dict) -> str:
     """Who wrote a rule, as far as this process can know (setting_provenance
     for a rule): `owner` or `assistant` in the owner's process, by his
     record; the store's stamp in any other (none: from before stamps,
-    shown as his)."""
+    shown as his). When his record cannot be read, the answer is
+    `assistant`: the stamp is the assistant's to write, so it never stands
+    in for the record."""
     orules = _owner_rules()
     try:
-        if orules._owner():
-            return "owner" if orules.rule_evidence(rule) else "assistant"
+        if not orules._owner():
+            return str(rule.get("provenance") or "owner")
+        if orules.rule_evidence(rule):
+            return "owner"
     except Exception as e:
         print(f"NOTE: the owner's record was not read: {str(e)[:120]}", file=sys.stderr)
-    return str(rule.get("provenance") or "owner")
+    return "assistant"
 
 
 def code_default(key: str):

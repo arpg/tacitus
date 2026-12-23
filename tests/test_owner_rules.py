@@ -316,6 +316,15 @@ def test_a_forged_owner_stamp_in_the_store_is_not_trusted(env):
         assert as_owner(env, lambda: P.rule_provenance(rule_of(rid))) == "assistant"
     got = as_owner(env, lambda: P.setting("home.left_max", 30))
     assert (got.value, got.provenance) == (12, "assistant")     # the value applies; the stamp does not
+    # An owner process that cannot read the record takes no answer from the
+    # stamp either: the stamp is the assistant's to write.
+    with pytest.MonkeyPatch.context() as mp:
+        def unreadable(rule):
+            raise OSError("made-up: the record does not read")
+        mp.setattr(OR, "rule_evidence", unreadable)
+        for rid in ("forged", "unstamped"):
+            assert as_owner(env, lambda: P.rule_provenance(rule_of(rid))) == "assistant", rid
+        assert P.rule_provenance(rule_of("forged")) == "owner"      # the resident's view: the stamp shows
     # A resident process cannot read the record: the stamp only shows there.
     assert P.setting("home.left_max", 30).provenance == "owner"
     assert ledger.active_rule("forged") is None

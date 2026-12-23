@@ -5,9 +5,10 @@ and answers a path that cannot exist for a test file run by hand with no
 tree named, so such a run reaches none of the owner's files. A module
 that builds `.ea-private` itself does not get that answer, and a later
 change to the default would miss it. So no Python file under
-preprocessor/, scripts/ or deploy/ may hold the directory's name as a
-path piece, but the ones in ALLOWED, each with its reason. Shell files
-(run-plugin.sh, the deploy scripts) and tests/ are outside this check.
+preprocessor/, scripts/, deploy/ or botcore/, nor ea-chat-bot.py, may hold
+the directory's name as a path piece, but the ones in ALLOWED, each with
+its reason. Shell files (run-plugin.sh, the deploy scripts) and tests/
+are outside this check.
 """
 import ast
 import sys
@@ -36,29 +37,72 @@ ALLOWED = {
                                               "directory is known yet, never opened"),
     "deploy/docker/crontab.py": (1, "the container's scheduler, at its start, with the image's own search "
                                     "path; its move to the one reader is issue #1033"),
+    "scripts/ea-doctor.py": (4, "words shown to the person (the usual place of a log and of the secrets "
+                                "file, with ~), never opened"),
+    "scripts/install/owner_steps.py": (1, "a word of a command shown to the owner, which the owner's "
+                                          "shell expands"),
+    "scripts/dev/vm_install_check.py": (1, "a shell line for the test machine's own account, run there"),
+    "scripts/env_table.py": (1, "the default in words for the table of settings, never opened"),
     "scripts/boundary_lint.py": (1, "matches the name in the code it reads; builds no path"),
     "scripts/owner_facts_lint.py": (1, "matches the name in the code it reads; builds no path"),
 }
 
 
 def _is_path_piece(value: str) -> bool:
-    """`.ea-private` as a whole path component at the end of a string:
-    ".ea-private", "~/.ea-private", "/home/x/.ea-private". A sentence that
-    names a file in it ("put it in ~/.ea-private/secrets.env"), or that
-    ends with the name after other words, is not."""
-    return value == ".ea-private" or (value.endswith("/.ea-private") and not any(c.isspace() for c in value))
+    """`.ea-private` as a whole path component of a string with no
+    whitespace: ".ea-private", "~/.ea-private", "/home/x/.ea-private",
+    "~/.ea-private/logs", "/.ea-private/" between the parts of an
+    f-string. A sentence that names the directory or a file in it ("put it
+    in ~/.ea-private/secrets.env") has whitespace and is not."""
+    return ".ea-private" in value.split("/") and not any(c.isspace() for c in value)
+
+
+def _runs(node) -> list[str]:
+    """The texts a node spells: a string constant, and for a chain of `+`
+    each run of constants that stand side by side in it (".ea" +
+    "-private", home + "/.ea" + "-private")."""
+    if isinstance(node, ast.Constant):
+        return [node.value] if isinstance(node.value, str) else []
+    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)):
+        return []
+    parts, todo = [], [node]
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+            todo += [n.right, n.left]
+        else:
+            parts.append(n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None)
+    runs, run = [], ""
+    for p in parts + [None]:
+        if p is None:
+            if run:
+                runs.append(run)
+            run = ""
+        else:
+            run += p
+    return runs
 
 
 def spelled(source: str) -> list[int]:
-    """The lines of `source` that hold the directory's name as a path piece."""
-    return sorted(n.lineno for n in ast.walk(ast.parse(source))
-                  if isinstance(n, ast.Constant) and isinstance(n.value, str) and _is_path_piece(n.value))
+    """The lines of `source` that hold the directory's name as a path
+    piece, once per line."""
+    lines = set()
+    for n in ast.walk(ast.parse(source)):
+        if any(_is_path_piece(text) for text in _runs(n)):
+            lines.add(n.lineno)
+    return sorted(lines)
+
+
+# What is scanned: the code an install runs. tests/ and shell files are
+# outside it.
+SCANNED = ("preprocessor/", "scripts/", "deploy/", "botcore/")
+SCANNED_FILES = ("ea-chat-bot.py",)
 
 
 def _scan() -> dict:
     found = {}
     for rel in bl.repo_files(REPO):
-        if not rel.endswith(".py") or not rel.startswith(("preprocessor/", "scripts/", "deploy/")):
+        if not rel.endswith(".py") or not (rel.startswith(SCANNED) or rel in SCANNED_FILES):
             continue
         text = (REPO / rel).read_text(encoding="utf-8", errors="replace")
         if ".ea-private" not in text:
@@ -89,6 +133,16 @@ def test_what_counts_as_spelling_it():
     assert spelled('import os\np = os.path.expanduser("~/.ea-private")\n') == [2]
     assert spelled('p = f"{home}/.ea-private"\n') == [1]
     assert spelled('p = Path(os.environ.get("EA_PRIVATE_DIR") or\n         home / ".ea-private") / "x.json"\n') == [2]
+    # a file or a folder after it, an f-string with more after it, and the
+    # name put together from two constants
+    assert spelled('p = os.path.expanduser("~/.ea-private/logs")\n') == [1]
+    assert spelled('p = f"{home}/.ea-private/logs/{name}.log"\n') == [1]
+    assert spelled('p = Path.home() / (".ea" + "-private")\n') == [1]
+    assert spelled('p = home + "/.ea" + "-private" + "/x.json"\n') == [1]
+    assert spelled('p = home / ".ea-private-old"\nq = "x.ea-private"\n') == []
+    # the bot and its core are scanned too
+    assert "botcore/" in SCANNED and "ea-chat-bot.py" in SCANNED_FILES
+    assert (REPO / "ea-chat-bot.py").is_file() and (REPO / "botcore").is_dir()
     # prose that names a file there, a comment, and the reader are not
     assert spelled('print("put the key in ~/.ea-private/secrets.env")\n') == []
     assert spelled('print("it writes your ~/.ea and ~/.ea-private")\n') == []

@@ -48,11 +48,17 @@ a path or reads text (_PATH_ONLY), of a function in the same module that
 returns such a value, or when it is a name the fact lists as a hint
 (`profile`, `prof`). A value is followed through a plain, a tuple and a
 walrus assignment, and into the items of a list or the values of a dict:
-a subscript whose key is no constant, `.values()`, `.items()`, and the
-name a `for` or a comprehension binds stand for any one of them (ANY in
-a key path). For a whole-file fact (the file holds nothing else): any
+a subscript whose key is no constant, `.values()`, `.items()`, the
+name a `for` or a comprehension binds, and the parameter of a lambda
+handed to a call beside the value (`filter`, `sorted(..., key=...)`) stand
+for any one of them (ANY in a key path). A loader whose result holds the
+items at a depth the table does not spell (EACH: `preferences.select`,
+rules grouped by kind) is followed through every subscript and loop down
+to the item's key. For a whole-file fact (the file holds nothing else): any
 expression that builds the copy's path, which is the file's name not joined
-to the owner-private directory in that same path expression.
+to the owner-private directory in that same path expression, or a name of
+another module that stands for that path (Fact.names:
+`privacy_rules.view_path()`, `privacy_rules.VIEW_FILE`).
 
 What it leaves out. Code on the resident side of an owner check (the body
 of `if not is_owner_process(): ...`), which never runs in an owner process;
@@ -87,6 +93,10 @@ _PROFILE_ADDRESS_KEYS = ("email", "secondary_email", "work_email", "personal_ema
 # In a key path: any one key or any one item of a list (`rules[i]`, the
 # name a `for` binds, `settings[key]`).
 ANY = "*"
+# At the end of a loader's start path: the result holds the items of that
+# list somewhere inside it, grouped or filtered, at no depth the table
+# spells. Every subscript and loop stays there until an item's own key.
+EACH = "**"
 
 
 @dataclass(frozen=True)
@@ -100,6 +110,7 @@ class Fact:
     reader_files: tuple = ()       # the files that hold the reader and the two-copy rule
     loaders: tuple = ()            # (module, function, key path the result starts at)
     hints: tuple = ()              # local names that hold the copy's parsed content
+    names: tuple = ()              # (module, attribute) that stands for the copy's path there
     # In the path expression that holds the file's name: joined to the
     # owner-private directory, or to the repository's own template
     # (`__file__`), so not the install's copy.
@@ -207,7 +218,8 @@ FACTS = (
          copy="privacy-rules-view.json",
          owner_source="privacy-rules.json",
          reader="preprocessor/privacy_rules.py:rules_data",
-         reader_files=("preprocessor/privacy_rules.py",)),
+         reader_files=("preprocessor/privacy_rules.py",),
+         names=(("privacy_rules", "view_path"), ("privacy_rules", "VIEW_FILE"))),
     Fact(name="owner.rules",
          says="which standing rules and settings are the owner's own, so a close may cite them",
          copy="preferences.json",
@@ -215,7 +227,11 @@ FACTS = (
          owner_source="owner-rules.json",
          reader="preprocessor/preferences.py:rule_provenance",
          reader_files=("preprocessor/preferences.py", "preprocessor/owner_rules.py"),
-         loaders=(("preferences", "load", ()),)),
+         loaders=(("preferences", "load", ()), ("preferences", "with_privacy", ()),
+                  ("preferences", "select", ("rules", EACH)),
+                  ("preferences", "add_rule", ("rules", ANY)), ("preferences", "retire_rule", ("rules", ANY)),
+                  ("preferences", "set_setting", ("settings", ANY)),
+                  ("preferences", "learn_setting", ("settings", ANY)))),
 )
 
 BY_NAME = {f.name: f for f in FACTS}
@@ -456,6 +472,8 @@ class _Scan:
         if isinstance(node, ast.Subscript):
             base = self.path(node.value, env)
             key = bl._const_str(node.slice)
+            if base is not None and base[-1:] == (EACH,):
+                return self._keyed(base, key)
             if base is not None and key is not None:
                 return base + (key,)
             if base is not None and self.deep and not isinstance(node.slice, ast.Slice):
@@ -467,6 +485,8 @@ class _Scan:
                 if callee in _KEYED and node.args:
                     base = self.path(node.func.value, env)
                     key = bl._const_str(node.args[0])
+                    if base is not None and base[-1:] == (EACH,):
+                        return self._keyed(base, key)
                     if base is not None and key is not None:
                         return base + (key,)
                     if base is not None and self.deep:
@@ -474,7 +494,7 @@ class _Scan:
                 if callee == "values" and self.deep and not node.args:
                     base = self.path(node.func.value, env)
                     if base is not None:
-                        return base + (ANY,)
+                        return self._item(base)
                 mod = _module_of(node.func.value, self.m.aliases)
                 for lmod, lfn, start in f.loaders:
                     if callee == lfn and mod == lmod:
@@ -494,6 +514,17 @@ class _Scan:
             if (callee in _COPIES or _parses(callee)) and node.args:
                 return self.path(node.args[0], env)   # json.loads(text) of a value already from it
         return None
+
+    def _keyed(self, base: tuple, key) -> tuple:
+        """A key of a value that holds the items somewhere (EACH): an
+        item's own key the fact names is that key of any one item; any
+        other key, constant or not, is still somewhere in the same value."""
+        return base[:-1] + (ANY, key) if key in self.leaves else base
+
+    @staticmethod
+    def _item(base: tuple) -> tuple:
+        """Any one item of the value at `base`."""
+        return base if base[-1:] == (EACH,) else base + (ANY,)
 
     def _bind(self, target, value, env: dict):
         """Bind an assignment's names to the place of its value in the
@@ -543,7 +574,7 @@ class _Scan:
                 and iterable.func.attr == "items" and not iterable.args):
             base = self.path(iterable.func.value, env)
             if base is not None and isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 2:
-                self._set(target.elts[1], base + (ANY,), env)
+                self._set(target.elts[1], self._item(base), env)
             return
         if (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Attribute)
                 and iterable.func.attr == "values" and not iterable.args):
@@ -557,13 +588,29 @@ class _Scan:
             if inner is not None:
                 if bl._callee(iterable.func) == "enumerate":
                     if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 2:
-                        self._set(target.elts[1], inner + (ANY,), env)
+                        self._set(target.elts[1], self._item(inner), env)
                 else:
-                    self._set(target, inner + (ANY,), env)
+                    self._set(target, self._item(inner), env)
             return
         base = self.path(iterable, env)
         if base is not None and isinstance(target, ast.Name):
-            self._set(target, base + (ANY,), env)
+            self._set(target, self._item(base), env)
+
+    def _bind_lambdas(self, call: ast.Call, env: dict) -> None:
+        """`filter(lambda r: ..., rules)`, `sorted(rules, key=lambda r: ...)`:
+        a lambda handed to a call beside a value from the copy is called
+        with any one item of it."""
+        handed = list(call.args) + [k.value for k in call.keywords]
+        lambdas = [a for a in handed if isinstance(a, ast.Lambda) and a.args.args]
+        if not lambdas:
+            return
+        for other in handed:
+            if isinstance(other, ast.Lambda):
+                continue
+            if self.path(other, env) is not None:
+                for lam in lambdas:
+                    self._bind_each(ast.Name(id=lam.args.args[0].arg, ctx=ast.Store()), other, env)
+                return
 
     def _report(self, node) -> None:
         line = getattr(node, "lineno", 0)
@@ -603,10 +650,14 @@ class _Scan:
                 for child in ast.iter_child_nodes(par):
                     parents[id(child)] = par
         if self.deep:
-            # a comprehension binds its names before its element reads them
+            # a comprehension binds its names before its element reads them,
+            # and a lambda's parameter is bound by the call it is handed to
             for n in ast.walk(node):
                 if isinstance(n, ast.comprehension):
                     self._bind_each(n.target, n.iter, env)
+                elif isinstance(n, ast.Call):
+                    self._bind_lambdas(n, env)
+        named = {attr: mod for mod, attr in self.fact.names} if not keys else {}
         for n in ast.walk(node):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
                 continue
@@ -619,6 +670,18 @@ class _Scan:
                     and _is_file_string(n.value, self.fact.copy) \
                     and not self._private_expr(self._path_expr(n, parents)):
                 self._report(n)
+            elif named and self._stands_for_copy(n, named) \
+                    and not self._private_expr(self._path_expr(n, parents)):
+                self._report(n)
+
+    def _stands_for_copy(self, n, named: dict) -> bool:
+        """`privacy_rules.view_path`, `_privacy_rules().VIEW_FILE`, or the
+        same name imported by itself: another module's name for the copy."""
+        if isinstance(n, ast.Attribute):
+            return named.get(n.attr) is not None and _module_of(n.value, self.m.aliases) == named[n.attr]
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            return self.m.imported.get(n.id) in {(mod, attr) for attr, mod in named.items()}
+        return False
 
     def _path_expr(self, const, parents: dict):
         """The path expression a file-name constant sits in: the joins, the
@@ -745,7 +808,8 @@ def lint_sources(sources: dict[str, str], facts=FACTS) -> tuple[list[Read], list
         text = sources[rel]
         if not any(f.copy in text for f in facts) and not any(
                 lfn in text for f in facts for _, lfn, _ in f.loaders) and not any(
-                h in text for f in facts for h in f.hints):
+                h in text for f in facts for h in f.hints) and not any(
+                attr in text for f in facts for _, attr in f.names):
             continue
         try:
             tree = ast.parse(text)
@@ -760,7 +824,7 @@ def lint_sources(sources: dict[str, str], facts=FACTS) -> tuple[list[Read], list
             if f.keys:
                 if not any(f'"{k[-1]}"' in text or f"'{k[-1]}'" in text for k in f.keys):
                     continue
-            elif f.copy not in text:
+            elif f.copy not in text and not any(attr in text for _, attr in f.names):
                 continue
             reads.extend(_Scan(m, f, lines).run())
     reads.sort(key=lambda r: (r.file, r.line, r.fact))

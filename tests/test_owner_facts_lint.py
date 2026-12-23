@@ -176,6 +176,95 @@ def test_a_second_read_of_the_owner_stamp_is_a_hit_in_a_loop_and_under_any_key()
     assert _facts(loop, "preprocessor/owner_rules.py") == []
 
 
+def test_the_owner_stamp_is_followed_through_the_stores_other_functions_and_a_lambda():
+    """The natural way to add a second reader is not `load()` and a loop:
+    it is another function of the store that hands back rules, or a filter
+    with a lambda. Each is a read of the stamp."""
+    select = ("import preferences\n"
+              "def owners():\n"
+              "    sel = preferences.select(['briefing'])\n"
+              "    return [r for r in sel['avoid'] if r.get('provenance') == 'owner']\n")
+    assert _reads(select) == [("owner.rules", "return [r for r in sel['avoid'] if r.get('provenance') == 'owner']")]
+    looped = ("import preferences\n"
+              "def owners():\n"
+              "    for kind, rows in preferences.select(['briefing']).items():\n"
+              "        for row in rows:\n"
+              "            if row['provenance'] == 'owner':\n"
+              "                return kind\n")
+    assert _facts(looped) == ["owner.rules"]
+    assert _facts(select.replace("'provenance'", "'text'")) == []
+    merged = ("import preferences\n"
+              "def owners(data):\n"
+              "    return [r for r in preferences.with_privacy(data)['rules'] if r.get('provenance') == 'owner']\n")
+    assert _facts(merged) == ["owner.rules"]
+    written = ("import preferences\n"
+               "def who(data, key, value):\n"
+               "    a = preferences.set_setting(data, key, value, provenance='assistant')['provenance']\n"
+               "    b = preferences.add_rule(data, kind='avoid', scopes=['*'], text='x').get('provenance')\n"
+               "    return a, b\n")
+    assert len(_reads(written)) == 2
+    filtered = ("import preferences\n"
+                "def owners():\n"
+                "    return list(filter(lambda r: r.get('provenance') == 'owner', preferences.load()['rules']))\n")
+    assert _facts(filtered) == ["owner.rules"]
+    keyed = ("import preferences\n"
+             "def owners():\n"
+             "    data = preferences.load()\n"
+             "    first = sorted(data['rules'], key=lambda rule: rule['provenance'])\n"
+             "    return first, max(data['settings'].values(), key=lambda rec: rec.get('provenance'))\n")
+    assert len(_reads(keyed)) == 2
+    # a lambda over a list that is not from the store, and another key
+    other = ("def said(decisions):\n"
+             "    return list(filter(lambda d: d.get('provenance') == 'owner', decisions))\n")
+    assert _facts(other) == []
+    assert _facts(filtered.replace("'provenance'", "'kind'")) == []
+    assert _facts(filtered, "preprocessor/preferences.py") == []
+
+
+def test_another_modules_name_for_the_view_is_a_read_of_the_view():
+    """The view's path has a function and a constant in privacy_rules.py.
+    A read of the view through either is a second read, as one that spells
+    the file's name is."""
+    called = ("import privacy_rules\n"
+              "def kept():\n"
+              "    return json.loads(privacy_rules.view_path().read_text())\n")
+    assert _reads(called) == [("privacy.rules", "return json.loads(privacy_rules.view_path().read_text())")]
+    const = ("import privacy_rules as pr\n"
+             "def kept():\n"
+             "    return json.loads((EA_DIR / 'state' / pr.VIEW_FILE).read_text())\n")
+    assert _facts(const) == ["privacy.rules"]
+    lazy = ("def kept():\n"
+            "    return json.loads(_privacy_rules().view_path().read_text())\n")
+    assert _facts(lazy) == ["privacy.rules"]
+    imported = ("from privacy_rules import view_path, VIEW_FILE\n"
+                "def kept():\n"
+                "    return json.loads(view_path().read_text())\n"
+                "def named():\n"
+                "    return EA_DIR / 'state' / VIEW_FILE\n")
+    assert len(_reads(imported)) == 2
+    # the same words of another module, a function of this module, the
+    # owner-private join, and the reader itself
+    elsewhere = ("import transcript_watch\n"
+                 "def view_path():\n"
+                 "    return EA_DIR / 'state' / 'made-up-view.json'\n"
+                 "def kept():\n"
+                 "    return transcript_watch.view_path().read_text() + view_path().read_text()\n")
+    assert _facts(elsewhere) == []
+    private = ("import owner_trust, privacy_rules\n"
+               "def kept():\n"
+               "    return owner_trust.private_dir() / privacy_rules.VIEW_FILE\n")
+    assert _facts(private) == []
+    assert _facts(called, "preprocessor/privacy_rules.py") == []
+    # the names the table gives are names of that module
+    import privacy_rules
+    for mod, attr in ofl.BY_NAME["privacy.rules"].names:
+        assert mod == "privacy_rules" and hasattr(privacy_rules, attr), attr
+    assert privacy_rules.view_path().name == privacy_rules.VIEW_FILE == ofl.BY_NAME["privacy.rules"].copy
+    import preferences
+    for mod, fn, _ in ofl.BY_NAME["owner.rules"].loaders:
+        assert mod == "preferences" and callable(getattr(preferences, fn)), fn
+
+
 def test_a_fact_with_plain_keys_is_not_followed_into_a_loop():
     """Following into loops is for a fact whose keys sit in list items; the
     other facts read as before."""
