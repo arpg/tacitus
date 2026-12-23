@@ -8,6 +8,7 @@ pairing is on record, and the owner hears of a pairing. Made-up values
 only."""
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import json
@@ -25,8 +26,10 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import chat  # noqa: E402
+from chat.cards import CardAction  # noqa: E402
 from chat import web_frontend as wf  # noqa: E402
-from test_web_frontend import PUBLIC_ORIGIN, PUBLIC_URL, call, make, multipart, owner  # noqa: E402
+from test_web_frontend import (PUBLIC_HOST, PUBLIC_ORIGIN, PUBLIC_URL, Stream, call, card, catcher, make,  # noqa: E402
+                               multipart, owner)
 
 from botcore.chat import relay_qr  # noqa: E402
 
@@ -60,6 +63,34 @@ def paired(f, **kw) -> dict:
     status, h, body = pair(f, mint(f)[0], **kw)
     assert status == 200, body
     return {"Cookie": f"ea_web={cookie_of(h)}"}
+
+
+def as_browser(cookie: dict) -> dict:
+    """The headers of a change from a browser that holds only `cookie`."""
+    return {**cookie, "Origin": PUBLIC_ORIGIN, "Host": PUBLIC_HOST}
+
+
+def stream_of(f, cookie: dict) -> Stream:
+    """An event stream opened with a cookie alone (Stream signs in by the header)."""
+    s = Stream.__new__(Stream)
+    s.conn = http.client.HTTPConnection("127.0.0.1", f.port, timeout=5)
+    s.conn.request("GET", f"{f.base_path}/api/events", headers=cookie)
+    s.resp = s.conn.getresponse()
+    assert s.resp.status == 200
+    s.lines(lambda seen: "retry: 3000" in seen)
+    return s
+
+
+def ends(s: Stream, within: float = 5.0) -> bool:
+    """Whether the server closes the stream within `within` seconds."""
+    until = time.monotonic() + within
+    try:
+        while time.monotonic() < until:
+            if s.resp.fp.readline() == b"":
+                return True
+    except OSError:
+        return False
+    return False
 
 
 def devices(f) -> list[dict]:
@@ -239,21 +270,133 @@ def test_replacing_the_token_ends_every_paired_browser(fe):
 
 
 def test_removing_a_browser_removes_the_ones_paired_from_it_and_its_live_code(fe):
+    """The store removes with a browser each one paired from a code made in
+    it. No route makes such a code (the test below); the store's rule holds
+    whoever writes the row."""
     first = paired(fe)
-    out = json.loads(call(fe, "POST", "/api/pair/code", {}, headers={**first, "Origin": PUBLIC_ORIGIN,
-                                                                      "Host": "host.example.test:8444"})[2])
-    child_code = out["link"].split("#tp=", 1)[1]
+    root = devices(fe)[0]["id"]
+    child_code = fe.new_pair_code("Settings", by=root)[0]
     status, h, _b = pair(fe, child_code)
     second = {"Cookie": f"ea_web={cookie_of(h)}"}
-    out = json.loads(call(fe, "POST", "/api/pair/code", {}, headers={**second, "Origin": PUBLIC_ORIGIN,
-                                                                      "Host": "host.example.test:8444"})[2])
-    waiting = out["link"].split("#tp=", 1)[1]
-    root = next(d["id"] for d in devices(fe) if not d["parent"])
+    child = next(d["id"] for d in devices(fe) if d["parent"] == root)
+    waiting = fe.new_pair_code("Settings", by=child)[0]
     assert status == 200 and len(devices(fe)) == 2
+    assert fe.store.pair_device_family(root) == {root, child}
+    assert fe.store.pair_device_family(child) == {child} and fe.store.pair_device_family("0" * 16) == set()
     assert len(json.loads(owner(fe, "POST", "/api/pair/devices/remove", {"device": root})[2])["removed"]) == 2
     assert call(fe, "GET", "/api/me", headers=first)[0] == 401
     assert call(fe, "GET", "/api/me", headers=second)[0] == 401
     assert pair(fe, waiting)[0] == 401                                  # the code made in it is ended
+
+
+def test_a_browser_paired_with_a_code_has_less_than_the_owners_own_sign_in(fe):
+    """What makes, widens or removes access needs the sign-in on the
+    owner's network or the pairing token: a browser paired with a code by
+    mistake leaves nothing behind once it is removed."""
+    saved = []
+
+    class Page:
+        def get(self):
+            return {"shown": True}
+
+        def save(self, body):
+            saved.append(body)
+            return {"saved": True}
+    fe.settings_pages["page"] = Page()
+    phone = paired(fe)
+    laptop = paired(fe, agent="Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
+    ids = {d["label"]: d["id"] for d in devices(fe)}
+    mine, other = ids["Safari on iPhone"], ids["Firefox on Linux"]
+    me = json.loads(call(fe, "GET", "/api/me", headers=phone)[2])
+    assert (me["code_paired"], me["pair_codes"], me["owner_routes"]) == (True, False, "none")
+    assert json.loads(owner(fe, "GET", "/api/me")[2])["code_paired"] is False
+    before = rows(fe, "SELECT hash FROM pair_codes WHERE used IS NULL")
+    refused = (("/api/pair/code", {}), ("/api/pair/devices/remove", {"device": other}),
+               ("/api/relay/pair", {}), ("/api/relay/handoff", {}),
+               ("/api/relay/approve", {"device": "0123456789abcdef"}),
+               ("/api/relay/revoke", {"device": "0123456789abcdef"}), ("/api/settings/page", {"x": 1}))
+    for path, body in refused:
+        status, _h, out = call(fe, "POST", path, body, headers=as_browser(phone))
+        assert status == 403 and "paired with a one-time code" in json.loads(out)["error"], path
+    assert saved == [] and rows(fe, "SELECT hash FROM pair_codes WHERE used IS NULL") == before
+    assert call(fe, "GET", "/api/me", headers=laptop)[0] == 200          # the other browser stays
+    # it reads what the owner reads, chats, and the token and the header keep every right
+    assert call(fe, "GET", "/api/settings/page", headers=phone)[0] == 200
+    assert call(fe, "GET", "/api/relay/status", headers=phone)[0] == 200
+    assert call(fe, "POST", "/api/channels/main/messages", {"text": "hello"}, headers=as_browser(phone))[0] == 200
+    token = {"Cookie": f"ea_web={fe.pair_token()}"}
+    assert call(fe, "POST", "/api/settings/page", {"x": 1}, headers=as_browser(token))[0] == 200
+    assert call(fe, "POST", "/api/pair/code", {}, headers=as_browser(token))[0] == 200
+    assert owner(fe, "POST", "/api/settings/page", {"x": 2})[0] == 200 and len(saved) == 2
+    # and it signs itself out
+    status, _h, out = call(fe, "POST", "/api/pair/devices/remove", {"device": mine}, headers=as_browser(phone))
+    assert status == 200 and json.loads(out) == {"removed": [mine]}
+    assert call(fe, "GET", "/api/me", headers=phone)[0] == 401
+
+
+def test_a_cookie_with_a_known_id_and_another_secret_is_refused(fe):
+    phone = paired(fe)
+    did, secret = wf.DEVICE_COOKIE_RE.fullmatch(phone["Cookie"].split("=", 1)[1]).groups()
+    assert [d["id"] for d in devices(fe)] == [did]                       # the id is no secret: the list shows it
+    other = wf.secrets.token_urlsafe(32)
+    assert len(other) == len(secret)
+    for value in (f"dv1.{did}.{other}", f"dv1.{did}.{secret[:-1]}", f"dv1.{did}.", f"dv1.{did}",
+                  f"dv1.{did}.{secret}x", f"dv1.{did.upper()}.{secret}", f"dv2.{did}.{secret}",
+                  f"dv1.{'0' * 16}.{secret}", f"x{phone['Cookie'].split('=', 1)[1]}", "dv1..", did, secret):
+        assert call(fe, "GET", "/api/me", headers={"Cookie": f"ea_web={value}"})[0] == 401, value
+    # a row kept under another token's hash: its right secret is refused too
+    with fe.store._lock, fe.store._conn:
+        fe.store._conn.execute("UPDATE pair_devices SET token='another'")
+    assert call(fe, "GET", "/api/me", headers=phone)[0] == 401
+    with fe.store._lock, fe.store._conn:
+        fe.store._conn.execute("UPDATE pair_devices SET token=?", (fe.pair_hash(),))
+    assert call(fe, "GET", "/api/me", headers=phone)[0] == 200
+
+
+def test_removing_a_browser_ends_its_open_stream_and_no_other(fe):
+    phone = paired(fe)
+    laptop = paired(fe, agent="Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
+    ids = {d["label"]: d["id"] for d in devices(fe)}
+    gone, kept, token = stream_of(fe, phone), stream_of(fe, laptop), stream_of(fe, {"Cookie": f"ea_web={fe.pair_token()}"})
+    try:
+        assert owner(fe, "POST", "/api/pair/devices/remove", {"device": ids["Safari on iPhone"]})[0] == 200
+        assert ends(gone, wf.GONE_CHECK_S + 4)
+        fe.post("main", "after the removal")
+        for s in (kept, token):
+            assert json.loads(s.events(1)[0]["data"])["text"] == "after the removal"
+    finally:
+        for s in (gone, kept, token):
+            s.close()
+
+
+def test_a_removed_browsers_stream_ends_while_events_keep_coming(fe, monkeypatch):
+    """A busy chat (an event well inside each check interval) does not keep
+    a removed browser reading; nor does a replaced token."""
+    monkeypatch.setattr(wf, "GONE_CHECK_S", 0.3)
+    stop = threading.Event()
+
+    def busy():
+        while not stop.is_set():
+            fe.post("main", "more")
+            time.sleep(0.03)
+    t = threading.Thread(target=busy)
+    t.start()
+    try:
+        phone = paired(fe)
+        s = stream_of(fe, phone)
+        s.events(3)
+        assert owner(fe, "POST", "/api/pair/devices/remove", {"device": devices(fe)[0]["id"]})[0] == 200
+        assert ends(s, 4)
+        s.close()
+        laptop = paired(fe)
+        s = stream_of(fe, laptop)
+        s.events(3)
+        fe.pair_token_file.write_text("a-new-token-of-the-owner-0123456789\n")
+        assert ends(s, 4)
+        s.close()
+    finally:
+        stop.set()
+        t.join(5)
 
 
 def test_a_removed_browsers_notifications_stop(fe):
@@ -341,23 +484,147 @@ def test_a_wrong_code_waits_the_pause_and_attempts_run_one_at_a_time(fe):
     assert got == [401] * 3 and time.monotonic() - t0 >= 0.75          # never in parallel
 
 
-def test_repeated_wrong_codes_tell_the_owner_once_then_every_code_waits(fe):
+def test_repeated_wrong_codes_tell_the_owner_once_and_close_nothing(fe, monkeypatch):
     good = mint(fe)[0]
+    phone = paired(fe)
+    for n in fe.store.light_notices():
+        fe.store.light_notice_read(n["id"])
     for _ in range(wf.PAIR_FAIL_NOTICE - 1):
         assert pair(fe, "w" * 32)[0] == 401
     assert fe.store.light_notices() == []
-    for _ in range(wf.PAIR_FAIL_MAX - wf.PAIR_FAIL_NOTICE + 1):
-        assert pair(fe, "w" * 32)[0] == 401
-    notices = [n for n in fe.store.light_notices() if n["kind"] == wf.PAIR_FAILS_NOTICE]
-    assert len(notices) == 1 and "No browser was paired" in notices[0]["text"]
+
+    def fails():
+        return [n for n in fe.store.light_notices(unread=False) if n["kind"] == wf.PAIR_FAILS_NOTICE]
+    for _ in range(40):
+        assert pair(fe, "w" * 32)[0] == 401                              # never a 429: nothing closes
+    assert len(fails()) == 1 and "No browser was paired" in fails()[0]["text"]
     assert len(rows(fe, "SELECT 1 FROM messages WHERE text LIKE '%pairing codes that are not valid%'")) == 1
-    # past the limit a code is not looked at, the good one too, until the window passes
-    status, _h, body = pair(fe, good)
-    assert status == 429 and "try again" in json.loads(body)["error"]
-    assert pair(fe, "w" * 32)[0] == 429 and len(fe.store.light_notices()) == 1
-    fe._pair_fails.clear()
+    counted = [ln for ln in log_lines(fe) if "not valid were tried" in ln]
+    assert len(counted) == 1 and f"{wf.PAIR_FAIL_NOTICE} since the web chat started" in counted[0]
+    # every way in still works: a good code, the token, a paired browser, the header
+    good = mint(fe)[0]
     assert pair(fe, good)[0] == 200
-    assert sum("not valid were tried" in ln for ln in log_lines(fe)) == 1
+    assert call(fe, "POST", "/api/pair", {"token": fe.pair_token()})[0] == 200
+    assert call(fe, "GET", "/api/me", headers=phone)[0] == 200
+    assert owner(fe, "GET", "/api/me")[0] == 200
+    # the next window, a day on: the log counts again, the unread notice stands alone
+    real = time.monotonic
+    with fe.store._lock, fe.store._conn:
+        fe.store._conn.execute("UPDATE light_notices SET at=at-?", (wf.PAIR_FAIL_NOTICE_EVERY_S + 1,))
+    monkeypatch.setattr(wf.time, "monotonic", lambda: real() + wf.PAIR_FAIL_WINDOW_S + 1)
+    for _ in range(wf.PAIR_FAIL_NOTICE):
+        assert pair(fe, "w" * 32)[0] == 401
+    counted = [ln for ln in log_lines(fe) if "not valid were tried" in ln]
+    assert len(counted) == 2 and f"{44 + wf.PAIR_FAIL_NOTICE} since the web chat started" in counted[1]
+    assert len(fails()) == 1
+    # read, and the same day: still one. A day later: one more.
+    fe.store.light_notice_read(fails()[0]["id"])
+    with fe.store._lock, fe.store._conn:
+        fe.store._conn.execute("UPDATE light_notices SET at=at+?", (wf.PAIR_FAIL_NOTICE_EVERY_S + 1,))
+    monkeypatch.setattr(wf.time, "monotonic", lambda: real() + 2 * (wf.PAIR_FAIL_WINDOW_S + 1))
+    for _ in range(wf.PAIR_FAIL_NOTICE):
+        assert pair(fe, "w" * 32)[0] == 401
+    assert len(fails()) == 1
+    with fe.store._lock, fe.store._conn:
+        fe.store._conn.execute("UPDATE light_notices SET at=at-?", (wf.PAIR_FAIL_NOTICE_EVERY_S + 1,))
+    monkeypatch.setattr(wf.time, "monotonic", lambda: real() + 3 * (wf.PAIR_FAIL_WINDOW_S + 1))
+    for _ in range(wf.PAIR_FAIL_NOTICE):
+        assert pair(fe, "w" * 32)[0] == 401
+    assert len(fails()) == 2
+    assert len(rows(fe, "SELECT 1 FROM messages WHERE text LIKE '%pairing codes that are not valid%'")) == 2
+
+
+def test_the_owners_notices_go_out_once_the_pairing_lock_is_free(fe, monkeypatch):
+    held = []
+    real = fe._pair_tell
+    monkeypatch.setattr(fe, "_pair_tell", lambda kind, text: (held.append((kind, fe._pair_lock.locked())),
+                                                              real(kind, text)))
+    paired(fe)
+    for _ in range(wf.PAIR_FAIL_NOTICE):
+        assert pair(fe, "w" * 32)[0] == 401
+    assert held == [(wf.PAIRED_NOTICE, False), (wf.PAIR_FAILS_NOTICE, False)]
+
+
+def test_the_code_is_spent_and_the_browser_kept_in_one_step(fe, monkeypatch):
+    store = fe.store
+    # the browser's row fails: the code is not spent
+    code = mint(fe)[0]
+    real = store._add_pair_device
+    monkeypatch.setattr(store, "_add_pair_device", lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("full")))
+    with pytest.raises(sqlite3.OperationalError):
+        store.pair_with_code(code, "A browser", fe.pair_hash())
+    monkeypatch.setattr(store, "_add_pair_device", real)
+    assert rows(fe, "SELECT used FROM pair_codes") == [(None,)] and devices(fe) == []
+    # no token hash (the token file could not be read): nothing is spent, no row is dropped
+    phone = paired(fe)
+    code = mint(fe)[0]
+    assert store.pair_with_code(code, "A browser", "") is None
+    with pytest.raises(ValueError):
+        store.add_pair_device("A browser", "Settings", token="")
+    assert len(devices(fe)) == 1 and call(fe, "GET", "/api/me", headers=phone)[0] == 200
+    assert pair(fe, code)[0] == 200
+    # a code made in a browser that is gone pairs nothing
+    root = devices(fe)[-1]["id"]
+    code = fe.new_pair_code("Settings", by=root)[0]
+    with store._lock, store._conn:
+        store._conn.execute("DELETE FROM pair_devices WHERE id=?", (root,))
+    before = len(devices(fe))
+    assert pair(fe, code)[0] == 401 and len(devices(fe)) == before
+    assert store.add_pair_device("A browser", "Settings", parent=root, token=fe.pair_hash()) is None
+    # a row whose parent aged out goes with it
+    old = store.add_pair_device("Old", "Settings", token=fe.pair_hash())[0]
+    kid = store.add_pair_device("Kid", "Settings", parent=old, token=fe.pair_hash())[0]
+    with store._lock, store._conn:
+        store._conn.execute("UPDATE pair_devices SET created=created-? WHERE id=?", (wf.COOKIE_MAX_AGE + 1, old))
+    store.add_pair_device("New", "Settings", token=fe.pair_hash())
+    assert rows(fe, "SELECT COUNT(*) FROM pair_devices WHERE id IN (?, ?)", old, kid) == [(0,)]
+
+
+def test_a_column_another_process_added_first_is_no_error(tmp_path):
+    db = sqlite3.connect(tmp_path / "s.sqlite")
+    try:
+        db.execute("CREATE TABLE t(a TEXT)")
+        wf._add_column(db, "t", "b REAL")
+        wf._add_column(db, "t", "b REAL")                                 # the other process won the race
+        assert [r[1] for r in db.execute("PRAGMA table_info(t)")] == ["a", "b"]
+        with pytest.raises(sqlite3.OperationalError):
+            wf._add_column(db, "missing", "b REAL")                       # any other failure is one
+    finally:
+        db.close()
+    src = (ROOT / "botcore" / "botcore" / "chat" / "web_frontend.py").read_text()
+    assert src.count("ADD COLUMN") == 1                                   # every added column goes through it
+
+
+def test_a_store_opened_twice_at_once_after_an_update_starts_both(tmp_path, monkeypatch):
+    """Two processes open a store from before the pairing columns in the
+    same moment: each sees the columns missing, and both start."""
+    path = tmp_path / "priv" / "webchat.sqlite"
+    wf.WebStore(path).close()
+    db = sqlite3.connect(path)
+    try:
+        db.execute("DROP TABLE pair_codes")
+        db.execute("CREATE TABLE pair_codes(hash TEXT PRIMARY KEY, expires REAL, used REAL)")
+        db.commit()
+    finally:
+        db.close()
+    real, late = wf._add_column, []
+
+    def racing(conn, table, column):
+        if table == "pair_codes" and not late:
+            late.append(1)
+            other = sqlite3.connect(path)
+            try:
+                other.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+                other.commit()
+            finally:
+                other.close()
+        real(conn, table, column)
+    monkeypatch.setattr(wf, "_add_column", racing)
+    store = wf.WebStore(path)
+    try:
+        assert late and store.add_pair_code("c" * 32, via="Settings") > time.time()
+    finally:
+        store.close()
 
 
 def test_a_new_code_ends_the_one_before_and_few_are_made_in_a_window(fe):
@@ -488,7 +755,6 @@ def test_the_server_refuses_words_that_hold_a_pairing_link_and_ends_its_code(fe)
         status, _h, body = owner(fe, "POST", "/api/channels/main/messages", {"text": text})
         assert status == 400 and json.loads(body)["error"] == wf.PAIR_LINK_REFUSED, shape
         assert pair(fe, code)[0] == 401, shape                           # the code no longer works
-        fe._pair_fails.clear()
     code, link, _exp = mint(fe)
     assert owner(fe, "PATCH", f"/api/messages/main/{m['id']}", {"text": f"now {link}"})[0] == 400
     code2, link2, _exp = mint(fe)
@@ -513,6 +779,70 @@ def test_the_server_refuses_words_that_hold_a_pairing_link_and_ends_its_code(fe)
     assert len(log_lines(fe)) == before and pair(fe, code)[0] == 200
     # plain words pass
     assert owner(fe, "POST", "/api/channels/main/messages", {"text": "the step tp=1 is next #tp"})[0] == 200
+
+
+def test_only_the_owners_words_are_checked_for_a_pairing_link(fe):
+    """The line typed on a card is the owner's words; a value the app or
+    the assistant made is not, so a button whose value holds a link-shaped
+    string still works, and ends no code."""
+    got, ev = catcher(fe)
+    code, link, _exp = mint(fe)
+    ref = fe.post_card("dm", card(actions=[CardAction("approve_send", "Draft it", {"row": link}, "primary",
+                                                         "draft", ask="what the reply must say")]))
+    path = f"/api/cards/dm/{ref.id}/actions"
+    assert owner(fe, "POST", path, {"action_id": "approve_send", "selected": link})[0] == 200
+    assert ev.wait(5) and got[-1].value == {"row": link}
+    assert owner(fe, "POST", "/api/diag", {"entries": [{"saw": link}]})[0] == 200
+    assert rows(fe, "SELECT COUNT(*) FROM pair_codes WHERE used IS NULL") == [(1,)]
+    status, _h, body = owner(fe, "POST", path, {"action_id": "approve_send", "text": f"say {link}"})
+    assert status == 400 and json.loads(body)["error"] == wf.PAIR_LINK_REFUSED
+    assert pair(fe, code)[0] == 401
+
+
+def test_the_pairing_log_keeps_its_mode_and_takes_one_link_line_a_minute(fe, monkeypatch):
+    path = fe.store_path.parent / wf.PAIR_LOG_FILE
+    mint(fe)
+    path.chmod(0o644)
+    for _ in range(5):
+        assert owner(fe, "POST", "/api/channels/main/messages",
+                     {"text": f"{PUBLIC_URL}/#tp={'k' * 32}"})[0] == 400
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert sum("typed into the chat" in ln for ln in log_lines(fe)) == 1
+    real = time.monotonic
+    monkeypatch.setattr(wf.time, "monotonic", lambda: real() + wf.PAIR_LINK_LINE_EVERY_S + 1)
+    assert owner(fe, "POST", "/api/channels/main/messages", {"text": f"{PUBLIC_URL}/#tp={'k' * 32}"})[0] == 400
+    assert sum("typed into the chat" in ln for ln in log_lines(fe)) == 2
+    monkeypatch.undo()
+    # many writers at once, across a rotation: no line is lost to a second rotation
+    monkeypatch.setattr(wf, "PAIR_LOG_MAX_BYTES", 2000)
+    threads = [threading.Thread(target=lambda i=i: [fe._pair_audit(f"line {i}-{j} " + "x" * 40) for j in range(40)])
+               for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    kept = path.read_text() + path.with_name(path.name + ".1").read_text()
+    assert path.stat().st_size <= 2000 + 200 and path.with_name(path.name + ".1").stat().st_size > 2000
+    assert all(ln.endswith("x" * 40) for ln in kept.splitlines() if "line " in ln)
+
+
+def test_redacting_a_long_run_takes_time_in_proportion_to_its_length():
+    import signin_addresses as A
+    code = "Zm9vYmFyYmF6cXV4LW1hZGUtdXAtY29kZQ"
+    blobs = ("tp=" + "a" * 200_000, "smtp=" + "b" * 200_000 + " http=x", "x" * 200_000 + "#tp=short",
+             ("#tp=" + "a" * 15) * 10_000, "%23" * 60_000 + "tp=", "a" * 200_000 + "#tp=" + code,
+             ("#tp=" + code) * 5_000, "#tp=" * 50_000)
+    t0 = time.monotonic()
+    out = [A.redact(b) for b in blobs]
+    assert time.monotonic() - t0 < 2.0                                    # the pattern it replaces took minutes
+    assert out[:5] == list(blobs[:5]) and out[7] == blobs[7]
+    assert out[5] == A.PAIR_LEFT_OUT and out[6] == A.PAIR_LEFT_OUT and code not in out[5] + out[6]
+    assert not A.has_pair_link(blobs[0]) and A.has_pair_link(blobs[5])
+    # the address before the fragment goes with it, back to the nearest space, quote or bracket
+    assert A.redact(f"a https://h.example.test/chat/#tp={code} b") == f"a {A.PAIR_LEFT_OUT} b"
+    assert A.redact(f"two {PUBLIC_URL}/#tp={code} and {PUBLIC_URL}/%23tp={code}.") == \
+        f"two {A.PAIR_LEFT_OUT} and {A.PAIR_LEFT_OUT}."
+    assert A.redact(f'"x#tp={code}"') == f'"{A.PAIR_LEFT_OUT}"'
 
 
 def test_every_reader_that_leaves_out_a_sign_in_address_leaves_out_a_pairing_link():
@@ -577,7 +907,9 @@ def test_a_live_code_is_not_spent_while_the_store_is_open_to_others(fe):
     fe.store_path.parent.chmod(0o755)
     try:
         status, _h, body = pair(fe, code)
-        assert status == 409 and "pairing is off" in json.loads(body)["error"]
+        # a caller who is not signed in learns that, never the reason: it names paths
+        assert status == 409 and json.loads(body) == {"error": wf.PAIR_OFF}
+        assert str(fe.store_path.parent) in (fe.pair_refusal() or "") and "priv" not in body.decode()
     finally:
         fe.store_path.parent.chmod(0o700)
     assert pair(fe, code)[0] == 200                                      # it was not burnt by the refusal

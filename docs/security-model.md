@@ -2732,8 +2732,13 @@ machine never counts as the owner's login.*
    chat and on the status light, and finds each code made and each
    pairing in `webchat-pairing.log` beside the store. A request through
    the relay reaches none of the routes that make a code or list or
-   remove a browser. Replacing the token still signs every browser out
-   (docs/webchat.md, Pairing).
+   remove a browser. A browser paired with a code has less than the
+   owner's own sign-in: it makes no code, removes no browser but itself,
+   changes no relay device and saves no setting, so removing it leaves
+   nothing it set up. A wrong code waits the pause and closes nothing;
+   the owner hears of repeated ones at most once a day. A caller who is
+   not signed in is never told why pairing is off. Replacing the token
+   still signs every browser out (docs/webchat.md, Pairing).
 
 **The loopback rule.** The server binds loopback, and loopback is not
 trust: every local user reaches the port, and a page can rebind a name

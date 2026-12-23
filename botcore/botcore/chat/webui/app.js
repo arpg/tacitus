@@ -5925,7 +5925,7 @@ async function pairedList() {
     const out = await call('GET', '/pair/devices');
     box.replaceChildren(...out.devices.map((d) => h('li', { 'data-device': d.id },
       h('span', {}, `${d.label}${d.this ? ' (this browser)' : ''}, paired ${when(d.created, true)} from ${d.via}, last seen ${when(d.seen, true)}`),
-      h('button', { type: 'button', class: 'btn small plain', onclick: () => pairedRemove(d) }, 'Remove'))));
+      (S.me.code_paired && !d.this) ? null : h('button', { type: 'button', class: 'btn small plain', onclick: () => pairedRemove(d) }, 'Remove'))));
     if (!out.devices.length) box.append(h('li', { class: 'empty' }, 'No browser is paired with a one-time code.'));
     if (out.token) box.append(h('li', { class: 'empty' }, `Browsers that signed in with the sign-in code from the file show as one: ${B.product} cannot tell them apart. To sign all of them out, and every browser above, put a new code in that file on ${B.product}'s computer (${out.token_file}).`));
   } catch (e) {
@@ -6044,7 +6044,8 @@ async function boot() {
   // the owner's own phone through the relay too, when the bot lets it (owner_routes, handoff).
   const routes = ownerRoutes(), shown = settingsShown();
   $('pair-phone').hidden = !(routes === 'handoff' ? Boolean(S.me.handoff) : routes === 'all' && Boolean(S.me.relay));
-  $('pair-once-open').hidden = $('paired-open').hidden = T.relay || routes !== 'all' || !S.me.pair_codes; // the owner's own copy only
+  $('pair-once-open').hidden = T.relay || routes !== 'all' || !S.me.pair_codes; // the owner's own copy only
+  $('paired-open').hidden = $('pair-once-open').hidden && !S.me.code_paired; // a browser paired with a code sees the list, to remove itself
   $('go-notify').hidden = !S.me.push;
   $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
   $('go-routing').hidden = T.relay || !shown.routing;

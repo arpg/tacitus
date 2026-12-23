@@ -668,6 +668,8 @@ class Stub:
         # Settings, Pair a browser and Paired browsers: None leaves /api/me's `pair_codes` out; a list is the
         # browsers paired with a one-time code, each code made is counted, and each Remove recorded.
         self.paired: list[dict] | None = None
+        # True: this browser signed in with a one-time code (/api/me's `code_paired`).
+        self.code_paired = False
         self.pair_codes_made = 0
         self.paired_removed: list[str] = []
         self.post_taps: list[bool] = []  # each message POST: whether the app marked it a tap
@@ -1937,7 +1939,9 @@ class Handler(BaseHTTPRequestHandler):
                                     **({"brand": s.brand} if s.brand is not None else {}),
                                     **({"rooms": s.rooms} if s.rooms is not None else {}),
                                     **({"relay": True} if s.relay_pairing else {}),
-                                    **({"owner_routes": "all", "pair_codes": True} if s.paired is not None else {}),
+                                    **({"owner_routes": "none" if s.code_paired else "all",
+                                        "pair_codes": not s.code_paired, "code_paired": s.code_paired}
+                                       if s.paired is not None else {}),
                                     **({"passkeys": s.passkey_apps} if s.passkey_apps else {}),
                                     **({"owner_routes": s.owner_routes, "handoff": s.handoff} if s.owner_routes else {})})
         if parts == ["settings", "routing"] and "routing" in s.settings:

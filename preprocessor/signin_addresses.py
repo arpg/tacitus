@@ -62,7 +62,12 @@ LEFT_OUT = "[a sign-in address, its code left out]"
 # A pairing link of the web chat: the address up to the fragment, then the
 # fragment `#tp=<code>` (the `#` may arrive percent-encoded). The fragment's
 # name is web_frontend.PAIR_CODE_FRAGMENT.
-PAIR_LINK_RE = re.compile(r"[^\s<>|\"']*(?:#|%23)tp=[A-Za-z0-9_-]{16,}", re.I)
+# PAIR_LINK_RE finds the fragment alone; the address before it is the run
+# back to the nearest space, quote or bracket (_pair_links), found in one
+# pass, so a long run of text costs time in proportion to its length.
+PAIR_LINK_RE = re.compile(r"(?:#|%23)tp=[A-Za-z0-9_-]{16,}", re.I)
+_PAIR_MARKS = ("#tp=", "%23tp=")
+_RUN_END_RE = re.compile(r"[\s<>|\"']")
 PAIR_LEFT_OUT = "[a pairing link, its code left out]"
 _SCHEME_RE = re.compile(r"^https?://", re.I)
 
@@ -104,9 +109,34 @@ def has_address(text: str) -> bool:
     return bool(queries(text))
 
 
+def _has_pair_mark(low: str) -> bool:
+    return any(mark in low for mark in _PAIR_MARKS)
+
+
 def has_pair_link(text: str) -> bool:
     """Whether `text` holds a pairing link of the web chat."""
-    return bool(text) and PAIR_LINK_RE.search(_normal(text)) is not None
+    if not text:
+        return False
+    plain = _normal(text)
+    return _has_pair_mark(plain.lower()) and PAIR_LINK_RE.search(plain) is not None
+
+
+def _pair_links(plain: str) -> str:
+    """`plain` with each pairing link in place of PAIR_LEFT_OUT: the
+    fragment and the address before it, back to the nearest space, quote or
+    bracket. Each character is read a fixed number of times."""
+    out, done = [], 0
+    for m in PAIR_LINK_RE.finditer(plain):
+        start = done
+        for sep in _RUN_END_RE.finditer(plain, done, m.start()):
+            start = sep.end()
+        out.append(plain[done:start])
+        if start > done or not done:
+            out.append(PAIR_LEFT_OUT)
+        # else: a second fragment in the run a placeholder already stands for
+        done = m.end()
+    out.append(plain[done:])
+    return "".join(out)
 
 
 def redact(text: str) -> str:
@@ -120,8 +150,8 @@ def redact(text: str) -> str:
     plain = _normal(text)
     low = plain.lower()
     out = plain
-    if "tp=" in low:
-        out = PAIR_LINK_RE.sub(PAIR_LEFT_OUT, out)
+    if _has_pair_mark(low):
+        out = _pair_links(out)
     if "localhost" in low or "127.0.0.1" in low:
         out = ADDRESS_RE.sub(lambda m: LEFT_OUT if _is_signin(_query(m.group(0))) else m.group(0), out)
     return text if out == plain else out

@@ -862,6 +862,31 @@ def test_pair_a_browser_clears_its_link_and_paired_browsers_removes_one(app):
     assert not errors, errors
 
 
+def test_a_browser_paired_with_a_code_removes_only_itself_and_makes_no_code(app):
+    """In a browser that signed in with a one-time code, Settings offers no
+    Pair a browser, and Paired browsers has Remove on this browser's row alone."""
+    from playwright.sync_api import expect
+    now = __import__("time").time()
+
+    def setup(stub):
+        stub.code_paired = True
+        stub.paired = [{"id": "aaaa0000aaaa0000", "label": "Safari on iPhone", "created": now - 600, "seen": now - 60,
+                        "via": "Settings", "parent": "", "this": True},
+                       {"id": "bbbb1111bbbb1111", "label": "Firefox on Linux", "created": now - 9000, "seen": now - 300,
+                        "via": "the command", "parent": "", "this": False}]
+    page, _stub, errors = app(setup=setup)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#open-settings")
+    expect(page.locator("#pair-once-open")).to_be_hidden()
+    page.click("#paired-open")
+    rows = page.locator("#paired-list li")
+    expect(rows).to_have_count(3)
+    expect(rows.nth(0)).to_contain_text("(this browser)")
+    expect(rows.nth(0).locator("button")).to_have_count(1)
+    expect(rows.nth(1).locator("button")).to_have_count(0)
+    assert not errors, errors
+
+
 def test_paired_browsers_shows_only_in_the_owners_own_web_chat(app):
     from playwright.sync_api import expect
     page, _stub, errors = app()

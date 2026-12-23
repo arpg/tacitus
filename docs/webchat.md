@@ -236,16 +236,29 @@ surface that made its code, and the hash of the pairing token at that
 time. The row is checked on every request. Settings, then Paired
 browsers (`GET /api/pair/devices`) lists them with Remove
 (`POST /api/pair/devices/remove`): the removed browser's next request
-gets 401, its open event stream ends within a ping, and its push
-subscriptions go. A browser paired from a code that was made in a paired
-browser goes with that browser, and so does a code made there and not
-yet used, so one Remove undoes a mistaken pairing whole. Browsers paired
+gets 401, its open event stream ends within a second (the stream asks
+on the clock, however fast events come), and its push subscriptions go.
+The code is spent and the row made in one transaction, and no row is
+made without the hash of the token. Browsers paired
 with the long-lived token keep the token as their cookie and show as one
 row: the server cannot tell them apart. Replacing the token file signs
 them out, and every paired browser with them (each row names the token
 it was paired under). A row ends a year after the pairing, with its
 cookie. A relayed request reaches none of these routes
 (`relay_client.DENIED_PREFIXES`, and the 403 below).
+
+*What a paired browser may not do.* A browser that signed in with a
+one-time code reads and chats as the owner does, and acts on cards. It
+does not make, widen or remove access: it makes no pairing code, removes
+no browser but itself, sends no change to `/api/relay/...` (pairing a
+phone, a handoff, approving or revoking a device) and saves no settings
+page. Each answers 403 with the reason and where to do it. Those need
+the sign-in on the owner's network or the token cookie. So Remove undoes
+a mistaken pairing whole: the browser left no code, no device and no
+setting behind. `/api/me` says `code_paired`, and Settings there offers
+no Pair a browser and Remove on its own row only. The store also removes
+with a browser each one whose row names it as `parent`, and the unspent
+codes that name it; no route writes such a row.
 
 *The record.* Each code made, each pairing and each removal writes one
 line to the bot's log and to `webchat-pairing.log` beside the store
@@ -254,27 +267,39 @@ browser's label and id, never a code, a hash or a cookie). A pairing
 also tells the owner once, as a must-read notice on the status light
 (`browser-paired`) and a post in the DM: "A browser (Safari on iPhone)
 was paired with Tacitus at 14:05 on 3 March. If that was not you, open
-Settings, then Paired browsers, and tap Remove beside it". A wrong code
-waits the pause; five in ten minutes tell the owner once
-(`pairing-attempts`), and from the tenth every code answers 429 until
-the window passes.
+Settings, then Paired browsers, and tap Remove beside it". The notices
+are posted once the pairing lock is free. A wrong code waits the pause
+and closes nothing: a code is 24 random bytes, so the pause and the one
+attempt at a time are the whole limit, and no caller of the open pairing
+route can shut pairing for the owner. Five wrong codes in ten minutes
+write one line to the pairing log per ten minutes, with the count since
+the web chat started, and tell the owner (`pairing-attempts`): never
+while such a notice waits unread, and at most once a day. One writer
+rotates and writes the pairing log at a time, and each write sets its
+mode again.
 
 *A pairing link in the chat.* The composer sends no text that holds a
-pairing link, and the server refuses one in any JSON body or upload text
-(400, `PAIR_LINK_REFUSED`) before it stores, dispatches or hands on a
-word, and ends the code in it. `signin_addresses.redact` leaves a
+pairing link, and the server refuses one in the owner's own words (a
+message, an edit, an upload's text, the line typed on a card or on a
+Home item; 400, `PAIR_LINK_REFUSED`) before it stores, dispatches or
+hands on a word, and ends the code in it. A value the app or the
+assistant made (a button's value, a settings page) is not read for one.
+This is a guard against a mistake, not a lock: a code pasted without the
+link's `#tp=` before it is not seen. The pairing log takes one line a
+minute for such refusals. `signin_addresses.redact` leaves a
 pairing link out wherever it leaves a sign-in address out (the store's
 `owner_text` filter, the bot's log, the thread history, the briefing's
 chat read, exports, titles and the conversation index), which covers
-the other front ends. The Pair a browser dialog clears its link and QR
-code when it closes.
+the other front ends, in time in proportion to the text's length. The
+Pair a browser dialog clears its link and QR code when it closes.
 
 *The command's store.* `scripts/webchat-pair.py` opens the store
 writer-only, without `start()`'s checks, so `new_pair_code` and
 `pair_browser` make them (`pair_refusal`): a chat block that is not the
 owner's, a store or token where another user could reach it, or no
 token, and no code is made or spent; the command prints why, and the
-server answers 409.
+server answers 409 without the reason (it names paths, and the caller of
+the pairing route is not signed in); the reason is in the bot's log.
 
 Anything else: 401 JSON `{"error": "not the owner"}`. When the header
 named the owner's login and the peer check refused it on a Mac, the body
@@ -436,10 +461,10 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute's text for Copy for Claude, The commute) only to a request that may act on a card, 403 to a device below "all" |
 | POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 300 characters at most and only for an action the card stored with `ask` |
 | GET | `/api/events` | SSE; `Last-Event-ID` or `?since=<seq>` replays from that seq; `id:` is the event seq; `event:` is the type; `data:` is the message JSON (`channel` events carry the channel row, `light` events the status light's summary as `GET /api/status` gives it, without `details` (Status light), `home` events `{"at"}` or `{"report"}` (Home changed; each app reads `/api/home` again for its own zone), `thread_state` events `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap"}` (`tap`: the state says only that a card waits, Action requests), `release` events `{"bundle"}` when the bot signs a new release of the app, `read` events `{"channel", "thread_key", "unread", "unread_threads", "as_of"}` when a thread read on some device changes the channel's counts, `thread_key` "" for the whole channel); a `: ping` comment every 20 s |
-| POST | `/api/pair` | `{"token"}` or `{"code"}` → sets the cookie (the token, or a paired browser's own); 401 for a wrong one, 429 past ten wrong codes in ten minutes, 409 when pairing is off |
-| POST | `/api/pair/code` | `{}` → `{"link", "qr", "expires"}`: a one-time pairing link; 429 past six in ten minutes. The owner's own web chat only |
+| POST | `/api/pair` | `{"token"}` or `{"code"}` → sets the cookie (the token, or a paired browser's own); 401 for a wrong one, 429 when another attempt holds the lock for ten seconds, 409 when pairing is off |
+| POST | `/api/pair/code` | `{}` → `{"link", "qr", "expires"}`: a one-time pairing link; 429 past six in ten minutes. The owner's own web chat only, and never a browser paired with a code (403) |
 | GET | `/api/pair/devices` | `{"devices": [{"id", "label", "created", "seen", "via", "parent", "this"}], "token", "token_file"}`: the browsers paired with a one-time code; `token` says whether browsers may be paired with the token too. The owner's own web chat only |
-| POST | `/api/pair/devices/remove` | `{"device"}` → `{"removed": [ids]}`: that browser, and each paired from a code made in it; 404 for an unknown id. The owner's own web chat only |
+| POST | `/api/pair/devices/remove` | `{"device"}` → `{"removed": [ids]}`: that browser; 404 for an unknown id; 403 from a browser paired with a code that names another. The owner's own web chat only |
 | GET | `/api/push/vapid` | `{"key": "<base64url P-256 point>"}`, the `applicationServerKey`; 404 when push is off |
 | POST | `/api/push/subscribe` | the browser's `PushSubscription.toJSON()` → `{"ok": true}` |
 | POST | `/api/diag` | `{"entries": [...]}`: what the app saw while it could not connect (storage state, display mode, the error); logged as `web chat diag:` lines, at most 20 per call, never stored → `{"ok": true, "logged": n}` |
