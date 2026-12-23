@@ -65,7 +65,6 @@ def lock(card: Any) -> Any:
     return card
 
 
-
 # The card kinds Home holds with one list (the web block's `home.one_list`):
 # a reply that waits, a close proposal, a close note and a work case's
 # cards. None needs the token; Home lists each as an item with the card's

@@ -154,7 +154,7 @@ if _BOTCORE not in sys.path:
     sys.path.insert(0, _BOTCORE)
 from botcore.chat.action_requests import GATED as _GATED  # noqa: E402
 
-log =logging.getLogger("chat.web.home.items")
+log = logging.getLogger("chat.web.home.items")
 
 # How long Undo takes back a Done, No reply needed, Waiting or Later; the ledger
 # write waits this long.
