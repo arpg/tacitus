@@ -479,7 +479,7 @@ def test_every_unified_read_is_checked_as_its_graph_actions_twin():
         ("mail_actions", "search")
 
 
-def test_sealed_unified_outlook_reads_return_the_record(priv):
+def test_sealed_unified_outlook_reads_return_the_record(priv, monkeypatch):
     _sealed(priv)
     msg = dict(_msg(1), body={"contentType": "text", "content": "SECRET BODY TEXT"},
                bodyPreview="SECRET PREVIEW")
@@ -497,8 +497,11 @@ def test_sealed_unified_outlook_reads_return_the_record(priv):
                                      "room-run-2", json.dumps(rows))
     assert refusal == "" and "SECRET" not in out
     assert json.loads(out)[0]["preview"].startswith("Pat asks")
-    # the same output as a Gmail read passes as gmail_client's does
-    out, _ = mp.release_filter("mail_actions", "search", ["search", "--provider", "gmail"],
+    # the same output as a Gmail read passes as gmail_client's does (the
+    # gate reads the row's thread itself; here the thread holds nothing more)
+    monkeypatch.setattr(mp, "_gmail_thread", lambda thread_id, account, **k: {"thread_id": thread_id,
+                                                                            "messages": []})
+    out, _ =mp.release_filter("mail_actions", "search", ["search", "--provider", "gmail"],
                                "room-run-3", json.dumps(rows))
     assert "SECRET" in out
 

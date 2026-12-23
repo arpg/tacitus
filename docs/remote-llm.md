@@ -877,18 +877,33 @@ thread when a lane acts on it or the user asks in a room or thread.
   checking a cron lane's read refuses it.
 - **Gmail reads.** A Gmail read through the mediator (`gmail_client.py`
   `search`, `get-message`, `get-thread`, `get-draft`, `list-attachments`
-  and `download-attachment`, and `mail_actions.py --provider gmail`) passes
-  the same rule as its Outlook twin (`mail_privacy.gmail_read`). The local
-  model keeps no record of Gmail mail, so each row's level is decided in
-  code from the row itself: its sender, its recipients and the text it
-  carries. A kept row comes back as the keep view an Outlook row gets,
-  with no summary in it (`remote_unread`). A cron lane loses a row kept
-  on the machine and is refused such a message or a thread that holds
-  one. No row of a thread is more open than the strictest row of the same
-  read. The files of a kept Gmail message are refused before the read
-  runs: the mediator reads the message itself first to decide. A row at
-  `full` comes back as the Gmail verb printed it, in every mode. This is
-  the rule for every Gmail read the mail mediator runs.
+  and `download-attachment`, `mail_actions.py --provider gmail`, and
+  `graph_actions.py get-gmail-draft`) passes the same rule as its Outlook
+  twin (`mail_privacy.gmail_read`). The local model keeps no record of
+  Gmail mail, so each row's level is decided in code from the row itself:
+  its sender, its recipients and the text it carries. A kept row comes
+  back as the keep view an Outlook row gets, with no summary in it
+  (`remote_unread`). A cron lane loses a row kept on the machine and is
+  refused such a message or a thread that holds one.
+
+  No row is more open than its thread. With no record to give a thread's
+  level, the mediator reads the thread itself, owner-side, before it
+  serves one message, one draft or a message's files, and takes the
+  strictest level among the thread's messages; a thread it cannot read
+  refuses the read. A search reads each distinct thread of its rows, up
+  to `GMAIL_SEARCH_THREADS` (25); a row of a thread past that, or of one
+  that cannot be read, is withheld as kept. A forward opens a thread of
+  its own, so text that a message quotes or forwards counts as the text
+  of the people named on its header lines (`From:`, `To:`, `Cc:`) and on
+  a reply's "On ... wrote:" line. Quoted text with no such line and no
+  kept message in its thread is not recognised. A turn that reads in
+  full (`chat_reads`) asks for no thread.
+
+  The files of a kept Gmail message are refused before the read runs:
+  the mediator reads the message and its thread first to decide. A row
+  at `full` comes back as the Gmail verb printed it, in every mode. This
+  is the rule for every Gmail read the mail mediator runs. It is not the
+  rule for the hosted Gmail connector (Not built, below).
 - **The tagger** (`mail_tagger.py`) calls the remote model instead of
   Claude Haiku. Under `off` or `shadow`, with a local model set up, the
   hosted tagger still never gets kept mail: those messages go to the
@@ -959,6 +974,11 @@ the sealed inputs for a true A/B.
 The calendar shim live, pseudonymization, Teams DMs through the gate,
 the local model's records for Gmail mail (so `sealed` seals no ordinary
 Gmail mail, and a kept Gmail message's view holds no summary),
+the keep rules on the hosted Gmail connector (a chat turn and a cron
+agent are granted its `search_threads` and `get_thread`, which do not
+pass the mail mediator, so a hosted lane reads a kept Gmail message in
+full through them; the grants are in `run-agent.sh` and
+`preprocessor/chatbot/turn_prompt.py`),
 attachments (`scan-attachments` and `download-attachment` still
 return text and files in every mode), and the live agent for scheduling
 turns inside the EA channel, the DM and the project rooms, which stay on

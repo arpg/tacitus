@@ -5,7 +5,9 @@ loses or is refused what is kept on the machine, the files of kept mail
 stay with the mail, and ordinary Gmail mail comes back as the Gmail verb
 printed it. Made-up people and domains only; nothing reaches the network,
 the local model or the real private dir."""
+import ast
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +70,21 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(mp, "_inline_records", no_model)
     monkeypatch.setattr(mp, "_ghost", no_model)
     monkeypatch.setattr(mp, "_ghost_record", no_model)
+    # The gate reads a row's thread owner-side; here that read is this
+    # table, and a thread it does not hold has no other message.
+    THREADS.clear()
+    ASKED.clear()
+
+    def thread(thread_id, account, timeout=0):
+        ASKED.append((thread_id, account))
+        if thread_id in DOWN:
+            raise RuntimeError("the thread could not be read")
+        return {"thread_id": thread_id, "messages": list(THREADS.get(thread_id, []))}
+    monkeypatch.setattr(mp, "_gmail_thread", thread)
+    monkeypatch.setattr(mp, "_gmail_default_account", lambda: OWN_ACCOUNT)
+    monkeypatch.setattr(mp, "_gmail_cli", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("a test reached for the real mailbox")))
+    DOWN.clear()
     _write_cfg(d)
     data = {"version": 1, "rules": [], "calibration": []}
     pr.seed(data)
@@ -99,6 +116,9 @@ def outlook(mid="g1", conv="t1", frm=KEPT, name="Lee Rowan", body=RAW) -> dict:
 
 
 OUTLOOK_READ = {"on": False}
+THREADS: dict = {}     # thread id -> the messages the owner-side thread read returns
+ASKED: list = []       # (thread id, account) of each owner-side thread read
+DOWN: set = set()      # thread ids whose owner-side read fails
 
 
 def served(tool, verb, argv, run, data):
@@ -136,6 +156,63 @@ def test_every_gmail_verb_the_mediator_runs_is_a_gated_read_or_hands_over_no_mai
     assert mp.gmail_read("gmail_client", "create-draft", []) == ""
     assert mp.gated_read(*GET[:2], GET[2]) and not mp.gated_read("gmail_client", "list-drafts", [])
     assert not mp.gated_read("drive_client", "read", [])
+
+
+def _verbs_that_reach_gmail(module: str) -> set:
+    """The CLI verbs of preprocessor/<module>.py whose handler (`cmd_<verb>`)
+    names the Gmail client or the Gmail backend in its own code."""
+    src = (Path(mp.__file__).resolve().parent / f"{module}.py").read_text()
+    out = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("cmd_"):
+            body = ast.get_source_segment(src, node) or ""
+            if "gmail" in body.lower():
+                out.add(node.name[4:].replace("_", "-"))
+    return out
+
+
+def test_every_other_mediated_tool_that_reaches_gmail_is_gated_too(env):
+    """The mediator is the wall, so the check covers every tool it runs
+    whose code reaches the Gmail client, not the two Gmail CLIs alone: a
+    mediated verb that reads Gmail mail is a gated read, by name."""
+    no_mail = {
+        # label changes on the Gmail backend; they print no mail
+        "archive-message", "archive-conversation",
+        # the list a Gmail install's mailbox is read through is Graph's own
+        # shape, gated as graph_actions' reads are (the last test here)
+    }
+    reach = _verbs_that_reach_gmail("graph_actions") & M.SAFE["graph_actions"]
+    assert "get-gmail-draft" in reach
+    reads = reach - no_mail - mp.RELEASE_VERBS
+    assert reads == set(mp.GRAPH_GMAIL_READS), reads
+    assert set(mp.GRAPH_GMAIL_READS.values()) <= mp.SEAL_VERBS
+    for verb in reads:
+        assert mp.gated_read("graph_actions", verb, [verb])
+    # No other mediated tool's code names the Gmail client.
+    here = Path(mp.__file__).resolve().parent
+    known = {"gmail_client", "mail_actions", "graph_actions"}
+    for tool in set(M.SAFE) - known:
+        path = here / f"{tool}.py"
+        if path.exists():
+            assert not re.search(r"^\s*(?:import|from)\s+(?:preprocessor\.)?gmail_(?:client|backend)\b",
+                                 path.read_text(), re.M), tool
+    # The proof: a reply draft to a keep-list person, which quotes that
+    # person's text, is the keep view by this route as by get-draft.
+    draft = {"from": ME, "to": KEPT, "cc": "", "bcc": "", "subject": "Re: The site visit",
+             "body": "Yes.\n\n> " + RAW, "conversation_id": "t1", "message_id": "g9", "attachments": [],
+             "reply_to": "", "redirects": [], "remote_resources": [], "text_parts": [],
+             "fingerprint": "f" * 16, "quote_cut": 4}
+    argv = ["get-gmail-draft", "--email", OWN_ACCOUNT, "--draft-id", "d1", "--with-fingerprint"]
+    want, _ = served("gmail_client", "get-draft", ["get-draft", "--email", OWN_ACCOUNT, "--draft-id", "d1"],
+                     CHAT, draft)
+    got, refusal = served("graph_actions", "get-gmail-draft", argv, CHAT, draft)
+    assert refusal == "" and got == want and got["kept_level"] == "Kept on your machine"
+    assert "RAW" not in json.dumps(got)
+    assert served("graph_actions", "get-gmail-draft", argv, CRON, draft) == (None, mp.KEPT_REFUSAL)
+    import mail_mediator
+    boom = RuntimeError("the rules did not load")
+    assert mail_mediator._gate_error("graph_actions", "get-gmail-draft", CRON, boom, argv).startswith(
+        "The mail gate failed")
 
 
 # ── the same view as Outlook ──────────────────────────────────────────
@@ -237,9 +314,177 @@ def test_no_row_of_a_gmail_thread_is_more_open_than_its_strictest_row(env):
                                                          "--thread-id", "t1"], CHAT, thread)
     assert refusal == "" and [m["kept_level"] for m in out["messages"]] == ["Kept on your machine"] * 2
     assert "RAW" not in json.dumps(out)
-    # the reply read alone, with nothing on it of the kept sender, is ordinary mail
+    # the reply read alone is no more open: the gate reads its thread itself
+    THREADS["t1"] = [gmail("g1"), reply]
+    for run in (CHAT, CRON):
+        ASKED.clear()
+        out, refusal = served(*GET, run, reply)
+        assert ASKED == [("t1", OWN_ACCOUNT)]
+        if run == CRON:
+            assert (out, refusal) == (None, mp.KEPT_REFUSAL)
+        else:
+            assert refusal == "" and out["kept_level"] == "Kept on your machine" and "RAW" not in json.dumps(out)
+    # in a thread with no kept message it is ordinary mail, as the verb printed it
+    THREADS["t1"] = [gmail("g0", frm=PLAIN), reply]
     raw = json.dumps(reply, indent=2)
     assert mp.release_filter(*GET, CHAT, raw) == (raw, "")
+
+
+KEPT_THREAD = "t1"
+
+
+def _kept_thread():
+    """A thread that holds one message from a keep-list person."""
+    THREADS[KEPT_THREAD] = [gmail("g1"), gmail("g2", frm=PLAIN, name="Kim", body="Agreed.\n\n> " + RAW)]
+
+
+def test_a_draft_in_a_kept_thread_is_kept_whoever_it_is_addressed_to(env):
+    _kept_thread()
+    draft = {"from": ME, "to": PLAIN, "cc": "", "bcc": "", "subject": "Re: The site visit",
+             "body": "For you.\n\n> " + RAW, "conversation_id": KEPT_THREAD, "message_id": "g9",
+             "attachments": [], "reply_to": "", "redirects": [], "remote_resources": [], "text_parts": []}
+    for tool, verb, argv in (
+            ("gmail_client", "get-draft", ["get-draft", "--email", OWN_ACCOUNT, "--draft-id", "d1"]),
+            ("mail_actions", "get-draft", ["get-draft", "--provider", "gmail", "--draft-id", "d1"]),
+            ("graph_actions", "get-gmail-draft", ["get-gmail-draft", "--email", OWN_ACCOUNT, "--draft-id", "d1"])):
+        out, refusal = served(tool, verb, argv, CHAT, draft)
+        assert refusal == "" and out["kept_level"] == "Kept on your machine", tool
+        assert "RAW" not in json.dumps(out)
+        assert served(tool, verb, argv, CRON, draft) == (None, mp.KEPT_REFUSAL), tool
+    # the unified CLI names no account: the gate reads the thread in the install's own
+    assert ASKED[2] == (KEPT_THREAD, OWN_ACCOUNT)
+
+
+def test_a_third_persons_reply_in_a_kept_thread_is_kept_alone_and_in_a_search(env):
+    _kept_thread()
+    reply = THREADS[KEPT_THREAD][1]
+    out, refusal = served(*GET, CHAT, reply)
+    assert refusal == "" and out["kept_level"] == "Kept on your machine" and "RAW" not in json.dumps(out)
+    assert served(*UNIFIED_GET, CRON, unified("g2", frm=PLAIN, name="Kim", body="> " + RAW)) == (
+        None, mp.KEPT_REFUSAL)
+    rows = [{"id": "g2", "thread_id": KEPT_THREAD, "subject": "Re: The site visit", "from": f"Kim <{PLAIN}>",
+             "to": ME, "date": DATE, "snippet": RAW, "label_ids": ["INBOX"]},
+            {"id": "g7", "thread_id": "t7", "subject": "Lunch", "from": f"Kim <{PLAIN}>", "to": ME,
+             "date": DATE, "snippet": "Noon?", "label_ids": ["INBOX"]}]
+    argv = ["search", "--email", OWN_ACCOUNT, "--query", "x"]
+    out, refusal = served("gmail_client", "search", argv, CHAT, rows)
+    assert refusal == "" and out[0]["kept_level"] == "Kept on your machine" and out[1] == rows[1]
+    assert "RAW" not in json.dumps(out)
+    out, refusal = served("gmail_client", "search", argv, CRON, rows)
+    assert refusal == "" and [r.get("id") for r in out if r.get("id")] == ["g7"] and "RAW" not in json.dumps(out)
+    # each distinct thread is read once
+    ASKED.clear()
+    served("gmail_client", "search", argv, CRON, rows + [dict(rows[1], id="g8")])
+    assert sorted(ASKED) == [(KEPT_THREAD, OWN_ACCOUNT), ("t7", OWN_ACCOUNT)]
+
+
+def test_the_files_of_any_message_in_a_kept_thread_stay_with_the_mail(env, monkeypatch):
+    _kept_thread()
+    monkeypatch.setattr(mp, "_gmail_message", lambda mid, account="": unified(mid, frm=PLAIN, name="Kim"))
+    argv = ["download-attachment", "--email", OWN_ACCOUNT, "--message-id", "g2", "--output", "/x/f.pdf"]
+    assert mp.release_precheck("gmail_client", "download-attachment", argv, CHAT) == mp.GMAIL_FILES_REFUSAL
+    assert mp.release_precheck("gmail_client", "download-attachment", argv, CRON) == mp.KEPT_REFUSAL
+    argv = ["list-attachments", "--email", OWN_ACCOUNT, "--message-id", "g2"]
+    assert mp.release_precheck("gmail_client", "list-attachments", argv, CRON) == mp.KEPT_REFUSAL
+    # the same message in a thread with no kept mail
+    THREADS[KEPT_THREAD] = [gmail("g2", frm=PLAIN)]
+    argv = ["download-attachment", "--email", OWN_ACCOUNT, "--message-id", "g2", "--output", "/x/f.pdf"]
+    assert mp.release_precheck("gmail_client", "download-attachment", argv, CRON) == ""
+
+
+def test_text_forwarded_or_quoted_from_a_kept_person_is_kept_in_a_thread_of_its_own(env):
+    """A forward opens a new thread, so the thread read finds nothing: the
+    header lines of the forwarded text name whose text it is."""
+    forward = {"from": ME, "to": PLAIN, "cc": "", "bcc": "", "subject": "Fwd: The site visit",
+               "body": ("FYI\n\n---------- Forwarded message ---------\n"
+                        f"From: Lee Rowan <{KEPT}>\nDate: {DATE}\nSubject: The site visit\nTo: {ME}\n\n" + RAW),
+               "conversation_id": "t40", "message_id": "g40", "attachments": [], "reply_to": "",
+               "redirects": [], "remote_resources": [], "text_parts": []}
+    argv = ["get-draft", "--email", OWN_ACCOUNT, "--draft-id", "d40"]
+    out, refusal = served("gmail_client", "get-draft", argv, CHAT, forward)
+    assert refusal == "" and out["kept_level"] == "Kept on your machine" and "RAW" not in json.dumps(out)
+    assert served("gmail_client", "get-draft", argv, CRON, forward) == (None, mp.KEPT_REFUSAL)
+    # a reply's attribution line, wrapped as a mail program wraps it
+    quoted = gmail("g41", "t41", frm=PLAIN, name="Kim",
+                   body=f"Yes.\n\nOn Tue, Nov 3, 2026 at 6:00 PM Lee Rowan <{KEPT}>\nwrote:\n> " + RAW)
+    assert served(*GET, CRON, quoted) == (None, mp.KEPT_REFUSAL)
+    # a person under a rule of the owner's gives the text that rule's level
+    facts = dict(forward, body=forward["body"].replace(KEPT, FACTS), message_id="g42", conversation_id="t42")
+    out, refusal = served("gmail_client", "get-draft", argv, CHAT, facts)
+    assert refusal == "" and out["kept_level"] == "Facts only" and "RAW" not in json.dumps(out)
+    # the owner's own address on such a line, or an ordinary person's, keeps nothing
+    plain = dict(forward, body=forward["body"].replace(KEPT, PLAIN), message_id="g43", conversation_id="t43")
+    raw = json.dumps(plain, indent=2)
+    assert mp.release_filter("gmail_client", "get-draft", argv, CRON, raw) == (raw, "")
+    assert mp._quoted_people(f"> From: A <a@x.example.org>\nplain a2@x.example.org text") == ["a@x.example.org"]
+
+
+def test_a_thread_the_gate_cannot_read_closes_the_read(env):
+    """One message or draft: refused. A search: the row is withheld as
+    kept, and so is every row of a thread past the number one search reads."""
+    DOWN.add("t5")
+    row = gmail("g5", "t5", frm=PLAIN)
+    for run in (CHAT, CRON):
+        out, refusal = served(*GET, run, row)
+        assert out is None and refusal.startswith("The mail gate could not check this read"), run
+    rows = [{"id": "g5", "thread_id": "t5", "subject": "A", "from": f"Kim <{PLAIN}>", "to": ME, "date": DATE,
+             "snippet": "one"},
+            {"id": "g6", "thread_id": "t6", "subject": "B", "from": f"Kim <{PLAIN}>", "to": ME, "date": DATE,
+             "snippet": "two"}]
+    argv = ["search", "--email", OWN_ACCOUNT, "--query", "x"]
+    out, refusal = served("gmail_client", "search", argv, CRON, rows)
+    assert refusal == "" and [r.get("id") for r in out if r.get("id")] == ["g6"]
+    out, refusal = served("gmail_client", "search", argv, CHAT, rows)
+    assert out[0]["kept_level"] == "Kept on your machine" and "one" not in json.dumps(out[0]) and out[1] == rows[1]
+    DOWN.clear()
+    many = [{"id": f"m{i}", "thread_id": f"th{i}", "subject": "S", "from": f"Kim <{PLAIN}>", "to": ME,
+             "date": DATE, "snippet": "s"} for i in range(mp.GMAIL_SEARCH_THREADS + 3)]
+    ASKED.clear()
+    out, refusal = served("gmail_client", "search", argv, CRON, many)
+    assert refusal == "" and len(ASKED) == mp.GMAIL_SEARCH_THREADS
+    assert [r["id"] for r in out if r.get("id")] == [f"m{i}" for i in range(mp.GMAIL_SEARCH_THREADS)]
+    assert any("3 result(s) kept" in str(r.get("_note")) for r in out)
+
+
+def test_a_turn_that_reads_in_full_asks_for_no_thread(env, monkeypatch):
+    monkeypatch.setattr(mp, "run_turn", lambda run_id: object() if run_id == CHAT else None)
+    monkeypatch.setattr(mp, "_read", lambda level, turn: "full" if turn is not None else level)
+    raw = json.dumps(gmail(frm=PLAIN), indent=2)
+    assert mp.release_filter(*GET, CHAT, raw) == (raw, "") and ASKED == []
+
+
+def test_a_message_with_no_id_is_no_shape_the_gate_serves(env):
+    for verb, argv in (("get-message", GET[2]),
+                       ("get-draft", ["get-draft", "--email", OWN_ACCOUNT, "--draft-id", "d1"])):
+        row = gmail()
+        row["id"] = ""
+        for run in (CHAT, CRON):
+            out, refusal = served("gmail_client", verb, argv, run, row)
+            assert out is None and refusal.startswith("The mail gate could not check this read"), (verb, run)
+    # an error, or a note with no message field, is not a message
+    err = json.dumps({"error": "No Gmail credentials for " + OWN_ACCOUNT, "subject": "x"})
+    assert mp.release_filter(*GET, CRON, err) == (err, "")
+    assert mp.gmail_rows("search-mail", [{"_note": "nothing found"}]) == [{"_note": "nothing found"}]
+
+
+def test_no_view_of_a_kept_gmail_row_carries_a_gmail_text_field(env):
+    """The fields only Gmail's verbs print (the HTML body, each text part,
+    link and image lists) are text of the message: a view that keeps a
+    row's other fields drops them."""
+    shaped = mp._gmail_row(dict(gmail(), text_parts=[RAW], redirects=["https://example.org/RAW"],
+                                remote_resources=["https://example.org/RAW.png"], images_hint="RAW",
+                                quote_cut=3))
+    assert not set(shaped) & set(mp.GMAIL_TEXT_KEYS) and "RAW HTML" not in json.dumps(shaped)
+    # A thread row at full that is served beside a kept one is the row the
+    # verb printed; the kept one has none of the fields.
+    thread = {"thread_id": "t9", "messages": [gmail("g1", "t9", frm=FACTS, name="Pat Doe"),
+                                              gmail("g2", "t9", frm=PLAIN, name="Kim")]}
+    out, refusal = served("gmail_client", "get-thread", ["get-thread", "--email", OWN_ACCOUNT,
+                                                         "--thread-id", "t9"], CHAT, thread)
+    assert refusal == ""
+    for m in out["messages"]:
+        assert m["kept_level"] == "Facts only" and not set(m) & set(mp.GMAIL_TEXT_KEYS), m
+    assert "RAW" not in json.dumps(out)
 
 
 def test_the_owners_own_typed_turn_reads_gmail_in_full_with_the_note(env, monkeypatch):
@@ -269,7 +514,8 @@ def test_a_read_the_gate_cannot_parse_is_refused_for_a_cron_lane(env):
 
 def test_the_files_of_kept_gmail_mail_stay_with_the_mail(env, monkeypatch):
     asked = []
-    box = {"g1": unified("g1"), "g3": unified("g3", frm=FACTS, name="Pat Doe"), "g4": unified("g4", frm=PLAIN)}
+    box = {"g1": unified("g1"), "g3": unified("g3", "t3", frm=FACTS, name="Pat Doe"),
+           "g4": unified("g4", "t4", frm=PLAIN)}
 
     def fetch(mid, account=""):
         asked.append((mid, account))

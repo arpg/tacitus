@@ -1597,9 +1597,9 @@ def as_graph_read(tool: str, verb: str, argv: list) -> tuple[str, str]:
 
 
 # ── Gmail reads: the same rule ────────────────────────────────────────
-# A Gmail read through the mediator (gmail_client.py, or mail_actions.py
-# --provider gmail) is the twin of a graph_actions read and passes the
-# same checks: its rows are put in the read shape those checks know
+# A Gmail read through the mediator (gmail_client.py, mail_actions.py
+# --provider gmail, or the one graph_actions verb that reads Gmail) is the
+# twin of a graph_actions read and passes the same checks: its rows are put in the read shape those checks know
 # (gmail_rows), the one rule decides each row's keep level (row_decision),
 # and a row kept below full comes back as the keep view an Outlook row
 # gets. A row at full comes back as the Gmail verb printed it.
@@ -1609,11 +1609,30 @@ def as_graph_read(tool: str, verb: str, argv: list) -> tuple[str, str]:
 # kept row's view holds no summary (`remote_unread`). For the same reason
 # `sealed` seals no ordinary Gmail mail: Gmail takes the keep views alone,
 # in every gate mode.
+#
+# A thread's level has no record to come from either, so the gate reads
+# the thread itself, owner-side, before it serves one row of it
+# (_gmail_checked_levels): a reply, a draft or a file in a kept thread is
+# no more open than the thread, whoever it is addressed to. Text quoted
+# or forwarded from someone counts as that person's too (_quoted_people),
+# since a forward opens a thread of its own.
 GMAIL_READS = {"search": "search-mail", "get-message": "get-message",
                "get-thread": "get-conversation", "get-draft": "get-message",
                "list-attachments": "get-attachments", "download-attachment": "download-attachment"}
 UNIFIED_GMAIL_READS = {"search": "search-mail", "get-message": "get-message",
                        "get-draft": "get-message", "describe-attachment": "download-attachment"}
+# graph_actions' own Gmail read: a draft as gmail_client's get-draft prints it.
+GRAPH_GMAIL_READS = {"get-gmail-draft": "get-message"}
+# The threads one search reads to decide its rows; a row of a thread past
+# it, or of one that could not be read, is withheld as kept.
+GMAIL_SEARCH_THREADS = 25
+GMAIL_THREAD_WORKERS = 6
+# One thread read of a search gets this long, so the whole search stays
+# inside the time a lane waits for the mediator.
+GMAIL_SEARCH_THREAD_TIMEOUT_S = 15
+# The fields of a Gmail message that make it one: a result with any of them
+# and no id is no shape the gate knows.
+GMAIL_MESSAGE_KEYS = ("from", "to", "cc", "bcc", "subject", "body", "snippet", "html", "text_parts")
 # The fields of a Gmail row that carry message text, or something made
 # from it, beyond the ones every view drops (_TEXT_KEYS).
 GMAIL_TEXT_KEYS = ("html", "text_parts", "redirects", "remote_resources", "images_hint", "quote_cut")
@@ -1629,6 +1648,8 @@ def gmail_read(tool: str, verb: str, argv: list) -> str:
         return GMAIL_READS.get(verb, "")
     if tool == "mail_actions" and _flag_value(argv, "--provider") == "gmail":
         return UNIFIED_GMAIL_READS.get(verb, "")
+    if tool == "graph_actions":
+        return GRAPH_GMAIL_READS.get(verb, "")
     return ""
 
 
@@ -1674,9 +1695,17 @@ def _gmail_row(m: dict) -> dict:
 def gmail_rows(verb: str, data):
     """A Gmail read's JSON in the read shape of its graph_actions twin
     (`verb`): one message, a thread ({"conversation_id", "messages"}) or a
-    list of rows. A row with no id (a note, an error) stays as it is."""
+    list of rows. A row with no id (a note, an error) stays as it is,
+    unless it holds a message's fields: that is no shape the gate knows,
+    and ValueError refuses the read."""
     def row(m):
-        return _gmail_row(m) if isinstance(m, dict) and (m.get("id") or m.get("message_id")) else m
+        if not isinstance(m, dict):
+            return m
+        if m.get("id") or m.get("message_id"):
+            return _gmail_row(m)
+        if not m.get("error") and any(m.get(k) for k in GMAIL_MESSAGE_KEYS):
+            raise ValueError("a message with no id")
+        return m
     if isinstance(data, list):
         return [row(m) for m in data]
     if not isinstance(data, dict) or data.get("error"):
@@ -1728,18 +1757,163 @@ def _gmail_restore(verb: str, original, shaped, served):
     return back(served)
 
 
+_QUOTE_HEADS = (
+    # a forwarded or pasted message's header lines
+    re.compile(r"^[ \t>]*(?:From|To|Cc|Bcc|Sender|Reply-To)[ \t]*:[^\n]*$", re.I | re.M),
+    # a reply's attribution line, which a mail program may wrap
+    re.compile(r"^[ \t>]*On\b[^\n]{0,300}(?:\n[^\n]{0,300})?\bwrote[ \t]*:", re.I | re.M),
+)
+QUOTED_PEOPLE_CAP = 40
+
+
+def _quoted_people(*texts) -> list[str]:
+    """The addresses named where a text quotes or forwards other mail: on
+    its header lines (From, To, Cc) and on a reply's "On ... wrote:"
+    line. Text from those people rides in the message, whoever sent it."""
+    out: list[str] = []
+    for text in texts:
+        if isinstance(text, (list, tuple)):
+            text = "\n".join(str(t) for t in text)
+        if not isinstance(text, str) or "@" not in text:
+            continue
+        for rx in _QUOTE_HEADS:
+            for hit in rx.finditer(text):
+                for a in _ADDR.findall(hit.group(0)):
+                    if a.lower() not in out:
+                        out.append(a.lower())
+    return out[:QUOTED_PEOPLE_CAP]
+
+
+def _gmail_quoted(m: dict) -> list[str]:
+    """_quoted_people over every text field of one Gmail row as its verb
+    printed it."""
+    if not isinstance(m, dict):
+        return []
+    return _quoted_people(m.get("body"), m.get("text"), m.get("snippet"), m.get("text_parts"), m.get("html"))
+
+
+def _people_level(people, index: dict, cfg: dict, ctx: dict) -> str:
+    """The strictest keep level among `people` (addresses), each decided
+    as the sender of a message would be; the user's own addresses count
+    for nothing."""
+    level = "full"
+    for a in people or ():
+        if a in (ctx.get("user") or set()):
+            continue
+        level = privacy_rules.stricter(
+            level, row_decision({"from": {"address": a, "name": ""}, "to": [], "cc": []}, index, cfg,
+                                {**ctx, "thread_levels": {}})[1]["level"])
+        if level == "local":
+            break
+    return level
+
+
+def _gmail_cli(script: str, argv: list, timeout: float = 0) -> dict:
+    """One Gmail read by this owner process itself (never through the
+    lane), as JSON."""
+    cmd = [sys.executable, str(Path(__file__).resolve().parent / script), *argv]
+    env = {k: v for k, v in os.environ.items() if k not in ("EA_FORCE_MEDIATE", "EA_MEDIATED_VERB")}
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout or GMAIL_CHECK_TIMEOUT_S, env=env)
+    data = json.loads(p.stdout or "null")
+    if p.returncode or not isinstance(data, dict) or data.get("error"):
+        raise RuntimeError("the mail could not be read")
+    return data
+
+
+def _gmail_thread(thread_id: str, account: str, timeout: float = 0) -> dict:
+    """One Gmail thread as gmail_client.py get-thread prints it, read
+    owner-side: the rows a thread's keep level is decided from."""
+    if not thread_id or not account:
+        raise RuntimeError("the thread could not be read")
+    data = _gmail_cli("gmail_client.py", ["get-thread", "--email", account, "--thread-id", thread_id],
+                      timeout)
+    if not isinstance(data.get("messages"), list):
+        raise RuntimeError("the thread could not be read")
+    return data
+
+
+def _gmail_thread_level(thread: dict, thread_id: str, index: dict, cfg: dict, ctx: dict) -> str:
+    """The strictest keep level among the rows of a thread read owner-side
+    and the people their text quotes."""
+    level = "full"
+    plain = {**ctx, "thread_levels": {}}
+    for m in thread.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        level = privacy_rules.stricter(level, row_decision(_gmail_row(m), index, cfg, plain,
+                                                           conv=thread_id)[1]["level"])
+        level = privacy_rules.stricter(level, _people_level(_gmail_quoted(m), index, cfg, ctx))
+        if level == "local":
+            break
+    return level
+
+
+def _gmail_default_account() -> str:
+    try:
+        import mail_actions
+        return str(mail_actions._gmail_account("") or "")
+    except Exception:
+        return ""
+
+
+def _gmail_checked_levels(verb: str, data, levels: dict, gmail: dict, index: dict, cfg: dict,
+                          ctx: dict) -> dict:
+    """`levels` ({thread id: level}, from the read's own rows) with each
+    thread's own level, read owner-side, folded in. One message or draft:
+    its thread is read, and a failure raises, which refuses the read. A
+    search: its distinct threads are read, GMAIL_SEARCH_THREADS at most,
+    and a thread past that or one that cannot be read counts as kept on
+    the machine. A thread read is the thread already."""
+    out = dict(levels)
+    for m in _row_ids(verb, data):
+        # what a row quotes or forwards is as closed as the people quoted
+        c = str(m.get("conversation_id") or "")
+        quoted = (gmail.get("quoted") or {}).get(m.get("id"))
+        if c and quoted:
+            out[c] = privacy_rules.stricter(out.get(c, "full"), _people_level(quoted, index, cfg, ctx))
+    if verb == "get-conversation":
+        return out
+    want: dict = {}
+    for m in _row_ids(verb, data):
+        c = str(m.get("conversation_id") or "")
+        if c and c not in want and out.get(c, "full") != "local":
+            want[c] = str(gmail.get("account") or m.get("account") or "")
+    if not want:
+        return out
+    default = "" if all(want.values()) else _gmail_default_account()
+    if verb == "get-message":
+        for c, account in want.items():
+            thread = _gmail_thread(c, account or default)
+            out[c] = privacy_rules.stricter(out.get(c, "full"),
+                                            _gmail_thread_level(thread, c, index, cfg, ctx))
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+    read = list(want.items())[:GMAIL_SEARCH_THREADS]
+
+    def fetch(item):
+        try:
+            return _gmail_thread(item[0], item[1] or default, timeout=GMAIL_SEARCH_THREAD_TIMEOUT_S)
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=GMAIL_THREAD_WORKERS) as pool:
+        threads = list(pool.map(fetch, read))
+    for (c, _account), thread in zip(read, threads):
+        out[c] = ("local" if thread is None else
+                  privacy_rules.stricter(out.get(c, "full"), _gmail_thread_level(thread, c, index, cfg, ctx)))
+    for c in list(want)[GMAIL_SEARCH_THREADS:]:
+        out[c] = "local"
+    return out
+
+
 def _gmail_message(message_id: str, account: str = "") -> dict:
     """One Gmail message as mail_actions.py prints it, read by this owner
     process itself (never through the lane): the row the gate decides a
     file read from, since a file verb's own output names no sender."""
-    cmd = [sys.executable, str(Path(__file__).resolve().parent / "mail_actions.py"), "get-message",
-           "--provider", "gmail", "--message-id", message_id]
+    argv = ["get-message", "--provider", "gmail", "--message-id", message_id]
     if account:
-        cmd += ["--account", account]
-    env = {k: v for k, v in os.environ.items() if k not in ("EA_FORCE_MEDIATE", "EA_MEDIATED_VERB")}
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=GMAIL_CHECK_TIMEOUT_S, env=env)
-    data = json.loads(p.stdout or "null")
-    if p.returncode or not isinstance(data, dict) or data.get("error") or not data.get("id"):
+        argv += ["--account", account]
+    data = _gmail_cli("mail_actions.py", argv)
+    if not data.get("id"):
         raise RuntimeError("the message could not be read")
     return data
 
@@ -1749,8 +1923,9 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     before it runs, as release_precheck decides the Outlook twin: no lane
     downloads a file of a message kept below full, and a cron lane reads
     nothing of a message kept on the machine, its list of files included.
+    The message is no more open than its thread, which is read here too.
     A message or thread read is decided after it ran, from its own rows
-    (release_filter)."""
+    and its thread (release_filter)."""
     if verb not in ("get-attachments", "download-attachment") or not remote_llm.enforcing("mail"):
         return ""
     cron = _cron_lane(run_id)
@@ -1761,9 +1936,14 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
         if not mid:
             return ""  # the verb's own parser refuses it
         account = _flag_value(argv, "--email" if tool == "gmail_client" else "--account")
-        cfg = remote_llm.config()
-        _rec, dec = row_decision(_gmail_row(_gmail_message(mid, account)), load_index(), cfg,
-                                 keep_context(cfg))
+        cfg, index = remote_llm.config(), load_index()
+        ctx = keep_context(cfg)
+        message = _gmail_message(mid, account)
+        row = _gmail_row(message)
+        levels = _gmail_checked_levels("get-message", row, {}, {
+            "account": account or str(message.get("account") or ""),
+            "quoted": {row["id"]: _gmail_quoted(message)}}, index, cfg, ctx)
+        _rec, dec = row_decision(row, index, cfg, {**ctx, "thread_levels": levels})
     except Exception as e:
         return f"The mail gate could not check this read ({str(e)[:120]}); refused."
     if cron and dec["level"] == "local":
@@ -2275,9 +2455,14 @@ def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str
     try:
         shaped = gmail_rows(verb, original)
         sent = json.dumps(shaped, indent=2, default=str)
+        raw = (original.get("messages") or [] if verb == "get-conversation" and isinstance(original, dict)
+               else original if isinstance(original, list) else [original])
+        gmail = {"account": _flag_value(argv, "--email") or _flag_value(argv, "--account") or "",
+                 "quoted": {str(m.get("id") or m.get("message_id") or ""): _gmail_quoted(m)
+                            for m in raw if isinstance(m, dict)}}
     except Exception as e:
         return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
-    out, refusal = _release(verb, argv, run_id, sent, records=False)
+    out, refusal = _release(verb, argv, run_id, sent, records=False, gmail=gmail)
     if refusal:
         return "", refusal
     if out == sent:
@@ -2304,11 +2489,15 @@ def _read_thread_levels(verb: str, data, index: dict, cfg: dict, ctx: dict) -> d
     return out
 
 
-def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool = True) -> tuple[str, str]:
+def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool = True,
+             gmail: dict | None = None) -> tuple[str, str]:
     """release_filter's rule for one read in graph_actions' shape. With
     `records` False (a provider the local model keeps no record of) the
     keep views are all it applies, in every gate mode: nothing is sealed
-    that is not kept, nothing is extracted, and no ghost record is made."""
+    that is not kept, nothing is extracted, and no ghost record is made.
+    `gmail` ({"account", "quoted"}) is a Gmail read: each row's thread is
+    read owner-side for its level (_gmail_checked_levels), except for a
+    turn that reads in full."""
     m = remote_llm.mode("mail")
     if m not in ("enforce", "ghost", "sealed"):
         return stdout, ""
@@ -2334,7 +2523,10 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
         index, cfg = load_index(), remote_llm.config()
         ctx = keep_context(cfg)
         if not records:
-            ctx = {**ctx, "thread_levels": _read_thread_levels(verb, data, index, cfg, ctx)}
+            levels = _read_thread_levels(verb, data, index, cfg, ctx)
+            if gmail is not None and not reads_full(turn):
+                levels = _gmail_checked_levels(verb, data, levels, gmail, index, cfg, ctx)
+            ctx = {**ctx, "thread_levels": levels}
         if reads_full(turn):
             if verb not in SEAL_VERBS or not (m == "sealed" or kept_rows(verb, data, index=index, cfg=cfg,
                                                                            ctx=ctx)):
