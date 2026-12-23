@@ -589,6 +589,44 @@ later hardening.
   message. With no such message the reply fails with `not-found` and the
   row is reported; it never falls to the newest message under the root.
 
+**Built: the record, and a measure. Nothing joins on it.** The ledger
+database has a side table, `thread_keys`, with one line per row and
+message the row was lodged from (`preprocessor/thread_keys.py`). The
+ledger's own columns are as they were.
+
+- *What a line holds.* What the provider said of the message: the
+  provider, the account, the folder it was in, the provider's own message
+  id and conversation id, the date. And what the sender wrote: the
+  Message-ID, the root, and the References chain (its root and its newest
+  ids).
+- *How it is made.* A new row that names a message gets a `pending` line
+  in the row's own write, with no mail read. Intake then reads each
+  pending message once, by the provider's id, a few a run, on Outlook and
+  on a Gmail install. A read that fails leaves the line for the next run,
+  three times at most. A failure at either step never stops a row.
+- *The rule a reader of a line keeps.* A Message-ID is a hint. It counts
+  only together with the mailbox the message was found in and the
+  provider's own id for it, both read from the provider by that id and
+  never by a search for the Message-ID. When two messages of one account
+  are recorded with one Message-ID, both lines are `ambiguous` and no
+  rule picks one. The table is in the ledger database, which the
+  assistant's account writes, so a reader that acts on a line reads the
+  provider again and requires it to agree.
+- *Rows from before the table.* `thread_keys.py backfill --limit 50`
+  notes and reads lines for open rows and rows closed in the last 30
+  days, 500 a run at most. A person runs it; no deploy step, timer or
+  hook does.
+- *The measure.* `thread_keys.py compare` reads the ledger and prints
+  counts only: how many of the provider's threads a join on the root, and
+  a join on the whole chain, would keep whole, split or merge, and how
+  many rows are left out and why (pending, no Message-ID, ambiguous).
+  `thread_keys.py status` prints the lines by state.
+
+Not built: the columns on `case_parts`, `project_messages` and the sent
+index, the resolver, the fallback join, `check` and the corpus replay of
+`shadow`. A row of a second Gmail mailbox beside Outlook keeps a pending
+line: this slice reads the install's own mail backend only.
+
 The tests name both cases with made-up mail: a second message with the
 row's Message-ID from another sender (the resolver answers `ambiguous`
 on the fake Graph, the fake Gmail and the fake helper; no draft and no
@@ -982,6 +1020,7 @@ are complete.
 | `preprocessor/availability.py` | the providers `graph`, `owa`, `none`, `LocalFirst`, the seam `scheduling_engine._schedule_detail` calls |
 | `preprocessor/ea_config.py` | `mail.backend`, `calendar.backend`, `availability.provider` and `get_backends()` |
 | `preprocessor/accounts.py` | the seam the readers take their mail and calendar client from, the contract a backend meets, the doctor's backend rows |
+| `preprocessor/thread_keys.py` | the mail ids beside a ledger row (the `thread_keys` table): `fill`, `backfill`, `compare`, `status`, and the rule in `usable` |
 | `scripts/ea-doctor.py` | `check_native_accounts`; `check_backends` fails a backend the seam has not wired |
 | `deploy/macos/tacitus-native/main.swift` | the helper: EventKit, Contacts, the permission checks, `call` and `serve` |
 | `deploy/macos/tacitus-native/mail.js` | the Mail verbs, JXA |

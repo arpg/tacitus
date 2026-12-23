@@ -4781,7 +4781,10 @@ records one `add` event in the insert's transaction with the caller's
 actor (`by`), surface and verb. Its other steps (`ledger.LODGE_STEPS`:
 the end-on-add rule, the conversation id read from the message, the
 owner's earlier word, placement, the note for Home, the row's people in
-`item_people`, folded into the `add` event: "People: the links to rows")
+`item_people`, folded into the `add` event: "People: the links to rows";
+a pending line in `thread_keys` for a row lodged from a message, which
+`thread_keys.py` fills from the provider and nothing joins on:
+docs/macos-native-accounts.md, "The row key")
 run unless the caller
 leaves one out by name, with its reason (`skip`): intake keeps the type
 its detector gives, names no project and leaves Home's note out

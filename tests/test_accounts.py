@@ -188,8 +188,10 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # meeting; the email writer reads the owner's messages in the threads a
 # row's `elsewhere` record names when it was given no thread or draft; the
 # closure check between briefings reads the calendar of a Gmail install
-# through the seam.
-ADDED = {("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
+# through the seam; the thread-key backfill, a verb only a person runs,
+# reads each row's message by the provider's id.
+ADDED = {("preprocessor/thread_keys.py", "_client", "mail"),
+         ("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
          ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),
          ("preprocessor/transcript_watch.py", "_calendar_events", "calendar"),
          ("preprocessor/email_writer.py", "_compose_and_write", "mail"),
