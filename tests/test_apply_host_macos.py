@@ -21,7 +21,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402
-from test_apply_host import _logged, _on_a_terminal, _sh, mac_audit  # noqa: E402
+from test_apply_host import (_logged, _on_a_terminal, _sh, fake_tailscale, mac_audit,  # noqa: E402
+                             serve_config, serve_fixture)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "apply-host.sh"
@@ -110,9 +111,7 @@ def _host(tmp_path, chat=None):
                        f'[ "$user" = ea-bot ] && [ ! -e {state}/ea-bot ] && exit 1\n'
                        'exec "$@"\n')
     _sh(fake / "launchctl", f'[ "$1" = print ] && [ -f "{launchd}/${{2#system/}}.plist" ]\n')
-    _sh(fake / "tailscale", f'if [ "$2" = status ]; then cat {state}/serve.txt 2>/dev/null; exit 0; fi\n'
-                            f'echo "tailscale $*" >> {log}\n'
-                            f'echo "|-- /chat proxy http://127.0.0.1:8470/chat" > {state}/serve.txt\n')
+    _sh(fake / "tailscale", fake_tailscale(state, log))
     _sh(fake / "crontab", f'[ "$1 $2 $3" = "-l -u {user}" ] && cat {state}/crontab 2>/dev/null\n')
     env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER=user,
                EA_LIVE_DIR=str(live), EA_LAUNCHD_DIR=str(launchd), TERM="dumb",
@@ -257,6 +256,40 @@ def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):
     assert re.findall(r"^  done   (.+)$", section, re.M) == TITLES, section
     assert "to do" not in section and "  Every step is done." in section
     assert "(--plan: nothing changed)" in r.stdout and len(_logged(log)) == 8
+
+
+def _mac_plan_section(script, env) -> str:
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+
+
+def test_on_a_mac_a_route_that_is_there_is_read_from_the_config_and_left(tmp_path):
+    """A Mac publishes over loopback TCP. A route you moved to a socket of
+    your own counts as done and is named; a route on the chat's address
+    that is not the chat, or a status that cannot be read, is not "no
+    route": the step publishes nothing over it."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    assert "tailscale serve reaches it over loopback TCP" in _mac_plan_section(script, env)
+    (state / "serve.json").write_text(serve_fixture("tcp.json"))
+    section = _mac_plan_section(script, env)
+    assert "  done   the web chat on your tailnet" in section and "over loopback TCP" in section
+    # the chat's own path on a socket target
+    (state / "serve.json").write_text(serve_fixture("socket.json", owner / ".ea-private" / "webchat-serve.sock"))
+    section = _mac_plan_section(script, env)
+    assert "  done   the web chat on your tailnet" in section and "private Unix socket" in section
+    calls = len(_logged(log))
+    for route, said in ((serve_config("http://127.0.0.1:9999/chat"), "which is not the chat"), (None, "could not be read")):
+        if route is None:
+            (state / "status-fails").touch()
+        else:
+            (state / "serve.json").write_text(route)
+        assert "to do  the web chat on your tailnet" in _mac_plan_section(script, env)
+        rc, out = _on_a_terminal(script, env, "yes\n")
+        assert rc == 1, out
+        assert said in out and "nothing was published or changed" in out
+        assert "the web chat on your tailnet: failed" in out and len(_logged(log)) == calls
 
 
 def test_a_mac_crontab_without_the_path_line_is_a_step_again(tmp_path):
