@@ -10,22 +10,27 @@ and --out FILE when given). By construction:
     two fixed scripts beside this file (mac_accounts_probe_jxa/mail.js and
     calendar.js), with a JSON argument that holds no script text. open
     runs with one fixed argument list (open Mail, in the background), and
-    only after the person said yes: --open-mail, or a typed "y".
+    only after the person said yes: --open-mail, or a typed "y". Where
+    sdef does not run (it needs Xcode), the probe reads Mail's dictionary
+    file from the app bundle, and the standard dictionary that file
+    includes from macOS's own folder; it reads no other file.
   * The two scripts call no command that changes Mail or a calendar and
     assign to no property of any object; tests/test_mac_accounts_probe.py
     checks their source for both. Message texts are read only with
     --read-bodies, and each message's read state is read again after the
     reads, so the report says that nothing changed it.
   * The report holds counts, yes/no answers, timings, the exact error
-    texts from macOS, one row per message (date, sender as x@<domain
-    type>, the subject's length, which threading headers it has, read
-    state) and one row per event of today (start, end, attendees, organizer,
-    calendar by number). It holds no address, name, subject, title or
-    message text. The scripts reduce what they read to those before it
+    texts from macOS, one row per message (the date and the hour it
+    arrived in, sender as x@<domain type>, the subject's length, which
+    threading headers it has, read state) and one row per event of today
+    (its length, how long after the day's first timed event it starts,
+    attendees, organizer, calendar by number). It holds no address, name,
+    subject, title or message text, no minute a mail arrived and no clock
+    time of an event. The scripts reduce what they read to those before it
     leaves osascript, and this file checks each value again.
-  * --show-personal adds the real names, addresses, subjects and titles,
-    for the person's own screen. The report then says so in its second
-    line, and it is not the one to paste.
+  * --show-personal adds the real names, addresses, subjects and titles
+    and the times to the minute, for the person's own screen. The report
+    then says so in its second line, and it is not the one to paste.
 
     scripts/dev/mac_accounts_probe                     # the shell entry: finds Python, then runs this file
     python3 scripts/dev/mac_accounts_probe.py --out ~/Desktop/mac-accounts-probe.txt
@@ -63,7 +68,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-PROBE_VERSION = 2
+PROBE_VERSION = 3
 HERE = Path(__file__).resolve().parent
 JXA_DIR = HERE / "mac_accounts_probe_jxa"
 SCRIPTS = {"mail": JXA_DIR / "mail.js", "calendar": JXA_DIR / "calendar.js"}
@@ -74,6 +79,16 @@ TOOLS = {"osascript": "/usr/bin/osascript", "sdef": "/usr/bin/sdef", "sw_vers": 
 OPEN_MAIL_ARGS = ["-g", "-a", "Mail"]
 MAIL_START_WAIT = 30
 MAIL_APPS = ("/System/Applications/Mail.app", "/Applications/Mail.app")
+# Mail's dictionary as a file in its bundle, for a Mac where sdef does not
+# run (it needs Xcode), and the folder macOS keeps the standard
+# dictionaries in, which Mail's file includes one of.
+SDEF_IN_BUNDLE = "Contents/Resources/Mail.sdef"
+SDEF_INCLUDES = "/System/Library/ScriptingDefinitions"
+XINCLUDE = "{http://www.w3.org/2003/XInclude}include"
+# How much of sdef's own error text [M12] repeats when the file is read.
+SDEF_WHY_CHARS = 120
+# The longest event length and offset a row prints, in minutes (400 days).
+ROW_MINUTES = 400 * 24 * 60
 # Seconds each step may take: the Calendars request waits for a click, and
 # a large mailbox takes Mail a while to list.
 TIMEOUTS = {"calendar-request": 180, "calendar-read": 300, "mail-status": 60, "mail-read": 1200,
@@ -174,9 +189,25 @@ def clean_sender(text) -> str:
 
 
 def clean_minute(text) -> str:
-    """A row's time as the scripts write it (2026-01-31T09:30Z), else ?."""
+    """A row's time as the scripts write it for --show-personal
+    (2026-01-31T09:30Z), else ?."""
     t = str(text or "")
     return t if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ", t) else "?"
+
+
+def clean_hour(text) -> str:
+    """A message's date and hour as mail.js writes them (2026-01-31T09Z),
+    else ?: a time with its minute is not in that form."""
+    t = str(text or "")
+    return t if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\dZ", t) else "?"
+
+
+def clean_minutes(v) -> str:
+    """A count of minutes as calendar.js writes it (a whole number from 0
+    to ROW_MINUTES), else ?."""
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= ROW_MINUTES:
+        return "?"
+    return str(v)
 
 
 def clean_name(text) -> str:
@@ -463,7 +494,15 @@ def day_row_lines(rows, show: bool) -> list:
         people = row.get("attendees")
         seen = ("unreadable" if row.get("attendees_readable") is False
                 else "none on it" if people is None else f"yes ({number(people)})")
-        line = (f"  [C5 #{i}] {clean_minute(row.get('start'))} to {clean_minute(row.get('end'))}, "
+        if show:
+            when = f"{clean_minute(row.get('start'))} to {clean_minute(row.get('end'))}"
+        else:
+            # No clock time: an all-day event starts at midnight, so it has
+            # no offset, and the others count from the first timed event.
+            when = f"lasts {clean_minutes(row.get('length_min'))} min, " + (
+                "no offset (all-day)" if row.get("all_day") is True else
+                f"starts {clean_minutes(row.get('offset_min'))} min after the day's first timed event")
+        line = (f"  [C5 #{i}] {when}, "
                 f"all-day {yes_no(row.get('all_day'))}, attendees exposed: {seen}, organizer exposed: "
                 f"{yes_no(row.get('organizer'))}, calendar {number(row.get('calendar'))} "
                 f"({mask_text(row.get('calendar_kind', 'unknown'))})")
@@ -613,7 +652,8 @@ def account_lines(i: int, a: dict, samples: bool, show: bool = False) -> list:
     else:
         out.append(f"  [M10 {tag}] look up again by message id: not tried (no message id was read)")
     for k, row in enumerate([x for x in box.get("rows") or [] if isinstance(x, dict)], 1):
-        line = (f"  [M15 {tag} #{k}] {clean_minute(row.get('received'))}, from {clean_sender(row.get('from'))}, "
+        received = clean_minute(row.get("received")) if show else clean_hour(row.get("received"))
+        line = (f"  [M15 {tag} #{k}] {received}, from {clean_sender(row.get('from'))}, "
                 f"subject {plural(row.get('subject_chars'), 'character')}, Message-ID "
                 f"{yes_no(row.get('message_id'))}, References {yes_no(row.get('references'))}, "
                 f"In-Reply-To {yes_no(row.get('in_reply_to'))}, Thread-Index "
@@ -635,26 +675,65 @@ def account_lines(i: int, a: dict, samples: bool, show: bool = False) -> list:
     return out
 
 
-def dictionary_lines(run=run_tool) -> list:
-    """Mail's scripting dictionary, read with sdef from the app bundle: no
-    Apple event, no prompt."""
+def dictionary_lines(run=run_tool, apps=MAIL_APPS, includes: str = SDEF_INCLUDES) -> list:
+    """Mail's scripting dictionary: no Apple event, no prompt. Read with
+    sdef from the app bundle; where sdef does not run (it needs Xcode),
+    from the dictionary file inside the bundle, and [M12] then says so."""
     last = ""
-    for app in MAIL_APPS:
+    for app in apps:
         r = run("sdef", [app], TIMEOUTS["sdef"])
         if r.rc == 0 and r.out.strip():
             return parse_dictionary(r.out)
         last = r.err or f"sdef exited {r.rc}"
+    for app in apps:
+        try:
+            text = (Path(app) / SDEF_IN_BUNDLE).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        why = mask_text(last)
+        return parse_dictionary(text, source="the file in Mail's bundle, since sdef did not run: "
+                                + (why if len(why) <= SDEF_WHY_CHARS else why[:SDEF_WHY_CHARS - 3] + "..."),
+                                includes=includes)
     return [f"[M12] Mail's dictionary could not be read: {mask_text(last)}"]
 
 
-def parse_dictionary(xml_text: str) -> list:
+def included_commands(href: str, includes: str) -> set | None:
+    """The command names of a dictionary file that Mail's own file
+    includes (sdef puts them in; the file alone does not hold them): only
+    a file in macOS's own folder of standard dictionaries is read. None
+    when it is another file or it cannot be read."""
+    m = re.fullmatch(r"file://(?:localhost)?/System/Library/ScriptingDefinitions/([A-Za-z0-9_-]+\.sdef)",
+                     href or "")
+    if not m:
+        return None
+    try:
+        root = ET.fromstring((Path(includes) / m.group(1)).read_text(encoding="utf-8"))
+    except (OSError, ValueError, ET.ParseError):
+        return None
+    return {c.get("name", "") for c in root.iter("command") if c.get("name")}
+
+
+def parse_dictionary(xml_text: str, source: str = "", includes: str = SDEF_INCLUDES) -> list:
+    """The [M12] to [M14] lines from a dictionary's XML. `source` names
+    where the text came from when it was not sdef: the files it includes
+    are then read here, from `includes`."""
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as e:
         return [f"[M12] Mail's dictionary could not be parsed: {mask_text(e)}"]
+    extra, missed = {}, 0
+    if source:
+        for suite in root.iter("suite"):
+            for inc in suite.iter(XINCLUDE):
+                got = included_commands(inc.get("href", ""), includes)
+                if got is None:
+                    missed += 1
+                else:
+                    extra.setdefault(suite.get("name", "?"), set()).update(got)
     suites = []
     for suite in root.iter("suite"):
-        names = sorted({c.get("name", "") for c in suite.iter("command") if c.get("name")})
+        names = sorted({c.get("name", "") for c in suite.iter("command") if c.get("name")}
+                       | extra.get(suite.get("name", "?"), set()))
         if names:
             marked = [n + ("*" if n.lower() in CHANGES_MAIL else "") for n in names]
             suites.append(f"{suite.get('name', '?')}: {', '.join(marked)}")
@@ -664,7 +743,12 @@ def parse_dictionary(xml_text: str) -> list:
             name = cls.get("name") or cls.get("extends") or ""
             if name in ("message", "outgoing message"):
                 props.setdefault(name, set()).update(p.get("name", "") for p in cls.iter("property"))
-    out = [f"[M12] Mail's dictionary, its commands (none run; * changes something): "
+    where = ""
+    if source:
+        where = f" (read from {source}" + (
+            f"; {plural(missed, 'included file')} could not be read, so its commands are not listed"
+            if missed else "") + ")"
+    out = [f"[M12] Mail's dictionary{where}, its commands (none run; * changes something): "
            + ("; ".join(suites) or "none found")]
     for name in ("message", "outgoing message"):
         if name in props:
@@ -708,11 +792,12 @@ def build_report(run=run_tool, samples: bool = False, only: str | None = None,
         ask = not session.get("ssh")
     if show:
         second = ("PERSONAL CONTENT ON (--show-personal): real names, addresses, subjects and titles "
-                  "below, for your own screen. DO NOT PASTE THIS REPORT.")
+                  "below, and times to the minute, for your own screen. DO NOT PASTE THIS REPORT.")
     else:
         second = ("Counts, yes/no answers, timings and macOS's error texts; one row per message and "
-                  "per event of today, with its times to the minute; addresses as x@<domain type>; "
-                  "no name, subject, title or "
+                  "per event of today; a message's time as its date and hour, an event's as its "
+                  "length and its offset from the day's first timed event; addresses as "
+                  "x@<domain type>; no name, subject, title, clock time of an event or "
                   "message text" + (". Samples on: titles and subjects cut to 3 characters."
                                     if samples else "."))
     lines = [f"Tacitus Mac accounts probe v{PROBE_VERSION}, {when} (reads only)", second]
@@ -792,8 +877,8 @@ def main(argv=None) -> int:
     ap.add_argument("--show-samples", action="store_true",
                     help="add a few samples: subjects and titles cut to 3 characters, senders as x@<type>")
     ap.add_argument("--show-personal", action="store_true",
-                    help="show the real names, addresses, subjects and titles, for your own screen; "
-                         "do not paste that report")
+                    help="show the real names, addresses, subjects and titles and the times to the "
+                         "minute, for your own screen; do not paste that report")
     a = ap.parse_args(argv)
     if platform.system() != "Darwin":
         print("The probe runs on macOS only: it asks Mail and EventKit on this machine.",

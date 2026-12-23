@@ -33,10 +33,12 @@ useful finding: paste it.
   shows as `x@<kind of domain>` (for example `x@edu`), a subject as its
   length, a calendar as its number. It holds no address, name, subject,
   message text, calendar name or event title.
-- **The report holds times.** Each message row has the minute the mail
-  arrived, and each row for an event of today has its start and its end.
-  Together that is your day; take those rows (M15, C5) out before you
-  paste if you do not want it public.
+- **The report holds no clock time finer than the hour.** Each message
+  row has the date and the hour the mail arrived in (`2026-01-31T09Z`).
+  Each row for an event of today has its length in minutes and how many
+  minutes it starts after the day's first timed event; an all-day event
+  has its length only. Take those rows (M15, C5) out before you paste if
+  you do not want that public either.
 - In an error text from macOS an address shows as `x@<kind of domain>`, an
   id as `<id>` and your home folder as `/Users/<user>`. Nothing else in an
   error text is masked, so read those lines for a name before you paste.
@@ -79,7 +81,7 @@ More options, if you want them:
 | `--no-prompts` | Raises no macOS prompt: reads only what you allowed before. |
 | `--allow-prompts` | In an SSH session, lets macOS raise its prompts on the Mac's screen. |
 | `--show-samples` | Adds three samples per account and three events: each subject and title cut to its first three characters. |
-| `--show-personal` | Shows the real names, addresses, subjects and titles, for your own screen. The report's second line then says DO NOT PASTE THIS REPORT. Use it to check that the probe reads the right things. |
+| `--show-personal` | Shows the real names, addresses, subjects and titles, and each mail's and each event's time to the minute, for your own screen. The report's second line then says DO NOT PASTE THIS REPORT. Use it to check that the probe reads the right things. |
 
 ## The prompts
 
@@ -145,16 +147,16 @@ Each line starts with a key, so a reply can name it.
 | P1 to P3 | where the run started (an app, or SSH), who is logged in at the screen, whether this run may raise a prompt |
 | C1 to C3 | the Calendars permission: before, the request (which call, how long it took), after |
 | C4 | the calendars, counted by kind of account (Exchange, Google, iCloud, On My Mac, subscribed), and how many are read-only; one `C4 sN` row per calendar account with its kind and its masked name |
-| C5, C6 | how many events in one day and in 30 days, and how long each read took; one `C5 #N` row per event of today: start, end, whether attendees and an organizer are there, the calendar by number |
+| C5, C6 | how many events in one day and in 30 days, and how long each read took; one `C5 #N` row per event of today: how many minutes it lasts, how many minutes after the day's first timed event it starts (none for an all-day event), whether attendees and an organizer are there, the calendar by number |
 | C7 to C13 | for each kind of event field, on how many of the 30 days' events it is there: attendees and their answers, organizer, online meeting link (only which service: Teams, Zoom, Meet, Webex), free or busy, repeats, the ids |
 | C14 | another person's free/busy: EventKit has no call for it |
 | C15 | which calendar writes exist (not tried) |
 | M1 to M4 | Mail running (and whether the probe opened it), and the Automation permission: before (asked with no prompt), the first request (how long it took), after |
 | M5 | the accounts in Mail, counted by kind; one `account N` line each with its kind and its own addresses, masked |
 | M6 to M10, per account | the number of mailboxes and which standard ones exist (Sent, Drafts, Archive, Trash); the inbox's size; for the ten newest messages, which fields are there; whether a message has a conversation or thread id; which mail headers are there (by name only); whether a message can be found again by its Message-ID, and how long that took |
-| M15, per message | date and time to the minute, masked sender, the subject's length, whether it has a Message-ID, References, In-Reply-To and Thread-Index, its read state, its mailbox |
+| M15, per message | the date and the hour it arrived in, masked sender, the subject's length, whether it has a Message-ID, References, In-Reply-To and Thread-Index, its read state, its mailbox |
 | M16 | the read state of those messages after the probe's reads: unchanged on how many |
-| M12 to M14 | the commands in Mail's scripting dictionary (none run), the fields of a message in it; draft creation, not tried. The dictionary needs Xcode; with only the Command Line Tools, M12 says so |
+| M12 to M14 | the commands in Mail's scripting dictionary (none run), the fields of a message in it; draft creation, not tried. `sdef` reads the dictionary and needs Xcode; with only the Command Line Tools the probe reads the dictionary file inside Mail's bundle, and M12 says so |
 | P4, P5 | which prompts this run raised, the app that holds the permissions, how to take them back |
 
 "A prompt waited for a click" means the call took more than a second and
@@ -163,8 +165,8 @@ showed a prompt.
 
 ## Pasting it into issue #520
 
-1. Read the report first. Apart from the times in the M15 and C5 rows,
-   nothing in it should be personal; if a line looks personal, take it
+1. Read the report first. Apart from the hours in the M15 rows and the
+   lengths in the C5 rows, nothing in it should be personal; if a line looks personal, take it
    out and say that you did. Never paste a report
    made with `--show-personal`.
 2. Open [issue #520](https://github.com/arpg/tacitus/issues/520) and add
@@ -174,7 +176,7 @@ showed a prompt.
 
    ````
    ```text
-   Tacitus Mac accounts probe v2, ...
+   Tacitus Mac accounts probe v3, ...
    ...
    ```
    ````
