@@ -417,6 +417,33 @@ def test_the_default_report_holds_no_minute_of_a_mail_and_no_clock_time_of_an_ev
 
 
 @needs_node
+def test_an_event_from_midnight_or_a_day_long_is_never_what_the_others_count_from(tmp_path, monkeypatch):
+    """A calendar may hold a midnight to midnight block without the all-day
+    flag. An offset counted from it, or from any event that starts at local
+    midnight, would be the clock time: such an event has no offset and the
+    others count from the first event that starts later in the day."""
+    monkeypatch.setenv("TZ", "Etc/GMT+7")           # local midnight is 07:00Z
+    events = [_event("Hiking club", 1, start="2099-01-01T07:00:00Z", minutes=1440),
+              _event("Room 12", 1, start="2099-01-01T07:00:00Z", minutes=30),
+              _event("Quarterly", 1, start="2099-01-01T09:00:00Z", minutes=2880),
+              _event("Dentist", 1, start="2099-01-01T16:25:00Z", minutes=45),
+              _event("Budget review with Riverside", 1, start="2099-01-01T15:40:00Z", minutes=30)]
+    text, _calls, _state = _report(tmp_path, state_path=_with_events(_mac(tmp_path), events))
+    rows = [ln.split("]", 1)[1].split(", all-day")[0].strip() for ln in text.splitlines() if "[C5 #" in ln]
+    bound = "no offset (it starts with the day or lasts a day or longer)"
+    assert sorted(rows) == [f"lasts 1440 min, {bound}", f"lasts 2880 min, {bound}",
+                            f"lasts 30 min, {bound}",
+                            "lasts 30 min, starts 0 min after the day's first timed event",
+                            "lasts 45 min, starts 45 min after the day's first timed event"]
+    assert all(", all-day no, " in ln for ln in text.splitlines() if "[C5 #" in ln)
+    assert not re.search(r"\b\d\d:\d\d\b", text)
+    # A row that says so is believed over its offset.
+    assert probe.day_row_lines([{"length_min": 60, "offset_min": 520, "all_day": False,
+                                 "day_bound": True}], False)[0].startswith(
+        f"  [C5 #1] lasts 60 min, {bound}, all-day no")
+
+
+@needs_node
 def test_account_reads_one_account_and_only_lists_the_others(tmp_path):
     text, _calls, state = _report(tmp_path, account=2)
     assert "account 1 (Exchange; x@edu): listed only (another account was chosen with --account)" in text
@@ -800,7 +827,9 @@ def test_without_xcode_the_dictionary_is_read_from_the_file_in_mails_bundle(tmp_
     lines = probe.dictionary_lines(_no_sdef, apps=_bundle(tmp_path), includes=str(includes))
     assert lines[0].startswith("[M12] Mail's dictionary (read from the file in Mail's bundle, since sdef "
                                "did not run: xcode-select: error: tool 'sdef' requires Xcode, but ")
-    assert lines[0].endswith("...), its commands (none run; * changes something): "
+    assert ("; every command of a file it includes is listed, also where the include names only a "
+            "part of that file)") in lines[0]
+    assert lines[0].endswith("), its commands (none run; * changes something): "
                              "Standard Suite: count, delete*, make*; Mail: extract name from, send*")
     assert lines[1] == "[M13] properties of a message in the dictionary: message id"
     assert lines[2].startswith("[M14] draft creation: not tested")
@@ -809,6 +838,7 @@ def test_without_xcode_the_dictionary_is_read_from_the_file_in_mails_bundle(tmp_
 def test_an_include_that_cannot_be_read_is_said_and_another_file_is_never_read(tmp_path):
     lines = probe.dictionary_lines(_no_sdef, apps=_bundle(tmp_path), includes=str(tmp_path / "none"))
     assert "; 1 included file could not be read, so its commands are not listed)" in lines[0]
+    assert "every command of a file it includes" not in lines[0]
     assert "Standard Suite: delete*; Mail:" in lines[0]
     # Only a file of macOS's own folder of standard dictionaries is an include.
     secret = tmp_path / "secret.sdef"

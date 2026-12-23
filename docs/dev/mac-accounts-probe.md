@@ -36,8 +36,9 @@ useful finding: paste it.
 - **The report holds no clock time finer than the hour.** Each message
   row has the date and the hour the mail arrived in (`2026-01-31T09Z`).
   Each row for an event of today has its length in minutes and how many
-  minutes it starts after the day's first timed event; an all-day event
-  has its length only. Take those rows (M15, C5) out before you paste if
+  minutes it starts after the day's first timed event; an all-day event,
+  one that starts at midnight and one that lasts a day or longer have
+  their length only. Take those rows (M15, C5) out before you paste if
   you do not want that public either.
 - In an error text from macOS an address shows as `x@<kind of domain>`, an
   id as `<id>` and your home folder as `/Users/<user>`. Nothing else in an
@@ -147,7 +148,7 @@ Each line starts with a key, so a reply can name it.
 | P1 to P3 | where the run started (an app, or SSH), who is logged in at the screen, whether this run may raise a prompt |
 | C1 to C3 | the Calendars permission: before, the request (which call, how long it took), after |
 | C4 | the calendars, counted by kind of account (Exchange, Google, iCloud, On My Mac, subscribed), and how many are read-only; one `C4 sN` row per calendar account with its kind and its masked name |
-| C5, C6 | how many events in one day and in 30 days, and how long each read took; one `C5 #N` row per event of today: how many minutes it lasts, how many minutes after the day's first timed event it starts (none for an all-day event), whether attendees and an organizer are there, the calendar by number |
+| C5, C6 | how many events in one day and in 30 days, and how long each read took; one `C5 #N` row per event of today: how many minutes it lasts, how many minutes after the day's first timed event it starts (none for an all-day event, one that starts at midnight or one that lasts a day or longer), whether attendees and an organizer are there, the calendar by number |
 | C7 to C13 | for each kind of event field, on how many of the 30 days' events it is there: attendees and their answers, organizer, online meeting link (only which service: Teams, Zoom, Meet, Webex), free or busy, repeats, the ids |
 | C14 | another person's free/busy: EventKit has no call for it |
 | C15 | which calendar writes exist (not tried) |
@@ -156,7 +157,7 @@ Each line starts with a key, so a reply can name it.
 | M6 to M10, per account | the number of mailboxes and which standard ones exist (Sent, Drafts, Archive, Trash); the inbox's size; for the ten newest messages, which fields are there; whether a message has a conversation or thread id; which mail headers are there (by name only); whether a message can be found again by its Message-ID, and how long that took |
 | M15, per message | the date and the hour it arrived in, masked sender, the subject's length, whether it has a Message-ID, References, In-Reply-To and Thread-Index, its read state, its mailbox |
 | M16 | the read state of those messages after the probe's reads: unchanged on how many |
-| M12 to M14 | the commands in Mail's scripting dictionary (none run), the fields of a message in it; draft creation, not tried. `sdef` reads the dictionary and needs Xcode; with only the Command Line Tools the probe reads the dictionary file inside Mail's bundle, and M12 says so |
+| M12 to M14 | the commands in Mail's scripting dictionary (none run), the fields of a message in it; draft creation, not tried. `sdef` reads the dictionary and needs Xcode; with only the Command Line Tools the probe reads the dictionary file inside Mail's bundle, and M12 says so. It then lists every command of a standard dictionary file that Mail's file includes, also where the include names only a part of that file |
 | P4, P5 | which prompts this run raised, the app that holds the permissions, how to take them back |
 
 "A prompt waited for a click" means the call took more than a second and

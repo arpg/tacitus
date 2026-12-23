@@ -33,6 +33,7 @@ const EVENT = 0;                 // EKEntityTypeEvent
 const WAIT_MS = 120000;          // how long the request waits for a click
 const FIELD_CAP = 300;           // events whose fields are counted
 const SAMPLES = 3;
+const DAY_MS = 86400000;
 const DAY_ROWS = 25;             // events of today listed one a row
 const WEBMAIL = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
                  'icloud.com', 'me.com', 'mac.com', 'yahoo.com', 'aol.com', 'proton.me',
@@ -293,16 +294,34 @@ function wholeDay(ev) {
   return attempt(() => flag(ev, 'allDay', 'isAllDay'));
 }
 
-// The start of the earliest event of `events` that is not an all-day one,
-// in milliseconds; null when there is none. An all-day event starts at
-// midnight, so an offset counted from it would be the clock time.
+function endMs(ev) {
+  return attempt(() => Number(ev.endDate.timeIntervalSince1970) * 1000);
+}
+
+// True when an event's start says what the clock shows: an all-day event,
+// one that starts at local midnight, or one that lasts a day or longer (a
+// midnight to midnight block that a calendar holds without the all-day
+// flag). Such an event has no offset and the others never count from it.
+// An event whose flag or times cannot be read counts as one.
+function dayBound(ev) {
+  const allDay = wholeDay(ev);
+  const start = startMs(ev);
+  const end = endMs(ev);
+  if (!allDay.ok || allDay.value || !start.ok || isNaN(start.value)) return true;
+  const at = new Date(start.value);
+  if (at.getHours() === 0 && at.getMinutes() === 0) return true;
+  return !end.ok || isNaN(end.value) || end.value - start.value >= DAY_MS;
+}
+
+// The start of the earliest event of `events` that is not bound to the day
+// (dayBound), in milliseconds; null when there is none. An offset counted
+// from midnight would be the clock time.
 function firstTimedStart(events) {
   let first = null;
   events.forEach(ev => {
-    const start = startMs(ev);
-    const allDay = wholeDay(ev);
-    if (!start.ok || isNaN(start.value) || !allDay.ok || allDay.value) return;
-    if (first === null || start.value < first) first = start.value;
+    if (dayBound(ev)) return;
+    const start = startMs(ev).value;
+    if (first === null || start < first) first = start;
   });
   return first;
 }
@@ -313,21 +332,21 @@ function minutesBetween(fromMs, toMs) {
 }
 
 // One event of today: how long it lasts, how long after the day's first
-// timed event it starts (`first`; none for an all-day event), how many
+// timed event it starts (`first`; none for an event bound to the day), how many
 // attendees, whether an organizer is there, and its calendar by number.
 // Its start and its end are written only with "personal".
 function dayRow(ev, calendarAt, opts, first) {
   const start = startMs(ev);
-  const end = attempt(() => Number(ev.endDate.timeIntervalSince1970) * 1000);
+  const end = endMs(ev);
   const people = attempt(() => (isNil(ev.attendees) ? null : list(ev.attendees).length));
   const organizer = attempt(() => !isNil(ev.organizer));
   const allDay = wholeDay(ev);
   const calId = attempt(() => str(ev.calendar.calendarIdentifier));
   const cal = (calId.ok && calendarAt[calId.value]) || {number: null, kind: 'unknown'};
-  const timed = allDay.ok && !allDay.value;
+  const timed = !dayBound(ev);
   const row = {length_min: start.ok && end.ok ? minutesBetween(start.value, end.value) : null,
                offset_min: timed && start.ok && first !== null ? minutesBetween(first, start.value) : null,
-               all_day: allDay.ok ? allDay.value : null,
+               all_day: allDay.ok ? allDay.value : null, day_bound: !timed,
                attendees: people.ok ? people.value : null, attendees_readable: people.ok,
                organizer: organizer.ok ? organizer.value : null,
                calendar: cal.number, calendar_kind: cal.kind};

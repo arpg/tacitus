@@ -499,8 +499,12 @@ def day_row_lines(rows, show: bool) -> list:
         else:
             # No clock time: an all-day event starts at midnight, so it has
             # no offset, and the others count from the first timed event.
+            # The same holds for an event that starts at midnight or lasts
+            # a day or longer without the all-day flag.
             when = f"lasts {clean_minutes(row.get('length_min'))} min, " + (
                 "no offset (all-day)" if row.get("all_day") is True else
+                "no offset (it starts with the day or lasts a day or longer)"
+                if row.get("day_bound") is True else
                 f"starts {clean_minutes(row.get('offset_min'))} min after the day's first timed event")
         line = (f"  [C5 #{i}] {when}, "
                 f"all-day {yes_no(row.get('all_day'))}, attendees exposed: {seen}, organizer exposed: "
@@ -716,7 +720,9 @@ def included_commands(href: str, includes: str) -> set | None:
 def parse_dictionary(xml_text: str, source: str = "", includes: str = SDEF_INCLUDES) -> list:
     """The [M12] to [M14] lines from a dictionary's XML. `source` names
     where the text came from when it was not sdef: the files it includes
-    are then read here, from `includes`."""
+    are then read here, from `includes`, and [M12] says that every
+    command of an included file is listed (an include may name a part of
+    its file, which sdef follows and this reader does not)."""
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as e:
@@ -746,6 +752,8 @@ def parse_dictionary(xml_text: str, source: str = "", includes: str = SDEF_INCLU
     where = ""
     if source:
         where = f" (read from {source}" + (
+            "; every command of a file it includes is listed, also where the include names only "
+            "a part of that file" if extra else "") + (
             f"; {plural(missed, 'included file')} could not be read, so its commands are not listed"
             if missed else "") + ")"
     out = [f"[M12] Mail's dictionary{where}, its commands (none run; * changes something): "
