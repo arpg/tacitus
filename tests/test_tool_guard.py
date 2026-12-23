@@ -369,3 +369,28 @@ def test_the_tailnet_source_file_loaded_by_path_gets_the_stand_in_readers():
     assert mod.unit_show("tailscaled.service", ("MainPID",)) is None
     assert mod.daemon_main_pids() == frozenset()
     assert set(mod._REAL) >= {"read_facts", "unit_show", "daemon_main_pids"}
+
+
+def test_the_hook_refuses_a_host_tool_whose_file_name_is_capitalised(tmp_path):
+    """The Mac app's CLI is `Tailscale`: macOS file names are case-insensitive."""
+    d = tmp_path / "app"
+    d.mkdir()
+    (d / "Tailscale").write_text(MARK)
+    (d / "Tailscale").chmod(0o755)
+    (tmp_path / "sandbox").mkdir()
+    marks = tmp_path / "marks"
+    guard = str(host_tools.GUARD)
+    code = ("import subprocess, sys\n"
+            "try:\n"
+            "    subprocess.run([sys.argv[1] + '/Tailscale', 'status'], capture_output=True)\n"
+            "    print('ran')\n"
+            "except PermissionError:\n"
+            "    print('refused')\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WALL_")}
+    env.update(PYTHONPATH=str(TESTS / "live_paths"), WALL_TOOL_GUARD=guard,
+               WALL_LIVE_LOG=str(tmp_path / "sandbox" / "live-paths"), WALL_LIVE_REPO=str(tmp_path / "repo"),
+               HOST_MARKS=str(marks), TMPDIR=str(tmp_path / "sandbox"),
+               PATH=os.pathsep.join([guard, "/usr/bin", "/bin"]))
+    r = subprocess.run([sys.executable, "-c", code, str(d)], env=env, capture_output=True, text=True, timeout=60)
+    assert r.stdout.strip() == "refused", r.stderr
+    assert not marks.exists(), "a host tool ran"

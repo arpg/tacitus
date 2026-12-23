@@ -337,6 +337,15 @@ def test_a_failed_early_step_keeps_its_own_lines_in_the_report(tmp_path):
     assert row["tail"].rstrip().endswith("failed: overlay") and "audit line 59" in row["tail"]
 
 
+def test_many_failed_units_keep_the_first_one_whole_and_mask_sign_in_links():
+    out = "".join(f"Step {i} of 8: unit {i}\n" + "".join(f"  unit {i} line {j}\n" for j in range(30))
+                  + f"  unit {i}: failed\n" for i in range(1, 9))
+    out += "Step 9 of 9: web serve\n  open https://example.test/oauth/abc123 to sign in\n  web serve: failed\n"
+    text = vic._head(vic.failed_sections(out))
+    assert "Step 1 of 8: unit 1" in text and "unit 1 line 0" in text and "unit 1: failed" in text
+    assert "https://example.test/oauth" not in text and "<sign-in link>" in text
+
+
 def test_a_step_that_did_not_fail_adds_no_section():
     out = "Step 1 of 1: the cron lines\n  the cron lines: done\n"
     assert vic.failed_sections(out) == ""

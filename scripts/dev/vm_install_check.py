@@ -545,6 +545,13 @@ def _tail(text: str, n: int = TAIL_LINES) -> str:
     return "\n".join(lines[-n:])
 
 
+def _head(text: str, n: int = 200) -> str:
+    """The first lines worth reading, as _tail masks and cleans them: the
+    earliest failed unit is the one a report is about, so a long run keeps
+    its start."""
+    return "\n".join(_tail(text, 10 ** 6).splitlines()[:n])
+
+
 def failed_sections(out: str, head: int = 4, tail: int = 12) -> str:
     """The output of each step a root run reports as failed: the `Step i of
     n: <title>` line, its first `head` lines and its last `tail` lines. The
@@ -934,7 +941,7 @@ def run_steps(runner, opts) -> Run:
             row.result, row.note = "fail", f"timed out after {step.timeout} s"
         if row.result in ("fail", "person"):
             row.tail = _tail(r.out if r is not None else "")
-            early = _tail(run.data.pop("root_tail", ""), 60) if row.id == "root" else ""
+            early = _head(run.data.pop("root_tail", "")) if row.id == "root" else ""
             if early:
                 row.tail = early + "\n--- the end of the run ---\n" + row.tail
         print(f"  {row.result:6} {row.id:20} {row.seconds:7.1f}s  {row.note}", flush=True)
