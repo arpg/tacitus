@@ -676,11 +676,6 @@ def away_todo(todo: str, action: dict | None = None) -> str:
 # check behind it: reading it is the point, so it stays until the owner
 # taps Got it.
 
-# posture() says these words in a "warn" where it could not judge the
-# sign-in: the Tailscale daemon was not read, or it reports a problem of
-# its own (a bot start before the daemon answers, a daemon restart).
-POSTURE_WAITS = "pairing token only until"
-
 
 def _signin_grace_over(ctx: Ctx) -> bool | None:
     """The grace notice (web_frontend.TCP_GRACE_NOTICE) asks for one of two
@@ -688,13 +683,14 @@ def _signin_grace_over(ctx: Ctx) -> bool | None:
     which the sign-in's posture reports as a problem. A posture that judged
     the sign-in and is not that problem means the grace no longer holds the
     sign-in up; src_signin goes on showing the posture as it stands. A
-    posture that could not read the daemon judged nothing: the grace may
-    still hold, so the notice stays."""
+    posture that does not say it judged the sign-in (tailnet_source.Posture,
+    `judged`: the daemon was not read, or reports a problem of its own)
+    judged nothing: the grace may still hold, so the notice stays."""
     mod = sys.modules.get("botcore.chat.tailnet_source")
     posture = mod.current_posture(owner=ctx.store) if mod is not None else None
     if not posture or posture[0] not in ("ok", "info", "warn", "problem"):
         return None
-    if posture[0] == "warn" and POSTURE_WAITS in str(posture[1] if len(posture) > 1 else ""):
+    if getattr(posture, "judged", False) is not True:
         return None
     return posture[0] != "problem"
 

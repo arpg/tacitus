@@ -802,6 +802,9 @@ def run_case(name: str, case: dict) -> tuple[str, dict]:
                 "user_msg": "What is on my calendar this week?", "user_id": "U-OWNER",
                 "is_thread_reply": False, "timeout_s": None, "session_key": ""}
         args.update(case.get("args", {}))
+        # The owner sent the case's message himself, unless the case says
+        # the bot built its turn (`built`).
+        put("_OWNER_SENT", {} if case.get("built") else {str(args["msg_ts"] or ""): True})
         h.tape.note("args: " + ", ".join(f"{k}={h.tape.render(args[k])}" for k in ARGS))
         try:
             result = bot.handle_message_async(**args)

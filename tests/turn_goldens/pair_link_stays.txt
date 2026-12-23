@@ -1,0 +1,10 @@
+# turn: pair_link_stays
+# The front end does not let the bot change his message: the answer asks him to delete it.
+args: channel='C-MAIN', thread_ts='1700000000.000100', msg_ts='1700000000.000100', user_msg='open https://chat.example.test/#tp=MmMmMmMmMmMmMmMmMmMmMmMmMmMmMmMm', user_id='U-OWNER', is_thread_reply=False, timeout_s=None, session_key=''
+FRONTEND.update(<result 1> MessageRef(channel='C-MAIN', id='1700000000.000100', thread_key='1700000000.000100'), 'open [a pairing link, its code left out]') -> False
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text fdbe6201e8>) -> 'ref-1'
+log INFO 'pairing link: pasted in the chat; warned, no model turn'
+FRONTEND.react('C-MAIN', '1700000000.000100', 'x') -> True
+_active_threads.discard('1700000000.000100') -> None
+returned None
+files: none changed
