@@ -179,10 +179,13 @@ def test_the_unit_gets_a_process_list_of_its_own_where_systemd_has_one():
     assert "its own (PrivatePIDs=yes, systemd 259)" in report("259")
     old = report("252")
     assert "systemd 252 has no PrivatePIDs=" in old and "stays reachable to it through /proc" in old
-    assert "(an ssh agent, a new tmux) answers it" in old
+    assert "(an ssh agent, a new tmux) answers it, and so does one with an abstract address" in old
     with_profile = report("255", "apparmor")
     assert "its AppArmor profile refuses it a look into another process" in with_profile
     assert "stays reachable" not in with_profile
+    # What no host closes is said on every host, with the profile or not.
+    for text in (old, with_profile, report("259")):
+        assert "still open to the mediator on every host: a file or socket of yours in /tmp or your home" in text
     # No systemd to ask (a made-up PATH): no line for it, and no error.
     r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; PATH=/nonexistent mediator_systemd_version'],
                        capture_output=True, text=True)
@@ -298,9 +301,9 @@ def test_the_profile_closes_the_two_ways_past_the_mounts():
     lead out of the mediator's mounts), and no connect to the owner's
     session sockets, by path or as the session bus. Being looked at stays
     allowed: the boundary audit reads the mediator's mounts through its
-    /proc entry. No rule names a unix socket by its address: each kernel
-    line mediates those its own way, and the sandbox-live job could not
-    show such a rule holding on all three pairs it runs."""
+    /proc entry. The plain form names no unix socket by its address; the
+    rule on abstract addresses is a form of its own
+    (test_the_profile_can_carry_one_rule_on_abstract_addresses)."""
     for abi in ("4.0", "3.0"):
         prof = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}")
         rules = [ln.strip() for ln in prof.splitlines()]
@@ -337,6 +340,50 @@ def test_the_profile_closes_the_two_ways_past_the_mounts():
         assert not [ln for ln in socket_rules if ln in ('deny "/tmp/**" rw,', 'deny "/tmp/*" rw,')]
 
 
+def test_the_profile_can_carry_one_rule_on_abstract_addresses(tmp_path):
+    """A socket with an abstract address has no path, so no path rule
+    reaches it. With its fourth argument the profile, in either form,
+    carries one rule that refuses a connect and a datagram to every such
+    address and logs each refusal; nothing else changes. The root step
+    writes that form only where this host's kernel holds the rule, and
+    the step's report reads which form is on disk."""
+    import os
+    import subprocess
+    rule = '  audit deny unix (connect, send) peer=(addr="@**"),'
+    for abi in ("4.0", "3.0"):
+        plain = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi}").splitlines()
+        with_rule = _sandbox_call(f'mediator_apparmor_profile /home/owner {abi} "" abstract').splitlines()
+        assert rule not in plain and with_rule.count(rule) == 1
+        assert not [ln for ln in plain if "unix (" in ln]
+        added = [ln for ln in with_rule if ln not in plain]
+        assert added[-1] == rule and all(ln.startswith("  #") for ln in added[:-1]), added
+        assert [ln for ln in with_rule if ln not in added] == plain
+        assert with_rule[with_rule.index(rule) - 4].strip() == "deny dbus bus=session,"
+        # the trial name and the rule together, as the step loads it to ask
+        trial = _sandbox_call(f"mediator_apparmor_profile /home/owner {abi} ea-mail-mediator-check abstract")
+        assert "profile ea-mail-mediator-check flags=(attach_disconnected) {" in trial and rule in trial
+        # Without the rule the profile says, in a comment in its place,
+        # whether the step asked this kernel; no rule changes with it.
+        for state, said in (("unheld", "the root step asked, and under this kernel"),
+                            ("unusable", "does not take the rule, or with it refuses a socket"),
+                            ("unanswered", "asked this kernel and got no answer"),
+                            ("unasked", "the root step had no aa-exec to ask this kernel with")):
+            noted = _sandbox_call(f'mediator_apparmor_profile /home/owner {abi} "" {state}').splitlines()
+            (line,) = [ln for ln in noted if ln not in plain]
+            assert line.startswith("  # No rule on sockets with an abstract address: ") and said in line
+            assert [ln for ln in noted if ln != line] == plain
+
+    def report(on_disk: str) -> str:
+        f = tmp_path / "ea-mail-mediator"
+        f.write_text(on_disk)
+        return subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$0"; mediator_sandbox_report apparmor',
+                               str(f)], capture_output=True, text=True, check=True,
+                              env=dict(os.environ, MEDIATOR_SYSTEMD_VERSION="259")).stdout
+    assert "and a connect or a datagram to every socket with an abstract address" in report(
+        _sandbox_call('mediator_apparmor_profile /home/owner 3.0 "" abstract'))
+    assert "(not one with an abstract address)" in report(_sandbox_call("mediator_apparmor_profile /home/owner 3.0"))
+
+
 def test_both_forms_of_the_profile_compile_where_a_parser_is_installed(tmp_path):
     import shutil
     import subprocess
@@ -346,11 +393,12 @@ def test_both_forms_of_the_profile_compile_where_a_parser_is_installed(tmp_path)
     if not parser or not forms:
         pytest.skip("no AppArmor parser here")
     for abi in forms:
-        f = tmp_path / f"ea-mail-mediator-{abi}"
-        f.write_text(_sandbox_call(f"mediator_apparmor_profile /home/owner-made-up {abi}"))
-        r = subprocess.run([parser, "--skip-kernel-load", "--skip-cache", "--quiet", str(f)],
-                           capture_output=True, text=True)
-        assert r.returncode == 0, (abi, r.stderr)
+        for abstract in ("", "abstract"):
+            f = tmp_path / f"ea-mail-mediator-{abi}{abstract}"
+            f.write_text(_sandbox_call(f'mediator_apparmor_profile /home/owner-made-up {abi} "" {abstract}'))
+            r = subprocess.run([parser, "--skip-kernel-load", "--skip-cache", "--quiet", str(f)],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, (abi, abstract, r.stderr)
 
 
 def test_install_takes_the_first_form_the_parser_takes(tmp_path):
@@ -394,6 +442,44 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     r = run('#!/bin/bash\nexit 0\n')
     assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout
     assert "abi <abi/4.0>," in target.read_text()
+    # The form that serves is asked once more with the rule on abstract
+    # addresses (the ask's last argument is the address a listener outside
+    # the profile waits at), and carries the rule when that is refused.
+    rule = '  audit deny unix (connect, send) peer=(addr="@**"),\n'
+    assert rule in target.read_text() and "with its rule on abstract addresses" in r.stdout
+    r = run('#!/bin/bash\nexit 0\n', serves='[ -n "${@: -1}" ] && exit 4; exit 0')
+    assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout, (r.stdout, r.stderr)
+    assert rule not in target.read_text() and "abi <abi/4.0>," in target.read_text()
+    assert "without its rule on abstract addresses" in r.stdout and "stays reachable" in r.stdout
+    asked = "  # No rule on sockets with an abstract address: the root step asked, and under this kernel"
+    assert asked in target.read_text()
+    # A form with the rule under which a process loses its own sockets is
+    # not taken either: the plain form stays.
+    unusable = "  # No rule on sockets with an abstract address: the root step asked, and the AppArmor of this host"
+    r = run('#!/bin/bash\nexit 0\n', serves='[ -n "${@: -1}" ] && exit 1; exit 0')
+    assert r.returncode == 0 and rule not in target.read_text(), (r.stdout, r.stderr)
+    assert unusable in target.read_text() and asked not in target.read_text()
+    assert "or with it refuses a socket the mediator needs" in r.stdout
+    # A parser that does not take the rule: the plain form, and no error.
+    r = run('#!/bin/bash\nfor a in "$@"; do f="$a"; done\n! grep -q "audit deny unix" "$f"\n')
+    assert r.returncode == 0 and rule not in target.read_text(), (r.stdout, r.stderr)
+    assert "without its rule on abstract addresses" in r.stdout and unusable in target.read_text()
+    # A question that got no answer says nothing of the kernel: the try
+    # ended some way of its own, or the listener never started. The
+    # profile says "no answer", never "this kernel does not hold the
+    # rule", and the step says to run it again.
+    unanswered = "  # No rule on sockets with an abstract address: the root step asked this kernel and got no answer"
+    once = tmp_path / "one-mktemp"
+    for serves, define in (('[ -n "${@: -1}" ] && exit 7; exit 0', ""),
+                           ('[ -n "${@: -1}" ] && kill -9 $$; exit 0', ""),
+                           ("exit 0", f'mktemp() {{ if [ -e "{once}" ]; then return 1; fi; : > "{once}"; '
+                                      'command mktemp; }; ')):
+        once.unlink(missing_ok=True)
+        r = run('#!/bin/bash\nexit 0\n', serves=serves, define=define)
+        assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout, (serves, r.stdout, r.stderr)
+        assert unanswered in target.read_text() and rule not in target.read_text(), serves
+        assert asked not in target.read_text() and "is not refused such a socket" not in r.stdout, serves
+        assert "the step got no answer from this kernel" in r.stdout and "Run this step again" in r.stdout
     r = run('#!/bin/bash\n[ "$1" = --version ] && { echo "made-up parser 2"; exit 0; }\nexit 1\n')
     assert r.returncode == 1 and "it needs 3.0 or later" in r.stdout and "made-up parser 2" in r.stdout
     assert not target.exists()
@@ -411,8 +497,11 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     assert "the form for 4.0 refuses a process a unix socket of its own" in r.stdout
     assert "abi <abi/3.0>," in target.read_text()
     assert "profile ea-mail-mediator flags" in target.read_text()
+    # The loads: each form under the trial name, the one that serves once
+    # more there with the rule on abstract addresses, then the real name.
     assert log.read_text().splitlines() == [
         "abi <abi/4.0>, profile ea-mail-mediator-check flags=(attach_disconnected) { ",
+        "abi <abi/3.0>, profile ea-mail-mediator-check flags=(attach_disconnected) { ",
         "abi <abi/3.0>, profile ea-mail-mediator-check flags=(attach_disconnected) { ",
         "abi <abi/3.0>, profile ea-mail-mediator flags=(attach_disconnected) { "]
     # Neither form serves: no profile, and the reason names the pair.
@@ -437,16 +526,85 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     r = run(both, serves="exit 1", define="mediator_apparmor_asks() { return 1; }; ")
     assert r.returncode == 0 and "its form for AppArmor 4.0" in r.stdout, (r.stdout, r.stderr)
     assert "(not tested: this host has no aa-exec or no /usr/bin/python3" in r.stdout
+    assert "audit deny unix" not in target.read_text()
+    assert "the root step had no aa-exec to ask this kernel with" in target.read_text()
+    assert "nothing to ask this kernel with" in r.stdout and "apparmor-utils" in r.stdout
     assert "not tested" not in run(both).stdout
     # What it asks, under the profile: a socket pair, a connect to a socket
     # at a path of its own, which it removes again, and a look at process 1.
     text = SANDBOX_SH.read_text()
     assert 'aa-exec -p "${1:-$MEDIATOR_AA_NAME}" -- /usr/bin/python3 -I -c' in text
-    assert 'mediator_apparmor_serves "$MEDIATOR_AA_TRIAL"' in text
+    assert 'mediator_apparmor_serves "$MEDIATOR_AA_TRIAL" || rc=$?' in text
+    assert 'mediator_apparmor_serves "$MEDIATOR_AA_TRIAL" abstract' in text
     ask = text[text.index("mediator_apparmor_serves() {"):text.index("# mediator_apparmor_install <owner home>")]
     for part in ("socket.socketpair()", "socket.socket(socket.AF_UNIX)", 'listener.bind(d + "/s")',
-                 'caller.connect(d + "/s")', "shutil.rmtree(d, ignore_errors=True)", 'os.readlink("/proc/1/root")'):
+                 'caller.connect(d + "/s")', "shutil.rmtree(d, ignore_errors=True)", 'os.readlink("/proc/1/root")',
+                 'box.bind(d + "/g")', 'sender.sendto(b"x", d + "/g")',
+                 'outside.connect(name + "-s")', 'outside.sendto(b"x", name + "-g")', "except PermissionError:"):
         assert part in ask, part
+
+
+def test_the_question_about_abstract_addresses_uses_a_name_no_other_account_can_guess(tmp_path):
+    """Abstract names are one space for every account on the host, so an
+    account that knew the listener's name could take it first and leave
+    the question with no answer. The listener makes the name itself from
+    128 random bits, nothing of it comes from the step's process id, and
+    both a stream and a datagram listener wait there while the try runs.
+    A try that ends any way but with one of its own answers is "no
+    answer" (5), never "this kernel does not hold the rule" (4)."""
+    import os
+    import re
+    import subprocess
+    import sys
+    import pytest
+    if not sys.platform.startswith("linux") or not os.access("/usr/bin/python3", os.X_OK):
+        pytest.skip("abstract addresses are Linux's, and the step asks with /usr/bin/python3")
+    bin_dir, seen = tmp_path / "bin", tmp_path / "seen"
+    bin_dir.mkdir()
+    fake = bin_dir / "aa-exec"
+
+    def ask(body: str) -> tuple[int, str]:
+        seen.unlink(missing_ok=True)
+        fake.write_text(f"#!/bin/bash\n{body}\n")
+        fake.chmod(0o755)
+        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_serves made-up-profile abstract; '
+                                          'echo "rc=$? pid=$$"'],
+                           capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
+        rc, pid = re.fullmatch(r"rc=(\d+) pid=(\d+)\n", r.stdout).groups()
+        name = seen.read_text().strip() if seen.exists() else ""
+        assert pid not in name
+        return int(rc), name
+    # The try, standing in for the process under the profile: both
+    # listeners are there, at the name the step hands it.
+    both = ('/usr/bin/python3 -I -c \'import socket, sys\n'
+            'n = "\\0" + sys.argv[1][1:]\n'
+            's = socket.socket(socket.AF_UNIX); s.connect(n + "-s")\n'
+            'g = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); g.sendto(b"x", n + "-g")\' "${@: -1}" || exit 9\n'
+            f'echo "${{@: -1}}" > "{seen}"; ')
+    rc, first = ask(both + "exit 0")
+    assert rc == 0 and re.fullmatch(r"@ea-mediator-check-[0-9a-f]{32}", first), (rc, first)
+    rc, second = ask(both + "exit 4")
+    assert rc == 4 and re.fullmatch(r"@ea-mediator-check-[0-9a-f]{32}", second) and second != first
+    assert ask(both + "exit 1")[0] == 1 and ask(both + "exit 3")[0] == 3
+    for other in ("exit 5", "exit 2", "exit 126", "kill -9 $$"):
+        assert ask(other)[0] == 5, other
+    # A socket the work needs that fails for a reason other than a refusal
+    # (here: no descriptor left) is no answer about the rule. The step's own
+    # try runs, with a limit set ahead of it.
+    starved = ('exec /usr/bin/python3 -I -c "import os, resource, shutil, socket, sys, tempfile\n'
+               'resource.setrlimit(resource.RLIMIT_NOFILE, (3, 3))\n$7" "$8"')
+    assert ask(starved)[0] == 5
+    # The listeners are gone once the question is answered.
+    probe = subprocess.run(["/usr/bin/python3", "-I", "-c",
+                            'import socket, sys\ns = socket.socket(socket.AF_UNIX)\n'
+                            'try:\n    s.connect("\\0" + sys.argv[1][1:] + "-s")\nexcept OSError:\n    sys.exit(7)',
+                            second], capture_output=True)
+    assert probe.returncode == 7
+    ask_text = SANDBOX_SH.read_text()
+    ask_text = ask_text[ask_text.index("mediator_apparmor_serves() {"):
+                        ask_text.index("# mediator_apparmor_install <owner home>")]
+    assert "secrets.token_hex(16)" in ask_text and "$RANDOM" not in ask_text and "$$" not in ask_text
 
 
 def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp_path):
@@ -775,3 +933,11 @@ def test_the_label_check_takes_the_profile_alone_or_in_a_stack():
         r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_enforced "$1"', "_", text])
         assert (r.returncode == 0) == want, text
         assert mediator_guard.enforced(text) == want, text
+
+
+def test_the_owner_private_records_owner_processes_trust_are_read_only_to_the_mediator():
+    """The owner's identity record, his closure policy and his decisions
+    record steer owner processes; no verb the mediator runs writes them."""
+    ro, _ = _lists()
+    for name in ("identity.json", "closure-policy.json", "owner-decisions.jsonl"):
+        assert name in ro, name

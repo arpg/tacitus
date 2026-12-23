@@ -346,12 +346,12 @@ def test_what_the_host_can_run_is_read_from_the_host(tmp_path):
 
 
 def test_the_mediator_handles_sigterm_itself(tmp_path):
-    """With a process list of its own (PrivatePIDs=) the mediator is
-    process 1 there, and the kernel hands such a process only the signals
-    it handles: without a handler a stop of the unit waits out systemd's
-    timeout. The loop, started for real against made-up folders with no
-    resident account, ends at SIGTERM with exit 0 (a handler ran; a
-    process with none dies of the signal)."""
+    """A stop of the unit takes moments: the mediator leaves at SIGTERM at
+    once, with exit 0. With a process list of its own (PrivatePIDs=) the
+    signal comes from its small first process, which stays as process 1
+    there (tests/test_first_process.py). The loop, started for real
+    against made-up folders with no resident account, ends at SIGTERM with
+    exit 0 (a handler ran; a process with none dies of the signal)."""
     import signal
     import time
     queue = tmp_path / "ea" / "state" / "mail-queue"
@@ -410,6 +410,113 @@ def test_the_profile_on_disk_is_compared_with_the_one_the_code_writes(tmp_path):
     f.write_text("profile ea-mail-mediator {}\n")
     assert mg.profile_matches(home, f) is False and mg.profile_abi(f) == ""
     assert mg.profile_abi(tmp_path / "none") == ""
+
+
+def test_a_profile_with_the_rule_on_abstract_addresses_is_read_as_such(tmp_path):
+    """The root step writes the rule only where this host's kernel holds
+    it, and a line that says why not elsewhere, so the form on disk says
+    which this host got. It is compared with the same form of what the
+    code writes. A profile that says nothing of it is from before the
+    rule."""
+    home = Path("/home/owner-made-up")
+    rule = mg.abstract_line()
+    assert rule == 'audit deny unix (connect, send) peer=(addr="@**"),'
+    assert mg.abstract_line("abstract", "no such line\n") == ""
+    assert mg.abstract_line("unheld").startswith("# No rule on sockets with an abstract address: the root step asked")
+    assert mg.abstract_line("unanswered").startswith(
+        "# No rule on sockets with an abstract address: the root step asked this kernel and got no answer")
+    assert mg.abstract_line("unusable").startswith(
+        "# No rule on sockets with an abstract address: the root step asked, and the AppArmor of this host")
+    assert mg.abstract_line("unasked").startswith("# No rule on sockets with an abstract address: the root step had no")
+
+    def text(abi: str, abstract: str) -> str:
+        return subprocess.run(["bash", "-c", '. "$0"; mediator_apparmor_profile "$1" "$2" "" "$3"', str(mg.SANDBOX_SH),
+                               str(home), abi, abstract], capture_output=True, text=True, check=True).stdout
+    f = tmp_path / "ea-mail-mediator"
+    assert mg.profile_abstract(f) == ""
+    for abi in ("4.0", "3.0"):
+        for state in ("", "abstract", "unheld", "unusable", "unanswered", "unasked"):
+            f.write_text(text(abi, state))
+            assert mg.profile_abstract(f) == state and mg.profile_matches(home, f) is True, (abi, state)
+            assert mg.profile_abi(f) == abi
+        for state in ("unheld", "unusable", "unanswered", "unasked"):
+            assert rule not in text(abi, state), state
+        # a rule on other addresses only is not that rule
+        f.write_text(text(abi, "abstract").replace('addr="@**"', 'addr="@/tmp/.X11-unix/**"'))
+        assert mg.profile_abstract(f) == "" and mg.profile_matches(home, f) is False
+        # in a comment it is not a rule
+        f.write_text(text(abi, "").replace("  deny dbus bus=session,", f"  deny dbus bus=session,\n  # {rule}"))
+        assert mg.profile_abstract(f) == ""
+
+
+@root_only
+def test_the_verdict_names_what_each_level_leaves_open(tmp_path):
+    """Neither level closes everything. Under the profile: /tmp is shared
+    with the resident, and names no list has stay reachable; a socket with
+    an abstract address too, unless the profile on disk carries the rule.
+    Without the profile: every abstract address and a socket made in /tmp
+    later as well. With no sandbox nothing is listed: all of it is open."""
+    home, proc = _world(tmp_path, label="ea-mail-mediator (enforce)")
+    r = mg.inspect(home, PID, proc=proc, names=NAMES, read_only=_listed(home), facts=NEW)
+    for state, why in (("unheld", "the root step asked, and under this host's kernel"),
+                       ("unusable", "does not take the profile's rule on those, or with it refuses a socket"),
+                       ("unanswered", "asked this host's kernel and got no answer"),
+                       ("unasked", "no aa-exec to ask this host's kernel with"),
+                       ("", "the profile is from before its rule on those")):
+        left = mg.still_open(r, state)
+        assert len(left) == 2 and left[0].startswith("a socket with an abstract address") and why in left[0], left
+        assert left[1] == mg.UNLISTED
+    assert mg.still_open(dict(r, own_pids=True), "abstract") == [mg.UNLISTED]
+    assert "/tmp is shared with the assistant's account" in mg.UNLISTED
+    # The step asked and the kernel holds no such rule: the level this
+    # host has, said and passed, with no fix that changes nothing.
+    for state in ("unheld", "unusable", "unasked"):
+        status, detail, fix = mg.verdict(r, matches=True, abstract=state)
+        assert status == "PASS" and fix == "", (state, detail)
+        assert "Not closed at this level: a socket with an abstract address" in detail and mg.UNLISTED in detail
+        assert "to every socket with an abstract address" not in detail
+    assert "install it (the apparmor-utils package)" in mg.verdict(r, matches=True, abstract="unasked")[1]
+    status, detail, fix = mg.verdict(r, matches=True, abstract="abstract")
+    assert status == "PASS" and "and a connect or a datagram to every socket with an abstract address." in detail
+    # What the reading rests on closes every passing verdict.
+    assert detail.endswith(f"Not closed at this level: {mg.UNLISTED}. {mg.FILE_NOT_KERNEL}")
+    assert "not as the kernel holds it" in mg.FILE_NOT_KERNEL
+    assert "a socket with an abstract address, such as" not in detail
+    # A step that asked and got no answer (its listener never started, the
+    # try ended some other way) knows nothing of this kernel: a warning,
+    # and the step is the fix, so it is asked again.
+    status, detail, fix = mg.verdict(r, matches=True, abstract="unanswered")
+    assert status == "WARN" and fix == mg.FIX, detail
+    assert "says the root step got no answer when it asked this host's kernel" in detail
+    assert "a write at any guarded name is refused by its path" in detail
+    # What a unit with lines left out leaves, under the profile: named.
+    shared = dict(r, own_pids=False, session_open=True)
+    assert mg.still_open(shared, "abstract") == [mg.SIGNALS, mg.FOLDERS_SHOWN, mg.UNLISTED]
+    status, detail, fix = mg.verdict(shared, matches=True, abstract="abstract")
+    assert status == "PASS" and "a signal to another process of yours" in detail, detail
+    assert "the unit does not hide your session's folder or a daemon's socket" in detail
+    assert mg.still_open(dict(r, own_pids=True, daemons_open=["/run/incus/unix.socket"]), "abstract") == [
+        mg.FOLDERS_SHOWN, mg.UNLISTED]
+    # A profile from before the rule: the root step has not asked this
+    # kernel yet, so it is a warning and the step is the fix.
+    status, detail, fix = mg.verdict(r, matches=True, abstract="")
+    assert status == "WARN" and fix == mg.FIX, detail
+    assert "is from before the profile's rule on sockets with an abstract address" in detail
+    assert "a write at any guarded name is refused by its path" in detail
+    # a profile that does not match makes no claim, so lists nothing
+    assert "Not closed" not in mg.verdict(r, matches=False, abstract="abstract")[1]
+    home2, proc2 = _world(tmp_path / "m")
+    r2 = mg.inspect(home2, PID, proc=proc2, names=NAMES, read_only=_listed(home2), facts=CANNOT)
+    assert mg.still_open(dict(r2, own_pids=True), "abstract") == [
+        "every socket with an abstract address", "a socket of yours made in /tmp after it started", mg.UNLISTED]
+    assert mg.still_open(dict(r2, own_pids=False), "abstract") == [
+        "every socket with an abstract address", "a socket of yours made in /tmp after it started", mg.SIGNALS,
+        mg.UNLISTED]
+    detail = mg.verdict(r2)[1]
+    assert "by mount alone" in detail and "Not closed at this level: every socket with an abstract address;" in detail
+    home3, proc3 = _world(tmp_path / "n", sandboxed=False)
+    r3 = mg.inspect(home3, PID, proc=proc3, names=NAMES, read_only="", facts=CAN)
+    assert mg.still_open(r3) == [] and "Not closed" not in mg.verdict(r3)[1]
 
 
 def test_nothing_to_judge_when_no_mediator_runs():

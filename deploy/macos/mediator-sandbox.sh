@@ -89,7 +89,10 @@ plugin-backups/
 plugin-integrity-alerts.json
 webchat*
 release-signing/
-update/"
+update/
+identity.json
+closure-policy.json
+owner-decisions.jsonl"
 # Under the owner's home: credential stores, neither read nor written.
 HIDDEN=".ssh/
 .gnupg/

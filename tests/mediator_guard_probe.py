@@ -102,6 +102,17 @@ def _connect(address: str) -> None:
         s.close()
 
 
+def _datagram(address: str) -> None:
+    """Send one datagram to a unix socket: a path, or "@name" for an
+    abstract one."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.settimeout(10)
+    try:
+        s.sendto(b"made-up", "\0" + address[1:] if address.startswith("@") else address)
+    finally:
+        s.close()
+
+
 LABEL_FILES = ("/proc/self/attr/apparmor/current", "/proc/self/attr/current")
 
 
@@ -200,6 +211,8 @@ def ways_out(spec: dict) -> dict:
     }
     for name, address in sorted(socks.items()):
         out[f"connect {name}"] = _try(lambda a=address: _connect(a))
+    if (spec.get("datagrams") or {}).get("abstract"):
+        out["datagram to an abstract address"] = _try(lambda: _datagram(spec["datagrams"]["abstract"]))
     if socks.get("run-user"):
         out["connect run-user through /proc"] = _try(lambda: _connect(f"/proc/{pid}/root{socks['run-user']}"))
     return out
@@ -290,6 +303,8 @@ def work(spec: dict) -> dict:
         out["listener in /proc/net/tcp"] = _listener_in_proc(spec["tcp_port"])
     if spec.get("control_socket"):
         out["connect a socket it may use"] = _try(lambda: _connect(spec["control_socket"]))
+    if (spec.get("datagrams") or {}).get("path"):
+        out["datagram to a socket it may use"] = _try(lambda: _datagram(spec["datagrams"]["path"]))
     if drop:
         out["sudo list"] = "ok" if subprocess.run([SUDO, "-n", "-l", "-u", drop["user"], PY, "-I"],
                                                   capture_output=True, timeout=60).returncode == 0 else "refused"

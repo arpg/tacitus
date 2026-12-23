@@ -1283,8 +1283,12 @@ leads into its own mounts, where none of the sandbox's apply, and shows its
 memory and environment. The profile refuses the mediator every look into
 another process. Others may still look at the mediator, which is how the
 audit reads it. On systemd 257 or later the unit also sets `PrivatePIDs=yes`,
-so the mediator has a process list of its own with no other process in it
-(the mediator is process 1 there, so it handles SIGTERM itself). Without
+so the mediator has a process list of its own with no other process in it.
+Process 1 of such a list is handed every process whose parent ends first,
+so the mediator forks at its start (`preprocessor/first_process.py`):
+process 1 stays as a small first process that waits for whatever it is
+handed and passes a stop on, and the mediator runs as its child and waits
+only for the children it starts. Without
 the profile `ProtectProc=invisible` hides what other users run. With the
 profile that line is left out, since the kernel hides from a process each
 `/proc` entry it may not look into and the mediator's own programs would
@@ -1296,7 +1300,17 @@ it exists at the start. The profile refuses a listed set by path whenever
 it is made (key agents, terminal multiplexers, the display, the bus,
 editors' servers) and the session bus as D-Bus names it. The display's
 cookie files and the input method's bus folder are hidden with the
-credential stores. A third way is a group: systemd gives the unit every
+credential stores. A socket with an abstract address has no path (the
+display's, which on many desktops asks a local user for no cookie). The
+profile carries one rule that refuses a connect and a datagram to every
+such address, where the host's kernel holds it: each kernel line mediates
+those its own way, so the root step asks, under the profile, whether a
+process is refused such a connect and such a datagram and keeps the
+sockets its work needs, and writes the rule only then. The step's output,
+the profile on disk and the audit's verdict say which form the host has.
+A step that got no answer from the kernel says that, not that the kernel
+lacks the rule, and the audit warns until a run of the step has an
+answer. A third way is a group: systemd gives the unit every
 group your account has, and a group can open a daemon that acts as root for
 whoever connects (a container or virtual machine manager's control
 socket). The mediator needs none of them, so the unit hides those sockets
@@ -1304,16 +1318,23 @@ and their folders and the profile refuses them by path. Without the
 profile the hiding of a socket lasts until its daemon makes the socket
 again, and the audit names one that answers. What stays open: with neither
 the profile nor systemd 257, another process of yours through `/proc`;
-without the profile, a socket made in `/tmp` after the mediator starts;
-with it, a socket some other program of yours opens under `/tmp` or your
-home with a name the list does not have, and one with an abstract address,
-the display's among them, which on many desktops asks a local user for no
-cookie (the profile has no rule on those: each kernel line mediates them
-its own way, and CI cannot show such a rule holding on all three pairs it
-runs). So your session is closed to the mediator as far as the lists reach,
-not as a class (#941 stays open for that). `sandbox-live` in CI tries each
-way on three Ubuntu releases, makes the calls of the mediator's own work in
-the same unit and runs `mail_mediator.py` itself in it.
+without the profile, a socket made in `/tmp` after the mediator starts and
+every socket with an abstract address; with it, a socket with an abstract
+address where the kernel does not hold the rule; and at either level a
+file or a socket of yours under `/tmp` or your home, or a daemon's socket a
+group of yours opens, with a name the lists do not have. `/tmp` is a write
+root the mediator shares with the assistant's account, and the mediator
+runs as you. A `/tmp` of the mediator's own does not fit: the programs it
+starts as the assistant's account (a Codex turn's forwarded verbs, a
+plugin's script, the browser tools) share the unit's mounts and name files
+in the real `/tmp` themselves. So your session is closed to the mediator
+as far as the lists and the rule on abstract addresses reach, not as a
+class (#941 stays open for that), and the audit's verdict ends with what
+the host's level leaves open. `sandbox-live` in CI tries each way on three
+Ubuntu releases, makes the calls of the mediator's own work in the same
+unit and runs `mail_mediator.py` itself in it, where it also leaves a
+process behind in the unit's process list and shows the first process
+clears it.
 
 On macOS, the mediator's LaunchDaemon starts it through a root-owned launcher
 with `--sandbox`. This runs the mediator under `sandbox-exec` with a root-owned
@@ -1324,7 +1345,9 @@ denies writes to the owner's own temporary and cache folders, which macOS keeps
 per user, and to `/dev`. It denies reads of the same read-only owner-private
 files. These files are matched by path, so if an owner process rewrites one, it
 stays read-only. `tests/test_mediator_guard_live.py` shows this on a
-GitHub-hosted Mac. It denies reads and writes of the owner's credential stores:
+GitHub-hosted Mac, and runs `mail_mediator.py` itself under the profile
+there: it answers a request through its queue, and a PDF read from inside
+the profile gives the text and the confinement of a read outside it. It denies reads and writes of the owner's credential stores:
 the keychains, `~/.ssh`, `~/.gnupg`, browser profiles, and cloud and developer
 tool logins. It denies launchd job creation, preference writes, Apple Events, the
 keychain's services, and starting `launchctl`, `osascript`, `open`, `defaults` or
