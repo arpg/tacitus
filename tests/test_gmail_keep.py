@@ -73,6 +73,11 @@ def env(tmp_path, monkeypatch):
     # unless a test gives MODEL["answer"], and MODEL["calls"] holds each
     # request (the configured model's name and the text it was shown).
     MODEL.update(answer=None, calls=[])
+    # The records and the log's holder live in the process: each test
+    # starts with none.
+    monkeypatch.setattr(mp, "_TRANSIENT", {}, raising=False)
+    monkeypatch.setattr(mp, "_TRANSIENT_BUSY", set(), raising=False)
+    mp._GMAIL_RELEASE.clear()
 
     def chat_json(messages, *, purpose, schema, **kw):
         MODEL["calls"].append({"purpose": purpose, "model": (kw.get("cfg") or {}).get("model"),
@@ -626,6 +631,7 @@ def test_a_gmail_row_kept_at_summary_carries_the_local_models_summary_and_no_tex
     for tool, verb, argv, row in ((*GET, gmail(frm=SUMMARY, name="Sam Lund")),
                                   (*UNIFIED_GET, unified(frm=SUMMARY, name="Sam Lund"))):
         MODEL["calls"].clear()
+        mp._TRANSIENT.clear()    # each CLI's print of the message is read afresh
         out, refusal = served(tool, verb, argv, CHAT, row)
         assert refusal == "" and out["kept_level"] == "Summary"
         assert "remote_unread" not in out
@@ -643,11 +649,20 @@ def test_a_gmail_row_kept_at_summary_carries_the_local_models_summary_and_no_tex
     assert mp.load_index()["by_id"] == {}
 
 
-def test_the_record_is_made_for_one_read_and_asked_for_again_at_the_next(summary_rule):
+def test_the_record_is_held_in_memory_for_the_next_read_and_written_to_no_file(summary_rule):
     MODEL["answer"] = ANSWER
-    served(*GET, CHAT, gmail(frm=SUMMARY))
-    served(*GET, CHAT, gmail(frm=SUMMARY))
-    assert len(MODEL["calls"]) == 2 and _store() == []
+    first, _ = served(*GET, CHAT, gmail(frm=SUMMARY))
+    again, _ = served(*GET, CHAT, gmail(frm=SUMMARY))
+    assert len(MODEL["calls"]) == 1 and again == first and again["body"].startswith("Sam asks")
+    assert _store() == []
+    for path in summary_rule.parent.rglob("*"):
+        if path.is_file():
+            assert "Sam asks" not in path.read_text(errors="replace"), path.name
+    # The same id with other text is another message to the model.
+    served(*GET, CHAT, gmail(frm=SUMMARY, body="Other words. " + RAW))
+    assert len(MODEL["calls"]) == 2
+    # No more than TRANSIENT_KEEP records stay in memory.
+    assert len(mp._TRANSIENT) == 2 and mp.TRANSIENT_KEEP >= 2
 
 
 def test_with_the_local_model_down_a_kept_gmail_row_has_no_summary_and_no_text(summary_rule):
@@ -810,6 +825,145 @@ def test_an_outlook_release_row_names_its_provider(env):
     finally:
         OUTLOOK_READ["on"] = False
     assert rows[-1]["provider"] == "outlook" and rows[-1]["messages"] == 1
+
+
+# ── the read's time, the memory of a record, and the log's holder ─────
+
+THREAD_GET = ("gmail_client", "get-thread", ["get-thread", "--email", OWN_ACCOUNT, "--thread-id", "t8"])
+
+
+def _summary_thread(n: int, **last) -> dict:
+    """A thread of `n` messages kept at Summary, the oldest first, each
+    with its own text."""
+    rows = [gmail(f"g{i}", "t8", frm=SUMMARY, name="Sam Lund", body=f"Message {i}. {RAW}",
+                  date=f"Tue, 03 Nov 2026 18:{i:02d}:00 +0000") for i in range(1, n + 1)]
+    rows[-1].update(last)
+    return {"thread_id": "t8", "messages": rows}
+
+
+def _asked() -> list:
+    """The messages the local model was shown, by number, in call order."""
+    return [int(re.search(r"Message (\d+)\.", c["text"]).group(1)) for c in MODEL["calls"]]
+
+
+def _settle(seconds: float = 5.0) -> None:
+    import time
+    until = time.monotonic() + seconds
+    while mp._TRANSIENT_BUSY and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not mp._TRANSIENT_BUSY
+
+
+def test_a_read_ends_with_its_budget_and_no_call_starts_after_it(summary_rule, monkeypatch):
+    """A local model that does not answer: the read comes back in its
+    time with no summary, the rows still waiting are never sent, and the
+    next read sends nothing twice."""
+    import threading
+    import time
+    hold = threading.Event()
+    answer = rl.chat_json
+
+    def slow(messages, **kw):
+        out = answer(messages, **kw)
+        hold.wait(timeout=20)
+        return out
+    MODEL["answer"] = ANSWER
+    monkeypatch.setattr(rl, "chat_json", slow)
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 2)
+    monkeypatch.setattr(mp, "TRANSIENT_BUDGET_S", 0.3)
+    got = {}
+    reader = threading.Thread(target=lambda: got.update(out=served(*THREAD_GET, CHAT, _summary_thread(6))),
+                              daemon=True)
+    t0 = time.monotonic()
+    reader.start()
+    reader.join(timeout=10)
+    assert not reader.is_alive(), "the read waited on the local model past its budget"
+    assert time.monotonic() - t0 < 5
+    out, refusal = got["out"]
+    assert refusal == "" and all(m["remote_unread"] is True for m in out["messages"])
+    assert "RAW" not in json.dumps(out)
+    assert sorted(_asked()) == [5, 6]
+    # A second read while the model still holds those two starts no call.
+    out, _ = served(*THREAD_GET, CHAT, _summary_thread(6))
+    assert sorted(_asked()) == [5, 6] and all(m["remote_unread"] is True for m in out["messages"])
+    # The model answers at last: the rows that waited were never sent.
+    hold.set()
+    _settle()
+    time.sleep(0.2)
+    assert sorted(_asked()) == [5, 6]
+    # The late answers serve the next read from memory; nothing is sent twice.
+    monkeypatch.setattr(mp, "TRANSIENT_BUDGET_S", 10)
+    out, _ = served(*THREAD_GET, CHAT, _summary_thread(6))
+    assert sorted(_asked()) == [1, 2, 3, 4, 5, 6]
+    assert all(m["text"].startswith("Sam asks") for m in out["messages"])
+    assert _store() == []
+
+
+def test_a_long_thread_gets_its_newest_rows_first_and_the_rest_at_the_next_read(summary_rule, monkeypatch):
+    MODEL["answer"] = ANSWER
+    monkeypatch.setattr(mp, "INLINE_MSG_CAP", 2)
+    out, _ = served(*THREAD_GET, CHAT, _summary_thread(4))
+    assert sorted(_asked()) == [3, 4]
+    assert [m.get("remote_unread", False) for m in out["messages"]] == [True, True, False, False]
+    out, _ = served(*THREAD_GET, CHAT, _summary_thread(4))
+    assert sorted(_asked()) == [1, 2, 3, 4]
+    assert all(m["text"].startswith("Sam asks") for m in out["messages"])
+
+
+def test_a_draft_inside_a_gmail_thread_is_never_shown_to_the_local_model(summary_rule):
+    """Gmail marks a draft in a thread by its label alone."""
+    MODEL["answer"] = ANSWER
+    thread = _summary_thread(3, label_ids=["DRAFT"], body="Message 3. Unsent words. " + RAW)
+    out, refusal = served(*THREAD_GET, CHAT, thread)
+    assert refusal == "" and sorted(_asked()) == [1, 2]
+    assert not any("Unsent words" in c["text"] for c in MODEL["calls"])
+    draft = out["messages"][2]
+    assert draft["remote_unread"] is True and draft["text"] == "" and "Unsent" not in json.dumps(out)
+    assert mp._gmail_row({"id": "g3", "label_ids": ["INBOX"]}).get("is_draft") is None
+
+
+def test_a_read_that_was_refused_leaves_nothing_for_the_log(summary_rule):
+    """The levels one read decided are logged with that read alone."""
+    MODEL["answer"] = ANSWER
+    # A served read whose log call never came (the delivery failed).
+    out, refusal = mp.release_filter(*GET, CHAT, json.dumps(gmail(frm=SUMMARY), indent=2))
+    assert refusal == "" and mp._GMAIL_RELEASE["levels"] == {"t1": "summary"}
+    # The next read of that run and verb printed nothing: it has no row,
+    # and never the earlier read's.
+    assert mp.release_filter(*GET, CHAT, "") == ("", "")
+    mp.note_release(*GET, CHAT, "", model="hosted-model-1")
+    assert rl.read(mp.RELEASES) == [] and mp._GMAIL_RELEASE == {}
+    # A read the gate refuses holds nothing either.
+    assert served(*GET, CRON, gmail()) == (None, mp.KEPT_REFUSAL)
+    assert mp._GMAIL_RELEASE == {}
+    # A served read is logged only with the output it served.
+    out, _ = mp.release_filter(*GET, CHAT, json.dumps(gmail(frm=SUMMARY), indent=2))
+    mp.note_release(*GET, CHAT, json.dumps(gmail("g2", "t2", frm=PLAIN), indent=2), model="hosted-model-1")
+    assert rl.read(mp.RELEASES)[-1]["levels"] == {"full": 1}
+
+
+def test_a_view_logged_from_its_rows_keeps_the_level_it_was_served_at(env):
+    """A row kept for its thread says so itself once it is a view: the
+    log reads that when it has the rows alone."""
+    THREADS["t5"] = [gmail("g0", "t5"), gmail("g1", "t5", frm=PLAIN, name="Kim")]
+    out, refusal = mp.release_filter(*GET, CHAT, json.dumps(gmail("g1", "t5", frm=PLAIN, name="Kim"), indent=2))
+    assert refusal == "" and json.loads(out)["kept_level"] == "Kept on your machine"
+    mp._GMAIL_RELEASE.clear()
+    mp.note_release(*GET, CHAT, out, model="hosted-model-1")
+    assert rl.read(mp.RELEASES)[-1]["levels"] == {"local": 1}
+
+
+def test_a_gmail_install_read_through_the_outlook_verbs_is_logged_as_gmail(env, monkeypatch):
+    import accounts
+    monkeypatch.setattr(accounts, "configured", lambda kind: "gmail")
+    OUTLOOK_READ["on"] = True
+    try:
+        mid = "B" * 60
+        rows = _log("graph_actions", "get-message", ["--message-id", mid], CHAT,
+                    dict(outlook(mid=mid, conv="d" * 50, frm=PLAIN)))
+    finally:
+        OUTLOOK_READ["on"] = False
+    assert rows[-1]["provider"] == "gmail"
 
 
 if __name__ == "__main__":

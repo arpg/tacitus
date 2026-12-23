@@ -887,9 +887,15 @@ thread when a lane acts on it or the user asks in a room or thread.
   (`mail_privacy._transient_records`, through `process`, the function
   that reads Outlook mail) and the view is made from its record: the
   summary, the ask and the dates at `summary`, the record's facts at
-  `facts`. The record is stored nowhere, so each read of a kept Gmail
-  message is one call to the local model. No thread and no file is read
-  for it. A row the model does not answer for in time, a draft and a
+  `facts`. The record is written to no file. The mediator holds it in
+  its own memory (400 records at most, gone at its restart), by the
+  message's id and a digest of its text, so a second read of the same
+  message asks the local model nothing. No thread and no file is read
+  for it. The read waits 20 seconds at most for the local model; when
+  they end, no further call starts, and a call already with the model
+  ends on its own and serves the next read. A thread with more kept rows
+  than one read takes gets its newest rows first. A row the model does
+  not answer for in time, a draft (alone or inside a thread) and a
   search row come back with no summary (`remote_unread`). A cron lane
   loses a row kept on the machine and is refused such a message or a
   thread that holds one. The release log counts a Gmail read as it does
