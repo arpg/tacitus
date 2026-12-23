@@ -1220,8 +1220,8 @@ STAGE TOKEN tok-1
 Here is the receipt.
 [file: /ea/uploads/receipt-1.pdf]
 --- end
---- text 38f7862854 (217 chars)
-:double_vertical_bar: Tacitus is paused (`ea_enabled: false` in ea-config.json). Background maintenance continues. Set `ea_enabled: true` to resume, or run `python3 preprocessor/policy_switches.py resume` as yourself.
+--- text 3a9b4ae8ab (237 chars)
+:double_vertical_bar: Tacitus is paused (`ea_enabled: false` in ea-config.json). Background maintenance continues. Set `ea_enabled: true` to resume, or run `python3 preprocessor/policy_switches.py resume` as yourself in Tacitus's folder.
 --- end
 --- text 3bb9bf0397 (73 chars)
 :shield: The on-prem draft was withheld. Redoing it on Claude.
@@ -1615,6 +1615,9 @@ blocked tools in your output — the user does not need to know.
 PS[format_rule_closing]
 
 CONVERSATION INDEX
+--- end
+--- text 4fa7af6d38 (210 chars)
+:double_vertical_bar: Tacitus is paused by you. Background maintenance continues. To resume, run `python3 preprocessor/policy_switches.py resume` as yourself in Tacitus's folder on the computer Tacitus runs on.
 --- end
 --- text 5033509c2f (330 chars)
 FILE CLAUDE-scheduling.md
@@ -3520,9 +3523,6 @@ Claude returned empty output (rc=1, elapsed=1.50s, turns=0); stderr (last 500 ch
 --- text b03b6c959e (28 chars)
 What I have so far.
 _footer_
---- end
---- text b05d9cecd6 (190 chars)
-:double_vertical_bar: Tacitus is paused by you. Background maintenance continues. To resume, run `python3 preprocessor/policy_switches.py resume` as yourself on the computer Tacitus runs on.
 --- end
 --- text b56f0d830e (76 chars)
 Claude timed out after 900s for message: 'What is on my calendar this week?'

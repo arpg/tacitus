@@ -165,15 +165,17 @@ class Condition:
     action: dict | None = None
     notice: int | None = None
     grace_s: float = 0.0
-    # `todo` in words that are true where the app draws no Got it (a relayed
-    # session, docs/webchat.md, Status light); "" when `todo` names no button.
+    # `todo` in words that are true where the app draws no Got it and no
+    # settings button (a relayed session, docs/webchat.md, Status light).
+    # "" leaves it to away_todo, which answers "" when `todo` names neither.
     todo_away: str = ""
 
     def public(self) -> dict:
         out = {"id": self.id, "level": self.level, "title": self.title, "line": self.line,
                "todo": self.todo, "since": self.since, "read": self.notice is not None}
-        if self.todo_away:
-            out["todo_away"] = self.todo_away
+        away = self.todo_away or away_todo(self.todo, self.action)
+        if away:
+            out["todo_away"] = away
         if self.until:
             out["until"] = self.until
         if self.action:
@@ -200,9 +202,10 @@ class Ctx:
     plugins_refused: Callable[[], list] | None = None
     # ea-bot's home, for the check of its Python environment; None skips it.
     resident_home: Path | None = None
-    # The ids of the notices this look marked read because their check
-    # passes (src_notices): they end in the history as cleared, not as read.
-    settled: set | None = None
+    # The notices this look marked read because their check passes
+    # (src_notices), by condition id, each with its words: they end in the
+    # history as cleared, not as read.
+    settled: dict | None = None
 
     @classmethod
     def live_ctx(cls, store=None, relay=None) -> Ctx:
@@ -639,20 +642,29 @@ def _notice_words(kind: str) -> tuple:
     return NOTICE_WORDS.get(kind, GENERIC_NOTICE)
 
 
-# The app draws Got it only in the owner's own web chat: a relayed session
-# may not mark a notice read (web_frontend, `/api/status/<id>/read`). There
-# the card says where the button is, and names no button it does not show.
+# The app draws Got it, and a button that opens a settings page, only in
+# the owner's own web chat: a relayed session may not mark a notice read
+# (web_frontend, `/api/status/<id>/read`) or change a setting. There the
+# card says where that is done, and names no button it does not show.
 GOT_IT = "Got it"
 AWAY_TODO = f"To clear this, open {_brand.product()} on your own network."
+AWAY_SETTINGS = f"To change this, open {_brand.product()} on your own network."
 
 
-def away_todo(todo: str) -> str:
-    """`todo` for a screen with no Got it: each sentence that names the
-    button gives way to AWAY_TODO. "" for a `todo` that names no button."""
-    if GOT_IT not in todo:
-        return ""
-    kept = [x for x in re.split(r"(?<=\.)\s+", todo) if GOT_IT not in x]
-    return " ".join([*kept, AWAY_TODO])
+def away_todo(todo: str, action: dict | None = None) -> str:
+    """`todo` for a screen that draws neither Got it nor a button that
+    opens a settings page: each sentence that names Got it gives way to
+    AWAY_TODO, and each that names the settings button of `action` to
+    AWAY_SETTINGS. "" for a `todo` that names neither."""
+    label = str((action or {}).get("label") or "") if (action or {}).get("settings") else ""
+    names = [(GOT_IT, AWAY_TODO)] + ([(label, AWAY_SETTINGS)] if label else [])
+    kept, tail = [], []
+    for x in re.split(r"(?<=\.)\s+", todo):
+        hit = [words for name, words in names if name in x]
+        if not hit:
+            kept.append(x)
+        tail += [w for w in hit if w not in tail]
+    return " ".join([*kept, *tail]) if tail else ""
 
 
 # ── notices with a check behind them ─────────────────────────────────
@@ -664,15 +676,25 @@ def away_todo(todo: str) -> str:
 # check behind it: reading it is the point, so it stays until the owner
 # taps Got it.
 
+# posture() says these words in a "warn" where it could not judge the
+# sign-in: the Tailscale daemon was not read, or it reports a problem of
+# its own (a bot start before the daemon answers, a daemon restart).
+POSTURE_WAITS = "pairing token only until"
+
+
 def _signin_grace_over(ctx: Ctx) -> bool | None:
     """The grace notice (web_frontend.TCP_GRACE_NOTICE) asks for one of two
     steps while header sign-in over loopback TCP runs on the grace alone,
-    which the sign-in's posture reports as a problem. Any other posture of
-    the running chat means the grace no longer holds the sign-in up;
-    src_signin goes on showing the posture as it stands."""
+    which the sign-in's posture reports as a problem. A posture that judged
+    the sign-in and is not that problem means the grace no longer holds the
+    sign-in up; src_signin goes on showing the posture as it stands. A
+    posture that could not read the daemon judged nothing: the grace may
+    still hold, so the notice stays."""
     mod = sys.modules.get("botcore.chat.tailnet_source")
     posture = mod.current_posture(owner=ctx.store) if mod is not None else None
     if not posture or posture[0] not in ("ok", "info", "warn", "problem"):
+        return None
+    if posture[0] == "warn" and POSTURE_WAITS in str(posture[1] if len(posture) > 1 else ""):
         return None
     return posture[0] != "problem"
 
@@ -741,9 +763,12 @@ def src_notices(ctx: Ctx) -> list[Condition]:
             passed[kind] = notice_check_passes(ctx, kind)
         if passed[kind]:
             ctx.store.light_notice_read(int(n["id"]), ctx.now)
+            level, title, line, _todo, _push = _notice_words(kind)
             if ctx.settled is None:
-                ctx.settled = set()
-            ctx.settled.add(f"notice:{int(n['id'])}")
+                ctx.settled = {}
+            ctx.settled[f"notice:{int(n['id'])}"] = {
+                "notice": int(n["id"]), "level": level, "title": title, "line": line,
+                "since": _ts(n.get("at")) or ctx.now}
             continue
         level, title, line, todo, push = _notice_words(kind)
         out.append(Condition(f"notice:{int(n['id'])}", level, title, line, todo, "",
@@ -844,7 +869,10 @@ def src_local(ctx: Ctx) -> list[Condition]:
                       f"To keep that work going meanwhile, tap Open Models and give it to {_hosted_name(model_routing)}.",
                       "local", f"Model {_plain(st.get('model'), 80)}: {tech}",
                       since=float(st["down_since"]) if isinstance(st.get("down_since"), (int, float)) else None,
-                      action={"label": "Open Models", "settings": "routing"}, grace_s=grace)]
+                      action={"label": "Open Models", "settings": "routing"}, grace_s=grace,
+                      todo_away="Nothing to do if its server is restarting it. If it lasts, that server "
+                                f"needs a look. To give that work to {_hosted_name(model_routing)} meanwhile, "
+                                f"open {_brand.product()} on your own network.")]
 
 
 # ── the relay ────────────────────────────────────────────────────────
@@ -1546,6 +1574,11 @@ class Light:
                 read = (e.get("notice") is not None and e["id"] not in (ctx.settled or ())
                         and self._read_notice(e["id"]))
                 e.update(until=now, how="read" if read else "fixed")
+        for cid, w in (ctx.settled or {}).items():  # settled at the first look that saw it: one closed entry
+            if not any(e["id"] == cid for e in history):
+                history.append({"key": f"{cid}@{int(w['since'])}", "id": cid, "since": w["since"], "until": now,
+                                "how": "fixed", "changes": [], "component": "", "notice": w["notice"],
+                                "level": w["level"], "title": w["title"], "line": w["line"]})
         for c in shown:
             e = next((x for x in history if x["id"] == c.id and x.get("until") is None), None)
             if e is None:

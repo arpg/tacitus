@@ -291,6 +291,10 @@ def test_the_local_model_warns_with_its_models_page(ctx, monkeypatch):
     [c] = L.src_local(ctx)
     assert (c.id, c.level, c.grace_s, c.action) == ("local", "warn", L.LOCAL_GRACE_S,
                                                     {"label": "Open Models", "settings": "routing"})
+    # away from home the app draws no settings button, and the card's words name none
+    away = c.public()["todo_away"]
+    assert "Open Models" in c.todo and "Open Models" not in away and "tap" not in away.lower()
+    assert away.endswith("open Tacitus on your own network.") and not JARGON.search(away)
     state["reachable"] = None
     assert L.src_local(ctx) == []
 
@@ -731,6 +735,10 @@ def test_a_notice_the_owner_must_read_sits_on_top_of_its_level(ctx, store):
 
 # ── a notice with a check behind it, and the words away from home ─────
 
+def app_js() -> str:
+    return (REPO / "botcore" / "botcore" / "chat" / "webui" / "app.js").read_text()
+
+
 def _posture(monkeypatch, store, level):
     """The running web chat's sign-in posture, as tailnet_source publishes it."""
     mod = types.SimpleNamespace(
@@ -757,6 +765,62 @@ def test_a_notice_with_a_check_clears_when_the_check_passes(ctx, store, monkeypa
     assert store.light_notices(unread=True) == []
     [e] = s["history"]
     assert (e["id"], e["how"]) == (f"notice:{nid}", "fixed") and s["news"] == 1
+
+
+def _real_posture(monkeypatch, store, answer):
+    """A posture as tailnet_source.posture itself words it."""
+    mod = types.SimpleNamespace(current_posture=lambda owner=None: answer if owner is store else None)
+    monkeypatch.setitem(sys.modules, "botcore.chat.tailnet_source", mod)
+
+
+def test_a_posture_that_could_not_read_the_daemon_leaves_the_grace_notice(ctx, store, monkeypatch):
+    """A bot start before the Tailscale daemon answers, or a daemon that
+    reports a problem of its own, gives a warning that judged nothing: the
+    grace may still hold, so the notice stays unread. A warning that judged
+    the sign-in (an end state) clears it."""
+    import importlib
+    ts = importlib.import_module("botcore.chat.tailnet_source")
+    light, fe, clock = _light(store, ctx, {})
+    light.sources = [("notices", L.src_notices)]
+    nid = store.light_notice_add(wf.TCP_GRACE_NOTICE, "Do one of the two steps.", at=NOW - 3600)
+    _posture(monkeypatch, store, "problem")
+    light.tick()
+    unread = ts.posture(None, "the Tailscale daemon did not answer")
+    monkeypatch.setattr(ts, "daemon_problem", lambda facts, **kw: ("made-up daemon problem", "made-up fix"))
+    stopped = ts.posture(types.SimpleNamespace(version="1.98.0"))
+    for waits in (unread, stopped):
+        assert waits[0] == "warn" and L.POSTURE_WAITS in waits[1]
+        clock.t += 60
+        _real_posture(monkeypatch, store, waits)
+        s = light.tick()
+        assert [c["id"] for c in s["conditions"]] == [f"notice:{nid}"]
+        assert len(store.light_notices(unread=True)) == 1 and s["history"][0]["until"] is None
+    assert ts.posture(None, ts.NO_CLI)[0] == "info" and L.POSTURE_WAITS not in ts.posture(None, ts.NO_CLI)[1]
+    clock.t += 60
+    _real_posture(monkeypatch, store, ("warn", "Tailscale 1.98: header sign-in over TCP is off, so every "
+                                       "browser pairs with the token", "made-up fix"))
+    s = light.tick()
+    assert s["conditions"] == [] and store.light_notices(unread=True) == []
+    assert s["history"][0]["how"] == "fixed"
+
+
+def test_a_notice_settled_at_its_first_look_still_shows_in_the_history(ctx, store, monkeypatch):
+    """A notice whose check passes at the first look that sees it is marked
+    read with no card shown; the history holds one closed entry for it, as
+    cleared."""
+    light, fe, clock = _light(store, ctx, {})
+    light.sources = [("notices", L.src_notices)]
+    assert light.tick()["history"] == []
+    nid = store.light_notice_add(wf.TCP_GRACE_NOTICE, "Do one of the two steps.", at=NOW - 30)
+    _posture(monkeypatch, store, "ok")
+    clock.t += 60
+    s = light.tick()
+    assert s["conditions"] == [] and store.light_notices(unread=True) == []
+    [e] = s["history"]
+    assert (e["id"], e["how"], e["title"]) == (f"notice:{nid}", "fixed", L.NOTICE_WORDS["signin-grace"][1])
+    assert e["until"] is not None and e["level"] == "problem"
+    clock.t += 60
+    assert len(light.tick()["history"]) == 1  # one entry, not one a look
 
 
 def test_a_notice_with_no_check_behind_it_waits_for_the_owner(ctx, store, monkeypatch):
@@ -811,13 +875,20 @@ def test_away_from_home_no_notice_names_a_button_the_app_does_not_draw(ctx, stor
         "To clear this, open Tacitus on your own network.")
     assert L.away_todo(L.GENERIC_NOTICE[3]) == L.AWAY_TODO
     assert L.away_todo("Nothing to do. Tacitus keeps trying.") == ""
+    # a button that opens a settings page is not drawn there either
+    models = {"label": "Open Models", "settings": "routing"}
+    assert L.away_todo("It waits. Tap Open Models to move it.", models) == f"It waits. {L.AWAY_SETTINGS}"
+    assert L.away_todo("Tap Connect.", {"label": "Connect", "say": "connect"}) == ""  # drawn everywhere
+    c = L.Condition("made-up", "warn", "t", "l", "Tap Open Models.", action=models)
+    assert c.public()["todo_away"] == L.AWAY_SETTINGS and not JARGON.search(L.AWAY_SETTINGS)
+    assert "a.settings && S.light.details &&" in app_js()
     ctx.store = store
     store.light_notice_add("preferences", "made-up text")
     [c] = L.src_notices(ctx)
     assert c.public()["todo_away"] == L.away_todo(c.todo) and c.public()["todo"] == c.todo
     assert "todo_away" not in L.Condition("drive", "warn", "t", "l", "Tap Connect.").public()
     # the app takes the second form only where it draws no Got it
-    app = (REPO / "botcore" / "botcore" / "chat" / "webui" / "app.js").read_text()
+    app = app_js()
     assert "(!S.light.details && c.todo_away) || c.todo" in app
     assert "if (c.read && S.light.details) acts.append(" in app
 

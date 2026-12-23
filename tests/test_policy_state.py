@@ -610,6 +610,8 @@ def test_the_paused_line_in_chat_names_the_pause_that_holds(tree, monkeypatch):
     assert "ea-config.json" not in mine and "ea_enabled" not in mine
     assert "`ea_enabled: false` in ea-config.json" in files and "Set `ea_enabled: true` to resume" in files
     assert "`python3 preprocessor/policy_switches.py resume`" in files
+    # the command's path starts at the checkout, so each line names the folder to run it in
+    assert "resume` as yourself in Tacitus's folder" in mine and "resume` as yourself in Tacitus's folder." in files
     for text in (mine, files):
         assert text.startswith(":double_vertical_bar: ") and "Background maintenance continues." in text
         assert not JARGON.search(text) and "\u2014" not in text

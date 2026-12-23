@@ -5382,15 +5382,15 @@ function drawStatus() {
 
 function condBlock(c, wasOpen) {
   const times = [c.since && `Since ${when(c.since)}`, c.until && `Until ${when(c.until)}`].filter(Boolean).join('. ');
-  // Got it is drawn only where a notice may be marked read (the owner's own network). Elsewhere the card takes the
-  // bot's words for that place (`todo_away`), so it never names a button that is not on the screen.
+  // Got it and a settings button are drawn only where a notice may be marked read and a setting changed (the owner's
+  // own network). Elsewhere the card takes the bot's words for that place (`todo_away`): it names no button it lacks.
   const todo = (!S.light.details && c.todo_away) || c.todo;
   const box = h('section', { class: 'cond', 'data-level': c.level, 'data-id': c.id },
     h('h3', {}, badge(c.level), c.title), h('p', {}, c.line), times && h('p', { class: 's-key' }, times),
     todo && h('p', { class: 'cond-todo' }, todo));
   const acts = h('div', { class: 'cond-acts' });
   const a = c.action;
-  if (a && (a.say || (a.settings && !$(`go-${a.settings}`)?.hidden))) {
+  if (a && (a.say || (a.settings && S.light.details && !$(`go-${a.settings}`)?.hidden))) {
     acts.append(h('button', { type: 'button', class: 'btn small primary', onclick: () => statusAction(a) }, a.label));
   }
   if (c.read && S.light.details) acts.append(h('button', { type: 'button', class: 'btn small', onclick: (e) => markRead(c, e.target) }, 'Got it'));

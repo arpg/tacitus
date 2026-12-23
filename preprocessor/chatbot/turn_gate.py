@@ -30,6 +30,7 @@ _thread_busy = None
 _usage_refresh_run = None
 
 
+# A path from the checkout, so each line says which folder to run it in.
 RESUME_COMMAND = "python3 preprocessor/policy_switches.py resume"
 
 
@@ -40,10 +41,11 @@ def _paused_text(owner_paused: bool) -> str:
     name = _brand.assistant()
     if owner_paused:
         return (f":double_vertical_bar: {name} is paused by you. Background maintenance continues. "
-                f"To resume, run `{RESUME_COMMAND}` as yourself on the computer {name} runs on.")
+                f"To resume, run `{RESUME_COMMAND}` as yourself in {name}'s folder on the "
+                f"computer {name} runs on.")
     return (f":double_vertical_bar: {name} is paused (`ea_enabled: false` in ea-config.json). "
             f"Background maintenance continues. Set `ea_enabled: true` to resume, or run "
-            f"`{RESUME_COMMAND}` as yourself.")
+            f"`{RESUME_COMMAND}` as yourself in {name}'s folder.")
 
 
 def _owner_paused() -> bool:

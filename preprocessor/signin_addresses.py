@@ -125,7 +125,10 @@ def has_pair_link(text: str) -> bool:
 
 def pair_codes(text: str) -> list[str]:
     """The code of each pairing link in `text`, in order, for the caller
-    that ends them. Never logged, stored or handed on."""
+    that ends them. Never logged, stored or handed on. A code is the run
+    of letters, digits, `-` and `_` after `tp=`, as the web chat reads it:
+    one with such a character typed straight after it is not the code that
+    was made, so it ends on its own clock, as the answer says."""
     if not has_pair_link(text):
         return []
     return [m.group(0).partition("=")[2] for m in PAIR_LINK_RE.finditer(_normal(text))]

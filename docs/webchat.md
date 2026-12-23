@@ -1006,21 +1006,29 @@ done with when the check behind that step passes: the light marks it
 read at its next look, and it ends in the history as cleared, not as
 read. `status_light.NOTICE_CHECKS` is the one table of those kinds. It
 holds `signin-grace`, which clears once the sign-in's posture
-(`tailnet_source.current_posture`) is no longer the grace; the `signin`
-condition goes on showing the posture as it stands. A check that cannot
-answer leaves the notice. Every other kind has no check behind it, since
+(`tailnet_source.current_posture`) judged the sign-in and is no longer
+the grace; the `signin` condition goes on showing the posture as it
+stands. A posture that could not read the Tailscale daemon judged
+nothing, and a check that cannot answer leaves the notice. A notice whose
+check passes at the first look that sees it still gets its entry in the
+history. Every other kind has no check behind it, since
 reading it is the point, and waits for Got it. The boundary audit's
 condition is no notice: it follows the audit's state file, so it clears
 at the audit's next clean run, daily or at once after
 `python3 scripts/boundary-audit.py` on the computer (its Details say so).
 
 **Away from home.** A relayed session may not mark a notice read (the
-drill-down's rule, below), so the app draws no Got it there. A condition
-whose words name the button carries a second form, `todo_away`, in which
-each sentence that names it gives way to "To clear this, open Tacitus on
-your own network." (`status_light.away_todo`), and the app shows that
-form wherever it draws no Got it. A card never names a button that is not
-on the screen.
+drill-down's rule, below) or change a setting, so the app draws there
+neither Got it nor a button that opens a settings page (Open Models). A
+condition whose words name one of the two carries a second form,
+`todo_away`: each sentence that names Got it gives way to "To clear this,
+open Tacitus on your own network.", and each that names the settings
+button to "To change this, open Tacitus on your own network."
+(`status_light.away_todo`; a condition may give its own words). The app
+shows that form wherever the summary's `details` is false, which is where
+it draws neither button. A button that sends a chat message (Connect) is
+drawn everywhere. So a card never names Got it or a settings button that
+is not on the screen.
 A report (`chat_notify.LIGHT_EVENT_KINDS`) asks nothing: it is an entry in
 the history. In debug mode the health room also gets each one as written,
 the log. A diagnostic report posts only in debug mode, and goes to the
