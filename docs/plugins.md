@@ -73,25 +73,42 @@ plugin file, locked or not.
 This plugin has no integrity check and no accepted capabilities, and its
 own `plugin.json` is a file the resident can write. An owner process
 gives it nothing: no chat trigger, no tool grant, and no scheduled run
-until the owner adopts it. `run-plugin.sh` asks `plugin_registry.py
-unadopted-v1`, and its exit code 3 skips the run. Its mail triggers,
-owner verbs, cards, owner cron jobs and mail rules were always read
-from the lock alone, so it has none of those either.
+until the owner adopts it. Its mail triggers, owner verbs, cards, owner
+cron jobs and mail rules are read from the lock alone, so it has none of
+those either.
 
-The refusal names the command that adopts the plugin, in each of these
-places: on stderr when the bot loads its plugins, in the scheduled
-run's log (`REFUSED: ...`), once on the health channel, on the status
-light of the web chat for as long as the plugin is switched on and not
-adopted, in the doctor (one WARN per such plugin), and in
-`run-plugin.sh --check-schedules`. To switch the plugin on, adopt it
+The folder decides. A plugin is adopted only when the lock holds the
+name of its folder; the `name` in its manifest decides nothing, so a
+manifest that claims the name of a locked plugin is refused like any
+other. `run-plugin.sh` asks `plugin_registry.py unadopted-v1` about the
+folder and runs a plugin the lock does not name on one answer alone:
+exit code 4, a process that cannot read the owner's lock and so cannot
+tell. Exit code 3 skips the run with the refusal in its log. Any other
+answer, an error of the check among them, refuses the run.
+
+The refusal names the command that shows what the plugin may do
+(`ea-plugin.py adopt <folder>`, which records nothing) and says that
+the same command with `--accept-capabilities` accepts it after the
+owner has read that. It is in each of these places: on stderr when the
+bot loads its plugins, in the scheduled run's log (`REFUSED: ...`),
+once on the health channel, on the status light of the web chat for as
+long as the plugin is switched on and not adopted, in the doctor (one
+WARN per such plugin), and in `run-plugin.sh --check-schedules`. To
+switch the plugin on, adopt it
 ([security-owner-steps.md](security-owner-steps.md), step 6).
 
 `plugin-refusals.json` in the owner-private directory records each
 refusal the owner was told of, so he hears of it once. It holds a
 plugin's name, the kind of refusal (`unadopted`, or `ledger` for a
 ledger call outside the accepted access, under Shared ledger below) and
-a time. Every word of a notice is the registry's own; nothing of a
-run's output is copied into it.
+a time. The sentences of a notice are the registry's own; nothing of a
+run's output or of a manifest is copied into it. The one thing in a
+notice that the resident chooses is a plugin folder's name, and a notice
+carries it only when it is a plain plugin name (letters, digits, dots,
+dashes and underscores, no leading dash), quoted for the shell. A folder
+with any other name is refused the same way and its notice gives no
+name and no command. The folders one scan refuses make one notice, with
+the count, and quiet hours hold it like any other post.
 
 ## The lock file
 

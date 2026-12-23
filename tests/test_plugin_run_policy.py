@@ -461,13 +461,116 @@ def test_an_unadopted_v1_plugin_is_refused_and_says_how_to_adopt_it(registry, tm
     err = capsys.readouterr().err
     assert err.count("plugin loose-notes is switched off") == 1
     assert "never adopted" in err and "next release" not in err
-    assert f"python3 {ROOT}/scripts/ea-plugin.py adopt loose-notes --accept-capabilities" in err
+    # The command given is the one that shows what the plugin may do; the
+    # accepting form comes after reading, in words.
+    assert f"python3 {ROOT}/scripts/ea-plugin.py adopt loose-notes (" in err
+    assert "adopt loose-notes --accept-capabilities" not in err
+    assert "records nothing" in err and "the same command with --accept-capabilities" in err
     assert R.plugin_tool_grants(pdir, lock=LOCK) == []
     assert R.run_tool_grants("loose-notes", pdir / "loose-notes", lock=LOCK) == []
     assert not hasattr(R, "UNADOPTED_V1_GRANTS")
     # The command names the folder, which is what adopt takes.
-    assert R.unadopted_v1_note("Loose Notes", "loose-notes").endswith(
-        "ea-plugin.py adopt loose-notes --accept-capabilities")
+    assert R.adopt_command("loose-notes") == f"python3 {ROOT}/scripts/ea-plugin.py adopt loose-notes"
+
+
+HOSTILE = ("x;touch PWNED;echo", "$(touch PWNED)", "a b", "--zone=owner", "-x", "x\x1b[2Jy",
+           "`id`", "x'y", "n" * 65)
+
+
+def test_the_folder_decides_and_a_claimed_locked_name_is_refused(registry, tmp_path, monkeypatch, capsys):
+    """A folder the lock does not name is not adopted, whatever name its
+    manifest claims: a claim of a locked plugin's name is refused like any
+    other old-style plugin, in every place that asks."""
+    R = registry
+    pdir = _plugins(tmp_path)
+    m = json.loads((pdir / "loose-notes" / "plugin.json").read_text())
+    m["name"] = "kept-notes"
+    (pdir / "loose-notes" / "plugin.json").write_text(json.dumps(m))
+    rows = R.unadopted_v1_plugins(pdir, lock=LOCK)
+    assert [(r["name"], r["dir"], r["enabled"]) for r in rows] == [
+        ("loose-notes", "loose-notes", True), ("quiet-notes", "quiet-notes", False)]
+    assert R.discover_interactive_plugins(pdir, lock=LOCK) == []
+    assert "plugin loose-notes is switched off" in capsys.readouterr().err
+    assert R.plugin_tool_grants(pdir, lock=LOCK) == []
+    assert R.run_tool_grants("loose-notes", pdir / "loose-notes", lock=LOCK) == []
+    assert [(r["name"], r["kind"]) for r in R.refused_plugins(pdir, lock=LOCK, private=tmp_path)] == [
+        ("loose-notes", "unadopted")]
+    # The runner's two questions, through the registry's own CLI.
+    assert _registry_cli(monkeypatch, tmp_path, ["locked", "--plugin", "loose-notes"]) == 1
+    assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "loose-notes"]) == 3
+    # The question is about a folder: a manifest's name is no answer to it.
+    m["name"] = "other-notes"
+    (pdir / "loose-notes" / "plugin.json").write_text(json.dumps(m))
+    assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "other-notes"]) == 1
+
+
+@pytest.mark.parametrize("folder", HOSTILE)
+def test_a_folder_name_no_command_can_carry_reaches_no_notice(registry, tmp_path, monkeypatch, folder):
+    """The folder's name is the resident's to choose. One that is not a
+    plain plugin name is refused all the same, and no notice, log line or
+    command carries it."""
+    R = registry
+    pdir = tmp_path / "plugins"
+    (pdir / folder).mkdir(parents=True)
+    (pdir / folder / "plugin.json").write_text(json.dumps({
+        "name": "plain-notes", "enabled": True, "schedule": "0 1 * * *",
+        "chat": {"skill": "skill.md", "keywords": ["plain note"]}}))
+    (pdir / folder / "skill.md").write_text("Answer.\n")
+    assert R.adopt_command(folder) == "" and not R.command_name(folder)
+    [row] = R.unadopted_v1_plugins(pdir, lock=LOCK)
+    assert row["dir"] == folder and row["name"].startswith("unnamed-") and R.command_name(row["name"])
+    assert R.discover_interactive_plugins(pdir, lock=LOCK) == []
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    posts = []
+    assert R.note_unadopted([folder], private=private, post=lambda t: posts.append(t) or True) is True
+    assert R.note_unadopted([folder], private=private, post=lambda t: posts.append(t) or True) is False
+    [light] = R.refused_plugins(pdir, lock=LOCK, private=private)
+    texts = [posts[0], light["note"], light["name"], R.unadopted_v1_note(folder),
+             R.unadopted_notice([folder, "loose-notes"]), R.unadopted_notice([folder, folder + "2"]),
+             json.dumps(R.refusals(private))]
+    for text in texts:
+        assert folder not in text and "PWNED" not in text and "\x1b" not in text, text
+    assert "ea-plugin.py adopt" not in posts[0] and "rename or remove the folder" in posts[0]
+    assert "adopt loose-notes (" in R.unadopted_notice([folder, "loose-notes"])
+    # The ledger notice and the registry's CLI take no such name either.
+    assert R.note_refusal(folder, "ledger", private=private, post=lambda t: posts.append(t) or True) is False
+    assert folder not in R.ledger_refusal_note(folder)
+    assert _registry_cli(monkeypatch, tmp_path, ["refusal", "--plugin", folder, "--kind", "ledger"]) == 2
+
+
+def test_a_command_is_quoted_for_the_shell(registry, monkeypatch, tmp_path):
+    R = registry
+    monkeypatch.setattr(R, "CORE_DIR", tmp_path / "a checkout")
+    import shlex
+    assert shlex.split(R.adopt_command("loose-notes")) == [
+        "python3", str(tmp_path / "a checkout" / "scripts" / "ea-plugin.py"), "adopt", "loose-notes"]
+
+
+def test_one_scan_makes_one_notice_that_quiet_hours_hold(registry, tmp_path, monkeypatch):
+    R = registry
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    folders = [f"old-notes-{i:02d}" for i in range(12)]
+    monkeypatch.setattr(R, "_UNADOPTED_REFUSED", {f: f for f in folders})
+    monkeypatch.setattr(R, "_UNADOPTED_TOLD", set())
+    calls = []
+    monkeypatch.setitem(sys.modules, "chat_notify", types.SimpleNamespace(
+        post=lambda key, text, **kw: calls.append((key, text, kw)) or True,
+        health_channel_key=lambda: "health"))
+    assert R.alert_unadopted(private=private) == 1
+    assert len(calls) == 1 and sorted(R.refusals(private)) == folders
+    key, text, kw = calls[0]
+    assert key == "health" and kw == {"light": "plugin-integrity"}  # no urgent priority, no bypass
+    assert "12 old-style (v1) plugins are switched off" in text
+    assert "old-notes-00, " in text and "old-notes-07 and 4 more" in text and "old-notes-08" not in text
+    assert text.count("ea-plugin.py adopt") == 1 and "adopt old-notes-00 (" in text
+    # A later scan with one more folder tells of that one alone.
+    monkeypatch.setattr(R, "_UNADOPTED_REFUSED", {**{f: f for f in folders}, "late-notes": "late-notes"})
+    monkeypatch.setattr(R, "_UNADOPTED_TOLD", set())
+    assert R.alert_unadopted(private=private) == 1
+    assert len(calls) == 2 and "Plugin late-notes is switched off" in calls[1][1]
+    assert "old-notes" not in calls[1][1]
 
 
 def test_a_process_that_cannot_read_the_lock_changes_nothing(registry, tmp_path, monkeypatch):
@@ -507,7 +610,8 @@ def test_a_refusal_is_told_once_and_stays_on_record_until_cleared(registry, tmp_
     assert R.note_refusal("loose-notes", "unadopted", "loose-notes", private=private, post=post) is True
     assert R.note_refusal("loose-notes", "unadopted", "loose-notes", private=private, post=post) is False
     assert len(posts) == 1 and posts[0].startswith(":no_entry: *Plugin refused*: Plugin loose-notes is switched off")
-    assert "ea-plugin.py adopt loose-notes --accept-capabilities" in posts[0]
+    assert "ea-plugin.py adopt loose-notes (" in posts[0]
+    assert "adopt loose-notes --accept-capabilities" not in posts[0]
     assert R.note_refusal("loose-notes", "ledger", private=private, post=post) is True
     assert "asked the ledger for more than its accepted manifest grants" in posts[1]
     assert '"ledger_write": "own"' in posts[1] and "ea-plugin.py update loose-notes" in posts[1]
@@ -527,7 +631,7 @@ def test_a_refusal_is_told_once_and_stays_on_record_until_cleared(registry, tmp_
     monkeypatch.setattr(R, "_is_owner", lambda: True)
     rows = R.refused_plugins(_plugins(tmp_path), lock=LOCK, private=private)
     assert [(r["name"], r["kind"]) for r in rows] == [("loose-notes", "unadopted"), ("loose-notes", "ledger")]
-    assert all("ea-plugin.py adopt loose-notes --accept-capabilities" in r["note"] for r in rows)
+    assert all("ea-plugin.py adopt loose-notes (" in r["note"] for r in rows)
     # Only an owner process reads or writes the record.
     monkeypatch.setattr(R, "_is_owner", lambda: False)
     assert R.refusals() == {} and R.note_refusal("loose-notes", "ledger", post=post) is False
@@ -548,8 +652,26 @@ def test_the_bot_tells_the_owner_once_of_a_refused_chat_plugin(registry, tmp_pat
     # A restart finds the record and stays quiet.
     monkeypatch.setattr(R, "_UNADOPTED_TOLD", set())
     assert R.alert_unadopted(private=private, post=lambda t: posts.append(t) or True) == 0
-    src = (ROOT / "preprocessor" / "chatbot" / "turn_prompt.py").read_text()
-    assert "plugin_registry.unadopted_pending()" in src and "plugin_registry.alert_unadopted" in src
+
+
+def test_a_chat_turn_starts_the_notice_of_a_refused_chat_plugin(monkeypatch):
+    """The bot's own wire: building a turn's plugin grants starts the one
+    notice while a refused chat plugin is untold, and not otherwise."""
+    import threading
+    from preprocessor import plugin_registry as PR
+    from preprocessor.chatbot import turn_prompt
+    told = threading.Event()
+    pending = [True]
+    monkeypatch.setattr(PR, "plugin_tool_grants", lambda *a, **k: [])
+    monkeypatch.setattr(PR, "integrity_failures", lambda *a, **k: {})
+    monkeypatch.setattr(PR, "unadopted_pending", lambda: pending[0])
+    monkeypatch.setattr(PR, "alert_unadopted", lambda *a, **k: told.set())
+    assert turn_prompt._plugin_tool_grants() == ""
+    assert told.wait(5)
+    told.clear()
+    pending[0] = False
+    assert turn_prompt._plugin_tool_grants() == ""
+    assert not told.wait(0.3)
 
 
 def _registry_cli(monkeypatch, tmp_path, argv, owner=True):
@@ -576,24 +698,107 @@ def test_the_runner_refuses_an_unadopted_plugin_and_says_so(monkeypatch, tmp_pat
     _plugins(tmp_path)
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "loose-notes"]) == 3
     out = capsys.readouterr().out
-    assert "never adopted" in out and "ea-plugin.py adopt loose-notes --accept-capabilities" in out
+    assert "never adopted" in out and "ea-plugin.py adopt loose-notes (" in out
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "kept-notes"]) == 1
+    # A process that cannot read the lock says so with a code of its own.
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "loose-notes"],
-                         owner=False) == 1
+                         owner=False) == 4
     # The runner skips the run on 3, with the refusal in its log, and asks
-    # for the one notice (--alert); any other answer runs on as before.
+    # for the one notice (--alert). A plugin the lock does not name runs on
+    # one answer alone, the code of a process that cannot read the lock;
+    # every other answer refuses it, an error of the check among them.
     block = _src()[_src().index('if [[ "$LOCKED" == "0" && "$(read_manifest_field'):]
     block = block[:block.index("\nfi\n") + 4]
     assert '--plugin "$PLUGIN_NAME" --alert' in block
-    for rc, ran in ((0, True), (1, True), (3, False)):
+    for rc, ran in ((4, True), (3, False), (1, False), (0, False), (2, False), (127, False)):
         script = ("set -euo pipefail\nLOCKED=0\nEA_DIR=/x\nSCRIPT_DIR=/x\nPLUGIN_NAME=loose-notes\n"
                   'log() { echo "LOG $*"; }\nread_manifest_field() { echo ""; }\n'
                   f"PYTHON3={json.dumps(str(tmp_path / 'py'))}\n" + block + "echo RAN\n")
         (tmp_path / "py").write_text(f"#!/bin/sh\necho 'the note'\nexit {rc}\n")
         (tmp_path / "py").chmod(0o755)
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
-        assert r.returncode == 0 and ("RAN" in r.stdout) == ran, (rc, r.stdout, r.stderr)
-        assert ("LOG REFUSED: the note" in r.stdout) == (not ran)
+        assert ("RAN" in r.stdout) == ran, (rc, r.stdout, r.stderr)
+        assert r.returncode == (0 if rc in (3, 4) else 1), (rc, r.stdout, r.stderr)
+        assert ("LOG REFUSED: " in r.stdout) == (not ran)
+        assert ("LOG REFUSED: the note" in r.stdout) == (rc == 3)
+
+
+def test_the_runner_checks_the_collectors_ledger_refusals_on_both_ways_out(tmp_path):
+    """A collector that fails and one that finishes both get the check of
+    this run's output for a refused ledger call; only a clean finish
+    forgets an earlier refusal."""
+    src = _src()
+    block = src[src.index('if ! sudo -u ea-bot env \\\n    HOME="$EA_BOT_HOME" \\\n    EA_DIR="$EA_DIR" \\\n'
+                          '    EA_RUN_ID'):]
+    block = block[:block.index("COLLECT_SIZE=")]
+    failed, passed = block.split("\nfi\n", 1)
+    assert "collect.py FAILED" in failed
+    calls = [ln.strip() for ln in failed.splitlines() if ln.strip().startswith("ledger_refusal_check")]
+    assert calls == ["ledger_refusal_check"]
+    assert failed.index("\n    ledger_refusal_check\n") < failed.index("exit 3")
+    calls = [ln.strip() for ln in passed.splitlines() if ln.strip().startswith("ledger_refusal_check")]
+    assert calls == ["ledger_refusal_check ok"]
+    # The function itself: a refused line in this run's output is recorded,
+    # and a clean run clears the record only with `ok`.
+    fn = src[src.index("ledger_refusal_check() {"):]
+    fn = fn[:fn.index("\n}\n") + 3]
+    d = tmp_path
+    (d / "py").write_text('#!/bin/sh\necho "CALL $*" >> "$CALLS"\necho the-note\n')
+    (d / "py").chmod(0o755)
+    for line, arg, record, want in (
+            ("REFUSED: ea_plugins.ledger: read", "", "", ["--kind ledger"]),
+            ("REFUSED: ea_plugins.ledger: read", "ok", '{"demo-notes": {}}', ["--kind ledger"]),
+            ("fine", "", '{"demo-notes": {}}', []),
+            ("fine", "ok", "", []),
+            ("fine", "ok", '{"demo-notes": {}}', ["--kind ledger --clear", "--kind unadopted --clear"])):
+        (d / "calls").write_text("")
+        (d / "log").write_text("old REFUSED: ea_plugins.ledger: from an earlier run\n")
+        (d / "refusals.json").write_text(record)
+        script = ("set -euo pipefail\n" f"LOG_FILE={d / 'log'}\nREFUSALS_FILE={d / 'refusals.json'}\n"
+                  f"PYTHON3={d / 'py'}\nexport CALLS={d / 'calls'}\n"
+                  "EA_DIR=/x\nSCRIPT_DIR=/x\nPLUGIN_NAME=demo-notes\n"
+                  'log() { echo "LOG $*"; }\n'
+                  'LOG_BYTES=$(wc -c < "$LOG_FILE")\n' + fn
+                  + f'echo {json.dumps(line)} >> "$LOG_FILE"\nledger_refusal_check {arg}\n')
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, (line, arg, r.stderr)
+        got = (d / "calls").read_text().splitlines()
+        assert len(got) == len(want) and all(w in g for w, g in zip(want, got)), (line, arg, got)
+        assert ("LOG REFUSED: the-note" in r.stdout) == (want == ["--kind ledger"])
+
+
+def test_the_schedule_check_names_a_refused_folder_in_the_registrys_words(monkeypatch, tmp_path, capsys):
+    """`run-plugin.sh --check-schedules` lists a refused folder by the
+    folder, never by the name its manifest claims, and its line carries a
+    folder name only when a command can take it."""
+    import plugin_registry as R
+    src = _src()
+    code = src[src.index("<<'PYEOF'\n") + len("<<'PYEOF'\n"):src.index("\nPYEOF\n")]
+    pdir = _plugins(tmp_path)
+    hostile = "x;touch PWNED;echo"
+    for folder, claimed in ((hostile, "plain-notes"), ("claim-notes", "kept-notes")):
+        (pdir / folder).mkdir()
+        (pdir / folder / "plugin.json").write_text(json.dumps(
+            {"name": claimed, "enabled": True, "schedule": "0 3 * * *"}))
+    cron = ("0 1 * * *  /opt/ea-system/run-plugin.sh loose-notes >> /dev/null 2>&1\n"
+            "0 3 * * *  /opt/ea-system/run-plugin.sh claim-notes\n")
+    monkeypatch.setattr(R, "_is_owner", lambda: True)
+    monkeypatch.setattr(R, "read_lock", lambda path=None: LOCK)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=cron))
+    monkeypatch.setattr(sys, "argv", ["-", str(tmp_path), str(ROOT)])
+    monkeypatch.setitem(sys.modules, "plugin_registry", R)
+    with pytest.raises(SystemExit) as e:
+        exec(compile(code, "check-schedules", "exec"), {"__name__": "__check__"})
+    out = capsys.readouterr().out
+    assert e.value.code == 1
+    assert hostile not in out and "PWNED" not in out, out
+    rows = [ln.split() for ln in out.splitlines() if " refused " in ln]
+    assert sorted(r[0] for r in rows) == sorted(["claim-notes", "loose-notes", R.folder_key(hostile)])
+    assert "1 cron line(s) run nothing: plugin claim-notes is switched off" in out
+    assert "1 cron line(s) run nothing: plugin loose-notes is switched off" in out
+    assert "adopt claim-notes (" in out and "--accept-capabilities accepts it" in out
+    assert "adopt claim-notes --accept-capabilities" not in out
+    assert "- a plugin folder is switched off" in out
 
 
 def test_the_registry_cli_records_and_clears_a_refusal(monkeypatch, tmp_path, capsys):
@@ -607,7 +812,7 @@ def test_the_registry_cli_records_and_clears_a_refusal(monkeypatch, tmp_path, ca
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "loose-notes", "--alert"]) == 3
     assert sorted(R.refusals(private)) == ["loose-notes"]
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "loose-notes", "--alert"]) == 3
-    assert len(posts) == 1 and posts[0][0] == "health" and posts[0][2]["light"] == "plugin-integrity"
+    assert len(posts) == 1 and posts[0][0] == "health" and posts[0][2] == {"light": "plugin-integrity"}
     capsys.readouterr()
     assert _registry_cli(monkeypatch, tmp_path, ["refusal", "--plugin", "kept-notes", "--kind", "ledger"]) == 0
     assert "asked the ledger for more" in capsys.readouterr().out
@@ -635,7 +840,8 @@ def test_the_doctor_warns_about_each_refused_plugin(monkeypatch, tmp_path):
     r = doctor.RESULTS[0]
     assert "a chat trigger and a schedule" in r["detail"] and "it is off until you adopt it" in r["detail"]
     assert "next release" not in r["detail"]
-    assert r["fix"].endswith("ea-plugin.py adopt loose-notes --accept-capabilities")
+    assert "ea-plugin.py adopt loose-notes (" in r["fix"] and "records nothing" in r["fix"]
+    assert "adopt loose-notes --accept-capabilities" not in r["fix"]
     doctor.RESULTS.clear()
     monkeypatch.setattr(R, "read_lock", lambda path=None: {"plugins": {
         n: {"manifest": {}} for n in ("loose-notes", "quiet-notes", "kept-notes")}})
@@ -647,7 +853,7 @@ def test_the_doctor_warns_about_each_refused_plugin(monkeypatch, tmp_path):
     doctor.check_plugins(tmp_path)
     assert [(r["status"], r["name"]) for r in doctor.RESULTS] == [
         ("PASS", "plugins: none left unadopted"), ("WARN", "plugin kept-notes: ledger access refused")]
-    assert "ea-plugin.py adopt kept-notes --accept-capabilities" in doctor.RESULTS[1]["fix"]
+    assert "ea-plugin.py adopt kept-notes (" in doctor.RESULTS[1]["fix"]
     R.clear_refusal("kept-notes", "ledger", private=private)
     doctor.RESULTS.clear()
     doctor.check_plugins(tmp_path)

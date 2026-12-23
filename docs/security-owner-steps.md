@@ -264,13 +264,16 @@ python3 /opt/ea-system/scripts/ea-plugin.py adopt <name>                        
 python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities    # after you read them
 ```
 
-The doctor's row prints the `adopt` line with the plugin's folder.
+The doctor's row prints the first line with the plugin's folder. Read
+what it shows before you run the second: the plugin's files are in the
+assistant's space, and the refusal notice exists whether or not you put
+the plugin there.
 
 **When.** The doctor shows `plugin <name>: not adopted`. That is an
 old-style (v1) plugin with no entry in your plugin lock: nothing checks
 its files, so it is switched off. It gets no chat trigger, no tool
 grant and no scheduled run until you adopt it. The same refusal, with
-the same command, is in the plugin's run log, on the status light of
+the first command, is in the plugin's run log, on the status light of
 the web chat, and once on the health channel. Adopt it
 again after you add a `"secrets": [...]` list to its `plugin.json`, so
 that its runs load only the secret names you accepted

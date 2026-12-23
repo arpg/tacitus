@@ -97,7 +97,8 @@ import plugin_registry
 locked = plugin_registry.locked_names()
 # Old-style plugins the owner never adopted: an owner process runs none of
 # them (empty when this process cannot read the lock).
-refused = {r["dir"] for r in plugin_registry.unadopted_v1_plugins(plugins_dir) if r["enabled"]}
+refused = {r["dir"]: r["name"] for r in plugin_registry.unadopted_v1_plugins(plugins_dir)
+           if r["enabled"]}
 
 problems = []
 rows = []
@@ -106,6 +107,18 @@ for mp in manifests:
         m = json.loads(mp.read_text())
     except Exception as e:
         problems.append(f"{mp}: unreadable manifest ({e})")
+        continue
+    if mp.parent.name in refused:
+        # The folder decides, and the row carries the registry's own words:
+        # the manifest of such a plugin is the resident's file.
+        name = refused[mp.parent.name]
+        hit = re.compile(r"run-plugin\.sh\s+" + re.escape(mp.parent.name) + r"(?:\s|$)")
+        found = [ln for ln in cron.splitlines()
+                 if hit.search(ln) and not ln.lstrip().startswith("#")]
+        rows.append((name, "refused", "-", 0, len(found)))
+        problems.append(
+            (f"{len(found)} cron line(s) run nothing: " if found else "")
+            + plugin_registry.unadopted_v1_note(mp.parent.name))
         continue
     name = m.get("name") or mp.parent.name
     wanted = []
@@ -130,13 +143,6 @@ for mp in manifests:
     found = [schedule_of(ln) for ln in cron.splitlines()
              if hit.search(ln) and not ln.lstrip().startswith("#")]
 
-    if mp.parent.name in refused:
-        rows.append((name, "refused", schedule or "-", 0, len(found)))
-        problems.append(
-            f"{name}: an old-style plugin you never adopted, so "
-            + (f"its {len(found)} cron line(s) run nothing" if found else "it does not run")
-            + f"; adopt it: {plugin_registry.adopt_command(mp.parent.name)}")
-        continue
     state = "enabled" if enabled else "disabled"
     rows.append((name, state, schedule or "-", len(wanted), len(found)))
 
@@ -347,9 +353,11 @@ log "Starting plugin run: $PLUGIN_NAME (model=$MODEL, channel=$CHANNEL_KEY, run=
 # A v1 plugin the owner never adopted under the lock has no integrity check
 # and no accepted capabilities: its own plugin.json is the resident's file.
 # It gets no scheduled run (plugin_registry.py unadopted-v1, exit 3). The
-# refusal names the command that adopts it, here in the log and, once, on
-# the health channel or the status light (--alert). Any other answer (a
-# process that cannot read the lock) runs it as before.
+# refusal names the command that shows what it may do, here in the log and,
+# once, on the health channel or the status light (--alert). A plugin the
+# lock does not name runs on one answer alone: exit 4, a process that cannot
+# read the owner's lock and so cannot tell. Every other answer refuses the
+# run, an error of the check among them.
 if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]]; then
     set +e
     V1_NOTE=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" unadopted-v1 \
@@ -357,9 +365,12 @@ if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]];
     V1_RC=$?
     set -e
     if [[ "$V1_RC" == "3" ]]; then
-        log "REFUSED: ${V1_NOTE:-plugin $PLUGIN_NAME was never adopted by the owner}"
+        log "REFUSED: ${V1_NOTE:-this plugin was never adopted by the owner}"
         log "Skipping: an old-style plugin runs only once the owner adopts it."
         exit 0
+    elif [[ "$V1_RC" != "4" ]]; then
+        log "REFUSED: the check of the owner's plugin lock gave no answer (exit $V1_RC), so this plugin does not run."
+        exit 1
     fi
 fi
 

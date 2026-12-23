@@ -2455,17 +2455,21 @@ def check_plugins(ea_dir: Path):
     for r in rows:
         uses = " and ".join(w for w, on in (("a chat trigger", r["chat"]), ("a schedule", r["schedule"]))
                             if on) or "nothing yet"
+        # The folder's name is the resident's to choose: the row carries it
+        # only as the registry gives it (a name a command can take, quoted).
+        cmd = plugin_registry.adopt_command(r["dir"])
         warn(f"plugin {r['name']}: not adopted",
              f"an old-style plugin with {uses}; nothing checks its files, so it is off until you adopt it",
-             f"as the owner: python3 {REPO}/scripts/ea-plugin.py adopt {r['dir']} --accept-capabilities")
+             f"as the owner: {cmd} ({plugin_registry.ACCEPT_HINT})" if cmd else
+             f"its folder name is not a plugin name: rename or remove it under {ea_dir / 'plugins'}")
     for name, kinds in sorted(plugin_registry.refusals().items()):
         if "ledger" in kinds:
             warn(f"plugin {name}: ledger access refused",
                  f"its run on {kinds['ledger'][:10]} asked the ledger for more than its accepted manifest "
                  "grants, so the call was refused and the run may have stopped or missed rows",
                  f"declare context.ledger_read / context.ledger_write in its plugin.json, then as the "
-                 f"owner: python3 {REPO}/scripts/ea-plugin.py adopt {name} --accept-capabilities "
-                 f"(a plugin installed from git: ea-plugin.py update {name})")
+                 f"owner: {plugin_registry.adopt_command(name)} ({plugin_registry.ACCEPT_HINT}; "
+                 f"a plugin installed from git: ea-plugin.py update {name})")
 
 
 SECRETS_OFF_ARGV_MARK = ".secrets-off-argv"
