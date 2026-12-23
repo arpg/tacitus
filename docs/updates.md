@@ -613,7 +613,12 @@ a second folder of the same release:
   release only when whole: the folder first, the record last. A try that
   fails leaves the release as it was and sets the next `retry_at`. A
   failure the same release always gives (`"final": true`) is not tried
-  again. The doctor's row and `update.py status` say when the next try is.
+  again, and neither is a state no try can pass (packages off, another
+  Python version or build): that entry has no `retry_at`. A run that
+  installs nothing, also one that finds a newer release held for
+  packages or deferred, makes the try. A folder with no record, left by
+  a run that was killed between the two moves, goes before the try. The
+  doctor's row and `update.py status` say when the next try is.
 - **Who takes it.** The hook takes `.packages.resident` only in a
   process whose copy of the code another account (the owner) holds and
   that process's account cannot write: the installed release, every

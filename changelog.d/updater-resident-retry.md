@@ -7,3 +7,6 @@
   When the assistant's environment is not shown to be made from the same Python
   build as the updater's, the updater installs nothing for it and the doctor
   says the pip command installs the packages.
+- **A Python reached through a link counts as the same build.** On Homebrew,
+  Nix and alternatives-style installs the assistant's environment is made from
+  a link to the interpreter; the updater now fills its packages there too.

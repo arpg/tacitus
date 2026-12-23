@@ -995,6 +995,16 @@ def _updater_base() -> str:
     return os.path.dirname(os.path.realpath(exe))
 
 
+def _updater_builds() -> set[str]:
+    """Every folder a venv made from this run's Python can name as `home`:
+    the folder of the interpreter file as the run reached it (a link's
+    own folder: Homebrew, Nix, alternatives), and the folder of the file
+    the link leads to. Both are resolved, so a linked folder compares
+    equal."""
+    exe = getattr(sys, "_base_executable", "") or sys.executable
+    return {os.path.realpath(os.path.dirname(os.path.abspath(exe))), _updater_base()}
+
+
 def resident_plan(paths: "Paths", commit: str) -> dict | None:
     """What the release at `commit` (verified) needs that the assistant
     account's own Python environment, `<its copy>/.venv`, lacks, and the
@@ -1040,8 +1050,7 @@ def resident_plan(paths: "Paths", commit: str) -> dict | None:
                       "it installs files for its own Python version only, so the pip command "
                       "below installs them")
         return out
-    ours = _updater_base()
-    if not venv.base or os.path.realpath(venv.base) != ours:
+    if not venv.base or os.path.realpath(venv.base) not in _updater_builds():
         out["why"] = ("the assistant's environment is not shown to be made from the updater's own "
                       f"Python build (its pyvenv.cfg {'names another interpreter' if venv.base else 'names none'}); "
                       "files built for one build can fail in another, so the pip command below installs them")
@@ -1164,9 +1173,18 @@ def _resident_retry_due(paths: "Paths", st: dict, now: float) -> dict | None:
         return None
     release = paths.releases / tag
     rpk = _resident_packages()
-    if release.is_symlink() or not release.is_dir() or (release / rpk.TARGET).exists() \
-            or (release / rpk.MANIFEST).exists():
+    if release.is_symlink() or not release.is_dir() or (release / rpk.MANIFEST).exists():
         return None
+    folder = release / rpk.TARGET
+    if folder.is_symlink() or folder.exists():
+        # A folder with no record is a move that was killed between its two
+        # renames: no process of the assistant takes it, and the owner holds
+        # it, so it goes and the try goes on.
+        if folder.is_symlink() or not folder.is_dir():
+            return None
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            return None
     return entry
 
 
@@ -1217,7 +1235,14 @@ def retry_resident(paths: "Paths", st: dict, now: float | None = None) -> bool:
             return True
         entry["lacks"] = plan["lacks"][:20]
         if plan["todo"] is None:
-            return failed(plan["why"] or "the pinned list offers nothing for them")
+            # No try can pass: only the owner's command (or a setting) changes
+            # this, so no next try is promised.
+            entry.update(at=now_iso(), why=_plain(plan["why"] or "the pinned list offers nothing for them", 300))
+            for k in ("final", "retry_at", "retry_after"):
+                entry.pop(k, None)
+            entry["attempts"] = attempts
+            say(f"the assistant's packages: {tag}: {entry['why']}")
+            return True
         say(f"the assistant's packages: trying again for {tag}: "
             f"{', '.join(e.label for e in plan['todo'])}")
         sibling.mkdir(mode=0o700)
@@ -1796,6 +1821,15 @@ def resolve_target(paths: Paths, st: dict, *, channel: str, tag: str | None) -> 
     return got[0], got[1]
 
 
+def _try_resident(paths: "Paths", st: dict) -> None:
+    """retry_resident for a run that installs nothing; a retry never fails
+    a run."""
+    try:
+        retry_resident(paths, st)
+    except Exception as e:
+        say(f"the assistant's packages: the retry did not run ({type(e).__name__}: {str(e)[:200]})")
+
+
 def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_run: bool = False,
           idle_timeout: float = IDLE_WAIT_S, gate_kw: dict | None = None, quiet: bool = False,
           idle_probe=None) -> int:
@@ -1815,10 +1849,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
         st.pop("last_error", None)
         if target is None:
             if not dry_run:
-                try:
-                    retry_resident(paths, st)
-                except Exception as e:      # a retry never fails a run
-                    say(f"the assistant's packages: the retry did not run ({type(e).__name__}: {str(e)[:200]})")
+                _try_resident(paths, st)
             save_status(paths, st)
             if not quiet:
                 say(f"up to date: {st.get('installed') or st.get('installed_commit') or '?'} "
@@ -1880,6 +1911,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             was = st.get("held_back") or {}
             if was.get("version") == new_tag and was.get("packages") == gap["packages"] \
                     and was.get("pinned", "") == why[:300]:
+                _try_resident(paths, st)
                 save_status(paths, st)
                 say(f"{new_tag} still waits for {', '.join(gap['packages'])} ({why}); run: {gap['command']}")
                 return 0
@@ -1893,6 +1925,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             was = st.get("held_back") or {}
             if was.get("version") == new_tag and was.get("install_key") == key and (
                     was.get("unsatisfiable") or time.time() < float(was.get("retry_at") or 0)):
+                _try_resident(paths, st)
                 save_status(paths, st)
                 say(f"{new_tag} still waits for {', '.join(gap['packages'])} ({was.get('pinned')}); "
                     + ("the same release fails the same way here" if was.get("unsatisfiable")
@@ -1940,6 +1973,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             shutil.rmtree(staged, ignore_errors=True)
             st["last_apply"] = {"at": now_iso(), "from": old_tag, "to": new_tag, "result": "deferred",
                                 "detail": ", ".join(busy)}
+            _try_resident(paths, st)
             save_status(paths, st)
             say("still busy after the wait (" + ", ".join(busy) + "); the next run tries again")
             return 0

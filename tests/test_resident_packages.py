@@ -767,7 +767,7 @@ def _failed_first_fill(pkg):
 
 
 @needs_pip
-def test_a_later_run_fills_the_installed_release_when_the_index_is_back(pkg, capsys):
+def test_a_later_run_fills_the_installed_release_when_the_index_is_back(pkg, capsys, monkeypatch):
     _failed_first_fill(pkg)
     _set_update(pkg, package_index=pkg["url"])
     _make_due(pkg)
@@ -785,6 +785,10 @@ def test_a_later_run_fills_the_installed_release_when_the_index_is_back(pkg, cap
     assert not list(pkg["paths"].dir.glob(".pinned-*"))
     for p in [release / ".packages.resident", *(release / ".packages.resident").rglob("*")]:
         assert not p.stat().st_mode & 0o022 and p.stat().st_mode & 0o004
+    monkeypatch.setattr(os, "geteuid", lambda: ASSISTANT)
+    monkeypatch.setattr(sys, "prefix", str(pkg["lanes"] / ".venv"))     # the assistant's own environment
+    folder, why = _hook().resident_dir(str(pkg["lanes"]), str(release))
+    assert why == "" and os.path.realpath(folder) == os.path.realpath(release / ".packages.resident")
 
 
 @needs_pip
@@ -897,3 +901,43 @@ def test_the_environment_reads_the_interpreter_its_config_names(tmp_path):
     (venv / "pyvenv.cfg").unlink()
     (venv / "pyvenv.cfg").symlink_to("/etc/hostname")
     assert rpk.read_venv(venv).base == ""
+
+
+# ── the build check, with the interpreter reached through a link ────
+
+def test_an_interpreter_reached_through_a_link_from_another_folder_is_the_same_build(tmp_path, monkeypatch):
+    """Homebrew, Nix and alternatives-style installs reach the interpreter
+    file through a link into another folder: a venv made from the link
+    names the link's folder as `home`, which is not the folder of the file
+    the link leads to."""
+    real_exe = os.path.realpath(getattr(sys, "_base_executable", "") or sys.executable)
+    linkbin = tmp_path / "linkbin"
+    linkbin.mkdir()
+    link = linkbin / "python3"
+    link.symlink_to(real_exe)
+    made = subprocess.run([str(link), "-m", "venv", "--without-pip", str(tmp_path / "venv")],
+                          capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+    venv = rpk.read_venv(tmp_path / "venv")
+    assert venv is not None and os.path.realpath(venv.base) == os.path.realpath(linkbin)
+    assert os.path.realpath(linkbin) != os.path.dirname(real_exe)
+    monkeypatch.setattr(sys, "_base_executable", str(link), raising=False)
+    assert os.path.realpath(venv.base) in update._updater_builds()
+    # the same check, the other way round: run through the link's target
+    monkeypatch.setattr(sys, "_base_executable", real_exe, raising=False)
+    assert os.path.realpath(venv.base) not in update._updater_builds()
+    assert os.path.dirname(real_exe) in update._updater_builds()
+
+
+@needs_pip
+def test_an_environment_made_through_a_link_gets_its_folder(pkg, monkeypatch, capsys):
+    real_exe = os.path.realpath(getattr(sys, "_base_executable", "") or sys.executable)
+    linkbin = pkg["tmp"] / "linkbin"
+    linkbin.mkdir()
+    (linkbin / "python3").symlink_to(real_exe)
+    monkeypatch.setattr(sys, "_base_executable", str(linkbin / "python3"), raising=False)
+    fake_venv(pkg["lanes"], home=str(linkbin))
+    _release(pkg, "v0.1.3", "made-up-client>=1.2\n", entry("made-up-client", "1.2.3", sha(pkg["w1"])))
+    assert _apply(pkg) == 0
+    assert "the assistant's packages: installed made-up-client==1.2.3" in capsys.readouterr().out
+    assert (pkg["live"] / ".packages.resident" / "made_up_client" / "__init__.py").exists()
