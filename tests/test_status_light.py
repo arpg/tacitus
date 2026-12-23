@@ -194,6 +194,32 @@ def test_a_plugin_is_off_while_the_bots_own_check_finds_it_changed(ctx):
     assert [c.id for c in L.src_plugins(ctx)] == ["plugin:other-addon"]
 
 
+def test_a_refused_plugin_shows_with_the_command_that_puts_it_right(ctx):
+    """An old-style add-on the owner never adopted, and one whose run asked
+    the ledger for more than he accepted, each show as a warning for as
+    long as the registry lists them, with the registry's own words (and its
+    command) as the detail."""
+    ctx.plugins_checked = lambda: {}
+    assert L.src_plugins(ctx) == []  # no reader in this context: nothing
+    ctx.plugins_refused = lambda: [
+        {"name": "old-addon", "kind": "unadopted", "note": "plugin old-addon is switched off: adopt old-addon"},
+        {"name": "notes-addon", "kind": "ledger", "note": "plugin notes-addon asked the ledger for more"},
+        {"name": "bad/name", "kind": "unadopted", "note": "x"}, {"name": "odd-addon", "kind": "other"}]
+    got = L.src_plugins(ctx)
+    assert [(c.id, c.level, c.push) for c in got] == [
+        ("plugin-off:old-addon", "warn", False), ("plugin-refused:notes-addon", "warn", False)]
+    assert got[0].title == "An add-on is off until you approve it" and "adopt old-addon" in got[0].detail
+    assert got[1].title == "An add-on asked for more than you approved"
+    assert "asked the ledger for more" in got[1].detail
+    ctx.plugins_refused = lambda: []
+    assert L.src_plugins(ctx) == []
+
+    def broken():
+        raise OSError("no lock")
+    ctx.plugins_refused = broken
+    assert L.src_plugins(ctx) == []
+
+
 # ── notices, usage, the local model, the relay, updates, Drive ────────
 
 @pytest.fixture

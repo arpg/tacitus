@@ -391,9 +391,11 @@ def test_an_adopted_v1_plugin_acts_from_its_lock_entry(ctx):
     decides, while its files match."""
     d = _v1_plugin(ctx)
     raw = json.loads((d / "plugin.json").read_text())
-    before = R.schedule_config(raw, [], name="old-notes", lock=ctx.lock_path)
-    assert before["enabled"] and [p.name for p in R.discover_interactive_plugins(lock=ctx.lock_path)] \
-        == ["old-notes"]
+    # Before the owner adopts it, it is refused: no chat skill and no grant.
+    assert R.discover_interactive_plugins(lock=ctx.lock_path) == []
+    assert R.plugin_tool_grants(lock=ctx.lock_path) == []
+    assert R.run_tool_grants("old-notes", d, lock=ctx.lock_path) == []
+    R._CACHE["sig"] = None
     I.adopt(ctx, "old-notes", accept=True)
     R._CACHE["sig"] = None
     lp = R.get_plugin("old-notes", lock=ctx.lock_path)
