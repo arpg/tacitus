@@ -197,10 +197,10 @@ Calendar sources checked:
 Day/time rules are calendar events, and changing one is a calendar
 operation: drag or edit the tokened event on the EA-Managed calendar in
 any Google Calendar UI, and the solver reflects it on its next run. The
-former config keys (`working_hours`, `preferred_hours`,
-`no_meeting_blocks`, `no_meeting_days`) were deleted on 2026-07-17 and
-have no fallback; if they are absent from
-`scheduling-preferences.json`, that is correct.
+solver reads no config keys for working hours, preferred hours, no-meeting
+blocks or no-meeting days (`working_hours`, `preferred_hours`,
+`no_meeting_blocks`, `no_meeting_days`), and has no fallback for them; a
+`scheduling-preferences.json` without them is correct.
 
 ### Change working hours
 
@@ -380,7 +380,7 @@ Each scheduling exchange also writes a forensic JSON dump to
 scheduler tool actually fired (keeps the directory small). The dump
 captures the user message, full tool-call args (un-truncated unlike
 `slack-bot.log`), elapsed times, result snippets, the Claude text
-output, and the trace posted to Slack — everything needed to
+output, and the trace posted to Slack, everything needed to
 reproduce a "this reply was wrong" without re-running the pipeline.
 
 To open the most-recent dump on the host:
