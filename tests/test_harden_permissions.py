@@ -593,6 +593,10 @@ def test_a_deployed_folder_that_is_not_the_owners_alone_is_named(tmp_path):
     """Started from the deployed folder the hardening copies no code over
     it, so it asks whether another account could have changed that code."""
     import getpass
+    import sys
+    import pytest
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the hardening is the Linux step; it uses GNU find's -perm /mode")
     me = getpass.getuser()
     live = tmp_path / "live"
     (live / "preprocessor").mkdir(parents=True)
