@@ -1323,34 +1323,54 @@ def _close_record(row: dict) -> dict:
 UNASKED_S = 86400
 
 
-def _says_owner(row: dict) -> bool:
-    cb = _close_record(row)
+def _owner_act(cb: dict) -> bool:
     sig, actor = str(cb.get("signal") or ""), str(cb.get("actor") or "")
     return sig in OWNER_SIGNALS or actor.startswith("user") or (sig == "" and "owner" in actor)
 
 
-def _not_his(row: dict) -> bool:
-    """True for a close the row says was the owner's that his own record
-    does not hold (closure.owner_close_stands): the row's fields are the
-    assistant account's to write, so the record decides. False where the
-    record does not decide (a close from before it, a process that is not
-    the owner's)."""
-    if not _says_owner(row):
-        return False
+def _says_owner(row: dict) -> bool:
+    return _owner_act(_close_record(row))
+
+
+def _recorded(row: dict):
+    """The owner's own record's line for this row's close
+    (closure.owner_close): the close's signal, tier and actor as an owner
+    process wrote them. False when the record decides and holds no such
+    close; None where it does not decide (a row closed when the record
+    began, a process that is not the owner's)."""
     try:
         import closure
     except ModuleNotFoundError:  # imported as preprocessor.home_screen
         from preprocessor import closure
-    return closure.owner_close_stands({"id": row.get("id"), "closed_at": row.get("closed_at"),
-                                       "closed_by": _close_record(row)}) is False
+    return closure.owner_close({"id": row.get("id"), "closed_at": row.get("closed_at"),
+                                "closed_by": _close_record(row)})
+
+
+def _close_facts(row: dict) -> tuple[dict, bool]:
+    """(who closed the row and how, whether the row claims a close of the
+    owner's that his record does not hold). The row's `closed_by` is a
+    field the assistant account can write, so where the record holds the
+    close its line is read in place of the row's."""
+    held = _recorded(row)
+    if held:
+        return held, False
+    return _close_record(row), held is False and _says_owner(row)
+
+
+def _not_his(row: dict) -> bool:
+    """True for a close the row says was the owner's that his own record
+    does not hold."""
+    return _close_facts(row)[1]
 
 
 def _unasked(row: dict) -> bool:
-    return _close_record(row).get("tier") in ("promoted", "quiet") or _not_his(row)
+    cb, not_his = _close_facts(row)
+    return cb.get("tier") in ("promoted", "quiet") or not_his
 
 
 def _closed_by(row: dict) -> str:
-    return "you" if _says_owner(row) and not _not_his(row) else "tacitus"
+    cb, not_his = _close_facts(row)
+    return "you" if _owner_act(cb) and not not_his else "tacitus"
 
 
 def done(src: Sources, since: float | None = None) -> list[dict]:

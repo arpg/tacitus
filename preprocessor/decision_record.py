@@ -20,11 +20,21 @@ address: a row id, a time, a signal name.
                                              decides from T2 (GRACE later,
                                              so a process started before
                                              the update finishes first)
-    {"k": "close", "row", "at", "signal", "tier", "actor"}
-                                             an owner process closed the row
+    {"k": "closed", "at", "ids": [...]}      the rows that were closed when
+                                             the record began (written with
+                                             the start line)
+    {"k": "close", "row", "at", "signal", "tier", "actor", "said", "credit"}
+                                             an owner process closed the row:
+                                             the signal, tier and actor of the
+                                             close, a hash of the words it
+                                             rests on (`said`) and the signals
+                                             of the proposal it answered
+                                             (`credit`)
     {"k": "keep", "row", "at", "signals"}    the owner kept the row open
                                              (Not done, Still open, a reject)
     {"k": "reopen", "row", "at", "signal"}   a closed row was opened again
+                                             (`seen`: an owner process found
+                                             it open; it did not open it)
     {"k": "renew", "row", "at"}              new mail opened a closed row
     {"k": "same" | "apart", "row", "with", "at"}
                                              his answer to a Same matter offer
@@ -41,20 +51,34 @@ row decides, as before".
 
 What it decides, for an owner process, from `from` on:
 
-  close_stands(row, at)   True when the record holds the close of `row` at
-                          `at` and nothing opened the row since. A row that
-                          says the owner closed it, with no such line, was
-                          not closed by him.
-  has_close(row, ts)      True when the record holds a close of `row` near
-                          `ts`: what the hill climb credits.
+  close_line(row, at)     the record's line for the close of `row` at `at`
+                          when nothing opened the row since, else False. A
+                          row that says the owner closed it, with no such
+                          line, was not closed by him. The signal, the tier
+                          and the actor of a close are read from this line,
+                          never from the row or its event.
+  close_stands(row, at)   the same question as a yes or no.
+  close_near(row, ts)     the record's line for a close of `row` near `ts`
+                          (under one of `signals` when given), else False:
+                          what the hill climb credits, once per line and
+                          only for the line's `credit` signals.
+  has_close(row, ts)      the same question as a yes or no.
   vetoes(row)             the refusals the owner's processes wrote for the
                           row ({signal: at}); a refusal taken off the row
                           still stands.
   apart(row, other)       True when the owner's last answer on the pair was
                           Not the same.
 
-Before `from` the record decides nothing: rows closed or kept open before
-it keep their state.
+Before `from` the record decides nothing about a row that was closed
+when it began (`closed`): such a row keeps its state. A closed row that is
+not in that set, with a close time from before the record, was not closed
+by an owner process: the time is not a fact the record can check, the set
+is.
+
+Limits. A line is appended inside the ledger's transaction; a rollback
+after it leaves a line for a close that did not happen. A record that
+cannot be read (a full disk, a wrong mode) answers None to every question;
+the doctor reports it (`check`).
 
 Cost. A process parses the file once and then only the lines added
 since (append-only: the size and the inode say when to read on); a
@@ -62,6 +86,9 @@ question is one stat and a dict lookup.
 
     decision_record.py show [--json]     the counts, and when it began
     decision_record.py row <id>          the lines for one row
+    decision_record.py check             whether the file can be used
+                                         (present, owner-only, parses, has
+                                         its start line); exit 1 when not
     decision_record.py restart           begin again from now (after a
                                          restore of the ledger from a backup:
                                          decisions before now are read from
@@ -70,6 +97,7 @@ question is one stat and a dict lookup.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -84,7 +112,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 
 FILE = "owner-decisions.jsonl"
 VERSION = 1
-KINDS = ("start", "close", "keep", "reopen", "renew", "same", "apart", "frozen")
+KINDS = ("start", "closed", "close", "keep", "reopen", "renew", "same", "apart", "frozen")
 # How long after the record begins it starts to decide: a scheduled run
 # that began on the code before it finishes inside this time.
 GRACE = timedelta(hours=1)
@@ -93,6 +121,8 @@ GRACE = timedelta(hours=1)
 NEAR_BEFORE = timedelta(seconds=5)
 NEAR_AFTER = timedelta(seconds=180)
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
+# The most signal names one line holds.
+MAX_SIGNALS = 24
 
 _LOCK = threading.Lock()
 _WARNED: set[str] = set()
@@ -147,6 +177,7 @@ class _State:
         self.start = ""          # when the record began
         self.since = ""          # from when it decides
         self.frozen: dict | None = None
+        self.closed: frozenset | None = None   # the rows closed when it began
         self.lines = 0
 
 
@@ -162,6 +193,11 @@ def _take(state: _State, line: dict) -> None:
         state.since = str(line.get("from") or state.start)
         state.by_row = {}
         state.frozen = None
+        state.closed = None
+    elif kind == "closed":
+        ids = line.get("ids")
+        if state.closed is None and isinstance(ids, list):
+            state.closed = frozenset(str(i) for i in ids)
     elif kind == "frozen":
         credit = line.get("credit")
         state.frozen = credit if isinstance(credit, dict) else {}
@@ -169,11 +205,58 @@ def _take(state: _State, line: dict) -> None:
         state.by_row.setdefault(str(line["row"]), []).append(line)
 
 
+def _default_closed_ids() -> list[str] | None:
+    """The ids of the rows that are closed now, read from the ledger; []
+    when there is no ledger yet, None when it cannot be read."""
+    import sqlite3
+    try:
+        import ledger
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import ledger
+    db = Path(ledger.DB_PATH)
+    if not db.exists():
+        return []
+    try:
+        conn = ledger.guarded_connect(db, read_only=True)
+        try:
+            return sorted(str(r[0]) for r in conn.execute(
+                "SELECT id FROM ledger WHERE status NOT IN (%s)"
+                % ",".join("?" * len(ledger.OPEN_STATUSES)), tuple(ledger.OPEN_STATUSES)))
+        finally:
+            conn.close()
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return []
+        _warn(f"the rows closed when the record began could not be read ({str(e)[:120]})")
+        return None
+    except Exception as e:
+        _warn(f"the rows closed when the record began could not be read "
+              f"({type(e).__name__}: {str(e)[:120]})")
+        return None
+
+
+# A seam for tests: the rows that are closed as the record begins.
+_closed_ids = _default_closed_ids
+
+
+def _first_lines(now: datetime, decides_from: datetime) -> str:
+    """The start line and, when the ledger can be read, the rows closed
+    now: one write, so the set is the one that stood as the record began."""
+    stamp = now.strftime(_FMT)
+    out = json.dumps({"k": "start", "v": VERSION, "at": stamp,
+                      "from": decides_from.strftime(_FMT)}, sort_keys=True) + "\n"
+    try:
+        ids = _closed_ids()
+    except Exception:
+        ids = None
+    if ids is not None:
+        out += json.dumps({"k": "closed", "at": stamp, "ids": list(ids)}, sort_keys=True) + "\n"
+    return out
+
+
 def _begin(p: Path) -> None:
     now = datetime.now(timezone.utc)
-    line = {"k": "start", "v": VERSION, "at": now.strftime(_FMT),
-            "from": (now + GRACE).strftime(_FMT)}
-    _owner_trust.append_owner_file(p, json.dumps(line, sort_keys=True) + "\n", create_only=True)
+    _owner_trust.append_owner_file(p, _first_lines(now, now + GRACE), create_only=True)
 
 
 def _load() -> _State | None:
@@ -232,7 +315,8 @@ def note(kind: str, row_id: str, *, at: str = "", **fields) -> bool:
     line = {"k": kind, "row": str(row_id), "at": at or _now()}
     for k, v in fields.items():
         if v not in (None, "", [], ()):
-            line[k] = list(v) if isinstance(v, (list, tuple, set, frozenset)) else str(v)[:120]
+            line[k] = ([str(x)[:120] for x in v][:MAX_SIGNALS]
+                       if isinstance(v, (list, tuple, set, frozenset)) else str(v)[:120])
     try:
         p = path()
         if not os.path.lexists(p):
@@ -289,34 +373,92 @@ def lines(row_id: str) -> list[dict]:
 _ENDS_CLOSE = ("close", "reopen", "renew")
 
 
-def close_stands(row_id: str, at: str) -> bool | None:
-    """Whether an owner process closed `row_id` at `at` and nothing the
-    record knows opened it since. None when the record does not decide (no
-    owner process, a close from before it began)."""
-    if not at or not decides(at):
-        return None
+def word_hash(*parts) -> str:
+    """A short hash of the words a close rests on (his quote or his rule,
+    and the close's note), spaces folded: what the record keeps in place
+    of the words, so that words written into the event later do not read
+    as his."""
+    text = "\n".join(" ".join(str(p or "").split()) for p in parts)
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:24]
+
+
+def _last_end(row_id: str) -> dict | None:
     last = None
     for line in lines(row_id):
         if line.get("k") in _ENDS_CLOSE:
             last = line
-    return bool(last and last.get("k") == "close" and str(last.get("at")) == str(at))
+    return last
 
 
-def has_close(row_id: str, ts: str, signals=None) -> bool | None:
-    """Whether the record holds a close of `row_id` near `ts` (under one of
-    `signals` when given). None when the record does not decide."""
+def close_line(row_id: str, at: str):
+    """The record's line for the close of `row_id` at `at`, when nothing
+    the record knows opened the row since; False when the record decides
+    and holds no such close; None when it does not decide (no owner
+    process, a row that was closed when the record began and has no line
+    since). The caller reads the close's signal, tier and actor from the
+    line."""
+    state = _load()
+    if not at or state is None or not state.since:
+        return None
+    last = _last_end(row_id)
+    if str(at) >= state.since:
+        return last if last and last.get("k") == "close" and str(last.get("at")) == str(at) else False
+    if str(at) < state.start and state.closed is not None:
+        # A close from before the record: the time is the row's own word.
+        # The row must be one that was closed then, with nothing in the
+        # record about it since.
+        if str(row_id) not in state.closed or last is not None:
+            return False
+    return None
+
+
+def close_stands(row_id: str, at: str) -> bool | None:
+    """Whether an owner process closed `row_id` at `at` and nothing the
+    record knows opened it since (close_line). None when the record does
+    not decide."""
+    line = close_line(row_id, at)
+    return None if line is None else bool(line)
+
+
+def close_near(row_id: str, ts: str, signals=None, skip=None):
+    """The record's first line for a close of `row_id` near `ts` (under one
+    of `signals` when given; not one of the lines in `skip`, compared by
+    identity); False when it holds none; None when it does not decide."""
     if not ts or not decides(ts):
         return None
     when = _parse(ts)
     if when is None:
         return False
     for line in lines(row_id):
-        if line.get("k") != "close" or (signals and line.get("signal") not in signals):
+        if line.get("k") != "close" or (signals is not None
+                                        and str(line.get("signal") or "") not in signals):
+            continue
+        if skip is not None and any(line is used for used in skip):
             continue
         at = _parse(line.get("at"))
         if at is not None and when - NEAR_BEFORE <= at <= when + NEAR_AFTER:
-            return True
+            return line
     return False
+
+
+def has_close(row_id: str, ts: str, signals=None) -> bool | None:
+    """Whether the record holds a close of `row_id` near `ts` (under one of
+    `signals` when given). None when the record does not decide."""
+    line = close_near(row_id, ts, signals)
+    return None if line is None else bool(line)
+
+
+def standing_close(row_id: str) -> dict | None:
+    """The record's last close of `row_id` when nothing it knows opened
+    the row since, else None."""
+    last = _last_end(row_id)
+    return last if last and last.get("k") == "close" else None
+
+
+def rows() -> list[str]:
+    """Every row the record holds a line for."""
+    state = _load()
+    return list(state.by_row) if state else []
 
 
 def vetoes(row_id: str) -> dict[str, str]:
@@ -372,7 +514,40 @@ def summary() -> dict:
             counts[line["k"]] = counts.get(line["k"], 0) + 1
     return {"active": True, "file": str(path()), "began": state.start, "decides_from": state.since,
             "rows": len(state.by_row), "lines": state.lines, "counts": counts,
-            "frozen": state.frozen is not None}
+            "frozen": state.frozen is not None,
+            "closed_then": len(state.closed) if state.closed is not None else None}
+
+
+def check() -> dict:
+    """Whether the record can be used, for the doctor: {"ok", "why"}. Not
+    ok when the file fails the owner checks, does not parse or has no start
+    line. A file that is not there yet is ok: the first owner use makes
+    it. Makes and changes nothing."""
+    if not active():
+        return {"ok": True, "active": False, "why": "not an owner process"}
+    p = path()
+    if not os.path.lexists(p):
+        return {"ok": True, "active": True, "why": "not begun yet"}
+    try:
+        data = _owner_trust.read_owner_file(p)
+    except (OSError, _owner_trust.OwnerTrustError) as e:
+        return {"ok": False, "active": True, "why": f"{type(e).__name__}: {str(e)[:200]}"}
+    bad = started = 0
+    for raw in data.split(b"\n"):
+        if not raw.strip():
+            continue
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(line, dict) and line.get("k") == "start":
+            started += 1
+    if not started:
+        return {"ok": False, "active": True, "why": "the file has no start line"}
+    if bad:
+        return {"ok": False, "active": True, "why": f"{bad} lines do not parse"}
+    return {"ok": True, "active": True, "why": ""}
 
 
 def restart() -> dict:
@@ -380,8 +555,7 @@ def restart() -> dict:
     if not active():
         return {"ok": False, "error": "only the part of the system that runs as the owner may do this"}
     now = datetime.now(timezone.utc)
-    line = {"k": "start", "v": VERSION, "at": now.strftime(_FMT), "from": now.strftime(_FMT)}
-    _owner_trust.append_owner_file(path(), json.dumps(line, sort_keys=True) + "\n")
+    _owner_trust.append_owner_file(path(), _first_lines(now, now))
     reset_cache()
     return {"ok": True, **summary()}
 
@@ -394,10 +568,15 @@ def main(argv=None) -> int:
     p = sub.add_parser("row")
     p.add_argument("id")
     sub.add_parser("restart")
+    sub.add_parser("check")
     args = ap.parse_args(argv)
     if not active():
         print("decision_record: this is not the owner's process; the record is the owner's", file=sys.stderr)
         return 1
+    if args.cmd == "check":
+        out = check()
+        print(json.dumps(out, indent=1, sort_keys=True))
+        return 0 if out["ok"] else 1
     if args.cmd == "row":
         print(json.dumps(lines(args.id), indent=1, sort_keys=True))
         return 0

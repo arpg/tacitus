@@ -2684,7 +2684,18 @@ def _write_close_row(db, entry_id: str, *, meta, note: str, at: str, signal: str
                                  actor=actor, evidence=evidence, note=note, ts=at)
     # The owner's own record of the close (an owner process only): what
     # says later that this close was his process's, whatever the row says.
-    closure._note("close", entry_id, at=at, signal=signal, tier=tier, actor=actor)
+    # The line holds the close's own signal, tier, actor and policy key, a
+    # hash of the words it rests on, and the signals of the proposal it
+    # answers (what the hill climb may credit): each is read from the line
+    # later, never from the row or the event. It is written inside this
+    # transaction; a rollback leaves the line, and closure.note_seen_open
+    # ends it when it finds the row open.
+    by = m.get("closed_by") if isinstance(m.get("closed_by"), dict) else {}
+    prop = _meta_of(row).get("close_proposal")
+    prop = prop if isinstance(prop, dict) else {}
+    credit = [s for s in (prop.get("signals") or [prop.get("signal")]) if isinstance(s, str) and s]
+    closure._note("close", entry_id, at=at, signal=signal, tier=tier, actor=actor,
+                  key=by.get("key") or "", said=closure.said_hash(evidence, note), credit=credit)
     # The close's own event first, then its item's roll-up.
     status_changed(db, entry_id, row["status"], DONE_STATUS)
     return {"found": True, "id": entry_id, "changed": True, "before": row, "after": after,
@@ -3952,6 +3963,13 @@ def cmd_check_claims(args) -> int:
     before = {c["id"]: _read_row(db, c["id"]) for c in closure.claims(db, args.run)}
     res = closure.check_claims(db, args.run, said, rule_check=active_rule)
     db.commit()
+    # A row the run opened again (the assistant on his word) is written
+    # into the owner's record here: the run's own process writes no line.
+    try:
+        closure.note_seen_open(db)
+    except Exception as e:
+        print(f"NOTE: rows opened in the run were not written to the owner's record: "
+              f"{type(e).__name__}: {str(e)[:160]}", file=sys.stderr)
     for c in res["closed"]:
         row = before.get(c["id"])
         if row is None:
@@ -5581,17 +5599,25 @@ def _owner_decisions_on(conn, conversation_ids) -> dict[str, list[dict]]:
                     continue
                 if r["signal"] not in OWNER_SIGNALS:
                     continue
-                if closure.unrecorded(str(r["entry_id"]), str(r["ts"] or ""), str(r["signal"] or ""),
-                                      str(r["actor"] or "")):
-                    continue    # his own record holds no such close
                 try:
                     ev = json.loads(r["evidence"] or "{}")
                 except (json.JSONDecodeError, TypeError):
                     ev = {}
                 ev = ev if isinstance(ev, dict) else {}
+                # His own record holds the close, under this signal and on
+                # these words, or it is no word of his: the event's signal,
+                # quote and note are fields the assistant account can write.
+                held = closure.word_held(str(r["entry_id"]), str(r["ts"] or ""),
+                                         str(r["signal"] or ""), ev, str(r["note"] or ""))
+                if held is False:
+                    continue
                 quote = str(ev.get("quote") or ev.get("rule") or "").strip()
                 note = str(r["note"] or "").strip()
-                said = " ".join((quote or note or r["last_action"]).split())
+                # the row's last action stands in only where the record
+                # does not decide: it is the row's own field
+                said = " ".join((quote or note or ("" if held else r["last_action"])).split())
+                if not said:
+                    continue
                 standing[r["entry_id"]] = {
                     "row": r["entry_id"], "at": _local_date_of(r["ts"]), "signal": r["signal"],
                     "said": brief_title(said, OWNER_SAID_CHARS), "conversation_id": r["conversation_id"],

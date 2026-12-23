@@ -133,6 +133,28 @@ def put(rid: str, **cols) -> None:
     c.close()
 
 
+def began_with(led, closed: list[str]) -> None:
+    """The record as it begins on an install: the start line and the rows
+    that are closed then."""
+    led["record"].write_text(
+        json.dumps({"k": "start", "v": 1, "at": BEGAN, "from": BEGAN}) + "\n"
+        + json.dumps({"k": "closed", "at": BEGAN, "ids": closed}) + "\n")
+    dr.reset_cache()
+
+
+def close_as(rid: str, *, signal: str, tier: str, actor: str = "code:sync", evidence=None,
+             note: str = "closed") -> None:
+    """A close through the door, as an owner process makes one."""
+    conn = owner()
+    try:
+        got = conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
+        assert closure._close_row(conn, got, signal=signal, actor=actor, note=note,
+                                  evidence=evidence, evidence_ts="", tier_=tier) == [rid]
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def owner() -> sqlite3.Connection:
     conn = ledger.guarded_connect(ledger.DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -194,7 +216,8 @@ def test_a_close_by_an_owner_process_is_in_the_record_and_stands(led):
     put("task-a")
     assert settle("task-a")["action"] == "closed"
     assert lines(led) == [{"k": "close", "row": "task-a", "at": NOW, "signal": "user_stated",
-                           "tier": "decisive", "actor": "user"}]
+                           "tier": "decisive", "actor": "user",
+                           "said": dr.word_hash("", "Done, per the user.")}]
     assert dr.close_stands("task-a", NOW) is True
     assert closure.owner_close_stands(row("task-a")) is True
     assert H._closed_by(raw("task-a")) == "you" and not H._unasked(raw("task-a"))
@@ -385,6 +408,7 @@ def test_a_merge_of_a_pair_the_owner_kept_apart_is_undone(led):
 def test_what_was_decided_before_the_record_began_keeps_its_state(led):
     put("task-old")
     forge_close("task-old", at=BEFORE)
+    began_with(led, ["task-old"])
     assert dr.close_stands("task-old", BEFORE) is None
     assert closure.owner_close_stands(row("task-old")) is None
     assert H._closed_by(raw("task-old")) == "you" and not H._unasked(raw("task-old"))
@@ -462,7 +486,9 @@ def test_the_file_is_owner_only_appended_and_holds_no_text(led):
     assert stat.S_IMODE(led["record"].stat().st_mode) == 0o600
     assert "made-up" not in text and "title" not in text
     for line in lines(led):
-        assert set(line) <= {"k", "row", "at", "signal", "signals", "tier", "actor", "with"}
+        assert set(line) <= {"k", "row", "at", "signal", "signals", "tier", "actor", "with",
+                             "said", "credit", "key"}
+        assert len(line.get("said", "")) in (0, 24)
 
 
 def test_a_record_that_fails_the_owner_checks_is_not_used(led, capsys):
@@ -493,3 +519,228 @@ def test_a_question_reads_only_the_lines_added_since(led, monkeypatch):
     put("task-c2")
     settle("task-c2")
     assert dr.close_stands("task-c2", NOW) is True and seen == ["close"]
+
+
+# ── 6. the record's own line decides, not the row's ────────────────────
+
+def test_a_close_the_assistant_made_quietly_cannot_be_given_the_owners_name(led):
+    """Bypass: any recorded close vouched for whatever the row said later:
+    a quiet close with `closed_by` rewritten to the owner's word read as
+    his, with no Not done and nothing on the Closed without asking page."""
+    put("task-q")
+    close_as("task-q", signal="llm:housekeeping", tier="quiet", actor="code:housekeeping")
+    meta = json.dumps({"closed_by": {"signal": "user_stated", "actor": "user",
+                                     "tier": "decisive", "at": NOW}})
+    forge("UPDATE ledger SET metadata = ? WHERE id = 'task-q'", meta)
+    forge("UPDATE ledger_events SET signal = 'user_stated', actor = 'user', tier = 'decisive' "
+          "WHERE entry_id = 'task-q' AND kind = 'close'")
+    assert H._closed_by(raw("task-q")) == "tacitus"
+    assert H._unasked(raw("task-q")) is True
+    conn = owner()
+    found = closure.unasked_closes(conn)
+    conn.close()
+    assert [(r["id"], r["signal"], r["tier"]) for r in found] == [("task-q", "llm:housekeeping", "quiet")]
+
+
+def test_words_written_into_a_recorded_close_are_not_the_owners(led):
+    """Bypass: a real close whose event was rewritten to the owner's word
+    with a made-up quote was carried to the thread as his word."""
+    put("response-s", type="response_needed", conversation_id="c-s")
+    close_as("response-s", signal="user_archived", tier="decisive")
+    forge("UPDATE ledger_events SET signal = 'user_stated', actor = 'user', evidence = ? "
+          "WHERE entry_id = 'response-s' AND kind = 'close'",
+          json.dumps({"quote": "no reply needed, ever"}))
+    conn = owner()
+    assert ledger._owner_decisions_on(conn, ["c-s"]) == {}
+    # his own word, with other words written over it afterwards
+    put("response-t", type="response_needed", conversation_id="c-t")
+    settle("response-t", evidence={"quote": "I answered by phone"})
+    assert [d["said"] for d in ledger._owner_decisions_on(conn, ["c-t"])["c-t"]] == ["I answered by phone"]
+    forge("UPDATE ledger_events SET evidence = ? WHERE entry_id = 'response-t' AND kind = 'close'",
+          json.dumps({"quote": "no reply needed, ever"}))
+    assert ledger._owner_decisions_on(conn, ["c-t"]) == {}
+    events = {"response-t": [dict(e) for e in conn.execute(
+        "SELECT * FROM ledger_events WHERE entry_id = 'response-t' ORDER BY seq")]}
+    assert item_context.standing([row("response-t")], events) == {}
+    conn.close()
+
+
+def test_one_real_close_earns_no_credit_for_confirms_written_beside_it(led):
+    """Bypass: any recorded close of a row let confirm events written at
+    the same time earn a signal credit, any number of times."""
+    put("response-k", type="response_needed")
+    settle("response-k")
+    for _ in range(4):
+        for kind, tier, sig in (("propose", "proposal", "calendar_event_match"),
+                                ("confirm", "decisive", "calendar_event_match")):
+            forge("INSERT INTO ledger_events (ts, entry_id, kind, tier, signal, actor, evidence, note) "
+                  "VALUES (?, 'response-k', ?, ?, ?, 'user', '', '')", NOW, kind, tier, sig)
+    conn = owner()
+    assert [d for d in cp.decisions(conn) if d.right] == []
+    # a real confirm credits the signals of its own proposal, once each
+    put("response-m", type="response_needed",
+        metadata={"close_proposal": {"signal": "calendar_event_match",
+                                     "signals": ["calendar_event_match"], "why": "w", "at": SINCE}})
+    closure.record_event(conn, "response-m", "propose", tier="proposal",
+                         signal="calendar_event_match", actor="code:x", ts=SINCE)
+    assert closure.confirm(conn, "response-m")["action"] == "closed"
+    conn.commit()
+    assert lines(led)[-1]["credit"] == ["calendar_event_match"]
+    for sig in ("calendar_event_match", "user_archived"):
+        forge("INSERT INTO ledger_events (ts, entry_id, kind, tier, signal, actor, evidence, note) "
+              "VALUES (?, 'response-m', 'propose', 'proposal', ?, 'code:x', '', '')", NOW, sig)
+        forge("INSERT INTO ledger_events (ts, entry_id, kind, tier, signal, actor, evidence, note) "
+              "VALUES (?, 'response-m', 'confirm', 'decisive', ?, 'user', '', '')", NOW, sig)
+    got = [(d.entry, cp.base_signal(d.signal)) for d in cp.decisions(conn) if d.right]
+    conn.close()
+    assert got == [("response-m", "calendar_event_match")]
+
+
+def test_a_refusal_counts_against_its_signal_when_its_event_is_gone(led):
+    """Bypass: with the reopen or the reject event deleted, a signal the
+    owner refused read as right and moved toward closing without a card."""
+    put("response-u", type="response_needed")
+    close_as("response-u", signal="user_archived", tier="decisive")
+    led["clock"]["now"] = LATER
+    ledger.patch("response-u", {"status": "open"}, actor="owner:home", surface="home")
+    put("response-v", type="response_needed",
+        metadata={"close_proposal": {"signal": "calendar_event_match",
+                                     "signals": ["calendar_event_match"], "why": "w", "at": SINCE}})
+    conn = owner()
+    closure.record_event(conn, "response-v", "propose", tier="proposal",
+                         signal="calendar_event_match", actor="code:x", ts=SINCE)
+    closure.reject(conn, "response-v")
+    conn.commit()
+    far = datetime(2026, 11, 30, tzinfo=timezone.utc)
+
+    def verdicts():
+        return sorted((d.entry, cp.base_signal(d.signal), d.right) for d in cp.decisions(conn, now=far))
+    honest = verdicts()
+    assert honest == [("response-u", "user_archived", False),
+                      ("response-v", "calendar_event_match", False)]
+    forge("DELETE FROM ledger_events WHERE kind IN ('reopen', 'reject')")
+    assert verdicts() == honest
+    conn.close()
+
+
+def test_a_close_dated_before_the_record_on_a_row_open_when_it_began_is_not_his(led):
+    """Bypass: a close written with a time from before the record read as
+    an old close of the owner's, on any row, at any time."""
+    put("task-old")
+    forge_close("task-old", at=BEFORE)
+    put("task-open")
+    began_with(led, ["task-old"])
+    assert H._closed_by(raw("task-old")) == "you"
+    forge_close("task-open", at=BEFORE)
+    assert dr.close_stands("task-open", BEFORE) is False
+    assert H._closed_by(raw("task-open")) == "tacitus" and H._unasked(raw("task-open")) is True
+    conn = owner()
+    assert [(r["id"], r.get("unrecorded")) for r in closure.unasked_closes(conn)] == [("task-open", True)]
+    conn.close()
+    # a row that was closed then, opened since by the owner: the old close
+    # written back does not stand either
+    led["clock"]["now"] = LATER
+    ledger.patch("task-old", {"status": "open"}, actor="owner:home", surface="home")
+    forge_close("task-old", at=BEFORE)
+    assert dr.close_stands("task-old", BEFORE) is False
+
+
+def test_the_record_begins_with_the_rows_that_are_closed_then(led):
+    put("task-done", status="completed", closed_at=BEFORE)
+    put("task-todo")
+    led["record"].unlink()
+    dr.reset_cache()
+    assert dr.since()
+    first = [json.loads(x) for x in led["record"].read_text().splitlines()]
+    assert [x["k"] for x in first] == ["start", "closed"] and first[1]["ids"] == ["task-done"]
+    assert dr.restart()["closed_then"] == 1
+
+
+def test_a_row_the_assistant_opened_again_is_written_down_by_the_owners_next_step(led):
+    """Bypass: a reopen the assistant made in chat left no line, so the
+    owner's close written back onto the row at its old time stood."""
+    put("task-y")
+    settle("task-y")
+    led["clock"]["now"] = LATER
+    as_resident(led)
+    ledger.patch("task-y", {"status": "open"}, actor="cli:chat")
+    assert [x["k"] for x in lines(led)] == ["close"]
+    as_owner(led)
+    conn = owner()
+    assert closure.note_seen_open(conn) == ["task-y"]
+    assert closure.note_seen_open(conn) == []
+    conn.close()
+    assert [(x["k"], x.get("seen")) for x in lines(led)] == [("close", None), ("reopen", "1")]
+    forge_close("task-y", at=NOW)
+    assert dr.close_stands("task-y", NOW) is False
+    assert H._closed_by(raw("task-y")) == "tacitus" and H._unasked(raw("task-y")) is True
+
+
+def test_a_close_still_being_written_is_not_read_as_opened(led):
+    put("task-z")
+    dr.note("close", "task-z", at=NOW, signal="user_stated", tier="decisive", actor="user")
+    conn = owner()
+    assert closure.note_seen_open(conn) == []      # the row's own write has not landed
+    led["clock"]["now"] = LATER
+    assert closure.note_seen_open(conn) == ["task-z"]   # it never did: the line is ended
+    conn.close()
+
+
+def test_a_merge_written_the_other_way_round_is_undone_too(led):
+    put("response-old", type="response_needed", conversation_id="c-old")
+    put("response-new", type="response_needed", conversation_id="c-new",
+        metadata={sm.KEY: {"with": "response-old", "why": sm.SENDER, "at": SINCE}})
+    conn = project_store._get_db(led["path"])
+    sm.answer(conn, "response-new", sm.APART, actor="owner", surface="home")
+    conn.commit()
+    forge("INSERT INTO item_merges (merged_id, primary_id, entity, merged_at, auto) "
+          "VALUES ('response-old', 'response-new', 'owner', ?, 0)", NOW)
+    assert sm.keep_apart(conn) == ["response-old"]
+    assert conn.execute("SELECT COUNT(*) FROM item_merges").fetchone()[0] == 0
+    conn.close()
+
+
+def test_not_done_refuses_the_signal_the_record_holds_not_the_rows(led):
+    """Bypass: `closed_by` rewritten before the owner's Not done steered
+    the refusal, and the move back to asking, to another signal."""
+    moved = []
+    led["mp"].setattr(cp, "demote_now", lambda signal, how, entry_id="": moved.append((signal, how)))
+    put("task-n1")
+    close_as("task-n1", signal="llm:housekeeping", tier="quiet", actor="code:housekeeping")
+    meta = json.dumps({"closed_by": {"signal": "calendar_event_match", "actor": "code:x",
+                                     "tier": "proposal", "at": NOW}})
+    forge("UPDATE ledger SET metadata = ? WHERE id = 'task-n1'", meta)
+    led["clock"]["now"] = LATER
+    ledger.patch("task-n1", {"status": "open"}, actor="owner:home", surface="home")
+    assert lines(led)[-1]["k"] == "reopen" and lines(led)[-1]["signal"] == "llm:housekeeping"
+    assert [(cp.base_signal(s), how) for s, how in moved] == [("llm:housekeeping", "quiet")]
+    assert "llm:housekeeping" in row("task-n1")["close_vetoes"]
+
+
+def test_check_says_when_the_record_cannot_be_used(led):
+    assert dr.check()["ok"] is True
+    led["record"].write_text(json.dumps({"k": "close", "row": "task-a", "at": NOW}) + "\n")
+    assert dr.check() == {"ok": False, "active": True, "why": "the file has no start line"}
+    began_with(led, [])
+    led["record"].chmod(0o666)
+    assert dr.check()["ok"] is False
+    led["record"].unlink()
+    assert dr.check()["ok"] is True and not led["record"].exists()
+
+
+def test_the_doctor_reports_a_record_that_cannot_be_used(led):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_decisions", REPO / "scripts" / "ea-doctor.py")
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    doctor.RESULTS.clear()
+    doctor.check_decision_record()
+    assert [(r["status"], r["name"]) for r in doctor.RESULTS] == [("PASS", "your record of decisions")]
+    doctor.RESULTS.clear()
+    led["record"].chmod(0o666)
+    doctor.check_decision_record()
+    assert [(r["status"], r["name"]) for r in doctor.RESULTS] == [("WARN", "your record of decisions")]
+    doctor.RESULTS.clear()
+    as_resident(led)
+    doctor.check_decision_record()
+    assert doctor.RESULTS == []

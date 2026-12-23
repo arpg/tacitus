@@ -286,8 +286,10 @@ def keep_apart(conn=None) -> list[str]:
     His answer on the row is a field the assistant account can write, and
     a merge takes a row off Home's list, so his record decides: the row
     stands alone again (project_store.unmerge_item, which also keeps a scan
-    from making the merge again). An owner process only; returns the rows
-    it took apart."""
+    from making the merge again). The pair is matched in both orders: a
+    merge of either row into the other. A merge of one of the two into a
+    third row is not covered. An owner process only; returns the rows it
+    took apart."""
     import project_store
     pairs = _record().kept_apart()
     if not pairs:
@@ -297,7 +299,7 @@ def keep_apart(conn=None) -> list[str]:
     try:
         undone = []
         for merged, primary in conn.execute("SELECT merged_id, primary_id FROM item_merges").fetchall():
-            if (str(merged), str(primary)) in pairs:
+            if (str(merged), str(primary)) in pairs or (str(primary), str(merged)) in pairs:
                 project_store.unmerge_item(conn, str(merged), actor=ACTOR)
                 undone.append(str(merged))
         if undone:

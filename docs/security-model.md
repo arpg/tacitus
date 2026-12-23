@@ -2212,19 +2212,32 @@ rules, and where each is enforced:
   close an owner process makes, each row the owner keeps open or opens
   again, and his answer to a Same matter offer also go into
   `~/.ea-private/owner-decisions.jsonl` (`preprocessor/decision_record.py`:
-  0600, appended, row ids and signal names only). An owner process asks
-  that record where it honours such a decision. A close the row says was
-  the owner's, with no line, is not his: Home shows it as the
-  assistant's, with Not done, the Closed without asking page lists it,
-  the hill climb credits nothing for it, and it is no word of his on the
-  thread. A refusal taken off the row still stands. A merge of a pair he
-  said is not the same matter is taken apart on the next run. The record
-  decides from one hour after it begins; rows closed or kept open before
-  that read from the ledger as before, and the hill climb's credit from
-  before it is capped at what stood then. The limit: the resident can
-  still write a close into the database. Such a close is never read as
-  the owner's, but one written with a date from before the record is
-  read as an old close.
+  0600, appended, row ids, signal names and hashes only). An owner
+  process asks that record where it honours such a decision, and reads
+  the decision's facts from the record's line, not from the row: which
+  signal closed a row, at which tier and by which actor; a hash of the
+  words a close rests on; the signals of the proposal a close answered.
+  A close the row says was the owner's, with no line, is not his: Home
+  shows it as the assistant's, with Not done, the Closed without asking
+  page lists it, and it is no word of his on the thread. A close the
+  record holds under another signal, or on other words, is read as the
+  record has it. The hill climb credits one decision for each close line,
+  and only for the signals that line names. It counts a refusal the
+  record holds (a kept-open row, a close he opened again) whatever the
+  event log says. A refusal taken off the row still stands. A merge of a
+  pair he said is not the same matter is taken apart on the next run, in
+  either direction. A row the resident opens again on his word is written
+  into the record by the owner's step after the turn
+  (`closure.note_seen_open`), so the earlier close written back onto the
+  row does not stand. The record decides from one hour after it begins.
+  It begins with the set of rows that are closed then; such a row keeps
+  the state the ledger gives it, and the hill climb's credit from before
+  the record is capped at what stood then. The doctor reports a record
+  that cannot be used. The limits: the resident can still write a close
+  into the database, and such a close is read as the assistant's own; a
+  merge of one of a kept-apart pair into a third row is not undone; a
+  close event of the owner's word from before the record is read from the
+  event log.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the
