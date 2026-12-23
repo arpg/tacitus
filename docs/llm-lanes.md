@@ -31,7 +31,10 @@ thread when it needs to.*
 
 ## 0. What runs
 
-| Part | Switch value | What happens |
+The values below are those of an example install with the remote model fully
+on. `remote_llm.py switches` prints this install's values (section 1).
+
+| Part | Example value | What happens |
 |---|---|---|
 | Mail gate (`mail`) | `enforce` | The remote model reads every message; Claude lanes get actionable mail as its summary; FYI and kept mail go to `mail-digest`. |
 | Remote digest | on with the gate | Three posts a weekday and one at weekends, to `mail-digest`. FYI mail with a date this week stays listed under "Coming up" until its day. |
@@ -1819,8 +1822,8 @@ anyway and the arm's long turns were loops; the redo gets the lane's
 full timeout. The per-turn record is the arm's live accuracy: accepted,
 or withheld and redone.
 
-**The first live turn** ("finish the draft I wrote to Simon
-and suggest times; he is in the UK"). The arm made a second draft beside
+**The first live turn** ("finish the draft I wrote to the visiting
+speaker and suggest times; they are in the UK"). The arm made a second draft beside
 the user's own, guessed afternoon times the solver never returned and
 called 9 PM London "early evening"; the backstop withheld it and Claude's
 redo was sent. Four causes, four changes: (1) the request reaching the
