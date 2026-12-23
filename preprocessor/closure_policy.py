@@ -315,11 +315,147 @@ def _evidence(raw) -> dict:
     return ev if isinstance(ev, dict) else {}
 
 
+class _Book:
+    """What the owner's own record lets the events earn. The events are
+    the assistant account's to write, and a credit moves a signal toward
+    closing without a card, so for a close or a confirm the record decides
+    for, the events earn only what one line of the record holds: each
+    close line is spent once, the close's signal and tier are the line's,
+    and a proposal is credited only for the signals the line names
+    (`credit`: the proposal as the owner process read it at the close)."""
+
+    def __init__(self):
+        self.used: list[dict] = []
+
+    def line(self, entry_id: str, ts: str):
+        """The record's unspent close line for the row near `ts` (now
+        spent); False when the record decides and has none left; None
+        where it does not decide: the event stands as it is."""
+        try:
+            line = _closure._record().close_near(entry_id, ts, skip=self.used)
+        except Exception:
+            return None
+        if line:
+            self.used.append(line)
+        return line
+
+    @staticmethod
+    def allows(line, key: str) -> bool:
+        return line is None or base_signal(key) in (line.get("credit") or ())
+
+
+def _near(a: str, b: str, seconds: int = 5) -> bool:
+    x, y = _parse(a), _parse(b)
+    return x is not None and y is not None and abs((x - y).total_seconds()) <= seconds
+
+
+def _refusals(out: list[Decision], since: str, plugin_ids: set) -> list[Decision]:
+    """`out` with the wrong verdicts the owner's own record holds: a keep
+    line is a wrong proposal for its signals, and a close line followed by
+    a reopen line (not a renewal) is a wrong close. The reject and reopen
+    events say the same, but an event taken out of the log would turn a
+    signal the owner refused back toward closing without a card. A
+    verdict the events already gave is not counted twice; a close the
+    events left as right is made wrong."""
+    rec = _closure._record()
+    try:
+        start, ids = rec.since(), rec.rows()
+    except Exception:
+        return out
+    if not start:
+        return out
+    floor = max(start, since or "")
+    at_once = (_closure.DECISIVE, *AT_ONCE)
+    for rid in ids:
+        if rid in plugin_ids:
+            continue
+        close = None
+        for line in rec.lines(rid):
+            kind, at = line.get("k"), str(line.get("at") or "")
+            if kind == "close":
+                close = line
+            elif kind == "renew":
+                close = None
+            elif kind == "keep" and at >= floor:
+                for s in line.get("signals") or []:
+                    if not isinstance(s, str) or not in_loop(s):
+                        continue
+                    if any(d.entry == rid and not d.right and base_signal(d.signal) == s
+                           and _near(d.at, at) for d in out):
+                        continue
+                    out.append(Decision(_closure.policy_key(s, rid), "proposal", False, at, at, at, rid))
+            elif kind == "reopen":
+                was, close = close, None
+                if was is None or at < floor or _closure.is_renewal("reopen", line.get("actor")):
+                    continue
+                sig, tier = str(was.get("signal") or ""), str(was.get("tier") or "")
+                if not in_loop(sig) or tier not in at_once:
+                    continue
+                shut = str(was.get("at") or "")
+                same = [d for d in out if d.entry == rid and d.acted == shut
+                        and base_signal(d.signal) == sig and d.track != "proposal"]
+                if any(not d.right for d in same):
+                    continue
+                track = tier if tier in AT_ONCE else "decisive"
+                key = str(was.get("key") or "") or _closure.policy_key(sig, rid)
+                for d in same:
+                    out.remove(d)
+                    key, track = d.signal, d.track
+                out.append(Decision(key, track, False, at, at, shut, rid))
+    out.sort(key=lambda d: (d.at, d.entry))
+    return out
+
+
+def _credit_key(signal: str) -> str:
+    return signal[:-len(RENEWED_SUFFIX)] if signal.endswith(RENEWED_SUFFIX) else signal
+
+
+def _capped(conn, out: list[Decision], plugin_ids: set) -> list[Decision]:
+    """`out` less the credit from before the owner's record began that the
+    signal had not earned when it began. The record cannot check an older
+    event, so the first owner read counts each signal's right decisions
+    from before it and writes the counts down once
+    (decision_record.freeze); from then on no signal is credited with more
+    old decisions than that, whatever the events say."""
+    rec = _closure._record()
+    try:
+        start = rec.since()
+    except Exception:
+        start = ""
+    if not start:
+        return out
+    cap = rec.frozen_credit()
+    if cap is None:
+        began = _parse(start) or _now_dt()
+        every = decisions(conn, since=_iso(began - timedelta(days=LOOKBACK_DAYS + SETTLE_DAYS)),
+                          now=_now_dt() + timedelta(days=SETTLE_DAYS + 1), plugin_ids=plugin_ids,
+                          _cap=False)
+        cap = {}
+        for d in every:
+            if d.right and d.at < start:
+                cap[_credit_key(d.signal)] = cap.get(_credit_key(d.signal), 0) + 1
+        rec.freeze(cap)
+    used: dict[str, int] = {}
+    kept = []
+    for d in out:
+        if d.right and d.at < start:
+            key = _credit_key(d.signal)
+            used[key] = used.get(key, 0) + 1
+            if used[key] > int(cap.get(key, 0)):
+                continue
+        kept.append(d)
+    return kept
+
+
 def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None = None,
-              plugin_ids: set | None = None) -> list[Decision]:
+              plugin_ids: set | None = None, _cap: bool = True) -> list[Decision]:
     """Every decision the events since `since` hold, oldest first. A close
     made less than SETTLE_DAYS before `now` with no reopen has no verdict
-    yet and is left out. Rows of a plugin are left out."""
+    yet and is left out. Rows of a plugin are left out. In an owner
+    process a confirm or a close from after the owner's own record began
+    is credited only for what one line of that record holds (_Book), the
+    refusals the record holds count whatever the events say (_refusals),
+    and credit from before it is capped at what stood then (_capped)."""
     now = now or _now_dt()
     conn.row_factory = sqlite3.Row
     if plugin_ids is None:
@@ -339,6 +475,7 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
     renewed: set[str] = set()
     kept: set[str] = set()
     out: list[Decision] = []
+    book = _Book()
     for e in evs:
         eid, kind, raw, ts = e["entry_id"], e["kind"], str(e["signal"] or ""), str(e["ts"])
         if eid in plugin_ids:
@@ -354,6 +491,9 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
         elif kind in ("confirm", "reject"):
             right = kind == "confirm"
             held = proposals.pop(eid, {})
+            line = book.line(eid, ts) if right else None
+            if line is False:
+                continue
             named = _evidence(e["evidence"]).get("signals") if not right else None
             also = {_closure.policy_key(x, eid, renewed=again) for x in (named or [raw])
                     if isinstance(x, str) and in_loop(x)}
@@ -361,19 +501,28 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
                 renewed.discard(eid)
                 kept.add(eid)
             for s in set(held) | also:
-                if in_loop(s):
+                if in_loop(s) and book.allows(line, s):
                     track, first = held.get(s, ("proposal", ts))
                     out.append(Decision(s, track, right, ts, ts, first, eid))
         elif kind == "close":
             renewed.discard(eid)
             held = proposals.pop(eid, {})
+            line = book.line(eid, ts)
+            if line is False:
+                continue
+            tier = e["tier"]
+            if line:
+                # which signal closed the row, and how, as the record has it
+                raw, tier = str(line.get("signal") or ""), str(line.get("tier") or "")
+                sig = _closure.policy_key(raw, eid, renewed=again) if in_loop(raw) else raw
             if sig in _closure.USER_SIGNALS:
                 # The owner closed the row in words while it looked done:
                 # the proposal was right.
                 for s, (track, first) in held.items():
-                    out.append(Decision(s, track, True, ts, ts, first, eid))
-            elif in_loop(sig) and e["tier"] in (_closure.DECISIVE, *AT_ONCE):
-                closes[eid] = (sig, e["tier"] if e["tier"] in AT_ONCE else "decisive", ts)
+                    if book.allows(line, s):
+                        out.append(Decision(s, track, True, ts, ts, first, eid))
+            elif in_loop(sig) and tier in (_closure.DECISIVE, *AT_ONCE):
+                closes[eid] = (sig, tier if tier in AT_ONCE else "decisive", ts)
         elif kind in ("reopen", "renew"):
             if _closure.is_renewal(kind, e["actor"]):
                 renewed.add(eid)
@@ -394,7 +543,8 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
         if dt is not None and dt <= cutoff:
             out.append(Decision(s, track, True, at, _iso(dt + timedelta(days=SETTLE_DAYS)), at, eid))
     out.sort(key=lambda d: (d.at, d.entry))
-    return out
+    out = _refusals(out, since or "", plugin_ids)
+    return _capped(conn, out, plugin_ids) if _cap else out
 
 
 # ── the moves ─────────────────────────────────────────────────────────

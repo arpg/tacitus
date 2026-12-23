@@ -41,7 +41,10 @@ the assistant on his word):
   apart  the offer records the answer, and X gets no offer again.
 
 Each answer is kept on the offer (`answer`, `answered_at`, `by`) with its
-event, so `report` counts offers made, answered each way and left.
+event, so `report` counts offers made, answered each way and left. The
+owner's own answer also goes into his record (decision_record.py), which
+the assistant account cannot write: a merge of a pair he said is not the
+same matter is taken apart on the next run (keep_apart).
 
 Where it shows: Home's opened item (home_items: one line, and the choices
 Same matter and Not the same, each with its Undo window). Nothing closes,
@@ -104,6 +107,12 @@ def _at(value) -> datetime | None:
 def _ledger():
     import ledger
     return ledger
+
+
+def _record():
+    """decision_record.py: the owner's own record of his answers."""
+    import decision_record
+    return decision_record
 
 
 def _addr(value) -> str:
@@ -271,10 +280,49 @@ def active(cfg: dict | None = None) -> bool:
     return remote_llm._owner() and cfg.get(SWITCH, "on") != "off"
 
 
+def keep_apart(conn=None) -> list[str]:
+    """Undo each merge of a pair the owner's own record says is not the
+    same matter (decision_record.kept_apart: his last answer on the pair).
+    His answer on the row is a field the assistant account can write, and
+    a merge takes a row off Home's list, so his record decides: the row
+    stands alone again (project_store.unmerge_item, which also keeps a scan
+    from making the merge again). The pair is matched in both orders: a
+    merge of either row into the other. A merge of one of the two into a
+    third row is not covered. An owner process only; returns the rows it
+    took apart."""
+    import project_store
+    pairs = _record().kept_apart()
+    if not pairs:
+        return []
+    mine = conn is None
+    conn = conn if conn is not None else project_store._get_db()
+    try:
+        undone = []
+        for merged, primary in conn.execute("SELECT merged_id, primary_id FROM item_merges").fetchall():
+            if (str(merged), str(primary)) in pairs or (str(primary), str(merged)) in pairs:
+                project_store.unmerge_item(conn, str(merged), actor=ACTOR)
+                undone.append(str(merged))
+        if undone:
+            conn.commit()
+        return undone
+    finally:
+        if mine:
+            conn.close()
+
+
 def after_run(**kw) -> dict | None:
     """The pass an owner process runs after the project link at intake:
     nothing when the switch is off or this is not an owner process; a pass
-    that fails is noted and never fails its caller."""
+    that fails is noted and never fails its caller. It first takes apart
+    any merge the owner's record refuses (keep_apart)."""
+    try:
+        undone = keep_apart(kw.get("conn"))
+        if undone:
+            print(f"same_matter: {len(undone)} merged rows stand alone again: the owner said "
+                  "they are not the same matter", file=sys.stderr)
+    except Exception as e:
+        print(f"same_matter: the keep-apart check failed: {type(e).__name__}: {str(e)[:160]}",
+              file=sys.stderr)
     try:
         if not active():
             return None
@@ -319,6 +367,10 @@ def answer(conn, row_id: str, said: str, *, actor: str = "", surface: str = "",
         stamp = _iso(now or _now())
         led.patch(row_id, meta={KEY: {**rec, "answer": said, "answered_at": stamp, "by": by}},
                   actor=actor or "cli", surface=surface, verb=VERB, touch=False, conn=conn)
+        if by == "owner":
+            # His answer in his own record too (an owner process only): the
+            # offer on the row is a field the assistant account can write.
+            _record().note(said, row_id, **{"with": str(rec["with"])}, actor=actor)
     finally:
         conn.row_factory = factory
     return {"ok": True, "id": row_id, "with": rec["with"], "answer": said, "by": by}

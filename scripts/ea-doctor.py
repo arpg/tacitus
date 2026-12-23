@@ -1072,6 +1072,30 @@ def check_owner_identity() -> None:
              "scheduled run makes it (python3 preprocessor/owner_identity.py adopt makes it now)")
 
 
+def check_decision_record() -> None:
+    """The owner's own record of what was decided on his items
+    (preprocessor/decision_record.py), in an owner process: a WARN row when
+    the file cannot be used (it fails the owner checks, does not parse or
+    has no start line). Every decision is then read from the rows alone,
+    which the assistant account can write. The check makes no file."""
+    try:
+        import decision_record
+        rep = decision_record.check()
+    except Exception as e:
+        warn("your record of decisions", f"check failed: {e}")
+        return
+    if not rep.get("active"):
+        return
+    if rep["ok"]:
+        ok("your record of decisions", rep.get("why") or "owner-only, and it reads")
+        return
+    warn("your record of decisions",
+         f"it cannot be used ({rep.get('why')}), so who closed an item is read from the item "
+         "alone",
+         "python3 preprocessor/decision_record.py check says why; chmod 600 "
+         "~/.ea-private/owner-decisions.jsonl fixes a wrong mode")
+
+
 def check_native_accounts(ea_dir: Path) -> None:
     """The macOS native-accounts backend (docs/macos-native-accounts.md): one
     PASS row when no backend is macos; else the helper agent, its three
@@ -3105,6 +3129,7 @@ def main() -> int:
         env = check_env(ea_dir)
         check_backends(ea_dir)
         check_owner_identity()
+        check_decision_record()
         check_auth(ea_dir, env)
         check_native_accounts(ea_dir)
         check_outlook_web_path(env)

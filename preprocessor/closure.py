@@ -456,10 +456,48 @@ def _write_meta(conn, entry_id: str, meta: dict, row) -> None:
     _ledger.write_policy_meta(conn, entry_id, change)
 
 
+def _record():
+    """decision_record.py: the owner's own record of closes, keeps and
+    reopens, which an owner process asks beside the row."""
+    try:
+        import decision_record
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import decision_record
+    return decision_record
+
+
+def _note(kind: str, row_id: str, **fields) -> None:
+    """One line in the owner's record (an owner process only). Never raises."""
+    try:
+        _record().note(kind, row_id, **fields)
+    except Exception as e:
+        print(f"NOTE: the owner's record of the {kind} of {row_id} was not written: "
+              f"{type(e).__name__}: {str(e)[:160]}", file=sys.stderr)
+
+
+def vetoes_of(entry: dict) -> dict:
+    """The row's refusals ({signal: when}). The row's own `close_vetoes`
+    is a field the assistant account can write, so an owner process adds
+    the refusals its own record holds for the row (decision_record.vetoes):
+    one taken off the row still stands. Any other process reads the row
+    alone."""
+    own = entry.get("close_vetoes")
+    vetoes = dict(own) if isinstance(own, dict) else {}
+    rid = entry.get("id")
+    if rid:
+        try:
+            held = _record().vetoes(str(rid))
+        except Exception:
+            held = {}
+        for name, at in held.items():
+            if at > str(vetoes.get(name) or ""):
+                vetoes[name] = at
+    return vetoes
+
+
 def kept_open_at(entry: dict) -> str:
     """When the user last kept this row open ("Still open", a reopen), or ""."""
-    vetoes = entry.get("close_vetoes")
-    return str(vetoes.get(KEPT_OPEN) or "") if isinstance(vetoes, dict) else ""
+    return str(vetoes_of(entry).get(KEPT_OPEN) or "")
 
 
 def renewed_at(entry: dict) -> str:
@@ -480,8 +518,8 @@ def vetoed(entry: dict, signal: str, evidence_ts: str = "", now: datetime | None
     a reply does not finish by itself (ledger.closes_on_reply), a refused
     reply signal refuses every later one: only his word, a send that names
     the row or evidence of another kind is heard."""
-    vetoes = entry.get("close_vetoes") or {}
-    if not isinstance(vetoes, dict):
+    vetoes = vetoes_of(entry)
+    if not vetoes:
         return False
     family = signal.split(":", 1)[0]
     # the module's one clock, the one that stamped the refusal
@@ -523,6 +561,11 @@ def _veto(meta: dict, signal: str, at: str) -> None:
         vetoes["llm"] = at
     meta["close_vetoes"] = vetoes
 
+
+# A close under one of these says the owner himself acted: his word or
+# click, his own send, reply or archive. Only an owner process makes one.
+OWNER_ACT_SIGNALS = (USER_SIGNALS | LINKED_SIGNALS | REPLY_SIGNALS | ARCHIVE_SIGNALS
+                     | MAIL_DONE_SIGNALS)
 
 # Signals whose evidence answers the row's whole thread up to that moment,
 # so the detector rows of earlier mail on it close too: the user's word, a
@@ -1082,10 +1125,12 @@ def reject(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user",
     meta.pop(CLAIM_KEY, None)
     meta.pop(REJECT_CLAIM_KEY, None)
     now = _now()
-    for sig in prop.get("signals") or ([prop["signal"]] if prop.get("signal") else []):
+    refused = list(prop.get("signals") or ([prop["signal"]] if prop.get("signal") else []))
+    for sig in refused:
         _veto(meta, sig, now)
     _veto(meta, KEPT_OPEN, now)
     _write_meta(conn, row["id"], meta, row)
+    _note("keep", row["id"], at=now, signals=[s for s in refused if isinstance(s, str)], actor=actor)
     evidence = {"signals": prop.get("signals")}
     if quote:
         evidence["quote"] = quote
@@ -1605,15 +1650,25 @@ def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | 
     closed_by = meta.get("closed_by") if isinstance(meta.get("closed_by"), dict) else {}
     own_signal = signal
     signal = closed_by.get("signal") or infer_signal(row["last_action"] or "")
+    how, key = closed_by.get("tier") or "", closed_by.get("key") or ""
+    # The row's `closed_by` is a field the assistant account can write. An
+    # owner process reads which signal closed the row, at which tier and
+    # under which key from its own record's line for that close: that is
+    # the signal refused and moved back to proposing.
+    held = recorded_close(row["id"], str(closed_by.get("at") or _col(row, "closed_at") or ""))
+    if held:
+        signal = str(held.get("signal") or "")
+        how, key = str(held.get("tier") or ""), str(held.get("key") or "")
     now = _now()
     if signal and signal not in USER_SIGNALS:
         _veto(meta, signal, now)
     _veto(meta, KEPT_OPEN, now)
     meta["reopened_at"] = now
+    _note("reopen", row["id"], at=now, actor=actor,
+          signal=signal if signal and signal not in USER_SIGNALS else "")
     record_event(conn, row["id"], "reopen", signal=own_signal or signal, actor=actor,
                  evidence={"closed_by": closed_by}, note=(note or row["last_action"] or "")[:400],
                  ts=now)
-    how = closed_by.get("tier") or ""
     if demote and signal and how in (DECISIVE, *AT_ONCE) \
             and not is_plugin_row(_ledger._row_to_dict(row)):
         try:
@@ -1621,7 +1676,7 @@ def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | 
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import closure_policy as _policy
         try:
-            _policy.demote_now(closed_by.get("key") or policy_key(signal, row["id"]), how,
+            _policy.demote_now(key or policy_key(signal, row["id"]), how,
                                entry_id=row["id"])
         except Exception:
             pass
@@ -1648,6 +1703,7 @@ def note_renew(conn: sqlite3.Connection, row, *, received: str = "", actor: str 
     vetoes[NEW_ASK] = (_parse(at) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta["close_vetoes"] = vetoes
     meta["renewed_at"] = now
+    _note("renew", row["id"], at=now)
     record_event(conn, row["id"], "renew", signal=signal, actor=actor,
                  evidence={"closed_by": closed_by, "received": received},
                  note=(row["last_action"] or "")[:400], ts=now)
@@ -1793,10 +1849,162 @@ def promoted_closes(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+def recorded_near(entry_id: str, ts: str):
+    """The owner's record's line for a close of the row near `ts`, False
+    when it decides and holds none, None where it does not decide."""
+    try:
+        return _record().close_near(str(entry_id or ""), str(ts or ""))
+    except Exception:
+        return None
+
+
+def _col(row, name: str):
+    try:
+        return row[name]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def says_owner(signal: str, actor: str) -> bool:
+    """Whether a close says it rests on the owner's own act: his word or
+    click, his send, his reply, his archive, or an actor that is him."""
+    a = str(actor or "")
+    return signal in OWNER_ACT_SIGNALS or a.startswith(("user", "owner")) or a == "cli:owner"
+
+
+def unrecorded(entry_id: str, at: str, signal: str, actor: str) -> bool:
+    """True for a close that says it rests on the owner's own act
+    (says_owner), when the owner's record decides for its time and holds
+    no close of the row under that signal: the row or its event was written
+    another way. False in any process that is not the owner's, for a close
+    from before the record, and for any other close."""
+    if not says_owner(signal, actor):
+        return False
+    try:
+        return _record().has_close(entry_id, at, signals={str(signal or "")}) is False
+    except Exception:
+        return False
+
+
+def recorded_close(entry_id: str, at: str):
+    """The owner's record's line for the close of the row at `at`
+    (decision_record.close_line): a dict with the close's own `signal`,
+    `tier`, `actor` and `key`; False when the record decides and holds no
+    such close; None where it does not decide (any process but the
+    owner's, a row that was closed when the record began)."""
+    try:
+        return _record().close_line(str(entry_id or ""), str(at or ""))
+    except Exception:
+        return None
+
+
+def owner_close(entry: dict):
+    """recorded_close for a closed row, by the close's own time."""
+    by = entry.get("closed_by") if isinstance(entry.get("closed_by"), dict) else {}
+    return recorded_close(entry.get("id"), str(by.get("at") or entry.get("closed_at") or ""))
+
+
+def owner_close_stands(entry: dict) -> bool | None:
+    """Whether the close on a closed row is one the owner's record holds
+    (owner_close). None where the record does not decide."""
+    line = owner_close(entry)
+    return None if line is None else bool(line)
+
+
+def said_hash(evidence, note: str) -> str:
+    """The hash the record keeps of the words a close rests on: the
+    evidence's quote (or rule) and the close's note, as its event holds
+    them."""
+    ev = evidence if isinstance(evidence, dict) else {}
+    return _record().word_hash(ev.get("quote") or ev.get("rule") or "", str(note or "")[:2000])
+
+
+def word_held(entry_id: str, ts: str, signal: str, evidence, note: str) -> bool | None:
+    """Whether a close event that reads as the owner's word is one his
+    record holds: a close of the row near `ts`, under the same signal, on
+    the same words (said_hash). False when the record decides and holds no
+    such close, or holds it on other words: the event's signal, quote and
+    note are fields the assistant account can write. None where the record
+    does not decide."""
+    try:
+        rec = _record()
+        if rec.decides(ts) is not True:
+            return None
+        want = said_hash(evidence, note)
+        when = rec._parse(ts)
+        for line in rec.lines(str(entry_id)):
+            at = rec._parse(line.get("at"))
+            if line.get("k") == "close" and str(line.get("signal") or "") == str(signal or "") \
+                    and at is not None and when is not None \
+                    and when - rec.NEAR_BEFORE <= at <= when + rec.NEAR_AFTER \
+                    and line.get("said") == want:
+                return True
+        return False
+    except Exception:
+        return None
+
+
+# A close line this young may belong to a transaction that has not
+# committed yet: note_seen_open leaves its row alone.
+SEEN_OPEN_AFTER_S = 120
+
+
+def note_seen_open(conn: sqlite3.Connection) -> list[str]:
+    """Write into the owner's record each row it holds a standing close
+    for that is open in the ledger: a process that is not the owner's
+    opened it (the assistant on his word in chat, which writes no line), or
+    the close was rolled back. From then on that close does not stand, so
+    the same close written back onto the row is not the owner's. The line
+    is a `reopen` (a refusal of the closing signal, as his Not done is)
+    when the row says it was opened again after that close, else a `renew`
+    (the close is ended and nothing is refused). An owner
+    process only (the step after a chat turn or a scheduled run:
+    ledger.py check-claims); returns the rows it wrote a line for."""
+    rec = _record()
+    if not rec.active():
+        return []
+    now = _now()
+    edge = (_parse(now) - timedelta(seconds=SEEN_OPEN_AFTER_S)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    standing = {}
+    for rid in rec.rows():
+        line = rec.standing_close(rid)
+        if line and str(line.get("at") or "") <= edge:
+            standing[rid] = line
+    out = []
+    ids = sorted(standing)
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        found = conn.execute(f"SELECT id, status, metadata FROM ledger WHERE id IN ({marks})",
+                             chunk).fetchall()
+        for rid, status, raw in found:
+            if status not in _ledger.OPEN_STATUSES:
+                continue
+            line = standing[rid]
+            try:
+                meta = json.loads(raw or "{}")
+            except ValueError:
+                meta = {}
+            meta = meta if isinstance(meta, dict) else {}
+            renewed, reopened = str(meta.get("renewed_at") or ""), str(meta.get("reopened_at") or "")
+            if reopened >= str(line.get("at")) and reopened >= renewed:
+                sig = str(line.get("signal") or "")
+                _note("reopen", rid, at=now, seen="1",
+                      signal=sig if sig not in USER_SIGNALS else "")
+            else:
+                # new mail opened it, or the close never landed: the close
+                # is ended and no signal is refused
+                _note("renew", rid, at=now, seen="1")
+            out.append(rid)
+    return out
+
+
 def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
     """Every close made without a card (a close event of tier PROMOTED or
     QUIET) since `since`, newest first, read from the events: {"id",
-    "signal", "tier", "at", "why", "now"}. `now` is "closed" while the
+    "signal", "tier", "at", "why", "now"}. In an owner process the list
+    also holds each close that says it rests on the owner's own act and
+    that his own record does not hold (`unrecorded`). `now` is "closed" while the
     close stands, "reopened" once the owner (or the assistant on his word)
     opened the row again, "new mail" when a new message on its thread did
     (a new ask: the close stood), "open" when the row is open for another
@@ -1813,24 +2021,48 @@ def unasked_closes(conn: sqlite3.Connection, *, since: str = "") -> list[dict]:
     for e in evs:
         eid, kind = e["entry_id"], e["kind"]
         if kind == "close":
-            if e["tier"] in AT_ONCE:
+            # The close's tier and signal as the owner's record holds them
+            # (an owner process, a close the record decides for): the
+            # event's own are fields the assistant account can write.
+            held = recorded_near(eid, str(e["ts"]))
+            tier_ = str(held.get("tier") or "") if held else e["tier"]
+            if tier_ in AT_ONCE:
+                closes[f"{eid}@{e['seq']}"] = {
+                    "id": eid, "signal": str(held.get("signal") or "") if held else str(e["signal"] or ""),
+                    "tier": tier_, "at": e["ts"],
+                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed"}
+            elif unrecorded(eid, str(e["ts"]), str(e["signal"] or ""), str(e["actor"] or "")):
                 closes[f"{eid}@{e['seq']}"] = {
                     "id": eid, "signal": str(e["signal"] or ""), "tier": e["tier"], "at": e["ts"],
-                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed"}
+                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed",
+                    "unrecorded": True}
+            elif held is None and says_owner(str(e["signal"] or ""), str(e["actor"] or "")) \
+                    and recorded_close(eid, str(e["ts"])) is False:
+                # A close dated before the record on a row that was not
+                # closed when it began: listed while the row is closed.
+                closes[f"{eid}@{e['seq']}"] = {
+                    "id": eid, "signal": str(e["signal"] or ""), "tier": e["tier"], "at": e["ts"],
+                    "why": " ".join(str(e["note"] or "").split())[:200], "now": "closed",
+                    "unrecorded": True, "dated_before": True}
         elif kind in ("reopen", "renew"):
             for rec in closes.values():
                 if rec["id"] == eid and rec["now"] == "closed":
                     rec["now"] = "new mail" if is_renewal(kind, e["actor"]) else "reopened"
-    status = {}
+    status, closed_at = {}, {}
     ids = sorted({r["id"] for r in closes.values()})
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
-        status.update({r["id"]: r["status"] for r in conn.execute(
-            f"SELECT id, status FROM ledger WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
+        for r in conn.execute("SELECT id, status, closed_at FROM ledger WHERE id IN "
+                              f"({','.join('?' * len(chunk))})", chunk):
+            status[r["id"]] = r["status"]
+            closed_at[r["id"]] = str(r["closed_at"] or "")
     out = []
     for rec in closes.values():
         if rec["now"] == "closed" and status.get(rec["id"]) not in (None, "completed", "closed"):
             rec["now"] = "open"
+        if rec.pop("dated_before", False) and (rec["now"] != "closed"
+                                                or closed_at.get(rec["id"]) != str(rec["at"])):
+            continue    # history from before the record, not the row's close now
         out.append(rec)
     out.sort(key=lambda r: (r["at"], r["id"]), reverse=True)
     return out
