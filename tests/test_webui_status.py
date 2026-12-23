@@ -34,6 +34,7 @@ SLOW = {"id": "mail-service", "level": "warn", "title": "Outlook is not answerin
 NOTICE = {"id": "notice:4", "level": "warn", "title": "A setting changed",
           "line": "Tacitus's helper changed one of the files that guide its later work.",
           "todo": "Read the change in the details. Tap Got it when you have read it.",
+          "todo_away": "Read the change in the details. To clear this, open Tacitus on your own network.",
           "since": NOW - 3600, "read": True}
 DRIVE = {"id": "drive", "level": "warn", "title": "Google Drive is not connected",
          "line": "Tacitus cannot open the Google Drive files your mail links to.",
@@ -161,6 +162,8 @@ def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through
     stub.set_status(summary(SIGN_IN, NOTICE, DRIVE, SLOW, cleared=CLEARED))
     expect(conds).to_have_count(4)
     expect(sheet.locator('.cond[data-id="sentinel:mail_sign_in"] details')).to_have_attribute("open", "")
+    # where Got it is drawn, the card's words name it
+    expect(sheet.locator('.cond[data-id="notice:4"] .cond-todo')).to_have_text(NOTICE["todo"])
     sheet.locator('.cond[data-id="notice:4"]').get_by_role("button", name="Got it").click()
     wait_for(lambda: stub.status_reads == ["notice:4"])
     expect(sheet.locator('.cond[data-id="notice:4"]')).to_have_count(0)
@@ -270,6 +273,10 @@ def test_a_device_away_from_home_reads_the_plain_words_without_details(app):
     expect(sheet.locator(".cond")).to_have_count(2)
     expect(sheet.locator(".cond details")).to_have_count(0)
     expect(sheet.get_by_role("button", name="Got it")).to_have_count(0)
+    # no card names a button that is not on the screen: the notice says where it clears
+    expect(sheet.locator('.cond[data-id="notice:4"] .cond-todo')).to_have_text(NOTICE["todo_away"])
+    expect(sheet.locator("#status-list")).not_to_contain_text("Got it")
+    expect(sheet.locator('.cond[data-id="sentinel:mail_sign_in"] .cond-todo')).to_have_text(SIGN_IN["todo"])
     expect(page.locator("#status-off")).to_have_text("Details show only in Tacitus on your own network.")
     stub.set_status(summary(SIGN_IN, NOTICE, cleared=HISTORY))
     expect(sheet.locator("#status-history-list > li")).to_have_count(3)
