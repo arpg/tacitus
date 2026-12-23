@@ -59,6 +59,11 @@ SENDS_FILE = EA_DIR / "state" / "scheduled-sends.json"
 # list whose signature verifies is closed (signed_rows); a row the draft
 # came to name after the click, a row only the queue entry names, and every
 # row of an entry with no signed list get a proposal the owner confirms.
+# The credential is the same for the same draft, time and content, so a
+# list signed at an earlier click on that draft would verify again. The
+# owner's process therefore keeps, in its own directory, which list the
+# newest click on each draft signed (note_press), and signed_rows takes no
+# other.
 #
 # The key sits in ~/.ea/auth, under a directory ea-bot owns, so ea-bot can
 # rename the auth directory away and put its own in its place. An owner
@@ -207,11 +212,60 @@ def rows_signature(token: str, rows) -> str:
                     hashlib.sha256).hexdigest()
 
 
+# The owner's record of the list the newest Schedule click signed for each
+# draft: {"<draft id>": {"sig": "<rows_sig>", "at": "<when>"}}, in the
+# owner-private directory.
+PRESS_FILE = "scheduled-send-rows.json"
+PRESS_MAX = 500
+
+
+def _press_path() -> Path:
+    return _owner_trust.private_dir() / PRESS_FILE
+
+
+def note_press(draft_id: str, rows_sig: str) -> bool:
+    """Record that the newest Schedule click on `draft_id` signed the list
+    with the signature `rows_sig`. Owner side, at the click, once the send
+    is in the queue. Never raises; False when nothing was written (the
+    send then proposes its rows)."""
+    try:
+        if not draft_id or not isinstance(rows_sig, str) or not rows_sig:
+            return False
+        _owner_trust.check_owner_dir(_owner_trust.private_dir())
+
+        def step(old: str):
+            try:
+                data = json.loads(old or "{}")
+            except ValueError:
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            data.pop(draft_id, None)
+            data[draft_id] = {"sig": rows_sig, "at": datetime.now().isoformat()}
+            kept = dict(list(data.items())[-PRESS_MAX:])
+            return json.dumps(kept, sort_keys=False) + "\n"
+
+        return bool(_owner_trust.update_owner_file(_press_path(), step))
+    except Exception:
+        return False
+
+
+def _pressed(draft_id: str) -> str:
+    """The signature the newest click on `draft_id` gave its list, by the
+    owner's record; "" for none or a record that fails the owner checks."""
+    try:
+        data = json.loads(_owner_trust.read_owner_file(_press_path()).decode("utf-8") or "{}")
+        ent = data.get(draft_id) if isinstance(data, dict) else None
+        return str(ent.get("sig") or "") if isinstance(ent, dict) else ""
+    except Exception:
+        return ""
+
+
 def signed_rows(entry: dict) -> list[str] | None:
     """The rows the owner's click bound to this queue entry, or None when
     the entry carries no list this system signed for its credential (an
-    entry from before lists were signed, or one edited since). Never
-    raises: every field comes from a file the resident can write."""
+    entry from before lists were signed, or one edited since), or a list
+    that is not the one the newest click on its draft signed (_pressed).
+    Never raises: every field comes from a file the resident can write."""
     try:
         token, sig, rows = entry.get("confirm_token"), entry.get("rows_sig"), entry.get("rows")
         if not token_shape_ok(token) or not isinstance(sig, str) or not isinstance(rows, list):
@@ -220,7 +274,10 @@ def signed_rows(entry: dict) -> list[str] | None:
         if clean != rows:
             return None
         expected = hmac.new(_load_key(), _rows_payload(token, clean), hashlib.sha256).hexdigest()
-        return clean if hmac.compare_digest(sig, expected) else None
+        if not hmac.compare_digest(sig, expected):
+            return None
+        newest = _pressed(str(entry.get("draft_id") or ""))
+        return clean if newest and hmac.compare_digest(sig, newest) else None
     except Exception:
         return None
 

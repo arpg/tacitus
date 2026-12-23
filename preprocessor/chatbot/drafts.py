@@ -712,6 +712,10 @@ def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
                 if k.get("rule") else
                 "It looks like a repeat of another item, so it's waiting for your OK."
                 if k.get("fold") else
+                "I couldn't find where you said no to it, so it's waiting for your OK."
+                if k.get("done") == "declined" else
+                "I marked it as delivered, and it's waiting for your OK."
+                if k.get("done") else
                 "I couldn't find where you said it's done, so it's waiting for your OK.")
              for k in out.get("kept") or []]
     lines += [f":information_source: {inert(k.get('description') or k.get('id') or '', 110)} "

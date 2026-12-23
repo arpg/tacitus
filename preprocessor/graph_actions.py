@@ -2874,9 +2874,23 @@ def cmd_schedule_send(args):
     if args.ledger_id:
         cmd.extend(["--ledger-id", args.ledger_id])
     result = subprocess.run(cmd, capture_output=True, text=True)
+    if _queued(result.stdout):
+        # This click's list is the one the send closes: a list signed at
+        # an earlier click on the same draft no longer counts.
+        _sched.note_press(args.draft_id, rows_sig)
     print(result.stdout)
     if result.stderr:
         print(result.stderr, file=sys.stderr)
+
+
+def _queued(stdout: str) -> bool:
+    """Whether `scheduled_sends.py add` said the send is in the queue."""
+    text = stdout or ""
+    try:
+        got = json.loads(text[text.find("{"):]) if "{" in text else {}
+    except ValueError:
+        return False
+    return isinstance(got, dict) and got.get("status") == "scheduled"
 
 
 def _schedule_rows(draft_id: str, card_rows) -> list[str]:
@@ -2884,7 +2898,8 @@ def _schedule_rows(draft_id: str, card_rows) -> list[str]:
     rows the owner's record of the draft names now, and with `card_rows`
     (a JSON list: the rows the Schedule card held when it went up) only
     those of them the card held. A list that cannot be read counts as an
-    empty card."""
+    empty card. The bot always gives the card's list (an empty one for a
+    card with none on record); only a caller with no card passes None."""
     named = _draft_events.owner_ledger_ids(draft_id)
     if card_rows is None:
         return named

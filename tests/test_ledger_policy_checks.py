@@ -403,8 +403,10 @@ def test_a_repeat_of_a_closed_row_is_a_proposal(led, monkeypatch, capsys):
     assert out["action"] == "proposed" and row("response-a2")["status"] == "open"
 
 
-def _one_case(led, monkeypatch, rows=("task-b1", "task-b2"), *, by_owner: bool):
-    """Put `rows` into one made-up work case: by intake (an owner process,
+def _one_case(led, monkeypatch, rows=("task-b1", "task-b2"), *, by_owner: bool,
+              apart: bool = False):
+    """Put `rows` into one made-up work case, all on one part of it (or,
+    `apart`, each on a part of its own): by intake (an owner process,
     whose links its own record keeps) or by a case verb a lane ran."""
     import case_links
     import cases
@@ -415,9 +417,14 @@ def _one_case(led, monkeypatch, rows=("task-b1", "task-b2"), *, by_owner: bool):
     conn = sqlite3.connect(str(led["path"]))
     conn.row_factory = sqlite3.Row
     try:
+        actor = "intake" if by_owner else "cli:chat"
         cid = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
-        for rid in rows:
-            assert cases.link_row(conn, rid, cid, actor="intake" if by_owner else "cli:chat")
+        pid = ""
+        for n, rid in enumerate(rows):
+            if not pid or apart:
+                pid = cases.add_part(conn, cid, f"Sample Fund {n}", ledger_id=rid, actor=actor)
+            else:
+                assert cases.link_row(conn, rid, cid, pid, actor=actor)
         conn.commit()
     finally:
         conn.close()
@@ -1115,6 +1122,354 @@ def test_the_card_registry_keeps_the_owners_rows_and_no_card_value_names_one():
     body = BOT_SRC[BOT_SRC.index("def _note_draft_confirmation"):BOT_SRC.index("def _set_draft_fingerprint")]
     assert '"rows": _owner_draft_rows(draft_id)' in body
     assert "ledger_id" not in body
+
+
+# ── a case's two parts are two pieces of work ─────────────────────────
+
+def test_rows_of_two_parts_of_one_case_do_not_fold_on_the_record(led, monkeypatch, capsys):
+    """Bypass: intake put two rows on two parts of one case (two places,
+    two dates), and a lane's fold of one into the other closed it: the
+    record proved one case, not one piece of work. Two parts never fold
+    on the record; two rows of one part do
+    (test_a_repeat_in_a_case_intake_made_closes_when_the_run_ends)."""
+    _one_case(led, monkeypatch, by_owner=True, apart=True)
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "claimed"
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and res["kept"][0]["id"] == "task-b2"
+    assert row("task-b2")["status"] == "open" and not led["archived"]
+    assert row("task-b2")["close_proposal"]["evidence"]["of"] == "task-b1"
+
+
+def test_a_row_a_lane_moved_to_another_part_does_not_fold_there(led, monkeypatch, capsys):
+    """Intake put the rows on two parts; a lane then linked one to the
+    other's part. The record still names the part intake gave it."""
+    import cases
+    cid = _one_case(led, monkeypatch, by_owner=True, apart=True)
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    pid = cases.case_link(dict(conn.execute("SELECT * FROM ledger WHERE id = 'task-b1'").fetchone()))["part"]
+    assert pid and cases.link_row(conn, "task-b2", cid, pid, actor="cli:chat")
+    conn.commit()
+    conn.close()
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and row("task-b2")["status"] == "open"
+
+
+# ── a lane's delivered or declined mark on a case's row ───────────────
+
+def _case_verb(led, fn):
+    """Run one case verb as the resident lane (`cli:chat`)."""
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    try:
+        out = fn(conn)
+        conn.commit()
+        return out
+    finally:
+        conn.close()
+
+
+def _part_of(led, rid: str) -> str:
+    import cases
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    try:
+        return cases.case_link(dict(conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                                 (rid,)).fetchone()))["part"]
+    finally:
+        conn.close()
+
+
+def test_a_delivery_a_lane_marks_on_a_row_it_linked_itself_closes_nothing(led, monkeypatch, capsys):
+    """Bypass: a lane put any row into a case with a case verb and marked
+    its part delivered, and the row closed at once with no word of the
+    owner's. The mark is now a claim: the owner's record does not hold a
+    link a lane made, so the row stays open on a proposal."""
+    import cases
+    _one_case(led, monkeypatch, rows=("task-b1",), by_owner=False)
+    pid = _part_of(led, "task-b1")
+    in_chat_turn(monkeypatch)
+    out = _case_verb(led, lambda c: cases.record_delivered(c, pid, "uploaded", actor="cli:chat"))
+    assert out["closed"] == [] and out["pending"] == ["task-b1"] and "Do not report" in out["note"]
+    assert row("task-b1")["status"] == "open" and row("task-b1")["close_claim"]["done"]["case"]
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and res["kept"][0]["id"] == "task-b1" and res["kept"][0]["done"] == "case"
+    got = row("task-b1")
+    assert got["status"] == "open" and not led["archived"] and "close_claim" not in got
+    assert got["close_proposal"]["signal"] == "letter_submitted"
+    # his tap on the card closes it
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "confirm", "--id", "task-b1", "--skip-archive")
+    assert row("task-b1")["status"] == "completed"
+
+
+def test_a_delivery_a_lane_marks_on_a_row_intake_linked_closes_when_the_run_ends(
+        led, monkeypatch, capsys):
+    """The honest flow: intake made the case, the lane uploaded the work
+    and marked it. The owner's check after the run closes the row by the
+    kind's own signal, with no word of his."""
+    import cases
+    _one_case(led, monkeypatch, rows=("task-b1",), by_owner=True)
+    pid = _part_of(led, "task-b1")
+    in_chat_turn(monkeypatch)
+    out = _case_verb(led, lambda c: cases.record_delivered(c, pid, "uploaded", actor="cli:chat"))
+    assert out["pending"] == ["task-b1"] and row("task-b1")["status"] == "open"
+    res = check(monkeypatch, capsys, led, [])
+    assert [c["id"] for c in res["closed"]] == ["task-b1"] and not res["kept"]
+    assert row("task-b1")["closed_by"]["signal"] == "letter_submitted"
+
+
+def test_a_delivery_a_lane_marks_with_no_owner_step_is_a_proposal(led, monkeypatch, capsys):
+    import cases
+    _one_case(led, monkeypatch, rows=("task-b1",), by_owner=True)
+    pid = _part_of(led, "task-b1")
+    out = _case_verb(led, lambda c: cases.record_delivered(c, pid, "uploaded", actor="cli:chat"))
+    assert out["pending"] == ["task-b1"]
+    got = row("task-b1")
+    assert got["status"] == "open" and "close_claim" not in got and got["close_proposal"]
+
+
+def test_intake_and_the_owner_mark_a_delivery_at_once(led, monkeypatch, capsys):
+    import cases
+    _one_case(led, monkeypatch, rows=("task-b1",), by_owner=False)
+    pid = _part_of(led, "task-b1")
+    out = _case_verb(led, lambda c: cases.record_delivered(c, pid, "confirmation", actor="intake"))
+    assert out["closed"] == ["task-b1"] and "pending" not in out
+    assert row("task-b1")["status"] == "completed"
+
+
+def test_a_lanes_decline_closes_only_on_words_the_owner_wrote(led, monkeypatch, capsys):
+    """Bypass: a lane declined a case with any text as the owner's words,
+    and its rows closed at once. The decline is now a claim his own
+    messages settle."""
+    import cases
+    cid = _one_case(led, monkeypatch, rows=("task-b1",), by_owner=True)
+    in_chat_turn(monkeypatch)
+    out = _case_verb(led, lambda c: cases.decline(c, cid, actor="cli:chat",
+                                                  quote="I will not write this one"))
+    assert out["closed"] == [] and out["pending"] == ["task-b1"]
+    res = check(monkeypatch, capsys, led, ["please draft the other letter"])
+    assert not res["closed"] and res["kept"][0]["done"] == "declined"
+    assert row("task-b1")["status"] == "open"
+
+
+def test_a_lanes_decline_with_his_words_closes_when_the_turn_ends(led, monkeypatch, capsys):
+    import cases
+    cid = _one_case(led, monkeypatch, rows=("task-b1",), by_owner=False)
+    in_chat_turn(monkeypatch)
+    _case_verb(led, lambda c: cases.decline(c, cid, actor="cli:chat",
+                                            quote="I will not write this one"))
+    res = check(monkeypatch, capsys, led, ["Tell them I will not write this one, sorry"])
+    assert [c["id"] for c in res["closed"]] == ["task-b1"]
+    assert row("task-b1")["closed_by"]["signal"] == "letter_declined"
+
+
+def test_a_claim_cannot_carry_a_signal_that_is_not_the_cases_own(led, monkeypatch, capsys):
+    """The claim sits in the ledger, which a lane writes: a signal in it
+    that is not the row's own case kind (the owner's word, say) closes
+    nothing, whatever the record holds."""
+    import cases
+    cid = _one_case(led, monkeypatch, rows=("task-b1",), by_owner=True)
+    in_chat_turn(monkeypatch)
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    res = closure.claim_done(conn, "task-b1", signal="letter_submitted", case_id=cid, run=CHAT_RUN,
+                             lane="chat", actor="cli:chat", note="x", evidence={})
+    assert res["action"] == "claimed"
+    r = conn.execute("SELECT * FROM ledger WHERE id = 'task-b1'").fetchone()
+    meta = json.loads(r["metadata"])
+    meta["close_claim"]["done"]["signal"] = "user_stated"
+    conn.execute("UPDATE ledger SET metadata = ? WHERE id = 'task-b1'", (json.dumps(meta),))
+    conn.commit()
+    conn.close()
+    assert cases
+    res = check(monkeypatch, capsys, led, [])
+    assert not res["closed"] and row("task-b1")["status"] == "open"
+
+
+def test_a_migration_of_rows_that_exist_writes_no_record(led, monkeypatch):
+    """An owner step that links rows by the ledger as it stands proves
+    nothing about who joined them: it leaves the record alone."""
+    import case_links
+    import cases
+    monkeypatch.setattr(case_links, "_owner", lambda: led["owner"]["is"])
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(led["tmp"] / "private"))
+    (led["tmp"] / "private").mkdir(mode=0o700, exist_ok=True)
+    led["owner"]["is"] = True
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    cid = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
+    with cases.links_unrecorded():
+        assert cases.link_row(conn, "task-b1", cid, role="case", actor="migration")
+    assert case_links.case_of("task-b1") == ""
+    assert cases.link_row(conn, "task-b2", cid, role="case", actor="intake")
+    assert case_links.place_of("task-b2") == {"case": cid, "part": "", "role": "case"}
+    conn.commit()
+    conn.close()
+
+
+# ── every key that joins a row to his mail ────────────────────────────
+
+def _seen(rid: str, signal: str) -> dict:
+    """The owner's process found evidence of `signal` for the row."""
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    try:
+        res = closure.settle(conn, rid, signal=signal, actor="closure_scrubber", note="found")
+        conn.commit()
+        return res
+    finally:
+        conn.close()
+
+
+def _add_row(led, rid: str, typ: str = "response_needed", conv: str = "", mid: str = "",
+             meta: dict | None = None) -> None:
+    conn = sqlite3.connect(str(led["path"]))
+    conn.execute("INSERT INTO ledger (id, type, status, description, conversation_id, "
+                 "source_message_id, date_identified, last_action, metadata, created_at, "
+                 "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                 (rid, typ, "open", "Needs response: the easel order", conv, mid, NOW, "",
+                  json.dumps(meta or {}), NOW, NOW))
+    conn.commit()
+    conn.close()
+
+
+def test_a_gmail_thread_a_lane_gave_a_row_proposes(led, monkeypatch, capsys):
+    """Bypass: the check read only the Outlook thread id, so a lane set a
+    row's Gmail thread and the owner's reply there closed it."""
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-a2", "--gmail-thread-id", "g-9")
+    assert rc == 0 and row("response-a2")["gmail_thread_id"] == "g-9"
+    assert _seen("response-a2", "user_replied_gmail")["action"] == "proposed"
+    assert row("response-a2")["status"] == "open"
+    led["owner"]["is"] = True
+    monkeypatch.delenv("EA_RUN_ID")
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-a1", "--gmail-thread-id", "g-7")
+    assert rc == 0, out
+    assert _seen("response-a1", "user_replied_gmail")["action"] == "closed"
+
+
+def test_a_source_message_a_lane_gave_a_row_proposes(led, monkeypatch, capsys):
+    """Bypass: a lane pointed a row at another mail, and the owner's
+    archive of that mail closed the row."""
+    _add_row(led, "response-c1", conv="conv-5", mid="m-c1")
+    _add_row(led, "response-c2", conv="conv-6", mid="m-c2")
+    in_chat_turn(monkeypatch)
+    mid = "m-" + "z" * 150          # a real message id is longer than a short value
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-c1", "--set",
+                  f"source_message_id={mid}")
+    assert rc == 0 and row("response-c1")["source_message_id"] == mid
+    change = [e for e in events("response-c1") if e["kind"] == "update"][-1]["ev"]
+    assert change["changed"]["source_message_id"] == ["m-c1", mid]
+    assert _seen("response-c1", "user_archived")["action"] == "proposed"
+    assert row("response-c1")["status"] == "open"
+    # the mail a row came with, and one his own process set, close it
+    assert _seen("response-c2", "user_archived")["action"] == "closed"
+    led["owner"]["is"] = True
+    monkeypatch.delenv("EA_RUN_ID")
+    _add_row(led, "response-c3", conv="conv-8", mid="m-c3")
+    ledger.patch("response-c3", {"source_message_id": mid + "y"}, actor="code:ledger_sync",
+                 verb="heal")
+    assert _seen("response-c3", "user_archived")["action"] == "closed"
+
+
+def test_a_source_message_set_before_ids_were_kept_whole_is_read_by_its_hash(led, monkeypatch):
+    """An event written when the source message's id was kept as a hash
+    still says who set it."""
+    _add_row(led, "response-c1", conv="conv-5", mid="m-new")
+    conn = sqlite3.connect(str(led["path"]))
+    closure.ensure_schema(conn)
+    sha = ledger._digest("m-new")[1]
+    for owner, expect in ((False, True), (True, False)):
+        conn.execute("DELETE FROM ledger_events")
+        closure.record_event(conn, "response-c1", "update", actor="cli:chat", evidence={
+            "text": {"source_message_id": {"len": [4, 5], "sha": ["00000000", sha]}},
+            "via": {"run": "chat", "owner": owner}})
+        assert ledger._thread_set_by_lane(conn, "response-c1") is expect
+    conn.close()
+
+
+def test_a_thread_a_model_matched_in_an_owner_process_is_not_the_rows_own(led, monkeypatch):
+    """The nightly reconcile runs where the owner's processes run, and
+    puts a thread on a row by a model's match (`lane:reconcile`). The
+    owner's reply there proposes."""
+    _add_row(led, "response-c1")
+    led["owner"]["is"] = True
+    ledger.patch("response-c1", {"conversation_id": "conv-1"}, actor="lane:reconcile",
+                 verb="reconcile-thread", touch=False)
+    assert _reply_seen("response-c1")["action"] == "proposed"
+    assert row("response-c1")["status"] == "open"
+
+
+def test_a_submission_or_an_invite_answer_on_a_lanes_thread_proposes(led, monkeypatch, capsys):
+    """Bypass: a lane declared a row to close on a submission (or an
+    event) and moved it onto a thread where a service's acknowledgement
+    (or the owner's answer to an invite) was due."""
+    for rid, how, signal in (("task-s1", "submission", "inbound_ack:submission-ack"),
+                             ("task-e1", "event", "meeting_response_sent")):
+        _add_row(led, rid, typ="task", conv="conv-5", mid="m-" + rid)
+        _add_row(led, rid + "-own", typ="task", conv="conv-6", mid="m-own-" + rid,
+                 meta={"closes_on": how})
+        in_chat_turn(monkeypatch)
+        rc, out = cli(monkeypatch, capsys, "update", "--id", rid, "--closes-on", how,
+                      "--conversation-id", "conv-9")
+        assert rc == 0, out
+        assert _seen(rid, signal)["action"] == "proposed", rid
+        assert row(rid)["status"] == "open"
+        assert _seen(rid + "-own", signal)["action"] == "closed", rid
+
+
+def test_a_promoted_signal_does_not_close_a_row_on_a_lanes_thread(led, monkeypatch, capsys):
+    """A proposer's signal the hill climb promoted closes at once, but not
+    through a thread a lane gave the row."""
+    monkeypatch.setattr(closure, "hill_move", lambda *a, **k: closure.PROMOTED)
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "update", "--id", "task-b1", "--conversation-id", "conv-9")
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    kw = {"signal": "reply_in_thread", "actor": "bot", "note": "he wrote in the thread"}
+    assert closure.propose_or_promote(conn, "task-b1", **kw)["action"] == "proposed"
+    assert closure.propose_or_promote(conn, "task-b2", **kw)["action"] == "closed"
+    conn.commit()
+    conn.close()
+    assert row("task-b1")["status"] == "open" and row("task-b2")["status"] == "completed"
+
+
+# ── the sweep of a thread's earlier rows ──────────────────────────────
+
+def test_the_sweep_leaves_a_row_a_lane_moved_onto_the_thread(led, monkeypatch, capsys):
+    """Bypass: a lane moved a row onto a thread, and the owner's reply
+    closed the thread's own row, whose sweep closed the moved row with it.
+    The moved row gets a proposal and stays open; the thread's own earlier
+    row is swept as before."""
+    _add_row(led, "response-c1", conv="conv-5", mid="m-c1")
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-c1", "--conversation-id", "conv-1")
+    assert rc == 0, out
+    res = _reply_seen("response-a1")
+    assert res["action"] == "closed" and sorted(res["ids"]) == ["response-a1", "response-a2"]
+    got = row("response-c1")
+    assert got["status"] == "open"
+    assert got["close_proposal"]["signal"] == "detector_sibling"
+    assert got["close_proposal"]["evidence"] == {"with": "response-a1"}
+
+
+def test_a_row_a_lane_moved_onto_a_thread_sweeps_nothing_when_it_closes(led, monkeypatch, capsys):
+    """The other direction: the owner says a row is done after a lane
+    moved it onto another thread. His word closes that row; the thread's
+    own rows get a proposal each."""
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "update", "--id", "task-b1", "--conversation-id", "conv-1")
+    led["owner"]["is"] = True
+    monkeypatch.delenv("EA_RUN_ID")
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--signal", "user_handled",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("task-b1")["status"] == "completed"
+    for rid in ("response-a1", "response-a2"):
+        assert row(rid)["status"] == "open" and row(rid)["close_proposal"]["evidence"] == {
+            "with": "task-b1"}
 
 
 if __name__ == "__main__":

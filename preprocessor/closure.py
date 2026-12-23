@@ -140,11 +140,6 @@ MAIL_DONE_SIGNALS = frozenset({"replied_and_archived", "replied_with_document"})
 # not asked again when he writes in the thread once more (vetoed()).
 THREAD_REPLY_SIGNALS = REPLY_SIGNALS | frozenset({
     "reply_in_thread", "user_wrote_in_thread", "handled_in_thread"})
-# Evidence that reaches a row through its mail thread: the owner's own
-# message there, or his archive of it. A thread a model lane gave a row
-# (ledger._thread_set_by_lane) is not the row's own, so such evidence
-# proposes on it and never closes (thread_is_lanes).
-THREAD_EVIDENCE = THREAD_REPLY_SIGNALS | ARCHIVE_SIGNALS | MAIL_DONE_SIGNALS
 # Bookkeeping that loses no obligation: a duplicate folded into a row that
 # stays open, a detector sibling answered by the same evidence, and an
 # item that follows its parts (ledger.roll_up: every part done, every part
@@ -230,6 +225,13 @@ def _parse(ts) -> datetime | None:
 # own answer to the invite the row asks about.
 SUBMISSION_SIGNALS = frozenset({"inbound_ack:submission-ack"})
 EVENT_SIGNALS = frozenset({"meeting_response_sent"})
+# Evidence that reaches a row through its mail: the owner's own message in
+# its thread, his archive of its mail, a service's acknowledgement on the
+# thread, his answer to an invite there. A row whose thread or source mail
+# a model lane set (ledger._thread_set_by_lane) does not own that mail, so
+# such evidence proposes on it and never closes (thread_is_lanes).
+THREAD_EVIDENCE = (THREAD_REPLY_SIGNALS | ARCHIVE_SIGNALS | MAIL_DONE_SIGNALS
+                   | SUBMISSION_SIGNALS | EVENT_SIGNALS)
 # The row's date passed and ended it (ledger.lapses, ledger.close_lapsed):
 # decisive on a row the EA declared to lapse, or on a row intake made from
 # mail that asked nothing, when the user never wrote in its thread; a
@@ -626,10 +628,14 @@ def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
     closer's own source, whose mail came no later than the evidence: a reply
     or a statement answers the asks that came before it, and a mail that
     arrived after it is a new ask. A quiet close (`quiet`) leaves a
-    high-stakes sibling open: that row gets its own card."""
+    high-stakes sibling open: that row gets its own card. A sibling is on
+    the thread by the thread's own mail only when no model lane put it, or
+    the closing row, there (ledger._thread_set_by_lane): one a lane put
+    there gets a proposal and stays open."""
     conv = (row["conversation_id"] or "").strip()
     if not conv:
         return []
+    moved = _lane_threaded(conn, row["id"])
     keys = row.keys()
     source = row["source"] if "source" in keys else None
     if _ledger.is_core_row(row if "source" in keys else None):
@@ -651,6 +657,14 @@ def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
         born = _parse(sib["date_identified"] or sib["created_at"])
         if cutoff is not None and born is not None and born > cutoff + timedelta(minutes=2):
             continue
+        if moved or _lane_threaded(conn, sib["id"]):
+            try:
+                propose(conn, sib["id"], signal=SIBLING_SIGNAL, actor=actor,
+                        note=f"closed with {row['id']}, a row on the same thread",
+                        evidence={"with": row["id"]}, evidence_ts=evidence_ts)
+            except Exception:
+                pass
+            continue
         def closing(meta: dict) -> dict:
             meta["closed_by"] = {"signal": "detector_sibling", "actor": actor,
                                  "tier": DECISIVE, "at": now, "with": row["id"]}
@@ -668,6 +682,20 @@ def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
     return out
 
 
+# The proposal a swept sibling gets in place of its close when a model
+# lane put it, or the closing row, on the thread they share.
+SIBLING_SIGNAL = "detector_sibling"
+
+
+def _lane_threaded(conn, entry_id: str) -> bool:
+    """ledger._thread_set_by_lane; a history that cannot be read counts as
+    a lane's move."""
+    try:
+        return bool(_ledger._thread_set_by_lane(conn, entry_id))
+    except Exception:
+        return True
+
+
 def already_closed(conn, entry_id: str) -> dict:
     """settle's answer for a row that is not open (closed before it read
     the row, or by another process between its read and its write): the
@@ -683,17 +711,15 @@ def already_closed(conn, entry_id: str) -> dict:
 
 
 def thread_is_lanes(conn, entry: dict, signal: str) -> bool:
-    """True when `signal` reaches the row through its thread (THREAD_EVIDENCE)
-    and a write that was not the owner's put the row on that thread: a
-    lane could move any row onto a thread the owner is about to answer, so
-    his reply there is a proposal on it, never a close. A history that
-    cannot be read counts as a lane's move."""
+    """True when `signal` reaches the row through its mail (THREAD_EVIDENCE)
+    and a write that was not the owner's gave the row that mail (its
+    thread on either provider, or its source message): a lane could move
+    any row onto mail the owner is about to answer or archive, so that
+    evidence is a proposal on it, never a close. A history that cannot be
+    read counts as a lane's move."""
     if signal not in THREAD_EVIDENCE or is_plugin_row(entry):
         return False
-    try:
-        return bool(_ledger._thread_set_by_lane(conn, entry.get("id") or ""))
-    except Exception:
-        return True
+    return _lane_threaded(conn, entry.get("id") or "")
 
 
 def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
@@ -1221,6 +1247,116 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
             "proposal": res.get("action")}
 
 
+# A model lane's mark, by a case verb, that a part of a work case is
+# delivered or declined (cases.set_state, decline): the mark on its claim
+# and its proposal's evidence. The lane can put any row into a case
+# itself, so its mark closes the row only on something of the owner's:
+# for a delivery, his record that the row is that case's (case_links.py,
+# check_claims' done_check); for a decline, his own words.
+CASE_DONE = "case"
+DONE_KEPT_NOTE = ("not closed: the owner's record does not hold this row in the case, so the "
+                  "delivery waits for his OK")
+DECLINE_KEPT_NOTE = "not closed: the owner's words for the decline were not found"
+
+
+def claim_done(conn: sqlite3.Connection, entry_id: str, *, signal: str, case_id: str,
+               run: str, lane: str, actor: str, note: str, evidence=None, quote: str = "",
+               declined: bool = False) -> dict:
+    """A model lane's close of a case's row by the kind's own `signal` (a
+    part delivered or declined, the case done): the proposal, and with
+    `run` the claim check_claims settles when the run ends. `quote` is the
+    owner's words a decline gives. Returns {"action": "claimed"} or the
+    proposal's result. The caller commits."""
+    ensure_schema(conn)
+    conn.row_factory = sqlite3.Row
+    before = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+    if before is None or before["status"] not in _ledger.OPEN_STATUSES:
+        return {"action": "skipped", "why": "not an open row"}
+    quote = " ".join(str(quote or "").split())[:CLAIM_QUOTE_CHARS]
+    ev = dict(evidence) if isinstance(evidence, dict) else {}
+    ev.update({"case": case_id, "done": CASE_DONE, "claim": run or ""})
+    if quote:
+        ev["quote"] = quote
+    res = propose(conn, entry_id, signal=signal, actor=actor, note=note, evidence=ev)
+    if not run or res.get("action") != "proposed":
+        return res
+    row = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+    meta = _meta(row)
+    meta[CLAIM_KEY] = {"quote": quote, "run": run, "lane": lane, "actor": actor, "at": _now(),
+                       "note": str(note or "closed")[:600], "duplicate_of": "",
+                       "skip_archive": False, "sweep": False,
+                       "done": {"case": case_id, "signal": signal, "declined": bool(declined),
+                                "evidence": ev}}
+    _write_meta(conn, entry_id, meta, row)
+    _ledger.record_change(conn, entry_id, "update", before=before,
+                          after=conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                             (entry_id,)).fetchone(),
+                          actor=actor, verb="claim", skip=("meta.close_proposal",),
+                          note=("closes when the run ends, once the user's words are found"
+                                if declined else
+                                "closes when the run ends, once the owner's record holds the row "
+                                "in the case"))
+    return {"action": "claimed", "ids": [entry_id], "signal": signal,
+            "proposal": res.get("action")}
+
+
+def _done_stands(conn, row, done: dict, heard: bool, done_check) -> bool:
+    """Whether a lane's delivered or declined mark counts. The signal is
+    one of the row's own case kind (never a word of the owner's a lane
+    wrote into the claim). A decline needs his words (`heard`); a delivery
+    needs done_check(conn, row, case id): his record holds the row in that
+    case (ledger.owner_linked)."""
+    entry = _ledger._row_to_dict(row)
+    signal = str(done.get("signal") or "")
+    if not cases.is_case_row(entry) or not cases.is_done_signal(signal, entry):
+        return False
+    if done.get("declined") or cases.is_decline_signal(signal, entry):
+        return bool(heard)
+    if done_check is None:
+        return False
+    try:
+        return bool(done_check(conn, row, str(done.get("case") or "")))
+    except Exception:
+        return False
+
+
+def _check_done_claim(conn, row, c: dict, run: str, heard: bool, done_check, actor: str,
+                      checker: str, out: dict) -> None:
+    """check_claims for a lane's delivered or declined mark on a case's
+    row: it closes by the kind's signal when _done_stands, and otherwise
+    keeps its proposal with an event that says why."""
+    rid, done = row["id"], c["done"]
+    quote = str(c.get("quote") or "")
+    ev = done.get("evidence") if isinstance(done.get("evidence"), dict) else {}
+    declined = bool(done.get("declined"))
+    kept = {"id": rid, "quote": quote, "description": row["description"] or "",
+            "done": "declined" if declined else CASE_DONE}
+    if _done_stands(conn, row, done, heard, done_check):
+        res = settle(conn, rid, signal=str(done.get("signal") or ""), actor=actor,
+                     note=str(c.get("note") or "closed"),
+                     evidence={**ev, "claim": run, "found": True}, sweep=False)
+        if res.get("action") == "closed":
+            out["closed"].append({"id": rid, "ids": res.get("ids") or [rid], "folded": {},
+                                  "skip_archive": False})
+            return
+        out["kept"].append({**kept, "why": res.get("why") or res.get("action") or ""})
+        return
+    why = DECLINE_KEPT_NOTE if declined else DONE_KEPT_NOTE
+    now = conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
+    meta = _meta(now)
+    prop = meta.get("close_proposal")
+    if isinstance(prop, dict) and isinstance(prop.get("evidence"), dict) \
+            and prop["evidence"].get("claim") == run:
+        prop["evidence"] = {**prop["evidence"], "found": False}
+        _write_meta(conn, rid, meta, now)
+    _ledger.record_change(conn, rid, "update", before=row,
+                          after=conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                             (rid,)).fetchone(),
+                          actor=checker, verb="claim-check", note=why,
+                          extra={"claim": run, "found": False})
+    out["kept"].append(kept)
+
+
 def claim_reject(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str,
                  actor: str) -> dict:
     """A model lane's reject of `entry_id` on the user's words: the claim
@@ -1259,7 +1395,8 @@ def claims(conn: sqlite3.Connection, run: str = "") -> list[dict]:
                 continue
             out.append({"id": row["id"], "kind": kind, "quote": str(c.get("quote") or ""),
                         "run": str(c["run"]), "description": row["description"] or "",
-                        "status": row["status"], **({"rule": str(c["rule"])} if c.get("rule") else {})})
+                        "status": row["status"], **({"rule": str(c["rule"])} if c.get("rule") else {}),
+                        **({"done": CASE_DONE} if isinstance(c.get("done"), dict) else {})})
     return out
 
 
@@ -1281,7 +1418,8 @@ def _fold_stands(conn, row, c: dict, link_check) -> bool:
 
 
 def check_claims(conn: sqlite3.Connection, run: str, said, *,
-                 checker: str = "code:claim-check", rule_check=None, link_check=None) -> dict:
+                 checker: str = "code:claim-check", rule_check=None, link_check=None,
+                 done_check=None) -> dict:
     """Settle the claims the run `run` made, against `said`: the user's
     own messages in that conversation, as the bot read them from the chat
     (none for a scheduled run). Only an owner process calls it (ledger.py
@@ -1299,7 +1437,11 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
     proposal the same way. A close claim of a repeat inside one work case
     (CASE_FOLD) closes as that repeat, his words found or not, when
     link_check says the owner's record holds both rows in the case
-    (_fold_stands); with neither it leaves the proposal. A reject claim
+    (_fold_stands); with neither it leaves the proposal. A lane's mark
+    that a part of a work case is delivered (CASE_DONE) closes its row by
+    the kind's signal when done_check says the owner's record holds the
+    row in that case, and its decline when his words are found
+    (_done_stands); else the proposal stays. A reject claim
     found rejects the proposal; not
     found, it is dropped with its event. Returns {"closed": [{"id", "ids",
     "folded", "skip_archive"}], "kept": [{"id", "quote", "description"}],
@@ -1325,6 +1467,10 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
         if kind == "close" and c.get("rule"):
             _write_meta(conn, rid, meta, row)
             _check_rule_claim(conn, row, c, run, rule_check, actor, checker, out)
+            continue
+        if kind == "close" and isinstance(c.get("done"), dict):
+            _write_meta(conn, rid, meta, row)
+            _check_done_claim(conn, row, c, run, heard, done_check, actor, checker, out)
             continue
         if kind == "reject":
             _write_meta(conn, rid, meta, row)

@@ -11,8 +11,13 @@ The proof that a row's place in a case is not a lane's is this record,
 `<private_dir>/case-links.json` (0600), which only an owner process writes
 or reads:
 
-    {"version": 1, "rows": {"<row id>": {"case": "<case id>", "by": "<who>",
+    {"version": 1, "rows": {"<row id>": {"case": "<case id>", "part": "<part id>",
+                                         "role": "part|case", "by": "<who>",
                                          "at": "<when>"}}}
+
+`part` is the part the row was linked to ("" for a row of the case itself)
+and `role` says which of the two it is: two rows repeat each other only in
+the same place of a case, never across two of its parts.
 
 Who writes it. cases.link_row, in an owner process: intake, which joins a
 mail's own row to the case its headers and text name, and the owner's own
@@ -22,10 +27,13 @@ process moves its rows' entries (moved).
 
 Who reads it. The owner's step after a run (ledger.py check-claims,
 closure.check_claims): a lane's fold of one row into another of the same
-case closes when this record holds both rows in the case they are in now
-(same_case); any other stays a proposal the owner confirms. A link a lane
-re-made after the owner's side made one names another case than the
-record, so it does not count. In a resident process every read is empty.
+case closes when this record holds both rows in the same place of the case
+they are in now (place_of; ledger.owner_joined), and a lane's mark that a
+part is delivered closes the part's row when the record holds that row in
+that case (ledger.owner_linked); any other stays a proposal the owner
+confirms. A link a lane re-made after the owner's side made one names
+another case or place than the record, so it does not count. In a resident
+process every read is empty.
 
 An entry is kept LINKS_KEEP_DAYS from its last write, at most LINKS_MAX
 of them, the newest first.
@@ -110,13 +118,16 @@ def _update(fn) -> None:
         pass
 
 
-def note(row_id: str, case_id: str, by: str = "") -> None:
-    """Record that the owner's side put `row_id` into `case_id`. In any
+def note(row_id: str, case_id: str, by: str = "", *, part: str = "", role: str = "part") -> None:
+    """Record that the owner's side put `row_id` into `case_id`, at the
+    part `part` or as a row of the case itself (`role` "case"). In any
     process but the owner's nothing is written."""
     row_id, case_id = str(row_id or ""), str(case_id or "")
     if not row_id or not case_id:
         return
-    ent = {"case": case_id, "by": str(by or "code")[:60], "at": _now()}
+    role = "case" if role == "case" else "part"
+    ent = {"case": case_id, "part": "" if role == "case" else str(part or ""), "role": role,
+           "by": str(by or "code")[:60], "at": _now()}
     _update(lambda rows: rows.__setitem__(row_id, ent))
 
 
@@ -142,12 +153,21 @@ def case_of(row_id: str) -> str:
     return str(ent.get("case") or "") if isinstance(ent, dict) else ""
 
 
+def place_of(row_id: str) -> dict:
+    """{"case", "part", "role"} as the record holds `row_id`; {} for none,
+    and in any process but the owner's."""
+    ent = _read().get(str(row_id or ""))
+    if not isinstance(ent, dict) or not ent.get("case"):
+        return {}
+    role = "case" if ent.get("role") == "case" else "part"
+    return {"case": str(ent["case"]), "part": "" if role == "case" else str(ent.get("part") or ""),
+            "role": role}
+
+
 def same_case(row_id: str, other_id: str, case_id: str) -> bool:
     """True when the record holds both rows in `case_id`: the case the
     ledger says they share now. False in any process but the owner's."""
     case_id = str(case_id or "")
     if not case_id or not row_id or not other_id:
         return False
-    rows = _read()
-    return all(isinstance(rows.get(str(r)), dict) and rows[str(r)].get("case") == case_id
-               for r in (row_id, other_id))
+    return all(place_of(r).get("case") == case_id for r in (row_id, other_id))

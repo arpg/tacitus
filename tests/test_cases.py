@@ -476,7 +476,7 @@ def test_the_first_releases_letter_tables_read_as_they_are_until_the_owner_moves
     cases.ensure_schema(c)
     assert not cases.pending_migration(c)
     assert letters.case(c, "lc-old1")["destinations"][1]["state"] == "accepted"
-    out = letters.set_state(c, "ld-b", "submitted", "upload said OK", actor="cli:chat")
+    out = letters.set_state(c, "ld-b", "submitted", "upload said OK", actor="owner")
     assert out["closed"] == ["task-ld-b"] and out["case_closed"] is True
     assert c.execute("SELECT COUNT(*) FROM letter_events").fetchone()[0] >= 4
     c.close()

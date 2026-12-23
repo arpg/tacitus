@@ -2208,23 +2208,40 @@ rules, and where each is enforced:
   both.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
-  (`closure.claim_heard`). A row a lane moved to another thread
-  does not fold at once into a row of that thread, the owner's reply or
-  archive on that thread proposes on it and never closes it
-  (`closure.thread_is_lanes`), and a repeat folds at
-  once only into the row that was on the list first. A scheduled send
-  closes the rows the owner's click bound to it and proposes any other.
-- **A shared work case is not evidence by itself.** A model lane can put
-  a row into a work case with a case verb, so two rows in one case do
-  not fold on a lane's word. The owner's side keeps its own record of
-  the links it made (`~/.ea-private/case-links.json`, `case_links.py`:
-  intake, the owner's tap, his shell; never a lane's verb). A lane's
-  fold of two rows of one case is a claim the owner's step checks after
-  the run (`ledger.py check-claims`, `ledger.owner_joined`): it closes
-  when that record holds both rows in the case they share now, and
-  otherwise stays a proposal the owner confirms. A fold a case verb
-  itself makes (a second row on a part, a merge of two cases) is a
-  proposal when a lane ran the verb.
+  (`closure.claim_heard`). A repeat folds at once only into the row
+  that was on the list first.
+- **Mail reaches a row only by the keys the row came with.** A row is
+  joined to the owner's mail by its thread on either provider and by
+  its source message. When a write that was not the owner's set one of
+  those keys (`ledger._thread_set_by_lane`; a model's match counts as
+  not his, in any process), evidence that arrives through the row's
+  mail proposes on it and never closes it (`closure.thread_is_lanes`):
+  his reply or archive, a service's acknowledgement, his answer to an
+  invite. Such a row does not fold at once into a row of that thread,
+  and the sweep that closes a thread's earlier rows with the row his
+  reply answered leaves it open with a proposal.
+- **A scheduled send closes the rows the owner's click bound to it.**
+  The click signs the list, no wider than the rows the card held when it
+  went up, and the owner's side records which list the newest click on
+  a draft signed (`scheduled_sends.note_press`). Any other row is
+  proposed.
+- **A work case closes a row only on the owner's record.** The owner's
+  side keeps its own record of the rows it put into a work case, and
+  where (`~/.ea-private/case-links.json`, `case_links.py`: intake, the
+  owner's tap, his shell; never a model lane's verb, and never a step
+  that links rows by the ledger as it stands). What a lane says about
+  a case's row is a claim the owner's step checks after the run
+  (`ledger.py check-claims`), and otherwise a proposal the owner
+  confirms:
+  - a repeat folds when the record holds both rows in the same place
+    of the case they share now (`ledger.owner_joined`): one part, or
+    the case's own request. Rows of two parts are two pieces of work;
+  - a delivery closes the part's row when the record holds that row in
+    that case (`ledger.owner_linked`);
+  - a decline closes on the owner's words, found in his own messages.
+
+  A fold a case verb itself makes (a second row on a part, a merge of
+  two cases) is a proposal when a lane ran the verb.
 - **Ids from resident state are checked before use.** An owner process
   that builds a Graph path from an id it read in ea-bot space (the
   snoozed-messages records `wake-snoozed` acts on) checks it with the

@@ -53,6 +53,10 @@ def _sandbox(with_key: bool = True):
         tmp = Path(td)
         (tmp / "state").mkdir()
         (tmp / "auth").mkdir()
+        # The owner's record of each Schedule click starts empty.
+        private = Path(os.environ["EA_PRIVATE_DIR"])
+        private.mkdir(mode=0o700, exist_ok=True)
+        (private / S.PRESS_FILE).unlink(missing_ok=True)
         old = (S.SENDS_FILE, S.HMAC_KEY_FILE, S._post_slack)
         S.SENDS_FILE = tmp / "state" / "scheduled-sends.json"
         S.HMAC_KEY_FILE = tmp / "auth" / "scheduled-send-hmac.key"
@@ -635,8 +639,11 @@ def _scratch_ledger(tmp, rows, named_now):
 
 
 def _bound(tok, rows, **extra):
-    """A queue entry as the Schedule click writes it: its rows, signed."""
-    return _entry(tok, rows=list(rows), rows_sig=S.rows_signature(tok, rows), **extra)
+    """A queue entry as the Schedule click writes it: its rows, signed, and
+    the owner's record of that click."""
+    sig = S.rows_signature(tok, rows)
+    assert S.note_press(extra.get("draft_id", DRAFT), sig)
+    return _entry(tok, rows=list(rows), rows_sig=sig, **extra)
 
 
 THREE = (("task-named", "Send the agenda"), ("task-staged", "Renew the parking permit"),
@@ -730,7 +737,7 @@ def test_the_schedule_click_signs_the_rows_the_draft_names_then():
 
             def fake_run(cmd, **kw):
                 seen["cmd"] = cmd
-                return type("P", (), {"stdout": "{}", "stderr": ""})()
+                return type("P", (), {"stdout": '{"status": "scheduled"}', "stderr": ""})()
 
             with patch("subprocess.run", side_effect=fake_run), \
                  patch.object(ga.graph, "draft_fingerprint", return_value=FP), \
@@ -742,7 +749,7 @@ def test_the_schedule_click_signs_the_rows_the_draft_names_then():
                          if c.startswith(("--confirm-token=", "--rows-sig=")))
             closes = [c.split("=", 1)[1] for c in seen["cmd"] if c.startswith("--closes=")]
             assert closes == want, (card_rows, closes)
-            entry = {"confirm_token": flags["--confirm-token"], "rows": closes,
+            entry = {"draft_id": DRAFT, "confirm_token": flags["--confirm-token"], "rows": closes,
                      "rows_sig": flags["--rows-sig"]}
             assert S.signed_rows(entry) == want
             assert S.signed_rows({**entry, "rows": closes + ["task-extra"]}) is None
@@ -753,4 +760,43 @@ def test_the_schedule_click_signs_the_rows_the_draft_names_then():
                                  closes=["task-named"], rows_sig=S.rows_signature(tok, ["task-named"]))
         with redirect_stdout(io.StringIO()):
             S.cmd_add(add)
+        assert S.note_press(DRAFT, add.rows_sig)
         assert S.signed_rows(S._load_sends()[0]) == ["task-named"]
+
+
+def test_a_list_signed_at_an_earlier_click_on_the_same_draft_binds_nothing():
+    """The credential is the same for the same draft, time and content, so
+    the list of an earlier click (cancelled since) would verify on the
+    entry of a later, narrower one. Only the list the newest click signed
+    counts, by the owner's own record; with no record, none does."""
+    with _sandbox() as (tmp, _posts):
+        tok = S.make_send_token(DRAFT, WHEN, FP)
+        wide = _bound(tok, ["task-named", "task-later"])
+        assert S.signed_rows(wide) == ["task-named", "task-later"]
+        narrow = _bound(tok, ["task-named"])
+        assert S.signed_rows(narrow) == ["task-named"]
+        assert S.signed_rows({**narrow, "rows": wide["rows"], "rows_sig": wide["rows_sig"]}) is None
+        mode = (Path(os.environ["EA_PRIVATE_DIR"]) / S.PRESS_FILE).stat().st_mode & 0o777
+        assert mode == 0o600
+        (Path(os.environ["EA_PRIVATE_DIR"]) / S.PRESS_FILE).unlink()
+        assert S.signed_rows(narrow) is None
+
+
+def test_the_bot_hands_the_cards_rows_to_the_schedule_click():
+    """The bot gives schedule-send the rows its registry kept when the
+    card went up, and an empty list for a card with none on record, so a
+    row the draft came to name between the card and the click is never
+    signed."""
+    src = (HERE.parent / "preprocessor" / "chatbot" / "send.py").read_text()
+    body = src[src.index("def _execute_schedule_send("):]
+    body = body[:body.index("\ndef ", 10)]
+    assert 'card_rows = row.get("rows") if fingerprint and isinstance(row.get("rows"), list) else []' in body
+    assert 'cmd.append(f"--card-rows={json.dumps(card_rows)}")' in body
+    assert "if card_rows is not None" not in body
+    # What that flag does at the click, for each shape the registry holds.
+    from unittest.mock import patch
+    import graph_actions as ga
+    with patch.object(ga._draft_events, "owner_ledger_ids", return_value=["task-named", "task-later"]):
+        assert ga._schedule_rows(DRAFT, json.dumps(["task-named"])) == ["task-named"]
+        assert ga._schedule_rows(DRAFT, json.dumps([])) == []
+        assert ga._schedule_rows(DRAFT, None) == ["task-named", "task-later"]

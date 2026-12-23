@@ -1484,7 +1484,8 @@ def _row_written(entry_id: str, *, created: bool) -> None:
 # other change `update`, with:
 #   changed  {field: [old, new]} for short values (a status, a date, a
 #            type, a flag, a short metadata value as `meta.<key>`) and for
-#            the thread ids, whole (THREAD_FIELDS);
+#            the thread ids and the source message's id, whole
+#            (JOIN_FIELDS);
 #   text     {field: {"len": [old, new], "sha": [old, new]}} for long text
 #            and structured values (a description, notes, a last action,
 #            a sender, a thread brief): the fact of the change, never the
@@ -1507,7 +1508,12 @@ UNRECORDED = frozenset({"updated_at", "metadata", "id"})
 # The thread ids, kept whole in an event whatever their length: a row moved
 # to another thread is read back from its history. A part's item too.
 THREAD_FIELDS = frozenset({"conversation_id", "gmail_thread_id"})
-WHOLE_FIELDS = THREAD_FIELDS | {"parent_id"}
+# Every key that joins a row to mail of the owner's: its thread on either
+# provider and its source message (his archive of that message reaches
+# the row). Evidence that arrives by a key a model lane set proposes and
+# never closes (_thread_set_by_lane).
+JOIN_FIELDS = THREAD_FIELDS | {"source_message_id"}
+WHOLE_FIELDS = JOIN_FIELDS | {"parent_id"}
 # A value this short (and not text) is kept as it is; longer, a hash.
 SHORT_CHARS = 80
 
@@ -3224,32 +3230,66 @@ def find_rule(rule_id: str) -> dict | None:
     return None
 
 
+# An actor that names a model's own judgment even in an owner process:
+# the nightly reconcile puts a thread on a row by a model's match.
+LANE_ACTOR_PREFIX = "lane:"
+
+
 def _thread_set_by_lane(db, entry_id: str) -> bool:
-    """Whether a write that was not the owner's gave the row the thread it
-    is on now: an `update` event that set its conversation id from a
-    process that was not his (record_change keeps the ids whole and says
-    whose process wrote, `via.owner`). The thread a row was added with, or
-    one an owner process set, is its own. A history that cannot be read
-    counts as set by a lane."""
+    """Whether a write that was not the owner's gave the row the mail it
+    is joined to now: an `update` event that set its conversation id, its
+    Gmail thread id or its source message id (JOIN_FIELDS) from a process
+    that was not his (record_change keeps the ids whole and says whose
+    process wrote, `via.owner`), or under a model's own actor
+    (LANE_ACTOR_PREFIX). The keys a row was added with, or ones an owner
+    process set, are its own. A history that cannot be read counts as set
+    by a lane."""
     try:
-        now = str((_read_row(db, entry_id) or {"conversation_id": ""})["conversation_id"] or "").strip()
+        cur = db.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,))
+        got = cur.fetchone()
+        row = dict(zip((d[0] for d in cur.description), got)) if got is not None else None
         events = db.execute(
-            "SELECT evidence FROM ledger_events WHERE entry_id = ? AND kind = 'update' "
-            "AND evidence LIKE '%conversation_id%' ORDER BY seq DESC", (entry_id,)).fetchall()
+            "SELECT actor, evidence FROM ledger_events WHERE entry_id = ? AND kind = 'update' "
+            "AND (" + " OR ".join(f"evidence LIKE '%{f}%'" for f in sorted(JOIN_FIELDS)) + ") "
+            "ORDER BY seq DESC", (entry_id,)).fetchall()
     except sqlite3.Error as e:
         # No event was ever written: the row is as it was added.
         return "no such table" not in str(e)
-    for (raw,) in events:
+    if row is None:
+        return False
+    parsed = []
+    for actor, raw in events:
         try:
             ev = json.loads(raw or "{}")
         except ValueError:
             return True
-        change = (ev.get("changed") or {}).get("conversation_id") if isinstance(ev, dict) else None
-        if not isinstance(change, list) or len(change) != 2:
+        if isinstance(ev, dict):
+            parsed.append((str(actor or ""), ev))
+    for field in sorted(JOIN_FIELDS):
+        now = str(row.get(field) or "")
+        if not now.strip():
             continue
-        if str(change[1] or "").strip() != now:
-            continue            # an older move, since replaced
-        return not (isinstance(ev.get("via"), dict) and ev["via"].get("owner") is True)
+        for actor, ev in parsed:
+            if not _event_set(ev, field, now):
+                continue        # another field, or an older move since replaced
+            owners = isinstance(ev.get("via"), dict) and ev["via"].get("owner") is True
+            if not owners or actor.startswith(LANE_ACTOR_PREFIX):
+                return True
+            break
+    return False
+
+
+def _event_set(ev: dict, field: str, now: str) -> bool:
+    """Whether the update event `ev` set `field` to the value `now`: by
+    its whole value (`changed`), or by its hash where the event kept only
+    that (`text`)."""
+    change = (ev.get("changed") or {}).get(field)
+    if isinstance(change, list) and len(change) == 2:
+        return str(change[1] or "").strip() == now.strip()
+    text = (ev.get("text") or {}).get(field)
+    sha = text.get("sha") if isinstance(text, dict) else None
+    if isinstance(sha, list) and len(sha) == 2:
+        return str(sha[1] or "") == _digest(now)[1]
     return False
 
 
@@ -3276,22 +3316,61 @@ def _same_item(db, row, other) -> str:
     return "case" if _shared_case(db, row, other) else ""
 
 
+def _case_links():
+    try:
+        import case_links
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import case_links
+    return case_links
+
+
+def _case_place(row) -> dict:
+    """Where the ledger says a row sits in its work case now: {"case",
+    "part", "role"} (the part's id is "" for a row of the case itself)."""
+    link = _cases.case_link(dict(row))
+    if not link:
+        return {}
+    role = "case" if link.get("role") == "case" else "part"
+    return {"case": str(link.get("case") or ""),
+            "part": "" if role == "case" else str(link.get("part") or ""), "role": role}
+
+
 def owner_joined(db, row, other) -> bool:
     """Whether a fold of `row` into `other` through their shared work case
     stands (closure.check_claims' link_check): `other` was on the list
-    first, and the owner's own record holds both rows in the case they
-    share now (case_links.same_case: intake or the owner put them there,
-    not a case verb a lane ran). False in any process but the owner's."""
+    first, and the owner's own record holds both rows in the same place of
+    the case they share now (case_links.place_of: intake or the owner put
+    them there, not a case verb a lane ran). The same place is one part of
+    the case, or the case itself (its request row and a later request of
+    the same person). Rows of two parts are two pieces of work, whoever
+    joined them, so they never fold on the record. False in any process
+    but the owner's."""
     if not _is_owner():
         return False
     case_id = _shared_case(db, row, other)
     if not case_id or not _stands_before(db, row, other):
         return False
-    try:
-        import case_links as _links
-    except ModuleNotFoundError:  # imported as preprocessor.<mod>
-        from preprocessor import case_links as _links
-    return bool(_links.same_case(row["id"], other["id"], case_id))
+    mine, theirs = _case_place(row), _case_place(other)
+    if not mine or mine != theirs or mine["case"] != case_id:
+        return False
+    if mine["role"] == "part" and not mine["part"]:
+        return False
+    links = _case_links()
+    return links.place_of(row["id"]) == mine and links.place_of(other["id"]) == theirs
+
+
+def owner_linked(db, row, case_id: str) -> bool:
+    """Whether a lane's mark that `row` is delivered in the work case
+    `case_id` stands (closure.check_claims' done_check): the ledger has
+    the row in that case now, and the owner's own record holds it there in
+    the same place (intake or the owner linked it, not a case verb a lane
+    ran). False in any process but the owner's."""
+    if not _is_owner():
+        return False
+    mine = _case_place(row)
+    if not case_id or not mine or mine["case"] != str(case_id):
+        return False
+    return _case_links().place_of(row["id"]) == mine
 
 
 def _when(value) -> datetime | None:
@@ -3981,7 +4060,9 @@ def cmd_check_claims(args) -> int:
     (JSON {"said": ["...", ...]}, `-` for stdin; a scheduled run has none),
     those by a rule against his own record of the rules he set
     (active_rule), a repeat inside one work case against his own record of
-    who put the rows in the case (owner_joined). A close found closes the row and archives its mail as
+    who put the rows in the case (owner_joined), a delivery a lane marked
+    on a case's row against the same record (owner_linked). A close found
+    closes the row and archives its mail as
     `close` does; any other leaves the row open on its proposal
     (closure.check_claims)."""
     import closure
@@ -3998,7 +4079,7 @@ def cmd_check_claims(args) -> int:
     db = _get_db()
     before = {c["id"]: _read_row(db, c["id"]) for c in closure.claims(db, args.run)}
     res = closure.check_claims(db, args.run, said, rule_check=active_rule,
-                               link_check=owner_joined)
+                               link_check=owner_joined, done_check=owner_linked)
     db.commit()
     for c in res["closed"]:
         row = before.get(c["id"])
