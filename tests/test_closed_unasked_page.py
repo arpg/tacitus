@@ -626,7 +626,12 @@ def test_a_hand_set_from_the_shell_shows_at_once_and_a_save_drops_the_kept_decis
     _policy(ea)
     page = page_mod.WebSettings(_fe()[0])
     assert _by(page.get())[SIG]["hand"] == "auto"
-    cp.set_hand(SIG, cp.QUIET)          # as the shell does: this process's cache is not told
+    cp.recorded(SIG)                    # the bot's closures hold the file in the shared cache
+    held = dict(cp._CACHE)
+    cp.set_hand(SIG, cp.QUIET)
+    cp._CACHE.clear()
+    cp._CACHE.update(held)              # as the shell does: the bot's cache is not told
+    assert cp.recorded(SIG) != cp.QUIET
     s = _by(page.get())[SIG]
     assert (s["hand"], s["now"]) == ("quiet", "Closes without asking")
     reads = []
@@ -634,3 +639,17 @@ def test_a_hand_set_from_the_shell_shows_at_once_and_a_save_drops_the_kept_decis
     monkeypatch.setattr(cp, "decisions", lambda *a, **k: reads.append(1) or real(*a, **k))
     page.save({"signal": SIG, "hand": "ask"})
     assert len(reads) == 1
+
+
+def test_the_switch_and_the_buttons_on_the_page_are_read_fresh_with_the_file(ea, monkeypatch):
+    _db(ea)
+    _policy(ea)
+    cp.set_hand(SIG, cp.QUIET)
+    page = page_mod.WebSettings(_fe()[0])
+    got = page.get()
+    assert got["on"] and _by(got)[SIG]["now"] == "Closes without asking"
+    cp.recorded(SIG)                    # the shared cache now holds the switch as it is
+    monkeypatch.setattr(cp, "enabled", lambda: False)      # the shell turned the switch off
+    got = page.get()
+    assert got["on"] is False
+    assert _by(got)[SIG]["now"] == "Asks you first", "the rows agree with the switch the page shows"

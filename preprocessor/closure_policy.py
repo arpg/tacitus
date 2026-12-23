@@ -812,16 +812,21 @@ def _buttons() -> bool:
         return True
 
 
-def recorded(signal: str, data: dict | None = None) -> str:
+def recorded(signal: str, data: dict | None = None, fresh: tuple[bool, bool] | None = None) -> str:
     """PROMOTED, DEMOTED or "" as the file this process reads records it
     for this signal, with the switch, the owner's hand and the buttons
     applied: what the closure report shows. A quiet hand makes a signal
     that asks quiet (a promoted or demoted one keeps its state); an ask
     hand makes one that closes at once ask. `data` is a policy the caller
-    read itself (load()); with it the cached file is not consulted."""
+    read itself (load()); with it the cached file is not consulted. `fresh`
+    is the switch and the buttons as the caller read them (enabled(),
+    _buttons()); with it the cache is not consulted for them either."""
     if not in_loop(signal):
         return ""
-    got = _cached()
+    if fresh is not None:
+        got = {"on": fresh[0], "buttons": fresh[1], "data": data or {}}
+    else:
+        got = _cached()
     if not got["on"]:
         return ""
     policy = got["data"] if data is None else data

@@ -271,6 +271,7 @@ def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
     if data:
         bases |= set(_cp.SEEDED) | set(_cp.SEEDED_RENEWED)
     out = []
+    fresh = (bool(_cp.enabled()), bool(_cp._buttons()))
     shown = sorted((b for b in bases if listed(b, data)), key=lambda b: (b not in NAMES, b))[:MAX_KINDS]
     for base in shown:
         p = _cp.progress(base, ds, now=now, data=data)
@@ -281,7 +282,7 @@ def signals(found: list[dict], ds: list, data: dict, now=None) -> list[dict]:
             # its reopened items start out closing without asking, before any answer
             keys.append({"key": again, "decisions": 0, "confirmed": 0, "kept_open": 0,
                          "needs": _cp.needed([]), "per_week": 0, "weeks": None})
-        does = {k["key"]: _cp.recorded(k["key"], data) for k in keys}
+        does = {k["key"]: _cp.recorded(k["key"], data, fresh) for k in keys}
         quiet = [k for k in keys if does[k["key"]] in _cp.AT_ONCE]
         now_words = ("Closes without asking" if len(quiet) == len(keys)
                      else "Closes some without asking" if quiet else "Asks you first")
