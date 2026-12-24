@@ -1118,6 +1118,9 @@ details.h-card[open] > summary::before { transform: rotate(90deg); }
 .h-deeper .text > p, .req-brief .text > p { font-weight: 600; } /* a section's name, its lines under it */
 .req-brief { margin-top: 10px; } .req-brief + .card { padding-top: 10px; border-top: 1px solid var(--border); } /* a case's briefing, then its card */
 .h-deeper + .h-choices { padding-top: 10px; border-top: 1px solid var(--border); } /* its steps, then the item's own choices */
+/* A long first message on a channel's row: five lines (the body's line height), then Show more */
+.text.r-fold { max-height: 7.25em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.r-more { display: block; margin-top: 2px; }
 .h-fold { max-height: 9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 button.h-row { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body { padding-inline: 0; }
