@@ -19,6 +19,9 @@
 #   step keeps its own exit status. A run that crashed, or ended without saving
 #   its state file, says so too: the audit's exit 1 alone cannot tell it from
 #   a check that fails.
+# * It is bounded: where the timeout command exists, a run that takes longer
+#   than five minutes is stopped and says so. --foreground keeps the run in the
+#   terminal's group, so Ctrl-C still reaches it.
 # * A step that runs under deploy/apply-host.sh sets EA_AUDIT_REFRESH=later:
 #   apply-host.sh runs the audit once after the last step, so the owner gets
 #   one chat post for the end state and none for each step between.
@@ -47,9 +50,10 @@ audit_refresh() {
   [ -d "$home/.ea-private/logs" ] || log=/dev/null
   state="$home/.local/state/ea-boundary-audit/state.json"
   start="$(date +%s)"
-  echo "[audit] running the boundary audit as $owner, so the status light follows this step"
+  echo "[audit] running the boundary audit as $owner, so the status light follows this step (it can take a few minutes)"
   # The owner's shell opens the log, never root: the file is the owner's.
-  sudo -u "$owner" -H sh -c 'exec "$@" >>"$0" 2>&1' "$log" "$py" "$code/scripts/boundary-audit.py" || rc=$?
+  sudo -u "$owner" -H sh -c 'exec >>"$0" 2>&1; command -v timeout >/dev/null && exec timeout --foreground -k 10 300 "$@"; exec "$@"' \
+    "$log" "$py" "$code/scripts/boundary-audit.py" || rc=$?
   # Exit 1 is both "a check fails" and a crash, so a run counts only when it
   # saved its state file after it started: the file the status light follows.
   case "$rc" in
@@ -57,6 +61,8 @@ audit_refresh() {
   esac
   case "$rc" in
     0|1) echo "[audit] done; the light shows the result within a minute$([ "$log" = /dev/null ] || echo "; its table is in $log")" ;;
+    3)   echo "[audit] the audit did not save its result, so the light still shows the old one$([ "$log" = /dev/null ] || echo "; see $log"). To try again, run  python3 $code/scripts/boundary-audit.py  yourself" >&2 ;;
+    124|137) echo "[audit] the audit did not finish and was stopped, so the light still shows the old result: run  python3 $code/scripts/boundary-audit.py  yourself" >&2 ;;
     *)   echo "[audit] the audit did not run (status $rc): run  python3 $code/scripts/boundary-audit.py  yourself" >&2 ;;
   esac
   return 0

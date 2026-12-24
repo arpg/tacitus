@@ -2,9 +2,12 @@
 boundary audit names for a failing check, in a fixed order, and audits again."""
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402
@@ -994,7 +997,37 @@ def test_an_audit_that_crashes_or_saves_no_state_is_not_reported_as_done(tmp_pat
     code = _code(tmp_path)
     r, _calls_made = _refresh(tmp_path, f"nobody {code}", sudo_status=1, saved=1)
     assert "returned 0" in r.stdout and "[audit] done" not in r.stdout, r.stdout + r.stderr
-    assert "the audit did not run (status 3)" in r.stderr
+    assert "the audit did not save its result, so the light still shows the old one" in r.stderr
+    assert "did not run" not in r.stderr and "status 3" not in r.stderr
+
+
+def test_an_audit_that_ran_in_full_but_saved_nothing_is_not_said_to_have_not_run(tmp_path):
+    # Its chat post failed: it exits 0 and keeps the old state, so the next run tries again.
+    r, _calls_made = _refresh(tmp_path, f"nobody {_code(tmp_path)}", saved=1)
+    assert "returned 0" in r.stdout and "[audit] done" not in r.stdout, r.stdout + r.stderr
+    assert "did not save its result" in r.stderr and "did not run" not in r.stderr
+
+
+@pytest.mark.parametrize("bounded", [True, False])
+def test_the_audit_run_is_bounded_where_the_timeout_command_exists(tmp_path, bounded):
+    """The sudo here runs the owner's shell for real, and a `timeout` or the
+    bare python answers for the audit. PATH holds only the test's own tools."""
+    code, bin_ = _code(tmp_path), tmp_path / "only"
+    bin_.mkdir()
+    for tool in ("bash", "sh", "date"):
+        (bin_ / tool).symlink_to(shutil.which(tool))
+    _sh(bin_ / "sudo", 'case "$*" in *getmtime*) exit 0 ;; esac\nshift 3\nexec "$@"\n')
+    if bounded:
+        _sh(bin_ / "timeout", f'echo "$*" > {tmp_path}/timeout-args\nexit 124\n')
+    r = subprocess.run([shutil.which("bash"), "-c", f'set -euo pipefail; . "{REFRESH}"; audit_refresh nobody {code}; echo "returned $?"'],
+                       capture_output=True, text=True, env={"PATH": str(bin_)}, stdin=subprocess.DEVNULL)
+    assert "returned 0" in r.stdout and "it can take a few minutes" in r.stdout.splitlines()[0], r.stdout + r.stderr
+    if bounded:
+        args = (tmp_path / "timeout-args").read_text().split()
+        assert args[:4] == ["--foreground", "-k", "10", "300"] and args[-1] == f"{code}/scripts/boundary-audit.py"
+        assert "the audit did not finish" in r.stderr and "[audit] done" not in r.stdout
+    else:
+        assert "[audit] done" in r.stdout and not r.stderr, r.stdout + r.stderr
 
 
 def test_the_audit_refresh_skips_what_it_must_not_run(tmp_path):
