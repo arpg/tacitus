@@ -59,3 +59,68 @@ def test_the_harness_reads_no_real_account():
     scratch = Path(turn_harness._SCRATCH).resolve()
     assert Path(bot.EA_BOT_HOME).resolve().is_relative_to(scratch)
     assert Path(bot.EA_DIR).resolve().is_relative_to(scratch)
+
+
+# ── a turn the bot built is never read as a paste of the owner's ──────
+
+def _built_prompt(bot) -> str:
+    """A hand-off's item line as the bot writes it, with a mail subject and
+    a reason that read as a pairing link and a sign-in address."""
+    field = bot._untrusted_field
+    subject = field("Re: notes #tp=" + "Nn" * 10, 160)
+    why = field("see localhost:8400/?code=made-up&state=x", 300)
+    return f"Item: {subject} (from {field('A Sender', 80)})\nWhy it came to you: {why}"
+
+
+def test_a_turn_the_bot_built_runs_whatever_its_text_holds():
+    """A hand-off or scheduler turn quotes mail. Text there that reads as a
+    pairing link or a sign-in address is no paste of the owner's: the turn
+    runs, no warning is posted, the bot's own post is not rewritten, and
+    the model reads the text with each one left out."""
+    from preprocessor import signin_addresses as A
+    bot = turn_harness.import_bot()
+    prompt = _built_prompt(bot)
+    assert A.has_pair_link(prompt) and A.has_address(prompt)      # the subject kept its marks
+    case = {"about": "probe", "built": True,
+            "args": {"user_msg": prompt, "user_id": "remote-escalation", "is_thread_reply": True}}
+    out, texts = turn_harness.run_case("probe", case)
+    assert "pairing link: pasted" not in out and "FRONTEND.update(" not in out
+    assert "'x')" not in "".join(x for x in out.splitlines() if x.startswith("FRONTEND.react("))
+    assert "run_claude" in out or "_run_" in out, out[:2000]       # the model turn ran
+    seen = out + "".join(texts.values())
+    assert A.PAIR_LEFT_OUT in seen and A.LEFT_OUT in seen
+    passed_on = [x for x in out.splitlines() if x.startswith("_handle_bot_command(")]
+    assert passed_on and "Nn" * 10 not in passed_on[0] and "code=made-up" not in passed_on[0]
+    # the same text in a message the owner sent is his paste: the warning, no model turn
+    mine = dict(case, built=False)
+    out, _ = turn_harness.run_case("probe", mine)
+    assert "pairing link: pasted" in out and "_handle_bot_command(" not in out
+
+
+def test_the_owner_sent_note_is_bounded_and_rides_the_dispatch_record():
+    """The gate reads which messages the owner sent from a bounded note; a
+    turn's dispatch record carries it, so a turn replayed after a restart
+    keeps it."""
+    bot = turn_harness.import_bot()
+    from preprocessor.chatbot import turns
+    assert bot._OWNER_SENT is turns._OWNER_SENT
+    saved = dict(turns._OWNER_SENT)
+    try:
+        turns._OWNER_SENT.clear()
+        turns._note_owner_sent("")
+        assert turns._OWNER_SENT == {}
+        for i in range(turns._TURN_WORDS_MAX + 5):
+            turns._note_owner_sent(f"m-{i}")
+        assert len(turns._OWNER_SENT) == turns._TURN_WORDS_MAX
+        assert "m-0" not in turns._OWNER_SENT and f"m-{turns._TURN_WORDS_MAX + 4}" in turns._OWNER_SENT
+        mine, built = f"m-{turns._TURN_WORDS_MAX + 4}", "m-built"
+        for rid, ts in (("run-mine", mine), ("run-built", built)):
+            turns._register_dispatch(rid, "C-MAIN", "t-1", lane="deferred", msg_ts=ts, user_msg="words")
+        with turns._dispatch_lock:
+            got = {rid: turns._active_dispatches[rid]["owner_sent"] for rid in ("run-mine", "run-built")}
+        assert got == {"run-mine": True, "run-built": False}
+    finally:
+        for rid in ("run-mine", "run-built"):
+            turns._unregister_dispatch(rid)
+        turns._OWNER_SENT.clear()
+        turns._OWNER_SENT.update(saved)

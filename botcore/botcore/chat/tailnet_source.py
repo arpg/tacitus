@@ -884,30 +884,57 @@ def grace_date(until: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(until))
 
 
+class Posture(tuple):
+    """What posture() returns: the tuple (level, detail, fix), and `judged`,
+    whether the sign-in itself was judged. False means the daemon could not
+    be read or reports a problem of its own (a bot start before the daemon
+    answers, a daemon restart): the level says nothing yet about how the
+    sign-in runs, and a reader that waits for the sign-in to change
+    (status_light's check behind the grace notice) waits on."""
+    judged: bool
+
+    def __new__(cls, level: str, detail: str, fix: str, *, judged: bool) -> "Posture":
+        self = super().__new__(cls, (level, detail, fix))
+        self.judged = bool(judged)
+        return self
+
+
 def posture(facts: NodeFacts | None, why: str = "", *, socket_path: str = "",
             tcp_mode: str = "auto", blocked: bool | None = None,
             serve_line: str = "", grace_until: float | None = None,
-            now: float | None = None) -> tuple[str, str, str]:
-    """(level, detail, fix): "ok", "info" (no Tailscale here), "warn", or
-    "problem" while an install's grace keeps header sign-in over TCP on a
-    release the chat would otherwise refuse there (it ends on a date).
-    `socket_path` is the chat's Unix socket ("" when it has none),
-    `tcp_mode` the web block's tailscale_header_tcp ("auto", "on", "off"),
-    `blocked` resident_blocked's answer, `serve_line` the command that
-    points tailscale serve at the socket, `grace_until` when the grace
-    ends (None for none)."""
-    switch = f"switch tailscale serve to the chat's Unix socket: {serve_line}" if serve_line \
-        else "switch tailscale serve to the chat's Unix socket"
+            now: float | None = None) -> Posture:
+    """(level, detail, fix), as a Posture: "ok", "info" (no Tailscale
+    here), "warn", or "problem" while an install's grace keeps header
+    sign-in over TCP on a release the chat would otherwise refuse there (it
+    ends on a date). `socket_path` is the chat's Unix socket ("" when it
+    has none), `tcp_mode` the web block's tailscale_header_tcp ("auto",
+    "on", "off"), `blocked` resident_blocked's answer, `serve_line` the
+    command that points tailscale serve at the socket, `grace_until` when
+    the grace ends (None for none). A return that could not judge the
+    sign-in says so (`judged=False`); every return of _judged_posture did."""
     if facts is None:
         if why == NO_CLI:
-            return ("info", f"{why}; the web chat takes the pairing token only", "")
-        return ("warn", f"{why or 'the Tailscale daemon could not be read'}; the web chat "
-                f"takes the pairing token only until it can read it",
-                "check `tailscale status` as yourself, then restart the bot")
+            return Posture("info", f"{why}; the web chat takes the pairing token only", "",
+                           judged=True)
+        return Posture("warn", f"{why or 'the Tailscale daemon could not be read'}; the web chat "
+                       f"takes the pairing token only until it can read it",
+                       "check `tailscale status` as yourself, then restart the bot", judged=False)
     problem, fix = daemon_problem(facts, transport="unix")
     if problem:
-        return ("warn", f"{problem}; the web chat takes the pairing token only until that "
-                f"changes", fix)
+        return Posture("warn", f"{problem}; the web chat takes the pairing token only until that "
+                       f"changes", fix, judged=False)
+    return Posture(*_judged_posture(facts, socket_path=socket_path, tcp_mode=tcp_mode,
+                                    blocked=blocked, serve_line=serve_line,
+                                    grace_until=grace_until, now=now), judged=True)
+
+
+def _judged_posture(facts: NodeFacts, *, socket_path: str, tcp_mode: str, blocked: bool | None,
+                    serve_line: str, grace_until: float | None,
+                    now: float | None) -> tuple[str, str, str]:
+    """posture() for a daemon that was read and has no problem of its own:
+    how the sign-in runs. Every return here judged the sign-in."""
+    switch = f"switch tailscale serve to the chat's Unix socket: {serve_line}" if serve_line \
+        else "switch tailscale serve to the chat's Unix socket"
     got = parse_version(facts.version)
     v = f"Tailscale {got[0]}.{got[1]}"
     tail = "the login counts only from another device of the tailnet"
