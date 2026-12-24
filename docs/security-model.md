@@ -2127,12 +2127,8 @@ judged as a segment of the URL's own path, and one may be a sharing token
 with a second layer of percent-encoding is flagged, and so is a longer
 value. The email check and the path checks stay. A URL that names the host
 with user info or a port gets no exemption, and neither does a `WebFetch`
-URL. What a convinced model gains on a listed host is two values of up to
-400 characters. The checks catch plain base64 there, but not data cut into
-short names (hex or base32 in parts, or parts between ordinary words), nor
-an address written another way. The URL's own path and many short values
-already pass hex cut that way on every host. So list only a host whose
-operator may see that data. A name with a wildcard is not used.
+URL. The checks catch common encodings, not every one, so list only a host
+whose operator may see that data. A name with a wildcard is not used.
 The post gives one CHECK line to the flagged redirects of one link on such a
 host. These are requests of one redirect walk, inside a minute, flagged for
 the same kind of reason about a query value. The line gives their number and
