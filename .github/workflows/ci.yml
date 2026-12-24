@@ -33,7 +33,8 @@
 #                       docs/dev/vm-install-check.md): the root step in plan
 #                       mode and in full, a second root step that changes
 #                       nothing, and a first briefing that stops at the
-#                       first account it needs. Same condition as the other
+#                       first account it needs. Linux runs on ubuntu-latest
+#                       and ubuntu-24.04. Same condition as the other
 #                       full-run jobs, so macOS (ten Linux minutes per
 #                       minute) runs on a push to main, a full-ci pull
 #                       request and Run workflow, never on a plain pull request
@@ -477,7 +478,15 @@ jobs:
 
   install-check-linux:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: ubuntu-latest
+    # Two Ubuntu releases, because the root step takes another path on each
+    # (the AppArmor and systemd forms sandbox-live names) and the install
+    # uses the system's own Python.
+    name: install-check-linux (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
@@ -515,7 +524,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: install-check-linux
+          name: install-check-${{ matrix.os }}
           path: vm-reports
           if-no-files-found: ignore
 

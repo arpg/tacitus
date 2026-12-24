@@ -2521,7 +2521,9 @@ log lines come from owner logs that hold no mail. They are bounded and masked
 sshd refuses logins for the resident, which controls its own
 `authorized_keys`. `deploy/ssh-deny-resident.sh` (root; --status,
 --rollback) adds a `DenyUsers` drop-in. The script validates the drop-in
-with `sshd -t` before the reload. The audit checks it. On macOS the same
+with `sshd -t` before the reload. Where a socket starts sshd (Ubuntu 24.04),
+it first makes the runtime directory that check needs. The audit checks the
+drop-in. On macOS the same
 drop-in is read, because its `sshd_config` includes `sshd_config.d/*`.
 Launchd starts sshd per connection, so there is nothing to reload. On
 macOS, PAM also refuses an account whose shell is `/usr/bin/false`, which
