@@ -10,7 +10,8 @@ reads anywhere and writes nowhere; `workspace-write` writes only under
 the working root (`-C`), the `--add-dir` directories and the temp dirs
 (/tmp and $TMPDIR, or the `tmp_dir` a run names in their place). A lane
 that must write the EA state passes that directory, never the code tree.
-Network is off inside the sandbox; the hosted `web_search` tool (`search=True`)
+Network is off inside the sandbox (codex_confined.py shows that it holds
+on this computer); the hosted `web_search` tool (`search=True`)
 runs on the provider's side and needs none.
 
     codex_cli.py probe            exit 0 when codex answers a trivial prompt
@@ -78,6 +79,13 @@ def temp_flags(tmp_dir) -> list[str]:
     return flags
 
 
+def shell_flags() -> list[str]:
+    """On a Mac, no login shell for the commands: one runs macOS's
+    path_helper (/etc/zprofile), which puts /usr/bin and its Python 3.9
+    before the PATH the run was given."""
+    return ["-c", "allow_login_shell=false"] if sys.platform == "darwin" else []
+
+
 def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
           last_message_file=None, ephemeral: bool = True, resume: str = "",
           disable=(), codex_bin: str = "", tmp_dir=None, search: bool = False) -> list[str]:
@@ -118,6 +126,7 @@ def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
         cmd += ["--disable", str(feature)]
     if tmp_dir is not None:
         cmd += temp_flags(tmp_dir)
+    cmd += shell_flags()
     if search:
         cmd += ["-c", 'web_search="live"']
     if ephemeral:

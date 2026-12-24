@@ -191,8 +191,7 @@ def _net_script() -> Path:
 
 def _resident_path() -> list[str]:
     """The resident's PATH as codex_harness._bot_env gives it."""
-    home, tree = codex_harness.BOT_HOME, codex_harness.BOT_TREE
-    return [f"{tree}/.venv/bin", f"{home}/.local/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    return codex_harness.resident_path()
 
 
 def net_reading(text: str, nonce: str) -> dict | None:
