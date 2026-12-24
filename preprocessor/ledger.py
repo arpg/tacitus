@@ -466,6 +466,28 @@ ITEM_PEOPLE_SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_item_people_person ON item_people(person_id)",
 )
 
+# ── The mail ids beside a row (issue #989): thread_keys ─────────────────
+# One line per (row, message it was lodged from): what the provider itself
+# said of that message when the line was filled (`provider`, `account`,
+# `mailbox`, the provider's own `message_id` and `thread_id`), and beside it
+# the RFC ids the sender wrote (`rfc_message_id`, `rfc_root_id`, the
+# References chain as a JSON list). lodge notes a `pending` line with no
+# mail read (LODGE_STEPS "thread_keys"); thread_keys.py fills it in an
+# owner process and holds every reader. Nothing joins on this table: no
+# closure signal, no intake dedupe and no draft path reads it
+# (tests/test_thread_keys.py holds that).
+THREAD_KEYS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS thread_keys (entry_id TEXT NOT NULL, message_id TEXT NOT NULL, "
+    "provider TEXT NOT NULL DEFAULT '', account TEXT NOT NULL DEFAULT '', "
+    "thread_id TEXT NOT NULL DEFAULT '', mailbox TEXT NOT NULL DEFAULT '', "
+    "rfc_message_id TEXT NOT NULL DEFAULT '', rfc_root_id TEXT NOT NULL DEFAULT '', "
+    "rfc_references TEXT NOT NULL DEFAULT '[]', from_email TEXT NOT NULL DEFAULT '', "
+    "message_date TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', "
+    "via TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0, noted_at TEXT NOT NULL, "
+    "recorded_at TEXT, PRIMARY KEY (entry_id, message_id))",
+    "CREATE INDEX IF NOT EXISTS idx_thread_keys_state ON thread_keys(state)",
+)
+
 # Migrations for existing databases (ALTER TABLE is idempotent-safe via try/except)
 MIGRATIONS = [
     "ALTER TABLE ledger ADD COLUMN conversation_id TEXT",
@@ -489,6 +511,8 @@ MIGRATIONS = [
     *PARTS_MIGRATIONS,
     # The people a row involves (item_people, above).
     *ITEM_PEOPLE_SCHEMA,
+    # The mail ids beside a row (thread_keys, above).
+    *THREAD_KEYS_SCHEMA,
 ]
 
 # The id prefixes of the rows preprocess.py's inbox detectors write: one
@@ -1778,6 +1802,8 @@ LODGE_STEPS = {
               "the sender as asker, the other side as waiting_on, the Cc as copied, the record's "
               "about and owed_to; an owner process resolves each to a person at once, any other "
               "leaves person_id for the owner's pass; folded into the add event",
+    "thread_keys": "a pending line in thread_keys for a row lodged from a message, with no mail "
+                   "read (note_thread_key); a failure to write it never stops the row",
 }
 # The steps intake leaves out: preprocess.py's rows, add_entry, the
 # kept-mail rows.
@@ -1793,6 +1819,39 @@ INTAKE_SKIPS = {
 LODGE_COLUMNS = ("type", "status", "description", "from_email", "from_name",
                  "source_message_id", "conversation_id", "gmail_thread_id", "date_identified",
                  "deadline", "follow_up_after", "last_action", "notes", "priority", "source")
+
+
+def note_thread_key(db, entry_id: str, fields: dict, *, via: str = "lodge") -> bool:
+    """A pending thread_keys line for the message a row names (`fields`:
+    its source_message_id, conversation_id, gmail_thread_id, from_email),
+    written under a savepoint in the caller's transaction. No mail is read
+    and nothing is committed. A line already there stays as it is. Never
+    raises: a database with no thread_keys table, or any other failure,
+    leaves the row's own write untouched and returns False."""
+    try:
+        mid = str(fields.get("source_message_id") or "").strip()
+        if not mid:
+            return False
+        conv = str(fields.get("conversation_id") or "").strip()
+        gmail = str(fields.get("gmail_thread_id") or "").strip()
+        hint = "gmail" if (gmail and not conv) or str(entry_id).startswith("gmail-") else ""
+        sender = str(fields.get("from_email") or "").strip().lower()[:320]
+        db.execute("SAVEPOINT thread_key")
+    except Exception:
+        return False
+    try:
+        db.execute("INSERT OR IGNORE INTO thread_keys (entry_id, message_id, provider, thread_id, "
+                   "from_email, via, noted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (entry_id, mid, hint, conv or gmail, sender, via, _now()))
+        db.execute("RELEASE thread_key")
+        return True
+    except Exception:
+        try:
+            db.execute("ROLLBACK TO thread_key")
+            db.execute("RELEASE thread_key")
+        except Exception:
+            pass
+        return False
 
 
 def _sql_row(db, entry_id: str):
@@ -1981,6 +2040,8 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
                       surface=surface, verb=verb, extra={"people": linked} if linked else None)
         if parent_id:
             roll_up(db, parent_id, cause={"kind": "add", "part": entry_id})
+        if "thread_keys" not in skip:
+            note_thread_key(db, entry_id, fields)
         if own:
             db.commit()
         placed = {} if "placement" in skip else \

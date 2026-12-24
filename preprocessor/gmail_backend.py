@@ -414,14 +414,18 @@ class GmailBackend:
             self._service = service
         return self._service
 
-    def _execute(self, request):
+    def _execute(self, request, *, deadline=None):
         """Run one request, again after each RETRY_WAITS on a rate refusal
-        or a 5xx; a call that still ends on a rate refusal counts."""
+        or a 5xx; a call that still ends on a rate refusal counts. With
+        `deadline` (a time.monotonic() value) it does not wait to retry
+        past it."""
         global _throttled
         http_error = _http_error_class()
         last = None
         for wait in (0,) + tuple(RETRY_WAITS):
             if wait:
+                if deadline is not None and time.monotonic() + wait > deadline:
+                    break
                 _sleep(wait)
             try:
                 return request.execute()
@@ -433,12 +437,12 @@ class GmailBackend:
             _throttled += 1
         raise last
 
-    def _get(self, message_id: str, fmt: str = "full", headers=None) -> dict:
+    def _get(self, message_id: str, fmt: str = "full", headers=None, *, deadline=None) -> dict:
         kw = {"userId": "me", "id": message_id, "format": fmt}
         if headers:
             kw["metadataHeaders"] = list(headers)
         try:
-            return self._execute(self._svc().users().messages().get(**kw))
+            return self._execute(self._svc().users().messages().get(**kw), deadline=deadline)
         except _http_error_class() as e:
             if _status(e) == 404:
                 raise NotFound(f"message {message_id}") from None
@@ -571,10 +575,10 @@ class GmailBackend:
             raise LookupError(f"no well-known Gmail folder named {name!r}")
         return {"id": WELL_KNOWN[key]}
 
-    def get_message_fields(self, message_id: str, fields) -> dict:
+    def get_message_fields(self, message_id: str, fields, *, deadline=None) -> dict:
         fields = _field_list(fields)
         if set(fields) - MINIMAL_FIELDS:
-            raw = self._get(message_id)
+            raw = self._get(message_id, deadline=deadline)
             m = to_message(raw, self._labels(), full_body="body" in fields)
             payload = raw.get("payload") or {}
             m["internetMessageId"] = _headers(payload).get("message-id", "")

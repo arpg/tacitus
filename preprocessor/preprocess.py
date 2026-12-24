@@ -2432,6 +2432,11 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
         # His word at the close stands on the new ask: the notes were just
         # replaced by the new message's.
         _ledger_mod.carry_owner_decisions(entry_id)
+        try:
+            import thread_keys
+            thread_keys.note(entry_id, via="renew")
+        except Exception:
+            pass
         print(f"  reopened {entry_id}: a new message arrived after its close", file=sys.stderr)
         return True
     except Exception as e:
@@ -2477,6 +2482,26 @@ def _row_people(item: dict) -> dict:
     if isinstance(rec, dict):
         out["record"] = rec
     return out
+
+
+# Set by a run from the command line: only a real run reads mail for the
+# thread keys, never an import of this module.
+THREAD_KEYS_FILL = False
+
+
+def _record_thread_keys() -> None:
+    """The new rows' mail ids, read from the provider (thread_keys.fill): a
+    few single-message reads a run, after the rows are written. Nothing
+    joins on what it records, and no failure here reaches intake."""
+    if not THREAD_KEYS_FILL:
+        return
+    try:
+        import thread_keys
+        got = thread_keys.fill(graph, via="intake")
+        if got.get("read"):
+            print(f"  Thread keys: {got['recorded']} recorded of {got['read']} read", file=sys.stderr)
+    except Exception as e:
+        print(f"  thread keys skipped: {type(e).__name__}", file=sys.stderr)
 
 
 def update_ledger_from_analysis(
@@ -2578,6 +2603,7 @@ def update_ledger_from_analysis(
                 "metadata": {"receipt_message_ids": finding["receipt_message_ids"]},
             }, by="detector:travel", verb="intake", skip=INTAKE_ROW_SKIPS)
 
+    _record_thread_keys()
     # Return current open entries for the briefing
     return _ledger_mod.get_open_entries()
 
@@ -3728,6 +3754,7 @@ if __name__ == "__main__":
     import mail_snapshot
     if accounts.share_tick_reads(mail_snapshot.MAX_AGE_WINDOW):
         graph = accounts.with_shared_reads(graph)
+    THREAD_KEYS_FILL = True
 
     if args.mode in ADMISSIONS_SWEEP_MODES:
         import admissions_filter

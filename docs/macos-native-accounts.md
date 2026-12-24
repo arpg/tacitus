@@ -589,6 +589,76 @@ later hardening.
   message. With no such message the reply fails with `not-found` and the
   row is reported; it never falls to the newest message under the root.
 
+**Built: the record, and a measure. Nothing joins on it.** The ledger
+database has a side table, `thread_keys`, with one line per row and
+message the row was lodged from (`preprocessor/thread_keys.py`). The
+ledger's own columns are as they were.
+
+- *What a line holds.* What the provider said of the message: the
+  provider, the account, the folder it was in, the provider's own message
+  id and conversation id, the date. And what the sender wrote: the
+  Message-ID, the root, and the References chain (its root and its newest
+  ids). The sender's address on a line is the one the row was lodged
+  with; the read never writes one.
+- *A message kept on the machine.* The read is the owner's, and the table
+  is one the assistant's account reads, so a line holds no more than a
+  hosted lane may read of the message. The read decides the keep level
+  from the message itself and its records. At "Kept on your machine" the
+  line is `kept`: it holds the provider's conversation id and the date,
+  and no Message-ID, no References and no folder. When the keep rules
+  cannot be read, the run writes nothing.
+- *How it is made.* A new row that names a message gets a `pending` line
+  in the row's own write, with no mail read. Intake then reads each
+  pending message once, by the provider's id, a few a run, on Outlook and
+  on a Gmail install. The run has 20 seconds, and each read gets what is
+  left of them as its deadline. When the provider is down, throttles or
+  does not answer, the run ends and no line counts a try. A read that
+  fails for the line's own reason leaves the line for the next run, three
+  times at most, then `failed`. An id the provider does not know (a moved
+  or deleted message, a row whose id is not a mail id) is `gone` after one
+  read. A failure at either step never stops a row.
+- *The rule a reader of a line keeps.* A Message-ID is a hint. It counts
+  only together with the mailbox the message was found in and the
+  provider's own id for it, both read from the provider by that id and
+  never by a search for the Message-ID. When two messages of one account
+  are recorded with one Message-ID, both lines are `ambiguous` and no
+  rule picks one. The table is in the ledger database, which the
+  assistant's account writes, so a reader that acts on a line reads the
+  provider again and requires it to agree.
+- *One message, two ids.* A message moved to another folder has a new
+  provider id on Outlook. Two lines with one Message-ID are one message
+  when the provider gave both the same conversation id and the same date;
+  any other pair is two messages, and `ambiguous`.
+- *Rows from before the table.* `backfill` notes and reads lines for open
+  rows and rows closed in the last 30 days, 500 a run at most. A person
+  runs it; no deploy step, timer or hook does. It reads mail, so the
+  owner's account runs it (the assistant's account gets exit 2 and "run
+  it as the owner"), from the install's code folder, with `EA_DIR` set to
+  the install's data folder as the owner's timer line for `run-agent.sh`
+  sets it:
+
+  ```bash
+  EA_DIR=<the install's data folder> .venv/bin/python3 preprocessor/thread_keys.py backfill --limit 50
+  ```
+
+  Run it again while `left` is above 0. `other_provider` counts pending
+  lines of a mailbox this install's mail backend does not read (a second
+  Gmail mailbox beside Outlook); no run here reads them. `--retry-failed`
+  reads `failed` lines again.
+- *The measure.* `thread_keys.py compare` reads the ledger and prints
+  counts only: how many of the provider's threads a join on the root, and
+  a join on the whole chain, would keep whole, split or merge, and how
+  many rows are left out and why (pending, no Message-ID, kept,
+  ambiguous). `thread_keys.py status` prints the lines by state; a state
+  the module did not write prints as `other`. Either account runs these
+  two. An owner process opens only the install's own ledger, so `compare
+  --db <another file>` is for the assistant's account.
+
+Not built: the columns on `case_parts`, `project_messages` and the sent
+index, the resolver, the fallback join, `check` and the corpus replay of
+`shadow`. A row of a second Gmail mailbox beside Outlook keeps a pending
+line: this slice reads the install's own mail backend only.
+
 The tests name both cases with made-up mail: a second message with the
 row's Message-ID from another sender (the resolver answers `ambiguous`
 on the fake Graph, the fake Gmail and the fake helper; no draft and no
@@ -982,6 +1052,7 @@ are complete.
 | `preprocessor/availability.py` | the providers `graph`, `owa`, `none`, `LocalFirst`, the seam `scheduling_engine._schedule_detail` calls |
 | `preprocessor/ea_config.py` | `mail.backend`, `calendar.backend`, `availability.provider` and `get_backends()` |
 | `preprocessor/accounts.py` | the seam the readers take their mail and calendar client from, the contract a backend meets, the doctor's backend rows |
+| `preprocessor/thread_keys.py` | the mail ids beside a ledger row (the `thread_keys` table): `fill`, `backfill`, `compare`, `status`, and the rule in `usable` |
 | `scripts/ea-doctor.py` | `check_native_accounts`; `check_backends` fails a backend the seam has not wired |
 | `deploy/macos/tacitus-native/main.swift` | the helper: EventKit, Contacts, the permission checks, `call` and `serve` |
 | `deploy/macos/tacitus-native/mail.js` | the Mail verbs, JXA |
