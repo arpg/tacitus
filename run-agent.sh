@@ -868,12 +868,6 @@ ALLOWED_TOOLS+=",Bash(python3 ${EA_BOT_SCRIPT_DIR}/preprocessor/style_profiles.p
 # The remote email writer (CLAUDE.md "Drafting in the user's voice"). As
 # ea-bot it only forwards to the owner-side mediator, which holds the endpoint key.
 ALLOWED_TOOLS+=",Bash(python3 ${EA_BOT_SCRIPT_DIR}/preprocessor/email_writer.py write *)"
-# CLAUDE.md's "User-stated closure is a bug" section MANDATES this call after
-# every user-stated ledger closure; without the grant the agent hits the
-# permission gate and the only feedback signal on scrubber gaps is lost.
-# It appends one JSONL line to ~/.ea/logs/missed-closures.log
-# and reads evidence through graph_actions' read verbs only.
-ALLOWED_TOOLS+=",Bash(python3 ${EA_BOT_SCRIPT_DIR}/preprocessor/log_missed_closure.py *)"
 # CLAUDE.md documents this as THE way a cron/external invocation attaches a
 # file or posts into a Slack thread. Running as ea-bot it holds no Slack
 # token, so it stages into ~/.ea/state/outbox/ for the token-holding bot.
