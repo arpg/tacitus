@@ -503,7 +503,8 @@ def src_boundary(ctx: Ctx) -> list[Condition]:
     detail = (f"The boundary audit (scripts/boundary-audit.py), checked {_iso(_ts(doc.get('checked')))}:\n"
               + "\n".join(f"{s} {n}" for s, n in sorted(rows))
               + "\nIts table with each fix is in the owner's boundary-audit.log."
-              + "\nThe audit runs once a day. After a fix, python3 scripts/boundary-audit.py on the "
+              + "\nThe audit runs once a day, and again at the end of each owner step that changes what it checks. "
+                "After a fix by hand, python3 scripts/boundary-audit.py on the "
                 "computer checks again now, and this clears when every check passes.")
     if failed:
         return [Condition("boundary", "problem", "A safety check failed",

@@ -1,6 +1,9 @@
 __pycache__/
 .venv/
 venv/
+# Left by a venv step that stops part-way (docs/SETUP.md).
+.venv.new/
+.venv.old/
 *.pyc
 *.pyo
 .env

@@ -462,6 +462,8 @@ if [ "$ok" = 1 ]; then
     echo "[services] done. The jobs ($JOBS) run as $OWNER from $LIVE with owner-private environment files only."
     echo "[services] next, mail mediation: sudo bash $REPO_DIR/deploy/enable-mail-mediation.sh"
     echo "[services] confirm the chat values printed in step 3; then run: $VENV_PY $REPO_DIR/scripts/ea-doctor.py"
+    . "$REPO_DIR/deploy/audit-refresh.sh"
+    audit_refresh "$OWNER" "$REPO_DIR"
 else
     echo "[services] WARNING: a job is not running as expected. Logs: $PRIV/logs/*.launchd.log" >&2
     echo "[services] a job reported NOT loaded above: run the bootstrap command it printed, then --status" >&2

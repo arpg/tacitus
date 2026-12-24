@@ -121,6 +121,8 @@ OWNER_CHAT="$PRIV/chat.json"
 . "$REPO_DIR/deploy/mediator-sandbox.sh"
 # Where the code comes from, and the copy kept of a drop-in that changes.
 . "$REPO_DIR/deploy/harden-steps.sh"
+# The daily boundary audit, run once more when this step ends well.
+. "$REPO_DIR/deploy/audit-refresh.sh"
 # A run that stops part-way still prints the way back to each drop-in it
 # changed (the last lines of a whole run print it first, and only once).
 trap 'dropin_undo_print >&2' EXIT
@@ -473,6 +475,7 @@ if [ -z "$UNITS" ]; then
     echo "[harden] 7/7  no unit to restart"
     echo "[harden] done. The code tree is at $LIVE and the owner-private files are seeded; no service runs on this install."
     echo "[harden] then run: $VENV_PY $REPO_DIR/scripts/ea-doctor.py"
+    audit_refresh "$OWNER" "$REPO_DIR"
     exit 0
 fi
 # The mediator in its new sandbox must answer one harmless request through
@@ -567,6 +570,7 @@ if [ "$ok" = 1 ]; then
     dropin_undo_print
     [ -z "$MEDIATOR_AA" ] || echo "[harden] the mediator's AppArmor profile: $MEDIATOR_AA_FILE (apparmor_parser -R it, then remove it, to drop it)."
     [ "$BOT_RETIRE" = 0 ] || echo "[harden] the bot is not hardened yet: retire its user unit (above) and run this script again."
+    audit_refresh "$OWNER" "$REPO_DIR"
 else
     echo "[harden] WARNING: a service is not active on the new path, or the mediator does not answer in its whole sandbox (the lines are above). The bot needs its chat settings: docs/SETUP.md \"Web chat\" or \"Slack\"." >&2
     dropin_undo_print >&2

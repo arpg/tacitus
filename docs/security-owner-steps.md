@@ -22,7 +22,9 @@ with its command:
 - **The doctor.** Run `python3 /opt/ea-system/scripts/ea-doctor.py` as
   yourself. A row that needs you is a `[ WARN ]` or a `[ FAIL ]` with a
   fix line.
-- **The boundary audit.** It runs every day as you. Run it by hand with
+- **The boundary audit.** It runs every day as you, and each owner step
+  that changes what it checks ends by running it once as you, so the
+  status light shows the new result within a minute. Run it by hand with
   `python3 /opt/ea-system/scripts/boundary-audit.py`.
 - **The status light** in the web chat. A security notice stays until
   you read it.

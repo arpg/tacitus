@@ -1303,3 +1303,136 @@ def test_a_confirmed_file_is_refused_unless_the_owners_and_private_under_any_uma
         assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "X"}
     finally:
         os.umask(old)
+
+
+def test_only_a_process_known_to_be_the_residents_is_on_the_resident_side(monkeypatch, tmp_path):
+    """known_resident_side: the owner's process is not, and neither is one
+    that cannot prove it is the owner's on the install's own tree. The
+    resident's account, an account that hosts the tree and a scratch tree
+    are."""
+    import owner_trust as T
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    monkeypatch.setattr(T, "ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid() + 1))
+    monkeypatch.setattr(T, "is_owner_process", lambda: True)
+    assert not T.known_resident_side()
+    # not the owner's, not the resident's, on the install tree: cannot tell
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    assert not T.known_resident_side()
+    # the three ways a process is known to be on the resident's side
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path)
+    assert T.known_resident_side()
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid()))
+    assert T.known_resident_side()
+
+    def no_account(name):
+        raise KeyError(name)
+    monkeypatch.setattr(T.pwd, "getpwnam", no_account)
+    assert not T.known_resident_side()
+    monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+    assert T.known_resident_side()
+
+    # a tree that is not there is hosted by no one
+    monkeypatch.setattr(T, "ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path)
+    assert T.known_resident_side()
+    tree.rmdir()
+    assert not T.known_resident_side()
+
+    # an answer that cannot be had is no proof
+    def boom():
+        raise OSError("no passwd entry")
+    monkeypatch.setattr(T, "install_ea_dir", boom)
+    assert not T.known_resident_side()
+
+
+def test_the_residents_account_is_known_in_a_folder_that_is_gone(monkeypatch, tmp_path):
+    """The account decides before any path is looked at, and the current
+    folder matters to a relative path only."""
+    import owner_trust as T
+
+    def gone():
+        raise FileNotFoundError("getcwd")
+    base = os.path.realpath(tmp_path)
+    monkeypatch.setattr(T.os, "getcwd", gone)
+    assert T.held_path(Path(base) / "new") == (os.path.join(base, "new"), True)
+    with pytest.raises(FileNotFoundError):
+        T.held_path("new")
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid()))
+    monkeypatch.setattr(T, "install_ea_dir", gone)
+    assert T.known_resident_side()
+
+
+def _shared_home(monkeypatch, tmp_path):
+    """The owner's home with `.ea` a link into a home that another account
+    can change (group and others may write it), and the process on that
+    tree with its owner proof gone for the moment."""
+    import owner_trust as T
+    home, other = tmp_path / "me", tmp_path / "other"
+    for d in (home, other, other / "tree", other / "second"):
+        d.mkdir()
+    other.chmod(0o777)
+    (home / ".ea").symlink_to(other / ".ea")
+    (other / ".ea").symlink_to(other / "tree")
+    monkeypatch.setattr(T, "owner_home", lambda: home)
+    monkeypatch.setattr(T, "install_ea_dir", lambda: home / ".ea")
+    monkeypatch.setattr(T, "ea_dir", lambda: other / ".ea")
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid() + 1))
+    return T, home, other
+
+
+def test_an_entry_that_changes_between_two_looks_proves_no_resident_side(monkeypatch, tmp_path):
+    """The entry both trees pass through is the other account's to change.
+    Whatever it leads to at each look, the owner's process is not read as
+    the resident's."""
+    T, home, other = _shared_home(monkeypatch, tmp_path)
+    real, looks = os.path.realpath, []
+
+    def swapping(path, **kw):
+        looks.append(path)
+        (other / ".ea").unlink()
+        (other / ".ea").symlink_to(other / ("tree" if len(looks) % 2 else "second"))
+        return real(path, **kw)
+    monkeypatch.setattr(T.os.path, "realpath", swapping)
+    for _ in range(4):
+        assert not T.known_resident_side()
+    monkeypatch.setattr(T.os.path, "realpath", real)
+    # the entry leads into the owner's own home: that is no tree he hosts
+    (home / "x").mkdir()
+    (other / ".ea").unlink()
+    (other / ".ea").symlink_to(home / "x")
+    assert not T.known_resident_side()
+    # another spelling in that home is no proof either; a tree of one's own is
+    monkeypatch.setattr(T, "ea_dir", lambda: other / "second")
+    assert not T.known_resident_side()
+    monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+    assert T.known_resident_side()
+
+
+def test_held_path_stops_where_another_account_can_change_the_way(tmp_path):
+    import owner_trust as T
+    base = Path(os.path.realpath(tmp_path))
+    mine, shared = base / "mine", base / "shared"
+    mine.mkdir(mode=0o755)
+    shared.mkdir()
+    (shared / "sub").mkdir()
+    shared.chmod(0o777)
+    (base / "link").symlink_to("mine")
+    (base / "over").symlink_to(shared / "sub")
+    (base / "loop").symlink_to("loop")
+    assert T.held_path(base / "link") == (str(mine), True)
+    assert T.held_path(base / "link" / ".." / "mine" / "new") == (str(mine / "new"), True)
+    assert T.held_path(base / "over") == (str(shared / "sub"), False)
+    assert T.held_path(shared / "sub" / ".." / "x") == (str(shared / "x"), False)
+    with pytest.raises(OSError):
+        T.held_path(base / "loop")
+    # a sticky folder: an entry of one's own stays, a missing one is anybody's
+    shared.chmod(0o1777)
+    assert T.held_path(shared / "sub") == (str(shared / "sub"), True)
+    assert T.held_path(shared / "none") == (str(shared / "none"), False)
