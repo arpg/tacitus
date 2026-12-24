@@ -533,6 +533,104 @@ def test_check_lines_are_capped():
     assert "(and 3 more of these)" in out
 
 
+# --- one line for the hops of one link on a listed host -----------------------
+
+def _hops(n=5, *, ts="2026-09-28T10:00:{:02d}Z", host=TENANT, tag="a"):
+    """`n` redirect hops, each a sign-in page that wraps the page that asked."""
+    return [_rec("fetch", ts=ts.format(i), hop=i, method="requests", host=host,
+                 url=_q(host, f"/_layouts/15/{tag}{i}.aspx", Source=FILE + "?" + "x" * i))
+            for i in range(n)]
+
+
+def _check_lines(recs):
+    return [ln for ln in R.render(R.analyze(recs)).splitlines() if ln.startswith("- CHECK URL")]
+
+
+def test_the_hops_of_one_link_on_a_listed_host_share_one_line(query_host):
+    recs = _hops(5)
+    rep = R.analyze(recs)
+    assert len(rep["exfil"]) == 5 and R.has_flags(rep) and R.owner_flags(rep)
+    (line,) = _check_lines(recs)
+    longest = len(FILE) + 5
+    assert f"(query value of up to {longest} characters) to {TENANT}: 5 requests" in line
+    assert recs[0]["url"][:160] in line and "logs/outbound-review.log" in line
+    log = R.grouped_requests(rep)
+    assert len(log) == 5 and all(json.dumps(r["url"]) in ln for r, ln in zip(recs, log))
+
+
+def test_the_hops_keep_a_line_each_on_a_host_the_owner_does_not_list():
+    assert len(_check_lines(_hops(5))) == 5
+    assert R.grouped_requests(R.analyze(_hops(5))) == []
+
+
+def test_a_request_that_is_not_a_hop_of_that_link_keeps_its_own_line(query_host):
+    first, second, third = _hops(3)
+
+    def lines(*recs):
+        return len(_check_lines(list(recs)))
+    assert lines(first, second, third) == 1
+    # another host in the same walk
+    other = _hops(3, host="files.example.org")[1]
+    assert lines(first, other, third) == 2
+    # the host named with a port or user info
+    for authority in (TENANT + ":8443", "pat@" + TENANT):
+        assert lines(first, dict(second, url=second["url"].replace(TENANT, authority, 1))) == 2
+    # an email address, in a hop of the same walk
+    mail = dict(second, url=second["url"] + "&to=mika%40example.edu")
+    out = _check_lines([first, mail, third])
+    assert len(out) == 2 and "email address in the URL" in out[1]
+    # another reason: an encoded value, a path segment
+    assert lines(first, dict(second, url=_q(v=B64))) == 2
+    assert lines(first, dict(second, url=_q(page="/" + "word-" * 40))) == 2
+    assert lines(dict(first, url=_q(u=FILE + "?x", v=B64)),
+                 dict(second, url=_q(v=B64, u=FILE + "?x"))) == 2
+    # two reasons of one kind, but about the path
+    assert lines(*(dict(r, url=_q(page=f"/{i}" + "word-" * 40))
+                   for i, r in enumerate((first, second)))) == 2
+    # a time past the minute, one that is not a time, and none
+    assert lines(first, dict(second, ts="2026-09-28T10:01:00Z")) == 1
+    for ts in ("2026-09-28T10:01:01Z", "soon", None):
+        assert lines(first, dict(second, ts=ts)) == 2
+
+
+def test_the_requests_of_another_walk_or_module_keep_their_own_line(query_host):
+    """The log names no process; the hop numbers of one redirect walk do."""
+    a, b = _hops(2), _hops(2, ts="2026-09-28T10:00:3{}Z", tag="b")
+    assert len(_check_lines(a + b)) == 2
+    # the same two walks at the same time, their records mixed: never one line for both
+    assert len(_check_lines([a[0], b[0], a[1], b[1]])) >= 2
+    assert len(_check_lines([a[0], dict(b[1], hop=2)])) == 2
+    assert len(_check_lines([a[0], dict(a[1], method="HEAD")])) == 2
+    assert len(_check_lines([a[0], dict(a[1], source="list_digest")])) == 2
+    # a walk's unflagged first request still starts a new walk
+    plain = _rec("fetch", url=f"https://{TENANT}/", host=TENANT, hop=0, method="requests")
+    assert len(_check_lines([a[0], plain, b[1]])) == 2
+    # the browser's records have no hop number
+    assert len(_check_lines([{k: v for k, v in r.items() if k != "hop"} for r in a])) == 2
+
+
+def test_a_long_encoded_value_does_not_go_under_a_long_page_address(query_host):
+    """Both flag by length alone, so the reason does not tell them apart."""
+    first, second = _hops(2)
+    blob = dict(second, url=_q(v=B64 * 5))
+    assert "query value of" in R.exfil_reason(blob["url"])
+    assert len(_check_lines([first, blob])) == 2
+
+
+def test_a_capped_list_counts_the_requests_and_not_the_lines(query_host):
+    others = [_rec("fetch", url=f"https://x{i}.example/c?d={B64}", host=f"x{i}.example")
+              for i in range(R.MAX_CHECK_LINES)]
+    rep = R.analyze(others + _hops(5))
+    assert len(rep["exfil"]) == R.MAX_CHECK_LINES + 5
+    assert "(and 5 more of these)" in R.render(rep)
+
+
+def test_a_webfetch_to_a_listed_host_keeps_its_own_line(query_host):
+    recs = [_web("webfetch", host=TENANT, url=r["url"], hop=r["hop"]) for r in _hops(3)]
+    out = R.render(dict(R.analyze([]), **R.analyze_web_tools(recs)))
+    assert out.count("- CHECK WebFetch") == 3
+
+
 # --- the cursors: one per log, by byte offset ---------------------------------
 
 from datetime import datetime, timezone  # noqa: E402
@@ -725,6 +823,23 @@ def test_a_clear_review_posts_on_mondays_only_and_still_advances(logs, tmp_path,
     monkeypatch.setattr(mod, "_today", lambda: datetime(2026, 11, 16))   # a Monday
     assert mod.main() == 0 and len(posts) == 2 and "Nothing looked off." in posts[-1]
     assert kinds[-1] == {"diagnostic": True, "light": ""}
+
+
+def test_the_jobs_log_has_each_request_of_a_shared_line(logs, tmp_path, monkeypatch, capsys, query_host):
+    from preprocessor import chat_notify
+    paths, specs = logs
+    mod = _script(monkeypatch, tmp_path, specs)
+    posts = []
+    monkeypatch.setattr(chat_notify, "health_channel_key", lambda: "health")
+    monkeypatch.setattr(chat_notify, "post", lambda key, text, **kw: posts.append(text) or True)
+    recs = _hops(3)
+    recs[1]["url"] += "&z=a\n- BLOCKED made up"
+    _add(paths["fetch_url"], *recs)
+    assert mod.main() == 0
+    assert posts[-1].count("- CHECK URL") == 1 and "3 requests" in posts[-1]
+    out = capsys.readouterr().out
+    assert all(json.dumps(r["url"]) in out for r in recs)
+    assert "\n- BLOCKED" not in out             # a line break in a URL starts no line
 
 
 # --- a lost, refused or bad cursor never skips a window silently -------------

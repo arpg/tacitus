@@ -2133,6 +2133,15 @@ short names (hex or base32 in parts, or parts between ordinary words), nor
 an address written another way. The URL's own path and many short values
 already pass hex cut that way on every host. So list only a host whose
 operator may see that data. A name with a wildcard is not used.
+The post gives one CHECK line to the flagged redirects of one link on such a
+host. These are requests of one redirect walk, inside a minute, flagged for
+the same kind of reason about a query value. The line gives their number and
+the first URL. The review's own log, `~/.ea-private/logs/outbound-review.log`,
+has each whole URL. No check changes, and the number of further requests at
+the end of a long list counts requests, not lines. Another host, an email
+address, another reason, another walk, a request of the assistant's browser
+and a `WebFetch` keep a line each. A long value that also reads as encoded
+does not go under a long page address.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.
