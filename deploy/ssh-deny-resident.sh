@@ -31,7 +31,7 @@ DARWIN=0
 # sshd lives in /usr/sbin, which a Mac's sudo may leave off PATH.
 PATH="$PATH:/usr/sbin:/sbin"
 
-REAL_USER="${SUDO_USER:-$(id -un)}"
+REAL_USER="${SUDO_USER:-}"
 _here="${BASH_SOURCE[0]}"; case "$_here" in */*) _here="${_here%/*}" ;; *) _here=. ;; esac
 CODE="$(cd "$_here/.." && pwd)"
 

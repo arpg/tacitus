@@ -30,7 +30,7 @@ else
   CRON_DIR="${EA_CRON_DIR:-/etc}"
 fi
 
-REAL_USER="${SUDO_USER:-$(id -un)}"
+REAL_USER="${SUDO_USER:-}"
 _here="${BASH_SOURCE[0]}"; case "$_here" in */*) _here="${_here%/*}" ;; *) _here=. ;; esac
 CODE="$(cd "$_here/.." && pwd)"
 
