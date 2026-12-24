@@ -46,7 +46,7 @@ import os
 import sys
 
 TOOLS = ("crontab", "systemctl", "loginctl", "launchctl", "pip", "pip3", "sudo", "docker",
-         "timedatectl", "apt", "apt-get", "brew", "useradd", "usermod", "visudo")
+         "timedatectl", "apt", "apt-get", "brew", "useradd", "usermod", "visudo", "tailscale")
 PIP_WRITES = ("install", "uninstall", "download")
 
 
@@ -306,7 +306,7 @@ def install() -> None:
             return
         src = env if env is not None else os.environ
         path = os.fsdecode(src.get("PATH") or src.get(b"PATH") or os.defpath)
-        name = os.path.basename(prog)
+        name = os.path.basename(prog).lower()      # macOS file names are case-insensitive
         said = " ".join(argv)[:160] or prog
         if name in TOOLS or (name.startswith("pip") and name[3:].replace(".", "").isdigit()):
             real = resolve(prog, path)

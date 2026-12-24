@@ -76,6 +76,23 @@ case "$name" in
             echo "Linger=no"
             exit 0
         fi ;;
+    tailscale)
+        if [ "$reads" = 1 ]; then
+            verb=
+            for a in "$@"; do case "$a" in -*) ;; *) verb=$a; break ;; esac; done
+            case "$verb" in
+                status|ip|whois|ping|netcheck|version|metrics|dns|id-token)
+                    echo "failed to connect to local tailscaled; it doesn't appear to be running" >&2
+                    exit 1 ;;
+                serve|funnel)
+                    for a in "$@"; do
+                        if [ "$a" = status ]; then
+                            echo "failed to connect to local tailscaled; it doesn't appear to be running" >&2
+                            exit 1
+                        fi
+                    done ;;
+            esac
+        fi ;;
     timedatectl)
         if [ "$reads" = 1 ] && { [ "$1" = show ] || [ "$1" = status ]; }; then
             echo "Failed to connect to bus: no time service here" >&2

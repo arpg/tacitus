@@ -315,3 +315,55 @@ def test_the_wall_runs_as_ci_runs_it_and_names_the_files_that_failed(tmp_path):
     assert "test_b.py" in row["tail"] and "test_a.py" not in row["tail"]
     cmd = next(c for c in runner.calls if "run_wall.py" in c)
     assert "pytest pyyaml" in cmd and "EA_DIR=~/vmcheck/wallhome/ea" in cmd and "HOME=~/vmcheck/wallhome" in cmd
+
+
+def test_a_failed_early_step_keeps_its_own_lines_in_the_report(tmp_path):
+    early = "".join(f"  overlay line {i}\n" for i in range(40))
+    out = ("steps to run = service-account, overlay, cron\n"
+           "Step 1 of 3: the service account\n  the service account: done\n"
+           "Step 2 of 3: the overlay\n" + early +
+           "  render refused: no such tree\n  the overlay: failed (see above); the steps after it still run\n"
+           "Step 3 of 3: the cron lines\n  the cron lines: done\n"
+           + "".join(f"  audit line {i}\n" for i in range(60)) + "failed: overlay\n")
+    bad = [("root-step.exp", lambda: vic.Result(1, out))]
+    _, rep, _ = _run(tmp_path, overrides=bad)
+    row = next(s for s in rep["steps"] if s["id"] == "root")
+    assert row["result"] == "fail"
+    assert "Step 2 of 3: the overlay" in row["tail"]
+    assert "overlay line 0" in row["tail"] and "render refused: no such tree" in row["tail"]
+    assert "the service account: done" not in row["tail"]
+    assert "overlay line 20" not in row["tail"]           # the middle is left out, and says so
+    assert "lines left out" in row["tail"]
+    assert row["tail"].rstrip().endswith("failed: overlay") and "audit line 59" in row["tail"]
+
+
+def test_a_failed_second_root_run_keeps_its_own_lines_in_the_report(tmp_path):
+    early = "".join(f"  overlay line {i}\n" for i in range(40))
+    bad_out = ("Step 1 of 2: the overlay\n" + early +
+               "  render refused: no such tree\n  the overlay: failed (see above)\n"
+               "Step 2 of 2: the cron lines\n  the cron lines: done\n"
+               + "".join(f"  audit line {i}\n" for i in range(60)) + "failed: overlay\n")
+    good_out = "Step 1 of 2: the overlay\n  the overlay: done\nStep 2 of 2: the cron lines\n  the cron lines: done\n"
+    answers = iter([vic.Result(0, good_out), vic.Result(1, bad_out)])
+    bad = [("root-step.exp", lambda: next(answers))]
+    _, rep, _ = _run(tmp_path, overrides=bad)
+    first = next(s for s in rep["steps"] if s["id"] == "root")
+    row = next(s for s in rep["steps"] if s["id"] == "root-again")
+    assert first["result"] == "pass", first
+    assert row["result"] == "fail"
+    assert "overlay line 0" in row["tail"] and "render refused: no such tree" in row["tail"]
+    assert "lines left out" in row["tail"]
+
+
+def test_many_failed_units_keep_the_first_one_whole_and_mask_sign_in_links():
+    out = "".join(f"Step {i} of 8: unit {i}\n" + "".join(f"  unit {i} line {j}\n" for j in range(30))
+                  + f"  unit {i}: failed\n" for i in range(1, 9))
+    out += "Step 9 of 9: web serve\n  open https://example.test/oauth/abc123 to sign in\n  web serve: failed\n"
+    text = vic._head(vic.failed_sections(out))
+    assert "Step 1 of 8: unit 1" in text and "unit 1 line 0" in text and "unit 1: failed" in text
+    assert "https://example.test/oauth" not in text and "<sign-in link>" in text
+
+
+def test_a_step_that_did_not_fail_adds_no_section():
+    out = "Step 1 of 1: the cron lines\n  the cron lines: done\n"
+    assert vic.failed_sections(out) == ""
