@@ -136,7 +136,18 @@ google-signin/
 outlook-signin/
 deploy-pending.json
 persistence-digest.json
-outbound-review-seen.json"
+outbound-review-seen.json
+failed-turns.json
+commute/
+case-links.json
+transcript-watch.json
+transcript-posts.json
+project-renames.json
+reply-turns.json
+item-threads.json
+home-notes.json
+resident-pending.json
+resident-router.json"
 # Under the owner's home: credential stores, neither read nor written.
 HIDDEN=".ssh/
 .gnupg/

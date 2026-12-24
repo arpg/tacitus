@@ -117,8 +117,9 @@ def _lists() -> tuple[list[str], list[str]]:
 
 
 # What owner processes outside the mediator's sandbox write in the
-# owner-private folder and read back as settings, as the owner's word or as
-# what a button does, each with the file that names it.
+# owner-private folder and read back as settings, as the owner's word, as
+# what a button does or as work to carry on with, each with the file that
+# names it. "name/" is a folder.
 OWNER_WRITTEN = {
     "scripts/update.py": ("update.json", "deploy-pending.json"),
     "preprocessor/accounts.py": ("accounts.json", "native-accounts.json"),
@@ -136,7 +137,7 @@ OWNER_WRITTEN = {
     "preprocessor/publish_gate.py": ("sites.json",),
     "preprocessor/chat_notify.py": ("slack_webhooks.json",),
     "preprocessor/state_tidy.py": ("state-tidy.json",),
-    "preprocessor/transcript_watch.py": ("transcripts.json",),
+    "preprocessor/transcript_watch.py": ("transcripts.json", "transcript-watch.json", "transcript-posts.json"),
     "preprocessor/sandbox_proof.py": ("antigravity-net.json",),
     "preprocessor/gate_passkey_page.py": ("gate-passkey-pending.json",),
     "preprocessor/scheduled_sends.py": ("scheduled-send-rows.json",),
@@ -144,9 +145,20 @@ OWNER_WRITTEN = {
     "preprocessor/draft_outcomes.py": ("chat-cards.json",),
     "preprocessor/chatbot/cases.py": ("letter-cards.json", "case-cards.json"),
     "preprocessor/chatbot/close_cards.py": ("close-proposal-batches.json",),
-    "preprocessor/chatbot/replies.py": ("reply-queue-cards.json",),
+    "preprocessor/chatbot/replies.py": ("reply-queue-cards.json", "reply-turns.json", "home-notes.json"),
     "preprocessor/chatbot/event_cards.py": ("guestless-events.json",),
     "preprocessor/persistence_digest.py": ("persistence-digest.json",),
+    "preprocessor/house_style.py": ("signature.txt",),
+    "scripts/install/setup.sh": ("crontab-template.txt",),
+    "preprocessor/owner_staged.py": ("owner-staged.jsonl", "owner-typed-words.jsonl"),
+    "preprocessor/google_signin.py": ("google-signin/",),
+    "preprocessor/outlook_signin.py": ("outlook-signin/",),
+    "preprocessor/chatbot/quick.py": ("failed-turns.json",),
+    "preprocessor/commute.py": ("commute/",),
+    "preprocessor/case_links.py": ("case-links.json",),
+    "preprocessor/project_rename.py": ("project-renames.json",),
+    "preprocessor/item_threads.py": ("item-threads.json",),
+    "preprocessor/resident_bridge.py": ("resident-pending.json", "resident-router.json"),
 }
 
 
@@ -155,8 +167,10 @@ def test_what_an_owner_process_writes_and_trusts_is_in_both_lists(source):
     linux, mac = _lists()
     text = (ROOT / source).read_text()
     for name in OWNER_WRITTEN[source]:
-        assert name in text, f"{source} no longer names {name}: move or drop it here and in both lists"
-        assert name in linux and name in mac, name
+        stem = name.rstrip("/")
+        named = f'"{stem}"' if name.endswith("/") else stem
+        assert named in text, f"{source} no longer names {name}: move or drop it here and in both lists"
+        assert stem in linux and name in mac, name
 
 
 def test_the_profile_denies_the_macos_services_a_mediator_never_needs():

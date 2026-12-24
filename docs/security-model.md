@@ -1194,7 +1194,8 @@ the owner-private directory. Of that owner-private directory, what owner
 processes outside the sandbox load and trust stays read-only: the
 services' env files, the chat, mail account and update settings, the
 plugin lock and its policy, the card and confirmation stores, the record
-of your own words, the web chat's store and keys. `PRIVATE_READONLY` in
+of your own words, the work the chat bot carries on with after a restart
+or a failed turn, the web chat's store and keys. `PRIVATE_READONLY` in
 `deploy/mediator-sandbox.sh` and in `deploy/macos/mediator-sandbox.sh`
 is the list, the same names in both, which a test compares. A new file
 that an owner process writes there and trusts goes in both. A longer
