@@ -151,6 +151,7 @@ OWNER_WRITTEN = {
     "preprocessor/house_style.py": ("signature.txt",),
     "scripts/install/setup.sh": ("crontab-template.txt",),
     "preprocessor/owner_staged.py": ("owner-staged.jsonl", "owner-typed-words.jsonl"),
+    "preprocessor/chatbot/staged_claims.py": ("event-claims/",),
     "preprocessor/google_signin.py": ("google-signin/",),
     "preprocessor/outlook_signin.py": ("outlook-signin/",),
     "preprocessor/chatbot/quick.py": ("failed-turns.json",),
