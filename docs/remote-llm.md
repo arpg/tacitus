@@ -427,8 +427,10 @@ What the sender chose lifts nothing: a sentence that says the message
 answers the user, a sentence that introduces a student, a colleague on
 the Cc line. The admissions filter still leaves such a message in the
 inbox. So a referral from a person the user has never written to is kept
-on the machine until the user answers it. A record that still holds an
-older exemption of that kind reads `local` too.
+on the machine until the user answers it. The answer counts when it is in
+the sent mail of the mailbox the owner's mail tick reads: one sent from a
+second account, such as Gmail beside Outlook, does not lift the level. A
+record that still holds an older exemption of that kind reads `local` too.
 
 ```
 preferences.py list --scope privacy
@@ -962,6 +964,9 @@ and a member list Graph cut short count as a person the rules cannot
 check. When the keep list or a rule names an address or a domain, a chat
 with such a person is kept. The teams-dms plugin gives no address for
 anyone, so with such a rule every chat it reads is kept in the briefing.
+When the rules file or the matcher of an active rule cannot be read, every
+chat is kept, and `ea-doctor.py` says what to repair. A Teams answer with
+content outside its list of chats is refused.
 
 Not covered: the user's own sent mail where it appears, ledger notes
 written before enforce, and the other verbs of a plugin.

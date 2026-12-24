@@ -42,9 +42,9 @@ The level comes from matchers checked in this order:
                message answers the user, words that introduce a student,
                a colleague copied on it. The admissions filter still
                leaves such a message in the inbox, and it stays kept
-               until the user answers. The project store, the style
-               profiles, the VIP file and the list settings are resident
-               space and never count. (Which addresses are the user's and
+               until the user answers from the mailbox the EA reads.
+               The project store, the style profiles, the VIP file and
+               the list settings are resident space and never count. (Which addresses are the user's and
                which domains are internal still comes from the profile,
                user-profile.json, as everywhere else.)
   attachments  the files on topic mail stay local at every level; a
@@ -404,7 +404,8 @@ def adopt() -> dict:
 
 def _owner_data() -> dict:
     """The owner store, adopted on the first read. A store that cannot be
-    read gives the built-in rules alone: the strictest the code holds."""
+    read gives the built-in rules alone, marked `unread`: the strictest
+    the code holds for mail, and chat_decision keeps every chat."""
     try:
         data = read_store()
         if data is not None:
@@ -415,7 +416,7 @@ def _owner_data() -> dict:
     except Exception as e:
         print(f"privacy_rules: the rules in force are unreadable, the built-in rules apply: {str(e)[:160]}",
               file=sys.stderr)
-        return {"rules": []}
+        return {"rules": [], "unread": True}
 
 
 def _view_data() -> dict:
@@ -690,15 +691,19 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     """Everything a decision reads besides the message. Each part can be
     given (a test); the rest is read: the rules in force, the user's
     threads from the tick state, the engaged store and the admissions
-    filter's owner-private context."""
+    filter's owner-private context. `unread` is True when the rules, or
+    the matcher of an active one, could not be read."""
     cfg = cfg if cfg is not None else remote_llm.config()
+    unread = False
     if rules is None:
         try:
+            data = data if data is not None else rules_data()
             rules = effective(data)
+            unread = bool(data.get("unread") or unreadable(data))
         except Exception as e:
             print(f"privacy_rules: the store is unreadable, the built-in rules apply: {str(e)[:120]}",
                   file=sys.stderr)
-            rules = effective({"rules": []})
+            rules, unread = effective({"rules": []}), True
     is_owner = remote_llm._owner()
     own_convs = set(own_convs) if own_convs is not None else (_own_convs() if is_owner else set())
     engaged = {str(a).lower() for a in (engaged if engaged is not None else (load_engaged() if is_owner else {}))}
@@ -706,7 +711,7 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     if af_ctx is None:
         af_ctx = _admissions_context(user, engaged, own_convs)
     return {"cfg": cfg, "keep": remote_llm.keep_list(cfg), "rules": rules, "own_convs": own_convs,
-            "engaged": engaged, "user": user, "af": af_ctx}
+            "engaged": engaged, "user": user, "af": af_ctx, "unread": unread}
 
 
 def context(*, refresh: bool = False) -> dict:
@@ -919,7 +924,10 @@ def chat_decision(chat: dict, ctx: dict) -> dict:
     not give counts as kept on the machine when the keep list or a rule
     names an address or a domain; one with no full name does too, when a
     rule names a person by name. So a rule that cannot be checked keeps
-    the chat."""
+    the chat, and rules that cannot be read (`unread`) keep every chat."""
+    if ctx.get("unread"):
+        return {"level": "local", "reason": "the rules cannot be read", "rule": "", "files_kept": True,
+                "engaged": ""}
     keep, rules = ctx.get("keep") or {}, ctx.get("rules") or []
     closer = {r.get("match") for r in rules if r.get("match") in PERSON_MATCHES and r.get("level") != "full"}
     by_address = bool(keep.get("domains") or keep.get("addresses") or closer & {"person", "domain"})
@@ -987,7 +995,9 @@ def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
     bad = unreadable()
     if bad:
         fixes.append(f"rules the code cannot read: {', '.join(bad[:5])} (add --match and --level, "
-                     "or retire them)")
+                     "or retire them); every Teams chat is kept until then")
+    elif ctx["unread"]:
+        fixes.append(f"your privacy rules cannot be read, so every Teams chat is kept: repair {store_path()}")
     by_name = name_openers()
     if by_name:
         fixes.append(f"rules by name that would open mail now only keep it closer: {', '.join(by_name[:5])} "

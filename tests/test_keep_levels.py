@@ -802,6 +802,31 @@ def test_the_keep_rules_failing_closes_every_chat(env, monkeypatch):
     assert _is_kept(chat)
 
 
+@pytest.mark.parametrize("broken", ["not json", "[]", "open to all", "a matcher"])
+def test_rules_that_cannot_be_read_close_every_chat(env, broken):
+    """The rule loader falls back to the built-in rules, which hold no
+    person's rule: a chat is kept then, and the install check says why."""
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    _rules({"text": "Keep Pat closer.", "match": f"person:{COLLEAGUE}", "level": "local"})
+    chat = _teams("t2", members=[_person()])
+    assert not _is_kept(chat) and pr.doctor_row()[0] == "PASS"
+    if broken == "a matcher":
+        pr.change(lambda d: d["rules"].append({"id": "odd", "scopes": ["privacy"], "text": "Be careful.",
+                                               "status": "active"}))
+    elif broken == "open to all":
+        pr.store_path().chmod(0o666)
+    else:
+        pr.store_path().write_text(broken)
+    pr.reset()
+    assert _is_kept(chat) and _is_kept(_teams(members=[_person("Pat Partner", COLLEAGUE)]))
+    status, _detail, fix = pr.doctor_row()
+    assert status == "WARN" and "every Teams chat is kept" in fix
+    assert ("odd" if broken == "a matcher" else str(pr.store_path())) in fix
+    if broken == "a matcher":
+        _retire("odd")
+        assert not _is_kept(chat)
+
+
 def test_with_the_mail_gate_off_a_chat_is_as_the_source_gave_it(env):
     for mode in ("off", "shadow"):
         _write_cfg(env, mail=mode)
@@ -837,8 +862,14 @@ def test_the_mediator_holds_a_teams_read_to_the_keep_rules(env, monkeypatch):
             assert set(got["chats"][0]) == KEPT_CHAT and "Sam" not in json.dumps(got["chats"][0])
             assert got["chats"][1] == {k: v for k, v in other.items() if k != "members"}
         assert mp.release_filter(tool, verb, [verb], "r", "not json")[1].endswith("refused.")
-        for plain in ('{"status": "unavailable", "chats": null}', '{"error": "no consent"}', ""):
+        for plain in ('{"status": "unavailable", "chats": null}', '{"error": "no consent"}', "",
+                      '{"status": "none", "message": "No chats found", "count": 0}'):
             assert mp.release_filter(tool, verb, [verb], "r", plain) == (plain, "")
+        # content anywhere but in the list of chats cannot be checked
+        for odd in ({"chats": {"a": kept}}, {"messages": kept["messages"]}, {"dms": [kept]}, {"text": SECRET},
+                    {"chats": SECRET}, {"error": {"text": SECRET}}, {"chats": [other], "dms": [kept]}, SECRET):
+            out, refusal = mp.release_filter(tool, verb, [verb], "r", json.dumps(odd))
+            assert out == "" and refusal.endswith("refused.") and SECRET not in refusal, odd
     # another verb of the plugin is not a Teams read
     assert mp.release_filter("plugin:chat-reader", "status", ["status"], "r", raw) == (raw, "")
     # the owner's own turn reads every chat whole, and is told so
@@ -849,6 +880,8 @@ def test_the_mediator_holds_a_teams_read_to_the_keep_rules(env, monkeypatch):
     one = json.loads(mp.release_filter("graph_actions", "get-teams-chats", [], "own",
                                        json.dumps({"chats": [other]}))[0])
     assert "_note" not in one
+    odd = json.dumps({"dms": [kept]})
+    assert mp.release_filter("graph_actions", "get-teams-chats", [], "own", odd) == (odd, "")
 
 
 def test_the_briefing_data_holds_a_kept_chat_as_its_fixed_line(env, monkeypatch):

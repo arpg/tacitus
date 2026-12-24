@@ -2624,7 +2624,8 @@ def chats_view(chats: list, *, full: bool = False) -> list[dict]:
     list and the person, name and domain rules meet a chat. The briefing
     data and the mediator's release both call it, in an owner process. A
     chat with any person kept below full comes back as _kept_chat, and so
-    does every chat when the rules cannot be read; the rest come back as
+    does every chat when the rules, or the matcher of one, cannot be read
+    (privacy_rules.chat_decision); the rest come back as
     the source gave them, less `members`. It keeps nothing back with the
     mail switch off or in shadow, as for mail, or with `full` (the owner's
     own turn, reads_full)."""
@@ -2650,19 +2651,38 @@ def chats_view(chats: list, *, full: bool = False) -> list[dict]:
     return out
 
 
+# What a Teams read says besides its chats: a word or a sentence of its own.
+CHATS_STATUS_KEYS = ("status", "error", "message")
+
+
+def _only_chats(data) -> bool:
+    """True when `chats` is the only place in a Teams answer that can hold
+    a chat: a list of chats, or an object with a list, or nothing, under
+    `chats` and beside it only its status lines, numbers and flags."""
+    if not isinstance(data, dict):
+        return isinstance(data, list)
+    return isinstance(data.get("chats"), (list, type(None))) and all(
+        v is None or isinstance(v, (bool, int, float)) or (k in CHATS_STATUS_KEYS and isinstance(v, str))
+        for k, v in data.items() if k != "chats")
+
+
 def _release_chats(run_id: str, stdout: str) -> tuple[str, str]:
-    """release_filter for a read of Teams chats. An answer with no list of
-    chats (an error, no consent) passes; one that is not JSON is refused
-    where the rules apply, since nothing in it can be checked."""
+    """release_filter for a read of Teams chats. An answer with no chats
+    (an error, no consent) passes. Where the rules apply, one that is not
+    JSON, or that has content outside its list of chats (_only_chats), is
+    refused, since that content cannot be checked."""
     if not (stdout or "").strip():
         return stdout, ""
     full = reads_full(run_turn(run_id))
+    gate = not full and remote_llm.enforcing("mail")
     try:
         data = json.loads(stdout)
     except ValueError:
-        if full or not remote_llm.enforcing("mail"):
+        if not gate:
             return stdout, ""
         return "", "The keep rules could not check this Teams read (not JSON); refused."
+    if gate and not _only_chats(data):
+        return "", "The keep rules could not check this Teams read (content outside its chats); refused."
     try:
         chats = data.get("chats") if isinstance(data, dict) else data
         if not isinstance(chats, list):
