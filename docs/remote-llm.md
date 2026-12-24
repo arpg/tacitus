@@ -91,26 +91,29 @@ of these are true:
    rules do not keep reaches a hosted model in full.
 4. A Gmail mailbox is not connected to the Claude account the EA runs on
    ("The hosted Gmail connector", below).
-5. Your own model has read all the mail an Outlook mailbox already holds.
-   The files of a kept message are refused only once it has read that
-   message, and by itself it starts with the mail of the last hour. After
-   step 1, run `python3 preprocessor/mail_privacy.py backfill --days N`,
-   with N days reaching past the oldest message, until it prints `error`,
-   `held` and `loading` at 0. It reads the mail received in every folder,
-   not the mail you sent and not drafts. A Gmail mailbox needs no such
-   run: each read of a file is decided from the message and its thread.
 
-The backfill needs the mailbox signed in, and the files of a new message
-have the same gap until your model has read it. If the files in such mail
-must never reach a hosted model, do not connect an Outlook mailbox that
-holds or receives them.
+Do the four steps before you connect the mailbox. Your model starts with
+the mail of the last hour. To give it older Outlook mail as well, connect
+the mailbox and run
+`python3 preprocessor/mail_privacy.py backfill --days N`: the summary of
+a kept message comes from that read. The files do not wait for it.
 
-With all five true, a hosted model gets no text of a kept message, and no
-file of a kept message your model has read. In a chat turn you type it
-still gets the summary your own model wrote; any other run gets one fixed
-line, or a refusal. If the summary may not leave this machine either, do
-not connect the mailbox. The doctor's line "chat reads of kept mail" says
-whether the gate is on.
+With all four true, a mail read that goes through the mail mediator gives
+a hosted model this:
+
+- **The text of a message kept on this machine:** in a chat turn you
+  type, the summary your own model wrote. Any other run gets one fixed
+  line, or a refusal.
+- **The files of a kept message:** none, in any run. For each file, the
+  mediator reads the message and its thread in the mailbox, sent mail and
+  drafts included, and one kept message keeps the files of its thread. A
+  check that fails refuses the file ("The files of an Outlook message" and
+  "Gmail reads", under "Enforce" below).
+
+"Not covered", at the end of "Enforce", lists what does not pass the
+mediator. If the summary may not leave this machine, or your policy allows
+no hosted model near such mail, do not connect the mailbox. The doctor's
+line "chat reads of kept mail" says whether the gate is on.
 
 ### The privacy trade-off of a hosted endpoint
 
@@ -356,9 +359,9 @@ docs/llm-lanes.md 2.3), and when it cannot read the records every item
 from mail reads `local`.
 
 The table is the rule with `chat_reads` at `off`; the next section says
-what a chat turn reads when it is `full`. For Outlook mail the Files
-column holds once the local model has read the message ("A mailbox with
-regulated data", above).
+what a chat turn reads when it is `full`. The Files column does not wait
+for the local model: each file read is decided from the message and its
+thread ("The files of an Outlook message" and "Gmail reads", below).
 
 ### Chat reads (`chat_reads`, `item_context.reads`)
 

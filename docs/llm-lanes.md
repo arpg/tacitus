@@ -2439,16 +2439,15 @@ work it records: it is counted and its place noted in `failures.jsonl`.
 | Tagger, every 2 minutes | Every message to Claude Haiku: subject, sender, 320 characters | The remote model |
 | List digest, twice a day | Claude read each list digest | The remote model; the post goes to `mail-digest` |
 | Admissions digest, weekly | Claude read a week of applicant mail | The remote model; the post goes to `mail-digest` |
-| Kept mail | Every lane | By its keep level: `local` reaches no bulk lane and a room or thread gets the remote record; `summary` reaches every lane as the record; `facts` as sender, subject, dates and times. Its files reach no lane once the remote model has read the message. A chat turn you type reads all of it in full unless `chat_reads` is `off` |
+| Kept mail | Every lane | By its keep level: `local` reaches no bulk lane and a room or thread gets the remote record; `summary` reaches every lane as the record; `facts` as sender, subject, dates and times. Its files reach no lane: each file read is decided from the message and its thread in the mailbox. A chat turn you type reads all of it in full unless `chat_reads` is `off` |
 | Email bodies | The `email-author` subagent (Claude) | The remote model. In the morning briefing, code writes the brief from the remote model's pick, and no Claude session takes part. In a Claude session you start, a hand-off, the scheduling channel or the Sunday audit, the session writes the brief |
 | A lane that acts on an item | Reads the thread | The briefings do not act through Claude. The Sunday audit and the scheduling channel still read a thread when they act on it |
 | Rooms, threads, the DM | Pull a thread on request | Unchanged with `enforce`; with `sealed`, the remote record of each message, never the text, unless you typed the message and `chat_reads` is `full` |
 
 Not covered yet: Teams DMs in the briefing, ledger notes written before
-enforce, the plugins, attachments of mail that is not kept or that the
-remote model has not read (`scan-attachments`, `download-attachment`;
-docs/remote-llm.md, "Not built"), and the data plugin schedules read from
-outside the mailbox. The user's own sent mail is covered where a sealed
+enforce, the plugins, attachments of mail that is not kept
+(`scan-attachments`, `download-attachment`; docs/remote-llm.md, "Not
+built"), and the data plugin schedules read from outside the mailbox. The user's own sent mail is covered where a sealed
 read or a thread brief includes it.
 
 ## 4. When something fails
