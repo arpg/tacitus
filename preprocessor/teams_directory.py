@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The addresses of a person in a Teams chat, by directory id, for the
-keep rules (privacy_rules.chat_decision).
+"""The addresses and names of a person in a Teams chat, by directory id,
+for the keep rules (privacy_rules.chat_decision).
 
 A keep rule needs an address. A Teams read can give a person's directory
 object id and no address: the teams-dms owner plugin does for everyone,
@@ -20,13 +20,19 @@ under the same full name and each one the people store holds for the same
 person. The last two can only hold a chat back, never open one: they are
 added to an address that is known already.
 
+Every known name counts too: the one on the entry and those the people
+store holds, beside the one the chat shows. A rule by name can only keep a
+person closer, so a name can only hold a chat back.
+
 The list is read with one request, kept in an owner-private file
 (`teams-directory.json`, through owner_trust's checks) and used for
 MAX_AGE_S. It is read again before that when a chat has an id it does not
-hold, at most once in MISSING_EVERY_S, and a failed read is not tried
-again for RETRY_S. An older file is never used: when the new read fails,
-nobody is known. The file is written by this module alone, and only an
-owner process reads it; in any other process nobody is known.
+hold and no address for the person, at most once in MISSING_EVERY_S, and a
+failed read is not tried again for RETRY_S. The time of a try is on disk
+before its request goes out: with no place to write it there is no request.
+An older file is never used: when the new read fails, nobody is known. The
+file is written by this module alone, and only an owner process reads it;
+in any other process nobody is known.
 """
 from __future__ import annotations
 
@@ -179,75 +185,90 @@ def _since(doc: dict, key: str, now: float) -> float:
     return now - at
 
 
-def _current(wanted: set[str], now: float) -> dict:
-    """The list to use now, read again when `wanted` (the ids of people
-    with no address) needs it; {} when there is none inside its age."""
+def _keep(doc: dict) -> None:
+    _ot.write_owner_file(cache_path(), json.dumps(doc, sort_keys=True) + "\n")
+
+
+def _current(ids: set[str], wanted: set[str], now: float) -> dict:
+    """The list to use now; {} when there is none inside its age. An old
+    one is read again for any of `ids`, one inside its age only for a
+    `wanted` id (a person the chat gives no address for) it does not hold."""
     doc = _load()
     fresh = _since(doc, "read_at", now) < MAX_AGE_S
-    missing = wanted - set(doc.get("people") or {}) if fresh else wanted
-    due = bool(missing) and _since(doc, "tried_at", now) >= RETRY_S \
-        and (not fresh or _since(doc, "read_at", now) >= MISSING_EVERY_S)
-    if due:
+    if fresh:
+        due = bool(wanted - set(doc["people"])) and _since(doc, "read_at", now) >= MISSING_EVERY_S
+    else:
+        due = bool(ids)
+    if due and _since(doc, "tried_at", now) >= RETRY_S:
+        doc = {"version": VERSION, "read_at": 0, "people": {}, "names": {}, **doc, "tried_at": now}
+        _keep(doc)
         try:
             doc = {"version": VERSION, "read_at": now, "tried_at": now, **_parsed(_fetch())}
-            fresh = True
         except Exception as e:
             print(f"teams_directory: the people list was not read: {type(e).__name__}", file=sys.stderr)
-            doc = {"version": VERSION, "read_at": 0, "people": {}, "names": {}, **doc, "tried_at": now}
-        _ot.write_owner_file(cache_path(), json.dumps(doc, sort_keys=True) + "\n")
+        else:
+            _keep(doc)
+            fresh = True
     return doc if fresh else {}
 
 
 # ── the lookup ────────────────────────────────────────────────────────
 
 class Book:
-    """book(member, address) is every known address of one person in a
-    chat, the one the chat gives first, or [] when the person cannot be
-    checked."""
+    """book(member, address) is (addresses, names) of one person in a chat:
+    every known address, the one the chat gives first, or [] when the
+    person cannot be checked by address; and every name known beside the
+    one the chat shows."""
 
     def __init__(self, doc: dict | None = None, store: bool = False):
         self._people = (doc or {}).get("people") or {}
         self._names = (doc or {}).get("names") or {}
         self._store = store
 
-    def _stored(self, oid: str, addrs: list[str]) -> list[str]:
-        """The addresses the people store holds for the same person."""
+    def _stored(self, oid: str, addrs: list[str]) -> tuple[list[str], list[str]]:
+        """The addresses and the names the people store holds for the same
+        person."""
         out: list[str] = []
+        names: list[str] = []
         with _people.reader() as conn:
             if conn is None:
-                return out
+                return out, names
             for kind, value in [("teams", oid)] + [("mail", a) for a in addrs]:
                 person = _people.person_for(kind, value, conn=conn) if value else None
                 if person:
                     out += [i.partition(":")[2] for i in _people.identifiers_of(person, conn=conn)
                             if i.startswith("mail:")]
-        return out
+                    names += _people.names_of(person, conn=conn)
+        return out, names
 
-    def __call__(self, member: dict, address: str = "") -> list[str]:
+    def __call__(self, member: dict, address: str = "") -> tuple[list[str], list[str]]:
         oid = member_id(member)
         entry = self._people.get(oid) or {}
-        addrs = ([address] if address else []) + (entry.get("addresses") or [])
-        if not addrs:
-            return []
-        keys = {entry.get("name"), _pr.name_key(str(member.get("displayName") or ""))} - {None, ""}
-        for key in sorted(keys):
-            addrs = addrs + (self._names.get(key) or [])
+        known = ([address] if address else []) + (entry.get("addresses") or [])
+        addrs, names = list(known), [entry["name"]] if entry.get("name") else []
+        if known:
+            for key in sorted({*names, _pr.name_key(str(member.get("displayName") or ""))}):
+                addrs += self._names.get(key) or []
         if self._store:
-            addrs = addrs + self._stored(oid, addrs)
-        return list(dict.fromkeys(addrs))
+            more, called = self._stored(oid, addrs)
+            addrs, names = addrs + more, names + called
+        # With no address from the chat or by the id, the store's own do
+        # not count: they would open the chat.
+        return list(dict.fromkeys(addrs)) if known else [], list(dict.fromkeys(names))
 
 
-def book(members: list[dict], *, now: float | None = None) -> Book:
-    """The Book for these people of the chats at hand: `members` are those
-    the chats give no address for, and only an id among them starts a read
-    of the list. An empty Book, which knows only the addresses the chats
+def book(people: list[tuple[str, dict]], *, now: float | None = None) -> Book:
+    """The Book for the people of the chats at hand, (address, the source's
+    entry) each. An id among them starts a read of the list when it is due
+    (_current). An empty Book, which knows only the addresses the chats
     give, in a process that is not the owner's."""
     if not _people.owner_process():
         return Book()
     now = time.time() if now is None else now
-    wanted = {i for i in map(member_id, members) if i}
+    ids = {member_id(m) for _addr, m in people} - {""}
+    wanted = {member_id(m) for addr, m in people if not addr} - {""}
     try:
-        doc = _current(wanted, now)
+        doc = _current(ids, wanted, now)
     except Exception as e:
         print(f"teams_directory: no directory for the Teams chats: {type(e).__name__}", file=sys.stderr)
         doc = {}

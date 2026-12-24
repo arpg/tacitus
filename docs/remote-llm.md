@@ -979,17 +979,28 @@ list cannot be read, when the sign-in has no `People.Read` (the published
 app does not ask for it), and with a plugin older than 1.1.0, which gives
 no ids.
 
-Every known address of a person is held to the rules, and the strictest
-answer stands: the addresses in the list, the sign-in name, those the list
-has under the same full name, and those the people store holds for the same
-person. The last two can hold a chat back but never open one. An address
-found this way is used for the decision and is not added to the chat.
+Every address Tacitus knows for a person is held to the rules, and the
+strictest answer stands: the address the chat gives, the addresses in the
+list, the sign-in name, those the list has under the same full name, and
+those the people store holds for the same person. The last two can hold a
+chat back but never open one. A rule by name is held to the name the chat
+shows, the name in the list and the names in the people store. An address
+or a name found this way is used for the decision and is not added to the
+chat.
+
+A rule for one address covers a person's other addresses only when Tacitus
+knows that they are the same person's. To keep a person's chats, name the
+address they have at your organization, or add a rule for each address and
+one by name.
 
 The list is one request, kept in `teams-directory.json` in the owner's
-private directory for 24 hours. An id it does not hold starts a new read,
-at most once an hour, and a failed read is tried again after 15 minutes. An
-older list is not used. No request is made when no rule names an address or
-a domain, or when every chat gives its addresses.
+private directory for 24 hours. It is read for the first chat that has an
+id, also when the chat gives the address. An id it does not hold, for a
+person with no address, starts a new read, at most once an hour, and a
+failed read is tried again after 15 minutes. An older list is not used:
+without a current one, a chat that gives its addresses is held to those,
+and one that gives none is kept. No request is made when no keep list and
+no rule can hold a chat back.
 
 When the rules file or the matcher of an active rule cannot be read, every
 chat is kept, and `ea-doctor.py` says what to repair. A Teams answer with

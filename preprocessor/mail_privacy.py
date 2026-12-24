@@ -2620,13 +2620,13 @@ def _kept_chat(chat: dict) -> dict:
 
 
 def _chat_book(chats: list[dict], ctx: dict):
-    """teams_directory's Book for these chats; None when no rule needs an
-    address, or on an error (only the addresses the chats give count)."""
+    """teams_directory's Book for these chats; None when no rule can hold a
+    chat back, or on an error (only what the chats give counts)."""
     try:
-        if ctx.get("unread") or not privacy_rules.chat_needs_address(ctx):
+        if ctx.get("unread") or not privacy_rules.chat_checks_people(ctx):
             return None
         import teams_directory
-        return teams_directory.book([m for c in chats for m in privacy_rules.chat_strangers(c)])
+        return teams_directory.book([p for c in chats for p in privacy_rules.chat_entries(c)])
     except Exception as e:
         print(f"mail_privacy: no directory for the Teams chats: {type(e).__name__}", file=sys.stderr)
         return None
@@ -2638,12 +2638,12 @@ def chats_view(chats: list, *, full: bool = False) -> list[dict]:
     data and the mediator's release both call it, in an owner process. A
     chat with any person kept below full comes back as _kept_chat, and so
     does every chat when the rules, or the matcher of one, cannot be read
-    (privacy_rules.chat_decision); the rest come back as
-    the source gave them, less `members`. Where a rule needs an address,
+    (privacy_rules.chat_decision); the rest come back as the source gave
+    them, less `members`. Where a rule can hold a chat back,
     teams_directory adds what it knows by each person's directory id; an
-    address it finds goes to the decision alone, never into the answer. It
-    keeps nothing back with the mail switch off or in shadow, as for mail,
-    or with `full` (the owner's own turn, reads_full)."""
+    address or a name it finds goes to the decision alone, never into the
+    answer. It keeps nothing back with the mail switch off or in shadow, as
+    for mail, or with `full` (the owner's own turn, reads_full)."""
     rows = [c for c in chats if isinstance(c, dict)]
     ctx, gate = None, not full and remote_llm.enforcing("mail")
     if gate:

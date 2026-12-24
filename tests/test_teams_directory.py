@@ -1,6 +1,7 @@
 """A Teams chat whose source gives a person's directory id and no address:
 the owner's people list gives the address, by the exact id and nothing
-else, and every known address of the person is held to the keep rules.
+else, and every known address and name of the person is held to the keep
+rules.
 Names, addresses and ids here are made up."""
 from __future__ import annotations
 
@@ -211,17 +212,68 @@ def test_one_request_serves_every_chat_until_the_list_is_old(directory):
     assert _is_kept(_by_id(KIM))
 
 
-def test_nothing_is_asked_when_no_rule_needs_an_address(directory):
+@pytest.mark.parametrize("domains", [["mil"], []])
+def test_a_rule_by_name_is_held_to_every_known_name(directory, monkeypatch, domains):
+    """The name the chat shows, the directory's and the people store's; with
+    a rule that needs an address and without one."""
+    _write_cfg(directory.priv, keep_from_frontier={"domains": domains, "addresses": [], "admissions": True})
+    _rules({"text": "Keep Kimberly closer.", "match": "name:Kimberly Example", "level": "local"})
+    directory.use([_entry(KIM, "Example, Kimberly", "kim@example.edu"), _entry(SAM, "Sam Sample", "sam@example.edu")])
+    assert _is_kept(_by_id(KIM, "Kimberly Example")) and _is_kept(_by_id(KIM, "Kim Example"))
+    given = _by_id(KIM, "Kim Example")
+    given["members"][0]["email"] = "kim@example.edu"
+    assert _is_kept(given)
+    assert not _is_kept(_by_id(SAM, "Sam Sample"))
+    # a name found is no name shown: a chat with none stays held back
+    assert _is_kept(_by_id(SAM, ""))
+    monkeypatch.setattr(people, "person_for", lambda kind, v, conn=None: "p1" if v == SAM else None)
+    monkeypatch.setattr(people, "identifiers_of", lambda person, conn=None: [f"teams:{SAM}"])
+    monkeypatch.setattr(people, "names_of", lambda person, conn=None: ["Sam Sample", "Kimberly Example"])
+    monkeypatch.setattr(people, "_open_read", lambda: types.SimpleNamespace(close=lambda: None))
+    assert _is_kept(_by_id(SAM, "Sam Sample"))
+
+
+def test_an_address_the_chat_gives_is_held_to_the_same_list(directory):
+    """The answer is the same whether or not another chat had the list read."""
+    directory.use([_entry(KIM, "Kim Example", "kim@example.edu", upn="kexample@lab.example.mil")])
+    given = _by_id(KIM)
+    given["members"][0]["email"] = "kim@example.edu"
+    assert _is_kept(given)
+    # an id the list does not hold is no reason to read it again
+    other = _by_id(STRANGER, "Lee Doe")
+    other["members"][0]["email"] = "lee@example.edu"
+    graph = directory.use(503)
+    directory.clock[0] += td.MISSING_EVERY_S
+    assert not _is_kept(other) and graph.calls == []
+    # with no list the address the chat gives decides
+    directory.clock[0] += td.MAX_AGE_S
+    assert not _is_kept(other) and len(graph.calls) == 1
+
+
+def test_no_request_goes_out_when_its_time_cannot_be_kept(directory, monkeypatch):
+    graph = directory.use([_entry(KIM, "Kim Example", "kim@example.edu")])
+    write, room = ot.write_owner_file, []
+
+    def full_disk(path, *a, **k):
+        if Path(path).name == td.FILE_NAME and not (room and room.pop()):
+            raise OSError("no space")
+        return write(path, *a, **k)
+    monkeypatch.setattr(ot, "write_owner_file", full_disk)
+    assert _is_kept(_by_id(KIM)) and _is_kept(_by_id(KIM)) and graph.calls == []
+    # a list that cannot be kept is not asked for again at once
+    room.append(True)
+    assert _is_kept(_by_id(KIM)) and _is_kept(_by_id(KIM)) and len(graph.calls) == 1
+
+
+def test_nothing_is_asked_when_no_rule_or_no_id_calls_for_it(directory):
     graph = directory.use(AssertionError("asked"))
     mine = _teams(email="kim@example.edu")
-    assert not _is_kept(mine) and graph.calls == []             # the chat gives the address
+    assert not _is_kept(mine) and graph.calls == []             # the chat gives no id
     assert mp.chats_view([_by_id(PAT)], full=True)[0]["messages"]
     _write_cfg(directory.priv, mail="off")
     assert not _is_kept(_by_id(PAT))
     _write_cfg(directory.priv, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
     assert not _is_kept(_by_id(PAT))
-    _rules({"text": "Keep Pat closer.", "match": "name:Pat Partner", "level": "facts"})
-    assert _is_kept(_by_id(KIM, "Pat Partner")) and not _is_kept(_by_id(KIM))
     assert graph.calls == [] and not td.cache_path().exists()
 
 
@@ -293,3 +345,6 @@ def test_the_rules_say_when_an_address_is_needed(env):  # noqa: F811
     assert not need({}) and need({"domains": ["mil"]}) and need({"addresses": ["a@example.org"]})
     assert need({}, {"match": "person", "level": "facts"}) and need({}, {"match": "domain", "level": "local"})
     assert not need({}, {"match": "person", "level": "full"}) and not need({}, {"match": "name", "level": "local"})
+    checks = lambda *rules: pr.chat_checks_people({"keep": {}, "rules": list(rules)})  # noqa: E731
+    assert checks({"match": "name", "level": "local"}) and checks({"match": "domain", "level": "facts"})
+    assert not checks() and not checks({"match": "person", "level": "full"}, {"match": "topic", "level": "facts"})
