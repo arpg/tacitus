@@ -684,7 +684,9 @@ rather than guessing hours. The calendar is required on `assistant` and
    calendar, and only that one, without a button. The mediator trusts only this owner-private file.
    The config file above is ea-bot's own, so an owner process never takes the id from it. Until the
    file exists, holds and the reconciler's writes are refused, and the doctor says so
-   (`EA-Managed calendar (owner copy)`).
+   (`EA-Managed calendar (owner copy)`). The same holds for an older file that names no account
+   (`EA-Managed calendar (owner account)`): add it with
+   `python3 preprocessor/owner_trust.py seed --calendar --calendar-account <the Google account>`.
 4. Seed the standing rules as recurring events on that calendar. The leading word of the title is
    the token. The rest of the title is a label the solver echoes back:
    - `wh Working Hours`: recurring weekly, for example Mon-Fri 9:00-17:00. Required; slots are
@@ -1718,7 +1720,7 @@ own checks and reports ([docs/webchat.md](webchat.md#debug-mode)). The web chat'
 `diagnostics` count only in the owner-private `chat.json`. The web chat's Settings and
 `chat_notify.py debug on|off` write that file. The operational toggles: `ea_enabled` (the master
 pause: cron agents exit at once and the bot answers "EA is paused"; token refresh and ledger sync
-continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
+continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
 the bot needs a restart for this one). `quiet_hours` and `travel_mode`. `admissions_filter`.
 `mail_gate`. `priority_alerts.mode`, which controls what new mail breaks through as a priority
 alert: `"people"` (the default: mail from someone in `vip_senders.txt` and mail you flagged),
@@ -2354,12 +2356,31 @@ python3 -m venv $HOME/ea-system/.venv
 $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 
 # 2. ea-bot's project venv, used by ea-bot subprocesses (run-agent.sh puts
-#    $SCRIPT_DIR/.venv/bin first on PATH)
-sudo python3 -m venv /home/ea-bot/ea-system/.venv
-sudo /home/ea-bot/ea-system/.venv/bin/pip install -r /home/ea-bot/ea-system/requirements.txt
-sudo chown -R <you>:ea /home/ea-bot/ea-system/.venv
-sudo find /home/ea-bot/ea-system/.venv -type d -exec chmod g+rx {} \;
-sudo find /home/ea-bot/ea-system/.venv -type f -exec chmod g+r  {} \;
+#    $SCRIPT_DIR/.venv/bin first on PATH). Run this as yourself, with no
+#    sudo. ea-bot can rearrange its own home at any moment, so nothing there
+#    is run: the venv is built and filled in a folder of yours, then copied
+#    in as files, into the folder the step stands in once that folder is
+#    seen to be yours alone to write. The scripts in the venv's bin name the
+#    folder they were made in, so only its python goes along (use
+#    `python3 -m pip`, `python3 -m playwright`).
+(
+  py=/usr/bin/python3   # on a Mac: /opt/homebrew/bin/python3.14, and /Users/ea-bot below
+  umask 022             # ea-bot reads the venv; nobody but you writes it
+  cd / || exit 1        # `python3 -m` runs what it finds in the current folder
+  made=$(mktemp -d) || exit 1
+  trap 'rm -rf "$made"' EXIT
+  "$py" -m venv "$made/venv" || exit 1
+  "$made/venv/bin/python3" -m pip install -r "$HOME/ea-system/requirements.txt" || exit 1
+  find "$made/venv/bin" -type f ! -name 'python*' -delete || exit 1
+  cd -P /home/ea-bot/ea-system || exit 1
+  if [ "$(pwd -P)" != /home/ea-bot/ea-system ] || [ ! -O . ] \
+      || [ -n "$(find . -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
+    echo "stop: the copy of the code is not a folder that is yours alone to write" >&2; exit 1
+  fi
+  rm -rf ./.venv.new ./.venv.old && cp -RPp "$made/venv" ./.venv.new || exit 1
+  if [ -e ./.venv ] || [ -L ./.venv ]; then mv ./.venv ./.venv.old || exit 1; fi
+  mv ./.venv.new ./.venv && rm -rf ./.venv.old
+)
 
 # 3. user-site for both users: the post-draft hook and claude's bash
 #    subshells call bare `python3`, which is /usr/bin/python3 and looks in
