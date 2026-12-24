@@ -368,12 +368,12 @@
   },
   "triage": {
    "guides_only": {
-    "chars": 20566,
-    "sha256": "424b1bb0c37064e2008f4cc3d66e91a4e88d8271c5e7772e8b184f0c912faa5c"
+    "chars": 20757,
+    "sha256": "fc6b0a46dffd5a2ed9fa7e2fb3d3dc8ed8fb67d7892c6e8cc4cb5464ddc8d754"
    },
    "instructions": {
-    "chars": 45538,
-    "sha256": "23cb14d0dc03367ded96c96a65e19bdec434b9c2e5d550a00ce34e7a8bf527f5"
+    "chars": 45729,
+    "sha256": "c029ba1d0f2b0feeeb1294ec71a85fee84f69de131e0fe801aaf1b25aaed8978"
    },
    "modules": [
     "triage"
