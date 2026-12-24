@@ -54,7 +54,7 @@ What it flags:
     sharing token in a query value is no flag (component_reason). It does
     not apply to a WebFetch URL. The flagged hops of one link on such a
     host share one CHECK line (hop_groups), which changes no check: the
-    line gives their number, and the job's log has each URL.
+    line gives the number of URLs, and the job's log has each one.
   * exfil-shaped model requests: a WebFetch URL or a WebSearch query with
     an email address, a long query string or an encoded payload.
   * many subdomains: more than SUBDOMAIN_N distinct hosts under one
@@ -818,25 +818,14 @@ def long_url(url: str) -> bool:
     return bool(url) and (len(url) > _URL_LEN_FLAG or len(_query(url)) > _QUERY_LEN_FLAG)
 
 
-def _walks(fetches: list[dict]) -> list[int | None]:
-    """For each fetch record, the redirect walk it is a hop of, else None.
-    The logs carry no process id, but one call of one process walks a
-    redirect and numbers its hops from 0. So a record is in the walk of the
-    record before it from the same module only when its number is the next
-    one. Two walks at once are taken as more walks, never as one."""
-    out, last, n = [], {}, 0
-    for r in fetches:
-        hop, by = r.get("hop"), (str(r.get("source") or ""), str(r.get("method") or ""))
-        if not isinstance(hop, int) or isinstance(hop, bool):
-            out.append(None)
-            continue
-        walk, before = last.get(by, (0, None))
-        if before is None or hop != before + 1:
-            n += 1
-            walk = n
-        last[by] = (walk, hop)
-        out.append(walk)
-    return out
+def _walk(rec: dict) -> tuple | None:
+    """The redirect walk a fetch record is a hop of, else None. The fetcher
+    and list_digest write one random id (`walk`) on every hop of one call.
+    A record without one belongs to no walk."""
+    walk = rec.get("walk")
+    if not isinstance(walk, str) or not walk:
+        return None
+    return str(rec.get("source") or ""), str(rec.get("method") or ""), walk
 
 
 def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
@@ -847,7 +836,7 @@ def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
     hosts = Counter(r.get("host") for r in fetches if r.get("host"))
     spikes = [(h, n) for h, n in hosts.most_common() if n > spike_n and not _expected_volume(h, n)]
     seen_exfil, exfil, long_urls = set(), [], 0
-    for r, walk in zip(fetches, _walks(fetches)):
+    for r in fetches:
         url = r.get("url") or ""
         if long_url(url):
             long_urls += 1
@@ -855,7 +844,7 @@ def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
         if why and url not in seen_exfil:
             seen_exfil.add(url)
             exfil.append({"url": url, "host": r.get("host"), "why": why,
-                          "ts": r.get("ts"), "walk": walk})
+                          "ts": r.get("ts"), "walk": _walk(r)})
     polls = [r for r in records if r.get("event") == "poll_submit"]
     refused = sum(int(r.get("refused") or 0) for r in records
                   if r.get("event") == "render" and isinstance(r.get("refused"), int))
@@ -1092,7 +1081,7 @@ MAX_NEW_HOSTS = 10
 
 def _capped(lines: list[str], cap: int = MAX_CHECK_LINES,
             counts: list[int] | None = None) -> list[str]:
-    """The first `cap` lines and how many more there are: requests, when
+    """The first `cap` lines and how many more there are: flagged URLs, when
     `counts` says how many each line stands for."""
     if len(lines) <= cap:
         return lines
@@ -1101,41 +1090,59 @@ def _capped(lines: list[str], cap: int = MAX_CHECK_LINES,
 
 
 HOP_GROUP_S = 60
+HOP_NEW_CHARS = 40   # a document host's own redirect adds about 33 (`a=b` counts as two parts)
+MAX_DECODE = 5
+_URL_SEP_RE = re.compile(r"[/?&=#]+")
 REVIEW_LOG = "outbound-review.log"   # what the daily job prints (install_plan.py)
 _NUM_RE = re.compile(r"\d+")
 
 
 def _hop_key(e: dict) -> tuple | None:
-    """What a flagged request must share with another for one line to stand
-    for both, or None when it keeps its own line: the redirect walk, the
-    host (one in `id_query_hosts`, named alone) and the kind of reason. Only
-    a reason about a query value groups. component_reason names the first
-    reason it finds, so the key also holds which encodings the query values
-    show: a long encoded value does not go under a long page address."""
+    """What a flagged URL must share with another for one line to stand for
+    both, or None when it keeps its own line: the redirect walk, the host
+    (one in `id_query_hosts`, named alone) and the kind of reason. Only a
+    reason about a query value groups."""
     why, url = e.get("why") or "", e.get("url") or ""
     if e.get("walk") is None or "query value" not in why or _parse_ts(e.get("ts")) is None:
         return None
     try:
-        parts = urllib.parse.urlsplit(url)
+        host = urllib.parse.urlsplit(url).netloc.lower()
     except ValueError:
         return None
-    host = parts.netloc.lower()
     if host not in owner_hosts()["id_query_hosts"] or host != str(e.get("host") or "").lower():
         return None
-    encodings = {_NUM_RE.sub("", encoded_run(v)) or ("encoded" if opaque_token(v) else "")
-                 for _k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
-    return e["walk"], host, _NUM_RE.sub("", why), frozenset(encodings - {""})
+    return e["walk"], host, _NUM_RE.sub("", why)
+
+
+def _url_parts(url: str) -> Counter:
+    """The names and values in a URL and in any URL it wraps."""
+    for _ in range(MAX_DECODE):
+        plain = urllib.parse.unquote(url)
+        if plain == url:
+            break
+        url = plain
+    return Counter(_URL_SEP_RE.split(url))
+
+
+def _adds_little(url: str, first: str) -> bool:
+    """`url` says no more than a redirect does that the line's `first` URL
+    does not: new parts of HOP_NEW_CHARS characters together, none of them
+    long enough to read as encoded (OPAQUE_MIN)."""
+    new = [len(p) for p in (_url_parts(url) - _url_parts(first)).elements()]
+    return sum(new) <= HOP_NEW_CHARS and max(new, default=0) < OPAQUE_MIN
 
 
 def hop_groups(exfil: list[dict]) -> list[list[dict]]:
-    """The flagged requests, one list per CHECK line, in the order of each
-    line's first request. A list of more than one holds the hops of one link
-    (_hop_key) inside HOP_GROUP_S seconds of its first."""
+    """The flagged URLs, one list per CHECK line, in the order of each
+    line's first URL. A list of more than one holds the hops of one link
+    (_hop_key) inside HOP_GROUP_S seconds of its first, each with little in
+    it that the first does not have (_adds_little)."""
     groups, open_groups = [], {}
     for e in exfil:
         key = _hop_key(e)
         group = open_groups.get(key) if key else None
-        if group and abs((_parse_ts(e["ts"]) - _parse_ts(group[0]["ts"])).total_seconds()) <= HOP_GROUP_S:
+        if (group and _adds_little(e["url"], group[0]["url"])
+                and abs((_parse_ts(e["ts"]) - _parse_ts(group[0]["ts"])).total_seconds()) <= HOP_GROUP_S):
             group.append(e)
             continue
         groups.append([e])
@@ -1154,14 +1161,14 @@ def _check_line(group: list[dict]) -> str:
     if len(whys) > 1:
         why = why.replace(" of ", " of up to ", 1)
     log = str(owner_log(REVIEW_LOG)).replace(str(Path.home()), "~", 1)
-    return (f"- CHECK URL ({why}) to {first.get('host')}: {len(group)} requests that one link "
+    return (f"- CHECK URL ({why}) to {first.get('host')}: {len(group)} URLs that one link "
             f"led to within a minute (each one is in {log}). The first: {first['url'][:160]}")
 
 
 def grouped_requests(report: dict) -> list[str]:
-    """Every request that a CHECK line for more than one stands for, with
-    its whole URL, for the daily job's own log (REVIEW_LOG). The URL is
-    quoted, so nothing in it can start a line of its own."""
+    """Every URL that a CHECK line for more than one stands for, whole, for
+    the daily job's own log (REVIEW_LOG). It is quoted, so nothing in it can
+    start a line of its own."""
     return [f"CHECK URL {e.get('ts')} ({e['why']}) {json.dumps(e['url'])}"
             for g in hop_groups(report.get("exfil") or []) if len(g) > 1 for e in g]
 

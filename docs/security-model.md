@@ -2130,14 +2130,16 @@ with user info or a port gets no exemption, and neither does a `WebFetch`
 URL. The checks catch common encodings, not every one, so list only a host
 whose operator may see that data. A name with a wildcard is not used.
 The post gives one CHECK line to the flagged redirects of one link on such a
-host. These are requests of one redirect walk, inside a minute, flagged for
-the same kind of reason about a query value. The line gives their number and
-the first URL. The review's own log, `~/.ea-private/logs/outbound-review.log`,
-has each whole URL. No check changes, and the number of further requests at
-the end of a long list counts requests, not lines. Another host, an email
-address, another reason, another walk, a request of the assistant's browser
-and a `WebFetch` keep a line each. A long value that also reads as encoded
-does not go under a long page address.
+host. The fetcher and the list digest write one random id on every hop of one
+call, and only hops with the same id share a line. They must also be inside a
+minute, be flagged for the same kind of reason about a query value, and add
+to the first URL no more than the few short values that a redirect adds. The
+line gives the number of different URLs and the first of them.
+The review's own log, `~/.ea-private/logs/outbound-review.log`, has each one
+whole. No check changes, and the number at the end of a long list counts
+flagged URLs, not lines. Another host, an email address, another reason, a
+record with no id, a request of the assistant's browser and a `WebFetch` keep
+a line each.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.

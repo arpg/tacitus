@@ -536,8 +536,9 @@ def test_check_lines_are_capped():
 # --- one line for the hops of one link on a listed host -----------------------
 
 def _hops(n=5, *, ts="2026-09-28T10:00:{:02d}Z", host=TENANT, tag="a"):
-    """`n` redirect hops, each a sign-in page that wraps the page that asked."""
-    return [_rec("fetch", ts=ts.format(i), hop=i, method="requests", host=host,
+    """`n` redirect hops of one call, each a sign-in page that wraps the page
+    that asked."""
+    return [_rec("fetch", ts=ts.format(i), hop=i, walk="id-" + tag, method="requests", host=host,
                  url=_q(host, f"/_layouts/15/{tag}{i}.aspx", Source=FILE + "?" + "x" * i))
             for i in range(n)]
 
@@ -552,7 +553,7 @@ def test_the_hops_of_one_link_on_a_listed_host_share_one_line(query_host):
     assert len(rep["exfil"]) == 5 and R.has_flags(rep) and R.owner_flags(rep)
     (line,) = _check_lines(recs)
     longest = len(FILE) + 5
-    assert f"(query value of up to {longest} characters) to {TENANT}: 5 requests" in line
+    assert f"(query value of up to {longest} characters) to {TENANT}: 5 URLs" in line
     assert recs[0]["url"][:160] in line and "logs/outbound-review.log" in line
     log = R.grouped_requests(rep)
     assert len(log) == 5 and all(json.dumps(r["url"]) in ln for r, ln in zip(recs, log))
@@ -594,30 +595,86 @@ def test_a_request_that_is_not_a_hop_of_that_link_keeps_its_own_line(query_host)
 
 
 def test_the_requests_of_another_walk_or_module_keep_their_own_line(query_host):
-    """The log names no process; the hop numbers of one redirect walk do."""
-    a, b = _hops(2), _hops(2, ts="2026-09-28T10:00:3{}Z", tag="b")
-    assert len(_check_lines(a + b)) == 2
-    # the same two walks at the same time, their records mixed: never one line for both
-    assert len(_check_lines([a[0], b[0], a[1], b[1]])) >= 2
-    assert len(_check_lines([a[0], dict(b[1], hop=2)])) == 2
+    """Two links to one site in the same minute: the id of the call tells
+    their hops apart, however the records are mixed."""
+    a, b = _hops(2), _hops(2, tag="b")
+    # the two links' URLs differ in little, so the id alone tells them apart
+    assert len(_check_lines([a[0], dict(b[0], walk=a[0]["walk"])])) == 1
+    want = [[r["url"] for r in walk] for walk in (a, b)]
+    for recs in (a + b, [a[0], b[0], a[1], b[1]], [a[0], b[0], b[1], a[1]]):
+        groups = R.hop_groups(R.analyze(recs)["exfil"])
+        assert [[e["url"] for e in g] for g in groups] == want
+    assert len(_check_lines([a[0], b[0], a[1]])) == 2
     assert len(_check_lines([a[0], dict(a[1], method="HEAD")])) == 2
     assert len(_check_lines([a[0], dict(a[1], source="list_digest")])) == 2
-    # a walk's unflagged first request still starts a new walk
-    plain = _rec("fetch", url=f"https://{TENANT}/", host=TENANT, hop=0, method="requests")
-    assert len(_check_lines([a[0], plain, b[1]])) == 2
-    # the browser's records have no hop number
-    assert len(_check_lines([{k: v for k, v in r.items() if k != "hop"} for r in a])) == 2
+    # no id: a record of the browser or of an older version, or a value that is no id
+    for walk in (None, "", 7, ["id-a"]):
+        assert len(_check_lines([dict(r, walk=walk) for r in a])) == 2
 
 
-def test_a_long_encoded_value_does_not_go_under_a_long_page_address(query_host):
-    """Both flag by length alone, so the reason does not tell them apart."""
+def test_the_fetcher_writes_one_id_on_the_hops_of_one_call(monkeypatch, tmp_path, query_host):
+    """The two ends together: what fetch_url logs is what the review groups."""
+    import contextlib
+    import types
+    import fetch_url as F
+    pages = {}
+    for tag in ("a", "b"):
+        first, second = _hops(2, tag=tag)
+        pages[first["url"]], pages[second["url"]] = (302, second["url"]), (200, "")
+    monkeypatch.setattr(F, "LOG_PATH", tmp_path / "logs" / "fetch-url.log")
+    monkeypatch.setattr(F, "validate_url",
+                        lambda url: {"host": TENANT, "ips": ["192.0.2.7"], "addrinfo": []})
+    monkeypatch.setattr(F, "pinned_dns", lambda h, a: contextlib.nullcontext())
+
+    def get(url, **kw):
+        status, loc = pages[url]
+        return types.SimpleNamespace(status_code=status, headers={"Location": loc},
+                                     close=lambda: None, raise_for_status=lambda: None,
+                                     iter_content=lambda chunk_size: iter(()))
+    monkeypatch.setattr(F.requests, "get", get)
+    for tag in ("a", "b"):
+        F.fetch_with_requests(_hops(1, tag=tag)[0]["url"])
+    recs = [json.loads(ln) for ln in F.LOG_PATH.read_text().splitlines()]
+    assert len(recs) == 4 and len({r["walk"] for r in recs}) == 2
+    assert [len(g) for g in R.hop_groups(R.analyze(recs)["exfil"])] == [2, 2]
+
+
+def test_a_redirect_that_adds_more_than_a_redirect_does_keeps_its_own_line(query_host):
+    """The shared line shows the first URL, so a later one may add little to it."""
     first, second = _hops(2)
-    blob = dict(second, url=_q(v=B64 * 5))
-    assert "query value of" in R.exfil_reason(blob["url"])
-    assert len(_check_lines([first, blob])) == 2
+
+    def lines(source, **more):
+        return len(_check_lines([first, dict(second, url=_q(
+            TENANT, "/_layouts/15/a1.aspx", Source=source, **more))]))
+    # what a document site adds itself, and the same parts in another order
+    assert lines(FILE + "?x&more=0f1e2d3c4b5a") == 1
+    assert lines(FILE + "?web=1", **{"redirect-count": "1"}) == 1
+    # data, in the page address, in its own query, or as a value of its own
+    for data in (B64[:32], B64, B64 * 5):
+        assert lines(FILE + "?d=" + data) == 2
+        assert lines(FILE + "?d=" + R.urllib.parse.quote(R.urllib.parse.quote(data, safe=""))) == 2
+        assert lines(FILE, v=data) == 2
+    assert lines("the plan for the team and who said what to whom " * 6) == 2
+    assert lines(FILE + "?" + "&".join(f"k{i}=words" for i in range(9))) == 2
+    # both limits, each on its own
+    same = "/_layouts/15/a0.aspx"
+
+    def adds(query):
+        return len(_check_lines([first, dict(second, url=_q(TENANT, same, Source=FILE + query))]))
+    assert adds("?" + "n" * (R.OPAQUE_MIN - 1)) == 1 and adds("?" + "n" * R.OPAQUE_MIN) == 2
+    assert adds("?" + "n" * 20 + "&" + "m" * 20) == 1 and adds("?" + "n" * 21 + "&" + "m" * 20) == 2
 
 
-def test_a_capped_list_counts_the_requests_and_not_the_lines(query_host):
+def test_the_shared_line_counts_different_urls(query_host):
+    """A redirect loop asks for one URL more than once; it is listed once."""
+    recs = _hops(2)
+    again = [dict(r, hop=r["hop"] + 2) for r in recs]
+    rep = R.analyze(recs + again)
+    (line,) = _check_lines(recs + again)
+    assert "2 URLs" in line and "requests" not in line and len(R.grouped_requests(rep)) == 2
+
+
+def test_a_capped_list_counts_the_urls_and_not_the_lines(query_host):
     others = [_rec("fetch", url=f"https://x{i}.example/c?d={B64}", host=f"x{i}.example")
               for i in range(R.MAX_CHECK_LINES)]
     rep = R.analyze(others + _hops(5))
@@ -836,7 +893,7 @@ def test_the_jobs_log_has_each_request_of_a_shared_line(logs, tmp_path, monkeypa
     recs[1]["url"] += "&z=a\n- BLOCKED made up"
     _add(paths["fetch_url"], *recs)
     assert mod.main() == 0
-    assert posts[-1].count("- CHECK URL") == 1 and "3 requests" in posts[-1]
+    assert posts[-1].count("- CHECK URL") == 1 and "3 URLs" in posts[-1]
     out = capsys.readouterr().out
     assert all(json.dumps(r["url"]) in out for r in recs)
     assert "\n- BLOCKED" not in out             # a line break in a URL starts no line
