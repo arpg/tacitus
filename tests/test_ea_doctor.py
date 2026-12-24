@@ -608,60 +608,150 @@ def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_pat
 
 @pytest.fixture
 def system_python(tmp_path, monkeypatch):
-    """The doctor on an install where ea-bot has no venv, with `sudo`
-    answered by `answer` (a CompletedProcess, or an exception to raise)."""
+    """The doctor on a Linux install where ea-bot has no venv, with `sudo`
+    answered by `ask` (what it prints and its exit code, or an exception)."""
     mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, [])
     monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))  # REPO is a folder of the test's here
+    monkeypatch.setattr(mod.sys, "platform", "linux")
     req = tmp_path / "requirements.txt"
-    req.write_text("# list\nalpha>=1\nBeta_Two>=2  # words\ngamma\ndelta>=1  # optional\n")
+    req.write_text("# list\nalpha>=1\nBeta_Two>=2.10  # words\ngamma\ndelta>=1  # optional\n")
     bare = tmp_path / "bare"
     bare.mkdir()
     monkeypatch.setattr(mod, "_resident_home", lambda: bare)
     calls = []
 
-    def run(argv, **kw):
-        calls.append((argv, kw))
-        if isinstance(run.answer, Exception):
-            raise run.answer
-        return run.answer
-    monkeypatch.setattr(mod.subprocess, "run", run)
+    class Asked:
+        def __init__(self, argv, **kw):
+            calls.append((argv, kw))
+            if isinstance(Asked.answer, Exception):
+                raise Asked.answer
+            self.returncode, self.out = Asked.answer
+
+        def communicate(self, timeout=None):
+            assert timeout
+            return self.out, None
+    monkeypatch.setattr(mod.subprocess, "Popen", Asked)
 
     def ask(stdout=b"", returncode=0, error=None):
-        run.answer = error or subprocess.CompletedProcess([], returncode, stdout, b"")
+        Asked.answer = error or (returncode, stdout)
         return rows()
     return mod, bare, calls, ask
 
 
+HELD = b"alpha 1.0\nBeta_Two 2.10.1\ngamma 0.1\n"
+
+
 def test_with_no_environment_the_row_is_about_the_system_python(system_python):
     mod, home, calls, ask = system_python
-    [r] = ask(b"alpha\nBeta_Two\ngamma\n")
+    [r] = ask(HELD)
     assert (r["name"], r["status"]) == ("ea-bot: packages", "PASS")
     assert "delta" not in r["detail"]
     [(argv, kw)] = calls
     assert argv[:5] == ["sudo", "-n", "-u", "ea-bot", "env"] and f"HOME={home}" in argv
     # the optional package is not asked about, and ea-bot's user site counts
     assert argv[-3:] == ["alpha", "Beta_Two", "gamma"] and "-I" not in argv
-    assert kw["timeout"] and "shell" not in kw
+    assert kw["stdin"] == subprocess.DEVNULL and "shell" not in kw
 
-    [r] = ask(b"Beta_Two\n")
-    assert r["status"] == "WARN" and r["detail"].endswith("which lacks alpha, gamma")
+    [r] = ask(b"Beta_Two 2.10\n")
+    assert r["status"] == "WARN" and r["detail"].endswith("which lacks alpha>=1, gamma")
     assert 'docs/SETUP.md, "Python packages in three places"' in r["fix"]
+
+
+def test_a_system_package_below_its_floor_counts_as_lacking(system_python):
+    mod, home, calls, ask = system_python
+    [r] = ask(b"alpha 0.0.1\nBeta_Two 2.9.9\ngamma 0.0.1\n")
+    assert r["status"] == "WARN"
+    assert r["detail"].endswith("which lacks alpha>=1 (installed 0.0.1), Beta_Two>=2.10 (installed 2.9.9)")
+    # a package whose version cannot be read is not called held
+    [r] = ask(b"alpha None\nBeta_Two 2.10\ngamma 1\n")
+    assert r["detail"].endswith("which lacks alpha>=1")
+
+
+def test_on_a_mac_the_row_names_the_command_for_the_python_the_chat_uses(system_python, monkeypatch):
+    """A Mac install has no venv by design: the Linux step that makes one
+    is not its fix, and a run of install.sh can fill another Python."""
+    mod, home, calls, ask = system_python
+    monkeypatch.setattr(mod.sys, "platform", "darwin")
+    monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: "/opt/homebrew/bin/python3")
+    [r] = ask(b"alpha 1\nBeta_Two 2.10\n")
+    assert r["status"] == "WARN" and r["detail"].endswith("which lacks gamma")
+    assert "in the chat" in r["detail"]
+    assert r["fix"].startswith("run: /opt/homebrew/bin/python3 -m pip install --break-system-packages -r "
+                               f"{mod.REPO / 'requirements.txt'} ")
+    assert '"macOS notes"' in r["fix"] and "three places" not in r["fix"]
+    assert ask(HELD)[0]["status"] == "PASS"
+    # no chat: the scheduled runs take the python3 of cron's block, which has its own row
+    calls.clear()
+    monkeypatch.setattr(mod, "NEEDS_CHAT", False)
+    assert ask(b"") == [] and calls == []
 
 
 def test_with_no_environment_and_no_answer_there_is_no_row(system_python):
     mod, home, calls, ask = system_python
     assert ask(b"", returncode=1) == []
-    assert ask(error=subprocess.TimeoutExpired("sudo", 30)) == []
     assert ask(error=FileNotFoundError("sudo")) == []
-    assert len(calls) == 3
+    assert len(calls) == 2
+
+
+def test_an_environment_that_is_broken_or_unreadable_is_not_called_absent(system_python):
+    mod, home, calls, ask = system_python
+    venv = home / "ea-system" / ".venv"
+    (venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
+    (venv / "bin").mkdir()
+    (venv / "bin" / "python3").symlink_to(home / "gone")
+    assert ask(HELD) == []
+    (venv / "bin" / "python3").unlink()
+    (venv / "bin" / "python3").symlink_to(sys.executable)
+    venv.chmod(0)
+    try:
+        if not os.access(venv, os.R_OK):    # root reads it all the same
+            assert ask(HELD) == []
+    finally:
+        venv.chmod(0o755)
+    assert calls == []
+
+
+def test_a_question_that_does_not_end_does_not_hold_the_doctor(system_python, monkeypatch):
+    """The child is sudo, so the owner's kill is refused, and what it runs
+    loads ea-bot's own user site first, which can stall."""
+    import time
+    mod, home, calls, ask = system_python
+    monkeypatch.undo()
+    monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))
+    monkeypatch.setattr(mod, "_HELD_WAIT_S", 0.5, raising=False)
+    started = []
+
+    class Stalled(subprocess.Popen):
+        def __init__(self, argv, **kw):
+            kw.pop("cwd", None)
+            super().__init__([sys.executable, "-I", "-S", "-c", "import time; time.sleep(20)"], **kw)
+            started.append(self)
+
+        def send_signal(self, sig):
+            raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mod.subprocess, "Popen", Stalled)
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    mod.RESULTS.clear()
+    t0 = time.monotonic()
+    try:
+        mod._check_resident_system_python(home, home.parent / "requirements.txt")
+        took = time.monotonic() - t0
+    finally:
+        for p in started:
+            os.kill(p.pid, 9)
+            p.wait()
+            p.stdout.close()
+    assert started and mod.RESULTS == [] and took < 10
 
 
 def test_the_row_shows_no_text_of_the_assistants_own(system_python):
     """What answers runs as ea-bot, so the row prints only names the
-    release's own list holds."""
+    release's own list holds and the numbers of a version."""
     mod, home, calls, ask = system_python
-    [r] = ask(b"alpha\nrun: sudo rm -rf /\n\xff\xfe\x1b[31mred\ngamma extra\n" + b"x" * 200000)
-    assert r["status"] == "WARN" and r["detail"].endswith("which lacks Beta_Two, gamma")
+    [r] = ask(b"alpha 0.5 run: sudo rm -rf /\nrun: sudo rm -rf /\n\xff\xfe\x1b[31mred\n"
+              b"gamma extra\nBeta_Two 1.\x1b[31mred\n" + b"x" * 200000)
+    assert r["status"] == "WARN"
+    assert r["detail"].endswith("which lacks alpha>=1 (installed 0.5), Beta_Two>=2.10 (installed 1), gamma")
     for foreign in ("rm -rf", "\x1b", "red", "extra", "xxx"):
         assert foreign not in r["detail"] + r["fix"]
 
@@ -670,7 +760,7 @@ def test_the_packages_question_is_answered_by_the_interpreter_it_runs_in():
     mod = _doctor_module()
     out = subprocess.run([sys.executable, "-c", mod._HELD_PROBE, "pytest", "no-such-package-here"],
                          capture_output=True, text=True, timeout=30)
-    assert (out.returncode, out.stdout.split()) == (0, ["pytest"])
+    assert (out.returncode, out.stdout.split()) == (0, ["pytest", pytest.__version__])
 
 
 def test_the_packages_fix_gives_the_owner_no_command_on_a_path_in_the_assistants_home(tmp_path, monkeypatch):

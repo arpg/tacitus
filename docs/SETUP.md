@@ -2194,6 +2194,10 @@ differences.
   `site-packages`; run `./install.sh` again and it installs the packages
   there. pip runs with `--no-warn-script-location`, so the "not on PATH"
   warnings about its scripts do not show: nothing here runs them by name.
+  The assistant's tool calls in the chat run the first `python3` in
+  `/usr/local/bin` and `/opt/homebrew/bin`, which can be another version
+  than the one setup filled. The doctor's `ea-bot: packages` row then names
+  what it lacks and the `pip` command for that `python3`.
 - **ea-bot's Claude Code** is its own native install at
   `/Users/ea-bot/.local/bin/claude`; ea-bot has no keychain, so its login
   is a `CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`

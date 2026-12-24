@@ -6,8 +6,10 @@
 - **The doctor checks the assistant's packages when it has no Python
   environment of its own.** Its tool calls then run the system Python,
   which no update touches. The `ea-bot: packages` row now asks that Python
-  which required packages it holds, and names the ones it lacks and the
-  install step that adds them. Before, there was no row.
+  which required packages it holds, and names the ones it lacks or holds
+  in too old a version, and the step that adds them. On a Mac, where this
+  is the normal state, it names the command for the Python the chat uses.
+  Before, there was no row.
 - **The request page for your IT group no longer names a model or an
   account for you.** `docs/it-request.md` said which hosted model reads
   the mail and whose subscription pays for it. That is now a field you

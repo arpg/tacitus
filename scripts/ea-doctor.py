@@ -2820,50 +2820,86 @@ def check_logs(ea_dir: Path) -> None:
          "move the old part aside by hand and check its readers, or keep it")
 
 
-# Prints each of its arguments that the interpreter holds as a package.
+# Prints the name and version of each of its arguments that the interpreter
+# holds as a package.
 _HELD_PROBE = """
 import sys
 from importlib import metadata
 for name in sys.argv[1:]:
     try:
-        metadata.version(name)
+        print(name, metadata.version(name))
     except Exception:
         continue
-    print(name)
 """
+_HELD_LINE = re.compile(r"([\w.-]{1,100}) (\d{1,9}(?:\.\d{1,9}){0,5})")
 # Where a tool call finds python3 when ea-bot has no venv: the services'
 # PATH less the owner's venv, which ea-bot cannot enter.
 _SYSTEM_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+_HELD_WAIT_S = 30
+
+
+def _lacking(requirements, version) -> list[str]:
+    """The packages of `requirements` (install_plan.requirement_lines' rows)
+    that `version` does not know, or knows below their floor, in words."""
+    import install_plan
+    return [(f"{n}>={floor}" if floor else n) + (f" (installed {have})" if have else "")
+            for n, floor, have in install_plan.unmet(requirements, version)]
 
 
 def _check_resident_system_python(home: Path, req: Path) -> None:
     """The `ea-bot: packages` row of an install where ea-bot has no venv:
     its tool calls run the system python3, so that interpreter, started as
     ea-bot with its own user site, is asked which packages of `req` it
-    holds. A line marked `# optional` never counts. The answer is
-    ea-bot's word: only names that were asked about are taken from it, for
-    this row alone. WARN names the packages it lacks. No row when sudo
-    refuses or the interpreter does not run."""
+    holds and in which version. A line marked `# optional` never counts; a
+    package below its `>=` floor counts as lacking. The answer is ea-bot's
+    word: only names that were asked about, and the leading numbers of a
+    version, are taken from it, for this row alone. WARN names the packages
+    it lacks. No row when sudo refuses or the interpreter does not run or
+    answer in time.
+
+    A Mac install has no venv by design, and its scheduled runs take the
+    python3 of cron's block (check_cron_python), so there the row is about
+    the chat's tool calls, and an install with no chat has none."""
+    mac = sys.platform == "darwin"
+    if mac and not NEEDS_CHAT:
+        return
     try:
         sys.path.insert(0, str(REPO / "scripts" / "install"))
         import install_plan
-        names = [n for n, _, optional in install_plan.requirement_lines(req.read_text()) if not optional]
-        # Without -I, which would hide ea-bot's user site.
-        r = subprocess.run(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={_SYSTEM_PATH}",
-                            "python3", "-c", _HELD_PROBE, *names],
-                           capture_output=True, timeout=30, cwd="/")
+        from importlib.metadata import PackageNotFoundError
+        wanted = [r for r in install_plan.requirement_lines(req.read_text()) if not r[2]]
+        # Without -I, which would hide ea-bot's user site. ea-bot can write
+        # that site, so it can stall the start, and the child is sudo, which
+        # the owner cannot kill: after the limit it is left, never waited for
+        # (subprocess.run would wait).
+        p = subprocess.Popen(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={_SYSTEM_PATH}",
+                              "python3", "-c", _HELD_PROBE, *(n for n, _, _ in wanted)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             cwd="/")
+        out, _ = p.communicate(timeout=_HELD_WAIT_S)
     except (ImportError, OSError, ValueError, subprocess.TimeoutExpired):
         return
-    if r.returncode != 0:
+    if p.returncode != 0:
         return
-    said = set(r.stdout[:65536].decode("utf-8", "replace").splitlines())
-    lacks = [n for n in names if n not in said]
-    where = "it has no Python environment of its own, so its tool calls run the system python3"
+    said = dict(m.groups() for ln in out[:65536].decode("utf-8", "replace").splitlines()
+                if (m := _HELD_LINE.match(ln)))
+
+    def version(name):
+        if name not in said:
+            raise PackageNotFoundError(name)
+        return said[name]
+    lacks = _lacking(wanted, version)
+    where = ("it has no Python environment of its own, so its tool calls "
+             + ("in the chat run the python3 on the chat service's PATH" if mac else "run the system python3"))
     if not lacks:
         ok("ea-bot: packages", f"{where}, which holds every package in requirements.txt")
         return
-    warn("ea-bot: packages", f"{where}, which lacks {', '.join(lacks)}",
-         'docs/SETUP.md, "Python packages in three places": step 2 makes its environment')
+    fix = 'docs/SETUP.md, "Python packages in three places": step 2 makes its environment'
+    if mac:
+        fix = (f"run: {shutil.which('python3', path=_SYSTEM_PATH) or 'python3'} -m pip install "
+               f"--break-system-packages -r {req} (that Python must be 3.10 to 3.14; "
+               'docs/SETUP.md, "macOS notes")')
+    warn("ea-bot: packages", f"{where}, which lacks {', '.join(lacks)}", fix)
 
 
 def check_resident_packages(ea_dir: Path | None = None) -> None:
@@ -2873,7 +2909,8 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
     interpreter or pip. WARN names the missing packages and the fix that
     can work for the layout found (claude_cli.resident_fix). With no venv
     the row is about the system python3 its tool calls then run
-    (_check_resident_system_python). No row when there is no account.
+    (_check_resident_system_python). No row when there is no account, or
+    when a venv is there that is broken or that the owner cannot read.
 
     A package the installed release holds for that venv in its own folder
     (`.packages.resident`, from the release's pinned list) counts as held
@@ -2903,7 +2940,12 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
     venv, req = lanes / ".venv", REPO / "requirements.txt"
     gone = claude_cli.resident_venv_missing(venv, req)
     if gone is None:
-        _check_resident_system_python(lanes.parent, req)
+        try:
+            os.lstat(venv)
+        except FileNotFoundError:
+            _check_resident_system_python(lanes.parent, req)
+        except OSError:
+            pass
         return
     held = rpk.supplied(REPO, venv)
     rec = rpk.record(REPO)
@@ -2916,9 +2958,7 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
         def version(name):
             return held.get(rpk.normalize(name)) or env.version(name)
         if env is not None:
-            lacks = [(f"{n}>={floor}" if floor else n) + (f" (installed {have})" if have else "")
-                     for n, floor, have in install_plan.unmet(install_plan.requirement_lines(req.read_text()),
-                                                              version)]
+            lacks = _lacking(install_plan.requirement_lines(req.read_text()), version)
     except Exception:
         pass
     notes = []

@@ -665,9 +665,15 @@ When the assistant has no environment of its own, its tool calls run the
 system `python3`, and the updater installs nothing there. The doctor's
 row then asks that `python3`, as the assistant's account, which packages
 of `requirements.txt` it holds, and warns with the names of those it
-lacks. The fix is the same install step
-([SETUP.md](SETUP.md), "Python packages in three places"). When `sudo`
-refuses the question, there is no row.
+lacks or holds below their floor. The fix is the same install step
+([SETUP.md](SETUP.md), "Python packages in three places"). A Mac install
+has no such environment by design: there the row is about the `python3`
+that the chat's tool calls run (the first on the chat service's PATH),
+and the fix is one `pip` command for that `python3`. A Mac with no chat
+has no row, since its scheduled runs take the `python3` the crontab
+names. There is also no row when `sudo` refuses the question, when no
+answer comes within 30 seconds, or when an environment is there but is
+broken or not readable to you.
 
 ### Where it does nothing
 
