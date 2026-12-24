@@ -378,14 +378,14 @@ def test_the_status_sheet_offers_the_way_back_and_says_when_it_fails(browser, re
         expect(button).to_have_text("Try my own network")
         button.click()
         expect(page.locator("#status-direct-note")).to_have_text("Your own network does not answer from here.")
-        assert page.evaluate("T.relay") is True and page.evaluate("$('status').open") is True
+        wait_for(lambda: page.evaluate("[T.relay, $('status').open]"), equals=[True, True])
 
         ctx.unroute(API)  # the bot's own API answers
         button.click()
         wait_for(lambda: page.evaluate("T.relay") is False, 15)
         expect(button).to_be_hidden()
         expect(page.locator("#status-direct-note")).to_have_text("")
-        assert page.evaluate("$('status').open") is True
+        wait_for(lambda: page.evaluate("$('status').open"), equals=True)
         assert not errors, errors
     finally:
         for c in contexts:
