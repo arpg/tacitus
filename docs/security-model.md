@@ -2932,6 +2932,12 @@ request:
 - names this server in `Host`: exactly `public_url`'s host and port, or `127.0.0.1`,
   `[::1]` or `localhost` with the server's port. Anything else returns 421, because a
   rebound name arrives with the attacker's host.
+  On the Unix socket `tailscale serve` sends `Host: localhost` and puts the name the
+  browser asked for in `X-Forwarded-Host`, replacing any a client sent. The chat reads
+  that header only on a connection the kernel names as the root Tailscale daemon's
+  (the socket's peer check), and only when the request carries exactly one with one
+  value. On every TCP listener and from any other peer of the socket it reads `Host`
+  and ignores `X-Forwarded-Host`.
 - is refused (403) with `Sec-Fetch-Site: cross-site` or `same-site`, including GET
   requests. A page on another port of the same host is same-site.
 - as a POST, PATCH or DELETE, carries an `Origin` equal to `public_url`'s scheme,

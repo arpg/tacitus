@@ -1695,13 +1695,14 @@ def web_tcp_grace_until(store: Path | None) -> float | None:
 
 
 def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = None,
-                             store: Path | None = None) -> None:
+                             store: Path | None = None) -> bool:
     """The `web chat: Tailscale sign-in` row (docs/security-model.md, Web chat):
     PASS when tailscale serve reaches the chat on its Unix socket; WARN
     while header sign-in runs over loopback TCP, the weaker mode, or is off
     for this daemon (with the serve command and the root step as the fixes);
     INFO when this computer has no Tailscale command at a fixed place. The
-    daemon and its serve routes are read as you, as the bot reads them."""
+    daemon and its serve routes are read as you, as the bot reads them.
+    True when the daemon was read (the direct address can be asked)."""
     name = "web chat: Tailscale sign-in"
     wcfg = wcfg or {}
     try:
@@ -1732,8 +1733,71 @@ def check_web_tailnet_header(wcfg: dict | None = None, store_dir: Path | None = 
                                         grace_until=web_tcp_grace_until(store))
     except Exception as e:  # a row, never a crash
         warn(name, f"the Tailscale check did not run ({e})")
-        return
+        return False
     {"ok": ok, "info": info}.get(level, warn)(name, detail, fix)
+    return facts is not None
+
+
+def _direct_api_answer(url: str, timeout: float = 5.0) -> tuple[int | None, str]:
+    """(the HTTP status of `GET <url>/api/me` with no sign-in, "") or (None,
+    why it was not read). The request goes to the chat's own address as a
+    browser's does, through whatever serves it (tailscale serve), carries
+    no cookie and no token, follows no redirect and changes nothing: the
+    chat answers 401 to it when its API answers for that address."""
+    import urllib.error
+    import urllib.request
+
+    class _Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **kw):
+            return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Stay)
+    req = urllib.request.Request(url.rstrip("/") + "/api/me",
+                                 headers={"User-Agent": "tacitus-doctor"})
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return int(r.status), ""
+    except urllib.error.HTTPError as e:
+        return int(e.code), ""
+    except (OSError, ValueError) as e:
+        return None, str(getattr(e, "reason", e))
+
+
+def _runs_as_resident() -> bool:
+    """True when this doctor runs as the assistant's account."""
+    try:
+        import pwd
+        return pwd.getpwnam(_owner_trust().resident_user()).pw_uid == os.geteuid()
+    except Exception:
+        return False
+
+
+def check_web_direct(wcfg: dict, answer=None) -> None:
+    """The `web chat: direct address` row: public_url answers the chat's
+    API, not only its page. One request with no sign-in, made as you and
+    never as the assistant's account: 401 is the chat's API saying "not
+    the owner", so the address works; 421 means the chat refuses the name
+    the address arrives under, and every browser there falls back to the
+    relay or fails. `answer` stands in for the request in tests."""
+    name = "web chat: direct address"
+    url = str((wcfg or {}).get("public_url") or "").strip().rstrip("/")
+    if not url.startswith("https://") or _runs_as_resident():
+        return
+    status, why = (answer or _direct_api_answer)(url)
+    if status is None:
+        info(name, f"{url} was not asked from this computer ({why}); open it on a device of "
+                   "your network to check")
+    elif status in (200, 401):
+        ok(name, f"{url} answers the chat's API")
+    elif status == 421:
+        fail(name, f"{url} serves the page, but the chat's API refuses that address (HTTP 421): "
+                   "no browser can use it, and a paired phone falls back to the relay",
+             "update Tacitus (docs/updates.md), then restart the bot (sudo systemctl restart "
+             "ea-chat-bot) and run the doctor again; check that web.public_url is the address "
+             "`tailscale serve status` shows")
+    else:
+        warn(name, f"{url}/api/me answered HTTP {status}, not the chat's API",
+             "check that `tailscale serve status` sends that address to the chat (the "
+             "`web chat: Tailscale sign-in` row has the command), then run the doctor again")
 
 
 def check_web(wcfg: dict) -> None:
@@ -1853,7 +1917,8 @@ def check_web(wcfg: dict) -> None:
              f"set web.tailscale_login in {chat_json} to your login (`tailscale whois` shows "
              f"it), or start the bot once: it writes the pairing token there; {restart}")
     if login and header_on and not container:
-        check_web_tailnet_header(wcfg, store_dir, store)
+        if check_web_tailnet_header(wcfg, store_dir, store):
+            check_web_direct(wcfg)
 
     # the store, and what it holds
     facts = _check_web_store(store, store_dir, ot.inside_roots(store, roots), chat_json, restart)
