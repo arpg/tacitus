@@ -911,7 +911,7 @@ flowchart TB
     signed --> mac["Each Mac that has the app takes it<br/>within about an hour"]
 ```
 
-*Figure 2. From a change of the app's source to the app on a Mac. The two
+*Figure 1. From a change of the app's source to the app on a Mac. The two
 merges are the two moments a person decides.*
 
 **One source, one build.** The name of a source is git's id of the folder
