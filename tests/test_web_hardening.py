@@ -937,6 +937,67 @@ def test_a_forwarded_host_is_read_from_the_daemon_only(unix_chat):
         assert status == 200 and not _location(got), cred
 
 
+def test_a_forwarded_host_refused_for_its_peer_is_logged_once_with_the_reason(unix_chat, caplog):
+    """A request that carries X-Forwarded-Host on a connection the peer
+    check does not take for the daemon's is how tailscale serve looks on a
+    computer where that check fails: the 421 leaves one log line with what
+    the kernel said of the peer, and never the header's text. A refused
+    request with no X-Forwarded-Host says nothing."""
+    f, peer = unix_chat
+    for cred, daemon, why in (((4321, 1000, 1000), True, "uid 1000, not as root"),
+                              ((4321, 0, 0), False, "uid 0, and the check for the Tailscale "
+                                                    "daemon said no"),
+                              (None, True, "named no peer")):
+        peer["cred"], peer["daemon"] = cred, daemon
+        wf._HOST_REFUSAL_LOGGED.clear()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=wf.log.name):
+            assert unix_get(f, "/api/me", {"Host": "evil.example.test",
+                                           "X-Forwarded-Host": None})[0] == 421
+            assert not [r for r in caplog.records if "X-Forwarded-Host" in r.getMessage()]
+            for _ in range(2):
+                assert unix_get(f, "/api/me", {"X-Forwarded-Host": "name.example.test"})[0] == 421
+            # a request that passes says nothing
+            assert unix_get(f, "/api/me", {"Host": PUBLIC_HOST, **cookie_of(f)})[0] == 200
+        said = [r.getMessage() for r in caplog.records if "X-Forwarded-Host" in r.getMessage()]
+        assert len(said) == 1 and why in said[0] and "421" in said[0], (cred, said)
+        assert "name.example.test" not in said[0]
+    # the two kinds are separate lines: the daemon's own refusal still speaks
+    peer["cred"], peer["daemon"] = (4321, 0, 0), True
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=wf.log.name):
+        assert unix_get(f, "/api/me", {"X-Forwarded-Host": None})[0] == 421
+    assert [r for r in caplog.records if "tailscale serve asked for a host" in r.getMessage()]
+
+
+def test_the_sockets_host_and_sign_in_share_one_peer_check(monkeypatch):
+    """daemon_on_socket is the one peer check of the Unix socket: a root
+    daemon process named by the kernel on a connection still up. The host
+    decision and the sign-in both follow it."""
+    import email
+    sent = email.message_from_string(
+        f"Host: localhost\nX-Forwarded-Host: {PUBLIC_HOST}\nTailscale-User-Login: {LOGIN}\n\n")
+    monkeypatch.setattr(ts, "unix_peer", lambda conn: (4321, 0, 0))
+    monkeypatch.setattr(ts, "is_daemon", lambda pid, uid: True)
+    up = {"is": True}
+    monkeypatch.setattr(wf, "connection_up", lambda conn: up["is"])
+
+    def judge(forwarded, transport="tcp"):
+        return ""
+    assert wf.daemon_on_socket(None, wf.UNIX_PEER)
+    assert not wf.daemon_on_socket(None, ("127.0.0.1", 5))
+    assert wf.effective_host(None, wf.UNIX_PEER, sent) == PUBLIC_HOST
+    assert wf.login_refusal(None, wf.UNIX_PEER, sent, LOGIN, header_refusal=judge) == (True, "")
+    up["is"] = False                                  # the connection reset after the lookup
+    assert not wf.daemon_on_socket(None, wf.UNIX_PEER)
+    assert wf.effective_host(None, wf.UNIX_PEER, sent) == "localhost"
+    assert wf.login_refusal(None, wf.UNIX_PEER, sent, LOGIN, header_refusal=judge) == (False, "")
+    up["is"] = True
+    monkeypatch.setattr(wf, "daemon_on_socket", lambda conn, client_address: False)
+    assert wf.effective_host(None, wf.UNIX_PEER, sent) == "localhost"
+    assert wf.login_refusal(None, wf.UNIX_PEER, sent, LOGIN, header_refusal=judge) == (False, "")
+
+
 def test_a_forwarded_host_is_never_read_over_tcp(fe):
     """The TCP listener, a connection the peer check takes for tailscaled's
     too: `Host` decides and X-Forwarded-Host changes nothing, so

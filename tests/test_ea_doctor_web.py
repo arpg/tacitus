@@ -535,6 +535,54 @@ def test_the_direct_address_row_asks_the_api_and_not_only_the_page(monkeypatch):
     assert status is None and why
 
 
+def test_the_direct_address_row_is_skipped_when_the_account_cannot_be_told(monkeypatch):
+    """The row is never made as the assistant's account: a configured
+    account name this computer does not know, or a lookup that fails,
+    skips it; the default account name counts whatever the environment
+    says; and the 421 fix sends the reader to the bot's log first."""
+    import importlib.util
+    import os
+    import pwd
+    import types
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_resident_guard", DOCTOR)
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    default = doctor._owner_trust().RESIDENT_USER
+    me = os.geteuid()
+    accounts: dict = {}
+
+    def getpwnam(name):
+        if isinstance(accounts.get(name), Exception):
+            raise accounts[name]
+        if name not in accounts:
+            raise KeyError(name)
+        return types.SimpleNamespace(pw_uid=accounts[name])
+    monkeypatch.setattr(pwd, "getpwnam", getpwnam)
+    monkeypatch.delenv("EA_RESIDENT_USER", raising=False)
+    assert doctor._runs_as_resident() is False            # no such account on this computer
+    accounts[default] = me + 1
+    assert doctor._runs_as_resident() is False            # another account runs the doctor
+    accounts[default] = me
+    assert doctor._runs_as_resident() is True
+    monkeypatch.setenv("EA_RESIDENT_USER", "made-up-name")
+    assert doctor._runs_as_resident() is True             # an unknown configured name: skipped
+    accounts["made-up-name"] = me + 1
+    assert doctor._runs_as_resident() is True             # the default name still counts
+    accounts[default] = me + 2
+    assert doctor._runs_as_resident() is False
+    accounts["made-up-name"] = me
+    assert doctor._runs_as_resident() is True
+    accounts["made-up-name"] = OSError("no passwd")
+    assert doctor._runs_as_resident() is True             # a lookup that fails: skipped
+    # the 421 row points at the log for the reason, before "update"
+    monkeypatch.setattr(doctor, "_runs_as_resident", lambda: False)
+    doctor.RESULTS.clear()
+    doctor.check_web_direct({"public_url": URL}, answer=lambda u: (421, ""))
+    fix = doctor.RESULTS[-1]["fix"]
+    assert "grep 'web chat'" in fix and "X-Forwarded-Host" in fix
+    assert fix.index("log says why") < fix.index("update Tacitus")
+
+
 def test_the_tailscale_sign_in_row_names_the_transport_and_the_fixes(monkeypatch, tmp_path):
     """The row reads the daemon and its serve routes as the owner
     (botcore/botcore/chat/tailnet_source.py): PASS once tailscale serve

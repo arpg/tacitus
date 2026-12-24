@@ -2934,9 +2934,9 @@ request:
   rebound name arrives with the attacker's host.
   On the Unix socket `tailscale serve` sends `Host: localhost` and puts the name the
   browser asked for in `X-Forwarded-Host`, replacing any a client sent. The chat reads
-  that header only on a connection the kernel names as the root Tailscale daemon's
-  (the socket's peer check), and only when the request carries exactly one with one
-  value. On every TCP listener and from any other peer of the socket it reads `Host`
+  that header only on a connection the kernel names as the root Tailscale daemon's,
+  still up after the lookup (the socket's one peer check, which the sign-in shares),
+  and only when the request carries exactly one with one value. On every TCP listener and from any other peer of the socket it reads `Host`
   and ignores `X-Forwarded-Host`.
 - is refused (403) with `Sec-Fetch-Site: cross-site` or `same-site`, including GET
   requests. A page on another port of the same host is same-site.

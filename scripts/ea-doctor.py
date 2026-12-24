@@ -1763,12 +1763,25 @@ def _direct_api_answer(url: str, timeout: float = 5.0) -> tuple[int | None, str]
 
 
 def _runs_as_resident() -> bool:
-    """True when this doctor runs as the assistant's account."""
+    """True when this doctor runs as the assistant's account, or when that
+    cannot be told (the row is then skipped, never made on a guess). The
+    account is the configured name (owner_trust.resident_user) and the
+    default name both: a configured name this computer does not know is
+    "cannot be told"; a computer with no account of the default name has
+    no such account to be."""
     try:
         import pwd
-        return pwd.getpwnam(_owner_trust().resident_user()).pw_uid == os.geteuid()
+        ot = _owner_trust()
+        uid = os.geteuid()
+        if ot.resident_user() != ot.RESIDENT_USER \
+                and pwd.getpwnam(ot.resident_user()).pw_uid == uid:
+            return True
+        try:
+            return pwd.getpwnam(ot.RESIDENT_USER).pw_uid == uid
+        except KeyError:
+            return False
     except Exception:
-        return False
+        return True
 
 
 def check_web_direct(wcfg: dict, answer=None) -> None:
@@ -1791,9 +1804,11 @@ def check_web_direct(wcfg: dict, answer=None) -> None:
     elif status == 421:
         fail(name, f"{url} serves the page, but the chat's API refuses that address (HTTP 421): "
                    "no browser can use it, and a paired phone falls back to the relay",
-             "update Tacitus (docs/updates.md), then restart the bot (sudo systemctl restart "
-             "ea-chat-bot) and run the doctor again; check that web.public_url is the address "
-             "`tailscale serve status` shows")
+             f"the bot's log says why (grep 'web chat' {_bot_log_shown()}): a line about "
+             "X-Forwarded-Host or the Tailscale daemon names the cause; with no such line, "
+             "update Tacitus (docs/updates.md) and restart the bot (sudo systemctl restart "
+             "ea-chat-bot); check that web.public_url is the address `tailscale serve status` "
+             "shows, then run the doctor again")
     else:
         warn(name, f"{url}/api/me answered HTTP {status}, not the chat's API",
              "check that `tailscale serve status` sends that address to the chat (the "
