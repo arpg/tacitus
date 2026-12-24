@@ -306,6 +306,10 @@ SENTINEL_WORDS = {
     "mail_mediator": ("problem", "Mail helper stopped",
                       "The helper that reaches your mail stopped, so mail reads and drafts fail.",
                       f"The mail helper needs to be started again on {_brand.product()}'s computer. " + ASK, True),
+    "pause_readable": ("problem", f"{_brand.product()} holds its work",
+                       f"{_brand.product()} cannot tell whether you paused it, so it does no scheduled work "
+                       "and answers no messages.",
+                       f"One of {_brand.product()}'s settings files needs a repair on its computer. " + ASK, True),
 }
 # A sentinel condition a tap can fix: the button's label and the words it sends.
 SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}

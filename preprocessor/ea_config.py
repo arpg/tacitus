@@ -363,15 +363,41 @@ def is_ea_enabled(config_path: Path | None = None) -> bool:
     A file named by the caller is read as load() reads it. On the install's
     own files the answer is never a guess: a file that is not there is no
     pause, but one that is there and cannot be used raises PauseUnreadable,
-    which names it. The caller decides what "cannot tell" means; in chat it
-    is a pause. A pause that can be read holds even when the other file
-    cannot."""
+    which names it. The caller decides what "cannot tell" means; in chat and
+    in a scheduled run it is a pause. A pause that can be read holds even
+    when the other file cannot."""
     if config_path is not None:
         return bool(load(config_path).get("ea_enabled", True))
     paused, problems = pause_state()
     if problems and not paused:
         raise problems[0]
     return not paused
+
+
+def scheduled_pause() -> tuple[str, str]:
+    """(state, line) for a scheduled run as it starts: "running" with no
+    line is the one answer that lets it go on. "paused" (ea-config.json)
+    and "owner-paused" (the owner's own pause) skip it as asked, and
+    "unreadable" refuses it: a file that is there and cannot be used may
+    hold a pause, and so may a check that fails. The line is what the run
+    logs."""
+    try:
+        paused, problems = pause_state()
+        if not paused and not problems:
+            return "running", ""
+        if paused:
+            try:
+                by_file = _file_paused(Path(CONFIG_FILE))
+            except PauseUnreadable:
+                by_file = False
+            return (("paused", "EA paused (ea_enabled=false in ea-config.json). Skipping.") if by_file else
+                    ("owner-paused", "EA paused by the owner (policy_switches.py resume lifts it). Skipping."))
+        why = str(problems[0])
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"
+    why = " ".join(why.split())
+    return "unreadable", (f"REFUSED: the pause cannot be read, so this run does not start: {why}. "
+                          "python3 scripts/ea-doctor.py names the repair (its pause rows).")
 
 
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:
@@ -1101,6 +1127,9 @@ def _main() -> int:
     p.add_argument("name", choices=sorted([*PROFILE_FEATURES["collaborator"], "slack"]))
     sub.add_parser("reports", allow_abbrev=False,
                    help="print reports.schedule (weekdays, daily or none)")
+    sub.add_parser("pause", allow_abbrev=False,
+                   help="for a scheduled run as it starts: print running, paused, owner-paused or "
+                        "unreadable, then the line it logs; exit 0 only for running")
     p = sub.add_parser("normalize-profile", allow_abbrev=False,
                        help="rename a profile name from before the three modes to its "
                             "mode, after a yes")
@@ -1117,6 +1146,10 @@ def _main() -> int:
     if a.cmd == "reports":
         print(get_report_schedule())
         return 0
+    if a.cmd == "pause":
+        state, line = scheduled_pause()
+        print(f"{state} {line}".rstrip())
+        return 0 if state == "running" else 1
     if a.cmd == "normalize-profile":
         return normalize_profile(yes=a.yes)
     if a.cmd == "set-profile":

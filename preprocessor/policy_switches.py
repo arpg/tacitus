@@ -57,13 +57,15 @@ paused whatever ea-config.json says (ea_config.is_ea_enabled), and only
 `resume`, run as the owner, lifts it. An install that never ran `pause`
 has no owner pause and reads as before. A policy.json that cannot be used
 is no pause to owner_paused (the switches above read as off, and the line
-on stderr says so). The chat reads the pause with owner_paused_strict: a
-copy that cannot be used starts no turn there.
+on stderr says so), which only words a line. What decides a run reads the
+pause with owner_paused_strict (ea_config.pause_state): a copy that cannot
+be used starts no turn in chat and no scheduled run.
 
-An ea-config.json that cannot be used also starts no turn in chat. `resume`
+An ea-config.json that cannot be used starts neither too. `resume`
 renames it to ea-config.json.damaged-<time> in the same folder and starts a
 new one, both as the resident (resident_io), so no link in that folder is
-followed. It exits 1 and names the file while chat stays blocked.
+followed. It exits 1 and names the file while chat and the scheduled runs
+stay blocked.
 
 Turning a switch off, or on, writes both copies, so what the assistant's
 own notes say (the install overlay reads its copy) is what applies.
@@ -571,7 +573,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ea-config.json could not be used. It is kept as {out['set_aside']}. The settings in it "
                   f"read as the defaults until you copy them into a new ea-config.json.", file=sys.stderr)
         if out.get("blocked"):
-            print(f"Your pause is lifted, but the chat still answers nothing: {out['blocked']}.",
+            print(f"Your pause is lifted, but the chat still answers nothing and no scheduled run "
+                  f"starts: {out['blocked']}.",
                   file=sys.stderr)
             return 1
         return 0

@@ -2254,11 +2254,17 @@ rules, and where each is enforced:
   that line cannot be posted. In chat, a policy.json or an ea-config.json
   that is there and cannot be used (damaged, or with an owner or a mode
   that fails the checks) counts as a pause: the message gets a line that
-  names the file, and no assistant turn. The doctor's `chat pause` rows
-  name the file, the reason and the repair. `resume` renames an
+  names the file, and no assistant turn. A scheduled run reads the pause
+  the same way (`ea_config.py pause`: run-agent.sh, run-plugin.sh and the
+  remote digests): it starts only on the answer that nothing is paused.
+  When the pause cannot be read, or the check gives no answer, the run
+  logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
+  (`pause` in a mode with no chat) name the file, the reason and the
+  repair, and the sentinel's `pause_readable` check puts it on the status
+  light within ten minutes. `resume` renames an
   ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
   as the resident and with no link followed, and starts a new one. It
-  exits 1 while chat stays blocked. A file that is not there is no pause.
+  exits 1 while chat and the scheduled runs stay blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row

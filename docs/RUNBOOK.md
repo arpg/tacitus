@@ -414,6 +414,20 @@ by key and says what it does. `graph` means the owner's own mail actions
 still try once each. `graph-background` means background mail jobs are
 failing fast.
 
+## The pause cannot be read
+
+**Symptom:** no scheduled run starts, chat answers nothing, and each run's
+log ends in one `REFUSED: the pause cannot be read` line.
+
+**Cause:** `~/.ea/config/ea-config.json` or `~/.ea-private/policy.json` is
+there and cannot be used, so a pause in it could be missed.
+
+**Fix:** `python3 scripts/ea-doctor.py`. Its `chat pause` rows (`pause` in a
+mode with no chat) name the file, the reason and the repair.
+
+**Detection:** sentinel check `pause_readable`; the status light says the
+work is held.
+
 ## Incident-note template (`docs/_local/incidents/YYYY-MM-DD-slug.md`)
 
 ```markdown

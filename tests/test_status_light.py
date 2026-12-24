@@ -1561,6 +1561,13 @@ def test_gmail_sign_in_offers_connect_and_the_tagger_warns_without_a_push(ctx):
     assert tg.todo == "Tacitus's schedule needs a look on its computer. If someone set Tacitus up for you, ask them."
 
 
+def test_a_pause_that_cannot_be_read_is_red_and_interrupts(ctx):
+    sentinel(ctx, [{"check": "pause_readable", "ok": False, "detail": "REFUSED: the pause cannot be read"}])
+    [c] = L.src_sentinel(ctx)
+    assert (c.id, c.level, c.title, c.push) == ("sentinel:pause_readable", "problem", "Tacitus holds its work", True)
+    assert "no scheduled work and answers no messages" in c.line and "REFUSED" in c.detail
+
+
 # ── the level the owner's PDF reads used ──────────────────────────────
 
 def test_a_pdf_level_below_the_sandbox_shows_and_the_sandbox_clears_it(ctx):
