@@ -16,7 +16,9 @@
 #   owner's own python, the owner's home. Root writes nothing in the owner's
 #   space: the log is opened by the owner's own shell.
 # * It is never fatal. A run that cannot start says so in one line and the
-#   step keeps its own exit status.
+#   step keeps its own exit status. A run that crashed, or ended without saving
+#   its state file, says so too: the audit's exit 1 alone cannot tell it from
+#   a check that fails.
 # * A step that runs under deploy/apply-host.sh sets EA_AUDIT_REFRESH=later:
 #   apply-host.sh runs the audit once after the last step, so the owner gets
 #   one chat post for the end state and none for each step between.
@@ -27,7 +29,7 @@
 # audit_refresh OWNER CODE: OWNER is the account that owns the install, CODE the
 # checkout (or the code tree) that holds scripts/boundary-audit.py.
 audit_refresh() {
-  local owner="${1:-${SUDO_USER:-}}" code="${2:-}" home py log rc=0
+  local owner="${1:-${SUDO_USER:-}}" code="${2:-}" home py log state start rc=0
   [ "${EA_AUDIT_REFRESH:-}" = later ] && return 0
   case "$owner" in
     ''|root|*[!A-Za-z0-9._-]*)
@@ -43,9 +45,16 @@ audit_refresh() {
   [ -x "$home/.local/share/ea-system/bin/python3" ] && py="$home/.local/share/ea-system/bin/python3"
   log="$home/.ea-private/logs/boundary-audit.log"
   [ -d "$home/.ea-private/logs" ] || log=/dev/null
+  state="$home/.local/state/ea-boundary-audit/state.json"
+  start="$(date +%s)"
   echo "[audit] running the boundary audit as $owner, so the status light follows this step"
   # The owner's shell opens the log, never root: the file is the owner's.
   sudo -u "$owner" -H sh -c 'exec "$@" >>"$0" 2>&1' "$log" "$py" "$code/scripts/boundary-audit.py" || rc=$?
+  # Exit 1 is both "a check fails" and a crash, so a run counts only when it
+  # saved its state file after it started: the file the status light follows.
+  case "$rc" in
+    0|1) sudo -u "$owner" -H "$py" -c 'import os, sys; sys.exit(0 if os.path.getmtime(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$state" "$start" 2>/dev/null || rc=3 ;;
+  esac
   case "$rc" in
     0|1) echo "[audit] done; the light shows the result within a minute$([ "$log" = /dev/null ] || echo "; its table is in $log")" ;;
     *)   echo "[audit] the audit did not run (status $rc): run  python3 $code/scripts/boundary-audit.py  yourself" >&2 ;;

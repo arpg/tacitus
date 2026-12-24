@@ -515,7 +515,7 @@ case "${1:-}" in
     --observe)   AUDIT_AFTER=1
                  if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
     --update)    AUDIT_AFTER=1; update ;;
-    --sign-in)   sign_in ;;
+    --sign-in)   AUDIT_AFTER=1; sign_in ;;
     --chat-sign-in) chat_sign_in "${2:-}" ;;
     --passkey)   passkey_add ;;
     --passkey-remove) passkey_remove "${2:-}" ;;
