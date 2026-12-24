@@ -336,7 +336,7 @@ def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, caps
     out = capsys.readouterr().out
     for rid in pr.DEFAULT_IDS:
         assert rid in out
-    assert "Mail from prospective students stays on your machine." in out
+    assert "With the mail gate on, mail from prospective students stays on your machine." in out
     assert pr.ensure_seeded() == [], "seeded once"
     # the keep-list rule follows the private config and cannot be retired
     assert prefs.main(["retire", "--id", "privacy-keep-list"]) == 2

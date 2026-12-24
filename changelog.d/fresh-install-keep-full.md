@@ -8,3 +8,7 @@
   off. docs/remote-llm.md lists what to do before you connect a mailbox
   with regulated data. An install that is already set up keeps the setting
   it has, and scheduled runs read as before.
+- **The privacy rules say when a chat message can still read kept mail.**
+  The built-in rules in your list now name the two settings that decide
+  it: the mail gate and full chat reads. An install that is already set up
+  shows the new words too. What the rules do is the same.

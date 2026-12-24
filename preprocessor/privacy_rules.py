@@ -100,19 +100,24 @@ OPEN_LEVELS = ("summary", "full")
 # The levels a rule by name or by domain may set: the rest of the ladder.
 CLOSER_LEVELS = tuple(lvl for lvl in LEVELS if lvl not in OPEN_LEVELS)
 
-# The built-in rules, seeded into the preferences store. Their text is
-# what the user reads in `preferences.py list --scope privacy`.
+# The built-in rules, seeded into the store. Their text is what the user
+# reads in `preferences.py list --scope privacy`: it comes from here, never
+# from the stored row (`shown`), so it says what the code does.
 DEFAULTS = (
     {"id": "privacy-keep-list", "privacy": {"match": "participant", "level": "local"},
-     "text": "Mail with anyone on your keep list stays on your machine. The list is in your "
-             "private settings; change it there."},
+     "text": "With the mail gate on, mail with anyone on your keep list stays on your machine. "
+             "With full chat reads on, a chat message you type can still read it. The list is "
+             "in your private settings; change it there."},
     {"id": "privacy-applicant-mail", "privacy": {"match": "topic", "level": "local"},
-     "text": "Mail from prospective students stays on your machine."},
+     "text": "With the mail gate on, mail from prospective students stays on your machine. "
+             "With full chat reads on, a chat message you type can still read it."},
     {"id": "privacy-engaged-applicants", "privacy": {"match": "engaged", "level": "summary"},
-     "text": "Once you have written to an applicant, the assistant may read a short summary of "
-             "their mail, made on your machine. It never reads the mail itself."},
+     "text": "With the mail gate on, once you have written to an applicant, the assistant may "
+             "read a short summary of their mail, made on your machine. With full chat reads on, "
+             "a chat message you type can still read the mail itself."},
     {"id": "privacy-applicant-files", "privacy": {"match": "attachments", "level": "local"},
-     "text": "Files that prospective students send stay on your machine."},
+     "text": "With the mail gate on, files that prospective students send stay on your machine. "
+             "With full chat reads on, a chat message you type can still read them."},
 )
 DEFAULT_IDS = tuple(d["id"] for d in DEFAULTS)
 # A rule that follows the private config: the store shows it, and only
@@ -428,7 +433,15 @@ def rules_data() -> dict:
     force), the owner's copy for display in any other. A process other than
     the owner's decides nothing a hosted model sees: the mediator and the
     owner's mail tick make every such decision."""
-    return _owner_data() if owner() else _view_data()
+    return shown(_owner_data() if owner() else _view_data())
+
+
+def shown(data: dict) -> dict:
+    """The rules as the user reads them: a built-in one has the text the
+    code holds, whatever text it was stored with. `data` is not changed."""
+    texts = {d["id"]: d["text"] for d in DEFAULTS}
+    return {**data, "rules": [{**r, "text": texts[r["id"]]} if isinstance(r, dict) and r.get("id") in texts
+                              else r for r in data.get("rules") or []]}
 
 
 def change(mutator):
@@ -452,7 +465,7 @@ def change(mutator):
 def _view_text(data: dict) -> str:
     doc = {"_doc": "A copy of your privacy rules, for display. The rules in force are in the owner's "
                    "private settings; a change to this file does nothing and is overwritten.",
-           "version": 1, "rules": [r for r in data.get("rules") or [] if isinstance(r, dict)]}
+           "version": 1, "rules": [r for r in shown(data)["rules"] if isinstance(r, dict)]}
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -521,7 +534,7 @@ def effective(data: dict | None = None) -> list[dict]:
         row = by_id.get(d["id"])
         if row is not None and row.get("status", "active") != "active" and d["id"] not in FIXED_IDS:
             continue
-        out.append({**d["privacy"], "id": d["id"], "text": (row or d).get("text") or d["text"],
+        out.append({**d["privacy"], "id": d["id"], "text": d["text"],
                     "source": "default", "builtin": True})
     return out
 

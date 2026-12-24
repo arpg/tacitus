@@ -228,7 +228,8 @@ def test_the_owner_says_it_in_chat_and_the_staged_change_is_saved_after_the_turn
     lane.as_owner()
     res = ost.apply("OK, stop keeping applicant mail local.", "run-10", runner=_in_process)
     assert [r["argv"][0] for r in res["applied"]] == ["retire"]
-    assert ost.note(res).startswith(":lock: Withdrawn: Mail from prospective students stays on your machine.")
+    assert ost.note(res).startswith(
+        ":lock: Withdrawn: With the mail gate on, mail from prospective students stays on your machine.")
     assert _level(_msg("m2", "c2", frm=OTHER, name="Quinn Applicant")) == "full"
     # the owner's own shell writes at once
     rc, out = _cli(prefs.main, ["add", "--kind", "instruction", "--scope", "privacy", "--text",
@@ -422,6 +423,31 @@ def test_the_first_owner_read_adopts_the_rules_in_force_and_ignores_the_old_stor
         rc = prefs.main(["list", "--scope", "privacy", "--json"])
     listed = {r["id"]: r.get("status", "active") for r in json.loads(out.getvalue())["rules"]}
     assert rc == 0 and listed["privacy-applicant-mail"] == "active" and "privacy-applicant-files" not in listed
+
+
+def test_a_built_in_rule_reads_as_the_code_words_it_whatever_the_store_holds(env):
+    lane = env["lane"]
+    texts = {d["id"]: d["text"] for d in pr.DEFAULTS}
+    assert all("With full chat reads on, a chat message you type" in t for t in texts.values())
+    assert _level(_msg("m1", "c1")) == "local"               # the owner's store is adopted here
+
+    def reword(data):
+        for r in data["rules"]:
+            r["text"] = "Words of an older release."
+        prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="Facts only for Quinn.",
+                       quote="facts only", match=f"person:{OTHER}", level="facts")
+    pr.change(reword)
+    assert {r["text"] for r in _store(env)["rules"]} == {"Words of an older release.", "Facts only for Quinn."}
+    assert pr.sync_view() is False, "the copy for display is in step with the words shown"
+    for process in (lane.as_owner, lane.resident):
+        process()
+        for rows in (pr.rules_data()["rules"], pr.effective(), prefs.with_privacy({"rules": []})["rules"]):
+            assert {r["id"]: r["text"] for r in rows if r["id"] in texts} == texts
+            assert [r["text"] for r in rows if r["id"] not in texts] == ["Facts only for Quinn."]
+    lane.as_owner()
+    rc, out = _cli(prefs.main, ["retire", "--id", "privacy-applicant-mail"])
+    assert rc == 0 and out["retired"]["text"] == texts["privacy-applicant-mail"]
+    assert out["retired"]["status"] == "retired"
 
 
 def test_an_unreadable_store_gives_the_built_in_rules_alone(env):
