@@ -334,8 +334,15 @@ def _normalize_cli_events(payload) -> list:
     return out
 
 
-def _fetch_evidence(*, no_fetch: bool = False) -> tuple[list, list, list, dict]:
+def _fetch_evidence(*, no_fetch: bool = False,
+                    conversation_id: str = "") -> tuple[list, list, list, dict]:
     """Collect inbox / sent / calendar evidence and say honestly how it went.
+
+    A close moves its row's thread out of the inbox before this runs, so
+    with `conversation_id` the mail he received on that thread and now in
+    Archive counts as inbox mail (`status["archive"]` says how that read
+    went). Other archived mail does not: the scrubber's acknowledgement and
+    confirmation signals read the inbox alone.
 
     Returns (inbox, sent, calendar_events, status). `status` always names
     the route taken and the per-source outcome, so a reader can tell an
@@ -359,6 +366,7 @@ def _fetch_evidence(*, no_fetch: bool = False) -> tuple[list, list, list, dict]:
     inbox: list = []
     sent: list = []
     events: list = []
+    archive: list = []
 
     try:
         import accounts
@@ -376,6 +384,12 @@ def _fetch_evidence(*, no_fetch: bool = False) -> tuple[list, list, list, dict]:
             status["inbox"] = f"ok ({len(inbox)} messages)"
         except Exception as e:
             status["inbox"] = f"unavailable: {type(e).__name__}: {e}"
+        if conversation_id:
+            try:
+                archive = graph.get_messages("archive", days_back=14)
+                status["archive"] = f"ok ({len(archive)} messages)"
+            except Exception as e:
+                status["archive"] = f"unavailable: {type(e).__name__}: {e}"
         try:
             sent = graph.get_sent(days_back=14)
             status["sent"] = f"ok ({len(sent)} messages)"
@@ -398,6 +412,14 @@ def _fetch_evidence(*, no_fetch: bool = False) -> tuple[list, list, list, dict]:
         else:
             inbox = _normalize_cli_messages(payload)
             status["inbox"] = f"ok via CLI ({len(inbox)} messages)"
+        if conversation_id:
+            payload, err = _graph_cli_json("list-mail", "--folder", "archive",
+                                           "--top", "200", "--since", since)
+            if err:
+                status["archive"] = f"unavailable: {err}"
+            else:
+                archive = _normalize_cli_messages(payload)
+                status["archive"] = f"ok via CLI ({len(archive)} messages)"
         payload, err = _graph_cli_json("list-mail", "--folder", "sentitems",
                                        "--top", "200", "--since", since)
         if err:
@@ -413,12 +435,14 @@ def _fetch_evidence(*, no_fetch: bool = False) -> tuple[list, list, list, dict]:
             status["calendar"] = f"ok via CLI ({len(events)} events)"
         status["unevaluable_signals"].update(_CLI_UNEVALUABLE)
 
+    _, received = cs._split_archive(archive)
+    inbox = [m for m in received if m.get("conversationId") == conversation_id] + inbox
+
     # A source that failed makes its dependent signals unevaluable.
-    if status["inbox"].startswith("unavailable"):
-        status["unevaluable_signals"].setdefault(
-            "latest_inbound_is_ack", f"inbox {status['inbox']}")
-        status["unevaluable_signals"].setdefault(
-            "confirmation_email", f"inbox {status['inbox']}")
+    for src in ("inbox", "archive"):
+        if status.get(src, "").startswith("unavailable"):
+            for signal in ("latest_inbound_is_ack", "confirmation_email"):
+                status["unevaluable_signals"].setdefault(signal, f"{src} {status[src]}")
     if status["sent"].startswith("unavailable"):
         status["unevaluable_signals"].setdefault(
             "user_replied_outlook", f"sent {status['sent']}")
@@ -516,12 +540,13 @@ def log_missed_closure(*, ledger_id: str, user_message: str,
 
     record["entry_summary"] = _summarize_entry(entry)
 
-    inbox, sent, calendar_events, fetch = _fetch_evidence(no_fetch=no_fetch)
+    inbox, sent, calendar_events, fetch = _fetch_evidence(
+        no_fetch=no_fetch, conversation_id=entry.get("conversation_id") or "")
     record["evidence_fetch"] = fetch
     record["evidence_complete"] = bool(fetch.get("complete"))
     # Legacy field kept for readers of older lines: one entry per source
     # that could not be fetched.
-    fetch_errors = [f"{k}: {fetch[k]}" for k in ("inbox", "sent", "calendar")
+    fetch_errors = [f"{k}: {fetch[k]}" for k in ("inbox", "archive", "sent", "calendar")
                     if str(fetch.get(k, "")).startswith("unavailable")]
     if fetch_errors:
         record["fetch_errors"] = fetch_errors
@@ -540,7 +565,7 @@ def log_missed_closure(*, ledger_id: str, user_message: str,
     # An evidence search that never ran must not be recorded as a search
     # that came back empty. closure_metrics' recall path reads this list,
     # so an unqualified [] here reads as "the data held nothing".
-    searched = [src for src in ("inbox", "sent", "calendar")
+    searched = [src for src in ("inbox", "archive", "sent", "calendar")
                 if str(fetch.get(src, "")).startswith("ok")]
     if not searched:
         record["candidate_evidence"] = []

@@ -1515,11 +1515,17 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
     (log_missed_closure.py): work he had to say was done, or a delivery
     marked in the chat, with no proposal on the row before the run. A
     close by a rule, of a repeat, of a decline or of a row that was never
-    his work (`not_mine`) is none. The caller commits and archives the closed rows' mail."""
+    his work (`not_mine`) is none. A row whose own words were found, but
+    which the close of another claim swept with its thread, is in "closed"
+    too, by itself. The caller commits and archives the closed rows' mail."""
     out: dict = {"closed": [], "kept": [], "rejected": [], "unheard": []}
     if not run:
         return out
-    for found in claims(conn, run):
+    asked = claims(conn, run)
+    # Read before the first close: a swept row keeps no proposal.
+    stood = {f["id"]: _stood_before(conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                                 (f["id"],)).fetchone(), run) for f in asked}
+    for found in asked:
         rid, kind = found["id"], found["kind"]
         row = conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
         meta = _meta(row)
@@ -1532,6 +1538,12 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
         actor = str(c.get("actor") or checker)
         if kind == "close" and row["status"] not in _ledger.OPEN_STATUSES:
             _write_meta(conn, rid, meta, row)   # closed another way meanwhile
+            if heard and not (c.get("rule") or c.get("done") or c.get("duplicate_of")) \
+                    and any(rid in x["ids"] for x in out["closed"]):
+                # Swept by a claim above, whose archive step moved its mail.
+                out["closed"].append({"id": rid, "ids": [rid], "folded": {}, "skip_archive": True,
+                                      "quote": quote,
+                                      "missed": not c.get("not_mine") and not stood[rid]})
             continue
         if kind == "close" and c.get("rule"):
             _write_meta(conn, rid, meta, row)
@@ -1578,7 +1590,7 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                                       "skip_archive": bool(c.get("skip_archive")),
                                       "quote": quote if heard else "",
                                       "missed": target is None and not c.get("not_mine")
-                                      and not _stood_before(row, run)})
+                                      and not stood[rid]})
                 continue
             out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or "",
                                 "why": res.get("why") or res.get("action") or ""})

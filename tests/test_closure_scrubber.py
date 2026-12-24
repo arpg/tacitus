@@ -1272,6 +1272,19 @@ def test_evidence_falls_back_to_the_mediated_cli(monkeypatch):
     assert status["unevaluable_signals"] == {}
     assert status["complete"] is True
 
+    # A row's own thread in Archive is read by the same route.
+    asked = []
+
+    def thread_run(cmd, **kw):
+        asked.append(cmd)
+        out = fake_run(cmd, **kw)
+        out.stdout = out.stdout.replace('"id": "1"', '"id": "1", "conversation_id": "c1"')
+        return out
+    monkeypatch.setattr(subprocess, "run", thread_run)
+    inbox, _sent, _events, status = lmc._fetch_evidence(conversation_id="c1")
+    assert len(inbox) == 2 and status["archive"].startswith("ok via CLI")
+    assert any("archive" in c for c in asked)
+
 
 # ── Signal 5: calendar_event_match ─────────────────────────────────────
 # The signal has no replay corpus for closure_metrics.backtest; these

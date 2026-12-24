@@ -38,7 +38,11 @@ a confirmation email). Every such close is logged with
 backlog for new closure_scrubber signals. The code that closes the row
 writes the line, never a model: for a close in chat, the bot, when it has
 found the user's words after the turn (`_settle_turn_claims`). A row that
-already looked done (it carried a close proposal before that turn) gets no
-line, since a signal fired; nor does a close by a standing rule, a
-repeat, a decline or a row that was never the user's work. Closes the data would have
+carried a close proposal before that turn gets no line, as on Home and in
+the web chat. Most such proposals are a signal that fired. One can also be
+an earlier close on the user's words that no check found, and that miss is
+not counted. A close by a standing rule, a repeat, a decline or a row that
+was never the user's work gets no line either. Closes the data would have
 supported anyway are logged too: they tune how aggressive the scrubber is.
+The close archives the row's mail first, so the log reads the row's thread
+in Archive as well as the inbox.

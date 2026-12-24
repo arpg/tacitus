@@ -322,6 +322,90 @@ def test_a_later_turns_claim_on_a_row_still_waiting_is_not_missed(led, monkeypat
         "task-b1": (False, "yes it is printed")}
 
 
+def test_two_rows_of_one_thread_he_says_are_done_are_each_missed(led, monkeypatch, capsys):
+    """The first close sweeps the second row with the thread; his words on
+    that row were found too, so it counts by itself, and its mail is not
+    archived again."""
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "response-a1", "--user-said", "the tour dates are sent")
+    cli(monkeypatch, capsys, "close", "--id", "response-a2", "--user-said", "the second ask is answered")
+    res = check(monkeypatch, capsys, led, ["the tour dates are sent and the second ask is answered"])
+    assert _missed(res) == {"response-a1": (True, "the tour dates are sent"),
+                            "response-a2": (True, "the second ask is answered")}
+    assert row("response-a2")["closed_by"]["signal"] == "detector_sibling"
+    assert led["archived"].count("conv-1") == 1 and "m-a2" not in led["archived"]
+
+
+def test_a_swept_row_that_looked_done_before_is_not_missed(led, monkeypatch, capsys):
+    """A swept row that already looked done before the turn is no miss."""
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "propose", "--id", "response-a2", "--why", "a reply went out")
+    led["owner"]["is"] = False
+    in_chat_turn(monkeypatch)
+    for rid in ("response-a1", "response-a2"):
+        cli(monkeypatch, capsys, "close", "--id", rid, "--user-said", "both are done")
+    assert _missed(check(monkeypatch, capsys, led, ["both are done"])) == {
+        "response-a1": (True, "both are done"), "response-a2": (False, "both are done")}
+
+
+def test_a_swept_row_whose_words_were_not_found_is_not_missed(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "response-a1", "--user-said", "the tour dates are sent")
+    cli(monkeypatch, capsys, "close", "--id", "response-a2", "--user-said", "he never said this")
+    assert _missed(check(monkeypatch, capsys, led, ["the tour dates are sent"])) == {
+        "response-a1": (True, "the tour dates are sent")}
+
+
+def test_the_log_finds_the_mail_the_close_just_archived(led, monkeypatch, capsys):
+    """The check closes the row and archives its thread, and only then does
+    the bot run the log: the acknowledgement that sat in the inbox is still
+    evidence. An archive that cannot be read leaves the signal unevaluated,
+    never a "no", and archived mail of another thread is not inbox mail."""
+    import accounts
+    import log_missed_closure as lmc
+
+    def mail(conv, subject):
+        return {"id": subject, "conversationId": conv, "subject": subject,
+                "bodyPreview": "Thank you, we received your submission.",
+                "from": {"emailAddress": {"address": "print.desk@example.org"}},
+                "receivedDateTime": "2026-11-20T18:00:00Z"}
+    boxes = {"inbox": [mail("conv-2", "Poster file")], "archive": [mail("conv-9", "Poster printer")]}
+
+    class Mail:
+        def get_messages(self, folder, days_back=None):
+            if boxes[folder] is None:
+                raise OSError("archive down")
+            return list(boxes[folder])
+
+        def get_sent(self, days_back=14):
+            return []
+
+        def get_calendar_view(self, days_ahead=30):
+            return []
+
+    def archive(conv):
+        boxes["archive"] += [m for m in boxes["inbox"] if m["conversationId"] == conv]
+        boxes["inbox"] = [m for m in boxes["inbox"] if m["conversationId"] != conv]
+        return {"archived": True}
+    monkeypatch.setattr(ledger, "_archive_conversation", archive)
+    monkeypatch.setattr(accounts, "mail", Mail)
+    monkeypatch.setattr(lmc, "LOG_PATH", led["tmp"] / "missed-closures.log")
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "the poster is printed")
+    assert _missed(check(monkeypatch, capsys, led, ["the poster is printed"]))["task-b1"][0] is True
+    assert boxes["inbox"] == []
+
+    def ack(rec):
+        return next(s for s in rec["scrubber_signals_present"] if s["signal"] == "latest_inbound_is_ack")
+    rec = lmc.log_missed_closure(ledger_id="task-b1", user_message="the poster is printed")
+    assert ack(rec)["would_fire"] is True and rec["evidence_complete"] is True
+    assert len(rec["candidate_evidence"]) == 1 and "'Poster file'" in rec["candidate_evidence"][0]
+    boxes["archive"] = None
+    rec = lmc.log_missed_closure(ledger_id="task-b1", user_message="the poster is printed")
+    assert ack(rec)["evaluated"] is False and rec["evidence_complete"] is False
+    assert rec["fetch_errors"][0].startswith("archive: unavailable")
+
+
 def test_a_row_that_was_never_his_work_is_not_missed(led, monkeypatch, capsys):
     in_chat_turn(monkeypatch)
     cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "that one is not mine",
