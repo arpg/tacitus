@@ -2554,7 +2554,13 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     A Gmail read (gmail_read) passes the same rule in the shape of its
     twin: a row kept below full comes back as the keep view an Outlook row
     gets, a cron lane loses or is refused what is kept on the machine, and
-    every other row comes back as the Gmail verb printed it."""
+    every other row comes back as the Gmail verb printed it.
+
+    A read of Teams chats (teams_read) has a rule of its own: a kept chat
+    is a fixed line in every gate mode, for every lane but the owner's own
+    turn (_release_chats)."""
+    if teams_read(tool, verb):
+        return _release_chats(run_id, stdout)
     gmail = gmail_read(tool, verb, argv)
     if gmail:
         return _release_gmail(gmail, argv, run_id, stdout)
@@ -2562,6 +2568,114 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     if tool != "graph_actions" or verb not in RELEASE_VERBS:
         return stdout, ""
     return _release(verb, argv, run_id, stdout)
+
+
+# ── Teams chats ───────────────────────────────────────────────────────
+
+# The verb that reads Teams chats through Graph, and the name an owner
+# plugin takes on graph_actions to read them another way (docs/plugins.md).
+TEAMS_VERB = "get-teams-chats"
+TEAMS_PLUGIN_ALIAS = "get-teams-dms"
+CHATS_FULL_NOTE = ("Full text: the owner started this turn, so his Teams chats read in full here, kept "
+                   "ones included. Keep their text out of ledger notes: lanes that run on their own "
+                   "read them.")
+
+
+def teams_read(tool: str, verb: str) -> bool:
+    """True for a read whose output is Teams chats: the core verb, or the
+    plugin verb the owner's lock maps to TEAMS_PLUGIN_ALIAS. A plugin verb
+    of that name counts too, also when the lock cannot be read."""
+    if tool == "graph_actions":
+        return verb in (TEAMS_VERB, TEAMS_PLUGIN_ALIAS)
+    import mail_mediation as M
+    if not M.is_plugin_tool(tool):
+        return False
+    if verb == TEAMS_PLUGIN_ALIAS:
+        return True
+    try:
+        import plugin_registry
+        target = plugin_registry.verb_aliases("graph_actions").get(TEAMS_PLUGIN_ALIAS)
+    except Exception:
+        return False
+    return target == (tool[len(M.PLUGIN_TOOL_PREFIX):], verb)
+
+
+def _kept_chat(chat: dict) -> dict:
+    """A kept chat as every hosted reader gets it: its kind, how many
+    messages the read found, the time of the last one and the fixed line.
+    No name, address, topic, id or text."""
+    import keep_gate
+    msgs = [m for m in chat.get("messages") or [] if isinstance(m, dict)]
+    times = []
+    for m in msgs:
+        try:
+            at = datetime.fromisoformat(str(m.get("created") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        times.append(at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc))
+    latest = max(times).strftime("%Y-%m-%dT%H:%M:%SZ") if times else ""
+    return {"chat_type": "group" if chat.get("chat_type") == "group" else privacy_rules.ONE_TO_ONE,
+            "kept_level": privacy_rules.plain("local"), "message_count": len(msgs), "latest": latest,
+            "note": keep_gate.kept_chat_line(len(msgs), latest)}
+
+
+def chats_view(chats: list, *, full: bool = False) -> list[dict]:
+    """Teams chats as a hosted lane may read them: the one place the keep
+    list and the person, name and domain rules meet a chat. The briefing
+    data and the mediator's release both call it, in an owner process. A
+    chat with any person kept below full comes back as _kept_chat, and so
+    does every chat when the rules cannot be read; the rest come back as
+    the source gave them, less `members`. It keeps nothing back with the
+    mail switch off or in shadow, as for mail, or with `full` (the owner's
+    own turn, reads_full)."""
+    rows = [c for c in chats if isinstance(c, dict)]
+    ctx, gate = None, not full and remote_llm.enforcing("mail")
+    if gate:
+        try:
+            ctx = keep_context(remote_llm.config())
+        except Exception as e:
+            print(f"mail_privacy: the keep rules are unreadable, every Teams chat is kept: {str(e)[:120]}",
+                  file=sys.stderr)
+    out = []
+    for c in rows:
+        if gate:
+            try:
+                kept = ctx is None or privacy_rules.chat_decision(c, ctx)["level"] != "full"
+            except Exception:
+                kept = True
+            if kept:
+                out.append(_kept_chat(c))
+                continue
+        out.append({k: v for k, v in c.items() if k != "members"})
+    return out
+
+
+def _release_chats(run_id: str, stdout: str) -> tuple[str, str]:
+    """release_filter for a read of Teams chats. An answer with no list of
+    chats (an error, no consent) passes; one that is not JSON is refused
+    where the rules apply, since nothing in it can be checked."""
+    if not (stdout or "").strip():
+        return stdout, ""
+    full = reads_full(run_turn(run_id))
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        if full or not remote_llm.enforcing("mail"):
+            return stdout, ""
+        return "", "The keep rules could not check this Teams read (not JSON); refused."
+    try:
+        chats = data.get("chats") if isinstance(data, dict) else data
+        if not isinstance(chats, list):
+            return stdout, ""
+        view = chats_view(chats, full=full)
+        if full and any(c.get("kept_level") for c in chats_view(chats)):
+            data = _with_note(data if isinstance(data, dict) else {"chats": chats}, CHATS_FULL_NOTE)
+        if view == chats and not (isinstance(data, dict) and "_note" in data):
+            return stdout, ""
+        return json.dumps({**data, "chats": view} if isinstance(data, dict) else view,
+                          indent=2, default=str), ""
+    except Exception as e:
+        return "", f"The keep rules could not check this Teams read ({str(e)[:120]}); refused."
 
 
 def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str, str]:

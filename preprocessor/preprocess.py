@@ -2242,7 +2242,25 @@ def get_teams_dms(days_back: int = 1) -> list:
     """Recent Teams 1:1 DMs, in the shape `graph_actions get-teams-dms`
     prints under "chats". From the owner plugin that declares that verb
     (docs/plugins.md) when one is enabled; otherwise through Graph when the
-    app has Chat.Read consent. [] when neither, or when the source fails."""
+    app has Chat.Read consent. [] when neither, or when the source fails.
+    The keep rules apply before the briefing data holds a chat: a kept one
+    is a fixed line with its message count and time (mail_privacy.chats_view)."""
+    return _kept_chats_out(_read_teams_dms(days_back))
+
+
+def _kept_chats_out(chats: list) -> list:
+    if not chats:
+        return []
+    try:
+        import mail_privacy
+        return mail_privacy.chats_view(chats)
+    except Exception as e:
+        print(f"  Teams DMs: the keep rules could not be checked, so no chat is shown: {str(e)[:200]}",
+              file=sys.stderr)
+        return []
+
+
+def _read_teams_dms(days_back: int) -> list:
     import plugin_verbs
     res = plugin_verbs.call_alias("graph_actions", "get-teams-dms",
                                   ["--days", str(int(days_back))])
@@ -3090,7 +3108,7 @@ def run_full_daily(force_full: bool = False) -> dict:
     try:
         teams_dms = get_teams_dms(days_back=1)
         if teams_dms:
-            total_msgs = sum(len(c.get("messages", [])) for c in teams_dms)
+            total_msgs = sum(len(c.get("messages", [])) or c.get("message_count", 0) for c in teams_dms)
             teams_summary = {
                 "message_count": total_msgs,
                 "chat_count": len(teams_dms),
@@ -3500,6 +3518,11 @@ def run_priority_check() -> dict:
         # Filter to DMs with messages in last 4 hours
         cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
         for chat in raw_dms:
+            if chat.get("kept_level"):
+                last = chat.get("latest")
+                if last and datetime.fromisoformat(last.replace("Z", "+00:00")) >= cutoff:
+                    teams_dms.append(chat)
+                continue
             recent_msgs = [
                 m for m in chat.get("messages", [])
                 if m.get("created") and

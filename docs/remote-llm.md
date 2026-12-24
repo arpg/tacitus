@@ -944,8 +944,27 @@ thread when a lane acts on it or the user asks in a room or thread.
   writer makes the draft itself and the lane gets its id and a fixed line
   (docs/llm-lanes.md 2.4).
 
-Not covered: Teams DMs in the briefing, the user's own sent mail where
-it appears, ledger notes written before enforce, and plugins.
+**Teams chats.** The keep list and the person, name and domain rules hold
+for Teams chats too (`mail_privacy.chats_view`, on
+`privacy_rules.chat_decision`), wherever mail is gated (`mail` at
+`enforce`, `ghost` or `sealed`). One owner-side function serves the
+briefing data, the priority check and the mediator's release of
+`get-teams-chats` and of an owner plugin's `get-teams-dms`. A chat with
+anyone in it kept below full comes back as a fixed line: how many messages
+and when the last one came, with no name, topic, id or text. The other
+chats come back whole. The applicant rules do not apply, since a chat is
+not scored. The owner's own chat turn with `chat_reads` at `full` reads
+every chat in full, as it reads mail.
+
+A rule needs the person's address. Graph gives one for each member of a
+1:1 or group chat; an entry without one, an author who has left the chat
+and a member list Graph cut short count as a person the rules cannot
+check. When the keep list or a rule names an address or a domain, a chat
+with such a person is kept. The teams-dms plugin gives no address for
+anyone, so with such a rule every chat it reads is kept in the briefing.
+
+Not covered: the user's own sent mail where it appears, ledger notes
+written before enforce, and the other verbs of a plugin.
 
 ## Operating it
 
@@ -994,7 +1013,7 @@ the sealed inputs for a true A/B.
 
 ## Not built
 
-The calendar shim live, pseudonymization, Teams DMs through the gate,
+The calendar shim live, pseudonymization,
 the local model's stored records for Gmail mail (so `sealed` seals no
 ordinary Gmail mail, and a Gmail thread has no thread brief),
 the keep rules on the hosted Gmail connector (a chat turn and a cron

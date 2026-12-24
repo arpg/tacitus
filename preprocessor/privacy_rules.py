@@ -50,6 +50,9 @@ The level comes from matchers checked in this order:
   attachments  the files on topic mail stay local at every level; a
                file is read only at full.
 
+A Teams chat is held to the keep list and the person, name and domain
+rules (chat_decision), for every person in it.
+
 The rules are a policy, so they live with the owner, beside the keep list:
 `privacy-rules.json` in the owner-private directory (STORE_FILE), read and
 written only by an owner process. The built-in rules are seeded there, so
@@ -873,6 +876,65 @@ def for_message(msg: dict, body: str = "", cfg: dict | None = None, *, own: bool
     facts = message_facts(msg, body, cfg if cfg is not None else ctx.get("cfg"), own=own, ctx=ctx)
     return decide(facts, sender=_addr(msg.get("from")), name=_name(msg.get("from")),
                   conv=msg.get("conversationId") or "", own=own, ctx=ctx)
+
+
+# ── Teams chats ───────────────────────────────────────────────────────
+
+# A guest's sign-in name in a Teams directory holds the guest's own
+# address: pat_partner.example.org#EXT#@host.example is
+# pat@partner.example.org (a domain has no underscore, so the last one is
+# the @).
+_GUEST = re.compile(r"^(.+)_([^_@]+)#ext#@", re.IGNORECASE)
+# A directory id a source shows where it has no name.
+_OBJECT_ID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
+# A chat is judged as one 1:1 chat with its display name when the source
+# names no members. Any other kind of chat then has members nobody named.
+ONE_TO_ONE = "oneOnOne"
+
+
+def _chat_people(chat: dict) -> list[tuple[str, str]]:
+    """(address, name) of each other person in a chat, '' for what its
+    source does not give. The user is not one of them."""
+    members = chat.get("members")
+    if not members:
+        members = [{"displayName": chat.get("display_name"), "email": chat.get("email")}
+                   if chat.get("chat_type", ONE_TO_ONE) == ONE_TO_ONE else {}]
+    out = []
+    for m in members:
+        m = m if isinstance(m, dict) else {}
+        addr = str(m.get("email") or "").strip().lower()
+        guest = _GUEST.match(addr)
+        if guest:
+            addr = f"{guest.group(1)}@{guest.group(2)}"
+        name = str(m.get("displayName") or "").strip()
+        out.append((addr if "@" in addr else "", "" if _OBJECT_ID.match(name) else name))
+    return out
+
+
+def chat_decision(chat: dict, ctx: dict) -> dict:
+    """decide() for one Teams chat (graph_client.get_graph_teams_chats'
+    shape): the strictest level any other person in it has under the keep
+    list and the person, name and domain rules. The applicant rules do not
+    apply: a chat is not scored. A person whose address the source does
+    not give counts as kept on the machine when the keep list or a rule
+    names an address or a domain; one with no full name does too, when a
+    rule names a person by name. So a rule that cannot be checked keeps
+    the chat."""
+    keep, rules = ctx.get("keep") or {}, ctx.get("rules") or []
+    closer = {r.get("match") for r in rules if r.get("match") in PERSON_MATCHES and r.get("level") != "full"}
+    by_address = bool(keep.get("domains") or keep.get("addresses") or closer & {"person", "domain"})
+    best = {"level": "full", "reason": "", "rule": "", "files_kept": False, "engaged": ""}
+    people = _chat_people(chat)
+    everyone = [addr for addr, _name in people if addr]
+    for addr, name in people:
+        if (by_address and not addr) or ("name" in closer and not name_key(name)):
+            got = {**best, "level": "local", "reason": "a person the rules cannot check", "rule": "",
+                   "files_kept": True}
+        else:
+            got = decide({"participants": everyone}, sender=addr, name=name, ctx=ctx)
+        if rank(got["level"]) < rank(best["level"]):
+            best = got
+    return best
 
 
 # ── what the rules say, in plain words ────────────────────────────────

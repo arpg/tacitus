@@ -718,3 +718,168 @@ def test_the_digest_says_where_the_mail_is_kept(env):
     rows = mg.digest_rows(NOW - timedelta(hours=3), NOW)
     text = mg.render_digest(rows, NOW - timedelta(hours=3))
     assert "*Kept on your machine*" in text and "no hosted model saw these" in text
+
+
+# ── Teams chats ───────────────────────────────────────────────────────
+
+SECRET = "RAW CHAT 555-0100"
+KEPT_CHAT = {"chat_type", "kept_level", "message_count", "latest", "note"}
+
+
+def _teams(cid="t1", name="Pat Partner", email=COLLEAGUE, members=None, kind="oneOnOne", hours=2):
+    c = {"chat_id": cid, "chat_type": kind, "display_name": name, "email": email,
+         "messages": [{"id": "x1", "from": name, "body": SECRET, "body_preview": SECRET,
+                       "created": _iso(NOW - timedelta(hours=h)), "message_type": "message"}
+                      for h in (hours + 1, hours)]}
+    return c if members is None else {**c, "members": members}
+
+
+def _person(name="Kim Example", email="kim@example.edu"):
+    return {"displayName": name, "email": email, "userId": "u"}
+
+
+def _is_kept(chat):
+    [view] = mp.chats_view([chat])
+    if "kept_level" not in view:
+        assert view == {k: v for k, v in chat.items() if k != "members"}
+        return False
+    assert set(view) == KEPT_CHAT
+    assert view["note"] == ("A kept Teams chat with 2 messages, the last at 2026-11-03 16:00 UTC. "
+                            "Open it in Teams.")
+    return True
+
+
+def test_a_chat_with_a_kept_person_carries_no_text_and_no_name(env):
+    _write_cfg(env, keep_from_frontier={"domains": ["mil"], "addresses": [COLLEAGUE], "admissions": True})
+    kept, other = _teams(members=[_person("Pat Partner", COLLEAGUE)]), _teams("t2", members=[_person()])
+    view = mp.chats_view([kept, other])
+    assert view[1] == {k: v for k, v in other.items() if k != "members"}
+    assert set(view[0]) == KEPT_CHAT and view[0]["kept_level"] == "Kept on your machine"
+    said = json.dumps(view[0])
+    assert SECRET not in said and "Pat" not in said and COLLEAGUE not in said and "t1" not in said
+    # by domain, one person in a group, a directory guest's sign-in name,
+    # and a source that names no members
+    assert _is_kept(_teams(email="sam@unit.example.mil"))
+    assert _is_kept(_teams(kind="group", members=[_person(), _person("Pat Partner", COLLEAGUE)]))
+    assert _is_kept(_teams(members=[_person("Pat", "pat_partner.example.org#EXT#@example.edu")]))
+    assert _is_kept(_teams()) and not _is_kept(_teams(email="kim@example.edu"))
+
+
+@pytest.mark.parametrize("match,level", [
+    (f"person:{COLLEAGUE}", "summary"), (f"person:{COLLEAGUE}", "local"),
+    ("name:Pat Partner", "facts"), ("domain:partner.example.org", "facts")])
+def test_a_rule_for_a_person_a_name_or_a_domain_keeps_the_chat(env, match, level):
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    _rules({"text": "Keep Pat closer.", "match": match, "level": level})
+    assert _is_kept(_teams(members=[_person("Partner, Pat", COLLEAGUE)]))
+    assert not _is_kept(_teams(members=[_person()]))
+
+
+def test_a_person_the_rules_cannot_check_closes_the_chat(env):
+    unread = [_teams(email=""), _teams(members=[_person(), {}]), _teams(kind="group"),
+              _teams(members=[_person("Sam Example", "")]), _teams(members=["odd"])]
+    assert all(_is_kept(c) for c in unread)                     # the keep list names a domain
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    assert not any(_is_kept(c) for c in unread)                 # no rule names a person
+    _rules({"text": "Keep Pat closer.", "match": "name:Pat Partner", "level": "facts"})
+    # by name alone, a full name is enough and a missing one is not
+    assert not _is_kept(_teams(name="Sam Example", email=""))
+    assert _is_kept(_teams(name="Pat Partner", email=""))
+    for name in ("", "Pat", "?", "0f8fad5b-d9cb-469f-a165-70867728950e"):
+        assert _is_kept(_teams(name=name, email="")), name
+
+
+def test_the_keep_rules_failing_closes_every_chat(env, monkeypatch):
+    chat = _teams(members=[_person()])
+    assert not _is_kept(chat)
+
+    def boom(*a, **k):
+        raise ValueError("unreadable")
+    with monkeypatch.context() as m:
+        m.setattr(pr, "chat_decision", boom)
+        assert _is_kept(chat)
+    monkeypatch.setattr(mp, "keep_context", boom)
+    assert _is_kept(chat)
+
+
+def test_with_the_mail_gate_off_a_chat_is_as_the_source_gave_it(env):
+    for mode in ("off", "shadow"):
+        _write_cfg(env, mail=mode)
+        assert not _is_kept(_teams(email="sam@unit.example.mil"))
+    for mode in ("enforce", "ghost", "sealed"):
+        _write_cfg(env, mail=mode)
+        assert _is_kept(_teams(email="sam@unit.example.mil")), mode
+
+
+def test_a_kept_chat_with_odd_times_still_gives_only_the_fixed_line(env):
+    chat = _teams(email="sam@unit.example.mil")
+    chat["messages"][0]["created"], chat["messages"][1]["created"] = SECRET, None
+    [view] = mp.chats_view([chat, "not a chat"])
+    assert view["latest"] == "" and view["note"] == "A kept Teams chat with 2 messages. Open it in Teams."
+    [view] = mp.chats_view([{"email": "sam@unit.example.mil", "chat_type": SECRET}])
+    assert view["note"] == "A kept Teams chat. Open it in Teams." and SECRET not in json.dumps(view)
+
+
+def test_the_mediator_holds_a_teams_read_to_the_keep_rules(env, monkeypatch):
+    import plugin_registry
+    monkeypatch.setattr(plugin_registry, "verb_aliases",
+                        lambda tool: {"get-teams-dms": ("chat-reader", "recent")})
+    kept = _teams(email="sam@unit.example.mil", members=[_person("Sam", "sam@unit.example.mil")])
+    other = _teams("t2", members=[_person()])
+    raw = json.dumps({"status": "ok", "chats": [kept, other]})
+    reads = [("graph_actions", "get-teams-chats"), ("graph_actions", "get-teams-dms"),
+             ("plugin:chat-reader", "recent"), ("plugin:teams-dms", "get-teams-dms")]
+    for tool, verb in reads:
+        for run in ("cron-morning-1", "1a2b-c3d4", ""):
+            out, refusal = mp.release_filter(tool, verb, [verb], run, raw)
+            got = json.loads(out)
+            assert refusal == "" and got["status"] == "ok", (tool, run)
+            assert set(got["chats"][0]) == KEPT_CHAT and "Sam" not in json.dumps(got["chats"][0])
+            assert got["chats"][1] == {k: v for k, v in other.items() if k != "members"}
+        assert mp.release_filter(tool, verb, [verb], "r", "not json")[1].endswith("refused.")
+        for plain in ('{"status": "unavailable", "chats": null}', '{"error": "no consent"}', ""):
+            assert mp.release_filter(tool, verb, [verb], "r", plain) == (plain, "")
+    # another verb of the plugin is not a Teams read
+    assert mp.release_filter("plugin:chat-reader", "status", ["status"], "r", raw) == (raw, "")
+    # the owner's own turn reads every chat whole, and is told so
+    monkeypatch.setattr(mp, "reads_full", lambda turn: True)
+    got = json.loads(mp.release_filter("graph_actions", "get-teams-chats", [], "own", raw)[0])
+    assert [c["messages"] for c in got["chats"]] == [kept["messages"], other["messages"]]
+    assert got["_note"] == mp.CHATS_FULL_NOTE and "members" not in got["chats"][0]
+    one = json.loads(mp.release_filter("graph_actions", "get-teams-chats", [], "own",
+                                       json.dumps({"chats": [other]}))[0])
+    assert "_note" not in one
+
+
+def test_the_briefing_data_holds_a_kept_chat_as_its_fixed_line(env, monkeypatch):
+    import plugin_verbs
+    import preprocess
+    kept, other = _teams(email="sam@unit.example.mil"), _teams("t2", members=[_person()])
+    monkeypatch.setattr(plugin_verbs, "call_alias", lambda *a, **k: None)
+    monkeypatch.setattr(preprocess.graph, "get_graph_teams_chats", lambda days_back=1: [kept, other])
+    by_graph = preprocess.get_teams_dms()
+    monkeypatch.setattr(plugin_verbs, "call_alias",
+                        lambda *a, **k: (0, json.dumps({"status": "ok", "chats": [kept, other]}), ""))
+    assert preprocess.get_teams_dms() == by_graph
+    assert set(by_graph[0]) == KEPT_CHAT and by_graph[1]["messages"] == other["messages"]
+    # rules that cannot be asked at all show no chat
+    monkeypatch.setattr(mp, "chats_view", lambda chats: 1 / 0)
+    assert preprocess.get_teams_dms() == []
+
+
+def test_the_priority_check_shows_a_kept_chat_as_its_fixed_line(env, monkeypatch):
+    import preprocess
+    soon = lambda **kw: _iso(datetime.now(timezone.utc) - timedelta(**kw))  # noqa: E731
+    recent, older, other = (_teams(cid, email="sam@unit.example.mil") for cid in ("t1", "t2", "t3"))
+    other["email"] = "kim@example.edu"
+    for chat, hours in ((recent, 1), (older, 9), (other, 1)):
+        for m in chat["messages"]:
+            m["created"] = soon(hours=hours)
+    monkeypatch.setattr(preprocess, "_read_teams_dms", lambda days_back: [recent, older, other])
+    monkeypatch.setattr(preprocess._priority_alerts, "mode", lambda *a, **k: "people")
+    monkeypatch.setattr(preprocess._ledger_mod, "get_all_source_message_ids", set)
+    monkeypatch.setattr(preprocess.graph, "get_messages", lambda *a, **k: [])
+    monkeypatch.setattr(preprocess.graph, "get_sent", lambda *a, **k: [])
+    kept, plain = preprocess.run_priority_check()["teams_dms"]
+    assert set(kept) == KEPT_CHAT and kept["latest"] == recent["messages"][0]["created"]
+    assert plain["email"] == "kim@example.edu" and plain["recent_messages"] == other["messages"]

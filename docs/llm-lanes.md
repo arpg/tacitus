@@ -2434,13 +2434,14 @@ work it records: it is counted and its place noted in `failures.jsonl`.
 | Tagger, every 2 minutes | Every message to Claude Haiku: subject, sender, 320 characters | The remote model |
 | List digest, twice a day | Claude read each list digest | The remote model; the post goes to `mail-digest` |
 | Admissions digest, weekly | Claude read a week of applicant mail | The remote model; the post goes to `mail-digest` |
+| Teams chats | Whole text in the briefing data and in a `get-teams-chats` read | A chat with anyone kept below full is a fixed line: its message count and last time. The owner's own chat turn with `chat_reads` at `full` reads it whole |
 | Kept mail | Every lane | By its keep level: `local` reaches no bulk lane and a room or thread gets the remote record; `summary` reaches every lane as the record; `facts` as sender, subject, dates and times. Its files reach no lane |
 | Email bodies | The `email-author` subagent (Claude) | The remote model. In the morning briefing, code writes the brief from the remote model's pick, and no Claude session takes part. In a Claude session you start, a hand-off, the scheduling channel or the Sunday audit, the session writes the brief |
 | A lane that acts on an item | Reads the thread | The briefings do not act through Claude. The Sunday audit and the scheduling channel still read a thread when they act on it |
 | Rooms, threads, the DM | Pull a thread on request | Unchanged with `enforce`; with `sealed`, the remote record of each message, never the text |
 
-Not covered yet: Teams DMs in the briefing, ledger notes written before
-enforce, the plugins, attachments (`scan-attachments`,
+Not covered yet: ledger notes written before enforce, a plugin's own
+verbs (its Teams chats are covered, docs/remote-llm.md), attachments (`scan-attachments`,
 `download-attachment`), and the data plugin schedules read from outside
 the mailbox. The user's own sent mail is covered where a sealed read or a
 thread brief includes it.
@@ -2585,8 +2586,7 @@ Each row is independent. Turning back needs no code change and no restart.
    day; tell the EA if one belongs on the deadline list.
 7. After a week of graded scheduling turns, or by `shadow_until`, decide the
    `scheduling` switch (`set scheduling enforce` puts the scheduling
-   channel on the agent); then whether to extend the gate to Teams DMs
-   and the plugins.
+   channel on the agent); then whether to extend the gate to the plugins.
 8. Before `set mail sealed`: run the ghost week (`set mail ghost`), read
    the "Record quality, mail" line each evening (the record's error rate
    by field; `ghost_week.py report` has the sealed checks), and read the final report's

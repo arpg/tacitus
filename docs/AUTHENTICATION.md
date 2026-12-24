@@ -360,7 +360,10 @@ needed after that. The cached sign-in gets a chat token silently.
 `Chat.Read` is requested on its own, never with the mail scopes. A missing
 consent only leaves Teams empty. A tenant that blocks `Chat.Read` can use
 the teams-dms owner plugin instead (docs/plugins.md). The plugin wins when
-it is installed.
+it is installed. Your keep list and your rules for people hold for Teams
+chats from either source (docs/remote-llm.md, "Teams chats"). Graph gives
+the address of each person in a chat. The plugin does not, so with a keep
+list every chat it reads is kept.
 
 ### REST API vs Graph API Compatibility
 

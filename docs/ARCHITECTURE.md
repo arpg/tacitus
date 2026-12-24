@@ -598,7 +598,8 @@ Where the core reads the lock:
   `EA_CORE_DIR` and the core's preprocessor directory on `PYTHONPATH`
   (`plugin_registry.owner_command_env`). Code that needs a verb's output
   calls `plugin_verbs.call_alias`, as the preprocessor does for the Teams
-  DMs the teams-dms plugin reads (`graph_actions.py get-teams-dms`).
+  DMs the teams-dms plugin reads (`graph_actions.py get-teams-dms`); the
+  keep rules apply to both (`mail_privacy.chats_view`).
 - **Prompts and tools.** Chat triggers load plugin skills; tool grants and
   denials join every lane; `claude_cli.plugin_dir_flags()` gives the chat
   lanes `--plugin-dir` for declared Claude Code plugins.
