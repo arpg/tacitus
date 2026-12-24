@@ -87,9 +87,15 @@ name of its folder; the `name` in its manifest decides nothing, so a
 manifest that claims the name of a locked plugin is refused like any
 other. `run-plugin.sh` asks `plugin_registry.py unadopted-v1` about the
 folder and runs a plugin the lock does not name on one answer alone:
-exit code 4, a process that cannot read the owner's lock and so cannot
-tell. Exit code 3 skips the run with the refusal in its log. Any other
-answer, an error of the check among them, refuses the run.
+exit code 4, a process known to be on the assistant's side (the
+assistant's own account, an account that keeps the EA tree in its own
+home, or a test tree). Exit code 3 skips the run with the refusal in its
+log. Exit code 5 is an account that is neither: it cannot prove it is the
+owner's, because its owner-private directory is missing or is not its
+own, so it cannot tell what the owner adopted and the run is refused.
+Any other answer, an error of the check among them, refuses the run. The
+bot and the tool grants follow the same rule: such an account reads every
+old-style plugin as not adopted.
 
 The refusal names the command that shows what the plugin may do
 (`ea-plugin.py adopt <folder>`, which records nothing) and says that
@@ -470,9 +476,10 @@ top-level `"secrets": [...]`. Once adopted, it loads only those names. An
 adopted v1 plugin that declares none (adopted before it could declare)
 loads every name that passes the checks below. Each run's log lists
 those names as undeclared. A v1 plugin the owner never adopted gets no
-run, so it loads nothing, wherever the run can tell what the lock holds.
-A run that cannot tell (a process with no owner-private directory that
-it holds, or on another EA tree than its home's) runs the plugin as its
+run, so it loads nothing. A run in the owner's account that cannot prove
+it is the owner's (no owner-private directory that it holds) is refused
+too. A run known to be on the assistant's side (the assistant's own
+account, a single-account layout, a test tree) runs the plugin as its
 `plugin.json` says and loads every such name. Whatever the manifest says, a
 name must contain only capital letters, digits and `_`. A name is never
 one that steers the loader or the C library (`LD_*`, `DYLD_*`,

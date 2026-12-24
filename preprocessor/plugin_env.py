@@ -24,13 +24,13 @@ owner accepted, and a name the file sets that is not among them is
 skipped and named in the run log. An adopted v1 plugin that declares none
 (its format had no declaration) passes `--undeclared`, every name that
 passes the checks below, each named in the log as undeclared
-(docs/plugins.md). A v1 plugin the owner never adopted gets no run where
-the lock can be told. The one run of a plugin the lock does not hold is
-in a process owner_trust does not read as the owner's (no owner-private
-directory that it holds, or another EA tree than its home's), which
-cannot tell what the lock holds: it passes `--undeclared` too. That
-process is not always another account's: the owner's own account reads
-that way until its owner-private directory exists and is its own.
+(docs/plugins.md). A v1 plugin the owner never adopted gets no run. The
+one run of a plugin the lock does not hold is in a process known to be on
+the resident's side (owner_trust.known_resident_side: the resident's
+account, an account that hosts the EA tree in its own home, or a scratch
+tree), which the lock is not for: it passes `--undeclared` too. An
+account that cannot prove it is the owner's, on the install's own tree,
+gets no such run (plugin_registry.py unadopted-v1, exit 5).
 Whatever the mode, a name must match NAME and must not match DENIED: the
 variables that steer the loader, the C library, the shell, the proxies
 and certificates, an interpreter, the Claude CLI, git, sudo, and every
@@ -228,11 +228,11 @@ def mode(manifest: dict, locked: bool) -> list[str] | None:
     manifest declares; a v2 manifest always declares (none is an empty
     list). An adopted v1 plugin that declares nothing loads every allowed
     name: its format had no declaration. `locked` false with a v1 manifest
-    is a run in a process owner_trust does not read as the owner's, which
-    cannot tell what the lock holds (run-plugin.sh refuses a v1 plugin the
-    owner never adopted, where it can tell, before it asks this). No
+    is a run in a process known to be on the resident's side
+    (run-plugin.sh refuses a v1 plugin the owner never adopted, and every
+    account that cannot prove it is the owner's, before it asks this). No
     owner-held declaration is read there, so it loads every allowed name
-    as well, whichever account the process is."""
+    as well."""
     names = declared(manifest)
     if manifest.get("manifest_version") == 2:
         return names

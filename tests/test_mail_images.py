@@ -322,6 +322,21 @@ def test_describe_reads_the_content_images_through_the_local_model(outlook, mode
     assert "need" not in out and "saved" not in out
 
 
+def test_describe_says_which_image_is_a_file_of_an_attached_message(model, monkeypatch):
+    """The mail gate reads the mark in the answer (mail_privacy.release_files)."""
+    import gmail_client
+    image = {"mimeType": "image/png", "filename": "plan.png", "body": {"attachmentId": "A1", "size": 90_000}}
+    payload = {"mimeType": "multipart/mixed", "parts": [
+        {"mimeType": "message/rfc822", "filename": "", "body": {}, "parts": [
+            {"mimeType": "multipart/mixed", "filename": "", "parts": [image]}]}]}
+    rows = [gmail_client._attachment_meta(p) for p in gmail_client._attachment_parts(payload)]
+    row = mail_images.shape({**rows[0], "name": rows[0]["filename"], "content_type": rows[0]["mime_type"]})
+    monkeypatch.setattr(mail_actions, "_gmail_account", lambda a: "owner@example.edu")
+    monkeypatch.setattr(mail_actions, "_attachment_source", lambda *a: ([row], lambda r: PNG, ""))
+    rc, out = _describe("--provider", "gmail", "--message-id", "18f0", "--all-images")
+    assert rc == 0 and [i.get("in_message") for i in out["images"]] == [True]
+
+
 def test_describe_picks_one_image_by_name_and_refuses_what_is_no_image(outlook, model):
     rc, out = _describe("--provider", "outlook", "--message-id", MID, "--name", "image001")
     assert rc == 0 and [i["attachment_id"] for i in out["images"]] == ["AAMkATT1="]

@@ -1142,24 +1142,32 @@ def _inline_image_part(part: dict) -> bool:
                 or _part_header(part, "content-disposition").lower().startswith("inline"))
 
 
-def _attachment_parts(payload: dict) -> list[dict]:
+def _is_message(part: dict) -> bool:
+    """A part that is itself a mail message, with people of its own."""
+    return (part.get("mimeType") or "").lower().startswith("message/")
+
+
+def _attachment_parts(payload: dict, in_message: bool = False) -> list[dict]:
     """Every part of a message payload that carries a filename, nested
     multiparts included, and every inline image part without one.
     Returns the raw part dicts: a real file has body.attachmentId, a tiny
-    one can inline body.data instead."""
+    one can inline body.data instead. A part of a message that is itself
+    attached carries `_in_message`."""
     parts = []
     if payload.get("filename") or _inline_image_part(payload):
-        parts.append(payload)
+        parts.append({**payload, "_in_message": True} if in_message else payload)
+    in_message = in_message or _is_message(payload)
     for part in payload.get("parts", []) or []:
-        parts.extend(_attachment_parts(part))
+        parts.extend(_attachment_parts(part, in_message))
     return parts
 
 
 def _attachment_meta(part: dict) -> dict:
     """attachment_id, filename, mime_type, size, and the image flags:
     is_inline (the body shows it: an inline disposition, or a Content-ID
-    with no disposition), content_id, is_image, and small for a small
-    inline image (mail_images.small)."""
+    with no disposition), content_id, is_image, small for a small inline
+    image (mail_images.small), and in_message for a file of a message that
+    is itself attached."""
     body = part.get("body", {})
     disp = _part_header(part, "content-disposition").lower()
     cid = _part_header(part, "content-id").strip().strip("<>")
@@ -1174,6 +1182,8 @@ def _attachment_meta(part: dict) -> dict:
     }
     if meta["is_image"] and _mail_images.small(meta):
         meta["small"] = True
+    if part.get("_in_message"):
+        meta["in_message"] = True
     return meta
 
 
@@ -1222,7 +1232,7 @@ def attachment_source(email: str, message_id: str):
         rows.append({"attachment_id": m["attachment_id"], "name": m["filename"],
                      "content_type": m["mime_type"], "size": m["size"],
                      "is_inline": m["is_inline"], "content_id": m["content_id"],
-                     "is_image": m["is_image"], **({"small": True} if m.get("small") else {}),
+                     "is_image": m["is_image"], **{k: True for k in ("small", "in_message") if m.get(k)},
                      "_part": i})
 
     def fetch(row):
@@ -1307,6 +1317,7 @@ def download_attachment(email: str, message_id: str, output: str,
     return {"saved": str(out_path),
             "name": part.get("filename", ""),
             "mime_type": part.get("mimeType", ""),
+            **({"in_message": True} if part.get("_in_message") else {}),
             "size": len(content)}
 
 
@@ -1634,7 +1645,8 @@ def _html_body_text(html_body: str) -> str:
 def _extract_body(payload: dict) -> str:
     """Extract plain text body from Gmail message payload: the plain part
     first, else the text of the HTML one, also when that is the message's
-    only part."""
+    only part. A message attached to this one is a file of it, not its
+    text."""
     mime_type = payload.get("mimeType", "")
     if mime_type == "text/plain":
         data = payload.get("body", {}).get("data", "")
@@ -1650,6 +1662,8 @@ def _extract_body(payload: dict) -> str:
     plain_body = ""
     html_body = ""
     for part in parts:
+        if _is_message(part):
+            continue
         part_mime = part.get("mimeType", "")
         data = part.get("body", {}).get("data", "")
         if not data:
@@ -1723,12 +1737,15 @@ def _extract_html(payload: dict) -> str:
     nested multiparts. Unlike _extract_body (which strips tags to plain text
     and thus loses links/structure), this preserves the HTML so callers can
     parse hrefs and layout (e.g. a plugin reading emailed docket digests).
-    Returns '' when the message has no text/html part."""
+    Returns '' when the message has no text/html part. A message attached
+    to this one is a file of it, not its text."""
     if payload.get("mimeType", "") == "text/html":
         data = payload.get("body", {}).get("data", "")
         if data:
             return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
     for part in payload.get("parts", []) or []:
+        if _is_message(part):
+            continue
         found = _extract_html(part)
         if found:
             return found

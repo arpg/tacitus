@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import file_check_mail  # noqa: E402
 import host_tools  # noqa: E402
 import mail_ask  # noqa: E402
 import mail_privacy as mp  # noqa: E402
@@ -45,7 +46,7 @@ import pdf_child  # noqa: E402
 import pdf_fallback  # noqa: E402
 import pdf_utils  # noqa: E402
 import remote_llm as rl  # noqa: E402
-from test_mail_ask import CONV, MID2, Chat, FakeGraph, _thread, env  # noqa: E402,F401
+from test_mail_ask import CONV, MID2, OFFICER, ORGANIZER, Chat, FakeGraph, _thread, env  # noqa: E402,F401
 from test_pdf_utils import _pdf_with_text  # noqa: E402
 
 CALL_TEXT = "Submit your application to apply@grants.example.org no later than March 3, 2027."
@@ -165,8 +166,12 @@ def test_the_briefing_hints_are_the_same_with_no_reader_in_the_owner_process(mon
     assert hints() == today
 
 
-def _ask_with_files(monkeypatch=None):
-    class WithFiles(FakeGraph):
+def _ask_with_files(monkeypatch=None, change=None):
+    class WithFiles(FakeGraph, file_check_mail.CheckMail):
+        def __init__(self, msgs):
+            FakeGraph.__init__(self, msgs)
+            file_check_mail.CheckMail.__init__(self, msgs)
+
         def get_attachments(self, mid):
             super().get_attachments(mid)
             return _atts() if mid == MID2 else []
@@ -174,6 +179,8 @@ def _ask_with_files(monkeypatch=None):
     msgs = _thread(officer_in_thread=False)
     msgs[1]["body"]["content"] = "The call is attached."
     msgs[1]["hasAttachments"] = True
+    if change:
+        change(msgs)
     chat = Chat("Apply by March 3.")
     out = mail_ask.ask("When is the call due?", conversation_id=CONV, graph=WithFiles(msgs),
                        chat=chat, cfg=rl.config())
@@ -294,7 +301,6 @@ def test_the_separated_child_runs_as_the_assistant_only_for_files_it_may_hold(en
         _hints(monkeypatch)
         assert {c[2] for c in calls} == {"assistant-made-up" if may else ""}
         calls.clear()
-        monkeypatch.setattr(mp, "files_reach_resident", lambda dec, cfg=None: may)
         _ask_with_files()
         assert {c[2] for c in calls} == {"assistant-made-up" if may else ""}
 
@@ -314,18 +320,52 @@ def test_the_extraction_asks_the_keep_decision_whether_the_assistant_may_hold_th
         seen["resident_ok"] = resident_ok
         raise Stop
 
-    class BodyGraph:
-        def get_message_full(self, mid):
-            return {"body": {"contentType": "text", "content": "The call is attached."}}
     monkeypatch.setattr(mp, "attachments_of", attachments_of)
     msg = {"id": "m1", "conversationId": CONV, "hasAttachments": True, "subject": "Call",
            "from": {"emailAddress": {"address": "sam.organizer@consortium.example.org"}}}
     for kept, want in ((True, False), (False, True)):
         monkeypatch.setattr(mp, "keep_decision", lambda *a, **k: ({}, {
             "level": "full", "reason": "", "rule": "", "files_kept": kept}))
-        with pytest.raises(Stop):
-            mp.process(msg, graph=BodyGraph(), cfg=rl.config())
-        assert seen["resident_ok"] is want
+        for level in (pdf_child.SEPARATED, pdf_child.SANDBOXED):
+            _level(monkeypatch, level)
+            for thread in ([], [_older(OFFICER)], [_older(ORGANIZER, quotes=OFFICER)]):
+                box = file_check_mail.install(monkeypatch, mp, [msg, *thread])
+                box.get_message_full = lambda mid: {"body": {"contentType": "text", "content": "See the call."}}
+                with pytest.raises(Stop):
+                    mp.process(msg, graph=box, cfg=rl.config())
+                assert box.calls == [], "asked when there is a PDF, not before"
+                assert seen["resident_ok"]() is (want and level == pdf_child.SEPARATED and not thread)
+                assert bool(box.calls) is (want and level == pdf_child.SEPARATED)
+
+
+def _older(frm, quotes=""):
+    text = f"FYI\n\nFrom: Made Up <{quotes}>\nSent: Monday\n\nThe call." if quotes else "The call."
+    return {"id": "m0", "conversationId": CONV, "subject": "Call", "receivedDateTime": "2026-11-01T16:00:00Z",
+            "isDraft": False, "from": {"emailAddress": {"address": frm}},
+            "body": {"contentType": "text", "content": text}}
+
+
+@pytest.mark.parametrize("change", [
+    lambda msgs: msgs[1].update(bccRecipients=[{"emailAddress": {"address": OFFICER}}]),
+    lambda msgs: msgs[2]["body"].update(content=_older(ORGANIZER, quotes=OFFICER)["body"]["content"]),
+], ids=["hidden", "quoted"])
+def test_the_mail_question_asks_the_gates_own_decision_for_the_assistant_account(env, monkeypatch, change):
+    calls = _level(monkeypatch, pdf_child.SEPARATED)
+    _guard(monkeypatch)
+    _ask_with_files()
+    assert {c[2] for c in calls} == {"assistant-made-up"}
+    calls.clear()
+    monkeypatch.setattr(mp, "_FILE_THREADS", {})
+    _ask_with_files(change=change)
+    assert {c[2] for c in calls} == {""}
+
+
+def test_the_assistant_account_is_asked_about_once_for_a_message():
+    asked = []
+    mp.attachments_of({"id": "m1", "hasAttachments": True}, Graph(), resident_ok=lambda: asked.append(1) or False)
+    assert asked == [1]
+    mp.attachments_of({"id": "m1", "hasAttachments": False}, Graph(), resident_ok=lambda: asked.append(1))
+    assert asked == [1]
 
 
 def test_files_reach_the_assistant_as_the_keep_gate_hands_them(env, monkeypatch):
@@ -339,11 +379,17 @@ def test_files_reach_the_assistant_as_the_keep_gate_hands_them(env, monkeypatch)
     assert mp.files_reach_resident({"files_kept": True}, off) is True
 
     rec = {"id": "m1", "from": "sam.organizer@consortium.example.org"}
-    monkeypatch.setattr(mp, "load_index", lambda: {"by_id": {"m1": rec}, "by_conv": {}})
+    monkeypatch.setattr(mp, "load_index", lambda: {"by_id": {"m1": rec}, "by_conv": {}, "by_key": {}})
+    mail = [{"id": mid, "conversationId": f"c-{mid}", "subject": "Call", "receivedDateTime": "2026-11-03T16:00:00Z",
+             "from": {"emailAddress": {"address": "sam.organizer@consortium.example.org"}}}
+            for mid in ("m1", "m-unread")]
+    file_check_mail.install(monkeypatch, mp, mail)
     for kept in (True, False):
-        monkeypatch.setattr(mp, "decision_of", lambda r, **k: {"files_kept": kept})
+        monkeypatch.setattr(mp, "decision_of", lambda r, **k: {"level": "full", "reason": "", "files_kept": kept})
         assert mp.message_files_reach_resident("m1") is (not kept)
-    assert mp.message_files_reach_resident("m-unknown") is True     # the gate hands a lane these too
+    assert mp.message_files_reach_resident("m-unread") is True      # no record: the message itself decides
+    assert mp.message_files_reach_resident("m-unknown") is False    # nothing to decide it from
+    assert mp.message_files_reach_resident("") is False
     assert mp.message_files_reach_resident("m1", cfg=off) is True
 
     def broken():

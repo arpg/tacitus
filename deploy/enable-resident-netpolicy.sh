@@ -395,10 +395,22 @@ rollback(){
         "connections are as before."
 }
 
+AUDIT_AFTER=""
 case "${1:-}" in
-    ""|--enable) enable ;;
+    ""|--enable) AUDIT_AFTER=1; enable ;;
     --status)    status ;;
-    --rollback)  rollback ;;
+    --rollback)  AUDIT_AFTER=1; rollback ;;
     --print)     shift; [ "$(id -u)" -ne 0 ] || trusted_repo; policy render "$@" ;;
     *) echo "usage: sudo bash $0 [--enable|--status|--rollback] | bash $0 --print [--facts FILE]" >&2; exit 2 ;;
 esac
+rc=$?
+# The helper is code root runs: only from a checkout the resident cannot replace.
+if [ "$rc" = 0 ] && [ -n "$AUDIT_AFTER" ]; then
+    if ( trusted_repo ) >/dev/null 2>&1; then
+        . "$REPO_DIR/deploy/audit-refresh.sh"
+        audit_refresh "" "$REPO_DIR"
+    else
+        echo "[audit] run  python3 $REPO_DIR/scripts/boundary-audit.py  yourself, so the status light follows this step" >&2
+    fi
+fi
+exit "$rc"

@@ -643,9 +643,10 @@ filter's exemptions read from the message). The keep list in the
 owner-private config is a floor no stored rule raises. Applicant mail is `local` until the user writes back, then
 `summary`, the owner's ceiling, so the ledger, the scheduling sweep and the
 thread brief track it. The files of kept mail, and of applicant mail at every
-level, reach no lane once the message has its record. A chat turn the owner
-types reads kept mail and its files in full unless `chat_reads` is `off`
-(docs/remote-llm.md, "Chat reads"). The mail gate, the mediator's reads, the tagger, the
+level, reach no lane: the mediator decides each file read from the message
+and its thread in the mailbox (`mail_privacy.file_decision`), and an error
+refuses it. A chat turn the owner types reads kept mail and its files in
+full unless `chat_reads` is `off` (docs/remote-llm.md, "Chat reads"). The mail gate, the mediator's reads, the tagger, the
 plugin mail triggers and the hosted admissions digest apply the level; the
 release log counts reads by level and by the turn's model. One part is live rather than shadow:
 drafting (`draft_ab.py`). For a new Outlook draft written by the
@@ -3565,7 +3566,7 @@ first and needs no attendees and EA-Managed as its organizer.
 Which calendar is EA-Managed: on the owner side (the mediator, its
 children, the reconciler, and any process not known to be the resident)
 the id and account in the owner-private `calendars.json`, and no calendar
-write without that file; on the resident side the copy in
+write without that file or without an account in it; on the resident side the copy in
 scheduling-preferences.json, a hint for the shim's pre-check.
 
 `list-ea-managed` exists because the mutating verbs need an event id and

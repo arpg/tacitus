@@ -1440,7 +1440,10 @@ file in a folder of its own under `~/.ea/state/attachment-reads/` and
 removes the folder when the read ends (`attachment_reads.py`). The keep
 gate meets those reads as it met the verbs before: the files of kept mail
 are refused at the download, for every lane, unless the owner's own chat
-turn reads in full. An image decoder also runs as the resident. The resize
+turn reads in full. That is decided from the message and its thread in the
+mailbox, on Outlook and on Gmail, and an error while deciding refuses the
+read. A download that is itself saved mail is refused before it is handed
+over, for the same lanes (`mail_privacy.release_files`). An image decoder also runs as the resident. The resize
 or conversion the local image model needs (`describe-attachment`) and the
 shrink of a photo a Gmail draft attaches run in a child as ea-bot
 (`mail_images.as_resident`, `sudo -n -u ea-bot env -i ... python3 -I`, from
@@ -1550,8 +1553,12 @@ neither of these without root, and the child reports this. The child runs
 as the assistant account, through the sudo rule the install already has
 (`sudo -n -u ea-bot env -i ...`, checked first in list mode). It runs for
 a file the keep gate would hand that account anyway. This applies when the
-gate is off, or when the message's keep decision keeps no file
-(`mail_privacy.files_reach_resident`). Files from kept mail never go to
+gate is off, or when the keep decision of the message and its thread keeps
+no file. Every owner path that reads a PDF asks the gate's own question,
+from the message and its thread in the mailbox
+(`mail_privacy.message_files_reach_resident`; `pdf_as_assistant` for the
+mail reader and for a question about mail), and only where a PDF would be
+read that way. Files from kept mail never go to
 the assistant account. For those files, the child runs as the owner, or
 where no such rule exists. The owner takes the child's stdout as mail
 content. This is untrusted text, converted to UTF-8 with replacement, with
@@ -2230,8 +2237,10 @@ rules, and where each is enforced:
   children, the calendar reconciler and every other process not known to
   be the resident take the EA-Managed calendar id (and the account that
   holds it) from `~/.ea-private/calendars.json` only, and write no
-  calendar without it. scheduling-preferences.json keeps a copy for the
-  lanes' wording.
+  calendar without it. A write with no button signs in as the account
+  that file names, whatever account the request names; a file that names
+  the calendar and no account gets no such write, and the doctor says so.
+  scheduling-preferences.json keeps a copy for the lanes' wording.
 - **Whose mail is the owner's comes from the owner.** user-profile.json
   names the owner's addresses and the institution's mail domains, and the
   resident can write it. An owner process counts an address as his, or a
@@ -2248,6 +2257,15 @@ rules, and where each is enforced:
   whatever the resident's file says; `policy_switches.py resume` lifts
   both. The line a chat message gets while paused names the pause that
   holds: under the owner's own it names `resume` and not ea-config.json.
+  While a pause holds, a chat message starts no assistant turn even when
+  that line cannot be posted. In chat, a policy.json or an ea-config.json
+  that is there and cannot be used (damaged, or with an owner or a mode
+  that fails the checks) counts as a pause: the message gets a line that
+  names the file, and no assistant turn. The doctor's `chat pause` rows
+  name the file, the reason and the repair. `resume` renames an
+  ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
+  as the resident and with no link followed, and starts a new one. It
+  exits 1 while chat stays blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row
@@ -2506,7 +2524,9 @@ log lines come from owner logs that hold no mail. They are bounded and masked
 sshd refuses logins for the resident, which controls its own
 `authorized_keys`. `deploy/ssh-deny-resident.sh` (root; --status,
 --rollback) adds a `DenyUsers` drop-in. The script validates the drop-in
-with `sshd -t` before the reload. The audit checks it. On macOS the same
+with `sshd -t` before the reload. Where a socket starts sshd (Ubuntu 24.04),
+it first makes the runtime directory that check needs. The audit checks the
+drop-in. On macOS the same
 drop-in is read, because its `sshd_config` includes `sshd_config.d/*`.
 Launchd starts sshd per connection, so there is nothing to reload. On
 macOS, PAM also refuses an account whose shell is `/usr/bin/false`, which

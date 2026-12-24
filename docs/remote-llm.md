@@ -946,9 +946,37 @@ thread when a lane acts on it or the user asks in a room or thread.
   results lose those rows (`mail_privacy.release_precheck` /
   `release_filter`). Every lane, a cron lane or a bot run (a room, a
   thread, the DM, on Claude or Codex), gets a kept message as its level's
-  view and is refused the files of a kept message the local model has
-  read; a turn the owner typed reads both in full unless `chat_reads` is
-  `off`. An error while checking a cron lane's read refuses it.
+  view and is refused the files of a kept message; a turn the owner typed
+  reads both in full unless `chat_reads` is `off`. An error while checking
+  a cron lane's read refuses it.
+- **The files of an Outlook message.** Before a file is handed over
+  (`download-attachment`, `scan-attachments`, `read-attachment`,
+  `describe-attachment`, and the letter lane's own fetch), the mediator
+  reads the message and its thread from the mailbox and decides from
+  them (`mail_privacy.file_decision`): every address on each message, the
+  text, the people a quoted or forwarded text names, and any record of
+  the thread. The strictest message decides for the whole thread. An
+  error, a thread that cannot be read whole, a message of the thread that
+  names no sender (a draft aside) or a person on it with no mail address
+  refuses the file in every lane. A thread that quotes more than 400
+  people keeps its files. The check is one Graph request for the thread, or
+  two when the mediator does not know the thread yet, and one more for a
+  thread over 100 messages; it has 20 seconds, the reading included, runs under the Graph gate,
+  and serves the thread's next files for one minute. A download by a
+  file's id lists nothing first, so with a known thread it makes the same
+  number of requests as before the check. A cron lane's list of a
+  message's files passes the same check. A turn the user typed with
+  `chat_reads` at `full` gets the files with no check.
+- **A file that is itself mail.** A saved message (`.eml`, `.msg`,
+  `winmail.dat`, a mailbox) has people and text of its own, which the
+  message it came with does not name. So the mediator looks at each
+  downloaded file before it hands it over (`mail_privacy.release_files`),
+  on Outlook and on Gmail: its name, its type and its first bytes, and
+  for a ZIP file those of each member. Saved mail, and a file of a
+  message that is attached to a Gmail message, is refused in every lane
+  but a turn the user typed with `chat_reads` at `full`. The user opens
+  it in the mail program. The text of an attached Gmail message is not
+  part of the text of the message that carries it.
 - **Gmail reads.** A Gmail read through the mediator (`gmail_client.py`
   `search`, `get-message`, `get-thread`, `get-draft`, `list-attachments`
   and `download-attachment`, `mail_actions.py --provider gmail`, and
@@ -1065,10 +1093,8 @@ the sealed inputs for a true A/B.
 The calendar shim live, pseudonymization, Teams DMs through the gate,
 the local model's stored records for Gmail mail (so `sealed` seals no
 ordinary Gmail mail, and a Gmail thread has no thread brief),
-the keep rules and the seal on the files of an Outlook message the local
-model has not read (`scan-attachments` and `download-attachment` refuse
-the files of a kept message once it has a record of that message, and
-return every other file in every mode; "A mailbox with regulated data",
-above, says what that means for older mail), and the live agent for
-scheduling turns inside the EA channel, the DM and the project rooms, which
-stay on Claude because those sessions hold the rest of the conversation.
+the seal on files (`scan-attachments` and `download-attachment` return the
+text and files of normal mail in every mode, `sealed` too), and the live
+agent for scheduling turns inside the EA channel, the DM and the project
+rooms, which stay on Claude because those sessions hold the rest of the
+conversation.
