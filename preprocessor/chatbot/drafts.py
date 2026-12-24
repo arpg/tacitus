@@ -690,7 +690,9 @@ def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
     check-claims, as the owner).
     Words found: the row closes, or stays open, as the turn said, with no
     post of its own. Words not found: the row stays as it was, a close goes
-    on his card, and one line here says so. Returns the check's answer ({}
+    on his card, and one line here says so. A close the check marks
+    `missed` (closure.check_claims) goes to the missed-closure log, one
+    line each: the turn itself logs none. Returns the check's answer ({}
     when the turn made no claim)."""
     import subprocess as sp
     if not run_id:
@@ -733,6 +735,22 @@ def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
              f"kept {[k.get('id') for k in out.get('kept') or []]}, "
              f"rejected {[k.get('id') for k in out.get('rejected') or []]}, "
              f"unheard {[k.get('id') for k in out.get('unheard') or []]}")
+    for c in out.get("closed") or []:
+        if not c.get("missed"):
+            continue
+        # Its autopsy reads his mail and calendar, which takes seconds; this
+        # runs off the turn's own thread, after every post.
+        try:
+            r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "log_missed_closure.py"),
+                        "--ledger-id", c["id"],
+                        "--user-message", c.get("quote") or "marked delivered in chat",
+                        "--source", "chat", "--quiet"],
+                       capture_output=True, text=True, timeout=180, cwd=str(SCRIPT_DIR))
+            if r.returncode:
+                log.warning(f"the missed closure of {c['id']} was not logged: "
+                            f"{(r.stderr or '')[-200:]}")
+        except Exception as e:
+            log.warning(f"the missed closure of {c['id']} was not logged: {e}")
     return out
 
 
