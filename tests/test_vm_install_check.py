@@ -364,6 +364,17 @@ def test_many_failed_units_keep_the_first_one_whole_and_mask_sign_in_links():
     assert "https://example.test/oauth" not in text and "<sign-in link>" in text
 
 
+def test_a_failed_script_the_audit_names_keeps_its_own_lines():
+    out = ("Step 1 of 1: the cron lines\n  the cron lines: done\n"
+           "\x1b[1mRunning ssh-deny-resident: stops a login\x1b[0m\n  why it stopped\n"
+           "\x1b[31m  ssh-deny-resident: failed (see above)\x1b[0m\n"
+           "Running stage-proc-hidepid: hides processes\n  other lines\n  stage-proc-hidepid: done\n"
+           "Checking again\n  WARN: x\nfailed: ssh-deny-resident\n")
+    text = vic.failed_sections(out)
+    assert text.splitlines() == ["Running ssh-deny-resident: stops a login", "  why it stopped",
+                                 "  ssh-deny-resident: failed (see above)"]
+
+
 def test_a_step_that_did_not_fail_adds_no_section():
     out = "Step 1 of 1: the cron lines\n  the cron lines: done\n"
     assert vic.failed_sections(out) == ""
