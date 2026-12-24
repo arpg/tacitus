@@ -483,7 +483,7 @@ def test_a_card_goes_only_to_the_owners_dm(monkeypatch):
 # ── finding: instructions from anyone but the owner ───────────────────
 
 def _on_message_ns(monkeypatch):
-    dispatched = []
+    dispatched, sent = [], []
 
     class _Thread:
         def __init__(self, target=None, args=(), daemon=None, **kw):
@@ -498,6 +498,7 @@ def _on_message_ns(monkeypatch):
                "_active_lock": threading.Lock(), "_active_threads": set(),
                "_is_bot_command": lambda t: False, "EA_DIR": Path("/nonexistent"),
                "filedrop_is_intake": filedrop_is_intake,
+               "_note_owner_sent": sent.append, "sent": sent,
                "handle_message_async": lambda *a: None})
     exec(compile(_fn_body("on_message"), "ea-chat-bot.py[on_message]", "exec"), ns)
     return ns, fe, dispatched
@@ -513,10 +514,13 @@ def test_only_the_owner_instructs_in_the_main_and_scheduling_channels(monkeypatc
     ns, _, dispatched = _on_message_ns(monkeypatch)
     for channel in ("C_MAIN", SCHED, ROOM, "D_OWNER"):
         ns["on_message"](_msg(channel, "U_COLLEAGUE"))
-        assert not dispatched, channel
+        assert not dispatched and not ns["sent"], channel
         ns["on_message"](_msg(channel, "U_OWNER"))
         assert len(dispatched) == 1 and dispatched[0][0] == channel, channel
+        # the turn's message is noted as one the owner sent (the gate reads it)
+        assert ns["sent"] == [dispatched[0][2]], channel
         dispatched.clear()
+        ns["sent"].clear()
 
 
 def test_the_owners_drop_with_no_conversation_goes_to_the_filing_not_a_turn(monkeypatch):
@@ -561,6 +565,28 @@ def test_the_catchup_dispatches_only_the_owners_messages(monkeypatch):
     fe.thread_replies = lambda ch, ts, n: [parent, reply]
     ns["_catchup_walk"]([parent])
     assert spawned == []
+
+
+def test_the_catchup_notes_each_message_it_starts_as_the_owners(monkeypatch):
+    """The walk hands in only the owner's messages, so the turn it starts
+    is one for a message he sent: a pairing link in it is his paste."""
+    started, sent = [], []
+
+    class _Thread:
+        def __init__(self, target=None, args=(), daemon=None):
+            self.args = args
+
+        def start(self):
+            started.append(self.args)
+
+    ns, _, _ = _ns(monkeypatch, _active_lock=threading.Lock(), _active_threads=set(),
+                   _note_owner_sent=sent.append, handle_message_async=lambda *a: None)
+    ns["threading"] = types.SimpleNamespace(Thread=_Thread)
+    exec(compile(_fn_body("_catchup_spawn"), "ea-chat-bot.py[_catchup_spawn]", "exec"), ns)
+    ns["_catchup_spawn"]("m-7", "t-7", "the words", "U_OWNER", False)
+    assert sent == ["m-7"] and [a[2] for a in started] == ["m-7"]
+    ns["_catchup_spawn"]("m-7", "t-7", "the words", "U_OWNER", False)      # running: not twice
+    assert len(started) == 1
 
 
 def test_the_on_message_gate_checks_the_owner_by_id():

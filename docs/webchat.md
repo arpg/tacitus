@@ -296,7 +296,14 @@ message, so the bot answers it itself as the first step of the turn's
 gate (`chatbot/rooms.py`, `_handle_pair_link`): a warning that says how
 to make a new code, no model turn, the code ended where the bot serves
 the web chat's store, and the message replaced by its text with the link
-left out where the front end lets the bot change it. The
+left out where the front end lets the bot change it; where it does not,
+the warning asks the owner to delete the message. The gate answers only
+a message the owner sent (the live handler, the restart catch-up and a
+replayed turn note each one, `chatbot/turns.py` `_OWNER_SENT`). A turn
+the bot built (a hand-off, a scheduling follow-up, a card's turn) quotes
+text from mail, so text there that reads as a pairing link or a sign-in
+address is no paste of his: the turn runs on its text with each one left
+out (`signin_addresses.redact`), and the bot's own post stays as it is. The
 Pair a browser dialog clears its link and QR code when it closes.
 
 *The command's store.* `scripts/webchat-pair.py` opens the store
@@ -1008,8 +1015,10 @@ read. `status_light.NOTICE_CHECKS` is the one table of those kinds. It
 holds `signin-grace`, which clears once the sign-in's posture
 (`tailnet_source.current_posture`) judged the sign-in and is no longer
 the grace; the `signin` condition goes on showing the posture as it
-stands. A posture that could not read the Tailscale daemon judged
-nothing, and a check that cannot answer leaves the notice. A notice whose
+stands. A posture says whether it judged the sign-in
+(`tailnet_source.Posture`, `judged`): one that could not read the
+Tailscale daemon judged nothing, an answer with no such mark counts as
+not judged, and a check that cannot answer leaves the notice. A notice whose
 check passes at the first look that sees it still gets its entry in the
 history. Every other kind has no check behind it, since
 reading it is the point, and waits for Got it. The boundary audit's

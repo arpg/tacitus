@@ -740,9 +740,10 @@ def app_js() -> str:
 
 
 def _posture(monkeypatch, store, level):
-    """The running web chat's sign-in posture, as tailnet_source publishes it."""
-    mod = types.SimpleNamespace(
-        current_posture=lambda owner=None: (level, "made-up detail", "made-up fix") if level and owner is store else None)
+    """The running web chat's sign-in posture, as tailnet_source publishes
+    it: one that judged the sign-in."""
+    answer = wf.tailnet_source.Posture(level, "made-up detail", "made-up fix", judged=True) if level else None
+    mod = types.SimpleNamespace(current_posture=lambda owner=None: answer if owner is store else None)
     monkeypatch.setitem(sys.modules, "botcore.chat.tailnet_source", mod)
 
 
@@ -776,29 +777,35 @@ def _real_posture(monkeypatch, store, answer):
 def test_a_posture_that_could_not_read_the_daemon_leaves_the_grace_notice(ctx, store, monkeypatch):
     """A bot start before the Tailscale daemon answers, or a daemon that
     reports a problem of its own, gives a warning that judged nothing: the
-    grace may still hold, so the notice stays unread. A warning that judged
-    the sign-in (an end state) clears it."""
-    import importlib
-    ts = importlib.import_module("botcore.chat.tailnet_source")
+    grace may still hold, so the notice stays unread. So does any answer
+    that does not say it judged the sign-in, whatever its words. A warning
+    that judged the sign-in (an end state) clears it."""
+    ts = wf.tailnet_source
     light, fe, clock = _light(store, ctx, {})
     light.sources = [("notices", L.src_notices)]
     nid = store.light_notice_add(wf.TCP_GRACE_NOTICE, "Do one of the two steps.", at=NOW - 3600)
     _posture(monkeypatch, store, "problem")
     light.tick()
     unread = ts.posture(None, "the Tailscale daemon did not answer")
+    off = ts.posture(ts.NodeFacts(frozenset(), "1.98.0"), tcp_mode="off")
     monkeypatch.setattr(ts, "daemon_problem", lambda facts, **kw: ("made-up daemon problem", "made-up fix"))
     stopped = ts.posture(types.SimpleNamespace(version="1.98.0"))
-    for waits in (unread, stopped):
-        assert waits[0] == "warn" and L.POSTURE_WAITS in waits[1]
+    assert (unread[0], unread.judged, stopped[0], stopped.judged) == ("warn", False, "warn", False)
+    # an answer with no mark, in words no reader knows, and one marked not judged
+    bare = ("warn", "made-up words for a state nobody judged", "made-up fix")
+    marked = ts.Posture("ok", "made-up detail", "", judged=False)
+    for waits in (unread, stopped, bare, marked):
         clock.t += 60
         _real_posture(monkeypatch, store, waits)
         s = light.tick()
         assert [c["id"] for c in s["conditions"]] == [f"notice:{nid}"]
         assert len(store.light_notices(unread=True)) == 1 and s["history"][0]["until"] is None
-    assert ts.posture(None, ts.NO_CLI)[0] == "info" and L.POSTURE_WAITS not in ts.posture(None, ts.NO_CLI)[1]
+    none_here = ts.posture(None, ts.NO_CLI)
+    assert none_here[0] == "info" and none_here.judged is True
+    level, detail, fix = off                # a Posture unpacks as the tuple it is
+    assert level == "warn" and "header sign-in over TCP is off" in detail and off.judged is True
     clock.t += 60
-    _real_posture(monkeypatch, store, ("warn", "Tailscale 1.98: header sign-in over TCP is off, so every "
-                                       "browser pairs with the token", "made-up fix"))
+    _real_posture(monkeypatch, store, off)
     s = light.tick()
     assert s["conditions"] == [] and store.light_notices(unread=True) == []
     assert s["history"][0]["how"] == "fixed"
