@@ -16,6 +16,8 @@ import types
 
 from turn_harness import CANCELLED, TOOL_CALLS, Call, Raise, Result, Seq
 
+from preprocessor.ea_config import PauseUnreadable
+
 THREAD = "1700000000.000100"
 REPLY_TS = "1700000123.000200"
 ROOM = {"kind": "project", "project": "proj-alpha", "name": "proj-alpha", "session_id": "sess-room-1",
@@ -104,9 +106,19 @@ CASES = {
     "ea_paused_by_owner": dict(
         about="The owner's own pause holds: the line names his resume command, not ea-config.json.",
         script={"ea_config.is_ea_enabled": False, "_owner_paused": True}),
+    "ea_paused_post_fails": dict(
+        about="The EA switch is off and the paused line cannot be posted: still no model turn.",
+        script={"ea_config.is_ea_enabled": False, "FRONTEND.post": Raise(RuntimeError("chat is down"))}),
+    "ea_paused_line_fails": dict(
+        about="The EA switch is off and the paused line cannot be built: still no model turn.",
+        script={"ea_config.is_ea_enabled": False, "_brand.assistant": Raise(OSError("no brand file"))}),
     "ea_switch_unreadable": dict(
-        about="The EA switch cannot be read: the turn runs (fail open).",
+        about="The EA switch cannot be read: no model turn, and a line that says so.",
         script={"ea_config.is_ea_enabled": Raise(ValueError("bad config"))}),
+    "ea_switch_file_damaged": dict(
+        about="ea-config.json is damaged: no model turn, and the line names the file.",
+        script={"ea_config.is_ea_enabled": Raise(
+            PauseUnreadable("/x/ea-config.json is not valid JSON", "ea-config.json"))}),
     "quick_answered": dict(
         about="A quick answer takes the message, with a note for the session.",
         args=thread_reply(user_msg="done"),

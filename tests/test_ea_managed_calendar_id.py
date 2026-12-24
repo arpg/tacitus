@@ -195,11 +195,67 @@ def test_the_owner_target_is_the_private_calendar_and_account(misclassified, mon
         "email": "zev.jamison61@example.com", "calendar_id": "rio.sorensen62@example.com"})
     assert g.ea_managed_target() is None          # no private file: no target
     _seed(misclassified, {"ea_managed_calendar_id": CAL})
-    # a file from before the account key: the account only from the config
+    # a file from before the account key: a read takes the account from the
+    # config, and a write has no target
     assert g.ea_managed_target() == {"email": "zev.jamison61@example.com", "calendar_id": CAL}
+    assert g.ea_managed_target(write=True) is None
     _seed(misclassified, {"ea_managed_calendar_id": CAL,
                           "ea_managed_account": "bo.underhill39@example.com"})
     assert g.ea_managed_target() == {"email": "bo.underhill39@example.com", "calendar_id": CAL}
+    assert g.ea_managed_target(write=True) == {"email": "bo.underhill39@example.com",
+                                               "calendar_id": CAL}
+
+
+def _ungated_args(**over):
+    import types
+    base = dict(confirm_token="", email="zev.jamison61@example.com", calendar_id=CAL,
+                event_id="E1", summary="hold", start="2026-10-13T14:00:00",
+                end="2026-10-13T14:30:00", description="", location="", timezone="",
+                recurrence=None, color_id="", repeat=None, repeat_days=None,
+                repeat_interval=None, repeat_until=None, repeat_count=None)
+    base.update(over)
+    return types.SimpleNamespace(**base)
+
+
+def test_an_ungated_write_signs_in_as_the_owners_account_whatever_the_request_names(
+        misclassified, monkeypatch):
+    """Owner side, the three un-gated verbs: the account is the one in the
+    owner-private file. The account the request names and the one in the
+    resident's config pick nothing."""
+    import google_calendar_client as g
+    monkeypatch.setattr(g, "_ea_managed_source", lambda: {
+        "email": "zev.jamison61@example.com", "calendar_id": "rio.sorensen62@example.com"})
+    used = []
+    monkeypatch.setattr(g, "create_event", lambda **k: used.append(("create", k["email"])) or {"id": "E1"})
+    monkeypatch.setattr(g, "update_event", lambda **k: used.append(("update", k["email"])) or {"id": "E1"})
+    monkeypatch.setattr(g, "delete_event", lambda **k: used.append(("delete", k["email"])) or {"id": "E1"})
+    # The owner's file names the calendar and no account: every un-gated
+    # write is refused, with the owner's command, and nothing signs in.
+    _seed(misclassified, {"ea_managed_calendar_id": CAL})
+    for cmd in (g.cmd_create_event, g.cmd_update_event, g.cmd_delete_event):
+        got = cmd(_ungated_args())
+        assert "names no account" in got["error"] and "--calendar-account" in got["error"]
+        assert "error" in cmd(_ungated_args(email=""))
+    assert used == []
+    _seed(misclassified, {"ea_managed_calendar_id": CAL,
+                          "ea_managed_account": "bo.underhill39@example.com"})
+    for cmd in (g.cmd_create_event, g.cmd_update_event, g.cmd_delete_event):
+        assert "error" not in cmd(_ungated_args())
+    assert used == [("create", "bo.underhill39@example.com"), ("update", "bo.underhill39@example.com"),
+                    ("delete", "bo.underhill39@example.com")]
+    assert M.ea_managed_account() == "bo.underhill39@example.com"
+
+
+def test_the_residents_own_request_names_its_account_as_before(misclassified, monkeypatch):
+    """Resident side: the request's account, else the config's, goes on
+    the request; the mediator's child decides."""
+    import google_calendar_client as g
+    monkeypatch.setattr(M, "_is_resident", lambda: True)
+    monkeypatch.setattr(g, "_ea_managed_source", lambda: {
+        "email": "zev.jamison61@example.com", "calendar_id": CAL})
+    assert g._ungated_account("xan.bellweather36@example.com") == ("xan.bellweather36@example.com", None)
+    assert g._ungated_account("") == ("zev.jamison61@example.com", None)
+    assert M.ea_managed_account() == "zev.jamison61@example.com"   # the config's, a hint
 
 
 def test_seed_adds_the_account_to_an_older_file(owner, tmp_path, monkeypatch):

@@ -187,8 +187,9 @@ That is the check working: something changed the tree. Look before fixing;
 one aside.
 
 **ea-bot's tool calls fail with `ModuleNotFoundError`.** ea-bot's venv is
-missing or stale: rebuild `/Users/ea-bot/ea-system/.venv` with
-`python3.14 -m venv` and `pip install -r requirements.txt`, as the owner.
+missing or stale: rebuild `/Users/ea-bot/ea-system/.venv` as the owner with
+step 2 of "Python packages in three places" ([SETUP.md](SETUP.md)). Do not
+run `venv` or `pip` in that folder.
 A venv that lacks a requirement does not lead the chat lane's PATH; the
 bot's log names the missing packages at start (`tool PATH:`).
 

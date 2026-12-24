@@ -201,8 +201,9 @@ _UBUNTU_PREREQS = [
 TARGETS = {
     "macos-26": {"family": "macos", "match": {"os": "Darwin", "major": "26"}, "prereqs": _MAC_PREREQS},
     "macos-15": {"family": "macos", "match": {"os": "Darwin", "major": "15"}, "prereqs": _MAC_PREREQS},
-    # The Linux versions the CI wall runs on (.github/workflows/ci.yml:
-    # ubuntu-22.04, the Python floor, and ubuntu-latest).
+    # The Linux versions CI runs on (.github/workflows/ci.yml): the wall on
+    # ubuntu-22.04, the Python floor; this check on ubuntu-24.04 and on
+    # ubuntu-latest, which is 26.04.
     "ubuntu-22.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "22.04"},
                      "prereqs": _UBUNTU_PREREQS},
     "ubuntu-24.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "24.04"},
@@ -554,19 +555,23 @@ def _head(text: str, n: int = 200) -> str:
 
 def failed_sections(out: str, head: int = 4, tail: int = 12) -> str:
     """The output of each step a root run reports as failed: the `Step i of
-    n: <title>` line, its first `head` lines and its last `tail` lines. The
+    n: <title>` line, or the `Running <script>: <what>` line of a script the
+    boundary audit names, its first `head` lines and its last `tail` lines. The
     end of a whole run holds the audit scripts' lines, long after an early
     step ran; this keeps what the failing step itself printed."""
     out = _clean(out)
     sections: list = []
     for ln in out.splitlines():
-        if re.match(r"^Step \d+ of \d+: ", ln):
+        if re.match(r"^(Step \d+ of \d+|Running [a-z-]+): |^Checking again$", ln):
             sections.append([ln.rstrip()])
         elif sections:
             sections[-1].append(ln.rstrip())
     kept = []
     for sec in sections:
-        title = sec[0].split(": ", 1)[1].strip()
+        start, _, rest = sec[0].partition(": ")
+        title = start[len("Running "):] if start.startswith("Running ") else rest.strip()
+        if not title:
+            continue
         if not any(re.match(rf"^\s*{re.escape(title)}: failed", ln) for ln in sec[1:]):
             continue
         body = [ln for ln in sec[1:] if ln.strip() and len(ln.strip()) > 1]

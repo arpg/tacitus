@@ -2748,6 +2748,9 @@ The user posted this NEW message in #assistant:
 The checked reply.
 _footer_
 --- end
+--- text 81a33d30f0 (313 chars)
+:double_vertical_bar: Tacitus cannot read one of its settings files, so it cannot tell whether it is paused. It does not answer this message. Send it again in a minute. If this line comes back, run `python3 scripts/ea-doctor.py` in Tacitus's folder on the computer Tacitus runs on. It says how to repair the file.
+--- end
 --- text 85dcd2e486 (215 chars)
 :warning: Claude returned no output — request not handled. Please re-send your message, ideally as a new top-level message rather than a thread reply if you were replying in a thread. (See the bot's log for stderr.)
 --- end
@@ -2834,6 +2837,9 @@ STAGE TOKEN tok-1
 --- end
 --- text 8a2af81950 (188 chars)
 No output for 0 minutes, so the turn was stopped before the reply. The work done so far is kept, and any drafts it made have their Send cards. Reply `continue` to pick up where it stopped.
+--- end
+--- text 8b901a40e6 (75 chars)
+the pause switch could not be read, so no turn runs: ValueError: bad config
 --- end
 --- text 8f214583b5 (84 chars)
 The user posted this NEW message in #assistant:
@@ -3492,6 +3498,9 @@ corrects you, carefully re-read the thread to understand what they
 actually want.
 
 --- end
+--- text a79f04486f (105 chars)
+the pause switch could not be read, so no turn runs: PauseUnreadable: /x/ea-config.json is not valid JSON
+--- end
 --- text a90557ba6b (218 chars)
 :warning: Antigravity failed (quota reached).
 
@@ -3990,6 +3999,9 @@ model arm: antigravity:quota reached; Claude takes the turn on model-default
 --- end
 --- text c8f8b6555b (85 chars)
 Gmail draft detection failed: unsupported operand type(s) for +: 'NoneType' and 'str'
+--- end
+--- text c9531568d1 (322 chars)
+:double_vertical_bar: Tacitus cannot read its settings file `ea-config.json`, so it cannot tell whether it is paused. It does not answer this message. Send it again in a minute. If this line comes back, run `python3 scripts/ea-doctor.py` in Tacitus's folder on the computer Tacitus runs on. It says how to repair the file.
 --- end
 --- text c9cb822fe2 (68 chars)
 The user posted this NEW message in #assistant:
