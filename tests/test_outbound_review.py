@@ -8,6 +8,8 @@ It always returns a line so the daily review is visibly running.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -22,6 +24,7 @@ def _no_owner_hosts(monkeypatch):
     """No test reads an owner-private host list from the host it runs on."""
     monkeypatch.setattr(R, "_OWNER_HOSTS", {"token_hosts": frozenset(),
                                             "id_path_hosts": frozenset(),
+                                            "id_query_hosts": frozenset(),
                                             "own_addresses": frozenset()})
 
 
@@ -259,7 +262,8 @@ def test_a_tenant_host_is_exempt_only_when_the_owner_names_it(monkeypatch):
     assert R.exfil_reason("https://attacker.zoom.us/x/" + B64) == "encoded path segment"
     monkeypatch.setattr(R, "_OWNER_HOSTS", {
         "token_hosts": frozenset({"ours.sharepoint.com"}),
-        "id_path_hosts": frozenset({"ours.zoom.us"}), "own_addresses": frozenset()})
+        "id_path_hosts": frozenset({"ours.zoom.us"}), "id_query_hosts": frozenset(),
+        "own_addresses": frozenset()})
     assert R.exfil_reason("https://ours.sharepoint.com/sites/x/" + B64) == ""
     assert R.exfil_reason(payload) == "encoded path segment"             # exact, not suffix
     assert R.exfil_reason("https://sub.ours.sharepoint.com/sites/x/" + B64)
@@ -277,6 +281,7 @@ def test_safe_links_may_name_only_the_owners_own_mailbox(monkeypatch):
     assert "email" in R.exfil_reason(SAFELINK)                          # no list: flagged
     monkeypatch.setattr(R, "_OWNER_HOSTS", {"token_hosts": frozenset(),
                                             "id_path_hosts": frozenset(),
+                                            "id_query_hosts": frozenset(),
                                             "own_addresses": frozenset({"pat@example.edu"})})
     assert R.exfil_reason(SAFELINK) == ""
     other = SAFELINK.replace("pat%40example.edu", "rio.sorensen85%40example.com")
@@ -291,21 +296,134 @@ def test_the_owner_host_list_is_read_only_owner_side(tmp_path, monkeypatch):
     priv.mkdir(mode=0o700)
     (priv / R.OWNER_HOSTS_FILE).write_text(json.dumps({
         "token_hosts": ["Ours.SharePoint.com", "not a host", 3],
-        "id_path_hosts": ["ours.zoom.us"], "own_addresses": ["Pat@Example.edu", "nope"]}))
+        "id_path_hosts": ["ours.zoom.us"],
+        "id_query_hosts": ["Ours-My.SharePoint.com", "*.sharepoint.com", ".sharepoint.com"],
+        "own_addresses": ["Pat@Example.edu", "nope"]}))
     (priv / R.OWNER_HOSTS_FILE).chmod(0o600)
     monkeypatch.setattr(R._owner_trust, "private_dir", lambda: priv)
     monkeypatch.setattr(R, "_OWNER_HOSTS", None)
     monkeypatch.setattr(R._owner_trust, "is_owner_process", lambda: False)
     assert R.owner_hosts()["token_hosts"] == frozenset()                # not an owner process
+    assert R.owner_hosts()["id_query_hosts"] == frozenset()
     monkeypatch.setattr(R, "_OWNER_HOSTS", None)
     monkeypatch.setattr(R._owner_trust, "is_owner_process", lambda: True)
     got = R.owner_hosts()
     assert got["token_hosts"] == {"ours.sharepoint.com"}
     assert got["id_path_hosts"] == {"ours.zoom.us"}
+    assert got["id_query_hosts"] == {"ours-my.sharepoint.com"}          # no wildcard, no suffix
     assert got["own_addresses"] == {"pat@example.edu"}
     monkeypatch.setattr(R, "_OWNER_HOSTS", None)
     (priv / R.OWNER_HOSTS_FILE).chmod(0o666)                          # fails the owner checks
     assert R.owner_hosts()["token_hosts"] == frozenset()
+    assert R.owner_hosts()["id_query_hosts"] == frozenset()
+
+
+TENANT = "ours-my.sharepoint.com"
+SHARE_TOKEN = "w" + "3f2a9c1d7e8b4a6f" * 2
+FOLDER = ("/personal/pat_example_edu/Documents/Field work/Snow survey and radar notes"
+          "/Reports for the spring review/Drafts with comments from the whole group"
+          "/Second round of figures and tables")
+FILE = FOLDER + "/Summary of results.pdf"
+
+
+def _q(host=TENANT, page="/personal/pat_example_edu/_layouts/15/onedrive.aspx", **values):
+    return f"https://{host}{page}?" + "&".join(
+        f"{k}={R.urllib.parse.quote(v, safe='')}" for k, v in values.items())
+
+
+@pytest.fixture
+def query_host(monkeypatch):
+    monkeypatch.setitem(R._OWNER_HOSTS, "id_query_hosts", frozenset({TENANT}))
+
+
+def test_a_plain_file_path_in_a_query_value_is_no_flag_on_a_listed_host(query_host):
+    assert R.LONG_COMPONENT < len(FOLDER) < len(FILE) <= R.QUERY_PATH_MAX
+    assert R.exfil_reason(_q(id=FILE, parent=FOLDER, ga="1")) == ""
+    # two of them in one URL and no more, whatever their names
+    assert "query value of" in R.exfil_reason(_q(id=FILE, parent=FOLDER, more=FOLDER))
+    # the same URL on any other host, a host under the listed one included
+    for host in ("example-my.sharepoint.com", "a." + TENANT, TENANT + ".attacker.example"):
+        assert f"query value of {len(FILE)}" in R.exfil_reason(_q(host, id=FILE))
+
+
+@pytest.mark.parametrize("value", [
+    FILE[1:],                                                    # not a path from the root
+    "/" + FILE,                                                  # a host, not a path
+    "/" + "a word " * 28,                                        # one name only
+    *(FILE + c + "x" for c in '?"*:<>\\|'),                      # a path with its own query
+    FILE.replace(" ", "%20"),                                    # encoded a second time
+    FILE.replace("/Documents", "/pat%40example.edu"),
+    *(FILE.replace("/Documents", "/pat" + at + "example.edu")    # an address in disguise
+      for at in ("\uff20", "\ufe6b", "@/", " @ ", "&#64;")),
+    FILE + "\u200b", FILE + "\n",
+    FILE + "//x", FILE + "/../x",
+    "/files" + "/a plain name" * 40,                             # past QUERY_PATH_MAX
+    "/files/" + "a" * 170 + "/x",                                # and names that read as data
+    FOLDER + "/" + B64, FOLDER + "/" + HEX64, FOLDER + "/" + B32_90[:40],
+    FOLDER + "/" + "/".join(["0123456789abcdef"] * 6),
+])
+def test_a_long_value_that_is_more_than_a_plain_path_still_flags(query_host, value):
+    assert len(value) > R.LONG_COMPONENT
+    assert "query value" in R.exfil_reason(_q(id=value))
+
+
+def test_base64_cut_into_short_names_still_flags(query_host):
+    # each name is too short to judge alone; the value as a whole is not
+    data = "".join(base64.b64encode(hashlib.sha256(bytes([i])).digest()).decode().strip("=")
+                   for i in range(5)).replace("/", "x")
+    value = "/" + "/".join(data[i:i + 20] for i in range(0, len(data), 20))
+    assert R.LONG_COMPONENT < len(value) <= R.QUERY_PATH_MAX
+    assert not any(R.opaque_token(n) or R.encoded_run(n) for n in value.split("/"))
+    assert R.exfil_reason(_q(id=value)) == "encoded query value"
+
+
+def test_a_path_value_may_be_400_characters_and_no_longer(query_host):
+    value = (FOLDER + "/a plain name" * 40)[:399] + "x"
+    assert R.exfil_reason(_q(id=value)) == ""
+    assert R.exfil_reason(_q(id=value + "x")) == "query value of 401 characters"
+
+
+@pytest.mark.parametrize("authority", ["pat:@" + TENANT, "@" + TENANT, TENANT + ":8443"])
+def test_a_url_that_names_more_than_the_listed_host_gets_no_exemption(query_host, authority):
+    assert R.exfil_reason(_q(id=FILE)) == "" == R.exfil_reason(_q(TENANT.upper(), id=FILE))
+    assert "query value of" in R.exfil_reason(_q(authority, id=FILE))
+    assert "base32" in R.exfil_reason(_q(authority, d=SHARE_TOKEN))
+
+
+def test_the_hex_in_a_path_value_adds_to_the_hex_in_the_urls_own_path(query_host):
+    ids = "/0123456789abcdef/0123456789abcdef/0123456789abcdef"
+    assert R.exfil_reason(_q(page=ids)) == "" == R.exfil_reason(_q(id=FOLDER + ids))
+    assert "hex runs of 96" in R.exfil_reason(_q(page=ids, id=FOLDER + ids))
+
+
+def test_one_sharing_token_in_a_query_value_is_no_flag_on_a_listed_host(query_host):
+    link = "/:w:/r/personal/pat_example_edu/Documents/notes.docx"
+    url = _q(page=link, d=SHARE_TOKEN, csf="1", web="1", e="aBcD12")
+    assert R.exfil_reason(url) == ""
+    assert R.exfil_reason(_q(page=link, d=SHARE_TOKEN, id=FILE)) == ""
+    assert "base32" in R.exfil_reason(url.replace(TENANT, "example-my.sharepoint.com"))
+    # one in a URL; a longer one, another alphabet and any other payload are flags
+    assert "base32" in R.exfil_reason(_q(page=link, d=SHARE_TOKEN, e=SHARE_TOKEN))
+    for value in (SHARE_TOKEN + "a1", SHARE_TOKEN[:-1] + "z", SHARE_TOKEN.upper(),
+                  B64, HEX64, B32_90[:33]):
+        assert "query value" in R.exfil_reason(_q(page=link, d=value)), value
+
+
+def test_a_listed_host_keeps_the_email_and_the_path_checks(query_host):
+    assert "email" in R.exfil_reason(_q(id=FOLDER + "/pat@example.edu"))
+    assert "email" in R.exfil_reason(_q(d=SHARE_TOKEN, to="pat@example.edu"))
+    assert R.exfil_reason(_q(page="/x/" + B64, id=FILE)) == "encoded path segment"
+    assert "path segment of 200" in R.exfil_reason(_q(page="/" + "a" * 200, id=FILE))
+
+
+def test_a_webfetch_url_gets_no_exemption_on_a_listed_host(query_host):
+    # raw slashes and short enough that the query's own length is no flag
+    path = FOLDER.replace(" ", "-")[:180]
+    url = f"https://{TENANT}/x?id={path}"
+    assert R.exfil_reason(url) == ""
+    assert R.web_tool_reason({"event": "webfetch", "url": url}) == "query value of 180 characters"
+    for url in (_q(d=SHARE_TOKEN), _q(id=FILE, parent=FOLDER)):
+        assert R.web_tool_reason({"event": "webfetch", "url": url})
 
 
 @pytest.mark.parametrize("url,why", [
