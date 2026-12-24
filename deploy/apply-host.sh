@@ -50,6 +50,12 @@ case "${1:-}" in
   *) echo "usage: sudo bash $0 [--plan]" >&2; exit 2 ;;
 esac
 
+# Every step this command runs leaves the audit to its own last look, which
+# runs the audit once as the owner (deploy/audit-refresh.sh).
+. "$CODE/deploy/audit-refresh.sh"
+export EA_AUDIT_REFRESH=later
+AUDIT_DONE=""
+
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
 bold(){ printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -612,7 +618,14 @@ FOUND='$2 == s {l = $3; sub(/:.*/, "", l); print pre ($5 != "" ? l ": " $5 : $3)
 BY_HAND='{print "  " $1 ": " $3; if ($5 != "") print "      found: " $5; if ($4 != "") print "      fix: " $4}'
 
 # The exit code: 1 when an install step above failed.
-finish(){ [ -z "$INSTALL_FAILED" ] || { red "failed:$INSTALL_FAILED"; exit 1; }; exit "${1:-0}"; }
+# The audit as the daily run makes it, once, after the last step: the status
+# light follows its state file. Not on --plan, which changes nothing.
+last_look(){
+  [ "$PLAN" = 1 ] || [ -n "$AUDIT_DONE" ] && return 0
+  AUDIT_DONE=1
+  ( unset EA_AUDIT_REFRESH; audit_refresh "$REAL_USER" "$CODE" )
+}
+finish(){ last_look; [ -z "$INSTALL_FAILED" ] || { red "failed:$INSTALL_FAILED"; exit 1; }; exit "${1:-0}"; }
 
 bold "Checking this machine (the daily boundary audit, run as $REAL_USER)"
 before="$(audit_json | findings)" || { red "the audit did not run: try  python3 $CODE/scripts/boundary-audit.py --dry-run"; exit 1; }
@@ -684,6 +697,7 @@ done
 
 bold "Checking again"
 after="$(audit_json | findings)" || after="?"
+last_look
 if [ -z "$after" ]; then
   grn "Every check passes."
 else

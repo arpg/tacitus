@@ -1,0 +1,54 @@
+# shellcheck shell=bash
+# audit-refresh.sh: the root steps that change what the daily boundary audit
+# checks end by running that audit once, as the owner. Sourced by
+# deploy/apply-host.sh, deploy/harden-permissions.sh, deploy/enable-graph-gate.sh,
+# deploy/enable-mail-mediation.sh, deploy/enable-resident-netpolicy.sh,
+# deploy/pin-auth-dir.sh, deploy/stage-proc-hidepid.sh and
+# deploy/macos/resident-netpolicy.sh; it defines functions only and changes
+# nothing when sourced.
+#
+# The status light's "boundary" condition follows the state file the audit
+# writes (scripts/boundary-audit.py, a run without --dry-run). Without this
+# run the light keeps the old warning after a step has fixed it, until the
+# next daily run.
+#
+# * The run is the owner's, as the daily run is: `sudo -u OWNER -H`, the
+#   owner's own python, the owner's home. Root writes nothing in the owner's
+#   space: the log is opened by the owner's own shell.
+# * It is never fatal. A run that cannot start says so in one line and the
+#   step keeps its own exit status.
+# * A step that runs under deploy/apply-host.sh sets EA_AUDIT_REFRESH=later:
+#   apply-host.sh runs the audit once after the last step, so the owner gets
+#   one chat post for the end state and none for each step between.
+# * A step runs it on every path that changes what the audit checks, and that
+#   includes --rollback (a rollback opens what the step closed). --status,
+#   --print and --plan change nothing and run no audit.
+
+# audit_refresh OWNER CODE: OWNER is the account that owns the install, CODE the
+# checkout (or the code tree) that holds scripts/boundary-audit.py.
+audit_refresh() {
+  local owner="${1:-${SUDO_USER:-}}" code="${2:-}" home py log rc=0
+  [ "${EA_AUDIT_REFRESH:-}" = later ] && return 0
+  case "$owner" in
+    ''|root|*[!A-Za-z0-9._-]*)
+      echo "[audit] no owner account known: run  python3 $code/scripts/boundary-audit.py  yourself, so the status light follows this step" >&2
+      return 0 ;;
+  esac
+  if [ ! -f "$code/scripts/boundary-audit.py" ]; then
+    echo "[audit] $code/scripts/boundary-audit.py is missing, so the status light follows the next daily audit" >&2
+    return 0
+  fi
+  home="$(eval echo ~"$owner")"
+  py=/usr/bin/python3
+  [ -x "$home/.local/share/ea-system/bin/python3" ] && py="$home/.local/share/ea-system/bin/python3"
+  log="$home/.ea-private/logs/boundary-audit.log"
+  [ -d "$home/.ea-private/logs" ] || log=/dev/null
+  echo "[audit] running the boundary audit as $owner, so the status light follows this step"
+  # The owner's shell opens the log, never root: the file is the owner's.
+  sudo -u "$owner" -H sh -c 'exec "$@" >>"$0" 2>&1' "$log" "$py" "$code/scripts/boundary-audit.py" || rc=$?
+  case "$rc" in
+    0|1) echo "[audit] done; the light shows the result within a minute$([ "$log" = /dev/null ] || echo "; its table is in $log")" ;;
+    *)   echo "[audit] the audit did not run (status $rc): run  python3 $code/scripts/boundary-audit.py  yourself" >&2 ;;
+  esac
+  return 0
+}

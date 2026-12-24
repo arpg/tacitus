@@ -346,6 +346,9 @@ def _host(tmp_path, chat=None, web=None):
     log = state / "log"
     (code / "deploy").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
+    (code / "deploy" / "audit-refresh.sh").write_bytes((ROOT / "deploy" / "audit-refresh.sh").read_bytes())
+    (code / "scripts").mkdir()
+    (code / "scripts" / "boundary-audit.py").write_text("")  # the fake sudo answers for it
     (code / "preprocessor").mkdir()
     for name in ("owner_trust.py", "ea_config.py"):
         (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
@@ -372,6 +375,7 @@ def _host(tmp_path, chat=None, web=None):
     # real script's step 3 does.
     _sh(code / "deploy" / "harden-permissions.sh",
         f'echo "harden $*" >> {log}\n'
+        f'echo "${{EA_AUDIT_REFRESH:-unset}}" >> {state}/harden-audit-env\n'
         f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
         f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
@@ -384,7 +388,9 @@ def _host(tmp_path, chat=None, web=None):
                          f'[ "$2" = ea-bot ] && [ -e {state}/ea-bot ] && echo "ea-bot:x:999:999::{bot}:/usr/sbin/nologin"\n'
                          'exit 0\n')
     _sh(fake / "runuser", 'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')
-    _sh(fake / "sudo", 'case "$*" in *boundary-audit.py*) echo \'{"results": []}\' ;;\n'
+    # Each audit call is kept in {state}/audit-calls; only a dry run prints the JSON, as the real audit does.
+    _sh(fake / "sudo", f'case "$*" in *boundary-audit.py*) echo "$*" >> {state}/audit-calls\n'
+                       '  case "$*" in *--dry-run*) echo \'{"results": []}\' ;; esac ;;\n'
                        f'  "-n -u ea-bot true") [ -e {state}/ea-bot ] ;;\n'
                        f'  *) echo "sudo $*" >> {log}; exit 1 ;; esac\n')
     _sh(fake / "tailscale", fake_tailscale(state, log))
@@ -906,3 +912,122 @@ def test_every_host_command_a_step_check_runs_has_a_stub(tmp_path):
     stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
     used = _commands_a_check_runs(SCRIPT.read_text(), ("unit_done", "bot_home", "as_bot"))
     assert used and used <= stubbed, sorted(used - stubbed)
+
+
+# ── the audit after a step (deploy/audit-refresh.sh) ─────────────────────
+# The status light follows the state file a run of the audit without --dry-run
+# writes. A root step that changes what the audit checks ends by running it
+# once, as the owner; apply-host.sh runs it once for all its steps.
+
+REFRESH = ROOT / "deploy" / "audit-refresh.sh"
+
+
+def _calls(state) -> list[str]:
+    path = state / "audit-calls"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_apply_host_runs_the_audit_once_as_the_owner_after_its_last_step(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, TYPED)
+    assert rc == 0, out
+    calls = _calls(state)
+    wet = [c for c in calls if "--dry-run" not in c]
+    assert len(wet) == 1 and calls[-1] == wet[0], calls
+    assert wet[0].startswith("-u owner -H sh -c ") and wet[0].endswith("/scripts/boundary-audit.py"), wet
+    assert set((state / "harden-audit-env").read_text().split()) == {"later"}, \
+        "a step run by apply-host leaves the audit to it"
+
+
+def test_plan_runs_no_audit_that_writes_the_state_file(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _calls(state)
+    assert calls and all("--dry-run" in c for c in calls), calls
+
+
+def _refresh(tmp_path, args: str, sudo_status: int = 0, env_extra=None):
+    """audit_refresh with a sudo of the test's own that logs its arguments."""
+    import os
+    fake = tmp_path / "fakebin"
+    _sh(fake / "sudo", f'echo "$*" >> {tmp_path}/sudo-calls\nexit {sudo_status}\n')
+    env = dict(os.environ, PATH=host_tools.stub_path(fake), **(env_extra or {}))
+    r = subprocess.run(["bash", "-c", f'. "{REFRESH}"; audit_refresh {args}; echo "returned $?"'],
+                       capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    seen = tmp_path / "sudo-calls"
+    return r, (seen.read_text().splitlines() if seen.exists() else [])
+
+
+def _code(tmp_path) -> Path:
+    code = tmp_path / "code"
+    (code / "scripts").mkdir(parents=True)
+    (code / "scripts" / "boundary-audit.py").write_text("")
+    return code
+
+
+def test_the_audit_refresh_runs_the_real_audit_as_the_owner(tmp_path):
+    code = _code(tmp_path)
+    r, calls = _refresh(tmp_path, f"nobody {code}")
+    assert r.returncode == 0 and "returned 0" in r.stdout, r.stdout + r.stderr
+    assert len(calls) == 1 and calls[0].startswith("-u nobody -H sh -c ")
+    assert calls[0].endswith(f"{code}/scripts/boundary-audit.py") and "--dry-run" not in calls[0]
+    assert "[audit] done" in r.stdout
+
+
+def test_an_audit_that_cannot_run_is_one_line_and_the_step_keeps_its_status(tmp_path):
+    code = _code(tmp_path)
+    r, _calls_made = _refresh(tmp_path, f"nobody {code}", sudo_status=127)
+    assert "returned 0" in r.stdout and "the audit did not run (status 127)" in r.stderr, r.stdout + r.stderr
+    # The audit's own exit 1 is a check that fails: a result, not a failed run.
+    r, _calls_made = _refresh(tmp_path / "two", f"nobody {code}", sudo_status=1)
+    assert "[audit] done" in r.stdout and "did not run" not in r.stderr
+
+
+def test_the_audit_refresh_skips_what_it_must_not_run(tmp_path):
+    code = _code(tmp_path)
+    for n, who in enumerate(("root", "''", "'a;b'")):
+        r, calls = _refresh(tmp_path / f"who{n}", f"{who} {code}")
+        assert calls == [] and "returned 0" in r.stdout, (who, r.stdout, r.stderr)
+    r, calls = _refresh(tmp_path / "later", f"nobody {code}", env_extra={"EA_AUDIT_REFRESH": "later"})
+    assert calls == [] and r.stdout.strip() == "returned 0"
+    r, calls = _refresh(tmp_path / "missing", f"nobody {tmp_path / 'nowhere'}")
+    assert calls == [] and "is missing" in r.stderr
+
+
+# The arms of each step's dispatch that change what the audit checks (a rollback
+# does too: it opens what the step closed) and the ones that must not run it.
+DISPATCH = {
+    "enable-graph-gate.sh": ('"")', "--enforce)", "--observe)", "--update)", "--rollback)"),
+    "enable-resident-netpolicy.sh": ('""|--enable)', "--rollback)"),
+    "pin-auth-dir.sh": ('""|--enable)', "--rollback)"),
+    "macos/resident-netpolicy.sh": ('""|--enable)', "--rollback)"),
+}
+
+
+def test_each_step_runs_the_audit_on_its_success_paths_and_not_on_status_or_print():
+    for name, arms in DISPATCH.items():
+        text = (ROOT / "deploy" / name).read_text()
+        case = text[text.rindex('AUDIT_AFTER=""\ncase'):]
+        lines = case.splitlines()
+        for arm in arms:
+            line = next(ln for ln in lines if ln.strip().startswith(arm))
+            at = lines.index(line)
+            assert "AUDIT_AFTER=1" in "\n".join(lines[at:at + 2]), (name, arm)
+        for arm in ("--status)", "--print)"):
+            for line in lines:
+                if line.strip().startswith(arm):
+                    assert "AUDIT_AFTER" not in line, (name, arm)
+        assert re.search(r'\[ "\$rc" (!= 0 \] \|\||= 0 \] &&)', case), name  # only after a step that ended well
+    for name in ("harden-permissions.sh", "enable-mail-mediation.sh", "macos/install-services.sh"):
+        text = (ROOT / "deploy" / name).read_text()
+        assert "audit_refresh" in text and "audit-refresh.sh" in text, name
+    hide = (ROOT / "deploy" / "stage-proc-hidepid.sh").read_text()
+    assert "--stage)    after=1; stage" in hide and "--rollback) after=1; rollback" in hide
+    assert "--status)   status ;;" in hide
+    # A helper root runs does not come from a checkout the resident could write.
+    for name in ("enable-resident-netpolicy.sh", "macos/resident-netpolicy.sh"):
+        assert "( trusted_repo )" in (ROOT / "deploy" / name).read_text(), name
+    for name in ("pin-auth-dir.sh", "stage-proc-hidepid.sh"):
+        assert "audit_after_step(){" in (ROOT / "deploy" / name).read_text(), name

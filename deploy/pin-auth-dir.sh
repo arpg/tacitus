@@ -24,12 +24,27 @@
 set -uo pipefail
 
 REAL_USER="${SUDO_USER:-$(id -un)}"
+CODE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EA_BOT_USER=ea-bot
 EA_BOT_HOME="$(eval echo ~$EA_BOT_USER 2>/dev/null || echo /home/ea-bot)"
 EA_DIR="${EA_PIN_EA_DIR:-$EA_BOT_HOME/.ea}"
 AUTH="$EA_DIR/auth"
 FSTAB="${EA_PIN_FSTAB:-/etc/fstab}"
 FSTAB_TAG="# ea-pin-auth"
+
+# The audit helper is code root runs: not from a tree the resident can write.
+audit_after_step(){
+  local code="$1" owner="$2" rh
+  rh="$(eval echo ~ea-bot 2>/dev/null)"
+  rh="$(cd "$rh" 2>/dev/null && pwd -P)"
+  if [ -n "$rh" ]; then
+    case "$(cd "$code" && pwd -P)/" in
+      "$rh"/*) echo "[audit] run  python3 $code/scripts/boundary-audit.py  yourself, so the status light follows this step" >&2; return 0 ;;
+    esac
+  fi
+  . "$code/deploy/audit-refresh.sh"
+  audit_refresh "$owner" "$code"
+}
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
@@ -109,10 +124,14 @@ rollback(){
   grn "rolled back: mounts and fstab lines gone"
 }
 
+AUDIT_AFTER=""
 case "${1:-}" in
-  ""|--enable) enable ;;
+  ""|--enable) AUDIT_AFTER=1; enable ;;
   --status)    status ;;
-  --rollback)  rollback ;;
+  --rollback)  AUDIT_AFTER=1; rollback ;;
   --print)     fstab_lines ;;
   *) fail "usage: $0 [--status|--rollback|--print]" ;;
 esac
+rc=$?
+[ "$rc" != 0 ] || [ -z "$AUDIT_AFTER" ] || audit_after_step "$CODE" "$REAL_USER"
+exit "$rc"
