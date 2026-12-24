@@ -284,6 +284,30 @@ def is_owner_process() -> bool:
         return True
 
 
+def known_resident_side() -> bool:
+    """True only when this process is known not to act for the owner on
+    the install: it hosts the EA tree in its own home, its euid is the
+    resident account's, or it is no owner process and runs on a scratch EA
+    tree (a test). False for an owner process, and for a process that is
+    neither: one that cannot prove it is the owner's, on the install's own
+    tree. A check that asks this gives such a process nothing the owner did
+    not grant, since it may be the owner's with a private directory it
+    cannot use. An answer that cannot be had counts as False."""
+    try:
+        if is_owner_process():
+            return False
+        if hosts_ea_tree():
+            return True
+        try:
+            if os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid:
+                return True
+        except KeyError:
+            pass
+        return os.path.realpath(ea_dir()) != os.path.realpath(install_ea_dir())
+    except Exception:
+        return False
+
+
 # ── the checks ────────────────────────────────────────────────────────
 
 @functools.lru_cache(maxsize=64)

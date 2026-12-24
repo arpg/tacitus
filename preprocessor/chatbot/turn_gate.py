@@ -51,6 +51,15 @@ def _paused_text(owner_paused: bool) -> str:
             f"`{RESUME_COMMAND}` as yourself in {name}'s folder.")
 
 
+def _unreadable_text() -> str:
+    """The line a message gets when the pause switch cannot be read: no
+    turn runs, since the assistant may be paused."""
+    name = _brand.assistant()
+    return (f":double_vertical_bar: {name} cannot tell whether it is paused, so it does not answer "
+            f"this message. Send it again in a minute. If this line comes back, run "
+            f"`python3 scripts/ea-doctor.py` in {name}'s folder on the computer {name} runs on.")
+
+
 def _owner_paused() -> bool:
     """Whether the owner's own pause holds. A read that fails says no: the
     line then names the file's pause, and `resume` lifts either."""
@@ -160,20 +169,36 @@ def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply
     # model for this one turn and comes off before anything reads the text.
     turn_tag, user_msg = _tiers.split_tag(user_msg)
 
-    # Check master EA switch
+    # Check master EA switch. While it is off no model turn runs, whatever else
+    # fails here: the paused line is a courtesy, so a line that cannot be
+    # built or posted still ends the turn. A switch that cannot be read is
+    # one that cannot be told to be on, and counts as off.
+    paused = unreadable = False
     try:
         from preprocessor.ea_config import is_ea_enabled as _is_ea_enabled
         if not _is_ea_enabled():
-            FRONTEND.post(
-                channel=channel, thread_ts=thread_ts,
-                text=_paused_text(_owner_paused()),
-            )
+            paused = True
+    except Exception as e:
+        log.error(f"the pause switch could not be read, so no turn runs: {type(e).__name__}")
+        paused = unreadable = True
+    if paused:
+        try:
+            if unreadable:
+                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=_unreadable_text())
+            else:
+                FRONTEND.post(
+                    channel=channel, thread_ts=thread_ts,
+                    text=_paused_text(_owner_paused()),
+                )
+        except Exception as e:
+            log.warning(f"paused line not posted: {e}")
+        try:
             _swap_reaction(channel, msg_ts, "eyes", "double_vertical_bar")
-            with _active_lock:
-                _active_threads.discard(msg_ts)
-            return
-    except Exception:
-        pass  # config read failure = fail open, continue normally
+        except Exception as e:
+            log.warning(f"paused reaction not set: {e}")
+        with _active_lock:
+            _active_threads.discard(msg_ts)
+        return
 
     # Quick answers (preprocessor/quick_answers.py): "done", "cancel", "send
     # it" or "try again" as the whole message, in a conversation that gives

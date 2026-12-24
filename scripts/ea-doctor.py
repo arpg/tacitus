@@ -610,9 +610,11 @@ def check_config(ea_dir: Path):
                     else:
                         ok("EA-Managed calendar (owner copy)", "matches")
                     if owner_cal and not owner_doc.get("ea_managed_account"):
-                        # The account then comes from the resident's config.
-                        warn("EA-Managed calendar (owner account)",
-                             f"{priv} names no ea_managed_account", seed)
+                        # No hold is written without it: the account
+                        # never comes from the resident's config.
+                        fail("EA-Managed calendar (owner account)",
+                             f"{priv} names no ea_managed_account, so no hold is written there",
+                             seed + " --calendar-account <the Google account that holds it>")
         except Exception:
             pass
     vc = REPO / "tests" / "validate_config.py"

@@ -684,7 +684,9 @@ rather than guessing hours. The calendar is required on `assistant` and
    calendar, and only that one, without a button. The mediator trusts only this owner-private file.
    The config file above is ea-bot's own, so an owner process never takes the id from it. Until the
    file exists, holds and the reconciler's writes are refused, and the doctor says so
-   (`EA-Managed calendar (owner copy)`).
+   (`EA-Managed calendar (owner copy)`). The same holds for an older file that names no account
+   (`EA-Managed calendar (owner account)`): add it with
+   `python3 preprocessor/owner_trust.py seed --calendar --calendar-account <the Google account>`.
 4. Seed the standing rules as recurring events on that calendar. The leading word of the title is
    the token. The rest of the title is a label the solver echoes back:
    - `wh Working Hours`: recurring weekly, for example Mon-Fri 9:00-17:00. Required; slots are
@@ -2350,12 +2352,25 @@ python3 -m venv $HOME/ea-system/.venv
 $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 
 # 2. ea-bot's project venv, used by ea-bot subprocesses (run-agent.sh puts
-#    $SCRIPT_DIR/.venv/bin first on PATH)
-sudo python3 -m venv /home/ea-bot/ea-system/.venv
-sudo /home/ea-bot/ea-system/.venv/bin/pip install -r /home/ea-bot/ea-system/requirements.txt
-sudo chown -R <you>:ea /home/ea-bot/ea-system/.venv
-sudo find /home/ea-bot/ea-system/.venv -type d -exec chmod g+rx {} \;
-sudo find /home/ea-bot/ea-system/.venv -type f -exec chmod g+r  {} \;
+#    $SCRIPT_DIR/.venv/bin first on PATH). Run this as yourself, with no
+#    sudo. ea-bot's home is ea-bot's to rearrange, so the step enters the
+#    copy of the code, checks that the folder it stands in is yours and
+#    that nobody else can write it, and only then names files, from inside
+#    that folder. When the check fails it stops: run nothing there by hand.
+(
+  cd -P /home/ea-bot/ea-system || exit 1
+  [ "$(pwd -P)" = /home/ea-bot/ea-system ] || { echo "stop: a link led somewhere else" >&2; exit 1; }
+  for d in . .venv; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ] \
+        || [ -n "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
+      echo "stop: $d here is not a folder that is yours alone to write" >&2; exit 1
+    fi
+  done
+  umask 022   # ea-bot reads the venv; nobody but you writes it
+  /usr/bin/python3 -m venv .venv || exit 1
+  ./.venv/bin/python3 -m pip install -r ./requirements.txt || exit 1
+)
 
 # 3. user-site for both users: the post-draft hook and claude's bash
 #    subshells call bare `python3`, which is /usr/bin/python3 and looks in

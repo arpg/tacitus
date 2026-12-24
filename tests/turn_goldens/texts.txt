@@ -1324,6 +1324,9 @@ CONVERSATION INDEX
 
 STAGE TOKEN tok-1
 --- end
+--- text 40e19821cb (239 chars)
+:double_vertical_bar: Tacitus cannot tell whether it is paused, so it does not answer this message. Send it again in a minute. If this line comes back, run `python3 scripts/ea-doctor.py` in Tacitus's folder on the computer Tacitus runs on.
+--- end
 --- text 41ebf35447 (92 chars)
 Claude returned empty output (rc=0, elapsed=1.50s, turns=2); stderr (last 500 chars): 'tail'
 --- end

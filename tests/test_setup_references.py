@@ -236,6 +236,106 @@ def test_the_skill_runs_nothing_that_reads_the_terminal():
     assert "mkdir -p ~/.ea" not in skill
 
 
+# ── no step has root or the owner run a file by a path in ea-bot's home ──
+RESIDENT_HOME = re.compile(r"(?:/home|/Users)/ea-bot/")
+AS_RESIDENT = re.compile(r"\bsudo\s+(?:-n\s+)?-u\s+ea-bot\b")
+
+
+def _shell_lines(text: str) -> list[str]:
+    """The command lines of the fenced bash blocks of a doc, continuation
+    lines joined, comments dropped."""
+    out = []
+    for block in re.findall(r"```(?:bash|sh|shell)\n(.*?)```", text, re.S):
+        for line in block.replace("\\\n", " ").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                out.append(line)
+    return out
+
+
+def test_no_setup_step_runs_a_file_in_the_assistants_home_as_root_or_the_owner():
+    """ea-bot holds its home, so a path under it can lead to a file of its
+    choosing by the time a command runs. A step in SETUP.md names such a
+    path only as ea-bot (`sudo -u ea-bot`), or from inside a folder it has
+    entered and checked. Root never makes or fills a venv there."""
+    bad = []
+    for line in _shell_lines(SETUP.read_text()):
+        if AS_RESIDENT.search(line):
+            continue
+        words = line.split()
+        if words[0] == "sudo":
+            words = [w for w in words[1:] if not w.startswith("-")]
+        program = words[0] if words else ""
+        if RESIDENT_HOME.match(program):
+            bad.append(line)
+        elif line.startswith("sudo") and re.search(r"/ea-bot/\S*\.venv|/ea-bot/\S*/bin/", line):
+            bad.append(line)
+    assert not bad, bad
+
+
+def _venv_step() -> str:
+    text = SETUP.read_text()
+    start = text.index("# 2. ea-bot's project venv")
+    block = text[text.index("\n(\n", start) + 1:]
+    return block[:block.index("\n)\n") + 3]
+
+
+def _run_venv_step(tmp_path, tree: Path):
+    """The step's own text, on a scratch tree in place of ea-bot's copy,
+    with a stand-in for the system Python that records what it was asked
+    and leaves a stand-in interpreter in the venv."""
+    log = tmp_path / "ran.log"
+    fake = tmp_path / "fake-python3"
+    fake.write_text('#!/bin/bash\necho "python3 $* in $(pwd -P)" >> ' + f'"{log}"\n'
+                    'mkdir -p .venv/bin\n'
+                    'printf \'#!/bin/bash\\necho "venv-python $* in $(pwd -P)" >> "%s"\\n\' '
+                    f'"{log}" > .venv/bin/python3\nchmod 755 .venv/bin/python3\n')
+    fake.chmod(0o755)
+    step = _venv_step()
+    assert step.count("/home/ea-bot/ea-system") == 2 and "/usr/bin/python3 -m venv .venv" in step
+    assert "sudo" not in step
+    step = step.replace("/home/ea-bot/ea-system", str(tree)).replace("/usr/bin/python3", str(fake))
+    r = subprocess.run(["bash", "-c", step], capture_output=True, text=True, timeout=60)
+    return r, (log.read_text() if log.exists() else "")
+
+
+def test_the_venv_step_runs_in_a_folder_that_is_the_owners_alone(tmp_path):
+    tree = (tmp_path / "copy").resolve()
+    tree.mkdir(mode=0o755)
+    (tree / "requirements.txt").write_text("")
+    r, ran = _run_venv_step(tmp_path, tree)
+    assert r.returncode == 0, r.stderr
+    assert ran.splitlines() == [f"python3 -m venv .venv in {tree}",
+                                f"venv-python -m pip install -r ./requirements.txt in {tree}"]
+    # What it made is the owner's alone to write, so the step runs again.
+    assert (tree / ".venv").stat().st_mode & 0o022 == 0
+    r, ran = _run_venv_step(tmp_path, tree)
+    assert r.returncode == 0 and len(ran.splitlines()) == 4, (r.stderr, ran)
+
+
+def test_the_venv_step_stops_before_it_runs_anything_when_it_cannot_trust_the_folder(tmp_path):
+    """A link in place of the copy, a copy another account can write, a
+    venv that is a link or that others can write: the step runs nothing."""
+    real = (tmp_path / "real").resolve()
+    real.mkdir(mode=0o755)
+    link = tmp_path / "copy-link"
+    link.symlink_to(real)
+    open_tree = (tmp_path / "open").resolve()
+    open_tree.mkdir()
+    open_tree.chmod(0o775)
+    linked_venv = (tmp_path / "linked-venv").resolve()
+    linked_venv.mkdir(mode=0o755)
+    (tmp_path / "elsewhere").mkdir()
+    (linked_venv / ".venv").symlink_to(tmp_path / "elsewhere")
+    open_venv = (tmp_path / "open-venv").resolve()
+    open_venv.mkdir(mode=0o755)
+    (open_venv / ".venv").mkdir()
+    (open_venv / ".venv").chmod(0o777)
+    for tree in (link, open_tree, linked_venv, open_venv, tmp_path / "missing"):
+        r, ran = _run_venv_step(tmp_path, tree)
+        assert r.returncode != 0 and ran == "", (tree, r.stdout, r.stderr, ran)
+
+
 if __name__ == "__main__":
     import sys
 

@@ -840,6 +840,22 @@ def owner_ea_managed_calendar_id() -> str:
     return str(owner_calendars().get("ea_managed_calendar_id") or "").strip()
 
 
+def ea_managed_account() -> str:
+    """The Google account that holds the EA-Managed calendar, or "".
+
+    Owner side (owner_side()): `ea_managed_account` in the owner-private
+    calendars.json, and nothing else. Resident side: the account in the
+    resident's scheduling-preferences.json, a hint."""
+    if owner_side():
+        return str(owner_calendars().get("ea_managed_account") or "").strip()
+    try:
+        cfg = json.loads((EA_DIR / "config" / "scheduling-preferences.json").read_text())
+        ea = cfg.get("ea_managed_calendar") if isinstance(cfg, dict) else None
+        return str((ea or {}).get("email") or "").strip() if isinstance(ea, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
 def ea_managed_calendar_id() -> str:
     """The one Google calendar the resident may write without a button, or
     "" when none is configured (then no calendar write is un-gated).

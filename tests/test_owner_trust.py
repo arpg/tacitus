@@ -1303,3 +1303,41 @@ def test_a_confirmed_file_is_refused_unless_the_owners_and_private_under_any_uma
         assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "X"}
     finally:
         os.umask(old)
+
+
+def test_only_a_process_known_to_be_the_residents_is_on_the_resident_side(monkeypatch, tmp_path):
+    """known_resident_side: the owner's process is not, and neither is one
+    that cannot prove it is the owner's on the install's own tree. The
+    resident's account, an account that hosts the tree and a scratch tree
+    are."""
+    import owner_trust as T
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    monkeypatch.setattr(T, "ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "hosts_ea_tree", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid() + 1))
+    monkeypatch.setattr(T, "is_owner_process", lambda: True)
+    assert not T.known_resident_side()
+    # not the owner's, not the resident's, on the install tree: cannot tell
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    assert not T.known_resident_side()
+    # the three ways a process is known to be on the resident's side
+    monkeypatch.setattr(T, "hosts_ea_tree", lambda: True)
+    assert T.known_resident_side()
+    monkeypatch.setattr(T, "hosts_ea_tree", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid()))
+    assert T.known_resident_side()
+
+    def no_account(name):
+        raise KeyError(name)
+    monkeypatch.setattr(T.pwd, "getpwnam", no_account)
+    assert not T.known_resident_side()
+    monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+    assert T.known_resident_side()
+
+    # an answer that cannot be had is no proof
+    def boom():
+        raise OSError("no passwd entry")
+    monkeypatch.setattr(T, "install_ea_dir", boom)
+    assert not T.known_resident_side()
