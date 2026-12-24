@@ -1909,6 +1909,8 @@ def _save_attachment(output: str, full: dict, name) -> None:
         "saved": str(out_path),
         "name": name,
         "size": len(content_bytes),
+        "mime_type": full.get("contentType") or "",
+        **({"in_message": True} if full.get("inMessage") else {}),
     }))
 
 
@@ -1958,7 +1960,7 @@ def cmd_download_attachment(args):
     a = candidates[0]
     # The list endpoint doesn't include contentBytes; re-fetch the one we want
     full = graph.graph_get(f"/me/messages/{args.message_id}/attachments/{a['id']}")
-    _save_attachment(args.output, full, a.get("name"))
+    _save_attachment(args.output, {**a, **full}, a.get("name"))
 
 
 def cmd_scan_attachments(args):
