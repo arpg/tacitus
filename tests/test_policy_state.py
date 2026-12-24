@@ -729,6 +729,8 @@ def _pause_rows(tree) -> dict:
     d.configure(tree["ea"])
     d.check_config(tree["ea"])
     d.check_pause(tree["ea"])
+    bad = {r["name"] for r in d.RESULTS if r["status"] == "FAIL" and "missing" not in r["detail"]}
+    assert ("config: ea-config.json" in bad) == ("chat pause: ea-config.json" in bad), bad
     return {r["name"]: r for r in d.RESULTS if r["name"].startswith("chat pause")}
 
 

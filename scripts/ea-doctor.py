@@ -150,7 +150,9 @@ def _read_env(path: Path) -> dict:
 
 def _json_ok(path: Path) -> tuple[bool, str]:
     try:
-        json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if path.name == "ea-config.json" and not isinstance(doc, dict):
+            return False, "not a JSON object"
         return True, ""
     except UnicodeDecodeError:
         return False, "not UTF-8 text"
