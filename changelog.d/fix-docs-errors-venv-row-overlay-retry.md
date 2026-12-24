@@ -8,3 +8,9 @@
   which no update touches. The `ea-bot: packages` row now asks that Python
   which required packages it holds, and names the ones it lacks and the
   install step that adds them. Before, there was no row.
+- **The request page for your IT group no longer names a model or an
+  account for you.** `docs/it-request.md` said which hosted model reads
+  the mail and whose subscription pays for it. That is now a field you
+  fill in. The architecture page names the per-thread session as the
+  default lane, and the install testing page lists the jobs a pull request
+  runs.

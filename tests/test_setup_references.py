@@ -172,6 +172,17 @@ def test_the_front_docs_agree_with_the_code():
     assert "tests/run_wall.py" in contributing and "core.hooksPath .githooks" in contributing
 
 
+def test_the_it_request_states_no_model_account_as_fact():
+    """A reader sends this page to their IT group, so which model reads
+    their mail, and whose account pays for it, is theirs to fill in."""
+    text = (REPO / "docs/it-request.md").read_text()
+    assert re.search(r"`<[^`>]*(?:Claude|Codex)[^`>]*account>`", text)
+    fixed = re.sub(r"<[^>]*>", "", text)
+    for named in (r"\bCU\b", r"\bUniversity of\b", r"\bChatGPT\b", r"\bCodex\b", r"\bOpenAI\b",
+                  r"\bClaude\b", r"\bEdu\b", r"\bsubscription\b"):
+        assert not re.search(named, fixed), named
+
+
 def test_common_failures_cover_the_first_install_snags():
     text = SETUP.read_text()
     failures = text[text.index("### Common failures"):text.index("### Python packages in three places")]
