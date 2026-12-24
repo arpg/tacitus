@@ -353,14 +353,19 @@ def install(trees: list[str], source: str | None = None) -> list[Path]:
     resident's space, the lanes' deployed copy, whose sessions already work
     on that config; an owner's own checkout outside it is skipped with a
     note, never written. The source is read with the resident's access, a
-    link refused (resident_io); the write checks the tree's directory on
+    link refused (resident_io), and once more when the first read gives
+    nothing: the first process of a new account can take longer than the
+    read's limit, and a second read changes nothing. The write checks the tree's directory on
     its open descriptor (owner_trust.write_owner_file), so a tree swapped
     for a link or a directory someone else can write is refused."""
     src = Path(source) if source else overlay_path()
     text = resident_io.read_text(src)
     if text is None:
-        raise SystemExit(f"install_overlay: cannot read {src} (missing, a link, or not "
-                         f"readable by the resident); run `render` first")
+        text = resident_io.read_text(src)
+    if text is None:
+        raise SystemExit(f"install_overlay: cannot read {src} (tried twice). A `resident_io:` line "
+                         f"above says why: when it says the read did not finish in time, run this "
+                         f"same step again. With no such line the file is missing: run `render` first")
     written = []
     for tree in trees:
         target = Path(tree) / LOCAL_NAME
