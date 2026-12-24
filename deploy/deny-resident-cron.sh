@@ -31,7 +31,8 @@ else
 fi
 
 REAL_USER="${SUDO_USER:-$(id -un)}"
-CODE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_here="${BASH_SOURCE[0]}"; case "$_here" in */*) _here="${_here%/*}" ;; *) _here=. ;; esac
+CODE="$(cd "$_here/.." && pwd)"
 
 # The audit helper is code root runs: not from a tree the resident can write.
 audit_after_step(){
