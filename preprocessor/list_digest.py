@@ -49,7 +49,7 @@ import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
 import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
@@ -644,9 +644,11 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
                 outbound_log.note("blocked", "list_digest", url=current, reason=str(e),
                                   method="HEAD", hop=hop)
                 raise
+            current = info["url"]    # the host that was checked, and no other reading of it
             with fetch_url.pinned_dns(info["host"], info["addrinfo"]):
                 resp = requests.head(current, headers={"User-Agent": fetch_url.USER_AGENT},
-                                     timeout=timeout, allow_redirects=False)
+                                     timeout=timeout, allow_redirects=False,
+                                     hooks={"response": fetch_url.one_hop})
             # Every hop goes on the reviewed outbound log (outbound_log).
             outbound_log.note("fetch", "list_digest", url=current, host=info["host"],
                               ip=info["ips"][0], method="HEAD", status=resp.status_code,
@@ -654,7 +656,7 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
             good = current
             loc = resp.headers.get("Location", "")
             if resp.status_code in fetch_url.REDIRECT_STATUSES and loc:
-                current = urljoin(current, loc)
+                current = fetch_url.next_hop(current, loc)
                 continue
             return current
     except Exception as e:  # blocked, DNS, timeout: keep the last good hop

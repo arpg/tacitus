@@ -1,4 +1,5 @@
 """Browser boundary and real form flow. No external site is submitted."""
+import base64
 import json
 import os
 import sys
@@ -43,30 +44,34 @@ def test_upload_refuses_links_parent_swaps_and_files_outside_roots(tmp_path, mon
             W.upload_file(str(path))
 
 
+def paused(url, method="GET", body=None, **headers):
+    """The browser's event for one request (Fetch.requestPaused)."""
+    request = {"url": url, "method": method, "headers": headers}
+    if body is not None:
+        request |= {"hasPostData": True, "postDataEntries": [{"bytes": base64.b64encode(body).decode()}]}
+    return {"requestId": "1", "resourceType": "Document", "request": request}
+
+
 def test_route_blocks_private_redirect_target_before_any_connection(monkeypatch):
     calls = []
     monkeypatch.setattr(W.F.requests, "Session", lambda: calls.append("connect"))
-    route = SimpleNamespace(abort=lambda: calls.append("abort"))
     for url in ["http://127.0.0.1/", "http://169.254.169.254/", "http://100.64.0.1/", "file:///etc/passwd"]:
         blocked = []
-        W.route_handler(blocked)(route, SimpleNamespace(url=url))
-        assert blocked and calls[-1] == "abort"
-    assert "connect" not in calls
+        assert W.route_handler(blocked)(paused(url))[0] == "Fetch.failRequest" and blocked
+    assert not calls
 
 
 def test_a_tracker_request_is_dropped_before_it_leaves_and_never_logged(monkeypatch):
-    calls, logged = [], []
+    logged = []
     monkeypatch.setattr(W.F, "validate_url", lambda url: pytest.fail(f"validated {url}"))
     monkeypatch.setattr(W.F, "_log_event", lambda *a, **k: logged.append((a, k)))
-    route = SimpleNamespace(abort=lambda: calls.append("abort"))
     for url in ["https://www.google-analytics.com/g/collect?v=2&tid=G-X",
                 "https://stats.g.doubleclick.net/g/collect?v=2",
                 "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
                 "https://www.googletagmanager.com/gtag/js?id=G-X",
                 "https://analytics.google.com/g/collect?v=2"]:
         blocked = []
-        W.route_handler(blocked)(route, SimpleNamespace(url=url))
-        assert blocked == [] and calls[-1] == "abort", url
+        assert W.route_handler(blocked)(paused(url))[0] == "Fetch.failRequest" and blocked == [], url
     assert logged == []
     for url in ["https://docs.google.com/forms/d/e/x/viewform", "https://www.google.com/recaptcha/api.js",
                 "https://notdoubleclick.net.example/", "https://example.org/?u=doubleclick.net"]:
@@ -75,8 +80,14 @@ def test_a_tracker_request_is_dropped_before_it_leaves_and_never_logged(monkeypa
 
 def test_route_pins_dns_disables_proxy_and_preserves_post(monkeypatch):
     trace = []
-    info = {"host": "public.example", "ips": ["8.8.8.8"], "addrinfo": ["pinned"]}
-    monkeypatch.setattr(W.F, "validate_url", lambda url: info)
+    logged = []
+    monkeypatch.setattr(W.F, "_log_event", lambda event, **k: logged.append((event, k.get("url"))))
+
+    def validate(url):
+        if "127.0.0.1" in url:
+            raise W.F.BlockedURL("127.0.0.1 is a loopback address")
+        return {"url": url, "host": "public.example", "ips": ["8.8.8.8"], "addrinfo": ["pinned"]}
+    monkeypatch.setattr(W.F, "validate_url", validate)
 
     @contextmanager
     def pinned(host, addresses):
@@ -86,9 +97,9 @@ def test_route_pins_dns_disables_proxy_and_preserves_post(monkeypatch):
     monkeypatch.setattr(W.F, "pinned_dns", pinned)
 
     class Response:
-        status_code = 302
-        headers = {"Location": "http://127.0.0.1/", "Content-Encoding": "gzip"}
-        raw = SimpleNamespace(headers=SimpleNamespace(getlist=lambda key: []))
+        status_code = 200
+        headers = {"X-Kept": "yes", "Content-Encoding": "gzip", "Set-Cookie": "a=1, b=2"}
+        raw = SimpleNamespace(headers=SimpleNamespace(getlist=lambda key: ["a=1", "b=2"]))
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def iter_content(self, size): return [b"body"]
@@ -103,15 +114,28 @@ def test_route_pins_dns_disables_proxy_and_preserves_post(monkeypatch):
             assert kw["allow_redirects"] is False and "host" not in kw["headers"]
             return Response()
     monkeypatch.setattr(W.F.requests, "Session", Session)
-    fulfilled = []
-    route = SimpleNamespace(fulfill=lambda **kw: fulfilled.append(kw), abort=lambda: pytest.fail("aborted"))
-    request = SimpleNamespace(url="https://public.example", method="POST", post_data_buffer=b"answer=yes",
-                              all_headers=lambda: {"host": "attacker", "cookie": "ephemeral=yes"})
-    W.route_handler([])(route, request)
-    assert fulfilled[0]["status"] == 302
-    assert fulfilled[0]["headers"]["Location"] == "http://127.0.0.1/"
-    assert "Content-Encoding" not in fulfilled[0]["headers"]
+    event = paused("https://public.example", "POST", b"answer=yes", host="attacker", cookie="ephemeral=yes")
+    cookies = [{"name": "Set-Cookie", "value": "a=1"}, {"name": "Set-Cookie", "value": "b=2"}]
+    blocked = []
+    answer = W.route_handler(blocked)
+    assert answer(event) == ("Fetch.fulfillRequest", {
+        "responseCode": 200, "responseHeaders": [{"name": "X-Kept", "value": "yes"}, *cookies],
+        "body": base64.b64encode(b"body").decode()})
     assert trace[-1] == "unpin"
+    # A redirect goes back to the browser with a target that has one
+    # reading, and the request that follows it is checked like any other.
+    Response.status_code, Response.headers = 302, {"Location": "http://127.0.0.1/a b"}
+    assert answer(event) == ("Fetch.fulfillRequest", {
+        "responseCode": 302, "responseHeaders": [*cookies, {"name": "Location", "value": "http://127.0.0.1/a%20b"}],
+        "body": ""})
+    assert not blocked
+    assert answer(paused("http://127.0.0.1/a%20b"))[0] == "Fetch.failRequest" and "loopback" in blocked[0]["error"]
+    for target in ("file:///etc/passwd", "https://name@public.example/", "https://public.example:0/"):
+        Response.headers = {"Location": target}
+        assert answer(event)[0] == "Fetch.failRequest" and logged[-1] == ("blocked", "https://public.example")
+    # A request whose data the browser holds back is not sent without it.
+    event["request"]["postDataEntries"].append({})
+    assert answer(event)[0] == "Fetch.failRequest" and "data" in blocked[-1]["error"]
 
 
 def test_mediator_runs_browser_as_resident_with_no_owner_environment(tmp_path, monkeypatch):
@@ -242,7 +266,7 @@ def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkey
     monkeypatch.setattr(W.F, "EA_DIR", tmp_path)
     monkeypatch.setattr(W, "CONFIRM_TIMEOUT_MS", 1000)
     monkeypatch.setattr(W.F, "validate_url", lambda url: {
-        "host": "forms.example", "ips": ["8.8.8.8"], "addrinfo": []})
+        "url": url, "host": "forms.example", "ips": ["8.8.8.8"], "addrinfo": []})
     responses = []
 
     class Response:
@@ -263,6 +287,10 @@ def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkey
                 return Response(b"ok")
             if url.endswith("/down"):
                 raise OSError("no route")
+            if url.endswith("/old"):
+                moved = Response(b"")
+                moved.status_code, moved.headers = 301, {"Location": "/twins"}
+                return moved
             return Response((TWINS if url.endswith("/twins") else FORM).encode())
     monkeypatch.setattr(W.F.requests, "Session", Session)
     args = SimpleNamespace(verb="read", url="https://forms.example/", actions_json="[]", max_chars=12000)
@@ -297,6 +325,9 @@ def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkey
     assert fields["lead_first"] in str(err.value)
     two.actions_json = json.dumps([{"action": "fill", "selector": fields["req_first"], "value": "Test"}])
     assert W.run(two)["approval_required"]
+    # A form that has moved is read at its new address.
+    moved = W.run(SimpleNamespace(verb="read", url="https://forms.example/old", actions_json="[]", max_chars=12000))
+    assert moved["ok"] and moved["url"] == two.url and len(moved["fields"]) == 2, moved
     # A form that does not load is staged with a note that its fields went unchecked.
     two.url = "https://forms.example/down"
     assert "did not load" in W.run(two)["message"]

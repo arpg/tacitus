@@ -353,6 +353,19 @@ def test_fetch_checks_every_redirect_hop():
     assert out["error"].startswith("blocked")
 
 
+def test_fetch_never_contacts_a_redirect_target_with_an_unclear_host():
+    asked = []
+    for target in ("http://10.1.2.3\\@93.184.216.34/a", "http://93.184.216.34\\@10.1.2.3/a",
+                   "http://93.184.216.34@10.1.2.3/a", "//name@10.1.2.3/a", "http://[/a"):
+        asked.clear()
+
+        def get(url, **kw):
+            asked.append(url)
+            return Resp(302, {"Location": target})
+        out = rd.fetch_page("http://93.184.216.34/start", get=get)
+        assert asked == ["http://93.184.216.34/start"] and out["error"].startswith("blocked"), target
+
+
 def test_fetch_returns_the_page_text_capped():
     html = ("<html><head><title>Seed Grant</title></head><body><main><p>"
             + "The program funds early work. " * 40 + "</p></main></body></html>").encode()

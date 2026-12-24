@@ -22,19 +22,26 @@ Safety: this is the EA's only general-purpose outbound-network primitive
 and the URLs it receives come from untrusted email, so it enforces its
 own address policy:
   * only http/https,
+  * the host is one plain host that every client reads the same way
+    (url_host.py), and the request goes to that host and no other,
   * the host must resolve to a globally routable address (no loopback,
     RFC1918, link-local/169.254.169.254, CGNAT/Tailscale 100.64/10,
     unique-local IPv6, IPv4-mapped forms of any of those),
   * redirects are walked one hop at a time and re-checked, never
-    followed by requests itself,
+    followed by requests; each request that the browser makes after a
+    redirect comes back here and is checked like the first,
   * DNS is pinned to the validated addresses for the life of the
     request, so a rebind between check and connect cannot land on an
-    internal service,
+    internal service, and no other name resolves for it,
+  * a page that needs a browser gets one with no network of its own: this
+    process makes each of its requests under the same policy
+    (browser_broker),
   * every fetch (URL, resolved IP, outcome) is appended to
     ~/.ea/logs/fetch-url.log for the sentinel.
 """
 
 import argparse
+import base64
 import contextlib
 import hashlib
 import ipaddress
@@ -43,10 +50,14 @@ import os
 import re
 import secrets
 import socket
+import string
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
+from urllib.request import getproxies
 
 
 def _cli_argv(argv: list[str]) -> list[str]:
@@ -64,6 +75,10 @@ try:
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
 except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
+try:
+    import url_host
+except ModuleNotFoundError:
+    from preprocessor import url_host
 import requests
 from bs4 import BeautifulSoup
 
@@ -90,7 +105,7 @@ ACTION_LINK_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
-ALLOWED_SCHEMES = ("http", "https")
+ALLOWED_SCHEMES = url_host.WEB_SCHEMES
 MAX_REDIRECTS = 5
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
@@ -162,20 +177,18 @@ def _check_literal(host: str):
 
 
 def validate_url(url: str) -> dict:
-    """Scheme + address policy for one URL.
+    """Scheme, host and address policy for one URL.
 
-    Returns {url, scheme, host, port, ips, addrinfo}. Raises BlockedURL
-    when policy refuses it, requests.ConnectionError when DNS fails.
+    Returns {url, scheme, host, port, ips, addrinfo}. `url` is the text
+    rebuilt from the host that was checked: the caller contacts that and
+    not its own text. Raises BlockedURL when policy refuses it,
+    requests.ConnectionError when DNS fails.
     """
-    parts = urlsplit((url or "").strip())
-    scheme = (parts.scheme or "").lower()
-    if scheme not in ALLOWED_SCHEMES:
-        raise BlockedURL(f"scheme {scheme or '(none)'!r} not allowed "
-                         f"(only http/https)")
-    host = parts.hostname
-    if not host:
-        raise BlockedURL("URL has no host")
-    port = parts.port or (443 if scheme == "https" else 80)
+    try:
+        web = url_host.read(url)
+    except url_host.UnclearURL as e:
+        raise BlockedURL(str(e))
+    url, scheme, host, port = web.url, web.scheme, web.host, web.port
 
     literal = _check_literal(host)
     if literal is not None:
@@ -193,7 +206,7 @@ def validate_url(url: str) -> dict:
     try:
         infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM,
                                    socket.IPPROTO_TCP)
-    except socket.gaierror as e:
+    except (socket.gaierror, UnicodeError) as e:
         raise requests.ConnectionError(f"DNS resolution failed for {host}: {e}")
     if not infos:
         raise requests.ConnectionError(f"DNS resolution failed for {host}")
@@ -211,6 +224,17 @@ def validate_url(url: str) -> dict:
             "ips": ips, "addrinfo": infos}
 
 
+def _proxy_hosts() -> set:
+    """The hosts of the proxies this process's environment names."""
+    hosts = set()
+    for proxy in getproxies().values():
+        try:
+            hosts.add(urlsplit(proxy if "://" in proxy else f"//{proxy}").hostname)
+        except ValueError:
+            continue
+    return hosts
+
+
 @contextlib.contextmanager
 def pinned_dns(host: str, addrinfo: list):
     """Force resolution of `host` to the addresses we just validated.
@@ -218,12 +242,17 @@ def pinned_dns(host: str, addrinfo: list):
     Closes the check-then-connect window: urllib3 calls
     socket.getaddrinfo at connect time, and without this a hostile
     nameserver can answer publicly for our check and privately for the
-    connection (DNS rebinding).
+    connection (DNS rebinding). This thread resolves no other name
+    meanwhile (the machine's own proxy, if it has one, excepted): a client
+    that asks for one is not on the way to the host that was checked.
     """
     real = socket.getaddrinfo
+    thread = threading.get_ident()
 
     def fake(h, port, family=0, type=0, proto=0, flags=0):  # noqa: A002
         if h != host:
+            if threading.get_ident() == thread and h not in _proxy_hosts():
+                raise socket.gaierror(socket.EAI_NONAME, "not the host that was checked")
             return real(h, port, family, type, proto, flags)
         entries = list(addrinfo)
         if family not in (0, socket.AF_UNSPEC):
@@ -241,6 +270,39 @@ def pinned_dns(host: str, addrinfo: list):
 
 # ── Fetchers ────────────────────────────────────────────────────────────
 
+def _ascii(url: str | bytes) -> str:
+    """`url` as a header carries it: a byte outside plain ASCII, or white
+    space, becomes its percent form. The rest stays as it is."""
+    return quote(url, safe=string.ascii_letters + string.digits + string.punctuation)
+
+
+def one_hop(resp, **_kw) -> None:
+    """A `response` hook for requests, for a caller that walks redirects by
+    hand. requests prepares the next hop even when it may not follow it:
+    that takes the Location for UTF-8 and wants the redirect's body, which
+    no caller here needs."""
+    if resp.is_redirect:
+        resp._content = b""
+        raw = resp.headers["Location"].encode("latin-1")
+        try:
+            raw.decode("utf-8")
+        except UnicodeError:
+            resp.headers["Location"] = _ascii(raw)
+
+
+def next_hop(current: str, location: str) -> str:
+    """The URL a redirect names. The answer is not checked: it goes through
+    validate_url like any other URL before anything contacts it."""
+    try:  # a header is read as Latin-1, and sites send UTF-8 in it
+        location = location.encode("latin-1").decode("utf-8")
+    except UnicodeError:
+        pass
+    try:
+        return urljoin(current, location)
+    except ValueError as e:
+        raise BlockedURL(f"unreadable redirect: {e}")
+
+
 def fetch_with_requests(url: str, timeout: int = 15,
                         max_redirects: int = MAX_REDIRECTS,
                         max_bytes: int = MAX_DOWNLOAD_BYTES) -> requests.Response:
@@ -251,6 +313,7 @@ def fetch_with_requests(url: str, timeout: int = 15,
     current, walk = url, secrets.token_hex(8)
     for hop in range(max_redirects + 1):
         info = validate_url(current)
+        current = info["url"]
         with pinned_dns(info["host"], info["addrinfo"]):
             resp = requests.get(
                 current,
@@ -258,6 +321,7 @@ def fetch_with_requests(url: str, timeout: int = 15,
                 timeout=timeout,
                 stream=True,
                 allow_redirects=False,
+                hooks={"response": one_hop},
             )
         _log_event("fetch", url=current, host=info["host"],
                    ip=info["ips"][0], ips=info["ips"], method="requests",
@@ -268,7 +332,7 @@ def fetch_with_requests(url: str, timeout: int = 15,
             if not location:
                 raise requests.ConnectionError(
                     f"HTTP {resp.status_code} with no Location header")
-            current = urljoin(current, location)
+            current = next_hop(current, location)
             continue
         resp.raise_for_status()
         chunks = []  # capped at max_bytes
@@ -283,60 +347,200 @@ def fetch_with_requests(url: str, timeout: int = 15,
     raise BlockedURL(f"more than {max_redirects} redirects")
 
 
-def _playwright_route_guard():
-    """Abort any browser request that fails the same address policy.
+# Ad and analytics hosts a page's scripts send beacons to, matched by
+# suffix. The browser drops each such request before it leaves the
+# machine: no form or page text needs one, and each beacon is data the
+# page sends from the EA's browser. A dropped request is neither logged as
+# a fetch nor reported as blocked, so the outbound review never flags one.
+TRACKER_HOSTS = ("doubleclick.net", "googlesyndication.com", "googletagmanager.com",
+                 "google-analytics.com", "analytics.google.com", "googleadservices.com",
+                 "adservice.google.com", "fundingchoicesmessages.google.com")
 
-    Covers subresources and in-page navigations, which --host-resolver-rules
-    does not."""
-    cache: dict = {}
 
-    def guard(route, request):
-        url = request.url
-        key = urlsplit(url)[:2]
-        verdict = cache.get(key)
-        if verdict is None:
+def is_tracker(url: str) -> bool:
+    try:
+        host = (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return any(host == s or host.endswith("." + s) for s in TRACKER_HOSTS)
+
+
+# The browser has no working network: a dead proxy, no name lookup, no
+# QUIC, and no direct WebRTC UDP. Only browser_broker performs HTTP for it.
+DEAD_PROXY = "http://127.0.0.1:9"
+BROWSER_ARGS = ("--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--proxy-bypass-list=<-loopback>",
+                "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1")
+MAX_BROWSER_RESPONSE_BYTES = 8 * 1024 * 1024
+BROWSER_RESPONSE_S = 30
+_NOT_SENT = {"host", "content-length", "connection", "accept-encoding"}
+_NOT_PASSED = {"content-encoding", "content-length", "transfer-encoding", "connection", "set-cookie", "location"}
+
+
+def browser_broker(method: str, on_fail, *, check=None, skip=()):
+    """The function that answers the browser's requests, one at a time.
+
+    It takes the event of one paused request (Fetch.requestPaused of the
+    browser's debugging protocol) and returns the command that ends the
+    pause and its parameters. The request passes validate_url and goes out
+    from here with DNS pinned to the addresses it validated, and with no
+    environment proxy or netrc login.
+
+    One event is one hop. A redirect goes back to the browser as the
+    redirect it is, with a target that names one plain host, and the
+    browser's next request comes back here as an event of its own. So the
+    browser applies its own rules to each hop (cookies, the address a
+    page's parts are relative to, what one site may read of another) and
+    this policy applies to each hop too.
+
+    `check(url)` raises for an address the caller refuses, on every hop.
+    `skip` names resource types that are dropped. `on_fail(url, error,
+    page)` hears of each request that did not go through; `page` says that
+    it was for a page and not for a part of one.
+    """
+    def fetch(url, verb, headers, body, page) -> tuple[int, list, bytes]:
+        if check:
+            check(url)
+        info = validate_url(url)
+        with requests.Session() as session:
+            session.trust_env = False
+            with pinned_dns(info["host"], info["addrinfo"]), \
+                    session.request(verb, info["url"], headers=headers, data=body, allow_redirects=False,
+                                    timeout=15, stream=True, hooks={"response": one_hop}) as response:
+                status = response.status_code
+                _log_event("fetch", url=info["url"], host=info["host"] if page else None,
+                           ip=info["ips"][0], method=method, http_method=verb, status=status)
+                passed = [(k, v) for k, v in response.headers.items() if k.lower() not in _NOT_PASSED]
+                # Separate Set-Cookie lines, not comma-joined.
+                passed += [("Set-Cookie", v) for v in response.raw.headers.getlist("Set-Cookie")]
+                location = next((v for k, v in response.headers.items() if k.lower() == "location"), "")
+                if status in REDIRECT_STATUSES and location:
+                    target = _redirect_target(info["url"], location,
+                                              status in (307, 308) and verb not in ("GET", "HEAD"))
+                    return status, [*passed, ("Location", target)], b""
+                chunks, size, end = [], 0, time.monotonic() + BROWSER_RESPONSE_S
+                for chunk in response.iter_content(65536):
+                    size += len(chunk)
+                    if size > MAX_BROWSER_RESPONSE_BYTES:
+                        raise ValueError("browser response exceeds "
+                                         f"{MAX_BROWSER_RESPONSE_BYTES // (1024 * 1024)} MiB")
+                    if time.monotonic() > end:
+                        raise requests.Timeout(f"no end after {BROWSER_RESPONSE_S} seconds")
+                    chunks.append(chunk)
+                return status, passed, b"".join(chunks)
+
+    def answer(event: dict) -> tuple[str, dict]:
+        request, kind = event["request"], event.get("resourceType", "")
+        url, page = request["url"], kind == "Document"
+        if not is_tracker(url) and kind.lower() not in skip:
             try:
-                validate_url(url)
-                verdict = ""
-            except BlockedURL as e:
-                verdict = str(e)
-            except Exception:
-                verdict = ""  # DNS failure: let the browser report it
-            cache[key] = verdict
-        try:
-            if verdict:
-                _log_event("blocked", url=url, reason=verdict,
-                           method="playwright", context="subrequest")
-                route.abort()
-            else:
-                route.continue_()
-        except Exception:
-            pass  # page navigated away mid-route
+                headers = {k: v for k, v in request["headers"].items() if k.lower() not in _NOT_SENT}
+                status, got, content = fetch(url, request["method"], headers, _sent_body(request), page)
+                return "Fetch.fulfillRequest", {
+                    "responseCode": status, "responseHeaders": [{"name": k, "value": v} for k, v in got],
+                    "body": base64.b64encode(content).decode()}
+            except Exception as e:
+                _log_event("blocked" if isinstance(e, (BlockedURL, ValueError)) else "error",
+                           url=url, method=method, reason=str(e)[:400])
+                on_fail(url, e, page)
+        return "Fetch.failRequest", {"errorReason": "Failed"}
+    return answer
 
-    return guard
+
+def _sent_body(request: dict) -> bytes | None:
+    """The data of a paused request, whole or not at all."""
+    if not request.get("hasPostData"):
+        return None
+    parts = [entry.get("bytes") for entry in request.get("postDataEntries") or []]
+    if not parts or None in parts:
+        raise ValueError("the browser did not give the request's data")
+    return b"".join(base64.b64decode(part) for part in parts)
+
+
+def _redirect_target(url: str, location: str, resend: bool) -> str:
+    """The address a redirect of `url` names, as text that has one reading.
+    `resend`: the browser sends the request's data again to the target."""
+    try:
+        target = url_host.read(next_hop(url, location))
+    except url_host.UnclearURL as e:
+        raise BlockedURL(str(e))
+    if resend and _origin(url) != (target.scheme, target.host, target.port):
+        raise BlockedURL("a redirect sends the request's data to another site")
+    return _ascii(target.url)
+
+
+def _origin(url: str) -> tuple:
+    try:
+        web = url_host.read(url)
+    except url_host.UnclearURL as e:
+        raise BlockedURL(str(e))
+    return web.scheme, web.host, web.port
+
+
+@contextlib.contextmanager
+def brokered_browser(answer):
+    """A fresh browser context whose every request `answer` answers: a
+    browser_broker. The pause is set on the browser and not on a page, so
+    it holds for every page, frame and worker, and for the request that
+    follows each redirect. A request that is not answered goes nowhere."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, proxy={"server": DEAD_PROXY},
+                                    args=list(BROWSER_ARGS))
+        try:
+            requests_of = browser.new_browser_cdp_session()
+
+            def paused(event):
+                for command, values in (answer(event), ("Fetch.failRequest", {"errorReason": "Failed"})):
+                    with contextlib.suppress(Exception):    # the page is gone, or the browser refused the answer
+                        requests_of.send(command, {"requestId": event["requestId"], **values})
+                        return
+            requests_of.on("Fetch.requestPaused", paused)
+            requests_of.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+            context = browser.new_context(service_workers="block", accept_downloads=False,
+                                          user_agent=USER_AGENT)
+            # The pause does not cover WebSockets. A socket that is
+            # routed and not connected reaches no server. Closing it in the
+            # callback would wait on the loop that runs the callback.
+            context.route_web_socket("**/*", lambda ws: None)
+            yield context
+        finally:
+            browser.close()
+
+
+def check_shown(page) -> None:
+    """Raise when the browser shows its own error page: a page load that
+    was refused or failed after the first one."""
+    if page.evaluate("() => location.protocol") == "chrome-error:":
+        raise requests.ConnectionError("the page did not load")
+
+
+def open_url(page, url: str, timeout: int) -> None:
+    """Load `url`, through its redirects."""
+    page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+    check_shown(page)
 
 
 def fetch_with_playwright(url: str, timeout: int = 20000) -> str:
-    info = validate_url(url)
-    from playwright.sync_api import sync_playwright
-
-    pin_ip = info["ips"][0]
-    if ":" in pin_ip:
-        pin_ip = f"[{pin_ip}]"
-    args = [f"--host-resolver-rules=MAP {info['host']} {pin_ip}"]
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=args)
+    """The page's HTML after its scripts ran. Its images, fonts and media
+    are not loaded: only the text and the links are read."""
+    url = validate_url(url)["url"]
+    failed = []
+    answer = browser_broker("playwright", lambda _url, error, page: page and failed.append(error),
+                            skip=("image", "media", "font"))
+    with brokered_browser(answer) as context:
+        page = context.new_page()
         try:
-            page = browser.new_page(user_agent=USER_AGENT)
-            page.route("**/*", _playwright_route_guard())
-            page.goto(url, wait_until="networkidle", timeout=timeout)
-            html = page.content()
-        finally:
-            browser.close()
-    _log_event("fetch", url=url, host=info["host"], ip=info["ips"][0],
-               ips=info["ips"], method="playwright", status=None)
-    return html
+            open_url(page, url, timeout)
+            with contextlib.suppress(Exception):    # a page that keeps a connection open
+                page.wait_for_load_state("networkidle", timeout=timeout)
+            check_shown(page)
+            return page.content()
+        except Exception:
+            # The page itself did not load: say why, not that the browser gave up.
+            if failed:
+                raise failed[-1]
+            raise
 
 
 def extract(html: str, max_chars: int):
