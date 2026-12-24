@@ -90,10 +90,12 @@ try:
     import atomic_io as _atomic
     import owner_trust as _owner_trust
     import resident_io as _rio
+    from log_paths import owner_log
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import atomic_io as _atomic
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
+    from preprocessor.log_paths import owner_log
 
 try:
     import outbound_log as _out_log
@@ -1151,7 +1153,7 @@ def _check_line(group: list[dict]) -> str:
     why = max(whys, key=lambda w: [int(n) for n in _NUM_RE.findall(w)])
     if len(whys) > 1:
         why = why.replace(" of ", " of up to ", 1)
-    log = str(_owner_trust.private_dir() / "logs" / REVIEW_LOG).replace(str(Path.home()), "~", 1)
+    log = str(owner_log(REVIEW_LOG)).replace(str(Path.home()), "~", 1)
     return (f"- CHECK URL ({why}) to {first.get('host')}: {len(group)} requests that one link "
             f"led to within a minute (each one is in {log}). The first: {first['url'][:160]}")
 
