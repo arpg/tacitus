@@ -12,6 +12,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "preprocessor"))
+import codex_harness  # noqa: E402,F401 -- before a test says the platform is another one
+
 HOME = Path("/Users/ea-bot")
 
 
