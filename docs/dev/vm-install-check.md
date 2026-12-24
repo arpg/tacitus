@@ -92,20 +92,21 @@ harness runs to install it, or a hint for a person. `FAMILIES` holds what
 every version of one system shares: the service account's home, how to
 read a service, the files the root step owns and what `--reset` removes.
 
-| Target | Family | Run against a real machine |
+| Target | Family | Run on a real machine |
 |---|---|---|
 | `macos-26` | macos | yes: [the first report](vm-install-check-macos-26.md) |
 | `macos-15` | macos | not yet |
-| `ubuntu-22.04` | linux | not yet (the CI wall's Python floor) |
-| `ubuntu-24.04` | linux | not yet |
-| `ubuntu-26.04` | linux | CI only (`ubuntu-latest` today) |
+| `ubuntu-22.04` | linux | not yet (CI runs the unit wall and the mediator's sandbox there, not this check) |
+| `ubuntu-24.04` | linux | yes, by CI: `install-check-linux (ubuntu-24.04)` |
+| `ubuntu-26.04` | linux | yes, by CI: `install-check-linux (ubuntu-latest)`, which is 26.04 today |
 
 A new system is a row in `TARGETS` (and a family when its tools differ).
-The Linux targets are covered only by `tests/test_vm_install_check.py`,
-which runs every step against a scripted Ubuntu machine. A run against a
-Linux virtual machine is still to do (#779). The test Mac can run on a
-schedule ([Scheduled run](#scheduled-run)), and CI runs the same steps on
-fresh Linux and macOS runners ([In CI](#in-ci)).
+CI runs the steps, the root step included, on a fresh Ubuntu 24.04
+machine, a fresh `ubuntu-latest` machine and a fresh Mac
+([In CI](#in-ci)), so no one keeps a Linux virtual machine for it.
+`tests/test_vm_install_check.py` runs every step against a scripted Ubuntu
+machine on each pull request. The test Mac can run on a schedule
+([Scheduled run](#scheduled-run)).
 
 ## The reports
 
@@ -153,10 +154,13 @@ runner's own checkout (a pull request's merge commit), cloned as a new
 person's checkout.
 
 `.github/workflows/ci.yml` has two jobs, `install-check-linux` and
-`install-check-macos`. Both run on a push to main, on a pull request with
-the `full-ci` label and on Run workflow, and never on a plain pull request.
+`install-check-macos`. The Linux job runs twice, on `ubuntu-latest` and on
+`ubuntu-24.04`; the macOS job runs on `macos-latest`. Both jobs run on a push
+to main, on a pull request with the `full-ci` label and on Run workflow, and
+never on a plain pull request.
 Each job's summary holds the report table, and the report files are kept as
-the artifact `install-check-<system>`. On a runner with no accounts a clean
+the artifact `install-check-<runner>` (`install-check-ubuntu-24.04`; the Mac's
+is `install-check-macos`). On a runner with no accounts a clean
 run ends as the table above says: `root`, `root-again` and
 `first-run-briefing` stop at a person, every other step passes.
 

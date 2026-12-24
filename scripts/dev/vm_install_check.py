@@ -201,8 +201,9 @@ _UBUNTU_PREREQS = [
 TARGETS = {
     "macos-26": {"family": "macos", "match": {"os": "Darwin", "major": "26"}, "prereqs": _MAC_PREREQS},
     "macos-15": {"family": "macos", "match": {"os": "Darwin", "major": "15"}, "prereqs": _MAC_PREREQS},
-    # The Linux versions the CI wall runs on (.github/workflows/ci.yml:
-    # ubuntu-22.04, the Python floor, and ubuntu-latest).
+    # The Linux versions CI runs on (.github/workflows/ci.yml): the wall on
+    # ubuntu-22.04, the Python floor; this check on ubuntu-24.04 and on
+    # ubuntu-latest, which is 26.04.
     "ubuntu-22.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "22.04"},
                      "prereqs": _UBUNTU_PREREQS},
     "ubuntu-24.04": {"family": "linux", "match": {"os": "Linux", "id": "ubuntu", "version": "24.04"},
