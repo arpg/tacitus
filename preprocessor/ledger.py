@@ -3758,7 +3758,8 @@ def cmd_close(args) -> int:
             res = closure.claim(db, req.target, quote=req.quote,
                                 run=_rule_run() if req.fold else _claim_run(), lane=_lane(),
                                 actor=actor, note=note, duplicate_of=req.duplicate_of,
-                                skip_archive=bool(args.skip_archive), sweep=sweep, fold=req.fold)
+                                skip_archive=bool(args.skip_archive), sweep=sweep, fold=req.fold,
+                                not_mine=bool(getattr(args, "not_mine", False)))
         else:
             res = closure.propose(db, args.id, signal=signal, actor=actor,
                                   note=f"{req.why}: {note}" if req.why else note, evidence=evidence)
@@ -6724,6 +6725,9 @@ def main():
                               "his message. From a model lane it closes when the chat turn "
                               "ends, once the words are found in his messages there; in a "
                               "lane with none it is a proposal")
+    p_close.add_argument("--not-mine", action="store_true",
+                         help="With --user-said: he says the row was never his work, so "
+                              "its close is not logged as a missed closure")
     p_close.add_argument("--duplicate-of",
                          help="Fold this row into another row that tracks the same "
                               "obligation (closes; from a model lane only when the two "

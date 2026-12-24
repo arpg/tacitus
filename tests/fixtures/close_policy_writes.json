@@ -319,12 +319,12 @@
     "text": {
      "meta.close_proposal": {
       "len": [
-       271,
-       302
+       291,
+       322
       ],
       "sha": [
-       "72c51770",
-       "86c77b86"
+       "f8ecfdff",
+       "ce89116a"
       ]
      }
     },
@@ -359,12 +359,12 @@
      },
      "meta.close_proposal": {
       "len": [
-       272,
-       299
+       292,
+       319
       ],
       "sha": [
-       "a935d315",
-       "a66fdbe3"
+       "2cb792cf",
+       "2666e3a0"
       ]
      }
     },
@@ -430,6 +430,8 @@
      "ids": [
       "task-p2"
      ],
+     "missed": true,
+     "quote": "I sent it",
      "skip_archive": false
     },
     {
@@ -442,6 +444,8 @@
      "ids": [
       "task-p6"
      ],
+     "missed": false,
+     "quote": "the same thing",
      "skip_archive": false
     }
    ],
@@ -687,6 +691,7 @@
      },
      "evidence_ts": "",
      "first_at": "2026-11-20T17:00:00Z",
+     "first_run": "r-1",
      "signal": "llm:chat",
      "signals": [
       "llm:chat"
@@ -759,6 +764,7 @@
      },
      "evidence_ts": "",
      "first_at": "2026-11-20T17:00:00Z",
+     "first_run": "r-1",
      "signal": "llm:chat",
      "signals": [
       "llm:chat"

@@ -26,9 +26,9 @@ real, and reads what it left (record()):
   where         the row's history says where he pressed or said it: home,
                 card or chat
   the miss      a close the owner had to state, on a row nothing had
-                proposed, is a missed closure; the surfaces whose code
-                writes that log all write it, and the chat lane's close is
-                logged by its own step (the EA's operating file)
+                proposed, is a missed closure, and the code behind each
+                surface writes that log, once (in chat, the bot's check of
+                his words)
 
 Every surface's record must be the same, but for where it happened. A
 surface that differs fails here by name.
@@ -246,11 +246,14 @@ def _log():
 
 def _as_subprocess(world):
     """subprocess.run for the bot's own `python3 ledger.py <verb>` calls,
-    answered by the same command line in this process."""
+    answered by the same command line in this process, and for its other
+    CLIs (World.run)."""
     import subprocess
 
     def run(argv, **kw):
-        out = world.cli(*argv[2:], stdin=kw.get("input") or "")
+        script = Path(argv[1]).name
+        out = (world.cli(*argv[2:], stdin=kw.get("input") or "") if script == "ledger.py"
+               else world.run(script, *argv[2:]))
         return types.SimpleNamespace(returncode=out.pop("_exit"), stdout=json.dumps(out), stderr="")
     world.mp.setattr(subprocess, "run", run)
 
@@ -354,15 +357,14 @@ ON_A_ROW_THAT_LOOKED_DONE = {
     "a typed done": (by_a_typed_done, "chat"),
     "chat, his own words": (in_chat_by_his_words, "chat"),
 }
-# The chat lane's close is logged as a miss by the lane's next step (the
-# EA's operating file, "User-stated closure is a bug: log it"); the Send
-# card's "Done: handled" answers a draft Tacitus made, which is no miss.
+# The Send card's "Done: handled" answers a draft Tacitus made, which is
+# no miss.
 ON_ANY_OTHER_ROW = {
     "Home": (on_home, "home", True),
     "the Send card": (on_the_send_card, "card", False),
     "the conversation header": (in_the_header, "chat", True),
     "a typed done": (by_a_typed_done, "chat", True),
-    "chat, his own words": (in_chat_by_his_words, "chat", False),
+    "chat, his own words": (in_chat_by_his_words, "chat", True),
 }
 
 

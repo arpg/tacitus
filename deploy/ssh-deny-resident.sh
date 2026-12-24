@@ -84,6 +84,19 @@ reload_sshd(){
   echo "  no running sshd listener to reload (socket activation reads the new file per connection)"
 }
 
+privsep_dir(){
+  # sshd -t and sshd -T refuse every configuration while sshd's runtime
+  # directory is missing. ssh.service makes it when it starts, so where a
+  # socket starts sshd (Ubuntu 24.04) it is missing until the first login.
+  # Make the one sshd names, as the service does; it goes at the next boot.
+  # sshd ends a line on stderr with CR LF.
+  local d
+  d="$(sshd -t 2>&1 | tr -d '\r' | sed -n 's/^Missing privilege separation directory: *//p' | head -1)"
+  [ -n "$d" ] || return 0
+  install -d -m 755 "$d" || fail "mkdir $d"
+  echo "  made $d, which sshd needs to check its configuration"
+}
+
 effective(){  # the DenyUsers sshd applies to the resident, or nothing
   sshd -T -C "user=$RESIDENT,host=localhost,addr=127.0.0.1" 2>/dev/null | grep -i '^denyusers' || true
 }
@@ -93,6 +106,7 @@ stage(){
   id -u "$RESIDENT" >/dev/null 2>&1 || fail "no account '$RESIDENT'"
   command -v sshd >/dev/null || fail "sshd is not installed"
   includes_dropins || fail "$SSHD_CONFIG does not include $DROPIN_DIR/*.conf; add DenyUsers $RESIDENT there by hand"
+  privsep_dir
   if [ -f "$DROPIN" ] && [ "$(cat "$DROPIN")" = "$(dropin_text)" ]; then
     echo "  $DROPIN is in place"
   else
@@ -115,12 +129,14 @@ stage(){
 
 status(){
   need_root --status
+  privsep_dir
   if [ -f "$DROPIN" ]; then echo "drop-in: $DROPIN"; sed 's/^/  /' "$DROPIN"; else echo "drop-in: none"; fi
   echo "effective for $RESIDENT: $(effective || true)"
 }
 
 rollback(){
   need_root --rollback
+  privsep_dir
   if [ -f "$DROPIN" ]; then
     rm -f "$DROPIN" || fail "rm $DROPIN"
     sshd -t || fail "sshd -t rejects the configuration without $DROPIN; fix it before reloading"
