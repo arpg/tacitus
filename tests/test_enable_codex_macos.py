@@ -152,13 +152,17 @@ def test_a_second_run_replaces_the_programs_and_keeps_the_sign_in(tmp_path):
     file is a new one with the old one's name."""
     bot, _src, log, env = _mac(tmp_path, signed_in=True)
     assert _run(env).returncode == 0
-    prog = bot / ".local" / "codex-vendor" / "bin" / "codex"
+    vendor = bot / ".local" / "codex-vendor"
+    prog = vendor / "bin" / "codex"
+    (vendor / "codex-resources" / "of-an-older-codex").write_text("x")
     with prog.open() as held:   # the old file stays, so its number is not given out again
         old = os.fstat(held.fileno()).st_ino
         r = _run(env)
         assert r.returncode == 0, r.stdout + r.stderr
         assert prog.stat().st_ino != old
     assert not list(bot.rglob("*.new"))
+    assert sorted(p.name for p in vendor.iterdir()) == ["bin", "codex-package.json", "codex-path", "codex-resources"]
+    assert [p.name for p in (vendor / "codex-resources").iterdir()] == ["notes"]
     assert "already logged in" in r.stdout and "device-auth" not in log.read_text()
 
 

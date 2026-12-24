@@ -150,7 +150,13 @@ copy_on_mac() {
     [ ! -f "$EA_CODEX_SRC/$f" ] || bot_file "$vendor/$f" 644 < "$EA_CODEX_SRC/$f"
     for d in codex-resources codex-path; do
         [ -d "$EA_CODEX_SRC/$d" ] || continue
-        tar -C "$EA_CODEX_SRC" -cf - "$d" | as_bot tar -C "$vendor" -xUf -
+        # Into a new folder, then in place of the old one: new files here too.
+        as_bot rm -rf "$vendor/new"
+        as_bot mkdir "$vendor/new"
+        tar -C "$EA_CODEX_SRC" -cf - "$d" | as_bot tar -C "$vendor/new" -xf -
+        as_bot rm -rf "${vendor:?}/$d"
+        as_bot mv "$vendor/new/$d" "$vendor/$d"
+        as_bot rmdir "$vendor/new"
     done
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$vendor/bin/codex" | bot_file "$EA_BOT_HOME/.local/bin/codex" 755
     # A turn's last message goes here (codex_cli.run, last_message_dir).
