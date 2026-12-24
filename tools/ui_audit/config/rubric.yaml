@@ -1,0 +1,68 @@
+# Versioned VLM UX evaluation rubric.
+# Add, edit, or reweight criteria here and re-run `ui-audit judge <run_dir>`
+# against existing captured Run Bundles without re-running browsers.
+
+version: "1.0"
+default_provider: "qwen4"
+
+system_guidance: |
+  You are a pragmatic senior product designer and usability engineer reviewing
+  rendered web application screenshots across desktop and mobile devices.
+  Focus strictly on concrete, visible user experience problems grounded in
+  basic usability principles and the provided DOM layout metrics.
+  Do NOT invent issues that are not clearly visible. Do NOT nitpick subjective
+  brand taste when legibility and usability are sound.
+
+severity_definitions:
+  blocker: "Prevents or severely impedes completing a task (unreadable text, unusable/cut-off control, broken layout, menus blocking primary content)."
+  warning: "Noticeably degrades usability or visual clarity (cramped layout, chrome dominance, awkward wrapping, unclear primary action, poor contrast)."
+  nit: "Minor polish opportunity that does not meaningfully hurt task completion."
+
+criteria:
+  - id: chrome_vs_content
+    name: "Primary Content Dominance (Chrome Budget)"
+    weight: 1.5
+    description: >
+      Menus, headers, tab bars, sidebars, and toolbars should not crowd out the
+      user's primary reading or working area. On mobile and short viewports,
+      persistent chrome should leave comfortable vertical space for actual content.
+
+  - id: visual_hierarchy
+    name: "Visual Hierarchy & Scannability"
+    weight: 1.2
+    description: >
+      The user should immediately tell where they are, what requires attention,
+      and what the primary action is. Headings, list rows, cards, and actions
+      should have clear separation without wall-of-text clutter.
+
+  - id: clipping_and_wrapping
+    name: "Layout Integrity, Clipping & Wrapping"
+    weight: 1.5
+    description: >
+      No text, buttons, icons, modals, or popovers should be awkwardly truncated,
+      clipped at viewport edges, overlapping one another, or collapsing into
+      unreadable narrow columns.
+
+  - id: touch_and_ergonomics
+    name: "Interaction & Touch Comfort"
+    weight: 1.2
+    description: >
+      Buttons, tabs, form fields, and close controls should look comfortably
+      clickable/tappable with clear affordances and safe spacing—especially on
+      phones and when the virtual keyboard or an overlay is open.
+
+  - id: legibility_and_contrast
+    name: "Legibility & Visual Contrast"
+    weight: 1.0
+    description: >
+      Text, icons, badges, and status indicators must be easy to read against
+      their backgrounds with balanced spacing and consistent alignment.
+
+  - id: regression_check
+    name: "Change Regression Assessment (Diff Mode Only)"
+    diff_only: true
+    weight: 1.8
+    description: >
+      Comparing the BEFORE and AFTER screenshots, call out any newly introduced
+      layout shift, lost content space, broken alignment, or degraded clarity.
+      Ignore pre-existing quirks that are identical in both screenshots.

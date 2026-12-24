@@ -1,0 +1,85 @@
+# Mechanical check budgets, shadow-mode promotion controls, allowlist, and gate policy.
+# Each check can run in mode: "blocker", "warning", "shadow" (logged as info), or "off".
+
+checks:
+  chrome_budget:
+    mode: warning
+    max_chrome_area_ratio:
+      mobile: 0.42
+      mobile_landscape: 0.48
+      tablet: 0.45
+      desktop: 0.45
+    skip_steps_matching:
+      - "nav_open"
+      - "overlay_"
+      - "input_keyboard_open"
+    min_content_height_px:
+      mobile: 240
+      mobile_landscape: 160
+      tablet: 360
+      desktop: 360
+    min_content_width_px:
+      mobile: 260
+      mobile_landscape: 360
+      tablet: 360
+      desktop: 420
+
+  overflow:
+    mode: blocker
+    horizontal_tolerance_px: 2
+    clip_tolerance_px: 2
+
+  occlusion:
+    mode: warning
+    overlap_area_ratio_threshold: 0.25
+
+  touch_targets:
+    mode: warning
+    min_touch_width_px: 40
+    min_touch_height_px: 40
+    min_pointer_size_px: 24
+    subpixel_tolerance_px: 0.5
+    ignore_inline_links: true
+
+  typography:
+    mode: warning
+    min_mobile_input_font_px: 16
+    max_short_button_lines: 2
+    short_button_max_chars: 24
+
+  accessibility:
+    mode: warning
+    check_contrast: true
+    check_unnamed_controls: true
+    check_landmarks: true
+    check_dialog_focus: true
+    # Optional axe-core impacts to treat as blockers when axe.min.js is provided:
+    axe_blocker_impacts:
+      - critical
+      - serious
+
+  runtime:
+    mode: blocker
+    fail_on_console_error: true
+    fail_on_page_error: true
+    fail_on_failed_request: true
+
+# Explicit scoped opt-outs (prefer adding a targeted allowlist entry with a reason
+# rather than weakening a global UX budget).
+allowlist: []
+  # Example:
+  # - check_id: touch_targets
+  #   code: small_touch_target
+  #   selector: "button#compact-badge"
+  #   reason: "Intentional compact dismiss icon inside dense metadata strip"
+
+# Pre-deployment gate policy used by `ui-audit gate` and CI workflows.
+gate:
+  # Single-run gate
+  fail_on_blockers: true
+  # Diff-mode gate (compares base vs. head)
+  fail_on_new_blockers: true
+  max_new_warnings: null            # set an integer cap once baseline is calibrated
+  max_chrome_regression_pct: 6.0    # fail if chrome footprint grows by > 6 percentage points
+  # VLM gate: keep false while calibrating rubric; flip to true once recall/FPR verified
+  fail_on_vlm_blockers: false

@@ -1,0 +1,57 @@
+# Device and viewport matrix for responsive UX auditing.
+# Add, remove, or tune profiles here without touching runner or journey code.
+
+viewports:
+  - name: phone_narrow
+    label: "Narrow / Folded Phone (382×760)"
+    width: 382
+    height: 760
+    device_scale_factor: 2
+    is_mobile: true
+    has_touch: true
+    category: mobile
+
+  - name: phone
+    label: "Standard Phone (390×844)"
+    width: 390
+    height: 844
+    device_scale_factor: 3
+    is_mobile: true
+    has_touch: true
+    category: mobile
+
+  - name: phone_landscape
+    label: "Phone Landscape (844×390)"
+    width: 844
+    height: 390
+    device_scale_factor: 3
+    is_mobile: true
+    has_touch: true
+    category: mobile_landscape
+
+  - name: tablet
+    label: "Tablet Portrait (768×1024)"
+    width: 768
+    height: 1024
+    device_scale_factor: 2
+    is_mobile: false
+    has_touch: true
+    category: tablet
+
+  - name: laptop_narrow
+    label: "Split-Screen / Small Laptop (1024×700)"
+    width: 1024
+    height: 700
+    device_scale_factor: 1
+    is_mobile: false
+    has_touch: false
+    category: desktop
+
+  - name: desktop
+    label: "Desktop (1440×900)"
+    width: 1440
+    height: 900
+    device_scale_factor: 1
+    is_mobile: false
+    has_touch: false
+    category: desktop
