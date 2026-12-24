@@ -661,6 +661,14 @@ another commit than the installed release. `sudo -u ea-bot
 prints which folder the assistant's own Python takes, or the reason it
 takes none.
 
+When the assistant has no environment of its own, its tool calls run the
+system `python3`, and the updater installs nothing there. The doctor's
+row then asks that `python3`, as the assistant's account, which packages
+of `requirements.txt` it holds, and warns with the names of those it
+lacks. The fix is the same install step
+([SETUP.md](SETUP.md), "Python packages in three places"). When `sudo`
+refuses the question, there is no row.
+
 ### Where it does nothing
 
 - `update.json` says `"channel": "off"`, or the tree is the hook's plain

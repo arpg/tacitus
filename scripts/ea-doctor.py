@@ -2820,13 +2820,60 @@ def check_logs(ea_dir: Path) -> None:
          "move the old part aside by hand and check its readers, or keep it")
 
 
+# Prints each of its arguments that the interpreter holds as a package.
+_HELD_PROBE = """
+import sys
+from importlib import metadata
+for name in sys.argv[1:]:
+    try:
+        metadata.version(name)
+    except Exception:
+        continue
+    print(name)
+"""
+# Where a tool call finds python3 when ea-bot has no venv: the services'
+# PATH less the owner's venv, which ea-bot cannot enter.
+_SYSTEM_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+
+
+def _check_resident_system_python(home: Path, req: Path) -> None:
+    """The `ea-bot: packages` row of an install where ea-bot has no venv:
+    its tool calls run the system python3, so that interpreter, started as
+    ea-bot with its own user site, is asked which packages of `req` it
+    holds. A line marked `# optional` never counts. The answer is
+    ea-bot's word: only names that were asked about are taken from it, for
+    this row alone. WARN names the packages it lacks. No row when sudo
+    refuses or the interpreter does not run."""
+    try:
+        sys.path.insert(0, str(REPO / "scripts" / "install"))
+        import install_plan
+        names = [n for n, _, optional in install_plan.requirement_lines(req.read_text()) if not optional]
+        # Without -I, which would hide ea-bot's user site.
+        r = subprocess.run(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={_SYSTEM_PATH}",
+                            "python3", "-c", _HELD_PROBE, *names],
+                           capture_output=True, timeout=30, cwd="/")
+    except (ImportError, OSError, ValueError, subprocess.TimeoutExpired):
+        return
+    if r.returncode != 0:
+        return
+    said = set(r.stdout[:65536].decode("utf-8", "replace").splitlines())
+    lacks = [n for n in names if n not in said]
+    where = "it has no Python environment of its own, so its tool calls run the system python3"
+    if not lacks:
+        ok("ea-bot: packages", f"{where}, which holds every package in requirements.txt")
+        return
+    warn("ea-bot: packages", f"{where}, which lacks {', '.join(lacks)}",
+         'docs/SETUP.md, "Python packages in three places": step 2 makes its environment')
+
+
 def check_resident_packages(ea_dir: Path | None = None) -> None:
     """ea-bot's own venv against requirements.txt (the assistant's lanes run
     on it when it holds every line). Reads the names of the venv's
     dist-info folders and nothing else, as the lanes do; never runs that
     interpreter or pip. WARN names the missing packages and the fix that
-    can work for the layout found (claude_cli.resident_fix). No row when
-    there is no venv or no account.
+    can work for the layout found (claude_cli.resident_fix). With no venv
+    the row is about the system python3 its tool calls then run
+    (_check_resident_system_python). No row when there is no account.
 
     A package the installed release holds for that venv in its own folder
     (`.packages.resident`, from the release's pinned list) counts as held
@@ -2856,6 +2903,7 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
     venv, req = lanes / ".venv", REPO / "requirements.txt"
     gone = claude_cli.resident_venv_missing(venv, req)
     if gone is None:
+        _check_resident_system_python(lanes.parent, req)
         return
     held = rpk.supplied(REPO, venv)
     rec = rpk.record(REPO)

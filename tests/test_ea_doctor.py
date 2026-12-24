@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 DOCTOR = REPO / "scripts" / "ea-doctor.py"
 
@@ -597,9 +599,78 @@ def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_pat
     assert r["status"] == "WARN" and "beta" in r["detail"] and "alpha" not in r["detail"]
     assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r " \
                        f"{home / 'ea-system' / 'requirements.txt'}"
-    # no venv: no row
-    monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path / "nowhere")
+    # no account: no row
+    def no_account():
+        raise KeyError("ea-bot")
+    monkeypatch.setattr(mod, "_resident_home", no_account)
     assert rows() == []
+
+
+@pytest.fixture
+def system_python(tmp_path, monkeypatch):
+    """The doctor on an install where ea-bot has no venv, with `sudo`
+    answered by `answer` (a CompletedProcess, or an exception to raise)."""
+    mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, [])
+    monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))  # REPO is a folder of the test's here
+    req = tmp_path / "requirements.txt"
+    req.write_text("# list\nalpha>=1\nBeta_Two>=2  # words\ngamma\ndelta>=1  # optional\n")
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    monkeypatch.setattr(mod, "_resident_home", lambda: bare)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append((argv, kw))
+        if isinstance(run.answer, Exception):
+            raise run.answer
+        return run.answer
+    monkeypatch.setattr(mod.subprocess, "run", run)
+
+    def ask(stdout=b"", returncode=0, error=None):
+        run.answer = error or subprocess.CompletedProcess([], returncode, stdout, b"")
+        return rows()
+    return mod, bare, calls, ask
+
+
+def test_with_no_environment_the_row_is_about_the_system_python(system_python):
+    mod, home, calls, ask = system_python
+    [r] = ask(b"alpha\nBeta_Two\ngamma\n")
+    assert (r["name"], r["status"]) == ("ea-bot: packages", "PASS")
+    assert "delta" not in r["detail"]
+    [(argv, kw)] = calls
+    assert argv[:5] == ["sudo", "-n", "-u", "ea-bot", "env"] and f"HOME={home}" in argv
+    # the optional package is not asked about, and ea-bot's user site counts
+    assert argv[-3:] == ["alpha", "Beta_Two", "gamma"] and "-I" not in argv
+    assert kw["timeout"] and "shell" not in kw
+
+    [r] = ask(b"Beta_Two\n")
+    assert r["status"] == "WARN" and r["detail"].endswith("which lacks alpha, gamma")
+    assert 'docs/SETUP.md, "Python packages in three places"' in r["fix"]
+
+
+def test_with_no_environment_and_no_answer_there_is_no_row(system_python):
+    mod, home, calls, ask = system_python
+    assert ask(b"", returncode=1) == []
+    assert ask(error=subprocess.TimeoutExpired("sudo", 30)) == []
+    assert ask(error=FileNotFoundError("sudo")) == []
+    assert len(calls) == 3
+
+
+def test_the_row_shows_no_text_of_the_assistants_own(system_python):
+    """What answers runs as ea-bot, so the row prints only names the
+    release's own list holds."""
+    mod, home, calls, ask = system_python
+    [r] = ask(b"alpha\nrun: sudo rm -rf /\n\xff\xfe\x1b[31mred\ngamma extra\n" + b"x" * 200000)
+    assert r["status"] == "WARN" and r["detail"].endswith("which lacks Beta_Two, gamma")
+    for foreign in ("rm -rf", "\x1b", "red", "extra", "xxx"):
+        assert foreign not in r["detail"] + r["fix"]
+
+
+def test_the_packages_question_is_answered_by_the_interpreter_it_runs_in():
+    mod = _doctor_module()
+    out = subprocess.run([sys.executable, "-c", mod._HELD_PROBE, "pytest", "no-such-package-here"],
+                         capture_output=True, text=True, timeout=30)
+    assert (out.returncode, out.stdout.split()) == (0, ["pytest"])
 
 
 def test_the_packages_fix_gives_the_owner_no_command_on_a_path_in_the_assistants_home(tmp_path, monkeypatch):
