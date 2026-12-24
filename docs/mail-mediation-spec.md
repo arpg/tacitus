@@ -81,7 +81,8 @@ ea-bot has no route to any of these.
   `get-message` (Outlook; it lists the files and carries `sealed` and `kept_level` in the lane's
   terms) or `list-attachments` (Gmail), then `download-attachment` into a folder of its own under
   `~/.ea/state/attachment-reads/`, staged and delivered like any download, where the keep gate
-  refuses a kept message's files. `doc_text.py` reads the file as the resident, and the folder is
+  refuses a kept message's files, except in a chat turn the owner typed with `chat_reads` at
+  `full`. `doc_text.py` reads the file as the resident, and the folder is
   removed. In sealed mail it fetches nothing. `graph_actions.py scan-attachments` is not in this set
   either: it runs in the resident's own process (`attachment_reads.LOCAL_VERBS`, dispatched before
   graph_actions loads its mail client) and makes `get-attachments`, then one `download-attachment`
@@ -89,7 +90,8 @@ ea-bot has no route to any of these.
   gate meets each read as it met the old verb (the files of kept mail refused at the download, a
   cron lane's kept thread at the listing; decided from the message and its thread,
   `mail_privacy.file_decision`; a file that is itself saved mail refused after the download and
-  before delivery, `mail_privacy.release_files`), and the hints are the owner-side scan's for the same
+  before delivery, `mail_privacy.release_files`; a chat turn the owner typed with `chat_reads` at
+  `full` meets none of these refusals), and the hints are the owner-side scan's for the same
   files (`tests/test_scan_attachments.py`). Sealed mail gets the hints, as before.
 - Every mediated read's request carries the turn's model (`EA_TURN_MODEL`: `claude:<model>`, `codex`
   or `local`), which the release log counts as data. The resident writes it, so no check gates on

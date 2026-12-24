@@ -1439,8 +1439,8 @@ caller's own process and fetches the file through the mediated
 file in a folder of its own under `~/.ea/state/attachment-reads/` and
 removes the folder when the read ends (`attachment_reads.py`). The keep
 gate meets those reads as it met the verbs before: the files of kept mail
-are refused at the download, for every lane, unless the owner's own chat
-turn reads in full. That is decided from the message and its thread in the
+are refused at the download, for every lane, except in a chat turn the
+owner typed with `chat_reads` at `full`. That is decided from the message and its thread in the
 mailbox, on Outlook and on Gmail, and an error while deciding refuses the
 read. A download that is itself saved mail is refused before it is handed
 over, for the same lanes (`mail_privacy.release_files`). An image decoder also runs as the resident. The resize
@@ -1558,9 +1558,11 @@ no file. Every owner path that reads a PDF asks the gate's own question,
 from the message and its thread in the mailbox
 (`mail_privacy.message_files_reach_resident`; `pdf_as_assistant` for the
 mail reader and for a question about mail), and only where a PDF would be
-read that way. Files from kept mail never go to
-the assistant account. For those files, the child runs as the owner, or
-where no such rule exists. The owner takes the child's stdout as mail
+read that way. These owner reads never hand a file from kept mail to
+the assistant account. A chat turn the owner typed with `chat_reads` at
+`full` is the exception to the keep gate itself: the mediator gives it the
+file, and the assistant account reads it. In an owner read of a kept
+file, and where no such sudo rule exists, the child runs as the owner. The owner takes the child's stdout as mail
 content. This is untrusted text, converted to UTF-8 with replacement, with
 control characters removed, at most 4 MB, then the same caps as a body. A
 read past the size or the time, or with a non-zero exit, is a failed read.
