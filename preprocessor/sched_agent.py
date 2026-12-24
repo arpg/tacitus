@@ -515,14 +515,6 @@ def resident_unlink(path: str, timeout: float = 30.0) -> tuple[int, str, str]:
         return -1, "", str(e)
 
 
-def _ea_managed_email() -> str:
-    try:
-        cfg = json.loads(_resident_text(EA_DIR / "config" / "scheduling-preferences.json") or "{}")
-        return str((cfg.get("ea_managed_calendar") or {}).get("email") or "")
-    except Exception:
-        return ""
-
-
 def _str_args(args: dict, keys: tuple[str, ...]) -> list[str]:
     """Flags for the keys present, dashes for underscores, values as text."""
     out = []
@@ -598,7 +590,13 @@ def live_write(action: str, args: dict, job: dict, *, runner=None, writer=None,
                 if not args.get(k):
                     raise StepError(f"ea-managed-hold create needs {k}")
             verb = "create-event"
-            argv = ["--email", _ea_managed_email(), "--calendar-id", mail_mediation.ea_managed_calendar_id()
+            # The account and the calendar are the owner's own
+            # (mail_mediation, the owner-private calendars.json).
+            account = mail_mediation.ea_managed_account()
+            if not account:
+                raise StepError("ea-managed-hold create has no account: the owner's calendars.json "
+                                "names none for the EA-Managed calendar")
+            argv = ["--email", account, "--calendar-id", mail_mediation.ea_managed_calendar_id()
                     ] + _str_args(args, ("summary", "start", "end"))
         elif op in ("update", "delete"):
             if not args.get("event_id"):

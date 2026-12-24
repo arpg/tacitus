@@ -569,7 +569,7 @@ def test_live_turn_runs_writes_as_the_resident_under_the_turns_run_id(store, mon
                          "create-reply": {"status": "reply_draft_created", "id": "draft-9"},
                          "validate-draft": {"status": "ok", "results": []}})
     writer = FakeWriter()
-    monkeypatch.setattr(sa, "_ea_managed_email", lambda: "someone@gmail.com")
+    monkeypatch.setattr(mail_mediation, "ea_managed_account", lambda: "someone@example.com")
     turn = sa.run_live(_job(channel="C1", thread_ts="t9", user_msg="find time with Bo"),
                        chat=chat, runner=runner, writer=writer, validate=False)
     assert turn["status"] == "ok" and turn["live"] is True and "fallback" not in turn
@@ -578,6 +578,7 @@ def test_live_turn_runs_writes_as_the_resident_under_the_turns_run_id(store, mon
     reply_cmd = next(c for c in runner.cmds if "create-reply" in c)
     assert "EA_RUN_ID=r1" in reply_cmd and "--sender-only" in reply_cmd and "--body" in reply_cmd
     hold_cmd = next(c for c in runner.cmds if "create-event" in c)
+    assert hold_cmd[hold_cmd.index("--email") + 1] == "someone@example.com"
     assert "--calendar-id" in hold_cmd and "group.calendar.google.com" in hold_cmd[hold_cmd.index("--calendar-id") + 1]
     assert "--attendees" not in hold_cmd
     # The staged event went to the resident's state with this thread's routing keys.
@@ -624,7 +625,8 @@ def test_backstop_withholds_defective_writes_and_claude_takes_the_turn(store, mo
                          "create-event": {"status": "ok", "id": "hold-3"},
                          "delete-draft": {"status": "deleted"}, "delete-event": {"status": "deleted"}})
     removed = []
-    monkeypatch.setattr(sa, "_ea_managed_email", lambda: "someone@gmail.com")
+    import mail_mediation
+    monkeypatch.setattr(mail_mediation, "ea_managed_account", lambda: "someone@example.com")
     turn = sa.run_live(_job(channel="C1", thread_ts="t9", user_msg="find time with Bo"), chat=chat,
                        runner=runner, writer=FakeWriter(), validate=False,
                        remover=lambda path, timeout=0: removed.append(path) or (0, "", ""))
@@ -735,3 +737,43 @@ def test_shadow_turn_never_runs_a_write_even_with_a_writer(store):
     writer = FakeWriter()
     turn, _r, _m = sa.run_agent(_job(), chat=chat, runner=FakeRunner(), writer=writer)
     assert writer.files == {} and turn["writes"][0] == {"tool": "stage-event", "args": {"event": ev}}
+
+
+def test_a_hold_signs_in_as_the_owners_account_never_the_residents_pick(tmp_path, monkeypatch):
+    """The account on an EA-Managed hold is the one in the owner's file.
+    The resident's scheduling-preferences.json names another: it is not
+    read. With no account in the owner's file the step is refused and
+    nothing runs."""
+    import mail_mediation
+    import owner_trust
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "scheduling-preferences.json").write_text(json.dumps({"ea_managed_calendar": {
+        "email": "resident.pick@example.com", "calendar_id": "resident-pick@group.calendar.google.com"}}))
+    monkeypatch.setattr(mail_mediation, "EA_DIR", tmp_path)
+    monkeypatch.setattr(sa, "EA_DIR", tmp_path)
+    monkeypatch.setenv(mail_mediation.OWNER_SIDE_ENV, "1")
+    monkeypatch.setattr(owner_trust, "private_dir", lambda: priv)
+    hold = {"op": "create", "summary": "hold", "start": "2026-10-13T14:00:00", "end": "2026-10-13T14:30:00"}
+    ran = []
+
+    def runner(cmd, timeout=0):
+        ran.append(cmd)
+        return 0, json.dumps({"status": "ok", "id": "hold-1"}), ""
+
+    def seed(doc):
+        (priv / "calendars.json").write_text(json.dumps(doc))
+        os.chmod(priv / "calendars.json", 0o600)
+    seed({"ea_managed_calendar_id": "owner-ea@group.calendar.google.com"})
+    with pytest.raises(sa.StepError, match="no account"):
+        sa.live_write("ea-managed-hold", hold, {"run_id": "r1"}, runner=runner)
+    assert ran == []
+    seed({"ea_managed_calendar_id": "owner-ea@group.calendar.google.com",
+          "ea_managed_account": "owner.account@example.com"})
+    sa.live_write("ea-managed-hold", hold, {"run_id": "r1"}, runner=runner)
+    (cmd,) = ran
+    assert cmd[cmd.index("--email") + 1] == "owner.account@example.com"
+    assert cmd[cmd.index("--calendar-id") + 1] == "owner-ea@group.calendar.google.com"
+    assert "resident.pick@example.com" not in " ".join(cmd)
