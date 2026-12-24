@@ -151,6 +151,32 @@ def test_done_from_a_model_lane_waits_for_the_users_words():
     assert json.loads(lmc.LOG_PATH.read_text().splitlines()[-1])["ledger_id"] == "row-done"
 
 
+def test_a_chat_turns_disposition_leaves_the_missed_closure_to_the_claim_check():
+    """In a chat turn the close is a claim the bot settles when the turn
+    ends, and that step writes the one line: `done` writes none here, and
+    `not_mine` marks its claim so that none is written."""
+    _fresh()
+    import closure
+    import log_missed_closure as lmc
+    lmc.LOG_PATH = EA_DIR / "logs" / "missed-closures.log"
+    before = lmc.LOG_PATH.read_text() if lmc.LOG_PATH.exists() else ""
+    run = "18c0ffee000-abcdef123456"
+    with patch.dict(os.environ, {"EA_RUN_ID": run}):
+        done = fb.apply_disposition("row-done", "done", "sent it Friday", source="chat",
+                                    fetch_for_log=False)
+        mine = fb.apply_disposition("row-mine", "not_mine", "that lunch is not mine", source="chat")
+    assert (done["close"], done["missed_closure_logged"]) == ("claimed", False)
+    assert mine["close"] == "claimed"
+    assert (lmc.LOG_PATH.read_text() if lmc.LOG_PATH.exists() else "") == before
+    conn = sqlite3.connect(str(DB))
+    try:
+        res = closure.check_claims(conn, run, ["sent it Friday, and that lunch is not mine"])
+        conn.commit()
+    finally:
+        conn.close()
+    assert {c["id"]: c["missed"] for c in res["closed"]} == {"row-done": True, "row-mine": False}
+
+
 def test_snooze_parks_the_row_until_a_future_date():
     _fresh()
     until = (date.today() + timedelta(days=5)).isoformat()

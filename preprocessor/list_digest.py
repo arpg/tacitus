@@ -45,6 +45,7 @@ import copy
 import json
 import os
 import re
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -634,6 +635,7 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
     import outbound_log
     current = url
     good = url  # the last hop that passed the policy and answered
+    walk = secrets.token_hex(8)  # one id for this call's hops (outbound_review)
     try:
         for hop in range(hops):
             try:
@@ -648,7 +650,7 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
             # Every hop goes on the reviewed outbound log (outbound_log).
             outbound_log.note("fetch", "list_digest", url=current, host=info["host"],
                               ip=info["ips"][0], method="HEAD", status=resp.status_code,
-                              hop=hop)
+                              hop=hop, walk=walk)
             good = current
             loc = resp.headers.get("Location", "")
             if resp.status_code in fetch_url.REDIRECT_STATUSES and loc:

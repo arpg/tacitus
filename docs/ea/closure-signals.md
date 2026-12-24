@@ -97,7 +97,8 @@ the loop where that is safe:
   chat"`, which archives its mail as any close does, then
   `log_missed_closure.py` with the same words and source `web-chat`. The
   tap runs in the bot, an owner process, so it closes at once; the same
-  words from a model lane would be a claim, checked when its turn ends.
+  words from a model lane would be a claim, checked when its turn ends,
+  and the check's step logs the missed closure with source `chat`.
   The owner's typed "done" that the bot answers in code (quick answers,
   `preprocessor/quick_answers.py`) runs the same plan and write-back when
   the conversation has one open row and no waiting card, with his own

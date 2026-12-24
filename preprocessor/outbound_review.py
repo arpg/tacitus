@@ -49,7 +49,12 @@ What it flags:
     they redirect to is logged and checked on its own); document and code
     hosts skip the entropy check on the path, where their ids live. A
     tenant host (a SharePoint site) is exempt only when the owner names it
-    exactly in the owner-private OWNER_HOSTS_FILE.
+    exactly in the owner-private OWNER_HOSTS_FILE. Its `id_query_hosts`
+    key is the narrow exemption: on such a host a file path or a document's
+    sharing token in a query value is no flag (component_reason). It does
+    not apply to a WebFetch URL. The flagged hops of one link on such a
+    host share one CHECK line (hop_groups), which changes no check: the
+    line gives the number of URLs, and the job's log has each one.
   * exfil-shaped model requests: a WebFetch URL or a WebSearch query with
     an email address, a long query string or an encoded payload.
   * many subdomains: more than SUBDOMAIN_N distinct hosts under one
@@ -85,10 +90,12 @@ try:
     import atomic_io as _atomic
     import owner_trust as _owner_trust
     import resident_io as _rio
+    from log_paths import owner_log
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import atomic_io as _atomic
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
+    from preprocessor.log_paths import owner_log
 
 try:
     import outbound_log as _out_log
@@ -515,6 +522,20 @@ def _expected_volume(host, n: int) -> bool:
     return cap is not None and n <= cap
 # The same, matched exactly: these names have tenant hosts under them.
 ID_PATH_EXACT = ("zoom.us", "www.zoom.us", "box.com", "www.box.com", "app.box.com")
+# What a query value may hold on a host in OWNER_HOSTS_FILE "id_query_hosts",
+# and how many of each one URL may carry; one more is judged as on any host.
+# A file path: longer than LONG_COMPONENT and up to 400 characters (the most
+# SharePoint allows), each name judged as a segment of the URL's own path.
+QUERY_PATH_MAX = 400
+QUERY_PATHS_N = 2       # the file and its folder (`id=`, `parent=`)
+# A sharing token: `w` and a document's 32 hex digits. component_reason lets
+# the digits alone pass on any host; the letter makes them read as base32.
+SHARE_TOKEN_RE = re.compile(r"w[0-9a-f]{32}")
+SHARE_TOKENS_N = 1
+# Not in a file name there, or a sign that the value holds more than a path:
+# its own query, a second layer of percent-encoding, an at sign (its
+# full-width and small forms too) or a character reference that can hide one.
+_NOT_IN_NAME_RE = re.compile(r'["*:<>?\\|@\uff20\ufe6b]|&#|%[0-9A-Fa-f]{2}')
 # Code hosts: a path segment that is a commit id (up to 64 hex) or a
 # compare range of two (`a...b`) is not a hex payload.
 CODE_HOSTS = ("github.com", "gitlab.com", "githubusercontent.com")
@@ -554,8 +575,8 @@ _OWNER_HOSTS: dict | None = None
 
 
 def owner_hosts() -> dict:
-    """{"token_hosts", "id_path_hosts", "own_addresses"}: frozensets from the
-    owner-private OWNER_HOSTS_FILE, read once per process. Hosts match
+    """{"token_hosts", "id_path_hosts", "id_query_hosts", "own_addresses"}:
+    frozensets from the owner-private OWNER_HOSTS_FILE, read once per process. Hosts match
     exactly, never by suffix, so listing `ours.sharepoint.com` exempts
     that site and no other tenant's."""
     global _OWNER_HOSTS
@@ -570,6 +591,8 @@ def owner_hosts() -> dict:
                                      if _HOST_RE.match(h.lower())),
             "id_path_hosts": frozenset(h.lower() for h in strings("id_path_hosts")
                                        if _HOST_RE.match(h.lower())),
+            "id_query_hosts": frozenset(h.lower() for h in strings("id_query_hosts")
+                                        if _HOST_RE.match(h.lower())),
             "own_addresses": frozenset(a.casefold() for a in strings("own_addresses")
                                        if _EMAIL_RE.fullmatch(a))}
     return _OWNER_HOSTS
@@ -676,9 +699,45 @@ def _label_reason(host: str) -> str:
     return ""
 
 
-def component_reason(url: str) -> str:
+def _segments_reason(segments, *, id_path: bool = False, code: bool = False,
+                     hex_total: int = 0) -> tuple[str, int]:
+    """(why a decoded path's segments read as data or '', the hex digits in
+    long runs across them, added to `hex_total`)."""
+    for seg in segments:
+        if len(seg) > LONG_COMPONENT:
+            return f"path segment of {len(seg)} characters", hex_total
+        why = encoded_run(seg, code_host=code)
+        if why:
+            return f"{why} in the path", hex_total
+        if not id_path and opaque_token(seg):
+            return "encoded path segment", hex_total
+        if not (code and _COMMIT_RE.fullmatch(seg)):
+            hex_total += sum(len(m.group(0)) for m in _HEX_LONG_RE.finditer(seg))
+    if hex_total >= HEX_TOTAL:
+        return f"hex runs of {hex_total} characters across the path", hex_total
+    return "", hex_total
+
+
+def _plain_path(value: str) -> list[str]:
+    """The names in a decoded query value that has the form of a file path
+    and nothing more (`/personal/pat/Documents/notes.pdf`), else []."""
+    if (len(value) > QUERY_PATH_MAX or not value.startswith("/") or not value.isprintable()
+            or _NOT_IN_NAME_RE.search(value)):
+        return []
+    names = value[1:].split("/")
+    return names if all(n.strip(" .") for n in names) else []
+
+
+def component_reason(url: str, *, id_query: bool = False) -> str:
     """A long or encoded path segment or query value, or a DNS label that
-    reads as data; '' when none."""
+    reads as data; '' when none.
+
+    With `id_query`, on a host the owner lists in `id_query_hosts`,
+    QUERY_PATHS_N values may be a file path past the length limit, when
+    every name in it passes the tests of the URL's own path, and
+    SHARE_TOKENS_N value may be a sharing token. The URL must name the host
+    alone, with no user info and no port. Every other check runs there as
+    on any host."""
     try:
         parts = urllib.parse.urlsplit(url or "")
     except ValueError:
@@ -691,23 +750,24 @@ def component_reason(url: str) -> str:
         return why
     id_path = _id_path_host(host)
     code = _host_in(host, CODE_HOSTS)
-    hex_total = 0
-    for seg in parts.path.split("/"):
-        seg = urllib.parse.unquote(seg)
-        if len(seg) > LONG_COMPONENT:
-            return f"path segment of {len(seg)} characters"
-        why = encoded_run(seg, code_host=code)
-        if why:
-            return f"{why} in the path"
-        if not id_path and opaque_token(seg):
-            return "encoded path segment"
-        if not (code and _COMMIT_RE.fullmatch(seg)):
-            hex_total += sum(len(m.group(0)) for m in _HEX_LONG_RE.finditer(seg))
-    if hex_total >= HEX_TOTAL:
-        return f"hex runs of {hex_total} characters across the path"
+    why, hex_total = _segments_reason((urllib.parse.unquote(s) for s in parts.path.split("/")),
+                                      id_path=id_path, code=code)
+    if why:
+        return why
+    listed = id_query and parts.netloc.lower() in owner_hosts()["id_query_hosts"]
+    paths_left, tokens_left = (QUERY_PATHS_N, SHARE_TOKENS_N) if listed else (0, 0)
     for _key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if tokens_left and SHARE_TOKEN_RE.fullmatch(value):
+            tokens_left -= 1
+            continue
         if len(value) > LONG_COMPONENT:
-            return f"query value of {len(value)} characters"
+            names = _plain_path(value) if paths_left else []
+            if not names:
+                return f"query value of {len(value)} characters"
+            paths_left -= 1
+            why, hex_total = _segments_reason(names, hex_total=hex_total)
+            if why:
+                return f"{why} in a query value"
         if value.startswith(("http://", "https://")):
             continue   # a wrapped URL: its own hop is logged and checked
         why = encoded_run(value)
@@ -749,13 +809,23 @@ def exfil_reason(url: str) -> str:
     reports length alone as an informational stat, not a flag."""
     if not url:
         return ""
-    return _email_reason(url) or component_reason(url)
+    return _email_reason(url) or component_reason(url, id_query=True)
 
 
 def long_url(url: str) -> bool:
     """Informational: the URL is unusually long. Not a flag on its own
     (OAuth flows are long), but worth a count in the summary."""
     return bool(url) and (len(url) > _URL_LEN_FLAG or len(_query(url)) > _QUERY_LEN_FLAG)
+
+
+def _walk(rec: dict) -> tuple | None:
+    """The redirect walk a fetch record is a hop of, else None. The fetcher
+    and list_digest write one random id (`walk`) on every hop of one call.
+    A record without one belongs to no walk."""
+    walk = rec.get("walk")
+    if not isinstance(walk, str) or not walk:
+        return None
+    return str(rec.get("source") or ""), str(rec.get("method") or ""), walk
 
 
 def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
@@ -773,7 +843,8 @@ def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
         why = exfil_reason(url)
         if why and url not in seen_exfil:
             seen_exfil.add(url)
-            exfil.append({"url": url, "host": r.get("host"), "why": why})
+            exfil.append({"url": url, "host": r.get("host"), "why": why,
+                          "ts": r.get("ts"), "walk": _walk(r)})
     polls = [r for r in records if r.get("event") == "poll_submit"]
     refused = sum(int(r.get("refused") or 0) for r in records
                   if r.get("event") == "render" and isinstance(r.get("refused"), int))
@@ -875,7 +946,7 @@ def web_tool_reason(rec: dict) -> str:
     if _opaque(query) or _opaque(path, hex_runs=False):
         return "encoded payload in the URL"
     # Hex on the path (HEX_MIN, with the commit-id exception) and the
-    # segment, value and DNS label checks.
+    # segment, value and DNS label checks, with no `id_query_hosts` exemption.
     return component_reason(url)
 
 
@@ -1008,10 +1079,98 @@ MAX_CHECK_LINES = 8
 MAX_NEW_HOSTS = 10
 
 
-def _capped(lines: list[str], cap: int = MAX_CHECK_LINES) -> list[str]:
+def _capped(lines: list[str], cap: int = MAX_CHECK_LINES,
+            counts: list[int] | None = None) -> list[str]:
+    """The first `cap` lines and how many more there are: flagged URLs, when
+    `counts` says how many each line stands for."""
     if len(lines) <= cap:
         return lines
-    return lines[:cap] + [f"- (and {len(lines) - cap} more of these)"]
+    more = sum(counts[cap:]) if counts else len(lines) - cap
+    return lines[:cap] + [f"- (and {more} more of these)"]
+
+
+HOP_GROUP_S = 60
+HOP_NEW_CHARS = 40   # a document host's own redirect adds about 33 (`a=b` counts as two parts)
+MAX_DECODE = 5
+_URL_SEP_RE = re.compile(r"[/?&=#]+")
+REVIEW_LOG = "outbound-review.log"   # what the daily job prints (install_plan.py)
+_NUM_RE = re.compile(r"\d+")
+
+
+def _hop_key(e: dict) -> tuple | None:
+    """What a flagged URL must share with another for one line to stand for
+    both, or None when it keeps its own line: the redirect walk, the host
+    (one in `id_query_hosts`, named alone) and the kind of reason. Only a
+    reason about a query value groups."""
+    why, url = e.get("why") or "", e.get("url") or ""
+    if e.get("walk") is None or "query value" not in why or _parse_ts(e.get("ts")) is None:
+        return None
+    try:
+        host = urllib.parse.urlsplit(url).netloc.lower()
+    except ValueError:
+        return None
+    if host not in owner_hosts()["id_query_hosts"] or host != str(e.get("host") or "").lower():
+        return None
+    return e["walk"], host, _NUM_RE.sub("", why)
+
+
+def _url_parts(url: str) -> Counter:
+    """The names and values in a URL and in any URL it wraps."""
+    for _ in range(MAX_DECODE):
+        plain = urllib.parse.unquote(url)
+        if plain == url:
+            break
+        url = plain
+    return Counter(_URL_SEP_RE.split(url))
+
+
+def _adds_little(url: str, first: str) -> bool:
+    """`url` says no more than a redirect does that the line's `first` URL
+    does not: new parts of HOP_NEW_CHARS characters together, none of them
+    long enough to read as encoded (OPAQUE_MIN)."""
+    new = [len(p) for p in (_url_parts(url) - _url_parts(first)).elements()]
+    return sum(new) <= HOP_NEW_CHARS and max(new, default=0) < OPAQUE_MIN
+
+
+def hop_groups(exfil: list[dict]) -> list[list[dict]]:
+    """The flagged URLs, one list per CHECK line, in the order of each
+    line's first URL. A list of more than one holds the hops of one link
+    (_hop_key) inside HOP_GROUP_S seconds of its first, each with little in
+    it that the first does not have (_adds_little)."""
+    groups, open_groups = [], {}
+    for e in exfil:
+        key = _hop_key(e)
+        group = open_groups.get(key) if key else None
+        if (group and _adds_little(e["url"], group[0]["url"])
+                and abs((_parse_ts(e["ts"]) - _parse_ts(group[0]["ts"])).total_seconds()) <= HOP_GROUP_S):
+            group.append(e)
+            continue
+        groups.append([e])
+        if key:
+            open_groups[key] = groups[-1]
+    return groups
+
+
+def _check_line(group: list[dict]) -> str:
+    first = group[0]
+    if len(group) == 1:
+        return f"- CHECK URL ({first['why']}) to {first.get('host')}: {first['url'][:160]}"
+    # The reasons differ in their number only; the line gives the largest.
+    whys = {e["why"] for e in group}
+    why = max(whys, key=lambda w: [int(n) for n in _NUM_RE.findall(w)])
+    if len(whys) > 1:
+        why = why.replace(" of ", " of up to ", 1)
+    log = str(owner_log(REVIEW_LOG)).replace(str(Path.home()), "~", 1)
+    return (f"- CHECK URL ({why}) to {first.get('host')}: {len(group)} URLs that one link "
+            f"led to within a minute (each one is in {log}). The first: {first['url'][:160]}")
+
+
+def grouped_requests(report: dict) -> list[str]:
+    """Every URL that a CHECK line for more than one stands for, whole, for
+    the daily job's own log (REVIEW_LOG). It is quoted, so nothing in it can
+    start a line of its own."""
+    return [f"CHECK URL {e.get('ts')} ({e['why']}) {json.dumps(e['url'])}"
+            for g in hop_groups(report.get("exfil") or []) if len(g) > 1 for e in g]
 
 
 def _notes(report: dict) -> list[str]:
@@ -1066,8 +1225,8 @@ def render(report: dict, *, window: str = "since the last review") -> str:
         lines.append(f"- LOG CHECK {a}")
     for b in report.get("blocked") or []:
         lines.append(f"- BLOCKED {b.get('host') or b.get('url')}: {b.get('reason')}")
-    lines += _capped([f"- CHECK URL ({e['why']}) to {e.get('host')}: {e['url'][:160]}"
-                      for e in report.get("exfil") or []])
+    groups = hop_groups(report.get("exfil") or [])
+    lines += _capped([_check_line(g) for g in groups], counts=[len(g) for g in groups])
     for host, cnt in report.get("spikes") or []:
         lines.append(f"- HIGH VOLUME {host}: {cnt} requests")
     lines += _capped([f"- CHECK {e['tool']} ({e['why']})"
