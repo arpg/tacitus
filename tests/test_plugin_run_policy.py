@@ -531,6 +531,9 @@ def test_a_folder_name_no_command_can_carry_reaches_no_notice(registry, tmp_path
     plain plugin name is refused all the same, and no notice, log line or
     command carries it."""
     R = registry
+    # The notices name the plugins folder. Its path always holds the hostile
+    # name here, so a random temporary name can never decide the outcome.
+    monkeypatch.setattr(R, "PLUGINS_DIR", tmp_path / f"home-{folder.replace('/', '_')}" / "plugins")
     pdir = tmp_path / "plugins"
     (pdir / folder).mkdir(parents=True)
     (pdir / folder / "plugin.json").write_text(json.dumps({

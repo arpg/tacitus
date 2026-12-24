@@ -4604,7 +4604,7 @@ function followPath(me) {
       ownerRows();
       pathNote();
       drawLight();
-      if ($('settings').open) connLine();
+      if ($('settings').open) { connLine(); settingsAgain(); }
       if (!relay) toast('Back on your own network.');
       // A release signed meanwhile: through the relay, or checked as at a start on the bot's own address.
       (relay ? lookAgain(now) : checkBundle().then((v) => {
@@ -4617,8 +4617,16 @@ function followPath(me) {
   return PATH.moving;
 }
 
+// An open Settings page is read and drawn again for the new path, where it was.
+function settingsAgain() {
+  const page = $('settings').dataset.page, top = $('settings').scrollTop;
+  if (!page || page === 'menu') return;
+  settingsPage(page).then(() => { $('settings').scrollTop = top; }, () => {});
+}
+
 // The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
 // the owner's network just failed.
+const pathWhy = () => (PATH.status ? `Your own network answered with an error (${PATH.status}).` : 'Your own network does not answer from here.');
 function pathNote(failed = false) {
   if (!awayHere()) return holdNote('');
   if (PATH.status === 401) {
@@ -4626,7 +4634,7 @@ function pathNote(failed = false) {
     return holdNote(`Your own network answers, but this ${phoneHere() ? 'phone' : 'browser'} is not signed in there, so it uses `
       + 'the away-from-home connection. Some buttons need your own network.', 'Sign in', signInDirect);
   }
-  const why = PATH.status ? `Your own network answered with an error (${PATH.status}).` : 'Your own network does not answer from here.';
+  const why = pathWhy();
   return holdNote(failed ? `${why} Still on the away-from-home connection.`
     : 'On the away-from-home connection. Some buttons need your own network.', 'Try my own network', () => tryDirect(true), pathNote.ms);
 }
@@ -5521,6 +5529,10 @@ function drawStatus() {
     ...(S.light && level !== 'unknown' ? [h('span', { class: 's-key' }, `Checked ${when(S.light.as_of)}`)] : []));
   $('status-list').replaceChildren(...(level === 'unknown' ? [] : conds.map((c) => condBlock(c, openIds.has(c.id)))));
   $('status-off').hidden = !conds.length || !S.light || S.light.details !== false;
+  const own = awayHere(); // the way back to the owner's network, where the sheet says its details are away
+  $('status-direct-row').hidden = !own;
+  $('status-direct').textContent = own && PATH.status === 401 ? 'Sign in on my own network' : 'Try my own network';
+  if (!own) $('status-direct-note').textContent = '';
   $('status-history').hidden = !hist.length;
   // Drawn again only when an entry changed: a late answer never takes an entry from under a press or a scroll.
   const sig = JSON.stringify([hist.map((e) => [e.key, e.until, e.level, (e.changes || []).length]), S.light && S.light.details]);
@@ -6340,6 +6352,11 @@ async function init() {
   roomMenus();
   ownerActions();
   $('relay-note').addEventListener('click', () => { relayNote.held = false; relayNote(''); });
+  $('status-direct').addEventListener('click', async () => {
+    if (PATH.status === 401) { $('status').close(); signInDirect(); return; }
+    await tryDirect(true);
+    $('status-direct-note').textContent = awayHere() ? pathWhy() : '';
+  });
   $('settings-direct').addEventListener('click', () => { $('settings').close(); if (PATH.status === 401) signInDirect(); else tryDirect(true); });
   $('pair-later').addEventListener('click', signInLater);
   pathEvents();

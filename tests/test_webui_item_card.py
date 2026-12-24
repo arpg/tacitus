@@ -121,6 +121,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     ref = "reply:response-r1"
     block = opened(page, ref)
     reads = len(stub.home_gets)
+    page.evaluate("S.homeTimer = 0")  # the page sets it when it hears the `home` event the draft sends
     send = drafted(page, stub, state)
     expect(page.locator(f".h-block[data-ref='{ref}'] .h-item .h-reason")).to_have_text("A card waits for your tap")
     asked = list(stub.deeper_posts)  # the reply's, asked for as it opened
@@ -140,8 +141,10 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
     assert not found, found
     # Send: Working while on its way, then the card's answer, then the item leaves Home. Home's read after the
     # stub's `home` event, and the redraw it brings, are in before the press: a redraw between a press's down
-    # and up would drop the click.
-    wait_for(lambda: len(stub.home_gets) > reads)
+    # and up would drop the click. The page's read follows the event by a debounce (homeSoon); on a slow runner the
+    # event can reach the page after `settled` would pass, so the test waits for the event to be heard first.
+    wait_for(lambda: page.evaluate("S.homeTimer") != 0)
+    wait_for(lambda: len(stub.home_gets) > reads)  # the read that event brings
     settled(page)
     held = []
     page.route("**/actions", lambda route: held.append(route))

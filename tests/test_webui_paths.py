@@ -353,3 +353,66 @@ def test_a_move_to_the_relay_takes_what_the_bot_allows_there_and_does_not_wait_f
     finally:
         for c in contexts:
             c.close()
+
+
+LIGHT = """() => { S.light = { level: 'warn', line: 'One thing needs a look', as_of: Date.now() / 1000, details: false, history: [],
+    conditions: [{ id: 'made-up', level: 'warn', title: 'A made-up check', line: 'A made-up line.' }] }; drawLight(); }"""
+
+
+def test_the_status_sheet_offers_the_way_back_and_says_when_it_fails(browser, relay_bot):
+    """On the away-from-home connection the status sheet's line about details
+    carries "Try my own network". A try that fails says so in the sheet; a try
+    that works moves the app back and the sheet draws again without the
+    button."""
+    from playwright.sync_api import expect
+    contexts = []
+    try:
+        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+        ctx = page.context
+        page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+        wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
+        page.evaluate(LIGHT)
+        page.click("#light-nav")
+        expect(page.locator("#status-off")).to_be_visible()
+        button = page.locator("#status-direct")
+        expect(button).to_have_text("Try my own network")
+        button.click()
+        expect(page.locator("#status-direct-note")).to_have_text("Your own network does not answer from here.")
+        assert page.evaluate("T.relay") is True and page.evaluate("$('status').open") is True
+
+        ctx.unroute(API)  # the bot's own API answers
+        button.click()
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        expect(button).to_be_hidden()
+        expect(page.locator("#status-direct-note")).to_have_text("")
+        assert page.evaluate("$('status').open") is True
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
+
+
+def test_an_open_settings_page_is_drawn_again_after_a_move_between_connections(browser, relay_bot):
+    """A Settings page left open on the away-from-home connection reads again
+    and draws for the owner's network when the app moves back."""
+    from playwright.sync_api import expect
+    contexts = []
+    try:
+        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+        ctx = page.context
+        page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+        wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
+        page.evaluate("() => { window.__drawn = []; const real = call;"
+                      " call = (m, p, ...r) => { if (p === '/settings/closed') __drawn.push(Boolean(T.relay)); return real(m, p, ...r); }; }")
+        page.click("#open-settings")
+        page.evaluate("settingsPage('closed')")
+        wait_for(lambda: page.evaluate("__drawn"), equals=[True])
+        ctx.unroute(API)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        wait_for(lambda: page.evaluate("__drawn"), equals=[True, False])
+        expect(page.locator("#closed-settings")).to_be_visible()
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
