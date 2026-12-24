@@ -84,8 +84,9 @@ def test_schedule_config_follows_the_lock_for_a_locked_name(monkeypatch):
     live_v1 = {"name": "locked-one", "enabled": True, "schedule": "0 1 * * *"}
     monkeypatch.setattr(R, "get_plugin", lambda name, lock=None, **k: None)
     assert R.schedule_config(live_v1, (), name="locked-one", lock=lock)["enabled"] is False
+    # a v1 plugin the lock does not hold: the owner never adopted it
     assert R.schedule_config({"name": "free-one", "enabled": True}, (), name="free-one",
-                             lock=lock)["enabled"] is True
+                             lock=lock)["enabled"] is False
 
 
 def test_locked_names_lists_every_entry_enabled_or_not():

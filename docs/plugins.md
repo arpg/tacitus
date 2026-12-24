@@ -465,10 +465,14 @@ Only declared names are loaded. The resident can write both the plugin's
 manifest the owner accepted, in the owner's lock. A name the file sets
 that the lock does not declare is skipped. The run log names the skipped
 name, but never its value. A v1 manifest may declare its names too, as a
-top-level `"secrets": [...]`. Once adopted, it loads only those names. A
-v1 plugin that declares none (unadopted, or adopted before it could
-declare) loads every name that passes the checks below, as before. Each
-run's log lists those names as undeclared. Whatever the manifest says, a
+top-level `"secrets": [...]`. Once adopted, it loads only those names. An
+adopted v1 plugin that declares none (adopted before it could declare)
+loads every name that passes the checks below. Each run's log lists
+those names as undeclared. A v1 plugin the owner never adopted gets no
+run, so it loads nothing, wherever the run can tell what the lock holds.
+A run that cannot tell (a process with no owner-private directory that
+it holds, or on another EA tree than its home's) runs the plugin as its
+`plugin.json` says and loads every such name. Whatever the manifest says, a
 name must contain only capital letters, digits and `_`. A name is never
 one that steers the loader or the C library (`LD_*`, `DYLD_*`,
 `GCONV_PATH`, `GLIBC_TUNABLES`), a shell (`BASH*`, `SHELLOPTS`, `PS1` to

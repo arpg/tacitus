@@ -38,3 +38,28 @@ def test_a_hidden_folder_in_the_checkout_is_not_scanned(tmp_path, monkeypatch):
     monkeypatch.setattr(env_table, "REPO", tmp_path)
     assert [p.name for p in env_table.source_files()] == ["real.py"]
 
+
+
+def test_a_default_one_function_gives_is_stated_in_the_table():
+    """A name whose default no one call shows, because one function gives
+    it, still has its default in the table: env_table.STATED names the
+    words and the function, and fills the row only when no call shows one."""
+    import ast
+    found = env_table.scan()
+    doc = (REPO / "docs" / "settings-env.md").read_text()
+    assert "EA_PRIVATE_DIR" in env_table.STATED
+    for name, (words, where) in env_table.STATED.items():
+        path, _, func = where.partition(":")
+        tree = ast.parse((REPO / path).read_text())
+        [fn] = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == func]
+        assert words.rsplit("/", 1)[-1] in ast.unparse(fn), f"{where} does not give {words}"
+        assert found[name]["default"] == words
+        row = next(ln for ln in doc.splitlines() if ln.startswith(f"| `{name}` |"))
+        assert row.endswith(f"| `{words}` |"), row
+    # a default that a call shows is not replaced
+    shown = next(n for n in sorted(found) if found[n]["default"] and n not in env_table.STATED)
+    env_table.STATED[shown] = ("made-up", "preprocessor/owner_trust.py:default_private_dir")
+    try:
+        assert env_table.scan()[shown]["default"] == found[shown]["default"]
+    finally:
+        del env_table.STATED[shown]

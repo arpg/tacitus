@@ -17,8 +17,8 @@ Run as the owner. Every command reads and writes the owner's lock file
     ea-plugin.py run-owner <name> <label>
     ea-plugin.py test [<name> ...]
 
-A source on `trusted_sources` (the owner-private plugins-policy.json, else
-`plugins` in ea-config.json) installs without --accept-capabilities unless
+A source on `trusted_sources` (the owner-private plugins-policy.json and
+nothing else) installs without --accept-capabilities unless
 the plugin runs code as the owner; a source on `blocked_sources` never
 installs. Exit status: 0 done, 1 problems found, 2 usage or a bad
 manifest, 3 consent needed, 4 blocked by the policy.

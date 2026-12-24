@@ -68,9 +68,9 @@ REAL_CORPUS_LOCAL = REPO / "tests" / "fixtures" / REAL_CORPUS_NAME
 
 def default_real_corpus_path() -> Path:
     """Where the builder writes the real corpus: the owner's private
-    directory (EA_PRIVATE_DIR, default ~/.ea-private)."""
-    base = os.environ.get("EA_PRIVATE_DIR") or str(Path.home() / ".ea-private")
-    return Path(base) / REAL_CORPUS_NAME
+    directory (owner_trust.private_dir)."""
+    import owner_trust
+    return owner_trust.private_dir() / REAL_CORPUS_NAME
 
 
 def real_corpus_path() -> Path | None:

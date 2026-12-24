@@ -481,7 +481,8 @@ def _private_dir() -> Path:
         from chat import private_dir
         return private_dir()
     except Exception:
-        return Path(os.environ.get("EA_PRIVATE_DIR") or str(Path.home() / ".ea-private"))
+        import owner_trust
+        return owner_trust.private_dir()
 
 
 # Stores the bot reads at click time; they live in the private dir, out of

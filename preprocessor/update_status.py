@@ -50,8 +50,18 @@ def releases_dir(live: Path) -> Path:
 
 
 def private_dir() -> Path:
-    """owner_trust.private_dir(), spelled here so this module needs no
-    other import: EA_PRIVATE_DIR, else .ea-private in the passwd home."""
+    """owner_trust.private_dir(). The updater loads this module, and it
+    must run when the rest of the tree does not load, so the default is
+    also spelled here for that one case: EA_PRIVATE_DIR, else .ea-private
+    in the passwd home."""
+    try:
+        try:
+            import owner_trust
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import owner_trust
+        return owner_trust.private_dir()
+    except Exception:
+        pass
     if os.environ.get("EA_PRIVATE_DIR"):
         return Path(os.environ["EA_PRIVATE_DIR"])
     try:

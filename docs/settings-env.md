@@ -54,13 +54,13 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_DASH_TOKEN` | `deploy/enable-dashboard.sh`, `deploy/macos/ea-service-run.sh`, `preprocessor/owner_trust.py`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `''` |
 | `EA_DEBUG` | `ea-chat-bot.py`, `preprocessor/graph_client.py`, `scripts/owner-io.sh` |  |
 | `EA_DECKS_ROOT` | `preprocessor/fetch_url.py`, `preprocessor/mail_mediation.py` | `str(Path.home() / 'presentations')` |
-| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 151 more | `Path.home() / '.ea'` |
+| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 152 more | `Path.home() / '.ea'` |
 | `EA_DIR_PHYS` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_DRAFT_BOT_REWRITE` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_OWNER_EDIT` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_WRITER` | `preprocessor/draft_capture.py`, `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/keep_gate.py`, `preprocessor/mail_actions.py` |  |
 | `EA_ENABLED` | `run-agent.sh`, `run-plugin.sh` |  |
-| `EA_FORCE_MEDIATE` | `preprocessor/email_writer.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py` |  |
+| `EA_FORCE_MEDIATE` | `preprocessor/email_writer.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py`, `preprocessor/mail_privacy.py` |  |
 | `EA_GATEWAY_KEY_FILE` | `preprocessor/claude_cli.py` |  |
 | `EA_GATE_ALLOW_UIDS` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py` | `''` |
 | `EA_GATE_CHAT_SIGNIN` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py` |  |
@@ -87,10 +87,10 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_LAUNCHD_DIR` | `deploy/apply-host-macos.sh`, `deploy/macos/resident-netpolicy.sh` | `/Library/LaunchDaemons` |
 | `EA_LIBEXEC_DIR` | `deploy/macos/resident-netpolicy.sh` | `/usr/local/libexec` |
 | `EA_LITERAL_COMMANDS` | `run-agent.sh`, `run-plugin.sh`, `scripts/ea-doctor.py`, `scripts/owner-io.sh` | `1` |
-| `EA_LIVE_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `preprocessor/sentinel.py`, `preprocessor/status_light.py`, `preprocessor/update_status.py`, `scripts/install/setup.sh` | `/opt/ea-system` |
+| `EA_LIVE_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `preprocessor/release_packages.py`, `preprocessor/sentinel.py`, `preprocessor/status_light.py`, `preprocessor/update_status.py`, and 1 more | `/opt/ea-system` |
 | `EA_MAIL_MEDIATION` | `deploy/docker/entrypoint.sh` | `1` |
 | `EA_MANAGED_CALENDAR_ID` | `preprocessor/google_calendar_client.py`, `preprocessor/mail_mediation.py` | `''` |
-| `EA_MEDIATED_VERB` | `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/id_handles.py`, `preprocessor/mail_mediation.py` |  |
+| `EA_MEDIATED_VERB` | `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/id_handles.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_privacy.py` |  |
 | `EA_MODEL` | `deploy/harden-permissions.sh`, `deploy/macos/ea-service-run.sh`, `deploy/macos/install-services.sh`, `ea-chat-bot.py`, `preprocessor/ea_config.py`, `preprocessor/model_tiers.py`, and 5 more | `'claude-opus-5-5[1m]'` |
 | `EA_NETPOLICY_ETC` | `deploy/macos/resident-netpolicy.sh` | `/etc/ea` |
 | `EA_NETPOLICY_PY` | `deploy/macos/resident-netpolicy.sh` | `/usr/bin/python3` |
@@ -105,7 +105,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_PLUGIN_NAME` | `ea_plugins/ledger.py`, `ea_plugins/mail.py`, `preprocessor/ledger.py`, `preprocessor/owner_rules.py`, `preprocessor/plugin_cards.py`, `preprocessor/plugin_registry.py`, and 1 more | `''` |
 | `EA_POLL_DIRECT` | `preprocessor/mail_mediator.py`, `preprocessor/poll_filler.py` |  |
 | `EA_PRESENTATIONS_SRC` | `deploy/enable-deck-builder.sh` |  |
-| `EA_PRIVATE_DIR` | `botcore/botcore/chat/cards.py`, `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/enable-tool-gateway.sh`, `deploy/harden-permissions.sh`, and 30 more | `str(Path.home() / '.ea-private')` |
+| `EA_PRIVATE_DIR` | `botcore/botcore/chat/cards.py`, `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/enable-tool-gateway.sh`, `deploy/harden-permissions.sh`, and 27 more | `~/.ea-private` |
 | `EA_PROFILE` | `deploy/docker/entrypoint.sh`, `deploy/docker/prepare_ea_dir.py` | `reviewer` |
 | `EA_PYTHON` | `install.sh` |  |
 | `EA_REPLY` | `preprocessor/chatbot/dash_rewrite.py`, `preprocessor/graph_client.py` |  |
