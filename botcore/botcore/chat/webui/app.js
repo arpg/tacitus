@@ -5065,7 +5065,7 @@ function renderSettings(data) {
     r.floor ? h('p', { class: 's-floor' }, r.floor) : null); }));
   routeDrawn = routePicks();
 }
-// Advanced's choices as they stand, and as the last answer drew them ('' until one did since the page opened): apart, a
+// Advanced's choices as they stand, and as the page opened with them or the last answer drew them: apart, a
 // pick is not saved yet, and an answer read again leaves the page as it is. An open "?" help stays open over a redraw.
 const routePicks = () => JSON.stringify([presetPick, ...[...$('settings-rows').querySelectorAll('input:checked')].map((el) => [el.name, el.value, el.closest('li').dataset.follow])]);
 let routeDrawn = '';
@@ -5192,7 +5192,7 @@ async function settingsPage(page, again = false) {
     await call('GET', '/settings/transcripts').then(draw(renderTranscripts), failed('tr-note'));
     return;
   }
-  if (!again) { $('settings-note').textContent = ''; $('settings-advanced').open = false; routeDrawn = ''; }
+  if (!again) { $('settings-note').textContent = ''; $('settings-advanced').open = false; routeDrawn = routePicks(); }
   $('simple-note').textContent = '';
   await call('GET', '/settings/routing').then(draw(drawRouting)).catch(failed('simple-note'));
 }

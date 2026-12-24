@@ -644,6 +644,34 @@ def test_a_model_picked_while_the_page_is_read_again_stays(away_settings, pick):
         expect(preset).to_have_attribute("aria-pressed", "true")
 
 
+@pytest.mark.parametrize("pick", ["row", "preset"])
+@pytest.mark.parametrize("first", ["fails", "open"])
+def test_a_model_picked_on_a_page_opened_again_stays(away_settings, first, pick):
+    """The rows of the visit before show while this visit's first read failed
+    or is on its way; a pick in them outlives the move."""
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('routing')")
+    expect(page.locator("#settings-local")).to_have_text("Read 1")
+    page.evaluate("(first) => { __reads = 0; __first = first; settingsPage('routing'); }", first)
+    wait_for(lambda: page.evaluate("__reads"), equals=1)
+    if first == "fails":
+        expect(page.locator("#simple-note")).to_have_text("Could not read the settings: a made-up failure")
+    page.click("#settings-advanced > summary")
+    row = page.locator("input[name='route-t1'][value='hosted']")
+    preset = page.locator("#settings-presets button", has_text="Preset one")
+    if pick == "row":
+        row.check(force=True)
+    else:
+        preset.click()
+    move()
+    wait_for(lambda: page.evaluate("__drawn"), equals=2)
+    if pick == "row":
+        expect(row).to_be_checked()
+    else:
+        expect(preset).to_have_attribute("aria-pressed", "true")
+
+
 def test_a_save_while_the_page_is_read_again_keeps_its_word(away_settings):
     """A save on Home's page that fails while the page is read again: the
     answer is drawn, and "Not saved" stays."""
